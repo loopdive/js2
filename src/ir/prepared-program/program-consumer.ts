@@ -135,6 +135,7 @@ import {
 } from "../../wasm/physical/module-reservations.js";
 import type { PhysicalModulePrefix } from "../../wasm/physical/module-prefix.js";
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
+import { forgetManyAnswers } from "../analysis/function-answers.js";
 import { verifyIrBackendLegality } from "../backend/legality.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
@@ -291,6 +292,48 @@ function prepareNativeNumberFormat(
 }
 
 /**
+ * One of `functions`, those of the selected projection, that names a missing body or else one that cannot be lowered.
+ */
+function refusedBody(program: PreparedIrProgram, options: PreparedIrBackendOptions, functions: readonly IrFunction[]) {
+  const bodies = new Set(functions.map((fn) => fn.unitId));
+  for (const fn of functions) {
+    let missing: string | undefined;
+    const check = (ref: IrFuncRef, what: string): void => {
+      if (missing === undefined && ref.binding.kind === "unit" && !bodies.has(ref.binding.unitId)) {
+        missing = `${what} unit body ${ref.binding.unitId}, which the ${options.backend}:${options.target} projection does not carry`;
+      }
+    };
+    forEachPreparedIrInstruction(fn, (instruction) => {
+      if (instruction.kind === "call") check(instruction.target, "calls");
+      else if (instruction.kind === "closure.new") check(instruction.liftedFunc, "captures");
+    });
+    if (missing !== undefined) {
+      return locatedFailure(program, fn.unitId, {
+        kind: "invariant",
+        code: "unknown-function-ref",
+        stage: "resolve",
+        detail: `body ${fn.unitId} ${missing}`,
+      });
+    }
+  }
+
+  // One lowering writes the neutral program of both backends.
+  for (const fn of functions) {
+    forgetManyAnswers();
+    const errors = verifyIrBackendLegality(fn, "wasmgc");
+    if (errors.length > 0) {
+      return locatedFailure(program, fn.unitId, {
+        kind: "unsupported",
+        code: "body-shape-rejected",
+        stage: "build",
+        detail: `${options.backend}:${options.target} cannot lower body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`,
+      });
+    }
+  }
+  return undefined;
+}
+
+/**
  * Accept one complete program for one exact backend/target. Returns A's typed
  * located failure for a backend capability gap (`unsupported`) or a program
  * contradiction found at consumption time (`invariant`); throws
@@ -335,41 +378,8 @@ export function acceptPreparedIrProgram(
     });
   }
 
-  // The physical functions of the selected projection are what gets lowered.
-  const bodies = new Set(runtime.prepared.functions.map((fn) => fn.unitId));
-  for (const fn of runtime.prepared.functions) {
-    let missing: string | undefined;
-    const check = (ref: IrFuncRef, what: string): void => {
-      if (missing === undefined && ref.binding.kind === "unit" && !bodies.has(ref.binding.unitId)) {
-        missing = `${what} unit body ${ref.binding.unitId}, which the ${options.backend}:${options.target} projection does not carry`;
-      }
-    };
-    forEachPreparedIrInstruction(fn, (instruction) => {
-      if (instruction.kind === "call") check(instruction.target, "calls");
-      else if (instruction.kind === "closure.new") check(instruction.liftedFunc, "captures");
-    });
-    if (missing !== undefined) {
-      return locatedFailure(program, fn.unitId, {
-        kind: "invariant",
-        code: "unknown-function-ref",
-        stage: "resolve",
-        detail: `body ${fn.unitId} ${missing}`,
-      });
-    }
-  }
-
-  // One lowering writes the neutral program of both backends.
-  for (const fn of runtime.prepared.functions) {
-    const errors = verifyIrBackendLegality(fn, "wasmgc");
-    if (errors.length > 0) {
-      return locatedFailure(program, fn.unitId, {
-        kind: "unsupported",
-        code: "body-shape-rejected",
-        stage: "build",
-        detail: `${options.backend}:${options.target} cannot lower body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`,
-      });
-    }
-  }
+  const refused = refusedBody(program, options, runtime.prepared.functions);
+  if (refused) return refused;
 
   const sourceClosures =
     options.target === "standalone" ? prepareNativeSourceClosureInput(program, runtime) : undefined;
@@ -1365,7 +1375,7 @@ function materializePhysicalProgram(
   }
   const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
   const vectorOf = (element: ValType) => resolveNativeVectorForElement(vectorTypes, element);
-  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, vectorOf, role);
+  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, vectorOf, classes, role);
   const start = reserveProgramStart(plan, slots, physicalSignature, reservations, role);
   const { boundary } = start;
 
@@ -1437,6 +1447,7 @@ function materializePhysicalProgram(
   // position and unit so that a missing or permuted body cannot be consumed.
   if (plan.functions.length !== functions.length) emissionFailed("physical function count changed after acceptance");
   for (const [index, declared] of plan.functions.entries()) {
+    forgetManyAnswers();
     const fn = functions[index];
     const reserved = slots.get(declared.unitId);
     if (!fn || fn.unitId !== declared.unitId || !reserved)
@@ -1468,17 +1479,11 @@ function materializePhysicalProgram(
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
 
   // 6. Receipts come from the module itself, never from the loop counter.
-  const starts = new Set(start.functions.map(({ object }) => object));
-  const unusedFunctions = reservations
-    .libraryFunctions()
-    .filter(({ object }) => !supportFunctions.has(object) && !starts.has(object));
-  const unused = new Set(unusedFunctions.map(({ object }) => object));
-  const isSupport = (fn: WasmFunction): boolean =>
-    starts.has(fn) ||
-    fn === formatterPack?.functions["radix-body"].object ||
-    nativeFunctions.has(fn) ||
-    supportFunctions.has(fn) ||
-    unused.has(fn);
+  const written = new Set([...start.functions.map(({ object }) => object), ...supportFunctions.keys()]);
+  const unusedFunctions = reservations.libraryFunctions().filter(({ object }) => !written.has(object));
+  const support = new Set([...written, ...nativeFunctions, ...unusedFunctions.map(({ object }) => object)]);
+  const radixBody = formatterPack?.functions["radix-body"].object;
+  const isSupport = (fn: WasmFunction): boolean => fn === radixBody || support.has(fn);
   const emittedUnitIds = emittedUnits(plan, module, slotOwners, isSupport);
   return recordEmissionObservation(
     Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) }),

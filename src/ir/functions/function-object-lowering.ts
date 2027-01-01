@@ -2,6 +2,8 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import type { InPlaceFunction } from "./in-place-callback.js";
+import { constructGeneral } from "../classes/general-constructions.js";
 import { spelledKey } from "../classes/general-uses.js";
 import {
   allocateSealedInstance,
@@ -13,6 +15,7 @@ import {
   isNativeNumberDecimalFormatMethod,
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { holdsPrivateState } from "../analysis/object-flow/instance-state.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { borrowedMethodCandidate } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
@@ -82,6 +85,7 @@ import {
 import { functionSourceTextOf } from "./function-source-text.js";
 import { privateEntry } from "./private-entries.js";
 import { lowerRealmIntrinsicRead, throwRealmError } from "../realm/realm-intrinsics.js";
+import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -137,8 +141,11 @@ export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
   /** (#8948) Where instances of sealed constructors are made and reached, if the program has any. */
   readonly sealedSites: SealedSites | undefined;
+  readonly inPlace: (fn: ts.Expression) => InPlaceFunction | undefined;
   /** (#9568) Whether nothing reaches the object that `expr` makes any more when the function around it ends. */
   readonly makesTemporary: (expr: ts.NewExpression) => boolean;
+  /** (#9664) Where the functions go that a call needs besides the program's own. */
+  readonly lifting: LiftedFunctionHost & { readonly builder: IrFunctionBuilder };
 }
 
 /**
@@ -619,24 +626,31 @@ export function dynamicStoreOperand(
   );
 }
 
-/**
- * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order, each a dynamic
- * value (a concrete one boxed), then `dyn.construct`, which the Prepared legalization
- * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. (#8337) With a spread argument, the
- * Prepared lane constructs over the collected Array (`dynamic-reflect.ts`) and the ordinary pipeline refuses.
- */
+/** Evaluate the callee and arguments in order. A spread constructs over the collected array (#8337). */
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
   const sealed = cx.sealedSites?.construction(expr);
   if (sealed) return constructSealed(expr, sealed, cx);
-  const callee = constructCallee(expr, cx);
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
-  if (!hasSpreadArgument(expr)) {
-    const values = args.map(lower);
-    const made = lowerRegExpFactory(expr, cx, callee, values) ?? cx.builder.emitDynConstruct(callee, values);
+  const kept = (made: IrValueId): IrValueId => {
     if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
     return made;
+  };
+  const general = cx.sealedSites?.generalConstruction(expr);
+  if (general)
+    return kept(
+      constructGeneral(cx.builder, general, args.map(lower), () =>
+        namedMemberRead(cx.builder, constructCallee(expr, cx), "prototype"),
+      ),
+    );
+  const callee = constructCallee(expr, cx);
+  if (!hasSpreadArgument(expr)) {
+    const values = args.map(lower);
+    return kept(
+      lowerRegExpFactory(expr, cx, callee, values) ??
+        cx.builder.emitDynConstruct(callee, values, holdsPrivateState(expr)),
+    );
   }
   if (!onPreparedDynamicLane(cx)) {
     throw new IrUnsupportedError(
@@ -688,6 +702,7 @@ export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLower
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     numbers: cx.lowerExpression,
+    inPlace: cx.inPlace,
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
     callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
@@ -788,6 +803,7 @@ export function lowerDynamicMemberCall(
   ) {
     const [argument] = expr.arguments;
     return lowerRegExpMethodCall(cx.builder, access.name.text, {
+      isPlain: access.name.text === "test" && cx.sealedSites?.callees.isPlainTest(access) === true,
       shared: () => cx.sharedRegExp(access.expression),
       receiver: evaluateReceiver,
       callee: (receiver) => dynamicMemberRead(access, receiver, cx),
@@ -805,8 +821,9 @@ export function lowerDynamicMemberCall(
   }
   const receiver = evaluateReceiver();
   const read = () => dynamicMemberRead(access, receiver, cx);
+  const self = cx.sealedSites?.structView(expr, cx.lifting) ?? receiver;
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(method, receiver, expr.arguments, cx, memberCallCandidate(access));
+    nativeClosureCall(method, self, expr.arguments, cx, memberCallCandidate(access));
   // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
   const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
   if (isStruct !== undefined)
@@ -1133,7 +1150,7 @@ export function nativeClosureCall(
   return callFunctionObject(builder, callee, receive(), args, prototypeMethod);
 }
 
-function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
+export function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
   const key = builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
   return builder.emitDynMemberGet(receiver, key);
 }

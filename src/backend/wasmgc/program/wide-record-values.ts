@@ -21,6 +21,7 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { emptyFixed } from "./wide-record-markers.js";
 import { objectHeader } from "./record-allocation.js";
 import { FIXED, hashKeys, hasRow, rowOf, SHAPE, shapeOf, type WideLayout } from "./wide-record-layout.js";
 
@@ -35,7 +36,8 @@ export const allocateWideRecord = (d: WideLayout, prototype: number, root: numbe
   ...objectHeader(d, prototype, d.shapeField),
   get(root),
   objectNull(d.values),
-  ...Array.from({ length: FIXED }, () => objectNull(ANY_OBJECT)),
+  ...Array.from({ length: FIXED }, (_, i) => emptyFixed(d, i)).flat(),
+  ...(d.expected ? [objectNull(d.values)] : []),
   { op: "record.new", type: d.record },
 ];
 
@@ -52,23 +54,17 @@ export const storeWideValue = (d: WideLayout, owner: number, slot: number, value
   { op: "call", funcIdx: d.store },
 ];
 
-export const loadRow = (d: WideLayout, owner: number, row: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...valuesOf(d, owner),
-  ...row,
-  { op: "sequence.get", type: d.values },
-];
-
-export const storeRow = (d: WideLayout, owner: number, row: readonly NeutralInstr[], value: number): NeutralInstr[] => [
-  ...valuesOf(d, owner),
-  ...row,
-  get(value),
-  { op: "sequence.set", type: d.values },
-];
+export function getFixed(d: WideLayout, fixed: number): NeutralInstr {
+  const field = d.expected?.get(fixed);
+  return field ? { op: "call", funcIdx: field.read } : recordGet(d.record, d.fixedField + fixed);
+}
 
 export const setFixed = (d: WideLayout, owner: number, fixed: number, value: NeutralInstr): NeutralInstr[] => [
   get(owner),
   value,
-  recordSet(d.record, d.fixedField + fixed),
+  d.expected?.has(fixed)
+    ? { op: "call", funcIdx: d.expected.get(fixed)!.write }
+    : recordSet(d.record, d.fixedField + fixed),
 ];
 
 /** Runs `fixed` for the fixed slot in the local `slot`, and goes on behind it for any other. `fixed` must return. */
@@ -84,7 +80,12 @@ export const wideLoad = (d: WideLayout, typeIdx: number): WasmFunction<NeutralIn
   typeIdx,
   exported: false,
   locals: [],
-  body: [...bySlot(1, (i) => [get(0), recordGet(d.record, d.fixedField + i)]), ...loadRow(d, 0, rowOf(1))],
+  body: [
+    ...bySlot(1, (i) => [get(0), getFixed(d, i)]),
+    ...valuesOf(d, 0),
+    ...rowOf(1),
+    { op: "sequence.get", type: d.values },
+  ],
 });
 
 /** (record, slot, value) */
@@ -93,7 +94,13 @@ export const wideStore = (d: WideLayout, typeIdx: number): WasmFunction<NeutralI
   typeIdx,
   exported: false,
   locals: [],
-  body: [...bySlot(1, (i) => setFixed(d, 0, i, get(2))), ...storeRow(d, 0, rowOf(1), 2)],
+  body: [
+    ...bySlot(1, (i) => setFixed(d, 0, i, get(2))),
+    ...valuesOf(d, 0),
+    ...rowOf(1),
+    get(2),
+    { op: "sequence.set", type: d.values },
+  ],
 });
 
 /** The record becomes an ordinary object for good. The table is published last. */
@@ -131,7 +138,12 @@ export function wideMaterializer(d: WideLayout, typeIdx: number): WasmFunction<N
       get(0),
       objectNull(d.values),
       recordSet(d.record, d.valuesField),
-      ...Array.from({ length: FIXED }, (_, i) => setFixed(d, 0, i, objectNull(ANY_OBJECT))).flat(),
+      ...Array.from({ length: FIXED }, (_, i) => [
+        get(0),
+        ...emptyFixed(d, i),
+        recordSet(d.record, d.fixedField + i),
+      ]).flat(),
+      ...(d.expected ? [get(0), objectNull(d.values), recordSet(d.record, d.fixedField + FIXED)] : []),
       get(0),
       get(at.table),
       recordSet(d.object, O.props),

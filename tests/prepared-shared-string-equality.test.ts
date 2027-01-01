@@ -66,7 +66,8 @@ it("uses the Prepared equality helpers for composed strings and native i31 numbe
         ]);
         const direct = fn.body[i31Test + 4];
         if (direct?.op !== "if") throw new Error("Missing guarded i31 comparison");
-        expect(direct.then.slice(-2)).toEqual([{ op: "ref.eq" }, { op: "return" }]);
+        // One reference was equal before.
+        expect(direct.then).toEqual([{ op: "i32.const", value: 0 }, { op: "return" }]);
         let projectedComparisons = 0;
         walkInstructionDag(fn.body.slice(i31Test + 5), (op) => {
           if (op.op === "f64.eq") projectedComparisons++;

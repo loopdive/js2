@@ -5,8 +5,7 @@
 const { library } = requireBuiltin;
 const { MOST_LINKS, refuse, isDirectory, isLink, textOf, namesIn } = library.internalBinding("fs/nodes");
 const { RESULT, loadNode } = library.internalBinding("fs/descriptors");
-const { calls, check, locate, storePath, decode, WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes } =
-  library.internalBinding("wasi");
+const { calls, check, locate, storePath, textAt, WORDS, BYTES, BYTES_SIZE, loadWord } = library.internalBinding("wasi");
 
 // Anchor operation paths before resolving links. A symlink's target is stored verbatim.
 // At startup keep relative preopens distinct from absolute ones, including "." versus "/".
@@ -61,7 +60,7 @@ function hostLink(path) {
   at(path, (directory, text, length) => {
     const into = text + length;
     const error = calls.path_readlink(directory, text, length, into, BYTES + BYTES_SIZE - into, RESULT);
-    if (error === 0) target = decode(loadBytes(into, loadWord(RESULT)));
+    if (error === 0) target = textAt(into, loadWord(RESULT));
     return error;
   });
   return target;

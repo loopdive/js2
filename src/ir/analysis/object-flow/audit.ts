@@ -8,6 +8,8 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
+import type { FollowedTexts } from "./leading-keys.js";
+import type { CallLimit } from "./call-limit.js";
 import { From, isNullish, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
 import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
 import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
@@ -18,12 +20,14 @@ export const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "sel
 export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
 /** (#9859) In a finding of the kind `reach`: any global, by a key that the code does not spell. */
 export const EVERY_GLOBAL = "*";
+/** In a finding of the kind `change`: a property whose name the code does not spell. */
+export const UNSPELLED_KEY = "[?]";
 
 export type Finding = { readonly at: tsTypes.Node } & (
   | {
       readonly kind: "change";
       readonly of: Shared;
-      /** The name of the property, `[?]` for one that the code does not spell, or undefined for the object as a whole. */
+      /** The name of the property, {@link UNSPELLED_KEY}, or undefined for the object as a whole. */
       readonly key?: string;
       /** The code changes one of these objects whenever it runs, and never one of its own. */
       readonly isCertain: boolean;
@@ -50,6 +54,8 @@ const RUNS_TEXT = /^(node:)?(vm|module|child_process|worker_threads|inspector(\/
 
 export class Audit {
   readonly #findings = new Map<tsTypes.Node, Map<string, Finding>>();
+  /** Of the analysis that the audit is for. */
+  limit?: CallLimit;
 
   /**
    * With `isKeyGuarded`, the audit counts on a guard at run time: a key that the code does not spell finds only what the
@@ -79,6 +85,54 @@ export class Audit {
     return key === ANY && !this.isKeyGuarded;
   }
 
+  /** (#10719) Whether the texts of the program tell which keys lead away. Else `canLeadAway` does. */
+  readonly followedTexts: FollowedTexts = "none";
+
+  /** (#10692) Whether the finding answers all that the caller asks, which ends the analysis. */
+  protected answers(_finding: Finding): boolean {
+    return false;
+  }
+
+  /** Whether an open value still lists the objects that code outside the file has. */
+  readonly tracksObjects: boolean = false;
+
+  /** No value arrives any more. True if the audit draws conclusions from that, which the analysis then follows. */
+  settle(): boolean {
+    return false;
+  }
+
+  /** No code can change the object. */
+  isFrozen(_object: AbstractObject): boolean {
+    return false;
+  }
+
+  /** The code at `node` has the value. */
+  seen(_node: tsTypes.Node, value: Known): Known {
+    return value;
+  }
+
+  /** Nobody but the code at `at` has the value. */
+  fresh(value: Known, _at: tsTypes.Node): Known {
+    return value;
+  }
+
+  /** The code stores the values where the analysis loses them, or code that it does not follow gets them. */
+  giving(_values: Known, _at: tsTypes.Node): void {}
+
+  /** What else an error can be that the engine makes where a promise is involved. */
+  shared(_at: tsTypes.Node): Known {
+    return NONE;
+  }
+
+  /** The built-in function at `path` runs, or `new` on it. */
+  running(_path: string, _self: Known, _args: Arguments, _at: tsTypes.Node): void {}
+
+  /** The code takes the values one by one, which an iterator remembers. */
+  iterating(_values: Known, _at: tsTypes.Node): void {}
+
+  /** The code reads the property, which can be another view of the same memory. */
+  reading(_of: Known, _key: Key, _at: tsTypes.Node): void {}
+
   /** What the property `key` of an unknown object is. */
   propertyOf({ open: unknown }: Known, key: Key): Known {
     if (!unknown) return NONE;
@@ -87,6 +141,7 @@ export class Audit {
 
   /** A later round knows more, so what it finds replaces what was found at the same place before. */
   #add(finding: Finding, identity = ""): void {
+    if (this.answers(finding)) this.limit?.end();
     if (!this.#findings.has(finding.at)) this.#findings.set(finding.at, new Map());
     this.#findings.get(finding.at)!.set(`${finding.kind} ${identity}`, finding);
   }
@@ -108,7 +163,7 @@ export class Audit {
     if (!of) return;
     const own = [...changed.types].filter((type) => (typeof type !== "string" ? !type.isBuiltIn : !isNullish(type)));
     const isCertain = own.length === 0 && key !== ANY && (!changed.open || changed.open.from === From.host);
-    const name = key === undefined || typeof key === "string" ? key : "[?]";
+    const name = key === undefined || typeof key === "string" ? key : UNSPELLED_KEY;
     this.#add({ kind: "change", at, of, key: name, isCertain }, name);
   }
 
@@ -168,11 +223,16 @@ export class Audit {
 
   /** What the built-in function at `path` makes of `given`, where no table describes it, comes from. */
   madeOf(given: Known, at: tsTypes.Node, run: (callbacks: Known, args: Arguments) => Known): number {
-    this.handOver(given, at);
+    this.passToBuiltIn(given, at);
     const held = reachable(given);
     const callbacks = keep(held, (type) => typeof type !== "string" && type.code !== undefined && !type.isBuiltIn);
     const all = join(held, reachable(run({ types: callbacks.types }, { listed: [], more: held })));
     return (all.open?.from ?? From.given) | (objectsOf(all).some(({ isBuiltIn }) => isBuiltIn) ? From.reached : 0);
+  }
+
+  /** The same for a built-in function without a row in the tables. */
+  protected passToBuiltIn(values: Known, at: tsTypes.Node): void {
+    this.handOver(values, at);
   }
 
   /** Functions that are not told apart get the values, and all that is stored in them. */

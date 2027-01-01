@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What one source of a program names and leaves unproven, read from its syntax. */
+import { join } from "node:path";
+
 import * as url from "node:url";
 import { loaderQuery } from "./loader-lookup.mts";
 import { searchCall, type SearchCall } from "../../src/resolve/cjs-search.ts";
@@ -61,7 +63,14 @@ const SHORT_CIRCUITS = new Set([
 const isRequire = (node: ts.Node): boolean =>
   ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require";
 
-function specifierOf(node: ts.Node): string | undefined {
+/** The file that a call of `fixtures.path` with literals names, where `fixtures` is the folder it looks in. */
+function fixtureOf(node: ts.Node, fixtures: string): string | undefined {
+  if (!ts.isCallExpression(node) || node.expression.getText() !== "fixtures.path") return;
+  const parts = node.arguments.filter(ts.isStringLiteralLike).map(({ text }) => text);
+  return parts.length === node.arguments.length ? join(fixtures, ...parts) : undefined;
+}
+
+function specifierOf(node: ts.Node, fixtures?: string): string | undefined {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
     return ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined;
   if (!ts.isCallExpression(node)) return undefined;
@@ -69,6 +78,8 @@ function specifierOf(node: ts.Node): string | undefined {
   const [argument] = node.arguments;
   if (!loads || !argument) return undefined;
   if (ts.isStringLiteralLike(argument)) return argument.text;
+  const fixture = fixtures && fixtureOf(argument, fixtures);
+  if (fixture) return fixture;
   if (isRequire(node) && isWrapperName(node.expression, "require", node.getSourceFile()))
     return requireCall(node.expression)?.specifier ?? COMPUTED_SPECIFIER;
   return COMPUTED_SPECIFIER;
@@ -127,7 +138,15 @@ function createdNames(source: ts.SourceFile, requests?: RequestContext) {
   return { calls, bound, escapes };
 }
 
-export function sourceFacts(fileName: string, text: string, requests?: RequestContext): SourceFacts {
+/** Allow a fixture root alone for callers inspecting only literal requests. */
+export function sourceFacts(
+  fileName: string,
+  text: string,
+  context?: RequestContext | string,
+  fixtureRoot?: string,
+): SourceFacts {
+  const fixtures = typeof context === "string" ? context : fixtureRoot;
+  const requests = typeof context === "string" ? undefined : context;
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   const inModule = isEsModule(source);
   const created = inModule ? createdNames(source, requests) : undefined;
@@ -172,7 +191,7 @@ export function sourceFacts(fileName: string, text: string, requests?: RequestCo
     }
     for (const name of lookup ?? query?.names ?? []) lookups.add(name);
     const byName = ts.isCallExpression(node) ? created?.calls.get(node) : undefined;
-    const specifier = byName ?? specifierOf(node);
+    const specifier = byName ?? specifierOf(node, fixtures);
     const declaration = isModuleStatement(node) ? node : undefined;
     const argument =
       specifier === COMPUTED_SPECIFIER &&

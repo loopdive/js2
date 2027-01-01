@@ -175,12 +175,17 @@ export interface IrClosureSignature {
   readonly returnType: IrType | null;
 }
 
+/** The first field of a sealed class (`classes/sealed-shapes.ts`). No other has this name: theirs start with a dot. */
+export const PROTOTYPE_SLOT = "[[Prototype]]";
+
 /**
  * Slice 4 (#1169d) — descriptor for one field on a class.
  */
 export interface IrClassFieldDescriptor {
   readonly name: string;
   readonly type: IrType;
+  /** (#10720) A vector that is not the one which the object was made with; every other field of such a type keeps that. */
+  readonly isReplaced?: true;
 }
 
 /**

@@ -215,6 +215,8 @@
         "src/ir/analysis/prepared-guarded-exits.ts",
         "src/ir/analysis/prepared-call-plan.ts",
         "src/ir/analysis/slot-tests.ts",
+        "src/ir/analysis/truth-tests.ts",
+        "src/ir/analysis/divided-parameters.ts",
         "src/ir/analysis/checked-magnitudes.ts",
         "src/ir/analysis/observed-bound.ts",
         "src/ir/analysis/integer-range.ts",
@@ -229,6 +231,7 @@
         "src/ir/analysis/cyclic-index.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
+        "src/ir/analysis/lacking-elements.ts",
         "src/ir/analysis/loop-copies.ts",
         "src/ir/analysis/usual-turns.ts",
         "src/ir/analysis/steady-steps.ts",
@@ -239,6 +242,7 @@
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/known-callers.ts",
+        "src/ir/analysis/value-calls.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
@@ -268,6 +272,9 @@
         "src/ir/analysis/integer-polynomial.ts",
         "src/ir/analysis/number-functions.ts",
         "src/ir/analysis/divisible-loop.ts",
+        "src/ir/analysis/element-tests.ts",
+        "src/ir/analysis/loop-conditions.ts",
+        "src/ir/analysis/dynamic-operations.ts",
         "src/ir/analysis/number-loops.ts",
         "src/ir/analysis/steady-array-reads.ts",
         "src/ir/analysis/copy-loops.ts",
@@ -498,7 +505,6 @@
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
         "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
-        "src/backend/wasmgc/program/forking-map.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -2200,6 +2206,10 @@
   ],
   "removals": [
     {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
+      "issue": 10781
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-bigint-number.ts",
       "issue": 9284
     },
@@ -2640,12 +2650,25 @@
   ],
   "folders": [
     {
+      "path": "src/runtime/platform/wasi",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/native",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/node-library",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Program text and syntax for Node's modules (#9227); moves with module-files.ts."
     },
     {
       "path": "src/backend/linear",
@@ -2816,6 +2839,14 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
+      "path": "src/run",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
     },
     {
       "path": "src/runtime",
@@ -3496,11 +3527,6 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/program/forking-map.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
       "path": "src/backend/wasmgc/program/local-reference-facts.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -4150,6 +4176,14 @@
       "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
     },
     {
+      "path": "src/cli/native-options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10652",
+      "nextBoundary": "Keep native command-line parsing with src/cli.ts."
+    },
+    {
       "path": "src/cli/output.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4163,6 +4197,14 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "10158",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli/training.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10701",
       "nextBoundary": "Move with src/cli.ts."
     },
     {
@@ -7040,14 +7082,6 @@
       "nextBoundary": "Edits of a JavaScript source's text; it moves with javascript-program.ts."
     },
     {
-      "path": "src/node-library/lean-http.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "9648",
-      "nextBoundary": "Which node:http a WASI command gets, and the files of the lean one (#9648); program text, moves with module-files.ts."
-    },
-    {
       "path": "src/node-library/library-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7190,14 +7224,6 @@
       "destination": "frontend-ts",
       "owner": "10245",
       "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
-    },
-    {
-      "path": "src/node-library/vm-methods.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10245",
-      "nextBoundary": "Move the vm import eligibility check with outline.ts and shipped-modules.ts."
     },
     {
       "path": "src/node-library/vm-module.ts",
@@ -7722,6 +7748,14 @@
       "destination": "frontend-ts",
       "owner": "9315",
       "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
+    },
+    {
+      "path": "src/test262/kept-analysis.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8958",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: the analysis of a graph for a later try of the compile."
     },
     {
       "path": "src/test262/prepared-inlined-evals.ts",
@@ -8638,6 +8672,11 @@
       "layer": "standalone-platform"
     },
     {
+      "path": "src/runtime/platform/trapping-services.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/text-memory.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -8659,51 +8698,6 @@
     },
     {
       "path": "src/runtime/platform/shared-bytes/waiter-list.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/command-module.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/addressed-command.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-area.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/thrown-report.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-time.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-random.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-wait.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/stdout-flush.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/system-calls.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -9065,6 +9059,16 @@
     },
     {
       "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/truth-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/divided-parameters.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -9816,7 +9820,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
+      "path": "src/runtime/wasmgc/values/prototype-method-read.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -10080,6 +10084,30 @@
       "destination": "frontend-ts",
       "owner": "9045",
       "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/kept-members.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9690",
+      "nextBoundary": "The properties that a program uses as variables (#9690); moves with sealed-program.ts."
+    },
+    {
+      "path": "src/ir/classes/kept-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9690",
+      "nextBoundary": "The properties that a program uses as variables (#9690); moves with sealed-program.ts."
+    },
+    {
+      "path": "src/ir/classes/names-of-one-run.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9658",
+      "nextBoundary": "The names of functions that run once (#9658); moves with sealed-program.ts."
     },
     {
       "path": "src/ir/classes/sealed-addends.ts",

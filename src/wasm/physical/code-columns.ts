@@ -183,6 +183,17 @@ export function forgetCode(): void {
   columns = new CodeColumns();
 }
 
+/** So many rows, and the instructions they were read from, take about 100 MB. */
+const MANY_ROWS = 1_000_000;
+
+/**
+ * (#10739) For between two passes, the first of which wrote most of the code anew: what is written down keeps the code
+ * before it alive. Of a small program it stays, because the next pass asks for some of it again.
+ */
+export function forgetMuchCode(): void {
+  if (columns.rowCount >= MANY_ROWS) forgetCode();
+}
+
 /** What `passes` over one program answer. What they write down is given up behind them, also where they fail. */
 export function forgettingCode<R>(passes: () => R): R {
   try {

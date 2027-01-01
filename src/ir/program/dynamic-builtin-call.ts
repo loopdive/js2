@@ -113,6 +113,15 @@ export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, k
   return [...stepsFor([...reads, ...instrs], algorithm), ...algorithm];
 }
 
+/** Named constructors held as values are evidence for calls without a receiver. Implicit constructors
+ * such as %Iterator% alone are not. Keep catalog order within each group and the source survey untouched. */
+function dispatchRungs(program: LegalizationProgram): BuiltinRung[] {
+  const values = valueRungs(program);
+  if (!values.some((rung) => rung.constructible && rung.name !== undefined)) return values;
+  const order = (rung: BuiltinRung): number => (rung.constructible ? 0 : rung.thisless ? 1 : 2);
+  return values.sort((left, right) => order(left) - order(right));
+}
+
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
 export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
@@ -129,7 +138,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       b,
       [
         ...methods.map((rung) => () => rung.test(b, call)),
-        ...valueRungs(b.program).map((rung) => () => ({ ...rung.test(b, call), answer: shared(rung) })),
+        ...dispatchRungs(b.program).map((rung) => () => ({ ...rung.test(b, call), answer: shared(rung) })),
       ],
       (answer) => b.abort(instr, "call through a value of a built-in the realm cannot call", answer),
       CARRIER,

@@ -33,6 +33,8 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 #define INLINE static inline __attribute__((always_inline, unused))
 #define COLD static __attribute__((cold, noinline, unused))
+#define THREADED ${threaded ? 1 : 0}
+#define PER_THREAD ${threaded ? "_Thread_local" : ""}
 
 /* Why a program stops, for faults that the system reports. */
 COLD __attribute__((noreturn)) void trap(const char *reason);
@@ -43,7 +45,9 @@ COLD __attribute__((noreturn)) void trap(const char *reason);
 
 /* Memories */
 #define PAGE 65536u
-#define RESERVED ((u64)2 * UINT32_MAX + PAGE)
+/* What a memory grows by from this size on may have large pages. */
+#define MANY_PAGES 1024u
+#define RESERVED (((u64)2 << 32) + PAGE)
 typedef struct { u8 *base; ${threaded ? "_Atomic u32 pages; u32 max" : "u32 pages, max"}; } memory;
 extern memory *const js2_memories[];
 extern const u32 js2_memory_count;
@@ -93,6 +97,7 @@ ${threaded ? "static u32 grow_locked" : "u32 js2_memory_grow"}(memory *m, u32 mo
   u32 before = m->pages;
   if (more > m->max - before) return UINT32_MAX;
   if (more && memory_open(m->base + (u64)before * PAGE, (u64)more * PAGE)) return UINT32_MAX;
+  if (before >= MANY_PAGES) memory_in_large_pages(m->base + (u64)before * PAGE, (u64)more * PAGE);
   m->pages = before + more;
   return before;
 }
@@ -100,6 +105,11 @@ ${threaded ? SHARED_GROW : ""}#define ACCESS(T)                                 
   INLINE T load_##T(const u8 *at) { T value; memcpy(&value, at, sizeof value); return value; }   \
   INLINE void store_##T(u8 *at, T value) { memcpy(at, &value, sizeof value); }
 ACCESS(u8) ACCESS(u16) ACCESS(u32) ACCESS(u64)
+
+/* What a memory begins with, on whole pages of the program's file. Nothing else reads them there. */
+__attribute__((cold, noinline)) void js2_memory_image(u8 *at, const u8 *from, u64 length) {
+  if (memory_move(at, from, length)) memcpy(at, from, length);
+}
 
 /* Everything a program needs before its first instruction. */
 void js2_initialize(void);

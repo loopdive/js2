@@ -1,9 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-/** `src/node_buffer.cc` and `src/string_bytes.cc` in JavaScript, over the bytes of any array buffer view. */
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const HEX = "0123456789abcdef";
+/** `src/node_buffer.cc` in JavaScript, over the bytes of any array buffer view. */
+const { library } = requireBuiltin;
+const {
+  base64BytesOf,
+  base64Of,
+  charactersOf,
+  latin1BytesOf,
+  ucs2BytesOf,
+  decode,
+  encode,
+  encodingOf,
+  fitting,
+  utf8BytesOf,
+  utf8LengthOf,
+  utf8Of,
+} = library.internalBinding("buffer/text");
+const { utf8At } = library.internalBinding("buffer/utf8-sequence");
+const { compareBytes, indexOfBytes } = library.internalBinding("buffer/search");
+
 /** Numbers of `string_decoder.js`. */
 const UTF8 = 1;
 const UTF16LE = 3;
@@ -37,203 +52,18 @@ function slice(view, start, end) {
   return bytes.subarray(from, to);
 }
 
-/** The character of each byte. To look one up costs a fraction of `String.fromCharCode`. */
-const CHARACTERS = Array.from({ length: 256 }, (_, byte) => String.fromCharCode(byte));
-
-/** Bytes to string. */
-function charactersOf(bytes, mask) {
-  const { length } = bytes;
-  let text = "";
-  for (let i = 0; i < length; i++) text += CHARACTERS[bytes[i] & mask];
-  return text;
-}
-
-function hexOf(bytes) {
-  let text = "";
-  for (let i = 0; i < bytes.length; i++) text += HEX[bytes[i] >> 4] + HEX[bytes[i] & 15];
-  return text;
-}
-
-function ucs2Of(bytes) {
-  let text = "";
-  for (let i = 0; i + 1 < bytes.length; i += 2) text += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8));
-  return text;
-}
-
-function base64Of(bytes, alphabet, pad) {
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const left = bytes.length - i;
-    const group = (bytes[i] << 16) | ((left > 1 ? bytes[i + 1] : 0) << 8) | (left > 2 ? bytes[i + 2] : 0);
-    text += alphabet[group >> 18] + alphabet[(group >> 12) & 63];
-    text += left > 1 ? alphabet[(group >> 6) & 63] : pad;
-    text += left > 2 ? alphabet[group & 63] : pad;
-  }
-  return text;
-}
-
-/**
- * The code point that starts at `bytes[i]` and its length, as the Encoding Standard decodes UTF-8: an ill-formed
- * sequence is U+FFFD over its longest well-formed start.
- */
-function utf8At(bytes, i) {
-  const first = bytes[i];
-  if (first < 0x80) return { point: first, length: 1, valid: true };
-  const size =
-    first >= 0xc2 && first < 0xe0 ? 2 : first >= 0xe0 && first < 0xf0 ? 3 : first >= 0xf0 && first < 0xf5 ? 4 : 1;
-  let point = size === 1 ? 0 : first & (0x7f >> size);
-  for (let k = 1; k < size; k++) {
-    const next = i + k < bytes.length ? bytes[i + k] : 0;
-    const low = k > 1 ? 0x80 : first === 0xe0 ? 0xa0 : first === 0xf0 ? 0x90 : 0x80;
-    const high = k > 1 ? 0xbf : first === 0xed ? 0x9f : first === 0xf4 ? 0x8f : 0xbf;
-    if (next < low || next > high) return { point: 0xfffd, length: k, valid: false };
-    point = (point << 6) | (next & 0x3f);
-  }
-  return size === 1 ? { point: 0xfffd, length: 1, valid: false } : { point, length: size, valid: true };
-}
-
-function utf8Of(bytes) {
-  const end = bytes.length;
-  let text = "";
-  for (let i = 0; i < end; ) {
-    if (bytes[i] < 0x80) text += CHARACTERS[bytes[i++]];
-    else {
-      const { point, length } = utf8At(bytes, i);
-      text += String.fromCodePoint(point);
-      i += length;
-    }
-  }
-  return text;
-}
-
-/** String to bytes. */
-function utf8BytesOf(text) {
-  const bytes = [];
-  for (let i = 0; i < text.length; i++) {
-    let point = text.codePointAt(i);
-    if (point > 0xffff) i++;
-    else if (point >= 0xd800 && point < 0xe000) point = 0xfffd;
-    if (point < 0x80) bytes.push(point);
-    else if (point < 0x800) bytes.push(0xc0 | (point >> 6), 0x80 | (point & 63));
-    else if (point < 0x10000) bytes.push(0xe0 | (point >> 12), 0x80 | ((point >> 6) & 63), 0x80 | (point & 63));
-    else bytes.push(0xf0 | (point >> 18), 0x80 | ((point >> 12) & 63), 0x80 | ((point >> 6) & 63), 0x80 | (point & 63));
-  }
-  return bytes;
-}
-
-function ucs2BytesOf(text) {
-  const bytes = [];
-  for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8);
-  return bytes;
-}
-
-function latin1BytesOf(text) {
-  const bytes = [];
-  for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i) & 255);
-  return bytes;
-}
-
-/** Up to the first pair that is not hexadecimal. */
-function hexBytesOf(text) {
-  const bytes = [];
-  for (let i = 0; i + 1 < text.length; i += 2) {
-    const high = HEX.indexOf(text[i].toLowerCase());
-    const low = HEX.indexOf(text[i + 1].toLowerCase());
-    if (high < 0 || low < 0) break;
-    bytes.push(high * 16 + low);
-  }
-  return bytes;
-}
-
-/** Both alphabets, over any character of neither, up to the padding. */
-function base64BytesOf(text) {
-  const bytes = [];
-  let bits = 0;
-  let group = 0;
-  for (let i = 0; i < text.length && text[i] !== "="; i++) {
-    const digit = Math.max(BASE64.indexOf(text[i]), BASE64URL.indexOf(text[i]));
-    if (digit < 0) continue;
-    group = ((group << 6) | digit) & 0xffff;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((group >> bits) & 255);
-    }
-  }
-  return bytes;
-}
-
-/** `StringWrite`: whole characters of `size` bytes only. */
-function write(view, text, offset, length, encoded, size) {
+/** `StringWrite`: whole characters only. */
+function write(view, text, offset, length, encoding) {
   const bytes = bytesOf(view);
   if (typeof text !== "string") throw failure(new TypeError("argument must be a string"), "ERR_INVALID_ARG_TYPE");
   const from = indexOr(offset, 0);
   if (from > bytes.length)
     throw failure(new RangeError('"offset" is outside of buffer bounds'), "ERR_BUFFER_OUT_OF_BOUNDS");
   const room = Math.min(indexOr(length, bytes.length - from), bytes.length - from);
-  const source = encoded(text);
-  let count = Math.min(room, source.length);
-  if (size === undefined) while (count < source.length && count > 0 && (source[count] & 0xc0) === 0x80) count--;
-  else count -= count % size;
-  bytes.set(count === source.length ? source : source.slice(0, count), from);
+  const source = encode(text, encoding);
+  const count = fitting(source, room, encoding);
+  bytes.set(count === source.length ? source : source.subarray(0, count), from);
   return count;
-}
-
-function encodedBy(encoding, text) {
-  if (encoding === "utf16le" || encoding === "ucs2" || encoding === "ucs-2" || encoding === "utf-16le")
-    return ucs2BytesOf(text);
-  if (encoding === "latin1" || encoding === "binary") return latin1BytesOf(text);
-  if (encoding === "hex") return hexBytesOf(text);
-  if (encoding === "base64" || encoding === "base64url") return base64BytesOf(text);
-  return encoding === "ascii" ? latin1BytesOf(text) : utf8BytesOf(text);
-}
-
-function compareBytes(left, right) {
-  const shared = Math.min(left.length, right.length);
-  for (let i = 0; i < shared; i++) if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
-  return Math.sign(left.length - right.length);
-}
-
-/** `IndexOfOffset`: where a search of `length` bytes starts, -1 for nowhere. */
-function searchStart(length, offset, needleLength, forward) {
-  if (offset < 0) {
-    if (offset + length >= 0) return length + offset;
-    return forward || needleLength === 0 ? 0 : -1;
-  }
-  if (offset + needleLength <= length) return offset;
-  if (needleLength === 0) return length;
-  return forward ? -1 : length - 1;
-}
-
-/**
- * The index of `needle` before `end`, in steps of `unit` bytes: `forward` from `offset` on, else from it back. A search
- * for a string goes from whole characters to whole characters; one for bytes takes an odd offset or length as it is.
- */
-function indexOfBytes(view, needle, offset, forward, end, unit, isText) {
-  const bytes = bytesOf(view);
-  const last = Math.min(end === undefined ? bytes.length : end, bytes.length);
-  const limit = last - (last % unit);
-  const start = searchStart(
-    isText ? bytes.length - (bytes.length % unit) : bytes.length,
-    Math.trunc(offset) || 0,
-    needle.length,
-    forward,
-  );
-  if (needle.length === 0) return Math.min(start, limit);
-  if (start < 0 || needle.length < unit || needle.length > limit) return -1;
-  if (forward && start + needle.length > limit) return -1;
-  const compared = needle.length - (needle.length % unit);
-  const from = Math.min(start, limit - compared);
-  for (
-    let at = forward && isText ? from + (from % unit) : from - (from % unit);
-    at >= 0 && at + compared <= limit;
-    at += forward ? unit : -unit
-  ) {
-    let matched = 0;
-    while (matched < compared && bytes[at + matched] === needle[matched]) matched++;
-    if (matched === compared) return at;
-  }
-  return -1;
 }
 
 function swap(view, size) {
@@ -271,27 +101,27 @@ module.exports = {
   kMaxLength: 9007199254740991,
   kStringMaxLength: 536870888,
 
-  asciiSlice: (view, start, end) => charactersOf(slice(view, start, end), 127),
-  latin1Slice: (view, start, end) => charactersOf(slice(view, start, end), 255),
-  hexSlice: (view, start, end) => hexOf(slice(view, start, end)),
-  ucs2Slice: (view, start, end) => ucs2Of(slice(view, start, end)),
-  utf8Slice: (view, start, end) => utf8Of(slice(view, start, end)),
-  base64Slice: (view, start, end) => base64Of(slice(view, start, end), BASE64, "="),
-  base64urlSlice: (view, start, end) => base64Of(slice(view, start, end), BASE64URL, ""),
+  asciiSlice: (view, start, end) => decode(slice(view, start, end), "ascii"),
+  latin1Slice: (view, start, end) => decode(slice(view, start, end), "latin1"),
+  hexSlice: (view, start, end) => decode(slice(view, start, end), "hex"),
+  ucs2Slice: (view, start, end) => decode(slice(view, start, end), "utf16le"),
+  utf8Slice: (view, start, end) => decode(slice(view, start, end), "utf8"),
+  base64Slice: (view, start, end) => decode(slice(view, start, end), "base64"),
+  base64urlSlice: (view, start, end) => decode(slice(view, start, end), "base64url"),
 
-  asciiWriteStatic: (view, text, offset, length) => write(view, text, offset, length, latin1BytesOf, 1),
-  latin1WriteStatic: (view, text, offset, length) => write(view, text, offset, length, latin1BytesOf, 1),
-  utf8WriteStatic: (view, text, offset, length) => write(view, text, offset, length, utf8BytesOf),
-  hexWrite: (view, text, offset, length) => write(view, text, offset, length, hexBytesOf, 1),
-  ucs2Write: (view, text, offset, length) => write(view, text, offset, length, ucs2BytesOf, 2),
-  base64Write: (view, text, offset, length) => write(view, text, offset, length, base64BytesOf, 1),
-  base64urlWrite: (view, text, offset, length) => write(view, text, offset, length, base64BytesOf, 1),
+  asciiWriteStatic: (view, text, offset, length) => write(view, text, offset, length, "ascii"),
+  latin1WriteStatic: (view, text, offset, length) => write(view, text, offset, length, "latin1"),
+  utf8WriteStatic: (view, text, offset, length) => write(view, text, offset, length, "utf8"),
+  hexWrite: (view, text, offset, length) => write(view, text, offset, length, "hex"),
+  ucs2Write: (view, text, offset, length) => write(view, text, offset, length, "utf16le"),
+  base64Write: (view, text, offset, length) => write(view, text, offset, length, "base64"),
+  base64urlWrite: (view, text, offset, length) => write(view, text, offset, length, "base64url"),
 
-  byteLengthUtf8: (text) => utf8BytesOf(text).length,
+  byteLengthUtf8: utf8LengthOf,
   stringLengthUtf8: (value) => utf8Of(contentOf(value)).length,
   isAscii: (value) => contentOf(value).every((byte) => byte < 128),
   isUtf8: (value) => validUtf8(contentOf(value)),
-  btoa: (input) => (/[^\0-\xff]/.test(input) ? -1 : base64Of(latin1BytesOf(input), BASE64, "=")),
+  btoa: (input) => (/[^\0-\xff]/.test(input) ? -1 : base64Of(latin1BytesOf(input), false)),
   atob,
 
   compare: (left, right) => compareBytes(bytesOf(left), bytesOf(right)),
@@ -318,7 +148,7 @@ module.exports = {
     if (start === end) return undefined;
     const pattern =
       typeof value === "string"
-        ? encodedBy(encoding === undefined ? "utf8" : `${encoding}`.toLowerCase(), value)
+        ? encode(value, encodingOf(encoding) ?? "utf8")
         : ArrayBuffer.isView(value)
           ? bytesOf(value).slice()
           : [value & 255];
@@ -327,13 +157,13 @@ module.exports = {
     return undefined;
   },
   indexOfNumber: (view, value, offset, forward, end) =>
-    indexOfBytes(view, [value & 255], offset, forward, end, 1, false),
+    indexOfBytes(bytesOf(view), [value & 255], offset, forward, end, 1, false),
   indexOfBuffer: (view, value, offset, encoding, forward, end) =>
-    indexOfBytes(view, bytesOf(value), offset, forward, end, encoding === UTF16LE ? 2 : 1, false),
+    indexOfBytes(bytesOf(view), bytesOf(value), offset, forward, end, encoding === UTF16LE ? 2 : 1, false),
   indexOfString(view, value, offset, encoding, forward, end) {
     const needle =
       encoding === UTF16LE ? ucs2BytesOf(value) : encoding === UTF8 ? utf8BytesOf(value) : latin1BytesOf(value);
-    return indexOfBytes(view, needle, offset, forward, end, encoding === UTF16LE ? 2 : 1, true);
+    return indexOfBytes(bytesOf(view), needle, offset, forward, end, encoding === UTF16LE ? 2 : 1, true);
   },
   swap16: (view) => swap(view, 2),
   swap32: (view) => swap(view, 4),

@@ -4,8 +4,8 @@ import { instructionsUsing } from "../analysis/function-uses.js";
 import { namedBy } from "../analysis/known-callers.js";
 import { calledUnit } from "../analysis/parameter-guesses.js";
 import {
-  calledIntrinsic,
   forEachBodyInstruction,
+  initializesFunction,
   isPlainCarrier,
   isView,
   matchesLiftedSignature,
@@ -38,11 +38,6 @@ interface Declaration {
 /** Passing the same function again as an argument can expose its identity inside the call. */
 function onlyAsSelf(user: IrInstr, id: IrValueId): user is IrInstrCall {
   return user.kind === "call" && user.args[0] === id && user.args.lastIndexOf(id) === 0;
-}
-
-function initializesFunction(instr: IrInstr): boolean {
-  const name = calledIntrinsic(instr);
-  return name === "js.object.init-source-function" || name === "js.object.init-function";
 }
 
 /** Stop before any code can observe a cell, including through a callback. Only fresh local cells participate. */
@@ -123,6 +118,8 @@ export class ClosureUses {
   readonly #bodies = new Map<IrUnitId, IrFunction>();
   readonly #calls = new Map<IrUnitId, number>();
   readonly #creations = new Map<IrUnitId, IrInstrClosureNew | null>();
+  /** (#10748) The environments of bodies that no closure names, as they are versions of one that a closure does. */
+  readonly #ofVersions: readonly NonNullable<IrFunction["closureSubtype"]>[];
   readonly #uses = new Map<IrFunction, ReturnType<typeof bodyUses>>();
 
   constructor(functions: readonly IrFunction[]) {
@@ -137,6 +134,9 @@ export class ClosureUses {
         else this.#calls.set(id, i.kind === "call" ? (this.#calls.get(id) ?? 0) + 1 : Infinity);
       });
     }
+    this.#ofVersions = functions.flatMap(({ closureSubtype, unitId }) =>
+      closureSubtype && !this.#creations.has(unitId) ? [closureSubtype] : [],
+    );
   }
 
   #of(fn: IrFunction) {
@@ -157,6 +157,10 @@ export class ClosureUses {
       make.hostOneShot ||
       make.domCallbackAuthority
     )
+      return undefined;
+    // A new layout would have to reach the versions as well.
+    const { closureSubtype } = body;
+    if (this.#ofVersions.some((layout) => preparedIrDataMismatch(layout, closureSubtype) === undefined))
       return undefined;
     return matchesLiftedSignature(body, make.signature) ? body : undefined;
   }

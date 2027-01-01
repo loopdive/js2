@@ -24,6 +24,7 @@ import { type FindTypes, ownChecker } from "./own-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
+import { innermostNode } from "../shared/syntax-nodes.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
 import { shadowedLibTypes, withoutLibTypes } from "./shadowed-lib-types.js";
 import { sourceProgram, type OwnProgram, type SourceProgram } from "./source-program.js";
@@ -605,15 +606,6 @@ export function buildDenoEnvDtsForSource(source: string): string | undefined {
 /** The `Deno` stdio streams js2wasm natively lowers (deno-api.ts). */
 const DENO_STDIO_STREAMS = new Set(["stdin", "stdout", "stderr"]);
 
-/** Innermost AST node whose span contains `pos` (used to inspect a diagnostic site). */
-function findNodeAtPosition(sf: ts.SourceFile, pos: number): ts.Node | undefined {
-  function recurse(node: ts.Node): ts.Node | undefined {
-    if (pos < node.getStart(sf) || pos >= node.getEnd()) return undefined;
-    return ts.forEachChild(node, recurse) ?? node;
-  }
-  return recurse(sf);
-}
-
 /**
  * #2815 — js2wasm natively recognizes the ambient `Deno.{stdin,stdout,stderr}`
  * synchronous-stdio surface and lowers it to WASI fd IO (src/codegen/deno-api.ts),
@@ -635,7 +627,7 @@ function isRecognizedDenoStdioNotFound(diag: ts.Diagnostic): boolean {
   if (!text.includes("'Deno'")) return false;
   const sf = diag.file;
   if (!sf || diag.start === undefined) return false;
-  const node = findNodeAtPosition(sf, diag.start);
+  const node = innermostNode(sf, diag.start);
   if (!node || !ts.isIdentifier(node) || node.text !== "Deno") return false;
   const parent = node.parent;
   return (

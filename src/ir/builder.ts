@@ -57,6 +57,7 @@ import type { Instr, ValType } from "./types.js";
 import type { RareArm } from "../wasm/model/instructions.js";
 import type { IrCountedStringAppendSiteId } from "./strings/counted-string-append-provenance.js";
 import { irBool } from "./numeric/boolean-brand.js";
+import { Int32Sources } from "./numeric/int32-sources.js";
 // #3954 phase 1 — the builder's payload-shape question ("does this partition
 // have a payload, and of what shape?") is a `TagDomain` question.
 // #3954 phase 3 (W5) — the builder now HOLDS its domain (constructor arg,
@@ -112,10 +113,7 @@ export class IrFunctionBuilder {
   private readonly params: IrParam[] = [];
   private readonly finished: IrBlock[] = [];
   private readonly valueTypes = new Map<IrValueId, IrType>();
-  // Exact i32 values widened to f64. SSA values are immutable, so a later
-  // truncation of the widened result can always recover the original i32 even
-  // when unrelated instructions were emitted between the two conversions.
-  private readonly exactI32Widenings = new Map<IrValueId, IrValueId>();
+  readonly int32s = new Int32Sources(this);
   private current: OpenBlock | null = null;
   // Block IDs are assigned from a monotonic counter rather than from
   // `finished.length`, so forward references (br_if with a not-yet-opened
@@ -319,7 +317,9 @@ export class IrFunctionBuilder {
 
   emitConst(value: IrConst, resultType: IrType): IrValueId {
     const result = this.produce({ kind: "const", value }, resultType);
-    if (value.kind === "f64") this.quietNumbers.add(result);
+    if (value.kind !== "f64") return result;
+    this.quietNumbers.add(result);
+    this.int32s.noteConstant(result, value.value);
     return result;
   }
 
@@ -397,6 +397,7 @@ export class IrFunctionBuilder {
     const operand = (value: IrValueId): IrValueId => (NAN_BLIND_OPERATORS.has(op) ? this.beforeQuiet(value) : value);
     this.pushInstr({ kind: "binary", op, lhs: operand(lhs), rhs: operand(rhs), result, resultType });
     if (QUIET_OPERATORS.has(op)) this.quietNumbers.add(result);
+    this.int32s.noteBinary(result, op, lhs, rhs);
     return result;
   }
 
@@ -410,15 +411,14 @@ export class IrFunctionBuilder {
     // Without this cancellation the single most common consumer — an array
     // index, `arr[i]` — would pay `convert` + `trunc_sat` where it used to pay
     // just `trunc_sat`, i.e. the promotion would PESSIMIZE indexed loops.
-    //
     if (op === "i32.trunc_sat_f64_s") {
-      const exactI32 = this.exactI32Widenings.get(rand);
+      const exactI32 = this.int32s.wordOf(rand);
       if (exactI32 !== undefined) return exactI32;
     }
     const result = this.freshValue(resultType);
     const operand = NAN_BLIND_OPERATORS.has(op) ? this.beforeQuiet(rand) : rand;
     this.pushInstr({ kind: "unary", op, rand: operand, result, resultType });
-    if (op === "f64.convert_i32_s") this.exactI32Widenings.set(result, rand);
+    if (op === "f64.convert_i32_s") this.int32s.noteWidened(result, rand);
     if (QUIET_OPERATORS.has(op)) this.quietNumbers.add(result);
     return result;
   }
@@ -456,15 +456,10 @@ export class IrFunctionBuilder {
    * post-block `local.set` binds the if-instr's result to whichever
    * carrier ran.
    */
-  emitIfElse(
-    args: Pick<IrInstrIf, "cond" | "then" | "thenValue" | "else" | "elseValue" | "rare"> & { resultType: IrType },
-  ): IrValueId {
-    const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
-    const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
-    return this.produce(
-      { kind: "if", cond: args.cond, then, thenValue, else: orElse, elseValue, ...(args.rare && { rare: args.rare }) },
-      args.resultType,
-    );
+  emitIfElse({ resultType, ...given }: InstrInput<"if"> & { resultType: IrType }): IrValueId {
+    const [then, thenValue] = this.madeInArm(given.then, given.thenValue);
+    const [orElse, elseValue] = this.madeInArm(given.else, given.elseValue);
+    return this.produce({ kind: "if", ...given, then, thenValue, else: orElse, elseValue }, resultType);
   }
 
   /**
@@ -478,6 +473,7 @@ export class IrFunctionBuilder {
     orElse: () => IrValueId,
     resultType: IrType,
     rare?: RareArm,
+    fillsCache?: true,
   ): IrValueId {
     let thenValue!: IrValueId;
     const thenBody = this.collectBodyInstrs(() => {
@@ -487,7 +483,8 @@ export class IrFunctionBuilder {
     const elseBody = this.collectBodyInstrs(() => {
       elseValue = orElse();
     });
-    return this.emitIfElse({ cond, then: thenBody, thenValue, else: elseBody, elseValue, resultType, rare });
+    const marks = { ...(rare && { rare }), ...(fillsCache && { fillsCache }) };
+    return this.emitIfElse({ cond, then: thenBody, thenValue, else: elseBody, elseValue, resultType, ...marks });
   }
 
   // --- string ops (#1169a) ------------------------------------------------
@@ -674,9 +671,6 @@ export class IrFunctionBuilder {
 
   private beforeQuiet = (value: IrValueId): IrValueId => this.quieted.get(value) ?? value;
 
-  /** (#9115) The i32 that the f64 `value` was widened from. */
-  wordOf = (value: IrValueId): IrValueId | undefined => this.exactI32Widenings.get(value);
-
   private returned = (value: IrValueId | null): IrValueId | null => value;
 
   /** (#9045) Every later return gives what `convert` makes of its value: the function's result, or null for none. */
@@ -835,9 +829,9 @@ export class IrFunctionBuilder {
     return this.produce(this.#onDynamic({ kind: "dyn.string_carrier", value }), irString);
   }
 
-  /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */
-  emitDynConstruct(callee: IrValueId, args: readonly IrValueId[]): IrValueId {
-    return this.produce(this.#onDynamic({ kind: "dyn.construct", callee, args: [...args] }), irDynamic());
+  emitDynConstruct(callee: IrValueId, args: readonly IrValueId[], privateKeys = false): IrValueId {
+    const hint = privateKeys ? { privateKeys: true as const } : {};
+    return this.produce(this.#onDynamic({ kind: "dyn.construct", callee, args: [...args], ...hint }), irDynamic());
   }
 
   /**
@@ -1577,9 +1571,9 @@ export class IrFunctionBuilder {
     return this.produce({ kind: "buffer.get", buffer, index }, irVal({ kind: BUFFER_LAYOUTS[buffer.element].value }));
   }
 
-  /** The number buffer as a value. */
-  emitBufferValue(buffer: IrNumberBuffer): IrValueId {
-    return this.produce({ kind: "buffer.value", buffer }, typedArrayType(buffer));
+  /** The number buffer as a value: a vector, or the array of a class that is no more than its elements. */
+  emitBufferValue(buffer: IrNumberBuffer, type = typedArrayType(buffer)): IrValueId {
+    return this.produce({ kind: "buffer.value", buffer }, type);
   }
 
   /** Store into an element the number buffer has. */

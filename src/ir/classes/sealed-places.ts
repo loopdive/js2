@@ -3,12 +3,8 @@
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 import { functionAround } from "./general-uses.js";
-
-export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-
-export const isAccess = (node: ts.Node): node is Access =>
-  api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node);
 
 export interface Places {
   readonly accesses: readonly Access[];
@@ -54,3 +50,12 @@ export function placesIn(...codes: readonly ts.Node[]): Places {
   codes.forEach(visit);
   return { accesses, parts, fields, constructions, literals, calls, addends, instanceTests, newTargets };
 }
+
+/** What `at` gives for each of the nodes, where it gives something. */
+export const found = <N extends ts.Node, V>(nodes: readonly N[], at: (node: N) => V | undefined): ReadonlyMap<N, V> =>
+  new Map(
+    nodes.flatMap((node) => {
+      const value = at(node);
+      return value === undefined ? [] : [[node, value] as const];
+    }),
+  );

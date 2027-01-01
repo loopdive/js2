@@ -7,24 +7,26 @@
  * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
+import type ts from "typescript";
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { throwIfNullish } from "./present-values.js";
+import { namedKey, readNamed, storeNamed } from "../dynamic/named-keys.js";
+import { throwUnlessInstance } from "./present-values.js";
+import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
-import type { SealedCallable } from "./sealed-callables.js";
+import type { SealedCallable, SealedSource } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
   instanceOf,
   intoContent,
   isInstance,
-  isReference,
   provenInstance,
   unboxed,
   valueType,
@@ -39,17 +41,20 @@ interface Slot {
 /** (#9512) Or the getter or setter that the access runs instead. */
 type Place = Slot | { readonly shape: IrClassShape; readonly accessor: SealedCallable };
 
-export const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
-  builder.emitBox(builder.emitStringConst(key), irDynamic(JS_TAG_IDS.String));
-
 /** A slot's content as the site's value. */
 const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
-  fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
+  fromContent(builder, builder.emitClassGet(instance, propertySlot(key), storage.type), storage);
+
+/** Who has homes: a constructor of structs, or (#9698) the code of one that `new` runs directly on general objects. */
+export type HomeOwner = SealedConstructor | SealedSource;
 
 /** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
 export interface SealedHomes {
-  prototype(maker: SealedConstructor): IrGlobalRef | undefined;
+  prototype(maker: HomeOwner): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
+  property(property: KeptProperty): KeptHome | undefined;
+  /** The home of the property that the assignment to `access` gives a value. */
+  stored(access: ts.Node): KeptHome | undefined;
 }
 
 /** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
@@ -59,14 +64,15 @@ export function kept(
   make: () => IrValueId,
   isThere: (value: IrValueId) => IrValueId = (value) =>
     builder.emitDynEq(value, builder.emitDynUndefined(), { loose: true, negate: true }),
+  type: IrType = irDynamic(),
 ): IrValueId {
-  const value = builder.emitGlobalGet(home, irDynamic());
+  const value = builder.emitGlobalGet(home, type);
   const makeOnce = () => {
     const first = make();
     builder.emitGlobalSet(home, first);
     return first;
   };
-  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, irDynamic());
+  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type, undefined, true);
 }
 
 /** Where an access finds its key. `count`: how many classes to tell apart, one where all have the key in one place. */
@@ -84,6 +90,8 @@ interface Alternative {
 
 /** The operations at an access whose receiver has a struct. An element access always gives the dynamic value of its `key`. */
 export interface MemberSite {
+  /** (#9698) Its read finds the element without the value of the key. */
+  readonly knowsKey?: boolean;
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
   readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
@@ -108,6 +116,31 @@ export class MissingMember implements MemberSite {
   }
 }
 
+/** (#10719) An element access whose key can be several names, by the member that each of them is. */
+export class NamedMembers implements MemberSite {
+  readonly #names: readonly string[];
+
+  constructor(private readonly members: ReadonlyMap<string, SealedMember>) {
+    this.#names = [...members.keys()];
+  }
+
+  read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
+    return readNamed(builder, boxed(builder, key!), this.#names, (name) =>
+      this.members.get(name)!.readDynamic(builder, receiver),
+    );
+  }
+
+  readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
+    return this.read(builder, receiver, key);
+  }
+
+  write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void {
+    storeNamed(builder, boxed(builder, key!), this.#names, (name) =>
+      this.members.get(name)!.write(builder, receiver, value, sloppy),
+    );
+  }
+}
+
 /** A member access that instances of sealed constructors reach. */
 export class SealedMember implements MemberSite {
   constructor(
@@ -120,8 +153,7 @@ export class SealedMember implements MemberSite {
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { key, getters, hasOtherReceivers } = this.access;
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
-    if (this.seesNullish(builder, receiver))
-      return this.present().read(builder, throwIfNullish(builder, receiver, get));
+    if (this.isNullishOrProven()) return this.present().read(builder, this.instance(builder, receiver, get));
     const { places, count } = this.placesOf(getters);
     const own = places.map((place, index) => this.alternativeAt(builder, receiver, place, this.isLast(index, count)));
     const found = own.length > 0 ? own : this.inherited(builder, receiver);
@@ -181,8 +213,8 @@ export class SealedMember implements MemberSite {
     const { key, setters } = this.access;
     const set = (target: IrValueId) =>
       builder.emitDynMemberSet(target, namedKey(builder, key), boxed(builder, value), sloppy);
-    if (this.seesNullish(builder, receiver)) {
-      const present = throwIfNullish(builder, receiver, () => set(receiver));
+    if (this.isNullishOrProven()) {
+      const present = this.instance(builder, receiver, () => set(receiver));
       this.present().write(builder, present, value, sloppy);
       return;
     }
@@ -201,7 +233,7 @@ export class SealedMember implements MemberSite {
           return;
         }
         const content = intoContent(builder, value, place.storage);
-        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), slotOf(key), content);
+        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), propertySlot(key), content);
       };
       if (isLast) {
         own();
@@ -214,10 +246,15 @@ export class SealedMember implements MemberSite {
     from(0);
   }
 
-  /** Whether the receiver can be null or undefined and is known as a reference, so that a test here shows it. */
-  private seesNullish(builder: IrFunctionBuilder, receiver: IrValueId): boolean {
+  /** Whether the receiver can be null or undefined, but nothing else that is no instance. */
+  private isNullishOrProven(): boolean {
     const { mayBeNullish, hasOtherReceivers } = this.access;
-    return mayBeNullish && !hasOtherReceivers && isReference(builder, receiver);
+    return mayBeNullish && !hasOtherReceivers;
+  }
+
+  /** The receiver, once `operation` has thrown for null and undefined. */
+  private instance(builder: IrFunctionBuilder, receiver: IrValueId, operation: () => void): IrValueId {
+    return throwUnlessInstance(builder, receiver, this.shapes.commonOf(this.access.receivers), operation);
   }
 
   /** The access of a receiver that is neither. */

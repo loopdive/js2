@@ -119,7 +119,7 @@ async function instantiate(bytes: Uint8Array): Promise<(...values: number[]) => 
   const instance = await WebAssembly.instantiate(new WebAssembly.Module(Uint8Array.from(bytes)), {});
   return instance.exports.invoke as (...values: number[]) => number;
 }
-const scratch: int32.WasmInt32CoercionScratch = { bits: 3, exponent: 4, sign: 5 };
+const scratch: int32.WasmInt32CoercionScratch = { input: 3, exponent: 4, sign: 5 };
 const intEdges = [
   0,
   -0,
@@ -202,6 +202,7 @@ function integerBinary(owner: typeof int32, mode: IntegerMode) {
     name: `scratch_${i}`,
     type: { kind: "i64" },
   }));
+  locals[scratch.input - params] = { name: "input", type: { kind: "f64" } };
   if (mode === "imul") locals[7 - params] = { name: "rhs", type: { kind: "i32" } };
   return binary(params, { kind: mode === "coercion" ? "i32" : "f64" }, locals, integerBody(owner, mode));
 }
@@ -219,14 +220,12 @@ describe("exact emitted integer operations", () => {
         expect(body.slice(-3)).toEqual([{ op: "local.get", index: 7 }, { op: "i32.mul" }, { op: "f64.convert_i32_s" }]);
     },
   );
-  it("tries an int32 first, then converts in hardware below 2**31 and 2**63 and shifts the significand from there on", () => {
+  it("tries an int32 first, then truncates to an int64, and shifts the significand where that is the greatest or the least one", () => {
     const out: Instr[] = [];
     int32.emitWasmInt32Coercion(out, scratch);
     const word = [{ op: "local.get", index: 5 }, { op: "i32.wrap_i64" }];
     expect(out.slice(0, -1)).toEqual([
-      { op: "i64.reinterpret_f64" },
       { op: "local.tee", index: 3 },
-      { op: "f64.reinterpret_i64" },
       { op: "f64.const", value: 2 ** 52 + 2 ** 51 },
       { op: "f64.add" },
       { op: "i64.reinterpret_f64" },
@@ -234,7 +233,6 @@ describe("exact emitted integer operations", () => {
       ...word,
       { op: "f64.convert_i32_s" },
       { op: "local.get", index: 3 },
-      { op: "f64.reinterpret_i64" },
       { op: "f64.eq" },
     ]);
     const choice = out.at(-1);
@@ -242,33 +240,29 @@ describe("exact emitted integer operations", () => {
     expect(choice.then).toEqual(word);
     expect(choice.else!.slice(0, -1)).toEqual([
       { op: "local.get", index: 3 },
-      { op: "i64.const", value: 52n },
-      { op: "i64.shr_u" },
-      { op: "i64.const", value: 0x7ffn },
-      { op: "i64.and" },
-      { op: "local.set", index: 4 },
-      { op: "local.get", index: 4 },
-      { op: "i64.const", value: 1054n },
+      { op: "i64.trunc_sat_f64_s" },
+      { op: "local.tee", index: 5 },
+      { op: "i64.const", value: -(2n ** 63n) + 1n },
+      { op: "i64.add" },
+      { op: "i64.const", value: 2n },
       { op: "i64.lt_u" },
     ]);
     expect(choice.else!.at(-1)).toMatchObject({
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: 3 }, { op: "f64.reinterpret_i64" }, { op: "i32.trunc_f64_s" }],
-      else: [
-        { op: "local.get", index: 4 },
-        { op: "i64.const", value: 1086n },
+      then: [
+        { op: "local.get", index: 3 },
+        { op: "i64.reinterpret_f64" },
+        { op: "i64.const", value: 52n },
+        { op: "i64.shr_u" },
+        { op: "i64.const", value: 0x7ffn },
+        { op: "i64.and" },
+        { op: "local.tee", index: 4 },
+        { op: "i64.const", value: 1107n },
         { op: "i64.lt_u" },
-        {
-          op: "if",
-          then: [
-            { op: "local.get", index: 3 },
-            { op: "f64.reinterpret_i64" },
-            { op: "i64.trunc_f64_s" },
-            { op: "i32.wrap_i64" },
-          ],
-        },
+        { op: "if", else: [{ op: "i32.const", value: 0 }] },
       ],
+      else: word,
     });
   });
   it("takes an i32 that was just widened, or a constant, as it is", () => {

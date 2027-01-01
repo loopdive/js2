@@ -58,6 +58,7 @@ import {
   wellKnownSymbolOf,
 } from "./dynamic-symbol.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import { COLLECTION_KEY_METHODS } from "../../shared/contracts/keyed-collections.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
@@ -86,7 +87,7 @@ import {
   whereIndex,
   type PropertyName,
 } from "./dynamic-index-operations.js";
-import { typedElementOr } from "./dynamic-typed-element-sites.js";
+import { mayBeTypedLength, typedElementOr, typedLengthOr } from "./dynamic-typed-element-sites.js";
 import type { OwnPropertyKey } from "./own-property-guards.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
@@ -422,26 +423,26 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   return namedRead(b, member, constant, result);
 }
 
+/** The quick read that most likely finds the property `name` of `recv`, where one is worth a try. */
+function likelyRead(b: MemberAccessBuilders, recv: IrValueId, name: string): ReadProbe | undefined {
+  const kinds = b.kindsOf(recv);
+  if (name === "isArray" && realmConstructorOf(recv, b.definitions)?.name === "Array" && !forcesMiss())
+    return "js.object.try-read-array-test";
+  if (NATIVE_STRING_METHOD_NAMES.has(name) && kinds.includes("string") && heldPrototype(b, "string") !== undefined)
+    return "js.object.try-read-string-prototype-data";
+  if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function"))
+    return "js.object.try-read-function-prototype-data";
+  if (COLLECTION_KEY_METHODS.has(name) && kinds.includes("object") && b.objects.realmFamilies.has("collection"))
+    return "js.object.try-read-collection-method";
+  return undefined;
+}
+
 /** The read of a constant key off a receiver of any kind. */
 function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
-  const kinds = b.kindsOf(member.recv);
-  let probe: ReadProbe;
-  if (name === "isArray" && realmConstructorOf(member.recv, b.definitions)?.name === "Array" && !forcesMiss()) {
-    probe = "js.object.try-read-array-test";
-  } else if (
-    NATIVE_STRING_METHOD_NAMES.has(name) &&
-    kinds.includes("string") &&
-    heldPrototype(b, "string") !== undefined
-  ) {
-    probe = "js.object.try-read-string-prototype-data";
-  } else if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function")) {
-    probe = "js.object.try-read-function-prototype-data";
-  } else {
-    return [...prelude, ...ordinary(result)];
-  }
-  return [...prelude, ...probeRead(b, probe, member.recv, key, ordinary)(result)];
+  const probe = likelyRead(b, member.recv, name);
+  return [...prelude, ...(probe ? probeRead(b, probe, member.recv, key, ordinary) : ordinary)(result)];
 }
 
 /** (#9600) The body of the shared function of the read of the property `name`, whose call is `instr`. */
@@ -492,6 +493,7 @@ function constantRead(
   const readsGlobal = b.definitions.get(instr.recv)?.kind === "dyn.global_object";
   const errorStatic = b.errors && !readsGlobal && V8_ERROR_KEYS.has(name);
   const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
+  const typedLength = mayBeTypedLength(b, name);
   const plain: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -512,7 +514,10 @@ function constantRead(
     },
     nullish: (kind, r, throwTypeError) => throwTypeError({ access: "read", kind, name }, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
-    object: (r, abort) => objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, r, abort),
+    object: (r, abort) => {
+      const read: Arm = (s) => objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, s, abort);
+      return (typedLength ? typedLengthOr(b, instr, instr.recv, read) : read)(r);
+    },
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -550,12 +555,13 @@ function constantRead(
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's
   // `description` and (#8827) V8's own keys of Error. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
-  // first test keeps out.
+  // first test keeps out. A `length` that may be a TypedArray's asks for that first.
   // An object or a function (`this` of sloppy code) is its own base.
   const ownBase = kinds.every((kind) => IS_OBJECT[kind]);
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     !errorStatic &&
+    !typedLength &&
     kinds.includes("object") &&
     !kinds.includes("proxy") &&
     name !== "arguments" &&

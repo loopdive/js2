@@ -47,8 +47,10 @@ export interface WideCalls {
 export type WideAccess =
   | { readonly kind: "get"; readonly get: number; readonly receiver: number }
   | { readonly kind: "probe" }
+  | { readonly kind: "ownWrite" }
   | { readonly kind: "set" }
-  | { readonly kind: "define" };
+  | { readonly kind: "define" }
+  | { readonly kind: "parsed" };
 
 /** The parameters of every operation start with the object and the key. The value and the last operand follow. */
 const [OBJECT, KEY, VALUE, LAST] = [0, 1, 2, 3];
@@ -92,14 +94,26 @@ export function readBody(
   at: Locals,
   calls: Pick<WideCalls, "slot">,
   access: Extract<WideAccess, { kind: "get" | "probe" }>,
-  literal?: { readonly found: readonly NeutralInstr[]; readonly parent: number; readonly probe: NeutralInstr },
+  literal?: {
+    readonly found: readonly NeutralInstr[];
+    readonly loaded: readonly NeutralInstr[];
+    /** Looks into the table of the prototype before the general Get does. */
+    readonly inherited?: { readonly parent: number; readonly probe: NeutralInstr };
+  },
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
-  const inherited = literal
-    ? [tee(literal.parent), isNull, miss, literal.probe, get(literal.parent)]
+  const table = literal?.inherited;
+  const inherited = table
+    ? [tee(table.parent), isNull, miss, table.probe, get(table.parent)]
     : [isNull, miss, ...proto];
   return [
-    ...findSlot(d, at, calls, [...(literal?.found ?? []), ...loadWideValue(d, at.owner, at.slot)], 0),
+    ...findSlot(
+      d,
+      at,
+      calls,
+      [...(literal?.found ?? []), ...loadWideValue(d, at.owner, at.slot), ...(literal?.loaded ?? [])],
+      0,
+    ),
     ...(access.kind === "probe"
       ? [objectNull(ANY_OBJECT)]
       : [...proto, ...inherited, get(KEY), get(access.receiver), call(access.get)]),
@@ -112,7 +126,7 @@ export function writeBody(
   d: WideLayout,
   at: Locals,
   calls: WideCalls,
-  access: Extract<WideAccess, { kind: "set" | "define" }>,
+  access: Extract<WideAccess, { kind: "set" | "define" | "parsed" }>,
   { found, appended }: Record<"found" | "appended", readonly NeutralInstr[]> = { found: [], appended: [] },
 ): NeutralInstr[] {
   const answer = access.kind === "set" ? [n(1)] : [];
@@ -156,8 +170,11 @@ export function writeBody(
 const LAST_OPERAND = {
   get: () => [],
   probe: () => [],
+  ownWrite: () => [],
   set: (d) => [get(LAST), objectIs(d.record), eqz, miss, get(LAST), comparable, ...matchesReference(OBJECT), eqz, miss],
   define: () => [get(LAST), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss],
+  // The parser defines plain data only.
+  parsed: () => [],
 } satisfies Record<WideAccess["kind"], (d: WideLayout) => NeutralInstr[]>;
 
 /** Literal accesses only take hashed strings. A computed symbol keeps its identity and uses the ordinary table's hash. */
@@ -185,7 +202,14 @@ export function wideAccess(
 ): WasmFunction<NeutralInstr> {
   const { at, locals } = accessLocals(d, arity + fn.locals.length);
   const body =
-    access.kind === "get" || access.kind === "probe" ? readBody(d, at, calls, access) : writeBody(d, at, calls, access);
+    access.kind === "get" || access.kind === "probe"
+      ? readBody(d, at, calls, access)
+      : access.kind === "ownWrite"
+        ? // An exact live own slot is writable data and shadows even a missing builtin.
+          // A miss must never
+          // append or call an inherited setter in this conditional operation.
+          findSlot(d, at, calls, [...storeWideValue(d, at.owner, at.slot, VALUE), n(1)], 0)
+        : writeBody(d, at, calls, access);
   return {
     ...fn,
     locals: [...fn.locals, ...locals],

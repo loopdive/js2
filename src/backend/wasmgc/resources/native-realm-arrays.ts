@@ -21,6 +21,7 @@ import {
   buildPop,
   buildPush,
   buildShift,
+  buildUnshift,
 } from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
 import {
   buildForInKeysDefinition,
@@ -55,14 +56,14 @@ import {
 } from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
 import type { FuncHandle, GlobalHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import {
-  FUNCTION_PROTOTYPE_ID,
-  GLOBAL_OBJECT_ID,
-  OBJECT_PROTOTYPE_ID,
-} from "../../../runtime/contracts/native-realm-catalog.js";
+import { GLOBAL_OBJECT_ID, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, STRING_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
-import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  builtinTypeError,
+  builtinUndefined,
+  readBuiltinRealmGlobal,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
   buildArrayLiteralDefinition,
@@ -123,11 +124,14 @@ export interface ArrayReadSlots {
   readonly lengthEntry: number;
   readonly create?: number;
   readonly prototype?: number;
+  /** The general Set, where the program has one. */
+  readonly set?: number;
 }
 export function arrayReadSlots(
   tx: PhysicalModuleReservations,
   { dense, create }: NativeRealmArrays,
   objects: readonly { readonly id: string; readonly global: GlobalReservation }[],
+  set: number | undefined,
 ): ArrayReadSlots {
   const prototype = objects.find(({ id }) => id === "%Array.prototype%");
   return {
@@ -135,6 +139,7 @@ export function arrayReadSlots(
     lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
     create: tx.physicalIndex(create),
     ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
+    ...(set !== undefined && { set }),
   };
 }
 
@@ -423,10 +428,13 @@ const F64 = { kind: "f64" } as const;
 /** What an operation answers where it does not apply, and the type of its answers. */
 interface ArrayMiss {
   readonly type: ValType;
-  readonly miss: NeutralInstr;
+  readonly miss: NeutralInstr | "undefined";
 }
 const NULL_MISS: ArrayMiss = { type: EXTERNREF, miss: { op: "value.null" } };
-const missed = ({ miss }: ArrayMiss): SourceObjectDefinition => ({ locals: [], body: [miss] });
+const missed = ({ miss }: ArrayMiss, operands: () => BuiltinFunctionPrototypeOperands): SourceObjectDefinition => ({
+  locals: [],
+  body: miss === "undefined" ? builtinUndefined(operands()) : [miss],
+});
 
 /** An operation on a dense array, as a row or a helper: a program without arrays has none that it applies to. */
 const arrayOperation = (
@@ -440,15 +448,10 @@ const arrayOperation = (
   miss = NULL_MISS,
 ): NativeSourceObjectOperation => ({
   signature: { params, results: [miss.type] },
-  body: ({ kernel, arrays, values }, tx) =>
-    arrays
-      ? build(
-          arrays.dense,
-          () => nativeBuiltinFunctionOperands(tx, kernel),
-          values,
-          () => stringLayout(tx, kernel),
-        )
-      : missed(miss),
+  body: ({ kernel, arrays, values }, tx) => {
+    const operands = () => nativeBuiltinFunctionOperands(tx, kernel);
+    return arrays ? build(arrays.dense, operands, values, () => stringLayout(tx, kernel)) : missed(miss, operands);
+  },
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
@@ -457,6 +460,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
+  | "js.object.try-array-unshift-one"
   | "js.object.try-append-range"
   | "js.object.dense-elements"
   | "js.object.dense-length"
@@ -487,6 +491,9 @@ export const ARRAY_ACCESS_ROWS: Record<
     buildPush(denseArrayOperations(dense)),
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
+  "js.object.try-array-unshift-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
+    buildUnshift(denseArrayOperations(dense)),
+  ),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
   "js.object.try-append-range": arrayOperation(APPEND_RANGE_PARAMETERS, ({ types }) => buildAppendRange(types), {
     type: I32,
@@ -507,7 +514,11 @@ export const ARRAY_ACCESS_ROWS: Record<
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
     { type: F64, miss: { op: "f64.const", value: Number.NaN } },
   ),
-  "js.object.dense-element": arrayOperation([EXTERNREF, F64], ({ types }) => buildDenseElement(types)),
+  "js.object.dense-element": arrayOperation(
+    [EXTERNREF, I32],
+    ({ types }, operands) => buildDenseElement(types, builtinUndefined(operands())),
+    { type: EXTERNREF, miss: "undefined" },
+  ),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),
@@ -517,7 +528,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     body: ({ kernel, arrays }, tx, _records, [fieldRead]) =>
       arrays && fieldRead !== undefined
         ? buildBackwardArrayScan(nativeBuiltinFunctionOperands(tx, kernel), arrays.dense.types, fieldRead)
-        : missed(NULL_MISS),
+        : missed(NULL_MISS, () => nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.try-scope-scan-guard": {
     signature: { params: scopeScanGuardParameters<ValType>(EXTERNREF, I32), results: [I32] },

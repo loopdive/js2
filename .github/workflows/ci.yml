@@ -182,25 +182,8 @@ jobs:
       - name: Fetch main history without blobs (#7563)
         if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && github.event_name != 'push'))
         # Root tests cover every PR ahead of this one since the merge base with fresh main.
-        # The issue checks and ratchets also need the history. Fetching just commits and trees
-        # cut these transfers from 126 s to 30 s (#7563). Never select tests with missing history.
-        run: |
-          set -euo pipefail
-          fetch_history() {
-            local output rc=0
-            local -a fetch=(git fetch --no-tags --filter=blob:none "$@")
-            output=$("${fetch[@]}" 2>&1) || rc=$?
-            printf '%s\n' "$output"
-            if (( rc != 0 )) && [[ "$output" == *"bad pack header"* || "$output" == *"early EOF"* ]]; then
-              echo "::warning::Git transfer interrupted. Retrying once."
-              sleep 3
-              "${fetch[@]}"
-            else
-              return "$rc"
-            fi
-          }
-          fetch_history --depth=200 origin +refs/heads/main:refs/remotes/origin/main
-          fetch_history --deepen=200 origin "$GITHUB_SHA"
+        # The issue checks and ratchets also need the history.
+        run: scripts/fetch-main-history.sh "$GITHUB_SHA"
 
       - name: Select changed root test files (#3008/#7558)
         id: root_tests
@@ -440,16 +423,19 @@ jobs:
         # CHANGE-SCOPED AND SELF-CONTAINED: fails only when THIS change-set
         # grows a src file that was already over the 1,500 LOC threshold at
         # its own base (HEAD^1 of the synthetic merge commit — see the
-        # checkout's fetch-depth comment), newly crosses the threshold, or is
-        # net-additive beyond the total headroom. Scoping to the change-set's
+        # checkout's fetch-depth comment), newly crosses the threshold, is
+        # net-additive beyond the total headroom, or adds code lines to a
+        # layer of the compiler (#10761: middle, built-ins, output, as
+        # scripts/lib/layer-budget.mjs defines them). Scoping to the change-set's
         # own base keeps an unrelated main advance from wedging the
         # merge_group on a file the PR never touched (the #2808 wedge). The
         # committed baseline (scripts/loc-budget-baseline.json) is NOT read on
         # this path and PRs must NOT commit changes to it — the per-PR bump
         # merge-conflicted every open PR on every main advance (#3131; the
         # #2835 stack needed 4 re-merges for +12 LOC). Intentional growth is
-        # granted via a `loc-budget-allow:` frontmatter list in the PR's own
-        # plan/issues/*.md file. The god-file splits (#3103/#3104/…) never
+        # granted in the frontmatter of the PR's own plan/issues/*.md file: a
+        # `loc-budget-allow:` list for files, a `layer-budget-allow-<layer>:`
+        # count with a reason for a layer. The god-file splits (#3103/#3104/…) never
         # stick without this brake — see plan/log/compiler-consolidation-plan.md.
         run: pnpm run check:loc-budget
 
@@ -762,6 +748,45 @@ jobs:
           else
             echo "Requested cancellation of ${REQUESTED} Test262 sibling run(s)."
           fi
+
+  # (#10787) Writes on the PR how much longer its compiler takes than the one before it in the queue. For information
+  # only (project-lead decision of 2026-12-31): the job is no required check, and a failure of it does not fail the run.
+  compile-time:
+    name: compile time (report only)
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write # the comment
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # HEAD^1 is the entry before this one, or main.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Does the compiler differ from the base?
+        id: compiler
+        run: |
+          rc=0
+          git diff --quiet HEAD^1 HEAD -- src || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          echo "run=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.compiler.outputs.run == 'true'
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
+      - if: steps.compiler.outputs.run == 'true'
+        name: Compile the same programs with both compilers
+        run: |
+          git submodule update --init --checkout --depth 1 test262
+          npm run -s check:compile-time -- --base HEAD^1 --out "$RUNNER_TEMP/compile-time.md"
+      - if: steps.compiler.outputs.run == 'true'
+        name: Write the result on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/comment-compile-time.mjs "$RUNNER_TEMP/compile-time.md"
 
   # #4448 — Run the `tests/issue-*.test.ts` and `tests/ir/*.test.ts` files a PR
   # actually touches, plus a tiny pinned set. NO required check executes those

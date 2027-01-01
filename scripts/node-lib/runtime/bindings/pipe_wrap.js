@@ -5,6 +5,7 @@ const { library } = requireBuiltin;
 const files = library.internalBinding("fs/files");
 const nodes = library.internalBinding("fs/nodes");
 const { ListeningHandle } = library.internalBinding("net/connection");
+const { openOutside } = library.internalBinding("net/outside");
 const uv = library.internalBinding("uv");
 /** The servers by what is at their path; those whose name starts with a zero byte have no file. */
 const servers = new Map();
@@ -40,8 +41,9 @@ class Pipe extends ListeningHandle {
     return 0;
   }
   open(fd) {
+    if (library.ipcDescriptor === undefined) return openOutside(fd, this);
     if (this.ipc) {
-      if (fd !== library.ipcFd || library.ipcDescriptor === undefined) return uv.UV_EINVAL;
+      if (fd !== library.ipcFd) return uv.UV_EINVAL;
       library.ipcFd = undefined;
     } else if (!library.extraPipes?.has(fd)) return uv.UV_EINVAL;
     library.internalBinding("net/family").open(this, fd);

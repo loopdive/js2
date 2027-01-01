@@ -11,6 +11,7 @@ const DERIVED: Readonly<Record<string, string>> = {
   [ROOT]: "Exception GeneratorExit KeyboardInterrupt SystemExit",
   Exception:
     "ArithmeticError AssertionError AttributeError BufferError EOFError ImportError LookupError MemoryError NameError OSError ReferenceError RuntimeError StopAsyncIteration StopIteration SyntaxError SystemError TypeError ValueError Warning",
+  AttributeError: "dataclasses.FrozenInstanceError",
   ArithmeticError: "FloatingPointError OverflowError ZeroDivisionError",
   ImportError: "ModuleNotFoundError",
   LookupError: "IndexError KeyError",
@@ -29,13 +30,14 @@ const DERIVED: Readonly<Record<string, string>> = {
 
 /** The built-in exceptions that no class here can extend: more than their text is special about them. */
 const CLOSED: ReadonlySet<string> = new Set(
-  "GeneratorExit StopAsyncIteration StopIteration SystemExit UnicodeDecodeError UnicodeEncodeError UnicodeTranslateError json.decoder.JSONDecodeError".split(
+  "GeneratorExit StopAsyncIteration StopIteration SystemExit UnicodeDecodeError UnicodeEncodeError UnicodeTranslateError dataclasses.FrozenInstanceError json.decoder.JSONDecodeError".split(
     " ",
   ),
 );
 
 /** The exceptions of modules, by module and name, with the names in Python's own reports. */
 const OF_MODULES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  dataclasses: { FrozenInstanceError: "dataclasses.FrozenInstanceError" },
   json: { JSONDecodeError: "json.decoder.JSONDecodeError" },
 };
 
@@ -45,7 +47,7 @@ export const exceptionsOf = (module: string): readonly (readonly [string, string
 
 /** The built-in exceptions a program can raise: those whose message is the text they are raised with. */
 export const RAISED: readonly string[] =
-  "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError json.decoder.JSONDecodeError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
+  "ArithmeticError AssertionError AttributeError dataclasses.FrozenInstanceError Exception IndexError KeyError LookupError json.decoder.JSONDecodeError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
     " ",
   );
 
@@ -102,12 +104,7 @@ export const LIMITS: ReadonlyMap<string, string> = new Map([
 /** The full name of the exception that `expression` stands for. */
 function nameOf(body: PythonBody, expression: Expression): string | undefined {
   const { module } = body;
-  if (expression.kind === "attribute" && expression.object.kind === "name") {
-    const { name } = expression.object;
-    return module.imports.has(name) && !body.isOwnName(name)
-      ? module.library(name)?.exception(expression.name)
-      : undefined;
-  }
+  if (expression.kind === "attribute") return body.libraryNamed(expression.object)?.exception(expression.name);
   if (expression.kind !== "name" || body.isOwnName(expression.name)) return undefined;
   const { name } = expression;
   const own = module.exception(name);

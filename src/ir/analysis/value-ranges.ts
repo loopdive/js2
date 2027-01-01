@@ -41,6 +41,7 @@ import {
   type NumberRange,
 } from "./integer-range.js";
 import { rememberedByFunction } from "./function-answers.js";
+import { comparedNumbers, testedConversion } from "./index-variables.js";
 import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
@@ -327,7 +328,7 @@ export class IntegerRanges {
     const [lhs, rhs] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];
     const [left, right] = [this.found(lhs), this.found(rhs)];
     if (left === undefined || right === undefined) return undefined;
-    if (this.isExactTest(value, lhs, rhs)) return HOLDS;
+    if (this.isExactTest(value)) return HOLDS;
     const zerosAreAlike = this.areZerosAlike(value);
     // The remainder has the sign of its dividend, but for its zeros.
     if (zerosAreAlike && signedRemainderOf(value, defs) !== undefined) return left;
@@ -393,15 +394,19 @@ export class IntegerRanges {
       : int32Range(withoutNaN(this.rangeOfQuotient("f64.trunc", quotient, true)));
   }
 
-  /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
-  private isExactTest(value: IrValueId, whole: IrValueId, tested: IrValueId): boolean {
+  /**
+   * The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. (#10720) So they do
+   * for the bits of both sides, because a range has no `-0` where something tells it from 0.
+   */
+  private isExactTest(value: IrValueId): boolean {
     const { defs } = this;
-    if (defs.operationOf(value) !== Op["f64.eq"]) return false;
+    const compared = comparedNumbers(value, defs);
+    if (!compared) return false;
+    const [whole, tested] = compared;
     const range = this.rangeOf(tested);
     if (!range) return false;
     if (defs.operandUnder(Op["f64.trunc"], whole) === tested) return true;
-    const word = int32Range(range) && defs.operandUnder(Op["f64.convert_i32_s"], whole);
-    return word !== undefined && defs.operandUnder(Op["i32.trunc_sat_f64_s"], word) === tested;
+    return int32Range(range) !== undefined && testedConversion(value, defs) !== undefined;
   }
 
   private rangeOfRead(read: IrValueId): Found | undefined {

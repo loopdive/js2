@@ -25,7 +25,7 @@ import {
   settledPrototypes,
 } from "../analysis/object-flow/sealed-layouts.js";
 import { elementOf } from "./sealed-private-names.js";
-import { type CodeFacts, codeOf, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
+import { type CodeFacts, codeOf, hasNoCode, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
 /** A constructor function or a class whose instances are structs, or (#9433) an object literal whose objects are. */
 export interface SealedConstructor {
@@ -123,9 +123,9 @@ function isPlainConstructor(instance: AbstractObject, known: KnownTypes, code: C
 }
 
 /**
- * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes is not of a class,
- * does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it can be a proxy,
- * whose traps every access under it may run.
+ * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes comes after the
+ * first instance, does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it
+ * can be a proxy, whose traps every access under it may run.
  */
 function accessorsOf(
   instance: AbstractObject,
@@ -140,17 +140,11 @@ function accessorsOf(
     if (fieldNames(instance)!.includes(name)) return undefined;
     const above = accessorsAbove(instance, name);
     if (!above) return undefined;
-    const runsDirectly = (fn: AbstractObject | undefined): boolean =>
-      !fn || (isMemberOf(above.holder, fn, known) && hasPlainBody(fn, known, code));
-    if (!runsDirectly(above.accessors.get) || !runsDirectly(above.accessors.set)) return undefined;
-    accessors.set(name, above.accessors);
+    const runsDirectly = (fn: AbstractObject | undefined): boolean => !fn || hasPlainBody(fn, known, code);
+    if (!runsDirectly(above.get) || !runsDirectly(above.set)) return undefined;
+    accessors.set(name, above);
   }
   return accessors;
-}
-
-/** Whether the prototype has had the accessor from the definition of its class on. */
-function isMemberOf(prototype: AbstractObject, { origin: { at } }: AbstractObject, { flow }: KnownTypes): boolean {
-  return typeof at !== "string" && api.isAccessor(at) && flow.madeAt(at.parent, "prototype") === prototype;
 }
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
@@ -174,12 +168,13 @@ function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: Kn
     const givesNothing = api.isClassLike(fn) || isNothing(known.declared(fn as ts.ConstructorDeclaration));
     return givesNothing && hasPlainBody(each, known, code);
   };
+  const hasPlainCode = (each: AbstractObject): boolean => (each !== maker && hasNoCode(each)) || isPlain(each);
   const elements = classes.flatMap(privateElementsOf);
   // The analysis does not tell two private names with one text apart.
   const areApart =
     new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
   const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
-  return classes.length > 0 && classes.every(isPlain) && areApart && areFixed;
+  return classes.length > 0 && classes.every(hasPlainCode) && areApart && areFixed;
 }
 
 const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementDeclaration[] =>

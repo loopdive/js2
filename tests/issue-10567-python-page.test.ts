@@ -61,6 +61,16 @@ export function run(size: number): number { return python(size); }`,
     }
   });
 
+  it("ends the history of the pass rate with the results that the page shows", () => {
+    const history: { commit: string; timestamp: string; passed: number; total: number }[] =
+      results("cpython-history.json");
+    const { commit, cases } = results("cpython-tests.json");
+    expect(history.length).toBeGreaterThan(1);
+    expect(history.at(-1)).toMatchObject({ commit, passed: cases.passed, total: cases.total });
+    const times = history.map(({ timestamp }) => Date.parse(timestamp));
+    expect(times).toEqual(times.toSorted((a, b) => a - b));
+  });
+
   it("is linked from the homepage, and its links to the site exist", () => {
     expect(read("website/index.html")).toContain('href="./python/"');
     const page = read("website/python/index.html");

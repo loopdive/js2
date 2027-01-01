@@ -7,7 +7,7 @@ import { evaluation } from "../scripts/node-tests/eval-command.mts";
 import { withGuestMap } from "../scripts/node-tests/guest-package-map.mts";
 import { evalFlags } from "../src/shared/contracts/eval-command.js";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
-import { frames, program } from "./helpers/command-frames.js";
+import { frames, launch as launchRequest } from "./helpers/command-frames.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-live-map-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -17,7 +17,7 @@ const execArgv = ["--experimental-package-map=link/map.json", "--eval", "process
 const file = "/bin/js2";
 const command = { args: ["/main.cjs"], selfSpawn: file };
 const message = (packageMap?: unknown, args = execArgv) =>
-  program(JSON.stringify({ file, cwd, args: [file, ...args], envPairs: [], packageMap }));
+  launchRequest({ file, cwd, args: [file, ...args], envPairs: [], packageMap });
 const map = (url: string) => ({
   filename,
   source: JSON.stringify({
@@ -64,9 +64,11 @@ it.skipIf(!process.allowedNodeEnvironmentFlags.has("--experimental-package-map")
     const programs = await nodeCommandsApart(root, "main.cjs", children);
     expect(existsSync(join(root, "maps"))).toBe(false);
     for (const { command } of programs) {
-      const response = async (data?: unknown, args?: string[]) =>
-        JSON.parse(frames(await message(data, args), command)[0]!);
-      expect(await response()).toEqual({ readMap: "/app/link/map.json", out: 0, err: 0 });
+      const response = async (data?: unknown, args?: string[]) => {
+        const [reply, , , ended] = frames(await message(data, args), command);
+        return JSON.parse(ended || reply!);
+      };
+      expect(await response()).toEqual({ readMap: "/app/link/map.json" });
       expect(await response(first)).toMatchObject({ status: 17 });
       expect(await response(second)).toMatchObject({ status: 23 });
       expect(await response(first, ["-e", execArgv[2]!])).toMatchObject({ denied: true });
@@ -145,21 +147,19 @@ it.skipIf(!process.allowedNodeEnvironmentFlags.has("--experimental-package-map")
     for (const { command } of commands) {
       const launch = async (nodeOptions: string) =>
         frames(
-          await program(
-            JSON.stringify({
-              file,
-              cwd,
-              args: [file, ...execArgv],
-              envPairs: ["NODE_OPTIONS=" + nodeOptions],
-            }),
-          ),
+          await launchRequest({
+            file,
+            cwd,
+            args: [file, ...execArgv],
+            envPairs: ["NODE_OPTIONS=" + nodeOptions],
+          }),
           command,
         );
       for (const [index, child] of children.entries()) {
-        // The port omits empty streams. This child writes only to stderr.
-        const [header, stderr] = await launch(child.nodeOptions);
+        const [, stdout, stderr, header] = await launch(child.nodeOptions);
+        expect(stdout).toBe("");
         const info = JSON.parse(header!);
-        expect(info, stderr).toMatchObject({ status: index ? 23 : 17, out: 0, err: Buffer.byteLength(stderr!) });
+        expect(info, stderr).toMatchObject({ status: index ? 23 : 17 });
         if (index) expect(stderr?.match(/ExperimentalWarning: Package maps/g)).toHaveLength(1);
         else expect(stderr).toBe("");
       }

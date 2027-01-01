@@ -116,6 +116,12 @@ export interface PreparedProfileOptions {
    * Compilation does not train the profile or instantiate the module. */
   wasmBranchProfile?: import("../emit/branch-hints.js").WasmBranchProfile;
   /**
+   * (#10701) Runs the finished program on sample data, as V8 watches JavaScript run: what runs often stays together,
+   * and what never runs moves away. Requires `optimize`. The program runs several times while it is compiled, with new
+   * `exports` each time. `wrapCompiledExports(result, exports)` makes them take and return plain JavaScript values.
+   */
+  train?: (exports: WebAssembly.Exports, result: import("../index.js").CompileResult) => void;
+  /**
    * Enable the two-prototype absence cache for eligible records of a Prepared program without WASI.
    * Enabled by default. Set to false to compile without the cache.
    */
@@ -140,6 +146,13 @@ export interface PreparedProfileOptions {
    * still measure. Keep secrets in another process. See docs/untrusted-code.md.
    */
   hideTime?: boolean;
+  /**
+   * (#10738) Run all top-level code while compiling, for minutes if it takes them, and keep what it leaves behind whatever
+   * its size, as an engine's snapshot does (default: false). Without it, code that takes some seconds or leaves more than
+   * 1 MB runs at each start. `CompileResult.startedWhileCompiling` says whether it worked, and a warning if it did not.
+   * (#10749) Of a command for linear memory, the modules run before the first that asks the host for something.
+   */
+  evaluateStart?: boolean;
   /** (#10123) A WASI command that another program starts on a thread: the exception that ends it is for that program. */
   isThread?: boolean;
 }

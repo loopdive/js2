@@ -60,6 +60,11 @@ const KEYED: readonly Member[] = [
   ["getOrInsertComputed", 2],
   ["set", 2],
 ];
+/** (#10737) The methods that work on the entry of one key, so that finding the method is much of their time. */
+export const COLLECTION_KEY_METHODS: ReadonlySet<string> = new Set([
+  "add",
+  ...[...LOOKUPS, ...KEYED].map(([name]) => name),
+]);
 /** (#8407) The Set methods that take another set (§24.2.4), with their algorithms in `dynamic-set-algebra.ts`. */
 export const SET_ALGEBRA_METHODS = [
   "difference",

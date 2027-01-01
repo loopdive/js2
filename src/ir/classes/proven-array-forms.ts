@@ -6,18 +6,23 @@
  * - Every other one is a struct (`sealed-shapes.ts`) with a vector, whose holes are absent elements, and an ordinary array
  *   for every other key: a negative or fractional one, NaN, undefined, and an index so large that the vector would waste
  *   memory. That second array exists only after a store under such a key, or of such a length.
+ * - (#9664) The vector of a dense one has no holes: what would leave some goes into the second array. An element of the
+ *   vector comes before one that the second array still has from then.
+ *
+ * (#10720) `proven-array-words.ts` has the growing form for int32s.
  *
  * What the vector holds of an element is the business of `proven-array-elements.ts`, and which keys it has that of
  * `proven-array-keys.ts`.
  */
 import type { RareArm } from "../../wasm/model/instructions.js";
+import { placeLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
 import { irVecOperationSymbol } from "../core/vector-runtime.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
-import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
+import { type ArrayElements, clearElements, setElement } from "./proven-array-elements.js";
 import {
   type ElementKey,
   indexBelow,
@@ -28,9 +33,8 @@ import {
   VECTOR_LIMIT,
   word,
 } from "./proven-array-keys.js";
-import type { SealedArray } from "./sealed-facts.js";
-import { CARRIER, ELEMENTS_SLOT, F64, I32, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, provenInstance, unboxed } from "./sealed-values.js";
+import { CARRIER, ELEMENTS_SLOT, F64, I32, I64, OTHERS_SLOT } from "./sealed-shapes.js";
+import { boxed, unboxed } from "./sealed-values.js";
 
 export const when = (
   builder: IrFunctionBuilder,
@@ -40,6 +44,9 @@ export const when = (
   rare?: RareArm,
 ): void =>
   builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
+
+const asWord = (builder: IrFunctionBuilder, index: IrValueId): IrValueId =>
+  builder.emitUnary("i32.trunc_sat_f64_s", index, I32);
 
 /** Places of an array as numbers, neither of them behind its end. */
 export interface ElementRange {
@@ -63,6 +70,24 @@ export class ProvenArray {
     return this.builder.emitIfElseValue(isBelow, own, () => this.readAbsent(key), content, "else");
   }
 
+  /** (#9698) The element that `a[a.length - distance]` names. */
+  readFromEnd(distance: number): IrValueId {
+    const { builder } = this;
+    const { index, isBelow } = this.fromEnd(distance);
+    const own = () => this.get(index);
+    const other = () =>
+      this.read(numberKey(builder, builder.emitBinary("f64.sub", this.length(), number(builder, distance), F64)));
+    return builder.emitIfElseValue(isBelow, own, other, this.elements.content, "else");
+  }
+
+  /** The index `distance` before the end of the vector, and whether the element is there. */
+  protected fromEnd(distance: number) {
+    const { builder } = this;
+    const length = builder.emitVecLenI32(this.vector);
+    const index = builder.emitBinary("i32.sub", length, word(builder, distance), I32);
+    return { index, isBelow: builder.emitBinary("i32.lt_u", index, length, I32) };
+  }
+
   /** What is under a key that is no index of the vector. */
   protected readAbsent(_key: ElementKey): IrValueId {
     return this.elements.hole();
@@ -84,8 +109,18 @@ export class ProvenArray {
     return this.elements.loaded(this.builder.emitVecGet(this.vector, index, this.elements.type, IN_BOUNDS));
   }
 
-  length(): IrValueId {
+  /** How many elements the vector has. */
+  vectorLength(): IrValueId {
     return this.builder.emitVecLen(this.vector);
+  }
+
+  length(): IrValueId {
+    return this.vectorLength();
+  }
+
+  /** The array with what the vector does not have, or undefined. */
+  others(): IrValueId {
+    return this.builder.emitDynUndefined();
   }
 }
 
@@ -93,8 +128,9 @@ export class ProvenArray {
 export class GrowingArray extends ProvenArray {
   constructor(
     builder: IrFunctionBuilder,
-    private readonly array: IrValueId,
+    protected readonly array: IrValueId,
     elements: ArrayElements,
+    private readonly isDense: boolean,
   ) {
     super(builder, builder.emitClassGet(array, ELEMENTS_SLOT, irVec(elements.type)), elements);
   }
@@ -103,11 +139,32 @@ export class GrowingArray extends ProvenArray {
   part({ start, end }: ElementRange, made: (vector: IrValueId) => IrValueId, other: () => IrValueId): IrValueId {
     const { builder, vector } = this;
     const { type } = this.elements;
-    const place = (index: IrValueId) => builder.emitUnary("i32.trunc_sat_f64_s", index, I32);
     const slice = irIntrinsicFuncRef(irVecOperationSymbol("slice", type));
-    const own = () => made(builder.emitCall(slice, [vector, place(start), place(end)], irVec(type))!);
+    const own = () =>
+      made(builder.emitCall(slice, [vector, asWord(builder, start), asWord(builder, end)], irVec(type))!);
     const isLonger = builder.emitBinary("f64.gt", end, builder.emitVecLen(vector), I32);
-    return builder.emitIfElseValue(isLonger, other, own, irDynamic(), "then");
+    return builder.emitIfElseValue(this.lacksElements(isLonger), other, own, irDynamic(), "then");
+  }
+
+  /** (#10764) Stores the `count` elements of `from` behind the first `start`, which the length has room for already. */
+  store(from: GrowingArray, start: IrValueId, count: IrValueId, oneByOne: () => void): void {
+    const { builder, vector } = this;
+    const { type } = this.elements;
+    const isLonger = builder.emitBinary("f64.gt", count, builder.emitVecLen(from.vector), I32);
+    const lacksSome = builder.emitBinary("i32.or", from.lacksElements(isLonger), this.#hasOthers(), I32);
+    const all = () => {
+      const before = asWord(builder, start);
+      placeLoop(builder, word(builder, 0), asWord(builder, count), (place) => {
+        const element = builder.emitVecGet(from.vector, place, type, IN_BOUNDS);
+        builder.emitVecSet(vector, builder.emitBinary("i32.add", before, place, I32), element, IN_BOUNDS);
+      });
+    };
+    when(builder, lacksSome, oneByOne, all, "then");
+  }
+
+  /** Whether `isLonger` holds or the vector does not have all elements below its length. */
+  protected lacksElements(isLonger: IrValueId): IrValueId {
+    return isLonger;
   }
 
   #hasOthers(): IrValueId {
@@ -124,8 +181,16 @@ export class GrowingArray extends ProvenArray {
     return builder.emitIfElseValue(builder.emitRefIsNull(others), none, present, type, "else");
   }
 
+  override others(): IrValueId {
+    return this.#ofOthers(
+      irDynamic(),
+      (others) => others,
+      () => super.others(),
+    );
+  }
+
   /** The second array, made for the first key that needs it. */
-  #others(): IrValueId {
+  #madeOthers(): IrValueId {
     const { builder, array } = this;
     when(builder, builder.emitRefIsNull(this.#readOthers()), () => {
       const made = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [number(builder, 0)], irDynamic())!;
@@ -140,39 +205,60 @@ export class GrowingArray extends ProvenArray {
     return this.#ofOthers(elements.content, read, elements.hole);
   }
 
-  #set(index: IrValueId, content: IrValueId): void {
+  /** Stores under an index that the vector has. */
+  protected set(index: IrValueId, content: IrValueId): void {
     this.builder.emitVecSet(this.vector, index, this.elements.stored(content), IN_BOUNDS);
   }
 
-  /** The same for a store. */
+  /** The same for any index below `VECTOR_LIMIT`. */
+  protected put(index: IrValueId, content: IrValueId): void {
+    setElement(this.builder, this.elements, this.vector, index, content);
+  }
+
+  /** Makes holes of the elements from `start` to `end`, the length of the vector. */
+  protected clear(start: IrValueId, end: IrValueId): void {
+    clearElements(this.builder, this.elements, this.vector, start, end);
+  }
+
+  /** Stores under an index of the source below a length that the array has for certain. */
   writePresent(index: number, content: IrValueId): void {
-    this.#set(word(this.builder, index), content);
+    this.set(word(this.builder, index), content);
   }
 
   write({ number: key, generic }: ElementKey, content: IrValueId): void {
     const { builder, elements } = this;
     const { index, isBelow } = this.present(key);
-    const other = () => void builder.emitDynMemberSet(this.#others(), generic(), elements.from(content), false);
+    const other = () => void builder.emitDynMemberSet(this.#madeOthers(), generic(), elements.from(content), false);
     const absent = () => {
-      const next = indexBelow(builder, key, (at) =>
-        builder.emitBinary("i32.lt_u", at, word(builder, VECTOR_LIMIT), I32),
-      );
-      when(builder, next.isBelow, () => setElement(builder, elements, this.vector, next.index, content), other);
+      const next = indexBelow(builder, key, (at) => {
+        const isInLimit = builder.emitBinary("i32.lt_u", at, word(builder, VECTOR_LIMIT), I32);
+        if (!this.isDense) return isInLimit;
+        const isNext = builder.emitBinary("i32.eq", at, builder.emitVecLenI32(this.vector), I32);
+        return builder.emitBinary("i32.and", isInLimit, isNext, I32);
+      });
+      when(builder, next.isBelow, () => this.put(next.index, content), other);
     };
-    when(builder, isBelow, () => this.#set(index, content), absent, "else");
+    when(builder, isBelow, () => this.set(index, content), absent, "else");
+  }
+
+  protected override fromEnd(distance: number) {
+    const { index, isBelow } = super.fromEnd(distance);
+    const isAlone = this.builder.emitRefIsNull(this.#readOthers());
+    return { index, isBelow: this.builder.emitBinary("i32.and", isBelow, isAlone, I32) };
   }
 
   override length(): IrValueId {
     const { builder } = this;
-    const length = super.length();
+    const length = builder.emitUnary("f64.convert_i32_s", builder.emitVecLenI32(this.vector), F64);
     return this.#ofOthers(
       F64,
       (others) => {
         // One call, and not the code that a dynamic read has at its place: a function around it can then be inlined.
         const get = irIntrinsicFuncRef("js.object.get");
         const given = unboxed(builder, builder.emitCall(get, [others, lengthKey(builder), others], irDynamic())!, F64);
-        // `>>> 0` keeps the number. It tells the range analysis that this is a uint32, as every length is (#9400).
-        const other = builder.emitBinary("js.shr_u", given, number(builder, 0), F64);
+        // A length is a uint32, so its 32 low bits as one are the same number. It tells the range analysis that (#9400).
+        const bits = builder.emitUnary("i32.wrap_i64", builder.emitUnary("i64.trunc_f64_s", given, I64), I32);
+        const other = builder.emitBinary("js.shr_u", bits, word(builder, 0), F64);
         return builder.emitSelect(builder.emitBinary("f64.gt", other, length, I32), other, length, F64);
       },
       () => length,
@@ -182,19 +268,17 @@ export class GrowingArray extends ProvenArray {
   /** The [[Set]] of `length`, a number. The second array throws for one that is no length. */
   setLength(length: IrValueId): void {
     const { builder, elements } = this;
-    const { index, isBelow } = lengthInVector(builder, length);
+    const longest = this.isDense ? builder.emitVecLenI32(this.vector) : word(builder, VECTOR_LIMIT);
+    const { index, isBelow } = lengthInVector(builder, length, longest);
     const inOthers = () =>
-      void builder.emitDynMemberSet(this.#others(), lengthKey(builder), boxed(builder, length), false);
+      void builder.emitDynMemberSet(this.#madeOthers(), lengthKey(builder), boxed(builder, length), false);
     const own = () => {
       const before = builder.emitVecLenI32(this.vector);
       const last = () => builder.emitBinary("i32.sub", index, word(builder, 1), I32);
       const grow = () =>
-        when(builder, builder.emitBinary("i32.gt_u", index, before, I32), () =>
-          setElement(builder, elements, this.vector, last(), elements.hole()),
-        );
+        when(builder, builder.emitBinary("i32.gt_u", index, before, I32), () => this.put(last(), elements.hole()));
       const shorten = () => {
-        const fill = irIntrinsicFuncRef(irVecOperationSymbol("fill", elements.type));
-        builder.emitCall(fill, [this.vector, elements.stored(elements.hole()), index, before], null);
+        this.clear(index, before);
         builder.emitVecSetLength(this.vector, index);
       };
       when(builder, builder.emitBinary("i32.lt_u", index, before, I32), shorten, grow);
@@ -205,7 +289,7 @@ export class GrowingArray extends ProvenArray {
 
   /** Appends the elements, and gives the length. */
   push(contents: readonly IrValueId[]): IrValueId {
-    const { builder, elements } = this;
+    const { builder } = this;
     const { length: count } = contents;
     if (count === 0) return this.length();
     const length = builder.emitVecLenI32(this.vector);
@@ -220,9 +304,7 @@ export class GrowingArray extends ProvenArray {
     };
     const quickly = () => {
       const after = (index: number) => builder.emitBinary("i32.add", length, word(builder, index), I32);
-      contents.forEach((content, index) =>
-        setElement(builder, elements, this.vector, index ? after(index) : length, content),
-      );
+      contents.forEach((content, index) => this.put(index ? after(index) : length, content));
       return builder.emitUnary("f64.convert_i32_s", after(count), F64);
     };
     const isFull = builder.emitBinary("i32.ge_u", length, word(builder, VECTOR_LIMIT - count + 1), I32);
@@ -245,7 +327,7 @@ export class GrowingArray extends ProvenArray {
     const quickly = () => {
       const last = builder.emitBinary("i32.sub", builder.emitVecLenI32(this.vector), word(builder, 1), I32);
       const content = this.get(last);
-      this.#set(last, elements.hole());
+      this.set(last, elements.hole());
       builder.emitVecSetLength(this.vector, last);
       return content;
     };
@@ -253,25 +335,4 @@ export class GrowingArray extends ProvenArray {
     const isSlow = builder.emitBinary("i32.or", isEmpty, this.#hasOthers(), I32);
     return builder.emitIfElseValue(isSlow, slowly, quickly, elements.content);
   }
-}
-
-/** `value`, which is a growing one of the `array`s. A caller that converts values before it has the array gives `elements`. */
-export const growingArray = (
-  builder: IrFunctionBuilder,
-  value: IrValueId,
-  array: SealedArray,
-  shapes: SealedShapes,
-  elements = arrayElements(builder, array, shapes),
-): GrowingArray => new GrowingArray(builder, provenInstance(builder, value, shapes.arrayOf(array).shape), elements);
-
-/** `value`, which is one of the `array`s, for reading. */
-export function provenArray(
-  builder: IrFunctionBuilder,
-  value: IrValueId,
-  array: SealedArray,
-  shapes: SealedShapes,
-): ProvenArray {
-  const Form = array.form === "growing" ? GrowingArray : ProvenArray;
-  const instance = provenInstance(builder, value, shapes.arrayOf(array).shape);
-  return new Form(builder, instance, arrayElements(builder, array, shapes));
 }

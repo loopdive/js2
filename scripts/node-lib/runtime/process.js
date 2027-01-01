@@ -160,7 +160,7 @@ absentValues(process.versions, [
   "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "v8", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
-// `entry.js` gives a CommonJS program its `exit` and its `umask`.
+// `entry.js` gives a CommonJS program its `exit` and its `umask`, `printed.js` its outputs a `write`.
 // prettier-ignore
 absent(process, [
   "_debugEnd", "_debugProcess", "_fatalException", "_getActiveHandles", "_getActiveRequests", "_kill",

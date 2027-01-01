@@ -12,7 +12,13 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, IMMUTABLE_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
-import { MEMBER_ACCESS_ARM, type CarrierKind, holdsFamily, madeObjectKinds } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  type CarrierKind,
+  holdsFamily,
+  isOrdinaryObject,
+  madeObjectKinds,
+} from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
@@ -40,6 +46,7 @@ import {
   statementIf,
   sum,
 } from "./dynamic-value-types.js";
+import { ordinaryOr } from "./dynamic-shared-named-access.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
 
 /**
@@ -100,6 +107,25 @@ export function arrayLikeReceiver(
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }
 
+/** (#9718) The chain of `kinds` of an operation that mostly gets an ordinary object, for which it asks first. */
+export function objectFirst(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+  arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
+  kinds: readonly CarrierKind[],
+): IrInstr[] {
+  const chain =
+    (of: readonly CarrierKind[]): Arm =>
+    (r) =>
+      b.answeringProxies.kindChain(instr, value, r, arm, of, CARRIER);
+  const object = kinds.find(isOrdinaryObject);
+  const others = kinds.filter((kind) => !isOrdinaryObject(kind));
+  if (object === undefined || others.length < 2) return chain(kinds)(result);
+  return ordinaryOr(b.memberAccess, { recv: value }, (r) => arm(object, r), chain(others), result);
+}
+
 /**
  * ToObject of `value` (held as one of `kinds`) into `object`, for `reader` to read as an array-like: a String answers
  * `onString` where given. Null and undefined are ToObject's TypeError; a primitive whose wrapper the realm does not
@@ -114,7 +140,8 @@ export function arrayLikeObject(
   onString: Arm | undefined,
   object: IrValueId,
 ): IrInstr[] {
-  return b.answeringProxies.kindChain(
+  return objectFirst(
+    b,
     instr,
     value,
     object,
@@ -127,7 +154,6 @@ export function arrayLikeObject(
       );
     },
     kinds,
-    CARRIER,
   );
 }
 
@@ -436,24 +462,23 @@ export function appendAt(
 }
 
 /**
- * What the realm answers at once for the usual `value`, or `null` before any change, where `ordinary` runs the specified
- * steps: pop and (#8512) shift of a dense array without a hole, the removed value, and (#9968) `Object.values` and `Object.entries`.
+ * What the realm answers at once for the usual `operands`, or `null` before any change, where `ordinary` runs the
+ * specified steps: push, pop and (#8512) shift, (#9718) unshift by one element of a dense array without a hole, and
+ * (#9968) `Object.values` and `Object.entries`.
  */
 export function unlessAnsweredByRealm(
   b: ObjectStaticBuilders,
   attempt:
-    | "js.object.try-array-pop"
-    | "js.object.try-array-shift"
-    | "js.object.try-own-values"
-    | "js.object.try-own-entries",
-  value: IrValueId,
+    | `js.object.try-array-${"push-one" | "pop" | "shift" | "unshift-one"}`
+    | `js.object.try-own-${"values" | "entries"}`,
+  operands: readonly IrValueId[],
   ordinary: Arm,
 ): Arm {
   if (forcesMiss()) return ordinary;
   return (result) => {
     const [answer, missed] = [b.fresh(), b.fresh()];
     return [
-      realmCall(attempt, [value], answer),
+      realmCall(attempt, operands, answer),
       { kind: "unary", op: "ref.is_null", rand: answer, result: missed, resultType: BOOLEAN },
       b.branch(missed, ordinary, (r) => [carried(answer, r)], result, CARRIER),
     ];

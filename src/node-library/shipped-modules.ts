@@ -8,7 +8,16 @@ import type { ProvidedModule } from "./provided-modules.js";
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 /** Modules that need the command process even without an explicit process import. */
 export const COMMAND_PROCESS_USERS = ["child_process", "cluster", "domain", "test"] as const;
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, ...COMMAND_PROCESS_USERS, "http", "net"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([
+  ...FILE_MODULES,
+  ...COMMAND_PROCESS_USERS,
+  "dgram",
+  "http",
+  "http2",
+  "https",
+  "net",
+  "tls",
+]);
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
@@ -19,10 +28,15 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "child_process",
   "constants",
   "crypto",
+  "dgram",
   "diagnostics_channel",
+  "dns",
+  "dns/promises",
   "events",
   ...FILE_MODULES,
   "http",
+  "http2",
+  "https",
   "net",
   "os",
   "path",
@@ -42,19 +56,25 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "test",
   "timers",
   "timers/promises",
+  "tls",
   "tty",
   "url",
   "util",
   "util/types",
+  "v8",
   "zlib",
-  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  // Behind the others, which limits reordering in the generated sources.
   "cluster",
   "domain",
   "module",
+  "vm",
 ]);
 
-/** Those that Node knows only by their name with `node:`. */
-const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
+/**
+ * System modules that a program for Node cannot load without a system. Packages import the others for paths that they may
+ * never take; `net` and what rests on it then connect the sockets of the program with each other.
+ */
+const NEEDS_COMMAND: ReadonlySet<string> = new Set([...FILE_MODULES, "cluster", "domain", "test"]);
 
 /** The module that `specifier` names, or undefined when the compiler has none of Node's for such a program. */
 export function shippedModule(
@@ -64,13 +84,13 @@ export function shippedModule(
   forNode = false,
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
-  if (id === specifier && WITH_SCHEME.has(id)) return undefined;
-  if (forNode && id === "child_process") return id;
+  // Node knows it only as `node:test`.
+  if (specifier === "test") return undefined;
+  if (forNode && SYSTEM_MODULES.has(id) && !NEEDS_COMMAND.has(id)) return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
-/** ESM vm imports need the importing Script texts, so vm cannot be a Node image or CommonJS loader module. */
 export const importsVm = (specifier: string): boolean => specifier === "vm" || specifier === "node:vm";
 
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
@@ -109,6 +129,4 @@ export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean 
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) =>
-    [...text.matchAll(MODULE_NAME)].some(([, name]) => importsVm(name!) || SHIPPED_MODULES.has(name!)),
-  );
+  Object.values(files).some((text) => [...text.matchAll(MODULE_NAME)].some(([, name]) => SHIPPED_MODULES.has(name!)));

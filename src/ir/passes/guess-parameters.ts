@@ -8,14 +8,20 @@
  * in its loops and not in a call of itself. A call whose arguments are known to have the kinds goes to that version
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
+import { shareDirectEnvironments } from "./direct-environments.js";
 import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
-import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
+import {
+  calledUnit,
+  calls,
+  parameterGuesses,
+  type CallsInside,
+  type GuessedKind,
+} from "../analysis/parameter-guesses.js";
+import { forEachBodyInstruction, forEachInLoops, isPlainCarrier } from "../core/node-questions.js";
+import type { IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
-import { Kind } from "../packed/codes.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
@@ -26,9 +32,9 @@ import {
   type PreparedPath,
   type PreparedValues,
 } from "../program/prepared-value-flow.js";
-import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
+import { retireAllocsOf } from "./alloc-discipline.js";
 import {
+  canHaveVersions,
   emitGuessedCall,
   entryOf,
   generalBody,
@@ -36,18 +42,14 @@ import {
   returningNumber,
   versionOf,
   type Version,
+  type VersionedFunctions,
 } from "./function-versions.js";
 import { PackedNewValues } from "./new-values.js";
 
-/** The instructions of the greatest function worth a second version. */
-const MAX_INSTRUCTIONS = 600;
-
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
-export interface GuessedModule {
+export interface GuessedModule extends VersionedFunctions {
   readonly directStringIdentities?: ReadonlySet<IrUnitId>;
-  readonly functions: readonly IrFunction[];
-  readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
 
 /** Folds the tests of functions that the pass made or changed, and all that goes with them. */
@@ -59,13 +61,24 @@ export function guessParameters(
   tidy: Tidy,
   guardRecursiveStrings: boolean,
   registry?: AllocSiteRegistry,
+  validate?: (fn: IrFunction) => IrFunction,
 ): GuessedModule {
   // Only versions need facts about their callers. If there are candidates, all functions still contribute.
-  const candidates = functions.filter(canHaveVersions);
-  if (!candidates.length) return { functions, derivedUnits: [] };
+  const eligible = functions.filter(isGuessed);
+  if (!eligible.length) return { functions, derivedUnits: [] };
+  const guesses = parameterGuesses(eligible, callsInside(functions));
+  // Keep the original inference order. Only an explicit self edge allows a
+  // version to use the closure, even when editing a nested owner as well.
+  const updates = new Map<IrFunction, { body: IrFunction; forwarded: boolean }>();
+  if (registry && validate && guesses.size) {
+    const candidates = new Set<IrUnitId>();
+    for (const fn of guesses.keys()) if (fn.closureSubtype) candidates.add(fn.unitId);
+    if (candidates.size) functions = shareDirectEnvironments(functions, registry, validate, { candidates, updates });
+  }
   const versions = new Map<IrUnitId, Version>();
-  for (const [fn, guesses] of parameterGuesses(candidates, passedKinds(functions))) {
-    const version = versionOf(fn, guesses);
+  for (const [fn, kinds] of guesses) {
+    const update = updates.get(fn);
+    const version = versionOf(update?.body ?? fn, kinds, update?.forwarded);
     if (version) versions.set(fn.unitId, version);
   }
   if (versions.size === 0) return { functions, derivedUnits: [] };
@@ -77,7 +90,7 @@ export function guessParameters(
     const version = versions.get(fn.unitId);
     if (!version) return [fn];
     const general = generalBody(version, registry);
-    retire(fn, registry);
+    retireAllocsOf(fn, registry);
     const entry = entryOf(version, numeric.has(fn.unitId), identities.has(fn.unitId));
     // A recursive string leaf can return its argument without reentering the dispatcher.
     const body =
@@ -124,41 +137,50 @@ function stringIdentities(versions: Versions, tidy: Tidy, registry?: AllocSiteRe
     const trial = guessedBody({ ...version, guesses: new Map([[0, "string"]]) }, registry);
     const simplified = withDirectCalls([trial], new Map(), new Set(), tidy, true)[0]!;
     if (returnsInputString(simplified)) identities.add(id);
-    retire(simplified, registry);
+    retireAllocsOf(simplified, registry);
   }
   return identities;
 }
 
 /** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */
-function passedKinds(functions: readonly IrFunction[]): PassedKinds {
+function callsInside(functions: readonly IrFunction[]): CallsInside {
   const passed = new Map<IrUnitId, Map<number, Set<string>>>();
-  mapPreparedValues(functions, ({ fn, types, kindsOf }) =>
-    forEachBodyInstruction(fn, (instr) => {
-      const callee = calledUnit(instr);
-      // A function that calls itself may only hand on what it got.
-      if (callee === undefined || callee === fn.unitId) return;
-      const byPosition = passed.get(callee) ?? new Map<number, Set<string>>();
-      passed.set(callee, byPosition);
-      (instr as IrInstrCall).args.forEach((value, position) => {
-        if (!preparedCarrier(types.get(value))) return;
-        const kinds = kindsOf(value);
-        if (kinds.length < KIND_ORDER.length)
-          byPosition.set(position, new Set([...(byPosition.get(position) ?? []), ...kinds]));
-      });
-    }),
-  );
-  return passed;
+  const knownInLoops = new Map<IrUnitId, Set<number>>();
+  const recursive = new Set<IrUnitId>();
+  mapPreparedValues(functions, ({ fn, types, kindsOf }) => {
+    /** The boxed values that calls of other functions pass, with the kinds they can have. */
+    const ofArguments =
+      (visit: (callee: IrUnitId, position: number, kinds: readonly string[]) => void) =>
+      (instr: IrInstr): void => {
+        const callee = calledUnit(instr);
+        // A function that calls itself may only hand on what it got.
+        if (callee === fn.unitId) recursive.add(callee);
+        else if (callee !== undefined)
+          (instr as IrInstrCall).args.forEach((value, position) => {
+            if (preparedCarrier(types.get(value))) visit(callee, position, kindsOf(value));
+          });
+      };
+    forEachBodyInstruction(
+      fn,
+      ofArguments((callee, position, kinds) => {
+        if (kinds.length === KIND_ORDER.length) return;
+        const byPosition = passed.get(callee) ?? new Map<number, Set<string>>();
+        passed.set(callee, byPosition);
+        byPosition.set(position, new Set([...(byPosition.get(position) ?? []), ...kinds]));
+      }),
+    );
+    forEachInLoops(
+      fn,
+      ofArguments((callee, position, kinds) => {
+        if (kinds.length === 1) knownInLoops.set(callee, (knownInLoops.get(callee) ?? new Set<number>()).add(position));
+      }),
+    );
+  });
+  return { passed, knownInLoops, recursive };
 }
 
-function canHaveVersions(fn: IrFunction): boolean {
-  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
-  if (hasCountedStringAppend(fn) || !fn.params.some(({ type }) => isPlainCarrier(type))) return false;
-  const packed = readingOf(fn);
-  const instructions = packed.inOrder();
-  if (instructions.length > MAX_INSTRUCTIONS) return false;
-  for (const instr of instructions) if (packed.operationOf(instr) === Kind["raw.wasm"]) return false;
-  return true;
-}
+const isGuessed = (fn: IrFunction): boolean =>
+  fn.params.some(({ type }) => isPlainCarrier(type)) && canHaveVersions(fn);
 
 /**
  * The guessed versions, and which of them only return numbers. At first all are taken to do so. The callers of one that
@@ -168,7 +190,7 @@ function guessedVersions(versions: Versions, tidy: Tidy, registry: AllocSiteRegi
   const numeric = new Set([...versions].filter(([, { fn }]) => isPlainCarrier(fn.resultTypes[0])).map(([id]) => id));
   const made = new Map<IrUnitId, IrFunction>();
   for (let pending = [...versions.keys()]; pending.length > 0; ) {
-    for (const id of pending) if (made.has(id)) retire(made.get(id)!, registry);
+    for (const id of pending) if (made.has(id)) retireAllocsOf(made.get(id)!, registry);
     const bodies = pending.map((id) => guessedBody(versions.get(id)!, registry));
     const direct = withDirectCalls(bodies, versions, numeric, tidy, true);
     pending.forEach((id, at) => made.set(id, direct[at]!));
@@ -179,10 +201,6 @@ function guessedVersions(versions: Versions, tidy: Tidy, registry: AllocSiteRegi
     pending = [...made].filter(([, fn]) => calls(fn, (unitId) => wrongVersions.has(unitId))).map(([id]) => id);
   }
   return { made, numeric };
-}
-
-function retire(fn: IrFunction, registry: AllocSiteRegistry | undefined): void {
-  for (const { instrs } of fn.blocks) for (const instr of instrs) retireAllocsIn(instr, registry);
 }
 
 /**
@@ -245,15 +263,6 @@ function directCallsIn(values: PreparedValues, versions: Versions, numeric: Read
 function directlyCallable(unitId: IrUnitId, versions: Versions): Version | undefined {
   const version = versions.get(unitId);
   return version?.fn.closureSubtype ? undefined : version;
-}
-
-function calls(fn: IrFunction, isCallee: (unitId: IrUnitId) => boolean): boolean {
-  const packed = readingOf(fn);
-  for (const instr of packed.inOrder()) {
-    const callee = calledUnit(packed.sources[instr]!);
-    if (callee !== undefined && isCallee(callee)) return true;
-  }
-  return false;
 }
 
 function returnsNumbers({ fn, kindsOf }: PreparedValues): boolean {

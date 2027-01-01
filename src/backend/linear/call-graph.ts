@@ -2,23 +2,10 @@
 //
 // What the calls of a piece of code may lead to. A call of a function value may reach every function.
 
-import { rememberedByCode } from "../../wasm/model/code-answers.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
-
-type DirectCall = Extract<NeutralInstr, { op: "call" }>;
-
-const callsIn = rememberedByCode((code: readonly NeutralInstr[]) => {
-  const direct: (DirectCall | Extract<NeutralInstr, { op: "return_call" }>)[] = [];
-  let any = false;
-  walkInstructionDag(code, (instr) => {
-    if (instr.op === "call" || instr.op === "return_call") direct.push(instr);
-    else any ||= instr.op === "function.call" || instr.op === "function.tail_call";
-  });
-  return { direct, any };
-});
+import { type CodeFacts, factsOf } from "./code-facts.js";
 
 export interface Calls {
   readonly functions: ReadonlySet<number>;
@@ -47,16 +34,15 @@ export class FunctionSet {
 }
 
 export class CallGraph {
-  readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly #callers: readonly number[][];
   /** The functions that call a function value. */
   readonly #callingAny: readonly number[];
-  readonly #follows: (call: DirectCall) => boolean;
 
-  /** `follows` tells the calls that count, by default all. */
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, follows: (call: DirectCall) => boolean = () => true) {
-    this.#program = program;
-    this.#follows = follows;
+  /** `followsKept`: whether the calls count whose result an argument keeps (#9133). */
+  constructor(
+    private readonly program: PhysicalModuleStorage<NeutralInstr>,
+    private readonly followsKept = true,
+  ) {
     this.#callers = program.functions.map(() => []);
     this.#callingAny = program.functions.flatMap(({ body }, index) => {
       const { functions, any } = this.calls(body);
@@ -72,9 +58,18 @@ export class CallGraph {
 
   /** The calls that stand in `code` itself. */
   calls(code: readonly NeutralInstr[]): Calls {
-    const { direct, any } = callsIn(code);
-    const followed = direct.filter((instr) => instr.op === "return_call" || this.#follows(instr));
-    return { functions: new Set(followed.map(({ funcIdx }) => physicalFunctionIndex(this.#program, funcIdx))), any };
+    const { calls, keptCalls, callsValue } = factsOf(code);
+    const followed = this.followsKept ? [...calls, ...keptCalls] : [...calls];
+    return {
+      functions: new Set(followed.map((callee) => physicalFunctionIndex(this.program, callee))),
+      any: callsValue,
+    };
+  }
+
+  /** What {@link reaching} answers for the functions whose code `test` holds for. */
+  reachingWhere(test: (facts: CodeFacts) => boolean, except?: ReadonlySet<number>): FunctionSet {
+    const targets = this.program.functions.flatMap(({ body }, index) => (test(factsOf(body)) ? [index] : []));
+    return this.reaching(targets, except);
   }
 
   /** The `targets` and every function whose calls may lead to one of them. None of `except` is one, nor leads to one. */

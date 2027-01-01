@@ -2,15 +2,22 @@
 "use strict";
 /**
  * Node's C++ over OpenSSL (`src/crypto/`), as far as js2 has it: hashes and codes, random numbers, derived and secret
- * keys. Ciphers, signatures, key pairs and certificates are absent, and say so by their names.
+ * keys, ciphers, key pairs, signatures, certificates, and what TLS connections have in common. DSA and Diffie-Hellman
+ * groups are absent, and say so by their names.
  */
 const { library } = requireBuiltin;
 const { hashNames, requireDigest } = library.internalBinding("crypto/digests");
-const { bytesOf, failure, lacking } = library.internalBinding("crypto/bytes");
+const { bytesOf, failure } = library.internalBinding("crypto/bytes");
 const { Job, ...jobModes } = library.internalBinding("crypto/jobs");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
 const { Hmac } = library.internalBinding("cryptography/hmac");
 const { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob } = library.internalBinding("crypto/random");
+const { AES_VARIANTS, ...cipherUses } = library.internalBinding("crypto/aes-variants");
+const { numbered, ...keyEncodings } = library.internalBinding("crypto/key-encodings");
+/** A program holds this only where it asks for a cipher. */
+const cipherList = () => library.internalBinding("crypto/cipher-list");
+const rsaCiphers = () => library.internalBinding("crypto/rsa-ciphers");
+const { cryptoKeyOf: _, ...keys } = library.internalBinding("crypto/keys");
 const [kSignJobModeSign, kSignJobModeVerify] = [0, 1];
 
 /** `crypto.subtle.digest`. */
@@ -51,93 +58,102 @@ function timingSafeEqual(first, second) {
   throw failure(refusal, "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH");
 }
 
-/** Numbers for `names`, which only tell them apart. */
-const numbered = (...names) => Object.fromEntries(names.map((name, index) => [name, index]));
-
-const checkFlag = (name) => `X509_CHECK_FLAG_${name}`;
-
-class NativeX509Certificate {
-  constructor() {
-    lacking("X509Certificate");
-  }
-}
-
 Object.assign(
   module.exports,
   library.internalBinding("crypto/hashes"),
-  library.internalBinding("crypto/keys"),
+  keys,
   library.internalBinding("crypto/derivations"),
   jobModes,
   { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob, HashJob, HmacJob, timingSafeEqual },
-  { kSignJobModeSign, kSignJobModeVerify },
+  cipherUses,
+  { kSignJobModeSign, kSignJobModeVerify, RSA_PKCS1_PSS_PADDING: 6 },
   {
     getHashes: () => hashNames,
-    getCiphers: () => [],
-    getCurves: () => [],
+    getCiphers: () => cipherList().getCiphers(),
+    getCipherInfo: (...given) => cipherList().getCipherInfo(...given),
+    publicEncrypt: (...given) => rsaCiphers().publicEncrypt(...given),
+    publicDecrypt: (...given) => rsaCiphers().publicDecrypt(...given),
+    privateEncrypt: (...given) => rsaCiphers().privateEncrypt(...given),
+    privateDecrypt: (...given) => rsaCiphers().privateDecrypt(...given),
+    getCurves: () => library.internalBinding("cryptography/named-curves").curveNames.toSorted(),
     getMacs: () => ["hmac"],
     /** Node looks a hash up by a number where C++ has given it one. */
     getCachedAliases: () => ({ __proto__: null }),
     getCachedMacAliases: () => ({ __proto__: null }),
     getFipsCrypto: () => 0,
     getFipsCryptoGeneration: () => 0,
-    getOpenSSLSecLevelCrypto: () => 1,
-    isKeyAlgorithmAvailable: () => false,
-    isX509Certificate: () => false,
-    createX509CertificateClass: (create) => create(NativeX509Certificate),
+    getOpenSSLSecLevelCrypto: () => 2,
+    isKeyAlgorithmAvailable: (name) => ["Ed25519", "Ed448", "X25519", "X448"].includes(name),
     secureHeapUsed: () => undefined,
     secureBuffer: (size) => new Uint8Array(size),
   },
-  numbered("kKeyFormatDER", "kKeyFormatPEM", "kKeyFormatJWK", "kKeyFormatRawPublic", "kKeyFormatRawPrivate"),
-  { kKeyFormatRawSeed: 5, kKeyFormatStore: 6 },
-  numbered("kKeyEncodingPKCS1", "kKeyEncodingPKCS8", "kKeyEncodingSPKI", "kKeyEncodingSEC1"),
+  keyEncodings,
   numbered("kWebCryptoKeyFormatRaw", "kWebCryptoKeyFormatPKCS8", "kWebCryptoKeyFormatSPKI"),
-  numbered("kWebCryptoCipherEncrypt", "kWebCryptoCipherDecrypt"),
+  numbered(...AES_VARIANTS.map(({ constant }) => constant)),
   numbered("kKeyVariantRSA_SSA_PKCS1_v1_5", "kKeyVariantRSA_PSS", "kKeyVariantRSA_OAEP"),
-  numbered(
-    ...["CTR", "CBC", "GCM", "KW"].flatMap((mode) => [128, 192, 256].map((bits) => `kKeyVariantAES_${mode}_${bits}`)),
-  ),
   numbered("kSigEncDER", "kSigEncP1363"),
   numbered("kTypeArgon2d", "kTypeArgon2i", "kTypeArgon2id"),
-  numbered(
-    ...["ALWAYS_CHECK_SUBJECT", "NEVER_CHECK_SUBJECT", "NO_WILDCARDS", "NO_PARTIAL_WILDCARDS"].map(checkFlag),
-    ...["MULTI_LABEL_WILDCARDS", "SINGLE_LABEL_SUBDOMAINS"].map(checkFlag),
-  ),
+  {
+    X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT: 0x01,
+    X509_CHECK_FLAG_NO_WILDCARDS: 0x02,
+    X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS: 0x04,
+    X509_CHECK_FLAG_MULTI_LABEL_WILDCARDS: 0x08,
+    X509_CHECK_FLAG_SINGLE_LABEL_SUBDOMAINS: 0x10,
+    X509_CHECK_FLAG_NEVER_CHECK_SUBJECT: 0x20,
+  },
   numbered("OPENSSL_EC_EXPLICIT_CURVE", "OPENSSL_EC_NAMED_CURVE"),
   // As in a Node over an OpenSSL without them, which Node's files ask.
   { Argon2Job: undefined, KmacJob: undefined, setEngine: undefined },
-  { kKeyVariantAES_OCB_128: undefined, kKeyVariantAES_OCB_192: undefined, kKeyVariantAES_OCB_256: undefined },
 );
+/** Members of a part that a program holds only with the file of Node that takes them. */
+function addLate(load, ...names) {
+  for (const name of names)
+    Object.defineProperty(module.exports, name, { configurable: true, enumerable: true, get: () => load()[name] });
+}
+addLate(() => library.internalBinding("crypto/ciphers"), "CipherBase");
+addLate(() => library.internalBinding("crypto/cipher-jobs"), "AESCipherJob", "ChaCha20Poly1305CipherJob");
+addLate(
+  () => library.internalBinding("crypto/key-pair-jobs"),
+  ...["EcKeyPairGenJob", "NamedKeyPairGenJob", "RsaKeyPairGenJob"],
+);
+addLate(() => library.internalBinding("crypto/key-agreement"), "DHBitsJob", "ECDH", "ECDHConvertKey");
+addLate(() => library.internalBinding("crypto/signatures"), "Sign", "SignJob", "Verify");
+addLate(rsaCiphers, "RSACipherJob");
+addLate(() => library.internalBinding("crypto/certificates"), "createX509CertificateClass", "isX509Certificate");
+addLate(
+  () => library.internalBinding("crypto/signed-requests"),
+  ...["certExportChallenge", "certExportPublicKey", "certVerifySpkac"],
+);
+const secureContext = () => library.internalBinding("tls/secure-context").SecureContext;
+addLate(
+  () => ({ SecureContext: library.internalBinding("tls/class-or-refusal")("tls/secure-context", secureContext) }),
+  "SecureContext",
+);
+// `tls` reads these members when it loads, so that a getter would bring the roots into programs that call none.
+for (const name of [
+  "getBundledRootCertificates",
+  "getExtraCACertificates",
+  "getSystemCACertificates",
+  "getUserRootCertificates",
+  "resetRootCertStore",
+])
+  module.exports[name] = (given) => library.internalBinding("tls/roots")[name](given);
+Object.assign(module.exports, {
+  getSSLCiphers: () => library.internalBinding("tls-protocol/suites").SUITES.map(({ name }) => name),
+  getCertificateCompressionAlgorithms: () => [],
+  /** They are read when a connection needs one. */
+  startLoadingCertificatesOffThread: () => {},
+});
 absent(module.exports, [
-  "AESCipherJob",
-  "ChaCha20Poly1305CipherJob",
-  "CipherBase",
-  "DHBitsJob",
   "DhKeyPairGenJob",
   "DiffieHellman",
   "DiffieHellmanGroup",
   "DsaKeyPairGenJob",
-  "ECDH",
-  "ECDHConvertKey",
-  "EcKeyPairGenJob",
   "KEMDecapsulateJob",
   "KEMEncapsulateJob",
   "KangarooTwelveJob",
   "Mac",
-  "NamedKeyPairGenJob",
-  "RSACipherJob",
-  "RsaKeyPairGenJob",
-  "Sign",
-  "SignJob",
   "TurboShakeJob",
-  "Verify",
-  "certExportChallenge",
-  "certExportPublicKey",
-  "certVerifySpkac",
-  "getCipherInfo",
   "parsePKCS12",
-  "privateDecrypt",
-  "privateEncrypt",
-  "publicDecrypt",
-  "publicEncrypt",
   "setFipsCrypto",
 ]);

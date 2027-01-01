@@ -5,6 +5,8 @@
  * selected arm runs its box (#1820).
  */
 import type { IrFunctionBuilder } from "../builder.js";
+import type { SlotStorage } from "../classes/sealed-shapes.js";
+import { fromContent, intoContent } from "../classes/sealed-values.js";
 import { asVal, irDynamic, irTypeEquals, irVal } from "../core/types.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
 import type { IrInstr, IrType, IrValueId } from "../nodes.js";
@@ -44,4 +46,37 @@ export function armOnCarrier(builder: IrFunctionBuilder, arm: ConditionalArm): I
   const boxed: { value: IrValueId | null } = { value: null };
   arm.body.push(...builder.collectBodyInstrs(() => (boxed.value = arm.box(arm.value))));
   return boxed.value;
+}
+
+/** The instructions that only the selected arm runs, and its value. */
+type JoinedArm = Pick<ConditionalArm, "body" | "value">;
+
+/**
+ * The value of the arm that `cond` selects, both of the type `type`. (#9709) Where that is the dynamic value and the
+ * facts say that `content` holds the two, they join in that: a number that can be undefined needs no box, and an
+ * instance stays known as one.
+ */
+export function joinArms(
+  builder: IrFunctionBuilder,
+  cond: IrValueId,
+  [whenTrue, whenFalse]: readonly [JoinedArm, JoinedArm],
+  type: IrType,
+  content?: SlotStorage,
+): IrValueId {
+  const isHeld = type.kind === "dynamic" && content !== undefined;
+  const joined = ({ body, value }: JoinedArm): IrValueId => {
+    if (!isHeld) return value;
+    let held!: IrValueId;
+    body.push(...builder.collectBodyInstrs(() => (held = intoContent(builder, value, content))));
+    return held;
+  };
+  const result = builder.emitIfElse({
+    cond,
+    thenValue: joined(whenTrue),
+    then: whenTrue.body,
+    elseValue: joined(whenFalse),
+    else: whenFalse.body,
+    resultType: isHeld ? content.type : type,
+  });
+  return isHeld ? fromContent(builder, result, content) : result;
 }

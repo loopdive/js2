@@ -25,11 +25,15 @@ export const unitOfCode = (
 export const unitOfMaker =
   (identity: SealedIdentity) =>
   ({ isLiteral, layout: { declaration } }: Pick<SealedConstructor, "isLiteral" | "layout">): IrUnitId => {
-    const unit = isLiteral
-      ? ts.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
+    const own = isLiteral ? undefined : codeOf(declaration);
+    return own ? unitOfCode(own, identity) : unitAround(declaration, identity);
   };
+
+/** The unit of the innermost code that has `node` in it. */
+export function unitAround(node: ts.Node, identity: SealedIdentity): IrUnitId {
+  const unit = ts.findAncestor(node, (each) => identity.unitIdByDeclaration.has(each));
+  return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(node.getSourceFile())!;
+}
 
 /** The unit that the classes derive from which belong to no constructor. */
 export const unitOfShared = ({ inventory }: Pick<SealedIdentity, "inventory">): IrUnitId => inventory.allUnits[0]!.id;

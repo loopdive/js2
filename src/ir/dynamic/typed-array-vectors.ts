@@ -6,9 +6,9 @@
  */
 import type { ts } from "../../ts-api.js";
 import { callsInSight } from "../functions/calls-in-sight.js";
-import { typedArraysOfCalls } from "../functions/proven-types.js";
+import { initializerKeepers, typedArraysOfCalls } from "../functions/proven-types.js";
 import type { TypedArrayFlow } from "../functions/typed-array-flow.js";
-import { isInitializedInModule } from "../modules/module-binding-script-var.js";
+import { initializedVariables } from "../modules/module-binding-script-var.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { moduleNumberBuffers } from "./module-number-buffers.js";
@@ -21,9 +21,9 @@ export function typedArrayVectors(
 ): (allocation: ts.NewExpression) => boolean {
   const oracle = checkerOracleOf(checker);
   const bufferIn = moduleNumberBuffers({
-    oracle,
+    ranges: { oracle, keepsInitializer: initializerKeepers(checker, sources) },
     isPristineGlobal: pristineBuiltinGlobal(checker, sources),
-    isInitializedInModule: (variable) => isInitializedInModule(variable, checker),
+    isInitializedAtTop: initializedVariables(checker, sources),
   });
   const isVectorRead = vectorReads(oracle, bufferIn);
   let flow: TypedArrayFlow | undefined;

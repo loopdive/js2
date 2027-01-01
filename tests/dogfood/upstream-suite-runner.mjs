@@ -1194,6 +1194,14 @@ export async function compileAndRunUpstreamModule({
   return { native, ...isolated };
 }
 
+/** The selected files whose path contains the text in the environment variable `name`, or all of them without one. */
+export function filteredUpstreamPaths(suite, name) {
+  const filter = String(process.env[name] ?? "").trim();
+  const paths = suite.selectedPaths.filter((path) => suite.relativePath(path).includes(filter));
+  if (paths.length === 0) throw new Error(`[dogfood] no upstream file matches ${name}=${JSON.stringify(filter)}`);
+  return paths;
+}
+
 /** Degenerate per-file result recorded when a file never produced one. */
 function unmeasuredUpstreamResult(reason) {
   return {

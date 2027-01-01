@@ -6,14 +6,15 @@
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import type { LibraryFiles } from "./library-file.js";
+import { leanModule } from "./lean-module.js";
 import { isMemberName } from "./module-names.js";
+import { isText, memberOf, words } from "./named-members.js";
+import { BUFFER, LEAN_BUFFER } from "./lean-buffer.js";
 import { moduleFile } from "../shared/contracts/node-library-files.js";
 
 export const HTTP = "http";
 export const LEAN_PARTS = "lean/";
 const START = `${LEAN_PARTS}http`;
-
-const words = (text: string): ReadonlySet<string> => new Set(text.split(/\s+/));
 
 /** Of the module: what it has. Its classes are Node's only by name. */
 const MEMBERS = words("METHODS STATUS_CODES createServer maxHeaderSize");
@@ -58,17 +59,6 @@ const SOCKET = words(
   setKeepAlive setNoDelay`,
 );
 
-const isText = (node: ts.Node | undefined): node is ts.StringLiteralLike =>
-  node !== undefined && ts.isStringLiteralLike(node);
-
-/** The member that `node` names of an object, also as `object["name"]`. */
-function memberOf(node: ts.Node): string | undefined {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  return ts.isElementAccessExpression(node) && isText(node.argumentExpression)
-    ? node.argumentExpression.text
-    : undefined;
-}
-
 /** Whether a call of a member or function `name` with these `args` asks for something that is not there. */
 function isCallBeyond(name: string, args: readonly ts.Expression[]): boolean {
   const [first] = args;
@@ -104,69 +94,16 @@ function goesBeyond(source: ts.SourceFile): boolean {
   return visit(source);
 }
 
-const PLUS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.PlusEqualsToken]);
-const calledMember = (call: ts.CallExpression): string => memberOf(skipOuterExpressions(call.expression)) ?? "";
-
-/** Whether `use` of a part of a body gives the same for Node's `Buffer` and any other bytes. */
-function isPlainUse(use: ts.Identifier): boolean {
-  const { parent } = use;
-  if (ts.isTemplateSpan(parent)) return true;
-  if (ts.isBinaryExpression(parent)) return PLUS.has(parent.operatorToken.kind) && parent.right === use;
-  if (ts.isCallExpression(parent)) return parent.arguments[0] === use && /^(write|end)$/.test(calledMember(parent));
-  if (!ts.isPropertyAccessExpression(parent)) return false;
-  if (parent.name.text === "length") return true;
-  const call = parent.parent;
-  return parent.name.text === "toString" && ts.isCallExpression(call) && call.arguments.length === 0;
-}
-/** Whether the variable `name` is used within `scope` only as any bytes are. */
-function staysPlain(name: ts.BindingName, scope: ts.Node): boolean {
-  if (!ts.isIdentifier(name)) return false;
-  const visit = (node: ts.Node): boolean => {
-    if (ts.isIdentifier(node) && node !== name && node.text === name.text && !isMemberName(node))
-      return !isPlainUse(node);
-    return ts.forEachChild(node, visit) ?? false;
-  };
-  return !visit(scope);
-}
-
-/** Whether `source` takes a part of a body and does with it what only Node's `Buffer` can. */
-function takesBuffer(source: ts.SourceFile): boolean {
-  const visit = (node: ts.Node): boolean => {
-    if (ts.isForOfStatement(node) && node.awaitModifier) {
-      const { initializer, statement } = node;
-      if (!ts.isVariableDeclarationList(initializer) || !staysPlain(initializer.declarations[0]!.name, statement))
-        return true;
-    } else if (ts.isCallExpression(node)) {
-      const [event, listener] = node.arguments;
-      if (LISTENS.test(calledMember(node)) && isText(event) && event.text === "data") {
-        if (!listener || !(ts.isArrowFunction(listener) || ts.isFunctionExpression(listener))) return true;
-        const [part, ...rest] = listener.parameters;
-        if (rest.length > 0 || (part && !staysPlain(part.name, listener.body))) return true;
-      }
-    } else if (/^(asyncIterator|fromAsync)$/.test(memberOf(node) ?? "")) return true;
-    return ts.forEachChild(node, visit) ?? false;
-  };
-  return visit(source);
-}
-
-const someFile = (files: Readonly<Record<string, string>>, test: (source: ts.SourceFile) => boolean): boolean =>
-  Object.entries(files).some(
-    ([name, text]) => !name.endsWith(".json") && test(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)),
-  );
-
-/** Whether a program with the lean `http` needs Node's `Buffer` for the bodies of its requests. */
-export const readsBuffers = (files: Readonly<Record<string, string>>): boolean => someFile(files, takesBuffer);
-
 /** Whether the lean `http` does for a program that takes these `members` of it and the modules `ids` of Node. */
 export const isLeanEnough = (
   members: ReadonlySet<string> | "all",
   ids: Iterable<string>,
-  files: Readonly<Record<string, string>>,
+  sources: readonly ts.SourceFile[],
 ): boolean =>
   members !== "all" &&
   [...members].every((name) => MEMBERS.has(name)) &&
   [...ids].every((id) => BESIDE.has(id)) &&
-  !someFile(files, goesBeyond);
+  !sources.some(goesBeyond);
 
 /** Another part, or a module of Node, as js2's parts ask for it. */
 const LOAD = String.raw`(requireBuiltin|(?:requireBuiltin\.library\.|library\.)?internalBinding|require)\("([\w/-]+)"\)`;
@@ -176,18 +113,15 @@ const RUNS = new RegExp(`^${LOAD};$`, "gm");
 const WHOLE = "\nconst whole = module.exports;\nexport { whole };\n";
 const EXPORTS = /^module\.exports = (\{[\w\s,]*\});$/m;
 
-/** The files of the lean `http` by name, with Node's `Buffer` or js2's own. */
+/** The files of the lean `http` by name, with Node's `Buffer` or the lean one. */
 export function leanHttpFiles(library: LibraryFiles, hasNodesBuffer: boolean): Record<string, string> {
   const files: Record<string, string> = {};
-  const standIns = new Map([
-    ["bindings/timers", "lean/http/timers"],
-    ...(hasNodesBuffer ? [] : [["lean/http/buffer", "lean/http/small-buffer"] as const]),
-  ]);
   const load = (loader: string, name: string): string => {
     // One of Node's own modules.
     if (loader === "require") return moduleFile(name);
     const asked = loader === "requireBuiltin" ? name : `bindings/${name}`;
-    const part = standIns.get(asked) ?? asked;
+    if (asked === LEAN_BUFFER && hasNodesBuffer) return moduleFile(BUFFER);
+    const part = asked === "bindings/timers" ? "lean/http/timers" : asked;
     const file = moduleFile(part);
     files[file] ??= asModule(library.runtime(part)!);
     return file;
@@ -199,8 +133,7 @@ export function leanHttpFiles(library: LibraryFiles, hasNodesBuffer: boolean): R
       .replace("const { library } = requireBuiltin;\n", "")
       .replace(TAKES, (_, names: string, loader: string, name: string) => {
         const file = load(loader, name);
-        if (loader === "require" || !files[file]!.endsWith(WHOLE))
-          return `import ${names} from ${JSON.stringify(file)};`;
+        if (!files[file]?.endsWith(WHOLE)) return `import ${names} from ${JSON.stringify(file)};`;
         const whole = `part${count++}`;
         return `import { whole as ${whole} } from ${JSON.stringify(file)};\nconst ${names} = ${whole};`;
       })
@@ -213,13 +146,5 @@ export function leanHttpFiles(library: LibraryFiles, hasNodesBuffer: boolean): R
   return files;
 }
 
-/** The module `http` for a program that takes the members `names` of it; one that the lean one lacks is a type. */
-export function leanHttpModule(names: ReadonlySet<string>): string {
-  const [values, types] = [true, false].map((isValue) => [...names].filter((name) => MEMBERS.has(name) === isValue));
-  const list = values!.join(", ");
-  return `// @ts-nocheck
-import { ${list} } from ${JSON.stringify(moduleFile(START))};
-${types!.map((name) => `const ${name} = undefined;\n`).join("")}export { ${[...names].join(", ")} };
-export default { ${list} };
-`;
-}
+/** The module `http` for a program that takes `names` of it. */
+export const leanHttpModule = (names: Iterable<string>): string => leanModule(HTTP, START, MEMBERS, names);

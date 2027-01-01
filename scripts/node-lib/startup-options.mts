@@ -8,6 +8,11 @@ const SWITCHES = new Set([
   "--throw-deprecation",
   "--pending-deprecation",
   "--expose-internals",
+  // js2 speaks no TLS before 1.2.
+  "--tls-min-v1.2",
+  "--tls-min-v1.3",
+  "--tls-max-v1.2",
+  "--tls-max-v1.3",
 ]);
 const REJECTION_MODES = new Set(["none", "warn", "strict", "throw", "warn-with-error-code"]);
 type Values = Record<string, boolean | string | string[]>;

@@ -10,7 +10,7 @@ import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import type { Expression } from "./syntax.js";
 import { elementsOf, newTuple, type TupleType } from "./tuples.js";
-import { keyOf, OBJECT, ReferenceType, unique, type ValueType } from "./types.js";
+import { canBeKey, keyOf, OBJECT, ReferenceType, unique, type ValueType } from "./types.js";
 
 /** What stands for the missing value: None, or the name of the one `object()` that a function has made for it. */
 type Nothing = string;
@@ -34,6 +34,10 @@ export class OptionalType extends ReferenceType {
 
   override get inside(): readonly ValueType[] {
     return [this.element];
+  }
+
+  override get canBeKey(): boolean {
+    return canBeKey(this.element);
   }
 
   override get key(): string {

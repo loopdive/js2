@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the passes share that put a copy of a loop into a function (#9050, #9479). */
 import { mapDirectUses } from "../core/instruction-fields.js";
-import { labelRangeOf, relabelled } from "../core/labels.js";
+import { labelOf, labelRangeOf, relabelled } from "../core/labels.js";
 import {
   forEachInstrDeep,
   asLabelId,
@@ -15,6 +15,7 @@ import {
 } from "../core/nodes.js";
 import { readSlot, writeSlot } from "../core/statements.js";
 import type { IrType } from "../core/types.js";
+import { readingOf, usersIn } from "../packed/reading.js";
 import type { IrLoop } from "./slot-ssa.js";
 
 /** The instructions of the loops that a pass may put into one function a second time, or do anything else with. */
@@ -38,6 +39,30 @@ export function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;
+}
+
+/**
+ * The values from `inside` a loop that code outside of it uses. The condition of a loop runs in any case, so code behind it
+ * may read what that computed, but not when the loop no longer runs each time. What is `moved` leaves the loop.
+ */
+export function valuesReadOutside(
+  fn: IrFunction,
+  inside: ReadonlySet<IrInstr>,
+  moved: ReadonlySet<IrInstr> = new Set(),
+): readonly IrValueId[] {
+  const { users, isPassedOn } = usersIn(fn);
+  const { sources } = readingOf(fn);
+  const isRead = (value: IrValueId): boolean =>
+    isPassedOn[value] === 1 || [...users.of(value)].some((user) => !inside.has(sources[user]!));
+  return [...inside].flatMap((instr) =>
+    instr.result !== null && !moved.has(instr) && isRead(instr.result) ? [instr.result] : [],
+  );
+}
+
+/** The labels that a loop with the instructions `inside` sets. */
+export function labelsSetIn(inside: ReadonlySet<IrInstr>): ReadonlySet<IrLabelId> {
+  const setting = [...inside].filter(({ kind }) => kind !== "br.label");
+  return new Set(setting.flatMap((instr) => labelOf(instr) ?? []));
 }
 
 /** Adds a slot like the one at `index` to `slots`. */
@@ -102,11 +127,16 @@ export function withoutInstructions(loop: IrLoop, left: ReadonlySet<IrInstr>): I
   return mapNestedBuffers(loop, without) as IrLoop;
 }
 
-/** How far the labels of a copy are from those of the function, and its labels for the way out of it and past it. */
+/**
+ * How far the labels of a copy are from those of the function, and its labels for the ways out of it: at a test that fails,
+ * at its end, past it, and past the loop behind it.
+ */
 export interface CopyLabels {
   readonly offset: number;
   readonly exit: IrLabelId;
+  readonly end: IrLabelId;
   readonly skip: IrLabelId;
+  readonly done: IrLabelId;
 }
 
 /** The labels of the function are below `range`, and those of the n-th copy between n and n + 1 times it. */
@@ -115,13 +145,14 @@ export class LabelRanges {
   private copies = 0;
 
   constructor(fn: IrFunction) {
-    // Two more than the function has: a copy's own ones.
-    this.range = labelRangeOf(fn) + 2;
+    // Four more than the function has: a copy's own ones.
+    this.range = labelRangeOf(fn) + 4;
   }
 
   next(): CopyLabels {
     const offset = ++this.copies * this.range;
-    return { offset, exit: asLabelId(offset + this.range - 1), skip: asLabelId(offset + this.range - 2) };
+    const own = (place: number): IrLabelId => asLabelId(offset + this.range - place);
+    return { offset, exit: own(1), end: own(2), skip: own(3), done: own(4) };
   }
 }
 

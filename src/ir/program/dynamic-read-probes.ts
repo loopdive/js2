@@ -2,6 +2,7 @@
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
+import { denseElement } from "./dynamic-index-operations.js";
 import type { MemberAccessBuilders, MemberSite } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -10,26 +11,45 @@ import { BOOLEAN, carried } from "./dynamic-value-types.js";
 
 export type ReadProbe = Extract<Parameters<typeof realmCall>[0], `js.object.try-read-${string}`>;
 
-type Probe = ReadProbe | "js.object.dense-element" | "js.object.try-element-field-read";
+type Probe = ReadProbe | "js.object.try-element-field-read";
 
-/** Only a non-null hit finishes the read. Keep the miss test available for a repeated Get. */
-export function readProbe(b: MemberAccessBuilders, probe: Probe, recv: IrValueId, key: IrValueId) {
+/** A read of its own that finishes the whole read unless it `miss`es, which a repeated Get can ask again. */
+const probe = (b: MemberAccessBuilders, value: IrValueId, miss: IrValueId, check: IrInstr[]) => ({
+  check,
+  miss,
+  answer: (fallback: Arm, result: IrValueId) => b.branch(miss, fallback, (t) => [carried(value, t)], result, b.carrier),
+});
+
+/** A property of the receiver: null is a miss. */
+export function readProbe(b: MemberAccessBuilders, feature: Probe, recv: IrValueId, key: IrValueId) {
   const [value, miss] = [b.fresh(), b.fresh()];
-  const check: IrInstr[] = [
-    realmCall(probe, [recv, key], value),
+  return probe(b, value, miss, [
+    realmCall(feature, [recv, key], value),
     { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
-  ];
-  const answer = (fallback: Arm, result: IrValueId) =>
-    b.branch(miss, fallback, (t) => [carried(value, t)], result, b.carrier);
-  return { check, answer, miss };
+  ]);
 }
 
-export function probeRead(b: MemberAccessBuilders, probe: Probe, recv: IrValueId, key: IrValueId, fallback: Arm): Arm {
-  return (r) => {
-    const { check, answer } = readProbe(b, probe, recv, key);
+/** The element of a dense array at the Number `index`: undefined is a miss. */
+export function denseProbe(b: MemberAccessBuilders, instr: IrInstr, recv: IrValueId, index: IrValueId) {
+  const [element, missed] = [b.fresh(), b.fresh()];
+  return probe(b, element, missed, denseElement(b, instr, recv, index, { element, missed }));
+}
+
+/** The read that `read` makes, and `fallback` where it misses. */
+export const probed =
+  (read: () => ReturnType<typeof probe>, fallback: Arm): Arm =>
+  (r) => {
+    const { check, answer } = read();
     return [...check, answer(fallback, r)];
   };
-}
+
+export const probeRead = (
+  b: MemberAccessBuilders,
+  feature: Probe,
+  recv: IrValueId,
+  key: IrValueId,
+  fallback: Arm,
+): Arm => probed(() => readProbe(b, feature, recv, key), fallback);
 
 /** Probe a likely string lookup before receiver dispatch. A known string
  * keeps its narrower fallback and the caller's own diagnostic sites. */
@@ -41,7 +61,7 @@ export function probeStringKey(b: MemberAccessBuilders, site: MemberSite, keys: 
 }
 
 /** (#10313) Keep the string character path first. A dense element can then answer before
- * dispatching on other kinds. A hole or a null element still takes the full Get. */
+ * dispatching on other kinds. A hole or an undefined element still takes the full Get. */
 export function probeElement(
   b: MemberAccessBuilders,
   member: Extract<IrInstr, { kind: "dyn.member_get" }>,
@@ -67,7 +87,7 @@ export function probeElement(
     (rest) => {
       // Freezing an array moves its elements into the descriptor table.
       const exposed = probeRead(b, "js.object.try-read-own-data", member.recv, member.key, dispatch(rest));
-      return probeRead(b, "js.object.dense-element", member.recv, index, exposed);
+      return probed(() => denseProbe(b, member, member.recv, index), exposed);
     },
     result,
     b.carrier,

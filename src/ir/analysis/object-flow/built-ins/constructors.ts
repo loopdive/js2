@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What `new` on the constructors of the language makes, and what they store in it.
-import { type Known, NUMBER, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
+import { type Known, WHOLE, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
 import { BUFFERS_AND_VIEWS } from "./buffers-and-views.js";
 import { type Call, first, insert, PROMISE } from "./calls.js";
 import { KEYS } from "./collections.js";
@@ -24,22 +24,23 @@ export interface Constructor {
 
 const fillMap = (call: Call): void => {
   const { machine } = call.in;
-  const parts = machine.elements(machine.iterate(present(first(call)), call.at), call.at);
-  machine.define(call.self, KEYS, parts);
-  insert(call, parts);
-  fillWith("set", call, parts);
+  const entries = machine.iterate(present(first(call)), call.at);
+  const [key, value] = [machine.read(entries, "0", call.at), machine.read(entries, "1", call.at)];
+  machine.define(call.self, KEYS, key);
+  insert(call, value);
+  fillWith("set", call, key, value);
 };
 
 const fillSet = (call: Call): void => {
   const values = call.in.machine.iterate(present(first(call)), call.at);
   insert(call, values);
-  fillWith("add", call, values);
+  fillWith("add", call, values, values);
 };
 
 /** The constructor calls the method that the file may have put in place of the built-in one. */
-function fillWith(method: string, { self, at, in: { machine } }: Call, values: Known): void {
+function fillWith(method: string, { self, at, in: { machine } }: Call, ...listed: Known[]): void {
   const own = ownObjects(machine.read(self, method, at));
-  machine.call(only(...own), self, { listed: [values, values] }, at);
+  machine.call(only(...own), self, { listed }, at);
 }
 
 const CONSTRUCTORS: Record<string, Constructor> = {
@@ -62,7 +63,7 @@ const CONSTRUCTORS: Record<string, Constructor> = {
       call.in.machine.call(first(call), UNDEFINED, { listed }, call.at);
     },
   },
-  RegExp: { makes: "RegExp", fill: ({ self, in: { machine } }) => machine.store(self, "lastIndex", NUMBER) },
+  RegExp: { makes: "RegExp", fill: ({ self, in: { machine } }) => machine.store(self, "lastIndex", WHOLE) },
   Set: { makes: "Set<any>", isIterable: true, fill: fillSet },
   String: { makes: "String", fill: (call) => insert(call, STRING) },
   WeakMap: { makes: "WeakMap<any, any>", fill: fillMap },

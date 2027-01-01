@@ -107,22 +107,26 @@ export interface SourceNumberVectors
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
   /** (#8666) For how many elements the number vector `literal` allocates should have room, if it is one. */
   readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
-  /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
+  /** (#8537) `fn` is a callback of a number vector's method, or a proven array's, and takes the place of its calls. */
   readonly isInPlace: (fn: ts.Node | undefined) => boolean;
 }
 
 export interface NumberVectorProgram
   extends
     Pick<NumberSources, "carries" | "otherWrites">,
-    Omit<ModuleVariables, "oracle">,
+    Omit<ModuleVariables, "ranges">,
     Pick<NumberConsumption, "convertsArguments">,
-    Pick<NumberBufferProgram, "structMemory"> {
+    Pick<NumberBufferProgram, "structMemory" | "isDeadCode"> {
+  /** (#10780) The call is that of a method of a proven array (`classes/proven-array-callbacks.ts`). */
+  readonly visitsProvenArray: (call: ts.CallExpression) => boolean;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   /** The functions all of whose calls the source spells. */
   readonly calls: () => CallsInSight;
   /** The fixpoint `carries` is answered by. */
   readonly solved: FixpointQuestions;
+  /** The checker's type or dead code says that the key names no member that leads to a prototype. */
+  readonly isHarmlessKey: (key: ts.Expression) => boolean;
   /** A `var` that may be read before its declaration stores into it. */
   readonly isHoisted: (declaration: ts.VariableDeclaration) => boolean;
 }
@@ -148,6 +152,15 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isInPlace: () => false,
   convertsArguments: () => false,
 };
+
+/** A function's own variable that no read sees before its initializer is stored. */
+const initializedLocals =
+  (isHoisted: NumberVectorProgram["isHoisted"]) =>
+  (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
+    declaration.initializer !== undefined &&
+    ts.isIdentifier(declaration.name) &&
+    enclosingFunctionBody(declaration) !== undefined &&
+    !isHoisted(declaration);
 
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
@@ -199,14 +212,15 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
-  /** A function's own variable that no read sees before its initializer is stored. */
-  const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
-    declaration.initializer !== undefined &&
-    ts.isIdentifier(declaration.name) &&
-    enclosingFunctionBody(declaration) !== undefined &&
-    !isHoisted(declaration);
+  const isInitializedLocal = initializedLocals(isHoisted);
+  /** The question of `proven-types.ts` with what is known by now of hoisting and of the order modules run in. */
+  const keepsInitializer = (variable: ts.VariableDeclaration): boolean =>
+    (isInitializedLocal(variable) || program.isInitializedAtTop(variable)) &&
+    otherWrites(variable.name as ts.Identifier)?.length === 0;
+  const ranges = { oracle, keepsInitializer };
   const { mayBeMissing, mayBeNaN } = missingNumbers({
     oracle,
+    ranges,
     solved,
     isInitializedLocal,
     otherWrites,
@@ -217,6 +231,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const { parametersOf, sharedWith } = sharedVectors(places, groupOf, (group) => owners.get(group)!);
   const elements = vectorElements({
     oracle,
+    ranges,
     groupOf,
     bodyOf,
     sharedWith,
@@ -239,23 +254,25 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     places.arraysInto(place)?.every(isVector) === true && places.arraysOutOf(place).every(isVector);
   const isInPlace = (fn: ts.Node | undefined): boolean => {
     const place = fn && inPlaceCall(fn);
-    return place !== undefined && isVector(place.receiver);
+    return place !== undefined && (isVector(place.receiver) || program.visitsProvenArray(place.call));
   };
   const sources = { oracle, carries, otherWrites, isInitializedLocal, solved };
-  const { isTypedNumber, isNumber, onlyHoldsNumbers } = provenNumbers({
+  const { isNumber, onlyHoldsNumbers } = provenNumbers({
     ...sources,
     readsNumber: (read) => readsNumber(read),
   });
   const { isNumber: isNumberOrMissing } = provenNumbers({ ...sources, readsNumber: (read) => readsArrayNumber(read) });
   const mayInheritElements = solved(
     (files: readonly ts.SourceFile[]) =>
-      !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
+      !prototypesArePristine("Array", files, (key) => program.isHarmlessKey(key) || isNumberOrMissing(key)),
   );
-  const bufferIn = moduleNumberBuffers(program);
-  const columnOf = projectedTables(program);
+  const variables = { ...program, ranges };
+  const bufferIn = moduleNumberBuffers(variables);
+  const columnOf = projectedTables(variables);
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
+    ranges,
     solved,
     bufferIn,
     typedArrays: typedArrayFlow({
@@ -265,12 +282,12 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       isBuiltinConstructor: isPristineGlobal,
       // The memory of a module's variable has a fixed length, which its type alone (`proven-types.ts`) does not ask for.
       keepsInitializer: (variable) =>
-        (isInitializedLocal(variable) || bufferIn(variable) !== undefined) &&
-        otherWrites(variable.name as ts.Identifier)?.length === 0,
+        keepsInitializer(variable) && (isInitializedLocal(variable) || bufferIn(variable) !== undefined),
     }),
     isNumber,
     isNumberOrMissing,
     isReadAsNumber: (element) => isConsumedAsNumber(element),
+    isDeadCode: program.isDeadCode,
     structMemory: program.structMemory,
     otherWrites,
     mayBeMissing,
@@ -426,7 +443,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     },
     buffers,
     columnOf,
-    ...projectedScans(program, isNumber, () => !mayInheritElements(sourceFiles)),
+    ...projectedScans(variables, isNumber, () => !mayInheritElements(sourceFiles)),
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
       [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&

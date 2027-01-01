@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `[element for target in values if condition]`, and the same for a dict, a set and a generator. */
+import { asyncExpression, suspends } from "./resumable.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node } from "../syntax.js";
 import { branched } from "./branches.js";
@@ -32,6 +33,10 @@ export function comprehended(run: Evaluator, outer: Scope, at: Comprehension): V
   const scope = new Scope(new Cells(), outer.inside, outer.module);
   const [{ iterable }] = at.clauses as [Comprehension["clauses"][number]];
   const given = evaluate(run, outer, iterable);
+  if (suspends(at)) {
+    if (at.result === "generator") return asyncExpression(run, outer, at, given);
+    return refuse("asynchronous comprehension outside async function", at);
+  }
   const values = given.kind === "range" || hasLaterCount(given) ? given : iteratorOf(run, given, iterable);
   if (at.result === "generator") return generated(run, scope, at, values);
   const elements = collected(run, scope, at, values);

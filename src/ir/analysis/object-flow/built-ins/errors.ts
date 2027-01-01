@@ -7,7 +7,7 @@ import {
   ERROR_STACK,
 } from "../../../../runtime/contracts/realm-error-family.js";
 import { AFTER_THE_FILE } from "../clock.js";
-import { From, join, type Known, open, STRING, UNDEFINED } from "../known.js";
+import { From, isText, join, keep, type Known, open, STRING, UNDEFINED } from "../known.js";
 import { argument } from "../objects.js";
 import { type Call, first, type Row } from "./calls.js";
 
@@ -23,12 +23,13 @@ function defineStack({ at, in: builtIns }: Call, holder: Known): void {
   const calls = builtIns.arrayAs("call sites", at, [open("call site", at, From.given)]);
   const hook = machine.clock.at(AFTER_THE_FILE, () => machine.read(errors, ERROR_PREPARE_STACK_TRACE, at));
   const formed = machine.call(hook, errors, { listed: [holder, calls] }, at);
-  machine.define(holder, ERROR_STACK, join(STRING, formed));
+  const message = keep(machine.stored(holder, "message", at), isText);
+  machine.define(holder, ERROR_STACK, join(STRING, message, formed));
 }
 
 export function fillError(call: Call): void {
   const { machine } = call.in;
-  machine.define(call.self, "message", STRING);
+  machine.define(call.self, "message", join(STRING, keep(argument(call.args, 0), isText)));
   machine.define(call.self, "cause", machine.read(argument(call.args, 1), "cause", call.at));
   defineStack(call, call.self);
 }

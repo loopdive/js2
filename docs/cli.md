@@ -927,6 +927,27 @@ For code you do not trust, with every target: the program cannot measure how lon
 From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
 them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
 
+### `--evaluate-start`
+
+Runs all top-level code while compiling and puts what it leaves behind into the module, as a snapshot does. js2 does that
+anyway for code that takes a few seconds at most and leaves up to 1 MB. The option lifts both limits: use it for a
+program that prepares large tables, or reads files it always needs, before its first answer. TypeScript's compiler with
+its library files read ahead gives its first answer after 0.5 s instead of 0.6 s on WasmGC. From JavaScript: `compile(source, { evaluateStart:
+true })`.
+
+```js
+const library = parse(LIBRARY_TEXT); // runs once, while compiling
+export function check(text) {
+  return compare(parse(text), library);
+}
+```
+
+Code that asks the host for something, throws or takes many minutes stays, and a warning says so.
+
+A program with `--native` can ask for files and arguments at any time. Of it, the modules run while compiling that come
+before the first one that asks: put the preparation in a module of its own and import it first, before `node:` modules. A WASI command on WasmGC
+keeps all of its start.
+
 ### `--native`
 
 Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:
@@ -971,6 +992,75 @@ is linked again.
   `catch` sees. Output that was not written yet is lost.
 - It cannot be combined with `--target`, `--standalone`, `--wat`, `--emit-wat`, `--component`, `--wit` or `--host-bridge`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
+
+### Profile-guided native builds
+
+Use a representative input to tell LLVM which functions and branches run often.
+Use the same clang, source and build settings for both builds. You need clang's
+profiling runtime and a matching `llvm-profdata`. The following example uses a program
+that reads from standard input on macOS or Linux.
+
+```bash
+js2wasm app.js --native --native-profile-generate
+LLVM_PROFILE_FILE=app.profraw ./app < training.txt
+llvm-profdata merge app.profraw -o app.profdata
+js2wasm app.js --native --native-profile-use app.profdata
+./app < test.txt
+```
+
+`--train` does all of this in one step. Only running the first executable collects counters. SIGTERM and SIGINT end it with
+status 0 after it has written them. The second build replaces
+it. Recreate the profile when the program or toolchain changes. Compare the
+result on a separate input against the ordinary optimized build. LLVM can
+discard counters when the control flow changes. The CLI forwards clang's
+warnings during profile use even if the build succeeds. Code size
+and build time can increase. Both modes skip the native object cache and
+require optimization. Leave off `-O0` and `--prefer quick-build`.
+
+### `--train <file>`
+
+Runs the program on sample data while it is compiled, and orders its code by what runs often. V8 does the same for
+JavaScript while it runs. A Wasm engine cannot, so this option helps programs that spend their time in many places:
+TypeScript's scanner, parser and binder become 13 % faster.
+
+`<file>` is a JavaScript module. Its default export gets the program's exports, which take and return plain JavaScript
+values, and calls them the way real use does:
+
+```js
+// train.mjs
+import { readFileSync } from "node:fs";
+const text = readFileSync(new URL("./sample.txt", import.meta.url), "utf8");
+export default ({ parse }) => parse(text);
+```
+
+```bash
+js2wasm parser.ts --target standalone --train train.mjs
+```
+
+- The program does the same as without it, also for data that the sample does not show. Only the place of the code changes.
+- The function runs 8 to 16 times, each time with a new instance or a second time with the same one. It has to end before it returns.
+- With a source map, which describes the places in the code, only the hints about branches are added.
+- For standalone and linear modules without imports, and for native programs (below).
+- If the run fails, js2 says why and writes the module without it.
+
+In the API, `train` of `compile()` gets the instance's exports and the compile result:
+`train: (exports, result) => wrapCompiledExports(result, exports).parse(text)`.
+
+#### Native programs
+
+With `--native` the default export gets the path of the program with counters. It starts the program, uses it, and waits
+until it has ended. Then clang optimizes the program by what has run. That needs clang's profiling runtime and a matching
+`llvm-profdata`.
+
+```bash
+js2wasm server.cjs --native --train train.mjs
+```
+
+- SIGTERM and SIGINT end a program with counters, which writes them first. So a script can train a server:
+  [`examples/http-server/train.mjs`](../examples/http-server/train.mjs). On Windows only programs that end by themselves
+  can be trained.
+- If the script fails, or no process writes counters, js2 says why and writes no program.
+- Programs with workers cannot be trained.
 
 ### `--native-webgpu <dir>`
 

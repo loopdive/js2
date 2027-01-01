@@ -13,6 +13,9 @@ import { readingOf } from "./reading.js";
 /** The first operands of an instruction, which are all of those that compute numbers. */
 const MOST_OPERANDS = 3;
 
+/** Answers the instruction that defines a value. */
+export type DefinitionOf = Pick<ReadonlyMap<IrValueId, IrInstr>, "get">;
+
 export class Definitions {
   /** Larger than every value. */
   readonly range: number;

@@ -39,8 +39,8 @@ export const table = (entries: readonly (readonly [string, string])[]): string =
 export const bindingSource = (library: LibraryFiles, name: string): string | undefined =>
   library.runtime(`bindings/${name}`);
 
-export const PART_PARAMETERS = "module, absent, absentValues";
-export const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
+/** The parameters of the function around each part of js2's own: a binding, or a file that stands for one of `lib/`. */
+export const PART_PARAMETERS = "module, absent, absentValues, requireBuiltin";
 
 /** By this module a program asks for any binding by its name. */
 const BINDINGS_MODULE = "internal/test/binding";
@@ -59,7 +59,10 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["domain", ["internal/promise_hooks"]],
   ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
-  ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
+  [
+    "internal/crypto/webcrypto",
+    ["webidl", "mac", "aes", "chacha20_poly1305", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`),
+  ],
   // UTF-16, in a Node without ICU.
   ["internal/encoding", ["string_decoder"]],
   ["internal/abort_controller", ["internal/per_context/domexception"]],
@@ -114,6 +117,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
   ["path", [{ name: "internal/fs/glob", members: ["matchesGlob"] }]],
   ["crypto", [{ name: "internal/crypto/webcrypto", members: ["webcrypto", "subtle", "getRandomValues"] }]],
+  ["internal/crypto/x509", [{ name: "internal/tls/common", members: ["toLegacyObject"] }]],
   ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
   ["internal/util/inspect", [{ name: "buffer", members: ["ArrayBuffer", "SharedArrayBuffer"] }]],
   [
@@ -133,8 +137,30 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
   // Behind getters: `util.promisify(setTimeout)`.
   ["timers", [{ name: "timers/promises", members: ["promises", "promisify"] }]],
+  ["dns", [{ name: "internal/dns/promises", members: ["promises"] }]],
   // Its functions that wait take a signal, and listen to it.
   ["timers/promises", [{ name: "internal/event_target", members: ["signal"] }]],
+  [
+    "internal/crypto/keys",
+    ["aes", "cfrg", "chacha20_poly1305", "ec", "mac", "rsa"].map((name) => ({
+      name: `internal/crypto/${name}`,
+      members: ["toCryptoKey"],
+    })),
+  ],
+  // By the words of the algorithms' names, which may be written small.
+  [
+    "internal/crypto/webcrypto",
+    Object.entries({
+      rsa: ["RSA", "RSASSA"],
+      ec: ["ECDH", "ECDSA"],
+      cfrg: ["Ed25519", "Ed448", "X25519", "X448"],
+      diffiehellman: ["ECDH", "X25519", "X448"],
+    }).map(([name, words]) => ({
+      name: `internal/crypto/${name}`,
+      members: [...words, ...words.map((word) => word.toLowerCase())],
+    })),
+  ],
+  ["internal/child_process", [{ name: "internal/child_process/serialization", members: ["fork", "ipc", "cluster"] }]],
   [
     "net",
     [
@@ -149,7 +175,15 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
       { name: "internal/util/throttle", members: ["throttle"] },
     ],
   ],
-  ["internal/fs/promises", [{ name: "internal/fs/cp/cp", members: ["cp"] }]],
+  [
+    "internal/fs/promises",
+    [
+      { name: "internal/fs/cp/cp", members: ["cp"] },
+      { name: "internal/fs/rimraf", members: ["rm", "rmdir", "mkdtempDisposable"] },
+      { name: "internal/fs/streams", members: ["createReadStream", "createWriteStream", "readLines"] },
+      { name: "internal/webstreams/readablestream", members: ["readableWebStream"] },
+    ],
+  ],
   [
     "fs",
     [
@@ -185,12 +219,18 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
  */
 const BY_MEMBER: ReadonlyMap<string, readonly string[]> = new Map([["crypto", ["crypto", "internal/crypto/hash"]]]);
 
+/** Whether a file of another of `modules` asks for the module `id`, all of which it may use (`tls` for `crypto`). */
+const isAskedByOther = (library: LibraryFiles, id: string, modules: ModuleUses): boolean =>
+  library.closure([...modules.keys()].filter((other) => other !== id)).files.some((file) => file.id === id);
+
 /** Those files, cut to what the program takes of `modules`. */
 function cutByMember(library: LibraryFiles, modules: ModuleUses): ReadonlyMap<string, LibraryFile> {
   const nothing: OwnPart = { texts: [], process: "", bindingNames: [], binding: () => undefined };
   const cut = [...modules].flatMap(([id, members]) => {
     const files = members === "all" ? undefined : BY_MEMBER.get(id)?.map((name) => library.file(name)!);
-    return files ? cutFiles(files, new Map([[id, members]]), nothing).files : [];
+    return files && !isAskedByOther(library, id, modules)
+      ? cutFiles(files, new Map([[id, members]]), nothing).files
+      : [];
   });
   return new Map(cut.map((file) => [file.id, file]));
 }
@@ -252,22 +292,61 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
+const ownPart = (
+  library: LibraryFiles,
+  parts: readonly string[],
+  files: readonly LibraryFile[],
+  modules: ModuleUses,
+  mentions: Mentions,
+): OwnPart => ({
   texts: parts.map((name) => ({ name, text: library.runtime(name)! })),
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
   binding(name) {
-    // Keep optional binding code only with its Node caller or direct binding access.
-    const caller = OPTIONAL_BINDINGS.get(name);
-    if (caller && !files.some(({ id }) => id === caller || id === BINDINGS_MODULE)) return undefined;
+    // Keep optional binding code only with its Node caller, a name that calls it or direct binding access.
+    const callers = OPTIONAL_BINDINGS.get(name);
+    const isCalled = ({ id }: LibraryFile): boolean =>
+      id === BINDINGS_MODULE || (callers!.includes(id) && (!LOADED_BY_NAME.has(id) || modules.has(id)));
+    // The names of those two stand in many texts that say nothing, such as addresses.
+    const isMentioned = (name: string): boolean => !LOADED_BY_NAME.has(name) && mentions(name);
+    if (callers && !callers.some(isMentioned) && !files.some(isCalled)) return undefined;
     return bindingSource(library, name);
   },
 });
 
-const OPTIONAL_BINDINGS = new Map([
-  ["fs/copy", "internal/fs/cp/cp-sync"],
-  ["fs/requests", "internal/async_hooks"],
-  ["async_wrap/hooks", "internal/promise_hooks"],
+const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
+const KEY_PAIR_JOBS = ["keygen", "rsa", "ec", "cfrg"].map((name) => `internal/crypto/${name}`);
+const RSA_CIPHERS = ["publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt"];
+/** `http2` loads them for its secure half: only a program that takes one of them itself has a use for it. */
+const LOADED_BY_NAME: ReadonlySet<string> = new Set(["https", "tls"]);
+const TLS = [...LOADED_BY_NAME, "createSecureServer", "createSecureContext", "TLSSocket", "createSecurePair"];
+const CERTIFICATES = ["internal/crypto/x509", "internal/crypto/certificate", ...TLS];
+/** What can hold a key of two parts. */
+const KEY_PAIRS = [
+  ...CERTIFICATES,
+  ...["createPrivateKey", "createPublicKey", "internal/crypto/diffiehellman", "internal/crypto/sig"],
+  ...KEY_PAIR_JOBS,
+  ...RSA_CIPHERS,
+];
+/** By the binding: the files of Node that call it, and the public functions that do where the file has others too. */
+const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["crypto/cipher-list", ["internal/crypto/cipher", "getCiphers", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
+  ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
+  ["crypto/cipher-jobs", SECRET_KEY_JOBS],
+  ["crypto/certificates", ["internal/crypto/x509", ...TLS]],
+  ...["tls-protocol/suites", "tls/bundled-roots", "tls/roots", "tls/secure-context", "tls/wrap"].map(
+    (name) => [name, TLS] as const,
+  ),
+  ["crypto/signed-requests", ["internal/crypto/certificate"]],
+  ["crypto/key-documents", KEY_PAIRS],
+  ["crypto/key-pair-jobs", KEY_PAIR_JOBS],
+  ["crypto/key-agreement", ["internal/crypto/diffiehellman"]],
+  ["crypto/signatures", ["internal/crypto/sig", ...KEY_PAIR_JOBS, ...CERTIFICATES]],
+  ["crypto/rsa-ciphers", ["internal/crypto/rsa", ...RSA_CIPHERS]],
+  ["cryptography/named-curves", ["getCurves", ...KEY_PAIRS]],
+  ["fs/copy", ["internal/fs/cp/cp-sync"]],
+  ["fs/requests", ["internal/async_hooks"]],
+  ["async_wrap/hooks", ["internal/promise_hooks"]],
 ]);
 
 /** Every member of the modules `ids`. */
@@ -300,7 +379,7 @@ export const shippedFiles = (
     files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts, files),
+    ownPart(library, parts, files, modules, mentions),
   );
 };
 
@@ -334,8 +413,8 @@ return ${own(library, "loader")}({
 gaps,
 primordials,
 cwd,
-process: ${wrap(BINDING_PARAMETERS, library.runtime("process")!)},
-bindings: ${table(bindings.map(({ name, text }) => [name, wrap(BINDING_PARAMETERS, text)]))},
+process: ${wrap(PART_PARAMETERS, library.runtime("process")!)},
+bindings: ${table(bindings.map(({ name, text }) => [name, wrap(PART_PARAMETERS, text)]))},
 standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
 builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text, id)]))},
 }, ${JSON.stringify(library.ids())});

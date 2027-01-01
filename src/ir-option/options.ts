@@ -62,6 +62,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   domCommandBuffer: "read",
   jsStringBuiltins: "read",
   hideTime: "forwarded",
+  evaluateStart: "forwarded",
   isThread: refused("Leave it out: it is for the programs that a `Worker` starts.", false),
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
   runtimeEvalProvider: "read",
@@ -107,6 +108,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   callTargetProfiling: "forwarded",
   truthinessProfiling: "forwarded",
   wasmBranchProfile: "read",
+  train: "read",
   coldRegionProfile: "forwarded",
   fieldOrderProfile: "forwarded",
   regExpLink: "forwarded",

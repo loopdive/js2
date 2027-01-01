@@ -51,7 +51,7 @@ export interface VectorElements extends Pick<SizedVectors, "isWorthItsMemory"> {
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
 export function vectorElements(program: VectorGroups): VectorElements {
-  const { oracle, groupOf, bodyOf, sharedWith, solved, mayBeMissing } = program;
+  const { oracle, ranges, groupOf, bodyOf, sharedWith, solved, mayBeMissing } = program;
 
   /**
    * The declaration that the vector comes from: each name of one is initialized by the literal, by a call or by a name
@@ -132,7 +132,7 @@ export function vectorElements(program: VectorGroups): VectorElements {
     const named = outermostParenthesized(literal).parent;
     if (!ts.isVariableDeclaration(named)) return 0;
     const array = arrayOf(named.name as ts.Identifier)!;
-    return Math.min(surePushes({ oracle }, array, completesNormally), MAX_ELEMENTS_AHEAD);
+    return Math.min(surePushes(ranges, array, completesNormally), MAX_ELEMENTS_AHEAD);
   };
 
   return {

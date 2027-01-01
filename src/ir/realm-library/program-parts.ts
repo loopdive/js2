@@ -7,7 +7,11 @@
  */
 import { anyNode } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
-import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  markRunsAfterUnseenCode,
+  sourceMayReachScriptBinding,
+  sourceNamesMember,
+} from "../../shared/intrinsic-prototype-writes.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import type { RealmLibrary } from "./demand.js";
@@ -71,6 +75,13 @@ export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly stri
   ...new Set(sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledGlobals.get(source) ?? [])),
 ];
 
+/** Whether a library among `sources` brings `member` of the global object `holder`. */
+export const libraryBrings = (sources: Iterable<ts.SourceFile>, holder: string, member: string): boolean =>
+  [...sources].some((source) => {
+    const library = librarySources.get(source);
+    return library?.holder === holder && library.members.includes(member);
+  });
+
 /** (#9315) Whether a library among `sources` freezes the realm's built-ins. */
 export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boolean =>
   sources.some((source) => librarySources.get(source)?.freezesBuiltIns === true);
@@ -79,6 +90,16 @@ export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boole
 export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
 
 type Sources = readonly ts.SourceFile[];
+
+/**
+ * Whether one of `sources` may reach a script's binding `name` as a property of the global object, or by code nobody sees.
+ * (#10137) A library with a stored proof takes only what it names.
+ */
+export const mayReachScriptBinding = (sources: Sources, name: string): boolean =>
+  sources.some((source) =>
+    leavesBuiltIns(source) ? sourceNamesMember(source, name) : sourceMayReachScriptBinding(source, name),
+  );
+
 const partsOf = new WeakMap<Sources, readonly Sources[]>();
 
 /**
@@ -137,3 +158,13 @@ export function perPart<N extends ts.Node, T>(
 
 /** The sources of the other parts, which startup runs before the program's. */
 export const sourcesOfLibraries = (sources: Sources): Sources => programParts(sources).slice(1).flat();
+
+/** From how many characters on a second look at a program costs so much time, or the first one so much memory, that it counts. */
+const LARGE_PROGRAM = 250_000;
+
+/** Whether the program's own files are long together. */
+export const isLargeProgram = (sourceFiles: readonly ts.SourceFile[]): boolean =>
+  ownSources(sourceFiles).reduce(
+    (sum, { isDeclarationFile, text }) => sum + (isDeclarationFile ? 0 : text.length),
+    0,
+  ) >= LARGE_PROGRAM;

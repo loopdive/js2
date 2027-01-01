@@ -394,6 +394,36 @@ describe("#9405 HTTP/1", () => {
     parser.initialize(REQUEST, {});
     parser.maxHeaderPairs = 4;
     expect(parser.execute(Buffer.from(`${GET}${lines}\r\n`)).code).toBe("HPE_HEADER_OVERFLOW");
+    // Of an answer, Node's own file for clients counts them.
+    const answer = Buffer.from(`HTTP/1.1 200 OK\r\ncontent-length: 0\r\n${lines}\r\n`);
+    parser.initialize(RESPONSE, {});
+    parser.maxHeaderPairs = 4;
+    expect(parser.execute(answer)).toBe(answer.length);
+  });
+
+  it("(#10683) calls the program with the stores of the request, whoever holds the connection", () => {
+    const { internalBinding, library } = nodeBindings();
+    let stores = "request";
+    library.loadedBindings.async_context_frame = {
+      exports: {
+        getContinuationPreservedEmbedderData: () => stores,
+        setContinuationPreservedEmbedderData: (next: string) => void (stores = next),
+      },
+    };
+    const parser = new (internalBinding("http_parser").HTTPParser)();
+    parser.initialize(REQUEST, {});
+    const heard: string[] = [];
+    for (const name of ["kOnMessageBegin", "kOnHeadersComplete", "kOnBody", "kOnMessageComplete"])
+      parser[HTTPParser[name]] = () => void heard.push(`${name} ${stores}`);
+    stores = "connection";
+    parser.execute(Buffer.from(`${POST}Content-Length: 2\r\n\r\nhi`));
+    expect(heard).toEqual([
+      "kOnMessageBegin request",
+      "kOnHeadersComplete request",
+      "kOnBody request",
+      "kOnMessageComplete request",
+    ]);
+    expect(stores).toBe("connection");
   });
 
   it("ends the connection within a message as an error", () => {

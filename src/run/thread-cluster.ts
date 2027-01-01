@@ -4,8 +4,8 @@
  * thread, whose code is the text of functions (`CODE` below), which may use nothing from outside. Every thread is a host for those that it starts, because the one that started it may be asleep.
  */
 import { getSyncNodeLoader } from "../env.js";
-import { childPackets } from "./command-mailbox.js";
-import { type CommandPort, commandPort, endpoint } from "./command-port.js";
+import { selfPort } from "./child-launch.js";
+import type { CommandPort } from "./command-port.js";
 import { SHARED_BYTES_IMPORT, SHARED_BYTES_PAGES } from "../shared/contracts/shared-bytes.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
@@ -248,7 +248,7 @@ export function runCommand(binary: Uint8Array, command: CommandSurroundings = {}
   // Keep the child image independent of later writes to a caller's buffer.
   const image = command.selfSpawn === undefined ? binary : new Uint8Array(binary);
   const module = new WebAssembly.Module(image as BufferSource);
-  const port = command.selfSpawn === undefined ? undefined : commandPort(image, command, childBootstrap(), load);
+  const port = command.selfSpawn === undefined ? undefined : selfPort(image, command, RUN_CODE, load);
   const root = { module, command, errorStream: THREAD_ERROR_STREAM } as const;
   return runRoot(root, threadsOf(module, command), load, runWasiCommand, port);
 }
@@ -265,8 +265,8 @@ function runRoot(
   try {
     ended = run(root, threads?.imports ?? {}, load, port);
   } finally {
-    port?.close?.();
     threads?.end(ended);
+    port?.end();
   }
   return ended.exitCode;
 }
@@ -321,18 +321,9 @@ function firstThread(
   };
 }
 
-/** Fixed launcher source. The command header and Wasm travel as data on stdin or a separate pipe. */
-function childBootstrap(): string {
-  return `const __name = value => value;
-const family = process.argv[1] === "family";
-const input = require("node:fs").readFileSync(family || process.argv[1] === "upload" ? 3 : 0);
-const split = input.indexOf(10);
-const command = JSON.parse(input.subarray(0, split).toString());
-const program = new WebAssembly.Module(input.subarray(split + 1));
-const config = ${JSON.stringify(CONFIG)};
+/** The code that runs `program` as `command` with `port` in a fresh process, and answers its exit code. */
+const RUN_CODE = `const config = ${JSON.stringify(CONFIG)};
 const own = (${firstThread})(program, command, config, ${JSON.stringify(CODE)});
 const threads = own && (${hostThreads})(own, require);
 const root = { module: program, command, errorStream: config.errorStream };
-const port = family ? (${endpoint})((${childPackets})(require), 2147483646, "child") : undefined;
 process.exitCode = (${runRoot})(root, threads, require, ${runWasiCommand}, port);`;
-}

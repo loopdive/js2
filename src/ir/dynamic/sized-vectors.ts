@@ -7,7 +7,7 @@
 import { isStoreTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isFilledAtOnce, type SizedArray } from "../../shared/sized-arrays.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerRange, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { stepOf } from "../analysis/update-step.js";
 import { codeBehind } from "../arrays/array-length-proof.js";
 import { jumpsTo } from "../control-flow/jumps.js";
@@ -17,6 +17,7 @@ export interface SizedVectorProgram
   extends Pick<VectorIndexProgram, "oracle" | "otherWrites">, Pick<VectorIndexProof, "isShortAfter"> {
   /** The number may stand for a missing element. */
   readonly mayBeMissing: (value: ts.Expression) => boolean;
+  readonly ranges: StaticIntegerRangeContext;
   /** For how many elements the program has not stored yet a vector may take memory. */
   readonly mostAhead: number;
 }
@@ -44,7 +45,7 @@ interface Store {
 }
 
 export function sizedVectors(program: SizedVectorProgram): SizedVectors {
-  const { oracle, otherWrites, isShortAfter, mayBeMissing, mostAhead } = program;
+  const { oracle, ranges, otherWrites, isShortAfter, mayBeMissing, mostAhead } = program;
 
   const names = (node: ts.Node, variable: ts.VariableDeclaration): boolean =>
     ts.isIdentifier(node) && oracle.variableDeclarationOf(node) === variable;
@@ -59,7 +60,7 @@ export function sizedVectors(program: SizedVectorProgram): SizedVectors {
     if (!counter?.initializer || !ts.isIdentifier(counter.name)) return undefined;
     const { operand } = loop.incrementor as ts.PrefixUnaryExpression | ts.PostfixUnaryExpression;
     if (!names(skipOuterExpressions(operand), counter) || otherWrites(counter.name)?.length !== 1) return undefined;
-    const start = staticIntegerRange({ oracle }, counter.initializer);
+    const start = staticIntegerRange(ranges, counter.initializer);
     return start && { loop, counter, start: start.max };
   };
 

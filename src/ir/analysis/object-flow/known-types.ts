@@ -4,6 +4,7 @@
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
+import { buildLimits } from "../../../shared/contracts/build-preference.js";
 import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
@@ -11,10 +12,9 @@ import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
-import { isPrimitive, join, type Known, NONE, only } from "./known.js";
+import { isNumber, isPrimitive, join, type Known, NONE, only, onlyHolds, withoutLeadingTexts } from "./known.js";
 import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
-import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Key } from "./objects.js";
 import { onlyModule, type ProgramModules } from "./program-modules.js";
@@ -52,16 +52,19 @@ export interface Assumptions {
   readonly guardsKeys?: boolean;
   readonly suppliedGlobals?: readonly string[];
   readonly hasLibrary?: boolean;
+  readonly keepsBuiltIns?: boolean;
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
+  /** What earlier analyses of the program found to run (`GivenUp`). This one adds to it. */
+  readonly dynamicCodeThatRuns?: Set<string>;
   /** Counts what the analysis does, for a report. */
   readonly work?: AnalysisWork;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
-  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
+  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && [...types].some(isNumber));
 
 /**
  * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. For a
@@ -73,15 +76,13 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#9512) `guardsKeys`: a key that the source does not spell finds no built-in, but undefined (`CompileOptions.guardKeys`).
  * (#9755) `suppliedGlobals`: what code outside the analysis has defined on the global object before the program runs.
  * (#10151) `hasLibrary`: a library's code runs with the file, and may store in the objects that it gets.
+ * (#9664) `keepsBuiltIns`: it is proven that such code leaves the built-ins of the language as they are.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => () => true, source, checker, assumptions)!;
 
-/**
- * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
- * module 620,000 in two seconds. A program takes fewer: Octane's up to 6,000, and Acorn 31,000 (#9445).
- */
-export const MOST_CALLS = 2_000_000;
+/** For who analyses without a build, or finds the types of its exports, which no preference changes (#10686). */
+export const MOST_CALLS = buildLimits(undefined).analyzedCalls;
 
 /** The same; undefined where that takes too long. */
 export const knownTypesInTime = (
@@ -89,7 +90,7 @@ export const knownTypesInTime = (
   checker: ts.TypeChecker,
   assumptions: Assumptions,
 ): KnownTypes | undefined =>
-  knownTypesWhile(() => () => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
+  knownTypesWhile(() => () => true, source, checker, { mostCalls: MOST_CALLS, ...assumptions });
 
 /** Whether the analysis goes on: false as soon as it is known that nothing the caller wants will come of it. */
 type IsUseful = (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean;
@@ -107,9 +108,10 @@ export function knownTypesWhile(
   assumptions: Assumptions = {},
 ): KnownTypes | undefined {
   const { isScript = !api.isExternalModule(source), modules = onlyModule(source), audit } = assumptions;
-  const { mostCalls = Number.POSITIVE_INFINITY } = assumptions;
+  const { mostCalls = Number.POSITIVE_INFINITY, dynamicCodeThatRuns = new Set() } = assumptions;
   const run = (goesOn: () => IsUseful, runsDynamicCode: boolean, followsKeys = true): KnownTypes | undefined => {
     const limit = new CallLimit(mostCalls, followsKeys);
+    if (audit) audit.limit = limit;
     const found = knownTypesOf(goesOn(), source, checker, {
       ...assumptions,
       isScript,
@@ -120,13 +122,17 @@ export function knownTypesWhile(
     return limit.endedByKeys ? run(goesOn, runsDynamicCode, false) : found;
   };
   const dynamic = audit ? undefined : functionsWithDynamicCode(modules.sources, isScript);
-  if (!dynamic) return run(start, true);
+  // More runs where others can call what the file declares.
+  const keyOf = (fn: ts.Node): string => [assumptions.isCompiled, fn.getSourceFile().fileName, fn.getText()].join("\n");
+  if (!dynamic || dynamic.some((fn) => dynamicCodeThatRuns.has(keyOf(fn)))) return run(start, true);
   let doesRun = false;
   // (#10182) The first analysis leaves such code out, and goes on until it turns out to run.
   const untilItRuns = (): IsUseful => {
     const isUseful = start();
     return (flow, hasRunFromOutside) => {
-      doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
+      const running = dynamic.find((fn) => flow.functions.isEverReached(fn));
+      if (running) dynamicCodeThatRuns.add(keyOf(running));
+      doesRun = running !== undefined;
       return !doesRun && isUseful(flow, hasRunFromOutside);
     };
   };
@@ -153,17 +159,19 @@ function knownTypesOf(
     guardsKeys = false,
     suppliedGlobals = [],
     hasLibrary = false,
+    keepsBuiltIns = !hasLibrary,
     audit,
     limit,
     work,
   }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & Attempt,
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, { isAudit: audit !== undefined, runsDynamicCode });
-  const refine = (node: ts.Node, value: Known): Known => {
+  const refine = (node: ts.Node, found: Known): Known => {
+    const value = audit ? audit.seen(node, found) : found;
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
-    if (contradicts(held, value) || (held === "number" && isOnlyInt32(value))) return value;
+    if (contradicts(held, value) || (held === "number" && onlyHolds(value, isNumber))) return value;
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
@@ -180,6 +188,7 @@ function knownTypesOf(
   );
   const { flow, names } = evaluation;
   flow.outside.mayStore = hasLibrary;
+  flow.outside.keepsBuiltIns = keepsBuiltIns;
   work?.startOver();
   flow.work = work;
   const functions = index.nodes.filter(isFunction);
@@ -223,24 +232,24 @@ function knownTypesOf(
   for (let isFull = false; ; ) {
     const before = flow.growth.count;
     if (!settle(isFull)) return undefined;
-    if (isFull && before === flow.growth.count) break;
+    if (isFull && before === flow.growth.count && !audit?.settle()) break;
     isFull = runFromOutside();
     if (limit.left <= 0) return undefined;
-    if (isFull && audit && evaluation.tested.hasAll) break;
+    if (isFull && audit && evaluation.tested.hasAll && !audit.settle()) break;
     evaluation.tested.hasAll ||= isFull;
   }
   return {
     flow,
     sources: modules.sources,
     covers: (node) => modules.sources.has(node.getSourceFile()),
-    expression: (node) => evaluation.valueHere(node),
+    expression: (node) => withoutLeadingTexts(evaluation.valueHere(node)),
     keysOf: (node) => evaluation.keysHere(node.argumentExpression),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
         return isBinding(node) ? names.declared(node) : undefined;
       };
-      return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
+      return withoutLeadingTexts(join(...flow.contexts.each(node, declared).map((known) => known ?? NONE)));
     },
     declarationOf(name) {
       const symbol = evaluation.symbolOf(name);

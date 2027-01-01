@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
+import { forgetMuchCode, forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
 import {
   type Packed,
   type PackedCode,
@@ -22,8 +22,8 @@ import { copyRealms } from "./realm-copies.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
-import { fusePropertyReads, registeredPropertyReadSlots } from "./fused-property-read.js";
-import { outlineFailureArms, outlineRelationalMissArms } from "./cold-branches.js";
+import { fusePropertyReads, registeredPropertyReadSlots, type RecordOptions } from "./fused-property-read.js";
+import { outlineFailureArms } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
 import { functionValues, keepsTypeIdentities } from "./type-identities.js";
@@ -31,7 +31,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { outlineTypeErrorThrows } from "./type-error-throws.js";
-import { registeredI31Difference, registeredNumberSlots } from "./number-projection.js";
+import { registeredNumberSlots } from "./number-projection.js";
 import { readStringMethodsFromCells } from "./string-method-cells.js";
 import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile, hasTruthinessProfile } from "./truthiness-profile.js";
@@ -76,8 +76,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
 export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, code: PackedCode): Packed<M> =>
   forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program))));
 
-interface PassOptions {
-  readonly compactRecordParentCache?: boolean;
+interface PassOptions extends RecordOptions {
   readonly backend?: "linear" | "wasmgc";
 }
 
@@ -85,9 +84,12 @@ function runPasses<M extends ClosedProjection>(
   program: M,
   keepsPositions: boolean,
   request: PropertyReadTrainingRequest<Packed<M>> | undefined,
-  { compactRecordParentCache = false, backend }: PassOptions,
+  options: PassOptions,
 ): Packed<M> {
-  const pack = (module: M) => packModule(module, keepsPositions, "neutral");
+  const pack = (module: M) => {
+    forgetMuchCode();
+    return packModule(module, keepsPositions, "neutral");
+  };
   const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
   if (closed === mod) {
@@ -112,23 +114,26 @@ function runPasses<M extends ClosedProjection>(
     ...request,
     fingerprint: (baseline: Packed<M>) => request.fingerprint(finish(baseline)),
   };
+  const lifted = liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile);
+  forgetMuchCode();
   const projected = fusePropertyReads(
     mod,
-    liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile),
+    lifted,
     pack,
     populate,
     training,
-    (fused, onProject) =>
-      stepsInColumns(fused, (packed) => {
+    (fused, onProject) => {
+      forgetMuchCode();
+      return stepsInColumns(fused, (packed) => {
         const cold = outlineTypeErrorThrows(outlineFailureArms(packed), mod.invocationContext?.typeError);
-        const numbers = specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
-        return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
-      }),
-    compactRecordParentCache,
+        return specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
+      });
+    },
+    options,
     targetProfile?.size || targetProfile?.callbackTraining ? targetProfile : undefined,
     // Profiled method inlining may introduce type-indexed blocks with multiple results.
     // Linear cannot lower them. Keep the separately authenticated callback targets above.
-    backend === "linear" ? undefined : preparedGuardedCallHeat(mod.types),
+    options.backend === "linear" ? undefined : preparedGuardedCallHeat(mod.types),
   );
   // Last, because the passes above find the reads of methods by their calls.
   return finish(readStringMethodsFromCells(projected, realm?.stringMethods));

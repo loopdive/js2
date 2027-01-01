@@ -19,6 +19,9 @@ import { Inference } from "./inference.js";
 import { none, present } from "./instances.js";
 import { fieldsOf, IteratorType } from "./iterators.js";
 import { Known } from "./known.js";
+import { withCaches } from "./cached-functions.js";
+import { withEnums } from "./enums.js";
+import { derived } from "./derived.js";
 import { libraryCode } from "./library.js";
 import { LOWERING, lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
@@ -33,6 +36,7 @@ import {
 } from "./module.js";
 import { isOptional, nothing, type OptionalType, OptionalTypes } from "./optionals.js";
 import { UnionTypes } from "./unions.js";
+import { DequeTypes } from "./deques.js";
 import { DictTypes } from "./dictionaries.js";
 import { SetTypes } from "./sets.js";
 import { type ObjectKnowledge, TRANSLATE_AGAIN } from "./objects/knowledge.js";
@@ -120,20 +124,24 @@ export class PythonCode implements ModuleStorage {
   readonly tuples = new TupleTypes(() => this.classId());
   readonly dicts = new DictTypes((elements) => this.tuples.of(elements));
   readonly sets = new SetTypes((elements) => this.tuples.of(elements));
+  readonly deques = new DequeTypes((elements) => this.tuples.of(elements));
   readonly exceptions: Exceptions;
   readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
   private anyType: OptionalType | undefined;
   private classCount = 0;
+  private readonly statements: readonly Statement[];
   /** The names that surely have a value once the module's own code has run. */
   private bound = Known.NOTHING;
   /** The code that belongs to no function. */
   private readonly moduleBodies: PythonBody[] = [];
 
   constructor(
-    private readonly statements: readonly Statement[],
+    written: readonly Statement[],
     private readonly home: CodeHome,
   ) {
+    const statements = derived(written, (each) => withCaches(withEnums(each)));
+    this.statements = statements;
     // What another language throws is no object of ours.
     const callsOut = home.raise && home.foreign;
     this.canHandle = !callsOut && (hasTry(statements) || raisesStop(statements));
@@ -142,7 +150,7 @@ export class PythonCode implements ModuleStorage {
     this.exceptions = new Exceptions(objects?.knowledge.isUsed ?? false);
     this.objects = objects && new ObjectRuntime(objects.library, objects.knowledge, this);
     this.prelude = new PythonModule(objects?.knowledge.prelude ?? parsePython(PRELUDE), this, "prelude", "python");
-    this.module = new PythonModule(statements, this, "program", "__main__");
+    this.module = new PythonModule(this.statements, this, "program", "__main__");
   }
 
   get raise(): ModuleStorage["raise"] {
@@ -342,7 +350,7 @@ export class PythonCode implements ModuleStorage {
       this.unions.recursive("Any", (union) => {
         const any = this.optionals.of(union);
         const nowhere = { position: { line: 0, column: 0 } };
-        return ["bool", "int", "float", "str", listOf(any), this.dicts.of("str", any, nowhere)];
+        return ["bool", "int", "float", "str", listOf(any), this.dicts.of("dict", "str", any, nowhere)];
       }),
     );
     return this.anyType;

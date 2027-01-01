@@ -286,10 +286,14 @@ process.exitCode = runCommand(binary, {
 ```
 
 With the WASI Node library this sets `process.execPath` and `process.argv[0]` to
-`/bin/js2`. When the build includes Node's `child_process`, the synchronous binding
-accepts `spawnSync(process.execPath, [process.argv[1], ...args])` and
-`spawnSync(process.execPath, ["/jobs/worker.js", ...args])` with three pipes
-and no input.
+`/bin/js2`. When the build includes Node's `child_process`, the command can start
+itself by `spawn`, `execFile`, `fork` and their synchronous forms, as in
+`spawnSync(process.execPath, [process.argv[1], ...args])`: with pipes, `"ignore"`,
+`"inherit"` and for `fork` a channel for messages in JSON. Programs outside the grant return
+ENOENT for an unknown executable, including the shell used by exec.
+A registered job uses the same executable with its guest filename, as in
+`spawnSync(process.execPath, ["/jobs/worker.js", ...args])`.
+This grant does not add modules to a build.
 
 For Node's CommonJS `-e` and `--eval`, register the absolute guest working
 directory, the exact options through the source and a compiled command.
@@ -345,10 +349,10 @@ an explicit `cwd` inherit the parent's current guest directory. This does not gr
 access to the directory. A newly created script or symlink cannot add a
 new graph at runtime.
 
-`spawnSync` and `spawn` share the registry. Asynchronous children require
+`spawnSync` and `spawn` share the registry. Additional registered programs started asynchronously require
 `allowAsyncSpawn: true` and use separate pipes for stdout and stderr.
-`maxChildren` limits concurrent launches to four by default. The parent
-can opt into loopback connections within this family with `allowChildTCP`.
+The parent can opt into loopback connections with `allowChildTCP`. For these
+connections `maxChildren` defaults to four and each child has a 30-second limit.
 
 A command can use `createRequire` from `node:module` with a finite set of
 absolute guest filenames or file URL strings. A trailing slash selects
@@ -383,10 +387,12 @@ after resolving symlinks. This option assigns names and grants no filesystem
 access to the Wasm program.
 
 The child receives its own arguments and guest environment, no preopened
-directories and no permission to start another copy. Each child has a
-30-second time limit. Synchronous calls have empty stdin and a 1 MiB limit
-on captured output. The runner reserves descriptor 2147483646 and uses
-`JS2_WASI_*` variables for launch metadata and pipe descriptors. Omit `selfSpawn` to leave the descriptor unavailable.
+directories and no permission to start another copy. Its stdin is empty unless the
+command gives it a stream. The standard broker accepts up to 64 concurrent children,
+those left when it ends are killed, and `detached` is refused. A host that runs under
+`node --permission` needs `--allow-child-process` and
+`--allow-worker`. The runner reserves descriptor 2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for
+this exchange over WASI. Omit `selfSpawn` to leave the descriptor unavailable.
 
 ## Running the output across runtimes
 

@@ -3,7 +3,13 @@
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
 import type { CompileOptions } from "../index.js";
-import { type StartedModule, type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
+import {
+  type ModuleStart,
+  type StartedModule,
+  USUAL_START,
+  WHOLE_START,
+  withEmptiedArray,
+} from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices, withLibraryHosts } from "../runtime/platform/embedder/host-services.js";
@@ -45,10 +51,12 @@ import {
 } from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { withCopyingConcat } from "./linear-concat.js";
+import { shareArms } from "../wasm/physical/shared-arms.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { simplifyCommandFunctions } from "./command-functions.js";
 import type { NeutralProgram } from "./library-bodies.js";
 import { emitPart } from "./linked-parts.js";
+import { startingWithParts, startParts, withoutParts, withStartInParts } from "./start-in-parts.js";
 import { joinNeutralParts, storePart } from "./neutral-parts.js";
 import { reachedFunctions } from "./library-links.js";
 import {
@@ -61,6 +69,7 @@ import {
   libraryPart,
   putOnLibrary,
   withoutLibraryStart,
+  withValuesFromStart,
 } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
@@ -95,7 +104,7 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const functions = whole.functions.map((fn, index) =>
     index >= end.function || reached.has(index) ? fn : { ...fn, ...DROPPED },
   );
-  return { bodies, whole: { ...whole, functions } };
+  return { bodies, whole: withValuesFromStart({ ...whole, functions }, library) };
 }
 
 /** A part that linear memory gets with the last one. Nothing of it can run before, so there is no module to check. */
@@ -115,7 +124,7 @@ const hasNestedCalls = (program: NeutralProgram): boolean =>
   [PAGE_EXCHANGE, ENGINE, COMPONENT_INVOKE].some((contract) => askedPosition(program, contract) !== undefined);
 
 interface LinearLowering {
-  readonly start?: StartModule;
+  readonly start?: ModuleStart;
   readonly keepsPositions: boolean;
   readonly reserved?: number;
   readonly nestedCalls: boolean;
@@ -199,32 +208,40 @@ function optimizeProgram(
   finish: FinishProgram,
 ): Packed<NeutralProgram> {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
+  const order =
+    fieldOrderProfile?.schema === "wasmgc-field-order-v1" &&
+    Array.isArray(fieldOrderProfile.layouts) &&
+    request?.mode !== "instrument" &&
+    options.truthinessProfiling?.mode !== "map"
+      ? fieldOrderProfile
+      : undefined;
   let passed = finalizeInternalGcProgram(
     program,
     keepsPositions,
     request && { request, fingerprint: (baseline) => artifactHash(emitBinary(finish(baseline))) },
-    { compactRecordParentCache: options.experimentalCompactRecordParentCache !== false, backend },
+    {
+      compactRecordParentCache: options.experimentalCompactRecordParentCache !== false,
+      backend,
+      wideFields: order?.wideFields,
+    },
   );
   // These two still take the program as objects.
   const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");
   // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
   if (backend === "wasmgc" && coldRegionProfile?.schema === "wasmgc-cold-if-v1" && !passed.imports.length) {
     // Before `finish`, which changes the code that it gets.
-    const neutral = unpackModule<NeutralProgram>(passed);
-    const raw = finish(passed, "before-start");
+    // The profile counts the `if`s of a module whose equal arms are shared already.
+    const shared = shareArms(passed);
+    const neutral = unpackModule<NeutralProgram>(shared);
+    const raw = finish(shared, "before-start");
     passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, raw)));
   }
-  if (
-    fieldOrderProfile &&
-    !passed.imports.length &&
-    request?.mode !== "instrument" &&
-    options.truthinessProfiling?.mode !== "map"
-  )
-    passed = pack(orderProfiledFields(unpackModule<NeutralProgram>(passed), fieldOrderProfile));
+  if (order?.layouts.length && !passed.imports.length)
+    passed = pack(orderProfiledFields(unpackModule<NeutralProgram>(passed), order));
   return passed;
 }
 
-/** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
+/** `started`: whether the program's top-level code, or a command's first modules, ran just now: the module goes on from there. */
 export interface LoweredPreparedProgram {
   readonly module: FinishedModule;
   readonly started: boolean;
@@ -260,10 +277,14 @@ export function lowerPreparedProgram(
       ? lowerOnBodies(behind, library, options)
       : lowerOnModule(behind, library, hostFor(environment, options), options);
   }
-  const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
+  // (#10749) Only a command that asks for it, as its start costs a compile more time and its code some facts.
+  const startsAhead =
+    command && backend === "linear" && !!options.evaluateStart && !options.isThread && !usesSharedBytes(emitted);
+  const whole = startsAhead ? withStartInParts(emitted) : emitted;
+  const program = backend === "linear" ? withCopyingConcat(whole) : whole;
   const nestedCalls = !command && hasNestedCalls(program);
   const keepsPositions = options.sourceMap === true;
-  const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
+  const lowerToGc = (neutral: Packed<NeutralProgram>, start?: ModuleStart): FinishedModule => {
     const code = toGcModule(neutral);
     // Another module that is joined with this one has data of its own, or none.
     const lowered = start ? evaluateStartup(code, start, separate ? undefined : withStoredTexts) : code;
@@ -276,7 +297,12 @@ export function lowerPreparedProgram(
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   const services = options.hostServices;
-  const startup: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
+  const startup: ModuleStart = {
+    ...(options.evaluateStart ? WHOLE_START : USUAL_START),
+    ...(startsAhead
+      ? { entered: startingWithParts, run: (module) => startParts(module, instantiator) }
+      : { run: (module) => startModule(services ? trappingOnServices(module) : module) }),
+  };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const simple =
     command &&
@@ -290,12 +316,15 @@ export function lowerPreparedProgram(
     !options.coldRegionProfile;
 
   type Pass = (input: NeutralProgram) => Packed<NeutralProgram>;
+  // A map for truthiness names the functions whose branches it counts, so their code stays in them.
+  const shareCode = (module: Packed<NeutralProgram>) =>
+    shareLocals(options.truthinessProfiling?.mode === "map" ? module : shareArms(module));
   const finish = (pass: Pass, stage?: "before-start"): FinishedModule => {
-    const start = optimizes && !command && stage !== "before-start" ? startup : undefined;
+    const start = optimizes && (!command || startsAhead) && stage !== "before-start" ? startup : undefined;
     const share = (input: NeutralProgram) => {
       const passed = pass(input);
       const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
-      return optimizes ? shareLocals(whole) : whole;
+      return optimizes ? shareCode(whole) : whole;
     };
     if (backend === "linear") {
       const ready = (input: NeutralProgram) => counted(unpackModule(share(input)));
@@ -307,6 +336,8 @@ export function lowerPreparedProgram(
         return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
       };
       if (!simple) return lower(ready(program));
+      // The answers of the store are for other texts in the same program, which a start could have read.
+      if (startsAhead) return lower(simplifyCommandFunctions(ready(program)));
       return lowerCommand(
         program,
         options.experimentalCompactRecordParentCache !== false,
@@ -336,8 +367,9 @@ export function lowerPreparedProgram(
       : finalizeWithoutPasses(input, new PackedCode(keepsPositions, "neutral"));
   const hidesTime = options.hideTime === true;
   if (command) {
-    const own = toWasiCommand(gcProgram(unpacked(finish(run))), { hidesTime, isThread: options.isThread === true });
-    return { module: connectSharedBytes(own), started: false };
+    const { module, started } = withoutParts(gcProgram(unpacked(finish(run))));
+    const own = toWasiCommand(module, { hidesTime, isThread: options.isThread === true });
+    return { module: connectSharedBytes(own), started };
   }
   const passed = run(program);
   const module = finish(() => passed);
@@ -362,16 +394,26 @@ const MODERN_MODULE = new Uint8Array([
   10, 8, 1, 6, 0, 0x1f, 0x40, 0, 0x0b, 0x0b,
 ]);
 
-/** (#9024) A program that throws or traps does not start, and neither does any where the compiler has no WebAssembly. */
-const startModule = (module: PackedStorage): StartedModule | undefined => {
+/** Makes instances of `module`, or nothing where the compiler has no WebAssembly. */
+const instantiator = (module: PackedStorage): (() => StartedModule) | undefined => {
   if (typeof WebAssembly === "undefined") return undefined;
   const binary = emitBinary({ ...createEmptyModule(), ...module });
   try {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
-    return { exports, size: binary.length };
+    const compiled = new WebAssembly.Module(binary as BufferSource);
+    return () => ({ exports: new WebAssembly.Instance(compiled).exports, size: binary.length });
   } catch (error) {
     // Not the program's failure, but the compiler's, unless the host is an old one.
     if (error instanceof WebAssembly.CompileError && WebAssembly.validate(MODERN_MODULE)) throw error;
+    return undefined;
+  }
+};
+
+/** (#9024) A program that throws or traps does not start. */
+const startModule = (module: PackedStorage): StartedModule | undefined => {
+  const instance = instantiator(module);
+  try {
+    return instance?.();
+  } catch {
     return undefined;
   }
 };

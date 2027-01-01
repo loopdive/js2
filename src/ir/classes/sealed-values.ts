@@ -7,21 +7,25 @@
  * A dynamic value made of a reference stays known to the builder as such (`boxOperand`). So an instance that goes from
  * a field into an access, an argument or a result is never cast: the dynamic value beside it has no use and is dropped.
  */
+import { returnsCallOf } from "../../shared/function-returns.js";
+import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isA } from "../core/node-questions.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeIsBoolean, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import {
+  BOOLEAN,
   CARRIER,
   F64,
   type HiddenStorage,
   I32,
   type OptionalNumberStorage,
-  PROTOTYPE_SLOT,
   type ReferenceStorage,
+  referenceTo,
   type SlotStorage,
+  type StructShape,
 } from "./sealed-shapes.js";
 
 /** What a site's value is outside its slot: the slot's own type, a number for an int32, or the dynamic value. */
@@ -46,6 +50,17 @@ export function unboxed(builder: IrFunctionBuilder, value: IrValueId, type: IrTy
   if (type.kind === "string") return builder.emitDynToString(value);
   return irTypeIsBoolean(type) ? builder.emitDynTruthy(value) : builder.emitUnbox(value, JS_TAG_IDS.NumberF64);
 }
+
+/**
+ * (#10725) `value`, which the direct `call` gave, in the type that the declaration answers other calls with: what stores
+ * it is planned for that. A `return` converts what it gets, and a tail call has no code behind it (§15.10).
+ */
+export const resultOfCall = (
+  builder: IrFunctionBuilder,
+  call: ts.CallExpression,
+  value: IrValueId,
+  planned: IrType | null | undefined,
+): IrValueId => (planned && !returnsCallOf(call) ? unboxed(builder, value, planned) : value);
 
 /** ToNumber of `value` as an f64, which the facts say is a number or undefined. */
 export const numberOf = (builder: IrFunctionBuilder, value: IrValueId, mayBeUndefined: boolean): IrValueId => {
@@ -94,6 +109,10 @@ function referenceOf(
   const storage = content === undefined ? undefined : references.get(builder, content);
   return storage && { content: content!, storage };
 }
+
+/** (#9698) How the reference that `value` was made of is stored; undefined where it is known as none. */
+export const referenceStorage = (builder: IrFunctionBuilder, value: IrValueId): ReferenceStorage | undefined =>
+  referenceOf(builder, value)?.storage;
 
 /** The reference that `value` was made of, where its null, if it can be that, stands for undefined. */
 export function referenceIn(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
@@ -174,9 +193,13 @@ function fromOptionalNumber(
   return value;
 }
 
+/** The null reference of a type. */
+const nullOf = (builder: IrFunctionBuilder, type: IrType): IrValueId =>
+  builder.emitConst({ kind: "null", ty: type }, type);
+
 /** The dynamic value null. */
 export const emitNull = (builder: IrFunctionBuilder): IrValueId =>
-  builder.emitBox(builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER), irDynamic());
+  builder.emitBox(nullOf(builder, CARRIER), irDynamic());
 
 /** A site's value, which is a number or what `absent` says, as the f64 whose hole stands for that. */
 function intoOptionalNumber(
@@ -219,7 +242,7 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
     const dynamic = boxed(builder, value);
     return storage.type.kind === "dynamic" ? dynamic : builder.emitCoerceToExternref(dynamic);
   }
-  if (storage.kind === "int32") return builder.emitUnary("i32.trunc_sat_f64_s", unboxed(builder, value, F64), I32);
+  if (storage.kind === "int32") return builder.int32s.emit(unboxed(builder, value, F64));
   if (storage.kind === "optional-f64") return intoOptionalNumber(builder, value, storage);
   if (storage.kind !== "reference") return unboxed(builder, value, storage.type);
   const { absent } = storage;
@@ -231,7 +254,10 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
   }
   // Code that the facts say never gets here can have a number.
   const dynamic = boxed(builder, value);
-  const reference = () => builder.emitFrameHeld(dynamic, storage.type);
+  const reference = (from = dynamic) => builder.emitFrameHeld(from, storage.type);
+  // (#10750) A cast to the class itself traps for null. The optimizer then drops the one to the storage's type, which has
+  // null, and the tests for null at later reads.
+  if (absent === "never") return reference(instanceOf(builder, dynamic, storage.target().shape));
   if (absent !== "undefined" && absent !== "both") return reference();
   return builder.emitIfElseValue(
     builder.emitTagTest(dynamic, JS_TAG_IDS.Undefined),
@@ -252,7 +278,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
       return builder.emitVecNewFixed([], storage.element, storage.type);
     case "object":
     case "numbers":
-      return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
+      return nullOf(builder, storage.type);
     case "int32":
       return builder.emitConst({ kind: "i32", value: 0 }, storage.type);
     case "boolean":
@@ -260,9 +286,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "string":
       return builder.emitStringConst("");
     case "reference":
-      return storage.absent === "both"
-        ? undefinedInstance(builder, storage)
-        : builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
+      return storage.absent === "both" ? undefinedInstance(builder, storage) : nullOf(builder, storage.type);
     case "dynamic":
       return builder.emitCoerceToExternref(builder.emitDynUndefined());
   }
@@ -272,12 +296,9 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
 function undefinedInstance(builder: IrFunctionBuilder, storage: ReferenceStorage): IrValueId {
   const { shape, slots } = storage.target();
   const contents = [...slots.values()].map(({ storage: slot }) =>
-    slot.kind === "reference"
-      ? builder.emitConst({ kind: "null", ty: slot.type }, slot.type)
-      : emptyContent(builder, slot),
+    slot.kind === "reference" ? nullOf(builder, slot.type) : emptyContent(builder, slot),
   );
-  const prototype = builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER);
-  const made = builder.emitClassNew(shape, [prototype, ...contents]);
+  const made = builder.emitClassNew(shape, [nullOf(builder, CARRIER), ...contents]);
   return builder.emitFrameHeld(builder.emitCoerceToExternref(made), storage.type);
 }
 
@@ -305,6 +326,27 @@ export function undefinedTest(
 export function nullishTest(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
   const content = optionalNumber(builder, value);
   return content === undefined ? knownNullish(builder, value) : emitF64IsHole(builder, content);
+}
+
+/** Whether the value is `which` alone (`=== undefined`), where that shows without its dynamic value. */
+export function absenceTest(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  which: "null" | "undefined",
+): IrValueId | undefined {
+  const never = () => builder.emitConst({ kind: "bool", value: false }, BOOLEAN);
+  const number = optionalNumber(builder, value);
+  if (number !== undefined)
+    return (nullableNumbers.get(builder, value) === undefined) === (which === "undefined")
+      ? emitF64IsHole(builder, number)
+      : never();
+  const known = referenceOf(builder, value);
+  if (!known || known.storage.absent === "never") return undefined;
+  const { content, storage } = known;
+  const isNull = builder.emitRefIsNull(content);
+  if (storage.absent !== "both") return storage.absent === which ? isNull : never();
+  if (which === "null") return isNull;
+  return builder.emitIfElseValue(isNull, never, () => isUndefinedInstance(builder, content, storage), I32);
 }
 
 /** Whether the value is null or undefined, where it is known as a reference. */
@@ -339,11 +381,27 @@ export function presentReference(builder: IrFunctionBuilder, value: IrValueId): 
 const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): boolean =>
   known !== undefined && isA(known.storage.target().shape, shape.classId);
 
+/** (#10764) Whether two values are equal, or undefined where that takes more than what is known of both. */
+export const sameKnown = (
+  builder: IrFunctionBuilder,
+  one: IrValueId,
+  other: IrValueId,
+  isLoose: boolean,
+): IrValueId | undefined => sameReference(builder, one, other, isLoose) ?? sameNumber(builder, one, other);
+
+/** For two numbers, one of which may be undefined: its NaN equals no number, and by `==` undefined equals none either. */
+function sameNumber(builder: IrFunctionBuilder, one: IrValueId, other: IrValueId): IrValueId | undefined {
+  const mayLack = (value: IrValueId): boolean => builder.numberContent(value) !== undefined;
+  if (mayLack(one) && mayLack(other)) return undefined;
+  const [left, right] = [knownNumber(builder, one), knownNumber(builder, other)];
+  return left === undefined || right === undefined ? undefined : builder.emitBinary("f64.eq", left, right, BOOLEAN);
+}
+
 /**
  * Whether two values that are known as references are equal, or undefined where one is not. Null references say it
  * alone, except that `undefined` beside null is an instance: any two of those are equal.
  */
-export function sameReference(
+function sameReference(
   builder: IrFunctionBuilder,
   one: IrValueId,
   other: IrValueId,
@@ -351,7 +409,7 @@ export function sameReference(
 ): IrValueId | undefined {
   const [left, right] = [referenceOf(builder, one), referenceOf(builder, other)];
   if (!left || !right) return undefined;
-  const isSame = () => builder.emitBinary("ref.eq", left.content, right.content, I32);
+  const isSame = () => builder.emitBinary("ref.eq", left.content, right.content, BOOLEAN);
   if (![left, right].some(({ storage }) => storage.absent === "both"))
     return isLoose || agreeOnNull(left.storage.absent, right.storage.absent) ? isSame() : undefined;
   if (!isLoose) return undefined;
@@ -359,11 +417,11 @@ export function sameReference(
     builder.emitIfElseValue(
       knownNullish(builder, one)!,
       () => knownNullish(builder, other)!,
-      () => builder.emitConst({ kind: "i32", value: 0 }, I32),
-      I32,
+      () => builder.emitConst({ kind: "bool", value: false }, BOOLEAN),
+      BOOLEAN,
     );
   const same = isSame();
-  return builder.emitIfElseValue(same, () => same, areNullish, I32);
+  return builder.emitIfElseValue(same, () => same, areNullish, BOOLEAN);
 }
 
 /** Whether `value` is an instance of `shape`, or of any sealed constructor where that is the header. */
@@ -377,6 +435,12 @@ export function isInstance(builder: IrFunctionBuilder, value: IrValueId, shape: 
 /** `value` as the instance that a test has shown it to be. */
 export const instanceOf = (builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId =>
   builder.emitFrameHeld(referenceOf(builder, value)?.content ?? value, { kind: "class", shape });
+
+/** `value`, which a test has shown to be an instance of `target`, as a reference that later accesses know. */
+export function shownInstance(builder: IrFunctionBuilder, value: IrValueId, target: StructShape): IrValueId {
+  const storage = referenceTo(target.shape.classId, () => target, "never");
+  return fromContent(builder, builder.emitFrameHeld(value, storage.type), storage);
+}
 
 /** `value`, which the facts say is an instance of `shape`. Where it is none, the program ends here. */
 export function provenInstance(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {

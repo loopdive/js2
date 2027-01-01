@@ -38,7 +38,8 @@ import { effectsOf, stateSlotsOf } from "./effects.js";
 import { Part } from "../packed/fixed-parts.js";
 import { readingOf } from "../packed/reading.js";
 import { rememberedByFunction } from "./function-answers.js";
-import { type DefinitionOf, slotTestsOf, type SlotTest } from "./slot-tests.js";
+import type { DefinitionOf } from "../packed/definitions.js";
+import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
 type IrBranch = IrInstrIf | IrInstrIfStmt;

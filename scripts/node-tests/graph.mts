@@ -40,7 +40,7 @@ import { OUTPUT_MODULE } from "../node-lib/output.mts";
 import { provides, unknownOfProcess } from "../node-lib/program.mts";
 import { startupOptions, type StartupOptions } from "../node-lib/startup-options.mts";
 import { readsWrittenModule, writtenModules, isFileRequest } from "./written-modules.mts";
-import { givenFiles } from "./given-files.mts";
+import { fixturesOf, givenFiles } from "./given-files.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
 import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedInProgram } from "./unverified.mts";
 
@@ -272,7 +272,7 @@ function collectRequests(
     const resolved: Map<string, RequireResolution> & Searches = new Map();
     files.set(file, resolved);
     if (file.endsWith(".json")) return;
-    const facts = sourceFacts(file, readFileSync(file, "utf8"), requests);
+    const facts = sourceFacts(file, readFileSync(file, "utf8"), requests, fixturesOf(root));
     if (readsWrittenModule(facts) && provides(library, "fs")) {
       const written = writtenModules(library, facts.writes);
       if (written) {

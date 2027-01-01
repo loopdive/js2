@@ -42,6 +42,7 @@ import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
+import { KeptAnalysis } from "./kept-analysis.js";
 import { importableNames, linkedGraph, retainElidedImports } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
 import { sameBytes } from "./same-bytes.js";
@@ -556,7 +557,7 @@ type GraphCompile = (
  */
 function withLiteralDynamicCodeSources(
   files: Record<string, string>,
-  without: MultiTypedAST,
+  without: KeptAnalysis,
   texts: readonly LiteralDynamicCodeText[],
   analyze: (graph: Record<string, string>) => MultiTypedAST,
   options: Test262CompileOptions,
@@ -567,15 +568,29 @@ function withLiteralDynamicCodeSources(
   const tries = [texts, literalTexts, evalTexts].filter(
     (tried, index, all) => tried.length > 0 && tried.length !== all[index - 1]?.length,
   );
+  if (tries.length === 0) return compileGraph(files, without.ast, []);
   const failures: CompileResult[] = [];
+  const reportWithout = reportOf(without);
+  without.release();
   for (const added of tries) {
-    const joined = joinLiteralDynamicCodeSources(files, without, added, analyze, options, compileGraph);
+    const joined = joinLiteralDynamicCodeSources(files, reportWithout, added, analyze, options, compileGraph);
     if (joined?.success) return joined;
     if (joined) failures.push(joined);
   }
-  const alone = compileGraph(files, without, []);
+  const alone = compileGraph(files, without.ast, []);
   return alone.success ? alone : (failures[0] ?? alone);
 }
+
+const diagnosticsReport = (diagnostics: readonly ts.Diagnostic[]): string =>
+  diagnostics
+    .map(({ file, start, code, messageText }) =>
+      [file?.fileName, start, code, ts.flattenDiagnosticMessageText(messageText, "\n")].join(":"),
+    )
+    .sort()
+    .join("\n");
+/** Of a function's own, because the frame of the caller would keep the analysis through the whole compile. */
+const reportOf = ({ ast }: KeptAnalysis): string => diagnosticsReport(ast.diagnostics);
+
 /**
  * The compile of `files` plus the `added` texts' scripts, or undefined when they fail the compile's gates or change
  * another source's diagnostics. A script fails the gates exactly as a JavaScript entry does: a syntax error outside
@@ -585,7 +600,7 @@ function withLiteralDynamicCodeSources(
  */
 function joinLiteralDynamicCodeSources(
   files: Record<string, string>,
-  without: MultiTypedAST,
+  reportWithout: string,
   added: readonly LiteralDynamicCodeText[],
   analyze: (graph: Record<string, string>) => MultiTypedAST,
   options: Test262CompileOptions,
@@ -603,17 +618,9 @@ function joinLiteralDynamicCodeSources(
   const ast = analyze(graph);
   const isCodeSource = (file: ts.SourceFile | undefined) =>
     file !== undefined && codeNames.has(normalizeMultiFileName(file.fileName));
-  const othersReport = (diagnostics: readonly ts.Diagnostic[]) =>
-    diagnostics
-      .filter((diagnostic) => !isCodeSource(diagnostic.file))
-      .map(({ file, start, code, messageText }) =>
-        [file?.fileName, start, code, ts.flattenDiagnosticMessageText(messageText, "\n")].join(":"),
-      )
-      .sort()
-      .join("\n");
   const quiet =
     !ast.sourceFiles.some((source) => isCodeSource(source) && sourceFailsCompileGates(source, ast, options)) &&
-    othersReport(ast.diagnostics) === othersReport(without.diagnostics);
+    diagnosticsReport(ast.diagnostics.filter(({ file }) => !isCodeSource(file))) === reportWithout;
   return quiet ? compileGraph(graph, ast, added) : undefined;
 }
 function present(
@@ -661,7 +668,7 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
-  const givenUp = new GivenUp();
+  const givenUp = new GivenUp(options.prefer);
   const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
     const ofTarget: AnalyzeOptions = standalone
       ? standaloneSourceAnalysis(
@@ -735,15 +742,17 @@ function present(
     return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined, unknowns };
   };
   let unknowns: UnknownsOfSources | undefined;
+  const joinsOver = (writtenOver: Graph["writtenOver"]): LibraryPlan["joins"] => (libraries) => {
+    Object.assign(analysis, { libraries, writtenOver });
+  };
   const plan = (graph: Graph): LibraryPlan | CompileResult => {
-    const { writtenOver } = graph;
-    const joins = (libraries: readonly SourceSupply[]) => Object.assign(analysis, { libraries, writtenOver });
+    const joins = joinsOver(graph.writtenOver);
     joins([]);
     const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns };
     return planWithTexts(request, graph, analyze, joins);
   };
   // (#10027) End the selection frame before building a new graph. Only overwritten texts need the old graph for retry.
-  let fallback: Graph | undefined;
+  let fallback: { readonly files: Record<string, string>; readonly original: KeptAnalysis } | undefined;
   const select = (): LibraryPlan | CompileResult => {
     const selected = selectSources();
     if ("success" in selected) return selected;
@@ -753,13 +762,18 @@ function present(
     if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
     // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
     const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options, importable);
-    if (inlined.writtenOver.size) fallback = { files, ast, writtenOver: new Map() };
+    if (inlined.writtenOver.size) {
+      fallback = { files, original: keptAnalysis({ files, analyze, joins: joinsOver(new Map()) }, ast) };
+      fallback.original.release();
+    }
     return plan(inlined);
   };
+  const planAsGiven = ({ files, original }: NonNullable<typeof fallback>) =>
+    plan({ files, ast: original.ast, writtenOver: new Map() });
   const run = (choice: LibraryPlan | CompileResult) => "success" in choice ? choice : compileLibraries(choice);
   const result = run(select());
   if (result.success || !fallback) return result;
-  const supplied = plan(fallback);
+  const supplied = planAsGiven(fallback);
   fallback = undefined;
   const retry = run(supplied);
   return retry.success ? retry : result;
@@ -771,7 +785,7 @@ const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
 interface LibraryPlan {
   readonly request: PresentRequest;
   readonly files: Record<string, string>;
-  readonly original?: MultiTypedAST;
+  readonly original?: KeptAnalysis;
   readonly analyze: (graph: Record<string, string>) => MultiTypedAST;
   readonly joins: (libraries: readonly SourceSupply[]) => void;
   readonly codeTexts: readonly LiteralDynamicCodeText[];
@@ -780,6 +794,13 @@ interface LibraryPlan {
   readonly inspection?: SourceSupply;
   readonly aborts?: ConsoleAborts;
 }
+
+/** Outside of the functions that see the analysis, since its second making would keep what they hold. */
+const keptAnalysis = ({ files, analyze, joins }: Pick<LibraryPlan, "files" | "analyze" | "joins">, ast: MultiTypedAST) =>
+  new KeptAnalysis(() => {
+    joins([]);
+    return analyze(files);
+  }, ast);
 
 // (#8759, #9338) On a compiled library a program that needs another must have its sources.
 const sourcesBeside = (demanded: DemandedLibraries) => demanded.compiled ? demanded.asSources : demanded.sources;
@@ -837,7 +858,7 @@ function planWithTexts(
   const plan = { request, files: analyzedFiles, analyze, joins, codeTexts, makesOthers, inspection, aborts };
   // An image can still use the original graph. Without one, a nonempty source list always gets a new checker.
   if (!demanded.sources.length || demanded.compiled || options.libraryImages?.length || options.needsImage )
-    return { ...plan, original: analyzedAst, demanded };
+    return { ...plan, original: keptAnalysis(plan, analyzedAst), demanded };
   // Intl's lazy text and realm factory close over the old checker. Keep web parts by identity for joinWebLibrary.
   const sources = demanded.sources.map((supply): SourceSupply =>
     supply === intl ? { kind: "source", library: intl.library, text: intl.text } : supply,
@@ -846,10 +867,19 @@ function planWithTexts(
 }
 
 function compileLibraries({
-  request, files: analyzedFiles, original: analyzedAst, analyze, joins, codeTexts, demanded, makesOthers, inspection, aborts,
+  request, files: analyzedFiles, original, analyze, joins, codeTexts, demanded, makesOthers, inspection, aborts,
 }: LibraryPlan): CompileResult {
   const { options, entryFile, scriptGoal } = request;
   let misfit: CompileError | undefined;
+  const analysisWith = (files: Record<string, string>, libraries: readonly SourceSupply[], compiled?: CompiledLibrary): KeptAnalysis => {
+    if (original && !libraries.length && !compiled) return original;
+    const onImage =
+      compiled && !libraries.length
+        ? original?.changed((ast) => withoutDiagnostics(ast, (diagnostic) => missesCompiledGlobal(compiled, diagnostic)))
+        : undefined;
+    original?.release();
+    return onImage ?? new KeptAnalysis(() => analyze(files));
+  };
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources, analyzedFiles);
     joins(libraries);
@@ -858,22 +888,20 @@ function compileLibraries({
     const programFiles = libraries.length
       ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
       : analyzedFiles;
-    const programAst = libraries.length || !analyzedAst
-      ? analyze(programFiles)
-      : compiled
-        ? withoutDiagnostics(analyzedAst, (diagnostic) => missesCompiledGlobal(compiled, diagnostic))
-        : analyzedAst;
-    return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
+    return withLiteralDynamicCodeSources(programFiles, analysisWith(programFiles, libraries, compiled), codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...target, meetAbort, misfit }, graph, ast, added, compiled),
     );
   };
+  // As in `reportOf`, the frame that goes on to compile must not have seen the analysis.
+  const imageWith = (sources: readonly SourceSupply[]) =>
+    original && imageOf(options.libraryImages ?? [], sources, original.ast, scriptGoal);
   const beside = sourcesBeside(demanded);
   if (!options.allowJs || !beside) return compileWith(demanded);
   // (#9482) On an image that holds `sources`, or with their texts where there is none or the program does not fit on it.
   const compileWithSources = (sources: readonly SourceSupply[], meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     try {
       // What did not fit once does not fit with one library more.
-      const compiled = misfit || makesOthers || !analyzedAst ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
+      const compiled = misfit || makesOthers ? undefined : imageWith(sources);
       const onImage = compiled && compileWith({ sources: [], compiled });
       if (onImage?.success) return onImage;
       if (onImage) misfit = imageMisfit(entryFile, onImage.errors[0]?.message);
@@ -939,8 +967,12 @@ export function suppliesOf(
   );
   const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => takesPlaceOf(one, supply));
   const brought = given.map((supply) => {
-    const members = own.filter((one) => takesPlaceOf(one, supply)).flatMap(({ library }) => library.members);
-    return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
+    const replaced = own.filter((one) => takesPlaceOf(one, supply));
+    const members = [...supply.library.members, ...replaced.flatMap(({ library }) => library.members)];
+    const library = { ...supply.library, members };
+    if (supply.kind === "source" || replaced.length === 0) return { ...supply, library };
+    // (#9704) The compiler's own have only what the program reaches, for one that cannot be on the compiled library.
+    return { sources: replaced, ...supply, library };
   });
   // (#9549) Intl is the last: it writes methods of Temporal.
   return [...GLOBAL_LIBRARIES.filter(isOwn), ...brought, ...[SHADOW_REALM_LIBRARY].filter(isOwn), ...[intl].filter(isOwn)];

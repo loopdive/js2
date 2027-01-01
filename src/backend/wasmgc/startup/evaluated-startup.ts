@@ -4,9 +4,10 @@
 // emitted module only makes the objects that are left.
 
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
+import { isPacked } from "../../../wasm/physical/numeric-signatures.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 import { type PackedCode, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
-import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
+import { type ModuleStart, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { withStoredTexts } from "../texts/stored-texts.js";
 import { startedSources } from "./started-sources.js";
@@ -14,7 +15,7 @@ import { startedOwnDataRows } from "./own-data-rows.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
-import { isPacked, stateReader, withStateReaders } from "./object-readers.js";
+import { stateReader, withStateReaders } from "./object-readers.js";
 import { objectTypes, type ObjectTypes } from "./object-types.js";
 import { readStartedHeap, type StartedHeap, VALUE_BYTES } from "./started-heap.js";
 
@@ -24,7 +25,7 @@ const GLOBAL_SET = opNumber("global.set");
 /** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
 export function evaluateStartup<M extends PackedStorage>(
   module: M,
-  start: StartModule,
+  start: ModuleStart,
   store?: typeof withStoredTexts,
 ): M {
   // The state of a table or a memory is not read.
@@ -35,10 +36,10 @@ export function evaluateStartup<M extends PackedStorage>(
   if ([...types.values()].some(({ kind, slots }) => kind === "struct" && slots.some(({ type }) => isPacked(type))))
     return module;
   // The limit is for the program, not for reading what it made.
-  const started = start(withStateReaders(withStepLimit(module), types));
+  const started = start.run(withStateReaders(withStepLimit(module, start), types));
   if (!started) return module;
   const alreadyThere = module.globals.reduce((total, { init }) => total + init.length, 0);
-  const room = alreadyThere * VALUE_BYTES + roomIn(started.size);
+  const room = alreadyThere * VALUE_BYTES + start.room(started.size);
   const reader = stateReader(started.exports, types);
   const goesOn = withoutFinishedSetups(module, reader.global);
   const heap = readStartedHeap(reader, types, goesOn, room);

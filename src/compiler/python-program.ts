@@ -73,7 +73,8 @@ function moduleWithKernels(
   { backend = "wasmgc", ...options }: ModuleOptions = {},
 ): CompletedModule {
   const { input, ...image } = evaluatedProgram(fileName, residual, options);
-  return withKernelImage(compileSourceProgram(input, fileName, backend), image);
+  const reserved = image.compiled.length ? image.memorySize : undefined;
+  return withKernelImage(compileSourceProgram(input, fileName, backend, reserved), image);
 }
 
 /** What `compile` answers for a program that calls the kernels of a library: these are C and address the memory. */
@@ -84,11 +85,12 @@ export function compileWithKernels(
 ): CompileResult {
   const { deferTopLevelInit, emitWat: wantsWat = true } = options;
   const target = requestedCompileTarget(options);
-  if (target !== "standalone") {
+  const linear = target === "linear" && residual.scalarKernelsOnly;
+  if (target !== "standalone" && !linear) {
     const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
     return failResult([{ message, file: fileName, line: 1, column: 1, severity: "error" }]);
   }
-  const program = moduleWithKernels(fileName, residual);
+  const program = moduleWithKernels(fileName, residual, { backend: linear ? "linear" : "wasmgc" });
   const { module } = program;
   const requests = hostRequests(module);
   if (!deferTopLevelInit) startByItself(module);

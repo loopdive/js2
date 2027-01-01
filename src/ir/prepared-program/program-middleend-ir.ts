@@ -7,9 +7,10 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js";
-import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
+import { mapArray, type IrFunction, type IrInstr, type IrModule } from "../nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import { readingOf } from "../packed/reading.js";
+import { answerElementTests } from "../passes/answer-element-tests.js";
 import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -21,6 +22,7 @@ import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { numberFieldsToValues } from "../passes/slots-to-values.js";
 import { scalarizeInstances } from "../passes/scalar-instances.js";
+import { spareObjects } from "../passes/spare-objects.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { hasProgramAccessors } from "../program/program-accessors.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
@@ -28,7 +30,10 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { scalarArguments } from "../passes/scalar-arguments.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
+import { callbackVersions } from "../passes/callback-versions.js";
+import { constantArgumentVersions } from "../passes/constant-arguments.js";
 import { guessParameters, type GuessedModule } from "../passes/guess-parameters.js";
+import { wholeNumberVersions } from "../passes/whole-number-versions.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
@@ -181,7 +186,7 @@ export function optimizePreparedIrProgramIr(
 }
 
 function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline, truthTells: boolean): void {
-  const { input, standalone, controls, derived, allocations, passes } = pipeline;
+  const { input, standalone, controls, derived, allocations, limits, passes } = pipeline;
   const { backend } = input.policy;
   if (standalone)
     replaceFunctions(
@@ -202,6 +207,8 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
     splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
   );
   const ranges = narrowNumbers(functions, checkBounds(functions, pipeline), pipeline);
+  if (limits.checksLoopBounds && backend === "linear" && standalone)
+    replaceFunctions(functions, answerElementTests(functions, allocations));
   if (dividesLoops) {
     replaceFunctions(
       functions,
@@ -233,13 +240,25 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   for (const fn of functions) analyzeEncoding(fn, allocations);
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
   if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
+  if (allowsDirectSpecialization(pipeline)) {
+    const constant = constantArgumentVersions(functions, passes.hygiene, allocations);
+    replaceFunctions(functions, constant.functions);
+    for (const unit of constant.derivedUnits) derived.add(unit);
+  }
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
   const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
     const tidy = (made: readonly IrFunction[]) => passes.withKnownNumbers(made, unboxesBooleans);
-    const guessed = guessParameters(functions, tidy, allowsDirectSpecialization(pipeline), allocations);
-    replaceFunctions(functions, guessed.functions);
-    for (const unit of guessed.derivedUnits) derived.add(unit);
+    const guessed = guessParameters(
+      functions,
+      tidy,
+      allowsDirectSpecialization(pipeline),
+      allocations,
+      pipeline.standalone ? passes.validate : undefined,
+    );
+    const whole = wholeNumberVersions(guessed.functions, exported, allocations);
+    replaceFunctions(functions, whole.functions);
+    for (const unit of [...guessed.derivedUnits, ...whole.derivedUnits]) derived.add(unit);
     return { truthTells, directStringIdentities: guessed.directStringIdentities };
   }
   return { truthTells };
@@ -263,22 +282,25 @@ function specializeCalls(functions: IrFunction[], { input, allocations, derived 
 /** `functions` with small ones copied into their callers, without the records and boxes that nobody needs then. */
 function withInlinedCalls(
   functions: readonly IrFunction[],
-  { input, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
+  { input, derived, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
   const copies = !!inlineHeat || hasUnitReferences(functions);
+  const direct = copies && standalone ? callbackVersions(functions, allocations) : undefined;
+  for (const unit of direct?.derivedUnits ?? []) derived.add(unit);
+  const spared = direct ? spareObjects(direct.functions, allocations) : functions;
   const inlined = copies
-    ? inlineSmall({ ...input.ir, functions }, allocations, {
+    ? inlineSmall({ ...input.ir, functions: spared }, allocations, {
         rebuild: passes.rebuild,
         cfg: true,
-        hotCalls: standalone && inlineHeat ? preparedCallPlan(functions, inlineHeat) : undefined,
+        hotCalls: standalone && inlineHeat ? preparedCallPlan(spared, inlineHeat) : undefined,
         // Preserve the call identity used for fused WasmGC property reads.
         sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
         integerPredicates: standalone,
       })
     : { functions };
-  assertPreparedIrProgramPopulation({ ...input, ir: { ...input.ir, ...inlined } });
+  assertPreparedIrProgramPopulation({ ...input, derivedUnits: derived.records, ir: { ...input.ir, ...inlined } });
   const bodies = standalone ? withoutReplacedBodies(input, exported, functions, inlined.functions) : inlined.functions;
-  const expanded = standalone && copies ? localCallbacks(bodies, allocations) : undefined;
+  const expanded = standalone && copies ? localCallbacks(bodies, allocations, direct?.callbacks) : undefined;
   const queries = new Map(
     functions.flatMap((fn) => (fn.literalFieldQuery ? [[fn.unitId, fn.literalFieldQuery] as const] : [])),
   );
@@ -345,6 +367,7 @@ function hasIntegerMath(fn: IrFunction): boolean {
   return packed.someRow((row) => {
     const kind = packed.kindOf(row);
     if (kind === Kind.if || kind === Kind.intrinsic) return true;
+    if (kind === Kind.const) return isNegativeZero(packed.sources[row]!);
     const op = packed.operationOf(row);
     return (
       op === Op["f64.neg"] ||
@@ -355,6 +378,10 @@ function hasIntegerMath(fn: IrFunction): boolean {
     );
   });
 }
+
+/** One can be the operand of `x + -0`, which is no work for an integer. */
+const isNegativeZero = (instr: IrInstr): boolean =>
+  instr.kind === "const" && instr.value.kind === "f64" && Object.is(instr.value.value, -0);
 
 /** Uses integer division and integer math where a quotient is proven. Answers whether `ranges` still hold. */
 function divideNumbers(functions: IrFunction[], ranges: ProgramRanges, { passes }: Pipeline): boolean {

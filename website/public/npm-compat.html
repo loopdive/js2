@@ -96,6 +96,33 @@
         color: var(--fg-soft);
         font-size: 13px;
       }
+      #benchmark-sources ul {
+        max-width: 760px;
+        margin-top: 16px;
+        font-size: 13px;
+      }
+      #benchmark-sources li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 64px 222px 110px;
+        gap: 6px 18px;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      #benchmark-sources code {
+        font-family: var(--mono);
+      }
+      #benchmark-sources a {
+        color: var(--accent);
+      }
+      @media (max-width: 800px) {
+        #benchmark-sources li {
+          display: flex;
+          flex-wrap: wrap;
+        }
+        #benchmark-sources code {
+          flex-basis: 100%;
+        }
+      }
       header h1 img {
         width: 76px;
         height: auto;
@@ -161,6 +188,7 @@
     <nav class="package-sets" aria-label="Tested packages">
       <a href="#own-tests">Package tests and benchmarks</a>
       <a href="#sample-calls">Tested with sample calls</a>
+      <a href="#benchmark-sources">Benchmark sources</a>
       <a href="./packages/">Run or download some as WebAssembly</a>
     </nav>
 
@@ -183,6 +211,17 @@
         Node. This is a quick check: a package can match on every call and still fail some of its own tests.
       </p>
       <npm-sample-calls src="./benchmarks/results/npm-sample-calls.json"></npm-sample-calls>
+    </section>
+
+    <section class="package-set" id="benchmark-sources">
+      <h2>Benchmark sources</h2>
+      <p>
+        Explore the source, TypeScript declarations and a test or fixture for each benchmark package and its helpers.
+        The results above list the checks we ran. The links here point to the projects’ own test suites.
+      </p>
+      <ul>
+        <li><a href="./npm-package-links.json">View package references as JSON</a></li>
+      </ul>
     </section>
 
     <footer>
@@ -229,6 +268,7 @@
     </footer>
 
     <script type="module" src="./components/site-nav.js"></script>
+    <script type="module" src="./components/npm-package-links.js"></script>
     <script type="module" src="./components/npm-compat-chart.js"></script>
     <script type="module" src="./components/npm-sample-calls.js"></script>
   </body>

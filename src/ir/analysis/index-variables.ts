@@ -12,17 +12,24 @@ import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
-import type { Users } from "../packed/users.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
 
+/** The two f64s that `test` tells to be equal, by their value or (#10720) by their bits. */
+export function comparedNumbers(test: IrValueId, defs: Definitions): readonly [IrValueId, IrValueId] | undefined {
+  const sides = [defs.operandOf(test, 0), defs.operandOf(test, 1)] as const;
+  if (defs.operationOf(test) === Op["f64.eq"]) return sides;
+  if (defs.operationOf(test) !== Op["i64.eq"]) return undefined;
+  const [left, right] = sides.map((side) => defs.operandUnder(Op["i64.reinterpret_f64"], side));
+  return left === undefined || right === undefined ? undefined : [left, right];
+}
+
 /** The conversion of `f64(i32(key)) == key`, the test that `key` is an int32, if that is what `test` tells. */
 export function testedConversion(test: IrValueId, defs: Definitions): IrValueId | undefined {
-  if (defs.operationOf(test) !== Op["f64.eq"]) return undefined;
-  const conversion = defs.operandUnder(Op["f64.convert_i32_s"], defs.operandOf(test, 0));
+  const [back, key] = comparedNumbers(test, defs) ?? [];
+  const conversion = back === undefined ? undefined : defs.operandUnder(Op["f64.convert_i32_s"], back);
   if (conversion === undefined) return undefined;
-  const key = defs.operandUnder(Op["i32.trunc_sat_f64_s"], conversion);
-  return key === defs.operandOf(test, 1) ? conversion : undefined;
+  return defs.operandUnder(Op["i32.trunc_sat_f64_s"], conversion) === key ? conversion : undefined;
 }
 
 /** 1 for each conversion whose i32 only counts where the test holds that the key is that i32. */
@@ -32,16 +39,6 @@ export const testedConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Arr
   );
 
 class UsesWhereExact extends IndexUses {
-  private readonly uses: Users;
-
-  constructor(
-    fn: IrFunction,
-    private readonly defs: Definitions,
-  ) {
-    super(readingOf(fn), defs.range);
-    this.uses = usersIn(fn);
-  }
-
   /** The conversions that are exact where `condition` holds. */
   protected knownWhere(condition: IrValueId): readonly IrValueId[] {
     return decidedComparisons(condition, true, this.defs).flatMap(
@@ -49,21 +46,18 @@ class UsesWhereExact extends IndexUses {
     );
   }
 
-  /** (#9479) Behind a test that the other way jumps away from. */
-  protected override holdsBehind(branch: number): boolean {
-    const { packed } = this;
-    if (packed.kindOf(branch) !== Kind["if.stmt"]) return false;
-    const last = packed.lastOf(packed.bufferOf(branch, 1));
-    return last !== NONE && packed.kindOf(last) === Kind["br.label"];
-  }
-
-  /** `user` is the test, or a comparison that counts only together with it. Neither does more than answer. */
+  /**
+   * `user` is the test, or a comparison that counts only together with it. Neither does more than answer. The test may
+   * have the bits of the number that the conversion gives, so there are two steps to it.
+   */
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;
-    const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
-    const result = packed.result[user]!;
-    if (!isAnswer || this.uses.isPassedOn[result]) return false;
-    return this.uses.users.of(result).every((own) => this.isJoinedWithTest(own, conversion));
+    const isUnary = packed.kindOf(user) === Kind.unary;
+    const isAnswer = isUnary || comparisonOf(packed.operationOf(user)) !== undefined;
+    const result = packed.result[user]! as IrValueId;
+    const isTested = (own: number): boolean =>
+      this.isJoinedWithTest(own, conversion) || (isUnary && this.isPartOfTest(own, conversion));
+    return isAnswer && this.isOnlyUsedWhere(result, isTested);
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {
@@ -113,6 +107,37 @@ function variableOf(value: IrValueId, defs: Definitions): number {
   return defs.slotOf(from);
 }
 
+/** Hands each instruction to `visit`, with the outermost loop around it, or `NONE`. */
+function forEachWithLoop(packed: PackedFunction, visit: (instr: number, loop: number) => void): void {
+  const walk = (first: number, outermost: number): void => {
+    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
+      visit(instr, outermost);
+      const loop = outermost === NONE && packed.flagsOf(instr) & Part.isLoop ? instr : outermost;
+      packed.forEachBuffer(instr, (nested) => walk(nested, loop));
+    }
+  };
+  for (let block = 0; block < packed.blockCount; block++) walk(packed.blockFirst[block]!, NONE);
+}
+
+export interface IndexLoops {
+  /** The outermost loop around each instruction, or `NONE`. */
+  readonly around: Int32Array;
+  /** The variables that each outermost loop reads. */
+  readonly read: ReadonlyMap<number, ReadonlySet<number>>;
+}
+
+export function indexLoopsOf(packed: PackedFunction, variables: ReadonlySet<number>): IndexLoops {
+  const around = new Int32Array(packed.instrCount).fill(NONE);
+  const read = new Map<number, Set<number>>();
+  forEachWithLoop(packed, (instr, loop) => {
+    around[instr] = loop;
+    if (loop === NONE || packed.kindOf(instr) !== Kind["slot.read"]) return;
+    const slot = packed.slotOf(instr);
+    if (variables.has(slot)) read.set(loop, (read.get(loop) ?? new Set()).add(slot));
+  });
+  return { around, read };
+}
+
 /** The f64 variables that a key is computed from by steps, and that a loop moves by steps, in the order of the moves. */
 export function indexVariablesOf(fn: IrFunction, defs: Definitions, conversions: Uint8Array): readonly number[] {
   const packed = readingOf(fn);
@@ -124,20 +149,12 @@ export function indexVariablesOf(fn: IrFunction, defs: Definitions, conversions:
     if (slot !== NONE) isKey[slot] = isPlainSlot[slot]!;
   }
   const variables: number[] = [];
-  const visit = (first: number, inLoop: boolean): void => {
-    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
-      const kind = packed.kindOf(instr);
-      if (inLoop && kind === Kind["slot.write"]) {
-        const slot = packed.slotOf(instr);
-        if (isKey[slot] && variableOf(packed.operandOf(instr, 0), defs) === slot) {
-          variables.push(slot);
-          isKey[slot] = 0;
-        }
-      }
-      const runsAgain = inLoop || kind === Kind["while.loop"] || kind === Kind["for.loop"];
-      packed.forEachBuffer(instr, (nested) => visit(nested, runsAgain));
-    }
-  };
-  for (let block = 0; block < packed.blockCount; block++) visit(packed.blockFirst[block]!, false);
+  forEachWithLoop(packed, (instr, loop) => {
+    if (loop === NONE || packed.kindOf(instr) !== Kind["slot.write"]) return;
+    const slot = packed.slotOf(instr);
+    if (!isKey[slot] || variableOf(packed.operandOf(instr, 0), defs) !== slot) return;
+    variables.push(slot);
+    isKey[slot] = 0;
+  });
   return variables;
 }

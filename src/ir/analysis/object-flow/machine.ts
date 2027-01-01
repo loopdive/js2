@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of the language, as `built-ins.ts` and its tables describe them, can do to a program.
+import type { StartUpRun } from "./start-up.js";
 import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
 import type { Conversions } from "./conversions.js";
+import type { Functions } from "./functions.js";
 import type { Known } from "./known.js";
 import type { Growth } from "./facts.js";
 import type { CallLimit } from "./call-limit.js";
-import type { LeadingKey } from "./keys.js";
+import type { LeadingKeys } from "./leading-keys.js";
 import type { AbstractObject, Accessor, Arguments, Cell, Key, Shape } from "./objects.js";
 import type { Outside } from "./outside.js";
 
@@ -16,6 +18,7 @@ import type { Outside } from "./outside.js";
 export interface Machine {
   readonly growth: Growth;
   readonly clock: Clock;
+  readonly functions: Pick<Functions, "isOnlyCallee">;
   cell(): Cell;
   /** A cell that `at` keeps from round to round; `role` tells those of one place apart. */
   cellAt(at: ts.Node, role: string): Cell;
@@ -29,18 +32,20 @@ export interface Machine {
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known;
   /** The same without the undefined of a property that is not there. */
   stored(of: Known, key: Key, at: ts.Node): Known;
+  /** What a property of the object itself is, whatever its prototypes have, or undefined. */
+  owned(of: Known, key: Key, at: ts.Node): Known;
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
+  runByStartUp(node: ts.Node): StartUpRun;
   ownKey(key: Key): Key;
-  /** Whether a key that the file does not spell can be this one. */
-  isGiven(key: LeadingKey): boolean;
-  /** The program can parse a JSON text. */
-  parseJson(): void;
+  readonly leadingKeys: Pick<LeadingKeys, "apart" | "areFollowed" | "canBe" | "lose" | "ofText" | "parseJson">;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
+  /** The console prints the values. */
+  print(values: Known): void;
   iterate(value: Known, at: ts.Node): Known;
   /** What an array, or an object like one, holds under its indexes. */
   elements(of: Known, at: ts.Node): Known;
@@ -54,13 +59,15 @@ export interface Machine {
   above(of: Known, at: ts.Node): Known;
   /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */
   keptIn(object: AbstractObject, value: Known): void;
+  /** The code that is walked. */
+  readonly at: ts.Node;
   readonly audit?: Audit;
   readonly limit: CallLimit;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
-  readonly conversions: Pick<Conversions, "addOperands" | "answersAs">;
+  readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "giveTexts">;
   readonly outside: Pick<
     Outside,
-    "anything" | "call" | "changed" | "has" | "leaves" | "touch" | "handOutLoose" | "mayStore"
+    "anything" | "call" | "changed" | "has" | "keepsBuiltIns" | "leaves" | "touch" | "handOutLoose" | "mayStore"
   >;
 }

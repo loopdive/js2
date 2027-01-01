@@ -11,6 +11,9 @@ function randomBits(): number {
   throw new Error("The host has no secure random numbers");
 }
 
+/** Fills bytes randomly. */
+export type Fill = (bytes: Uint8Array) => Uint8Array;
+
 export function fillRandomly<Bytes extends Uint8Array>(bytes: Bytes): Bytes {
   let bits = 0;
   for (let index = 0; index < bytes.length; index++) {

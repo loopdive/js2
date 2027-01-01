@@ -3,7 +3,7 @@
 // The f64 `undefined` and absence markers, shared by the legacy codegen
 // (`codegen/value-tags.ts` re-exports them) and the IR lowering, which reads and
 // writes the same vec slots (#7106). One definition, so the two can never
-// disagree on a bit pattern.
+// disagree on a bit pattern. `NO_WORD` is their like for a vector of int32s.
 
 /**
  * The undefined-in-f64 sentinel. It is a SIGNALING NaN — JS arithmetic only
@@ -36,3 +36,9 @@ export const UNDEF_F64_BITS = 0x7ff00000deadc0den;
  * existing `UNDEF_F64_BITS` observers keep working unchanged.
  */
 export const HOLE_F64_BITS = 0x7ff00000deadc01en;
+
+/** (#10720) What a vector of int32s holds for an element that is absent or no int32. That int32 itself counts as none. */
+export const NO_WORD = -0x80000000;
+
+/** A present record property whose value lives in its receiver's side table (#10523). */
+export const MOVED_F64_BITS = 0x7ff00000deadc03en;

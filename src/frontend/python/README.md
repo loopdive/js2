@@ -41,26 +41,28 @@ line and the reason. Known differences:
   as `NameError`.
 - Without `from __future__ import annotations`, a class whose annotation Python
   would evaluate too early is refused; Python raises `NameError` there.
-- The text of an instance whose `__repr__` comes back to the same list ends in a
-  host error; Python writes `[...]` there.
+- The text of an instance whose `__repr__` comes back to the same list, or of a
+  `@dataclass` that holds itself, ends in a host error; Python writes `[...]` or `...` there.
+- `==` between two tuples whose elements are of the type `A | int` asks an `__eq__` of the program also for one
+  and the same instance; Python does not.
 - An `AttributeError` comes without Python's hint "Did you mean".
 - On linear memory nothing is freed yet, so a program that makes instances
   without end runs out of memory.
 - Two tuples or lists with the same `nan` object are equal in Python, which looks at the object first. Here a `nan` equals
   nothing, also in a tuple.
+- A `key` of `heapq.merge` that raises `StopIteration` ends the result; in Python it ends the source of that value.
 - `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
   which for an empty heap says "index out of range" instead of "pop from empty list".
+- A division by zero always says "division by zero", as CPython 3.14 does; 3.13 has three texts.
 - The code has to be valid Python; not every syntax error is reported.
 
-Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), and of any length (`tuple[int, ...]`); functions with constant defaults, arguments by name, module variables;
+classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`; from `math`
-`sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan` (the angle functions are those of js2's own math
-library, so their last digit can differ from CPython's, which takes them from the operating system);
-generators, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
+generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, empty tuples, closures, and everything else.
+other decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
 
 An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
@@ -76,6 +78,9 @@ classes use too. The fields are those that `__init__` assigns to its first
 parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
+
+The parameter of `__eq__`, `__lt__` and its siblings is another instance of the class or None, not `object`. A
+comparison of an instance that has an `__eq__` of the program with a value of another type is refused.
 
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
@@ -141,10 +146,17 @@ end the program. `load`, `dump`, `cls`, `default`, `skipkeys` and the hooks are 
 ## Dictionaries
 
 `dict[str, int]` ([#9657](../../../plan/issues/9657-python-dictionaries.md)) is a struct of lists: keys and values in their order, and a table of hashes.
-What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples and unions of these.
-Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary of the same type, `copy`,
+What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples, unions of these and each of them or None.
+Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary, pairs or a generator, `copy`,
 `clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
 other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
+
+`dict()`, `dict(a=1)`, `dict(pairs)` and `dict(other)` make one too (`collection-classes.ts`). `defaultdict` and `Counter`
+([#10731](../../../plan/issues/10731-python-defaultdict-and-counter.md)) are dictionaries of a class of their own, whose name is a part of the type: they do not fit where `dict[str, int]`
+is declared, and `dict(counts)` makes a copy that does. What a `defaultdict` makes for a missing key has to be known: a class such as `list`, `int` or `Counter`, or a lambda without
+parameters for an empty value or a constant. `lambda: [0] * 26`, own classes and a constant that could raise an exception (`1 // 0`) are refused. `Counter` has `elements`, `most_common`, `total`, `update`, `subtract`,
+what a dictionary has, `==`, `+`, `-`, `|`, `&` and their in-place forms between counters of one type; `fromkeys`, keyword arguments, `+c`, `-c`, `<` and `c += {…}` are refused.
+Its counts are integers. The entries of an `Any` cannot be taken, for only the run knows whether it is a dictionary. Known difference: the text of a `defaultdict` with a lambda has no address, `defaultdict(<function <lambda>>, {})`.
 
 ## Sets
 
@@ -154,6 +166,19 @@ same order as there, also after `pop` and a set literal that CPython builds befo
 is one of these. Literals, comprehensions, `set(…)`, `frozenset(…)`, all methods, the operators, `|=` and its siblings, `in`, comparisons and loops are supported. An empty set needs a type:
 `seen: set[int] = set()`. Two sets in `|`, `&` and `^` have to have elements of one type. Known differences: strings have another order in each run of CPython, and one that does not
 change here; tuples, `frozenset` as an element and numbers with a fraction or beyond 2**53 - 1 have an order of our own; a `nan` is in no set, where Python finds the same object.
+
+## Deques
+
+`deque[int]` ([#10726](../../../plan/issues/10726-python-deque-and-typing-names.md)) of `collections` is a list that is used as a ring, so a value costs the same at both ends (`deque-code.ts`).
+`deque(values, maxlen)`, all methods, `maxlen`, indexes, `del`, `in`, `+`, `*`, `+=`, `*=`, comparisons, `reversed` and loops are supported. An empty one needs a type:
+`todo: deque[int] = deque()`. The ring only shrinks with `clear`: what is taken out can stay in memory until its place is used again. `isinstance(value, deque)` is refused.
+Known differences: the message of `index` and `remove` names an element without a text of its own by its type, where Python writes an address; an iterator that has ended says no more
+that the deque has changed since; `maxlen` ends at 2**53 - 1.
+
+## Names for types
+
+`Optional`, `Union`, `List`, `Dict`, `Set`, `FrozenSet`, `Tuple` and `Deque` of `typing` mean the types that Python writes `X | None`, `X | Y`, `list` and so on, also as `typing.Optional`. They have to be
+imported by their own names, and have no meaning outside of annotations.
 
 ## Generators and iterators
 
@@ -301,6 +326,18 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 `libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
 C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
 
+**Complex numbers** use the arithmetic in CPython 3.14.6's
+`Objects/complexobject.c`. With known operands the compiler evaluates
+these functions directly. With runtime operands it keeps a pair of
+floats through branches and loops and links the needed C operations
+into the standalone module. See the [build instructions](../../../third_party/cpython/README.md).
+The mixed real/complex operations preserve signed zero. Clang's
+`-ffp-contract=off` matches the Wasm interpreter. A native CPython build
+using fused multiply-add can round differently. Runtime components support
+arithmetic, comparisons for equality, truth tests, conjugation, `abs`,
+`repr` and numeric formatting. Packing a complex number with `struct`
+still requires known components.
+
 **`random`** ([#10018](../../../plan/issues/10018-python-random-in-the-playground.md)) is CPython's own `random.py`. Below it
 is the Mersenne Twister of `random-code.ts`, in typed Python, so a program with a seed prints on both backends what it
 prints with CPython, up to the last digit of `log` and `exp`. Without a seed the state comes from the import
@@ -368,7 +405,10 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - `exp`, `sin`, `**` and the like can differ from NumPy's in the last bit, since it uses vector code of its own.
   So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
   Equal elements may come in another order from `argsort`, unless it is told to be stable.
-- `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
+- The default `sys.stderr` is None. A supplied stream receives warnings.
+- A callback-free `weakref.ref` observes ownership by frames, modules, pending operands, containers and closure
+  cells. The compiler refuses callbacks and lifetimes it cannot prove, including disconnected cycles through
+  the referent. It does not implement cyclic collection, proxies or finalizers.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
 - `compile` takes a program that calls kernels for the WasmGC backend only; `compileEvaluatedPython` takes both.
@@ -478,13 +518,19 @@ invalid even when the corresponding Unicode character is whitespace.
 Staged calls can also pass a string or integer base computed at run time
 to the typed frontend. A bytes value still needs a known base.
 
-Known `bytearray` values share their storage with one-dimensional unsigned
-`memoryview` objects (format `B`). Slices of a view preserve the original
-exporter, offset and stride, including for reversed and read-only views.
+Known `bytearray` and `array.array` values share storage with `memoryview`.
+Native casts support scalar and multidimensional shapes. Views retain the
+exporter, offset and strides when sliced or made read-only. The first
+axis determines length and all axes determine the byte count for `struct`.
+Tuple indexing accesses a single element. As in CPython, extracting a
+multidimensional subview with an integer index raises NotImplementedError.
 An array slice makes a copy. Writes, in-place repetition and concatenation
-preserve the array's identity. Release every view explicitly before resizing
-an array. Evaluation refuses a resize if it cannot prove the views have
-been released. It cannot observe when Python drops a temporary reference.
+preserve the array's identity. Resizing raises BufferError while a view is
+held by a name, container, bound method, default argument or sequence
+iterator. Iterators release their source when they report exhaustion.
+An unused temporary view no longer blocks a later resize. Explicit release
+is useful when a reference might be hidden in a suspended generator,
+closure or reference cycle. The evaluator refuses an uncertain resize.
 Numeric conversion accepts contiguous views without an explicit base.
 Errors requiring an object address in the representation remain unsupported.
 
@@ -494,16 +540,54 @@ to compare four unmodified functions from CPython's `quopri.py` with the host's
 Python 3.14 on every byte. It imports the entire file on WasmGC and linear
 memory and exercises the four helpers. Other functions may need more imports.
 
-For known strings and bytes the staged compiler runs CPython 3.13.18's
-`codecs.py`, `encodings/__init__.py`, aliases and codec files. It supplies
-the low-level `_codecs` operations for UTF-8, ASCII, Latin-1 and character
-maps. The bundle includes UTF-8 with and without a signature, ASCII, Latin-1
-and Windows-1252. Pass the original CPython Lib directory to use other
-supported character maps. Each evaluation gets a separate registry.
-The compiler handles strict, ignore and replace for these codecs. It refuses
-unsupported conversions, including missing standard codecs, before a custom
-search function could silently override them. The residual program still
-cannot print text containing characters beyond U+FFFF.
+The staged frontend also supplies `io.BytesIO` and `quopri` from the
+repository's CPython 3.14.6 source archive. The generator selects the
+memory stream classes from `_pyio.py`, excluding the finalizer. Use
+`close()` or a context manager for deterministic cleanup. The original quopri module uses CPython's quoted-printable routines in
+`binascii`. The same standalone Wasm object supplies hex, Base64, uuencode
+and checksums for known input buffers up to 32 MiB minus one byte.
+Rebuild with `node scripts/cpython-objects/build-binascii.mjs "$CPYTHON" "$WASI_SDK"`
+using CPython 3.14.6 and WASI SDK 29. Append `--check` to verify the generated bytes.
+It can encode and decode messages with these streams, including header
+mode and soft line breaks.
+
+The original Python implementations of `StringIO`, `TextIOWrapper`
+and `IncrementalNewlineDecoder` are available from `_pyio`. The staged
+`io` facade also exports `StringIO` and `TextIOBase`. The text
+classes use the same binary streams, the incremental codec registry
+and WASI's UTF-8 defaults. The Python implementation of StringIO
+uses byte positions and decoder state for seek and tell. The C
+implementation in io has different character positioning. These
+in-memory objects work during translation. Use `print(..., file=stream)`
+to write to them or to another object with a write method.
+
+Known integers in staged expressions can grow beyond 53 bits. This
+includes literals, conversion from strings, integer arithmetic, shifts,
+comparison, bit_count and bit_length. True division rounds an integer
+ratio once. A value that fits again can enter a residual scalar. The
+staged compiler limits the size of shifts and powers. Large integers
+are not a new representation for runtime parameters declared as int.
+
+For known strings and bytes the staged compiler runs the bundled CPython
+`codecs.py`, `encodings/__init__.py`, aliases and codec files. Each evaluation gets
+its own registry. The original UTF-16 and UTF-32 modules from CPython 3.14.6
+manage stream state, byte order and incremental buffers. The staged
+`_codecs` primitives read and write code units, report consumed byte counts
+and expose decoding errors with their original offsets. The standard
+library includes ASCII, Latin-1, UTF-8 with and without a signature,
+UTF-16 and UTF-32 in both byte orders, Windows-1252 and KOI8 variants.
+Pass the original CPython Lib directory to use other supported character maps.
+Unsupported codecs stop compilation before a custom search function can
+silently override them. The UTF codecs accept individual surrogate code
+points with surrogatepass. The lexer still refuses adjacent high and low
+surrogate escapes that would coalesce into one character in the syntax tree.
+
+The staged methods on `bytes` and `bytearray` use ASCII character classes.
+They include case conversion, justification, tab expansion, hex conversion
+and translation tables. Width and repetition checks use the 32-bit target's
+index limits. Text searches
+and literal output can include supplementary characters. Typed runtime
+strings used for indexing still require one UTF-16 unit per character.
 
 For abstract base classes the staged compiler runs CPython 3.13.18's
 `abc.py` and `_py_abc.py`. A supplied module takes precedence over the
@@ -554,7 +638,7 @@ functions of Python's library keep one version for each combination of types and
 | `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
 Not supported yet: objects in generators, in lists with a declared type and as arguments of the library's
-functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
+functions, instances, iterators and functions as objects, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
 Functions with all their types keep the bound of `int`, and so does the code outside of functions if the program declares a type anywhere
@@ -587,7 +671,8 @@ Where it differs from CPython:
 program for each combination of argument types that is called, as a C++ template does. What it returns comes from a first translation of its
 code that is thrown away (`inference.ts`). An argument that is None or the name of a function belongs to the combination:
 `key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
-another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
+another name. `*values` in a call stands for the elements of a variable with a tuple, or, for a list `values` that is
+the only positional argument, for all arguments of a function that takes any number, such as `merge`. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
 An import can load several modules in order, as in `import colorsys, math`. Evaluation also accepts an alias
 on each clause. The typed frontend reads functions, aliases such as `bisect = bisect_right`, and floating-point
@@ -598,7 +683,51 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
-| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+| `collections` | `deque`, `defaultdict`, `Counter` | `OrderedDict`, `namedtuple`, `ChainMap` |
+| `dataclasses` | `dataclass`, `field`, `replace`, `asdict`, `FrozenInstanceError` | `astuple`, `dict_factory=`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
+| `enum` | `Enum`, `IntEnum`, `StrEnum`, `auto`, `unique`; `int` or `str` in front of `Enum` | `Flag`, `IntFlag`, `__init__`, `_missing_`, methods like `__lt__` or `__add__` beside `int` or `str`, a value that is no constant, `1 in Color`, the class as a value such as `print(Color)`, `__members__`, an enum in a file that TypeScript imports |
+| `functools` | `cache`, `lru_cache`, `reduce`, `partial`, `cmp_to_key` as the key of `sorted` and `sort` | `wraps`, `cached_property`, `total_ordering`, `singledispatch`, a cached method, `typed=True`, a `maxsize=` that is no plain number |
+| `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
+| `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
+| `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
+
+A `@dataclass` ([#10716](../../../plan/issues/10716-python-dataclasses.md)) becomes the class with the methods that Python writes for it,
+before any type is known (`dataclasses.ts`). Its text, `==` and order are a part of the program only if something uses them, so a field can have a
+type without these. A `default_factory` is a lambda without parameters, or the name of a function, of a class or of a type such as `list`: a variable could change. With
+`frozen=True` or `unsafe_hash=True` the instances can be keys of a dictionary and elements of a set, if the fields have a hash; such a set has an order
+of its own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of
+`__init__` and cannot use the name of another field for a variable.
+
+`asdict` ([#10796](../../../plan/issues/10796-python-asdict.md)) gives a `dict[str, Any]` that shares nothing with the instance. An `Any` holds only what JSON
+has, so a field is refused there that holds a tuple, a set, a `deque`, a `defaultdict`, a `Counter`, a dictionary with other keys than texts, an instance of a class that is no
+dataclass, or the member of an enum, except that of an `IntEnum` or a `StrEnum`, which becomes its value. `asdict` of a variable of the type `Any` is refused too.
+
+An `Enum` ([#10775](../../../plan/issues/10775-python-enum.md)) becomes a class with one instance for each member before any type is known (`enums.ts`). The compiler calculates the
+values itself, so it knows which names stand for one member. A member of an `IntEnum`, a `StrEnum` or an `Enum` beside `int` or `str` becomes its number or its text where an
+operation or a type needs one (`mixed-members.ts`). The name of an enum has no other meaning anywhere in the program: it is no variable, parameter, function or import. The order of
+a set of members is one of the many that CPython can have. Known differences: in a place for an `int` or a `str`, such as a `list[int]`, the member of an `IntEnum` or a `StrEnum` is
+only its value, so `repr` shows `1` and not `<Level.LOW: 1>`. The member of an enum beside `int` or `str` prints another text than its value, so such a place takes only its
+`.value`, but `d[Kind.A]` and `d.get(Kind.A)` find `"a"`. None in the place of a member raises a `TypeError` of our own where a number or a text is needed, also as a key of a `dict[int, …]` and as a bound of a slice.
+
+`@cache` and `@lru_cache` ([#10746](../../../plan/issues/10746-python-functools.md)) become a function that looks into a dictionary first, before any type is known
+(`cached-functions.ts`), so the parameters and the result need types, and the arguments have to be possible keys. `f.cache_info()` and `f.cache_clear()` work too; the
+information is an object with four fields, no tuple. Known difference: `f(1)`, `f(x=1)` and a call that leaves out a default share one result here, which CPython keeps
+apart. `cmp_to_key` calls the comparison for other pairs than CPython does, which only shows if it has an effect. The function that `partial` makes holds its arguments like a `lambda` holds variables (`partials.ts`).
+
+CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
+powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.
+`precise-code.ts` gives the float that is next to the true value, as glibc does: in a comparison of 2,000 random values for
+each function up to 4 in 1,000 had another last digit. A known difference is `cbrt`, where glibc is off by a digit for every second number.
+`sin`, `cos`, `tan`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `pow` and `**` are JavaScript's instead, since the precise way takes three to nine
+times as long: 3 to 18 percent of their values have another last digit. `sinh`, `tanh`, `expm1` and `log1p` are JavaScript's too, which are as exact.
+
+A `tuple[int, ...]` is a list that nothing changes (`long-tuples.ts`): code that reads one asks for the list with its elements. A tuple with a
+fixed length becomes such a tuple where that type is wanted, but not inside of a union, and for an index or a slice that only the run knows, `*`, `index` and
+`count` (`tuple-operations.ts`).
+
+`itertools-code.ts` can say `r: Constant` for an argument whose value counts where the compiler knows it, and `*iterables` for a tuple of all others.
+`_tuple(pool[places[index]] for index in range(r))` is a tuple with an element for each `index` then (`constant-tuples.ts`), and else a
+`tuple[X, ...]`.
 
 To measure syntax support, run `node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Python-3.13.18/Lib`.
 The JSON lists each accepted file and the first diagnostic for each refusal. It excludes the test trees and bundled
@@ -608,11 +737,204 @@ packages. A file can parse while its dependencies, initialization or function ca
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
 `lower-statement.ts`, `lower-expression.ts` (with `arguments.ts`, `constants.ts`, `numbers.ts`, `bits.ts`,
-`containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
+`containers.ts`, `tuples.ts`, `long-tuples.ts`, `tuple-operations.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
 `exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
-`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
+`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`, our own modules in `…-code.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).
 `src/compiler/python-program.ts` compiles and runs it.
+
+### Unpacking and exceptions in evaluated programs
+
+A fixed-length assignment consumes one extra value at most when it checks an iterator.
+A rest target consumes the remainder and stores its share in a list. Class headers
+and calls share argument parsing and expansion. A starred subscript always passes
+a tuple, even if it expands to a single value.
+
+The parser checks assignment expressions against enclosing comprehension targets
+before execution. Known syntax errors are visible to Python's `compile` and to the
+prompt. A compiler limitation still stops compilation. Future imports bind their
+features from CPython's `__future__.py`. The Barry comparison grammar remains unsupported.
+
+An `except*` suite receives only its matched subgroup. The remaining handlers see
+the unhandled portion of the original tree. The staged evaluator merges bare
+reraises in their original order and keeps new exceptions separate. Suspending
+inside the same try statement and handling exception groups in typed code remain
+unsupported. Traceback metadata and custom group subclasses need further work.
+
+### Template strings in evaluated programs
+
+Python 3.14 template literals share the replacement field parser with f-strings.
+The evaluator keeps the original expression and the conversion alongside each
+value. It evaluates a nested format specification immediately and leaves the
+conversion and formatting of the value to the consumer. CPython's unmodified
+`string/templatelib.py` obtains both runtime classes from a literal. The staged
+library implements those classes, including ordered iteration and concatenation.
+Pickling these objects still needs additional support.
+
+### Generic aliases and type parameters in evaluated programs
+
+A subscription such as `dict[K, list[V]]` keeps its origin and arguments.
+`staged/generics.ts` collects parameters by identity in first-use order,
+substitutes nested arguments and delegates calls and methods to the origin.
+Class construction retains the original bases separately from the classes
+used for method lookup.
+
+`staged/type-parameters.ts` provides the scope for a generic function, class
+or `type` statement. Alias values, bounds and defaults are evaluated on demand.
+A failed lookup leaves the expression available for a later attempt. A nested
+function skips the class dictionary while retaining the type parameters.
+This covers part of PEP 585, 695 and 696. Variadic substitution, annotation
+introspection, serialization and the complete typing module remain open.
+
+### Coroutines and generators in evaluated programs
+
+A call of an async function creates a coroutine or an asynchronous generator.
+The body starts on the first step. `staged/suspension.ts` tracks active, suspended
+and closed frames and restores the exception being handled when a frame resumes.
+`staged/delegation.ts` passes sends, exceptions and close requests through
+`await` and `yield from`. `staged/resumable.ts` keeps evaluated operands across
+suspension. This preserves side effects and short circuiting. The statement
+driver in `staged/generators.ts` also handles `async for`, `async with` and cleanup
+on return, break or exception.
+
+The caller drives these objects explicitly. An event loop, traceback inspection,
+garbage collection of abandoned coroutines and suspension across unresolved
+runtime branches remain outside this support. The typed translation still
+rejects async functions. The staged library uses CPython's `copy.py`, selected
+context managers and the state and locals helpers in `inspect.py`.
+
+### F-string fields
+
+The lexer and expression parser share the same scanner for replacement
+fields, including nested quotes, comments, and format specifications.
+Line breaks inside a field follow the rules for parenthesized code.
+Non-ASCII identifiers use CPython's identifier checks and NFKC tables.
+A bare field on an instance calls its format method with an empty
+specification. The original source of a debug expression stays literal.
+
+### Structural patterns in evaluated programs
+
+`match` and `case` remain ordinary names outside a match header and its
+arms. The parser checks captures and alternatives before executing any
+arm. The evaluator computes the subject once, binds a successful pattern
+before its guard, and keeps those bindings when the guard fails.
+Sequence patterns require a known length. Mapping patterns use `get`
+without calling the default factory. Class patterns read `__match_args__`
+and treat a missing attribute as a failed match. Known source passed to
+`compile` in exec or eval mode uses the same parser as the caller.
+
+The library includes selected CPython 3.14.6 collection, enum and inspect
+definitions. The staged enum classes cover simple values and aliases.
+The array implementation supports fixed-size numeric codes `bBhHiIlLqQfd`
+through the existing struct implementation. These are partial modules.
+The typed function subset still rejects a match statement.
+
+### Functions and cells in evaluated programs
+
+A closure shares its enclosing bindings, including empty cells, with
+sibling functions. Reading or replacing `cell_contents` uses the same
+storage as a `nonlocal` statement. Methods share an implicit `__class__`
+cell. Function dictionaries are separate from descriptors such as
+`__defaults__` and `__kwdefaults__`. Assigning a compatible `__code__`
+keeps the receiving function's globals, defaults and closure cells in
+order. Code objects expose argument counts, names and free variables.
+
+`locals()` snapshots function bindings. Module and class namespaces stay
+live. Known Python strings passed to `exec` and `eval` use the staged
+parser and evaluator, including separate globals and locals dictionaries.
+The evaluator accepts function code objects and a matching tuple of
+closure cells for `exec`. Nested source evaluation, arbitrary mappings,
+bytecode construction and changes between generator and regular code
+are outside this subset.
+
+### Warnings in evaluated programs
+
+`warnings` uses CPython 3.14.6's Python filters, registries, warning
+records, display hooks, `catch_warnings` and `deprecated`. Each evaluation
+has a single global context. The source position comes from the call
+stack. The line cache can read only files supplied to the evaluator.
+It cannot look up loaders, read arbitrary paths or trace allocations.
+The warning filters use the same `re` module as application code. Warning
+contexts are global in this evaluator.
+
+### Regular expressions
+
+For known inputs, the staged evaluator runs CPython 3.14.6's original
+`Lib/re` package. Its parser and compiler produce opcodes for the same
+release's C validator and matcher, compiled to a self-contained Wasm
+module. Byte strings use one word per byte and text uses one word per
+code point. The guest sees 32-bit sizes and a C locale. The shared
+matcher has a bounded work budget. It runs at compile time. Programs
+that need a new pattern or subject at run time require further lowering.
+
+`Pattern`, `Match` and scanner operations bridge the Python objects and
+the matcher. Some details of hashing, memoryview lifetimes, isolated
+surrogates and the private `_sre` API are still open. Keep the module
+import survey, extracted methods and the full `test_re` suite separate.
+See `tests/issue-10623-python-regular-expressions.test.ts`.
+
+The read-only `open` implementation uses in-memory UTF-8 copies of source
+files supplied to this evaluation. It cannot access the host filesystem.
+
+The complex constructor and both byte and Unicode escape decoders
+report deprecations through the same filter list. A failing decode
+never emits a partial warning. The byte and text interpolation operators
+share a parser, with separate bounds for `%c` and byte input for `%b`.
+
+### Unicode data and source escapes
+
+The lexer, the Unicode escape codecs and staged `unicodedata` share
+CPython 3.14.6's name lookup. The generated WebAssembly module includes
+the 16.0 database and CPython's 3.2 compatibility data. It has no host
+imports. The evaluator uses it for known strings, including normalization,
+case conversion and character predicates. Programs retain their results
+without carrying a copy of the tables. The compiler refuses a database
+query that depends on a runtime string.
+
+The two codec modules come from CPython's encodings package. The decoder
+keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
+source raise SyntaxError. Unsupported representations remain compile errors.
+
+### Syntax trees and forward references
+
+The staged frontend compiles CPython 3.14.6's complete `ast.py` and
+`annotationlib.py`. The library builder reads the pinned abstract grammar
+in `third_party/cpython/Python.asdl` to generate the `_ast` class hierarchy,
+field order, defaults, match arguments and field types. Rebuild and verify
+with `node scripts/build-python-library.mjs --check` after generation.
+
+`compile(..., ast.PyCF_ONLY_AST)` uses the ordinary parser. Only this mode
+records expression ends and raw annotation expressions. The conversion
+produces nodes for literals, operators, calls, containers, simple assignments,
+imports and function definitions. The original `ast.literal_eval` operates on
+strings and nodes, and never executes source calls. The interface remains
+partial. Control flow statements, comprehensions, complete source ranges,
+some constructor warnings, nondefault parse flags and AST-to-code compilation
+remain open. The staged deque implements bounded double-ended operations and
+mutation checks with integer-indexed storage.
+
+`ForwardRef` supports construction, comparison, representation and string
+format for simple references. Class annotation lookup evaluates deferred
+expressions in the defining scope. Slot descriptors store values separately
+from the instance dictionary and bind to the declaring class.
+
+### Dataclasses and unittest
+
+The compiler uses CPython's original dataclasses.py, including the methods
+created through exec. Generated library files also supply namedtuple, Counter,
+ChainMap, UserString, signature helpers, path operations, signal and reprlib.
+The adapters for inspect, typing, deque and WASI signals cover a subset of the
+corresponding modules. The signal adapter does not install host handlers.
+
+Imports can carry original bytes in SourceFile.sourceBytes. Imports, compile,
+exec and eval share BOM and encoding-cookie handling for byte sources.
+A syntax error in an imported file is catchable. A missing compiler feature
+still stops compilation. Tracebacks retain Python frames during unwinding and
+materialize their locals on demand. Full instruction ranges and traceback
+formatting remain open.
+
+See the [direct unittest runner](../../../tests/dogfood/cpython/README.md#direct-python-compilation)
+for reproduction and result accounting.

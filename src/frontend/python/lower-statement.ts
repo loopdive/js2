@@ -5,13 +5,13 @@ import { requireBound, requireMembers, requireSignature } from "./annotations.js
 import { askAny, hasAny, runAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
-import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { derived } from "./derived.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import { constantOf, decided } from "./generic.js";
 import { guarded } from "./handlers.js";
 import { isOwnCode } from "./library.js";
+import { TYPING } from "./typing-names.js";
 import { iteratorOf, lowerIterable } from "./iteration.js";
 import { advance, current } from "./iterators.js";
 import { forEach, whileLoop } from "./loops.js";
@@ -23,6 +23,10 @@ import { callWithObjects } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
 import { nothingOf, withoutNothing } from "./optionals.js";
+import { isCollection, placeIn } from "./collection-type.js";
+import { changesCounter } from "./counters.js";
+import { changeDeque } from "./deque-methods.js";
+import { isDequeValue, runDeque } from "./deques.js";
 import { isDict, isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
 import type {
@@ -47,10 +51,10 @@ import {
 } from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
-import { resultTypes, UNFINISHED } from "./versions.js";
+import { givesNothing, resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
-import { changesSet, isSet, isSetValue } from "./sets.js";
+import { changesSet, isSetValue } from "./sets.js";
 
 /** The functions of `any-code.ts` for the operators that change a list in place. */
 const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
@@ -67,8 +71,10 @@ const unsupported =
     refuse(`${what} is not supported`, at);
 
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
+  typeAlias: unsupported("a type alias in the typed subset"),
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
+  match: unsupported("'match' in the typed subset"),
   nonlocal: unsupported("'nonlocal'"),
   delete: (body, { targets }) => {
     for (const target of targets) {
@@ -90,8 +96,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   class: (body, at, nested) => {
     if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
     if (body.module.exception(at.name)) return body.bind(at.name);
-    requireMembers(body, at);
-    bindClass(body, at);
+    const definition = body.module.definition(at.name) as ClassDefinition;
+    requireMembers(body, definition);
+    bindClass(body, definition);
   },
   from: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
@@ -103,10 +110,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
-    if (!Object.hasOwn(LIBRARY, at.module) && !body.module.library(at.module))
+    if (!TYPING.has(at.module) && !body.module.library(at.module))
       refuse(`the module '${at.module}' is not supported`, at);
-    if (at.local) refuse("'as' behind the name of a module is not supported", at);
-    body.bind(at.module);
+    body.bind(at.local ?? at.module);
   },
   global: (body, at) => {
     if (!body.owner) refuse("'global' outside of a function has no effect and is not supported", at);
@@ -226,8 +232,10 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     const { returns, owner, builder, inferred } = body;
     if (!owner) return refuse("'return' outside of a function", at);
+    const isNothing = (inferred || returns === "None") && givesNothing(body, at.value);
+    if (isNothing) body.callFunction(at.value as ExpressionOf<"call">);
     if (inferred) {
-      const nothing = at.value ? nothingOf(body, at.value) : "None";
+      const nothing = at.value && !isNothing ? nothingOf(body, at.value) : "None";
       if (at.value && isEmptyList(at.value)) inferred.addEmpty(at);
       else if (nothing === undefined) {
         const types = resultTypes(body, at.value!);
@@ -238,7 +246,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     } else if (returns !== "None") {
       const value = at.value ?? derived(at, ({ position }): Expression => ({ kind: "none", position }));
       body.returnValue(returnedValue(body, value, returns), (id) => builder.emitEarlyReturn(id));
-    } else if (at.value && at.value.kind !== "none")
+    } else if (at.value && !isNothing && at.value.kind !== "none")
       refuse(`${owner.name}() has to declare the type of what it returns: def f() -> int`, at);
     else {
       body.initialization?.share(body.bound, at);
@@ -292,8 +300,10 @@ function remove(body: PythonBody, target: ExpressionOf<"index">): void {
   const object = lowerExpression(body, target.object);
   if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
   else if (isListValue(object)) deleteFrom(body, object, target.index);
+  else if (isDequeValue(object))
+    runDeque(body, "_delete_item", [object, placeIn(body, lowerExpression(body, target.index), target)], target);
   else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
-  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key"), target);
+  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key", true), target);
 }
 
 /** `target operator= value` */
@@ -311,9 +321,15 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     written.write(old);
     return;
   }
-  if (isSetValue(old)) {
+  if (isDequeValue(old)) {
+    changeDeque(body, operator, old, value);
+    written.write(old);
+    return;
+  }
+  if (isSetValue(old) || isDictValue(old)) {
     const more = lowerExpression(body, value);
-    written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
+    const changes = isSetValue(old) ? changesSet : changesCounter;
+    written.write(changes(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
     return;
   }
   const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;
@@ -322,7 +338,7 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     return;
   }
   const inside = withoutNothing(old.type);
-  if (isList(inside) || isSet(inside)) refuse(`'${operator}=' on a ${old.type} is not supported`, target);
+  if (isList(inside) || isCollection(inside)) refuse(`'${operator}=' on a ${old.type} is not supported`, target);
   written.write(operated(body, operator, old, lowerExpression(body, value), target, `${operator}=`));
 }
 
@@ -459,6 +475,8 @@ function unlessOpen(body: PythonBody, statement: Statement, lower: () => void): 
 
 function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
   switch (statement.kind) {
+    case "match":
+      return statement.cases.map((arm) => arm.body);
     case "if":
       return [statement.then, statement.otherwise];
     case "while":

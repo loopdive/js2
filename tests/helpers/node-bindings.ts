@@ -5,6 +5,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import buffer from "node:buffer";
+import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import { posix } from "node:path";
 
@@ -40,6 +41,7 @@ export function nodeBindings() {
     buffer,
     path: posix,
     "internal/errors": { UVException },
+    "internal/util": { normalizeEncoding: (name: string) => name?.toLowerCase() ?? "utf8" },
     "internal/validators": { validateInteger() {} },
   };
   const absent = (object: Record<string, unknown>, names: string[]) => {
@@ -48,17 +50,21 @@ export function nodeBindings() {
         throw new Error(`absent ${name}`);
       };
   };
-  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding };
+  /** Those that a program holds only where it needs them. */
+  const loadedBindings: Record<string, { exports: unknown }> = {};
+  const hasBinding = (name: string): boolean => texts.runtime(`bindings/${name}`) !== undefined;
+  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding, hasBinding, loadedBindings };
   const requireBuiltin = Object.assign((id: string) => modules[id], { library });
   function internalBinding(name: string): any {
     if (name in loaded) return loaded[name];
     const module = { exports: {} };
     const source = texts.runtime(`bindings/${name}`)!;
-    new Function("module", "absent", "absentValues", "requireBuiltin", source)(
+    new Function("module", "absent", "absentValues", "requireBuiltin", "__js2b_random_bits", source)(
       module,
       absent,
       () => {},
       requireBuiltin,
+      () => randomInt(2 ** 32),
     );
     return (loaded[name] = module.exports);
   }

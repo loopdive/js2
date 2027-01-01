@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { commandChildren } from "../src/run/command-children.js";
 import { runCommand } from "../src/threads.js";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
-import { frames, program } from "./helpers/command-frames.js";
+import { frames, launch as launchRequest, program } from "./helpers/command-frames.js";
 
 const file = "/bin/js2";
 const cwd = "/jobs";
@@ -29,7 +29,7 @@ it("matches only the registered option prefix, directory, spelling and environme
     "EXAMPLE=yes",
   ];
   const request = { file, args, cwd, envPairs };
-  const [header, out, err] = frames(await program(JSON.stringify(request)), command);
+  const [, out, err, header] = frames(await launchRequest(request), command);
   expect(JSON.parse(header!)).toMatchObject({ status: 19, signal: null });
   expect(out!.split("\0").filter(Boolean).sort()).toEqual([
     "EXAMPLE=yes",
@@ -45,7 +45,7 @@ it("matches only the registered option prefix, directory, spelling and environme
     { envPairs: ["NODE_PRESERVE_SYMLINKS=1"] },
     { op: "start", streams: ["pipe", "pipe", "pipe"] },
   ]) {
-    const [result] = frames(await program(JSON.stringify({ ...request, ...delta })), command);
+    const [result] = frames(await launchRequest({ ...request, ...delta }), command);
     expect(JSON.parse(result!).denied).toBe(true);
   }
   for (const delta of [
@@ -127,10 +127,12 @@ it(
       expect(linked.map((x) => x.target)).toEqual(["standalone", "linear"]);
       for (const { binary, command, target } of linked) {
         expect(command.childScripts[0]!.binary === command.childScripts[1]!.binary).toBe(true);
-        const guest = join(root, target);
-        mkdirSync(join(guest, "jobs"), { recursive: true });
-        expect(runCommand(binary, { ...command, preopens: { "/": guest } })).toBe(23);
-        expect(readFileSync(join(guest, "jobs/dir/two"), "utf8")).toBe("guest");
+        for (const allowChildTCP of [false, true]) {
+          const guest = join(root, target, String(allowChildTCP));
+          mkdirSync(join(guest, "jobs"), { recursive: true });
+          expect(runCommand(binary, { ...command, allowChildTCP, preopens: { "/": guest } })).toBe(23);
+          expect(readFileSync(join(guest, "jobs/dir/two"), "utf8")).toBe("guest");
+        }
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

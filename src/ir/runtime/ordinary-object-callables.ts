@@ -91,6 +91,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-unshift-one": declaration("js.object.try-array-unshift-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#10025) Whether the elements of one dense array went behind the last element of another at once.
   "js.object.try-append-range": declaration(
     "js.object.try-append-range",
@@ -103,8 +104,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
   "js.object.dense-unit": declaration("js.object.dense-unit", [EXTERNAL, I32], [I32]),
   "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
-  // (#9598) The element of a dense array at an index, null for a hole, an index past the end and any other value.
-  "js.object.dense-element": declaration("js.object.dense-element", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#9598) The element of a dense array at an index, null for a hole, an index outside of it and any other value.
+  "js.object.dense-element": declaration("js.object.dense-element", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-backward-mask-scan": declaration(
     "js.object.try-array-backward-mask-scan",
@@ -129,6 +130,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.try-read-function-prototype-data": declaration(
     "js.object.try-read-function-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-collection-method": declaration(
+    "js.object.try-read-collection-method",
     [EXTERNAL, EXTERNAL],
     [EXTERNAL],
   ),
@@ -272,6 +278,19 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, FLAGS, FLAGS],
     [BOOLEAN],
   ),
+  // (#9680) The `length` of a value that may be a TypedArray, NaN where the general read has to answer.
+  "js.object.typed-array-read-length": declaration("js.object.typed-array-read-length", [EXTERNAL], [FLAGS]),
+  // What a loop holds in front of it: the length of a TypedArray of Numbers, -1 for any other value, and what the
+  // accesses take for its elements. Then the Number at an i32 place, NaN where it has none, and the write of one, which
+  // does nothing there.
+  "js.object.typed-array-held-length": declaration("js.object.typed-array-held-length", [EXTERNAL], [I32]),
+  "js.object.typed-array-held-elements": declaration("js.object.typed-array-held-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.typed-array-held-read": declaration("js.object.typed-array-held-read", [EXTERNAL, I32], [FLAGS]),
+  "js.object.typed-array-held-write": declaration("js.object.typed-array-held-write", [EXTERNAL, I32, FLAGS], []),
+  // (#9680) The same for an array that is dense or typed and only read.
+  "js.object.steady-length": declaration("js.object.steady-length", [EXTERNAL], [I32]),
+  "js.object.steady-elements": declaration("js.object.steady-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.steady-number": declaration("js.object.steady-number", [EXTERNAL, I32], [FLAGS]),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",
@@ -597,6 +616,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, EXTERNAL],
     [BOOLEAN],
   ),
+  "js.object.plain-regexp-test": declaration("js.object.plain-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   // (#9204) The realm's own `test` (0) or `exec` (1), or `null`; and where such an `exec` begins, or -1.
   "js.object.own-regexp-method": declaration("js.object.own-regexp-method", [EXTERNAL, I32], [EXTERNAL]),
@@ -788,7 +808,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
   "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
   // (#9287) What `process` and `node:fs` of a command ask the system.
-  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (name, parameters) =>
+  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL, text: EXTERNAL }, (name, parameters) =>
     declaration(systemContract(name), parameters, [FLAGS]),
   ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),

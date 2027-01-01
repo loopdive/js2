@@ -33,6 +33,13 @@ const KEPT = {
   "a list by name": "const list = {}; (list[key] || (list[key] = [])).push(key); for (const k in list) list[k].x = f;",
   "Object.prototype under another name": "const ref = Object.prototype; ref.hasOwnProperty.call({}, key);",
   "a method that is called on its receiver": `"ab"[key === "1" ? "trim" : "charCodeAt"](0);`,
+  // (#10710) Each of these took what an object inherits, or the key of an entry, for one of its values.
+  "the values of an object": "for (const one of Object.values({ a: {} })) one[key] = f;",
+  "the entries of an object": "for (const [, one] of Object.entries({ a: {} })) one[key] = f;",
+  "a copy of properties": "Object.assign({}, { a: {} }).a[key] = f;",
+  "the values of a Map": 'new Map([["a", {}]]).get("a")[key] = f;',
+  "an object as an object": "Object({ a: 1 })[key] = f;",
+  "the keys of a Set": "for (const one of new Set([{}]).keys()) one[key] = f;",
 };
 
 /** Both the function that is called and the prototype come from a key that no code spells. */
@@ -69,6 +76,33 @@ const CHANGED = {
   "a method held in a variable": "const c = Function.prototype.call; c.call((o) => o, 0, String.prototype).trim = f;",
   "a delete whose key a spread moves": 'Reflect.deleteProperty(...[String.prototype, "trim"], "x");',
   "a descriptor that a spread moves": 'Object.defineProperty(...[String.prototype, "trim", { value: f }], "x");',
+  "the values of an object": "Object.values({ a: String.prototype })[0].trim = f;",
+  "the entries of an object": "Object.entries({ a: String.prototype })[0][1].trim = f;",
+  "a value that code outside the file stored":
+    'const o = { a: 1 }, box = JSON.parse("{}"); box.p = o; box.p.a = ""; Object.values(o)[0].__proto__.trim = f;',
+  "an entry that code outside the file stored":
+    'const o = { a: 1 }, box = JSON.parse("{}"); box.p = o; box.p.a = ""; Object.entries(o)[0][1].__proto__.trim = f;',
+  "a copy of what code outside the file stored":
+    'const o = { a: 1 }, box = JSON.parse("{}"); box.p = o; box.p.a = ""; ({ ...o }).a.__proto__.trim = f;',
+  "a copy of properties": "Object.assign({}, { a: String.prototype }).a.trim = f;",
+  "a copy of what a getter answers": "Object.assign({}, { get a() { return String.prototype; } }).a.trim = f;",
+  "a value of a Map": 'new Map([["a", String.prototype]]).get("a").trim = f;',
+  "a key of a Map": "for (const one of new Map([[String.prototype, 1]]).keys()) one.trim = f;",
+  "a Map that stores in its own way":
+    "class M extends Map { set(k, v) { v.trim = f; return this; } } new M([[1, String.prototype]]);",
+  "a key of a Set": "for (const one of new Set([String.prototype]).keys()) one.trim = f;",
+  "itself as an object": "Object(String.prototype).trim = f;",
+  "the object that a class makes":
+    "(class extends Object { constructor(v) { super(v); return v; } }), new (class extends Object { get a() { return String.prototype; } })().a.trim = f;",
+  "a string as an object": 'Object.getPrototypeOf(Object("")).trim = f;',
+  "an array of a class with a constructor":
+    "class L extends Array { constructor(...all) { super(...all); } } [].concat(new L(String.prototype, 1))[0].trim = f;",
+  "an array that a function makes one of a class":
+    "class L extends Array {} [new L(String.prototype, 1)].flat()[0].trim = f;",
+  "an array with another prototype":
+    "const a = [String.prototype]; Object.setPrototypeOf(a, { __proto__: Array.prototype }); [].concat(a)[0].trim = f;",
+  "a species that answers it":
+    "class L extends Array { static get [Symbol.species]() { return function () { return String.prototype; }; } } new L(1, 2).map((v) => v).trim = f;",
   "a sloppy method called on a string's prototype": "function g() { this.trim = f; } g.call(String.prototype);",
 };
 
@@ -92,6 +126,17 @@ it("#10174 asks the syntax about a library, which the flow leaves out", () => {
   };
   expect(isKept("function a() {}")).toBe(true);
   expect(isKept("String.prototype.trim = a;")).toBe(false);
+});
+
+it.each([
+  `globalThis["Function"](text)();`,
+  `const o = {}; o["Function"] = Function; o["Function"](text)();`,
+  `const o = {}, make = (o["Function"] = globalThis.Function); make(text)();`,
+  `const o = { ["Function"]: 1 }; (o["Function"] ??= 1)(text);`,
+  `const o = {}; o["Function"]++;`,
+])("#10710 takes the member of a function that runs code for one where it is read: %s", (code) => {
+  const source = ts.createSourceFile("own.js", code, ts.ScriptTarget.Latest, true);
+  expect(stringMethodRoutes([source], () => false, { keepsStringMethods: true })).not.toEqual([]);
 });
 
 describe.each<VectorProgramTarget>(["standalone", "linear"])("#10174 on %s", (target) => {
@@ -118,6 +163,17 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#10174 on %s", (ta
   it("calls the method directly", async () => {
     expect(await run("")).toEqual({ isRight: true, looksUp: false });
   }, 180_000);
+
+  it.each([
+    `const kinds = {}; kinds[(kinds["Function"] = 16)] = "Function";`,
+    `const kinds = {}; kinds.Function = 1; kinds["eval"] = 2;`,
+  ])(
+    "calls it directly beside a member with the name of a function that runs code: %s",
+    async (names) => {
+      expect(await run(names)).toEqual({ isRight: true, looksUp: false });
+    },
+    180_000,
+  );
 
   it("sees a change through a computed key", async () => {
     const change = 'if (i === 1) Object.getPrototypeOf("")[["char", "CodeAt"].join("")] = () => 5;';

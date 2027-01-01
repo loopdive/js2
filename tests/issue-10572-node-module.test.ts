@@ -25,8 +25,14 @@ it("loads Node's own module.js and publishes a frozen registry for the target re
     expect(M.isBuiltin(name), name).toBe(false);
   expect(M.constants.compileCacheStatus.DISABLED).toBe(3);
   expect(gaps).toEqual([]);
-  expect(() => M.enableCompileCache("/tmp")).toThrow();
-  expect(gaps).not.toEqual([]);
+  expect(M.enableCompileCache("/tmp")).toEqual({ status: M.constants.compileCacheStatus.DISABLED });
+  expect(M.getCompileCacheDir()).toBeUndefined();
+  expect((M as unknown as { _nodeModulePaths(path: string): string[] })._nodeModulePaths("/app/sub")).toEqual([
+    "/app/sub/node_modules",
+    "/app/node_modules",
+    "/node_modules",
+  ]);
+  expect(gaps).toEqual([]);
 });
 
 it("recognizes directory misses reported by a host loader without hiding an unrelated failure", () => {

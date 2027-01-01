@@ -23,13 +23,14 @@ import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
-import type { Access } from "./sealed-places.js";
+import type { Access } from "../analysis/object-flow/source-index.js";
 import { chainedResults, commonStorage } from "./sealed-results.js";
-import { DYNAMIC, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { DYNAMIC, type SealedShapes, type SlotStorage, type StructShape } from "./sealed-shapes.js";
+import type { InPlaceFunction } from "../functions/in-place-callback.js";
 import { fromContent, intoContent, isInstance, unboxed } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
 
 /** The types of a function's own body. */
 export interface SealedSignature {
@@ -124,20 +125,29 @@ export interface SealedCallSource {
   readMethod(key: string, receiver: IrValueId): void;
   /** Calls the function object with undefined as `this`. */
   callFunction(callee: IrValueId, args: readonly IrValueId[]): IrValueId;
+  /**
+   * (#10780) What runs the body of the function literal `fn` on dynamic values in place of its call, if it may, and gives
+   * what the caller reads of the answer.
+   */
+  inPlace(fn: ts.Expression): InPlaceFunction | undefined;
   /** Throws what a call of undefined does. */
   throwNotCallable(): IrValueId;
 }
 
-/** The value before the dot of a method call, once the [[Get]] of the method has thrown for undefined and null. */
+/**
+ * The value before the dot of a method call, an instance of `target`, once the [[Get]] of the method has thrown for
+ * undefined and null.
+ */
 export function receiverOf(
   access: Access,
   { mayBeNullish }: Pick<SealedCall, "mayBeNullish">,
+  target: StructShape,
   builder: IrFunctionBuilder,
   { value, readMethod }: SealedCallSource,
 ): IrValueId {
   const receiver = value(access.expression);
   if (!mayBeNullish) return receiver;
-  return throwIfNullish(builder, receiver, () => readMethod(spelledKey(access)!, receiver));
+  return throwUnlessInstance(builder, receiver, target, () => readMethod(spelledKey(access)!, receiver));
 }
 
 /** Lowers a call whose function is known, or gives undefined where it is not. */
@@ -176,31 +186,35 @@ export function sealedCallLowering(
     // Only a body has its inputs at hand, and not the code of the function object, which runs for other calls.
     const own = ownInputs.get(builder);
     if (!known || ((known.args === "own" || known.self === "own") && !own)) return undefined;
-    const { access, lacksMethod } = known;
-    const receiver = access && receiverOf(access, known, builder, source);
+    const { access, place, lacksMethod } = known;
+    const receiver = access && receiverOf(access, known, shapes.root, builder, source);
     // The arguments can store the method, which is too late for this call.
     const isAbsent =
-      lacksMethod === "until stored" ? emitNullishTest(builder, methodAt(access!, builder, receiver!)) : undefined;
+      lacksMethod === "until stored"
+        ? emitNullishTest(builder, place ? source.value(place) : methodAt(access!, builder, receiver!))
+        : undefined;
     const selfOf = (self: SealedCall["self"]): IrValueId | undefined => {
       if (self === "own") return own!.self;
       return self && self === access?.expression ? receiver : self && source.value(self);
     };
     const self = selfOf(known.self);
-    const { parameters } = bodies.get(known.targets[0]!.callable)!.signature;
+    const [first, ...others] = known.targets;
+    const parameters = first && bodies.get(first.callable)!.signature.parameters;
     const given =
       known.args === "own"
         ? own!.parameters
         : known.args.map((arg, index) => {
-            const storage = parameters[index];
+            const storage = parameters?.[index];
             return storage?.kind === "numbers" ? source.numbers(arg, storage.type) : source.value(arg);
           });
-    const run = ({ callable }: SealedTarget): IrValueId => {
-      const result = runBody(builder, bodies.get(callable)!, self, given);
+    const run = (target: SealedTarget | undefined): IrValueId => {
+      const result = target
+        ? runBody(builder, bodies.get(target.callable)!, self, given)
+        : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
       if (known.after) runBody(builder, bodies.get(known.after)!, self, []);
       return result;
     };
-    const [first, ...others] = known.targets;
-    if (others.length === 0 && lacksMethod === "never") return run(first!);
+    if (others.length === 0 && lacksMethod === "never") return run(first);
     const result = commonStorage(known.targets.map(({ callable }) => bodies.get(callable)!.signature.result));
     const throwAbsent = () => intoContent(builder, source.throwNotCallable(), result);
     const from = (index: number): IrValueId => {

@@ -6,6 +6,7 @@ import { bufferFields } from "./instruction-fields.js";
 import { KIND_QUESTIONS } from "./intrinsics.js";
 import {
   forEachInstrDeep,
+  forEachNestedBuffer,
   type IrBranch,
   type IrFunction,
   type IrInstr,
@@ -47,6 +48,12 @@ export function matchesLiftedSignature(target: IrFunction, signature: IrClosureS
     signature.returnType !== null &&
     irTypeEquals(target.resultTypes[0]!, signature.returnType)
   );
+}
+
+/** The call that gives a new function its properties. */
+export function initializesFunction(instr: IrInstr): boolean {
+  const name = calledIntrinsic(instr);
+  return name === "js.object.init-source-function" || name === "js.object.init-function";
 }
 
 /** A unit call whose arguments and target need no method dispatch. */
@@ -97,6 +104,9 @@ export const isKindQuestion = (instr: IrInstr): boolean =>
   (instr.kind === "unary" && instr.op === "ref.is_null") ||
   (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 
+/** (#10696) Whether nobody sees what its arms do, but for the answer. */
+export const fillsCache = (instr: IrInstr): boolean => instr.kind === "if" && instr.fillsCache === true;
+
 /** Whether an instruction of its kind runs instructions of its own. */
 export function hasNestedBuffers(instr: IrInstr): boolean {
   return bufferFields(instr.kind).length > 0;
@@ -116,6 +126,22 @@ export function suspendsFunction(fn: IrFunction): boolean {
 export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
   for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
   for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
+}
+
+/** Visits each loop that is in no other one. */
+export function forEachLoop(fn: IrFunction, visit: (loop: IrInstr) => void): void {
+  const walk = (instr: IrInstr): void => {
+    if (isLoop(instr)) visit(instr);
+    else forEachNestedBuffer(instr, (buffer) => buffer.forEach(walk));
+  };
+  for (const { instrs } of fn.blocks) instrs.forEach(walk);
+}
+
+/** The instructions that a loop of `fn` runs again. */
+export function forEachInLoops(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
+  forEachLoop(fn, (loop) =>
+    forEachNestedBuffer(loop, (buffer) => buffer.forEach((nested) => forEachInstrDeep(nested, visit))),
+  );
 }
 
 /** Where a block goes on. */

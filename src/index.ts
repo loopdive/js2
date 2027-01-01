@@ -163,7 +163,7 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
-  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. Of a command: its first modules (#10749). */
   startedWhileCompiling?: boolean;
   /**
    * The exports that take or return a Boolean or a promise, which their Wasm types do not say. Pass it to `wrapExports`
@@ -219,6 +219,7 @@ import type { PreparedProfileOptions } from "./compiler/ir-program-presentation.
 export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
 export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
 export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
+export { collectWideFieldProfile } from "./backend/wasmgc/program/wide-field-profile.js";
 export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 

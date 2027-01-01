@@ -2,6 +2,8 @@
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NumberFormatStringTypes } from "./number-format-radix-bodies.js";
+import { LONGEST_NUMBER_TEXT } from "./number-ryu-to-buffer.js";
+import { C_MINUS } from "./string-number-grammar.js";
 
 export interface NativeNumberFormatBody {
   readonly locals: LocalDef[];
@@ -27,13 +29,7 @@ export function numberFormatSignatures<R>(refs: { readonly data: R; readonly nul
     withDigits: { params: [f64, f64], results: [extern] },
   };
 }
-const BUF_CAP = 256;
 const MAX_SAFE_INTEGER = 9007199254740991;
-// '0'
-const C_MINUS = 45; // '-'
-// '+'
-// '.'
-// 'e'
 
 function putConst(strDataTypeIdx: number, bufLocal: number, posLocal: number, code: number): NeutralInstr[] {
   return [
@@ -54,7 +50,6 @@ function emitNonFinitePrologue(
   valueLocal: number,
   bufLocal: number,
   posLocal: number,
-  tmpLocal: number,
   negLocal: number,
   absLocal: number,
 ): NeutralInstr[] {
@@ -71,8 +66,8 @@ function emitNonFinitePrologue(
   };
 
   return [
-    // buf = array.new_default(BUF_CAP); pos = 0
-    { op: "i32.const", value: BUF_CAP },
+    // buf = array.new_default(LONGEST_NUMBER_TEXT); pos = 0
+    { op: "i32.const", value: LONGEST_NUMBER_TEXT },
     { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: bufLocal },
     { op: "i32.const", value: 0 },
@@ -208,19 +203,16 @@ export function buildNumberFormatToStringBody(resources: {
   const bufType: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
   const radixIdx = resources.radix;
   const ryuToBufIdx = resources.ryuToBuffer;
-  // params: 0 value:f64 ; locals: 1 buf 2 pos 3 tmp 4 neg 5 abs.
-  // The Ryū path keeps its own scratch inside __num_ryu_to_buf, so this function
-  // only needs the prologue locals.
+  // params: 0 value:f64 ; locals: 1 buf 2 pos 3 neg 4 abs.
   const L_VALUE = 0;
   const L_BUF = 1;
   const L_POS = 2;
-  const L_TMP = 3;
-  const L_NEG = 4;
-  const L_ABS = 5;
+  const L_NEG = 3;
+  const L_ABS = 4;
 
   // Integer formatting is the overwhelmingly common ToString path in loops
   // (array indices, counters, template substitutions).  The shared non-finite
-  // prologue allocates a 256-code-unit Ryū scratch buffer, but safe integers
+  // prologue allocates a buffer for the text, but safe integers
   // immediately delegate to the radix-10 formatter and never read that buffer.
   // Test the integer regime first so those calls avoid the dead allocation.
   // Keep an emission kill switch for exact A/B attribution and emergency
@@ -263,11 +255,11 @@ export function buildNumberFormatToStringBody(resources: {
 
   const body: NeutralInstr[] = [
     ...(integerBeforeScratch ? preScratchIntegerReturn() : []),
-    ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_TMP, L_NEG, L_ABS),
+    ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_NEG, L_ABS),
 
     // NOTE (#1537): the §6.1.6.1.20 exponential-notation regime is NOT special-
     // cased here. The shortest-roundtrip Ryū formatter below (`__num_ryu_to_buf`)
-    // implements the full §6.1.6.1.13 framing and already chooses fixed vs
+    // implements the full §6.1.6.1.20 framing and already chooses fixed vs
     // `d.dddde±N` by the decimal-point position `n` (exponential when n > 21 or
     // n <= -6), producing V8-exact output for `1e21`→"1e+21", `1e-7`→"1e-7",
     // `5e-324`, and Number.MAX_VALUE alike. The earlier #1836 magnitude-threshold
@@ -281,7 +273,7 @@ export function buildNumberFormatToStringBody(resources: {
     ...(integerBeforeScratch ? [] : postScratchIntegerReturn()),
 
     // Fractional / unsafe-magnitude branch: shortest-roundtrip Ryū (#1537).
-    // `__num_ryu_to_buf(abs, neg, buf, pos)` writes the §6.1.6.1.13-formatted
+    // `__num_ryu_to_buf(abs, neg, buf, pos)` writes the §6.1.6.1.20-formatted
     // shortest decimal (including the leading '-' when neg) and returns the new
     // write position. Passing `abs` keeps the sign bit clear so the Ryū core
     // sees a positive value; the sign is reapplied by the formatter from `neg`.
@@ -298,7 +290,6 @@ export function buildNumberFormatToStringBody(resources: {
     locals: [
       { name: "buf", type: bufType },
       { name: "pos", type: i32 },
-      { name: "tmp", type: i32 },
       { name: "neg", type: i32 },
       { name: "abs", type: f64 },
     ],

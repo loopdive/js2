@@ -188,7 +188,7 @@ function boundNames(source: ts.SourceFile): Set<string> {
  * and what those lack throws by name. A name that the file binds is taken for its own, and a member for none of the
  * global object.
  */
-export function unverifiedInLibrary({ id, text, primordials }: LibraryFile): ReadonlySet<string> {
+function readReasons({ id, text, primordials }: LibraryFile): ReadonlySet<string> {
   const reasons = new Set<string>();
   if (primordials.some((name) => /Promise|Async/.test(name))) reasons.add(REJECTION);
   const source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true);
@@ -200,6 +200,15 @@ export function unverifiedInLibrary({ id, text, primordials }: LibraryFile): Rea
     ts.forEachChild(node, visit);
   };
   visit(source);
+  return reasons;
+}
+
+const reasonsByText = new Map<string, ReadonlySet<string>>();
+
+/** As {@link readReasons}, for many programs that have the same files. */
+export function unverifiedInLibrary(file: LibraryFile): ReadonlySet<string> {
+  let reasons = reasonsByText.get(file.text);
+  if (!reasons) reasonsByText.set(file.text, (reasons = readReasons(file)));
   return reasons;
 }
 

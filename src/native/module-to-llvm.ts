@@ -3,6 +3,7 @@
 // A finished WebAssembly module as one LLVM module. `runtime-c.ts` stands beside it: it gives the memories their
 // address space, answers system calls, and runs `js2_initialize` and then the entry.
 
+import { unitText } from "./repeated-calls.js";
 import { LoopReaders } from "./loop-readers.js";
 import type { BodyTranslation } from "./command-bodies.js";
 import { initializeData } from "./initialize-data.js";
@@ -27,7 +28,7 @@ import {
 } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
-import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
+import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { analyzeFunctions } from "./throwing-functions.js";
@@ -119,24 +120,28 @@ export function translateModule(
       ...entries.names.map((name) => entryPoint(module, names, name, prefix, entries.thrown === undefined)),
     ],
     frame: (definitions) => {
-      const text = definitions.join("\n");
-      return `${[
+      const text = unitText(definitions);
+      return [
         "%function_ref = type { ptr, i32 }",
         "%memory = type { ptr, i32, i32 }",
         "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
         `%exception = type { i32, [${slots} x i64] }`,
         "declare void @js2_trap(i32) cold noreturn nounwind",
         "declare i32 @js2_memory_grow(ptr, i32) nounwind",
+        "declare void @js2_memory_image(ptr, ptr, i64) cold nounwind",
         "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)",
         "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)",
         "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",
         ...host.declarations,
         ...libraryFor(text, translated?.library),
         text,
-        ...BRANCH_WEIGHTS,
+        // Static hints predict direction. Stronger odds can move frequently used code
+        // out of line when several such branches lead to the same block.
+        ...branchWeights(16),
         "!1 = !{}",
         ...aliasScopes(module),
-      ].join("\n")}\n`;
+        "",
+      ].join("\n");
     },
   };
 }

@@ -2,7 +2,7 @@
 /** Match guest invocations against precompiled programs, before allocating transfer buffers. */
 import { evalFlags, mapKey, type GuestPackageMap } from "../shared/contracts/eval-command.js";
 import { scriptLaunch } from "../shared/contracts/script-command.js";
-import type { Stream } from "./command-children.js";
+import type { ChildStream } from "./child-broker.js";
 import type { CommandSurroundings } from "./wasi-command.js";
 
 export interface LaunchRequest {
@@ -10,14 +10,13 @@ export interface LaunchRequest {
   id: number;
   signal?: unknown;
   ipc?: boolean;
-  streams: Stream[];
+  streams: ChildStream[];
   file: string;
   args: string[];
   cwd?: string;
   packageMap?: GuestPackageMap;
   envPairs: string[];
-  timeout?: number;
-  maxBuffer?: number;
+  async?: boolean;
 }
 
 const texts = (items: unknown): items is string[] =>
@@ -110,7 +109,7 @@ function scripts(command: CommandSurroundings, images: ReadonlyMap<string, Uint8
 
 /** Guest names are exact keys. The host never looks them up in its filesystem. */
 export function prepareLaunch(root: Uint8Array, command: CommandSurroundings) {
-  const { selfSpawn, allowChildTCP } = command;
+  const { selfSpawn } = command;
   const snippets = evaluations(command);
   const entry = command.args?.[0];
   if (!absolute(selfSpawn) || !absolute(entry))
@@ -148,14 +147,8 @@ export function prepareLaunch(root: Uint8Array, command: CommandSurroundings) {
       args = ["[eval]", ...request.args.slice(at + 2)];
     }
     if (!binary) return undefined;
-    // Transfer a private copy only after stream, concurrency and size checks have passed.
-    return () => {
-      const header = Buffer.from(JSON.stringify({ args, env, allowChildTCP, totalMemory: command.totalMemory }) + "\n");
-      const data = new Uint8Array(header.length + binary.length);
-      data.set(header);
-      data.set(binary, header.length);
-      return data;
-    };
+    if ((request.async || request.op === "start") && binary !== root && !command.allowAsyncSpawn) return;
+    return { binary, child: { args, env, totalMemory: command.totalMemory } };
   };
 }
 
@@ -186,14 +179,14 @@ function childEnvironment(request: LaunchRequest, executable: string) {
     const pipes = request.streams.flatMap((s, fd) => (fd >= 3 && s === "pipe" ? [fd] : []));
     if (pipes.length) env.JS2_WASI_PIPES = pipes.join(",");
   }
-  if (request.ipc === true) {
+  if (request.ipc === true || (request.op === undefined && env.NODE_CHANNEL_FD !== undefined)) {
     const fd = Number(env.NODE_CHANNEL_FD);
     if (
-      request.op !== "start" ||
+      !Array.isArray(request.streams) ||
       !Number.isInteger(fd) ||
       fd < 3 ||
       fd >= 32 ||
-      (request.streams[fd] !== "ignore" && !(fd === 3 && request.streams.length === 3)) ||
+      request.streams[fd] !== "pipe" ||
       env.NODE_CHANNEL_SERIALIZATION_MODE !== "json"
     )
       return undefined;

@@ -254,7 +254,15 @@
         <div id="python-tests">
           <h3>Python’s official test suite</h3>
           <div class="test-results">
-            <div id="tests-donut"></div>
+            <div>
+              <div id="tests-donut"></div>
+              <h4 class="diagram-title">Pass rate over time</h4>
+              <div id="tests-history"></div>
+              <p class="facts">
+                Cases passed, in percent of all cases, by the date of the js2 version. js2 has been able to run the
+                suite since 28 December 2026. It runs every day.
+              </p>
+            </div>
             <div>
               <p>
                 CPython comes with its own tests of the language and the standard library. We run them unchanged against
@@ -412,6 +420,7 @@
     <script type="module" src="../components/landing.js"></script>
     <script type="module" src="../components/benchmark-speeds.js"></script>
     <script type="module" src="../components/t262-charts.js"></script>
+    <script type="module" src="../components/trend-chart.js"></script>
     <script type="module" src="./page.js"></script>
   </body>
 </html>

@@ -6,13 +6,14 @@ import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
 import { adapted, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
 import { isOptionalValue, isOptional, NONE, unboxed, withoutNothing } from "./optionals.js";
-import { textConstant } from "./constants.js";
+import { numberConstant, textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
 import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
 import type { Argument, Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
+import { intConstant } from "./numbers.js";
 import { type Bound, type Fact, Known } from "./known.js";
 import { match } from "./open-types.js";
 import { LocalVariables, type Place } from "./variables.js";
@@ -78,8 +79,18 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
-  /** The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it needs that. */
-  partOf(body: PythonBody, expression: Expression, container: ValueType, index: number, what: string): PythonValue;
+  /**
+   * The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it
+   * needs that. `isSought`: the container only looks for an equal one.
+   */
+  partOf(
+    body: PythonBody,
+    expression: Expression,
+    container: ValueType,
+    index: number,
+    what: string,
+    isSought?: boolean,
+  ): PythonValue;
   /** Call a function without types with a value for each parameter. */
   call(body: PythonBody, callee: GenericFunction, args: readonly Argument[], at: Node): PythonValue | undefined;
   /** Call the function that `at` names; undefined if it returns None. */
@@ -208,6 +219,15 @@ export class PythonBody {
     return this.isVariable(name) || this.module.isOwnFunction(name);
   }
 
+  /** The module of the library that `object` names after `import math`. */
+  libraryNamed(object: Expression): PythonModule | undefined {
+    if (object.kind !== "name" || this.isOwnName(object.name)) return undefined;
+    const name = this.module.imports.get(object.name);
+    if (name === undefined) return undefined;
+    this.useOfModule(object.name, object);
+    return this.module.library(name);
+  }
+
   value(expression: Expression, expected?: ValueType): PythonValue {
     return this.lowering.value(this, expression, expected);
   }
@@ -216,8 +236,8 @@ export class PythonBody {
     return this.lowering.valueAs(this, expression, type, what);
   }
 
-  partOf(expression: Expression, container: ValueType, index: number, what: string): PythonValue {
-    return this.lowering.partOf(this, expression, container, index, what);
+  partOf(expression: Expression, container: ValueType, index: number, what: string, isSought?: boolean): PythonValue {
+    return this.lowering.partOf(this, expression, container, index, what, isSought);
   }
 
   callFunction(at: ExpressionOf<"call">): PythonValue | undefined {
@@ -245,11 +265,21 @@ export class PythonBody {
     return type && value.type !== type && isUnionValue(value) ? inUnion(this, value, type) : value;
   }
 
+  /** `pi` after `from math import pi`. */
+  private numberNamed(name: string, at: Node): PythonValue | undefined {
+    const number = this.module.number(name);
+    if (number === undefined) return undefined;
+    this.useOfModule(name, at);
+    return numberConstant(this, number);
+  }
+
   /** The value as the variable `name` holds it. */
   private held(name: string, at: Node): PythonValue {
     const place = this.placeOf(name);
-    if (this.constants.has(name)) refuse(`'${name}' is None or a function here, which is no value`, at);
-    if (!place) return refuse(`the name '${name}' is not defined`, at);
+    const constant = this.constants.get(name);
+    if (constant?.kind === "number") return intConstant(this, constant.value);
+    if (constant) refuse(`'${name}' is None or a function here, which is no value`, at);
+    if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);
     if (place.kind === "value") return place.value;
@@ -404,6 +434,11 @@ export class PythonBody {
   /** Whether no other code changes the variable `name`. */
   changesOnlyHere(name: string): boolean {
     return this.isLocal(name) || (!this.owner && !this.module.changedByFunctions.has(name));
+  }
+
+  /** Whether the local variable `name` gets a value more than once. */
+  canChange(name: string): boolean {
+    return this.locals.canChange(name);
   }
 
   isLocal(name: string): boolean {

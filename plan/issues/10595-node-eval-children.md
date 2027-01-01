@@ -12,6 +12,9 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
+layer-budget-allow-middle:
+  count: 25
+  reason: "2027-01-01: Node requires host metadata, JSON import attributes and evaluation ordering. Sharing the existing import lowering keeps these checks local and preserves ordinary ECMAScript imports."
 sprint: current
 related: [10591, 10593]
 ---

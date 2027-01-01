@@ -6,10 +6,9 @@
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import { rememberedByCode } from "../../wasm/model/code-answers.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32 } from "./emit.js";
 import type { FunctionPlaces } from "./function-places.js";
@@ -24,18 +23,14 @@ interface FunctionUses {
   readonly numbers: ReadonlySet<number>;
 }
 
-/** The functions that `code` makes values of, and the types it asks a value for. */
-const namedIn = rememberedByCode((code: readonly NeutralInstr[]) => {
-  const functions = new Set<number>();
-  const types = new Set<number>();
-  walkInstructionDag(code, (instr) => {
-    if (instr.op === "function.value") functions.add(instr.function);
-    else if (instr.op === "object.is" || instr.op === "object.as") types.add(instr.type);
-  });
-  return { functions, types };
-});
-
 type Code = Pick<PhysicalModuleStorage<NeutralInstr>, "functions" | "globals">;
+
+export interface FunctionValue {
+  readonly index: number;
+  readonly slot: number;
+  /** Its declared type. */
+  readonly type: number;
+}
 
 export class FunctionTable {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
@@ -80,13 +75,13 @@ export class FunctionTable {
     const values = new Set<number>();
     const numbers = new Set<number>();
     for (const body of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)]) {
-      const named = namedIn(body);
-      for (const handle of named.functions) {
+      const { functionValues, askedTypes } = factsOf(body);
+      for (const handle of functionValues) {
         const index = physicalFunctionIndex(this.#program, handle);
         values.add(index);
         numbers.add(this.#number(index));
       }
-      for (const type of named.types) if (this.#types.isFunction(type)) numbers.add(this.#types.range(type).first);
+      for (const type of askedTypes) if (this.#types.isFunction(type)) numbers.add(this.#types.range(type).first);
     }
     return { values, numbers };
   }
@@ -116,10 +111,15 @@ export class FunctionTable {
     return this.#types.range(this.#type(index)).first;
   }
 
-  /** The value of a function, and its declared type. */
-  value(handle: number): { readonly slot: number; readonly type: number } {
+  /** The function in a slot. */
+  at(slot: number): FunctionValue {
+    const index = this.#functions[slot]!;
+    return { index, slot, type: this.#type(index) };
+  }
+  /** The value of a function. */
+  value(handle: number): FunctionValue {
     const index = physicalFunctionIndex(this.#program, handle);
-    return { slot: this.#slots.get(index)!, type: this.#type(index) };
+    return this.at(this.#slots.get(index)!);
   }
   /** The slots of the functions that are of `type`. */
   slots(type: number): { readonly first: number; readonly count: number } {

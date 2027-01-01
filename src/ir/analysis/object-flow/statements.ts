@@ -5,9 +5,10 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { join, type Known, objectsOf, open, STRING, UNDEFINED } from "./known.js";
-import { enumerated, listedNames } from "./listed-names.js";
+import { join, type Known, NONE, objectsOf, open, STRING, UNDEFINED } from "./known.js";
+import { enumerated, listedNames, textOfNames, withPrototypes } from "./listed-names.js";
 import type { Key } from "./objects.js";
+import { isFunction } from "./source-index.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export class Statements {
@@ -86,8 +87,10 @@ export class Statements {
   #try({ tryBlock, catchClause, finallyBlock }: ts.TryStatement): void {
     this.statement(tryBlock);
     if (catchClause?.variableDeclaration) {
-      const { thrown, builtIns } = this.evaluation.flow;
-      this.evaluation.stores.assign(catchClause.variableDeclaration.name, join(thrown, builtIns.error(catchClause)));
+      const { thrown, builtIns, audit } = this.evaluation.flow;
+      const shared = (audit && awaits(tryBlock) && audit.shared(catchClause)) || NONE;
+      const error = join(thrown, builtIns.error(catchClause), shared);
+      this.evaluation.stores.assign(catchClause.variableDeclaration.name, error);
     }
     if (catchClause) this.statement(catchClause.block);
     if (finallyBlock) this.statement(finallyBlock);
@@ -103,11 +106,12 @@ export class Statements {
     const from = this.evaluation.expression(node.expression);
     if (from.types.size === 0 && !from.open) return;
     this.evaluation.flow.list(from, "for-in", node);
-    this.#assignLoop(node.initializer, STRING);
+    const names = enumerated(from);
+    this.#assignLoop(node.initializer, textOfNames(withPrototypes(from), this.evaluation.flow));
     // (#9859) Some hosts have globals that `for … in` gives.
     const isOfHost =
       this.evaluation.flow.audit?.listsReach && objectsOf(from).some((each) => [...each.chain()].some(isGlobalObject));
-    this.#eachTurn(node, isOfHost ? undefined : enumerated(from));
+    this.#eachTurn(node, isOfHost ? undefined : names);
   }
 
   /** The body once for each of the names that the loop gives its variable, where nothing else gives it one. */
@@ -122,3 +126,9 @@ export class Statements {
       else this.statement(node.statement);
   }
 }
+
+/** The code waits for a promise, apart from functions in it. */
+const awaits = (node: ts.Node): boolean =>
+  api.isAwaitExpression(node) ||
+  (api.isForOfStatement(node) && node.awaitModifier !== undefined) ||
+  (!isFunction(node) && api.forEachChild(node, awaits) === true);

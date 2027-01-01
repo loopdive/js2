@@ -19,6 +19,7 @@ import {
   SHARED_MEMORY_COPIES,
   SYSTEM_CONTRACTS,
   type SharedMemoryCopy,
+  type SystemContract,
   hostModule,
   systemContract,
 } from "../../../shared/contracts/system-calls.js";
@@ -42,6 +43,7 @@ import { HOST_AREA } from "./host-area.js";
 import { hostRandomBody } from "./host-random.js";
 import { StillTime } from "../still-time.js";
 import { agentNowBody, agentWaitBody, clockNowBody, hostTime, stillWait } from "./host-time.js";
+import { textCopies } from "./text-copies.js";
 import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies, WASI } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
@@ -54,6 +56,11 @@ export const keptByCommand = ({ name }: WasmExport) => !CLOSED_EXPORTS.has(name)
 /** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
 const TEXT = ["__stdout_acc", "__stdout_flat"];
 const SLEEP = sharedBytesStub("sleep");
+const ASKED = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM];
+/** (#10749) The program's functions that a command connects with its host. */
+export const COMMAND_CONTRACTS = [...ASKED, ...SYSTEM_CONTRACTS, ...Object.values(SHARED_MEMORY_COPIES)].map(
+  (contract) => ({ contract }),
+);
 /** What a WASI host looks for. */
 const START = "_start";
 const MEMORY = "memory";
@@ -82,19 +89,21 @@ export const COMMAND_SLOTS = SLOTS.length;
 
 /** Where the memory ends that `program` shares with its host: on linear memory its objects start there. */
 export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): number {
-  const { end, system } = HOST_AREA;
-  const hasLibrary = SYSTEM_CONTRACTS.some((contract) => contractPosition(program, contract) !== undefined);
-  return hasLibrary ? system.start + system.size : end;
+  const { end, system, waits } = HOST_AREA;
+  const uses = (contract: SystemContract) => contractPosition(program, contract) !== undefined;
+  if (uses(systemContract("poll_oneoff"))) return waits.start + waits.size;
+  return SYSTEM_CONTRACTS.some(uses) ? system.start + system.size : end;
 }
 
-/** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
+/** (#9485) Lets arrays of bytes, and texts (#10728), exchange their contents with the shared memory. */
 export function connectCopies(module: PhysicalModuleStorage, simd = false): void {
   const { functions } = module;
   for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
     const at = contractPosition(module, name);
     if (at === undefined) continue;
     const [data] = signatureAt(module, functions[at]!.typeIdx).params;
-    replaceBody(module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear", simd)[copy]);
+    const storage = "typeIdx" in data! ? data : "linear";
+    replaceBody(module, at, { ...sharedMemoryCopies(storage, simd), ...textCopies(storage) }[copy]);
   }
 }
 
@@ -174,9 +183,7 @@ class CommandModule {
       this.#hostExit,
       this.#hostStatus,
       this.#hostRandom,
-    ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM].map(
-      (contract) => contractPosition(module, contract),
-    );
+    ] = ASKED.map((contract) => contractPosition(module, contract));
     // The realm it belongs to starts its name.
     this.#randomState = position(globals, MATH_RANDOM_STATE, (name) => name.endsWith(MATH_RANDOM_STATE));
     this.#prints = position(module.functions, PREPARE) !== undefined;

@@ -54,25 +54,6 @@ describe("#9648 which `http` a command gets", () => {
   ])("takes Node's for %s", (text) => expect(isLean(text)).toBe(false));
 
   it("takes one for all files", () => expect(isLean(server, `export const f = (q, s) => q.pipe(s);`)).toBe(false));
-
-  it.each([
-    "",
-    'request.on("data", (part) => { text += part; size += part.length; });',
-    'request.on("data", (part) => { text += part.toString(); });',
-    "for await (const part of request) response.write(part);",
-  ])("leaves out Node's `Buffer` for %s", (text) =>
-    expect(filesOf(`${server} ${text}`)).not.toContain(moduleFile("buffer")),
-  );
-  it.each([
-    "Buffer.concat(parts);",
-    'request.once("data", (part) => { text += part.toString("base64"); });',
-    'request.on("data", (part) => { text += part.toString("utf8", 1, 4); });',
-    'request.on("data", (part) => parts.push(part));',
-    'request.on("data", f);',
-    "for await (const part of request) console.log(part);",
-    "for await (part of request);",
-    "request[Symbol.asyncIterator]();",
-  ])("brings Node's `Buffer` for %s", (text) => expect(filesOf(`${server} ${text}`)).toContain(moduleFile("buffer")));
 });
 
 const PROGRAM = `import http, { STATUS_CODES } from "node:http";
@@ -102,8 +83,11 @@ const server = http.createServer({ keepAliveTimeout: 3000 }, async (request, res
       await pause(2);
     }
     response.end();
-  } else if (url === "/bytes") response.writeHead(200, ["Content-Length", "3"]).end(new Uint8Array([1, 200, 255]));
-  else if (url === "/late") setTimeout(() => response.end("late"), 20);
+  } else if (url === "/bytes") {
+    response.writeHead(200, ["Content-Length", "8"]).write("é€z", "latin1");
+    response.write("0aff", "hex");
+    response.end(new Uint8Array([1, 200, 255]));
+  } else if (url === "/late") setTimeout(() => response.end("late"), 20);
   else {
     response.statusCode = 404;
     response.setHeader("Set-Cookie", ["a=1", "b=2"]);

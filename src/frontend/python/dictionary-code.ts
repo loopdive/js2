@@ -4,8 +4,8 @@ const GONE = 2 ** 40;
 
 /**
  * Dictionaries, written in Python without types (`generic.ts`). The parts of one (`_parts`): the keys and the values in the
- * order in which they came, the hash of each key, a table of places in these lists plus 1, open addressed, and two
- * numbers (`STATE` in `dictionaries.ts`): how many entries there are, and behind which place none is left. An entry that is gone has the hash `GONE`.
+ * order in which they came, the hash of each key, a table of places in these lists plus 1, open addressed, and three
+ * numbers: how many entries there are, behind which place none is left, and before which one none is. An entry that is gone has the hash `GONE`.
  */
 export const DICTIONARIES = `
 def _find(d, key, hash):
@@ -51,6 +51,7 @@ def _tidy(d):
         table.append(0)
     for place in range(live):
         _note(table, hashes[place], place)
+    state[2] = 0
 
 def _set(d, key, value):
     hash = _hash(key)
@@ -73,6 +74,16 @@ def _get(d, key):
     if place < 0:
         raise KeyError(key)
     return _parts(d)[1][place]
+
+def _get_or_make(d, key):
+    place = _find(d, key, _hash(key))
+    if place >= 0:
+        return _parts(d)[1][place]
+    if _shown(d) == 0:
+        raise KeyError(key)
+    value = _made(d)
+    _set(d, key, value)
+    return value
 
 def _contains(d, key):
     return _find(d, key, _hash(key)) >= 0
@@ -121,13 +132,20 @@ def setdefault(d, key, default):
     _set(d, key, default)
     return default
 
-def update(d, other):
-    for key, value in other.items():
-        _set(d, key, value)
+def _put_pair(d, pair):
+    key, value = pair
+    _set(d, _fit(d, key), _fit_value(d, value))
+
+def _put_pairs(d, pairs):
+    for pair in pairs:
+        _put_pair(d, pair)
+
+def _put_all(d, other):
+    _put_pairs(d, other.items())
 
 def copy(d):
     result = _empty_like(d)
-    update(result, d)
+    _put_all(result, d)
     return result
 
 def clear(d):
@@ -140,6 +158,7 @@ def clear(d):
         table[slot] = 0
     state[0] = 0
     state[1] = 0
+    state[2] = 0
 
 def _places(d, count, step):
     keys, values, hashes, table, state = _parts(d)
@@ -188,4 +207,19 @@ def _text(d) -> str:
             text += ", "
         text += repr(key) + ": " + repr(value)
     return text + "}"
+
+def _default_text(d) -> str:
+    shown = _shown(d)
+    factory = "<class '" + _class_name(d) + "'>" if shown == 1 else "<function <lambda>>"
+    return "defaultdict(" + ("None" if shown == 0 else factory) + ", " + _text(d) + ")"
+
+def _hash_of_instance(value) -> int:
+    return 0 if value is None else _hash_fields(value)
+
+def _hash_of_each(items) -> int:
+    # The same as that of a tuple with the types of its elements.
+    total = _hash(items[0]) if len(items) > 0 else 0
+    for place in range(1, len(items)):
+        total = _mixed(total, _hash(items[place]))
+    return total
 `;

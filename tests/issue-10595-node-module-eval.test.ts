@@ -9,7 +9,7 @@ import { evaluation } from "../scripts/node-tests/eval-command.mts";
 import { nodeCommands } from "../scripts/node-tests/wasi-command.mts";
 import { resolveProject } from "../src/project-resolution.js";
 import { evalFlags } from "../src/shared/contracts/eval-command.js";
-import { frames, program } from "./helpers/command-frames.js";
+import { frames, launch as launchRequest } from "./helpers/command-frames.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-eval-esm-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -31,7 +31,7 @@ const execArgv = ["--input-type", "module", "--eval", code];
 
 function request(args: string[], directory = cwd) {
   const file = "/bin/js2";
-  return program(JSON.stringify({ file, cwd: directory, args: [file, ...args], envPairs: [] }));
+  return launchRequest({ file, cwd: directory, args: [file, ...args], envPairs: [] });
 }
 
 it("reserves the right virtual entry without consuming eval text as a flag", () => {
@@ -64,8 +64,9 @@ it("preserves Node eval and dependency metadata on both WASI targets", { timeout
   const commands = await nodeCommands(root, "entry.cjs", [{ cwd, execArgv }]);
   expect(commands.map((c) => c.target)).toEqual(["standalone", "linear"]);
   for (const { command } of commands) {
-    const [header, out] = frames(registered, command);
-    expect(JSON.parse(header!)).toMatchObject({ status: native.status, err: 0 });
+    const [, out, err, header] = frames(registered, command);
+    expect(JSON.parse(header!)).toMatchObject({ status: native.status });
+    expect(err).toBe("");
     expect(out).toBe(expected);
     expect(JSON.parse(frames(wrong, command)[0]!)).toMatchObject({ denied: true });
   }
@@ -105,8 +106,9 @@ it.skipIf(!process.allowedNodeEnvironmentFlags.has("--experimental-package-map")
       expect(native.status).toBe(i === 0 ? 29 : 1);
       const bytes = await request(child.execArgv, directory);
       for (const { command } of commands) {
-        const [header, data] = frames(bytes, command);
-        expect(JSON.parse(header!)).toMatchObject({ status: native.status, out: 0 });
+        const [, out, data, header] = frames(bytes, command);
+        expect(JSON.parse(header!)).toMatchObject({ status: native.status });
+        expect(out).toBe("");
         if (i) {
           const details =
             i === 1 ? ["ERR_MODULE_NOT_FOUND", "absent"] : ["ERR_PACKAGE_MAP_INVALID", "ENOENT", "missing.json"];

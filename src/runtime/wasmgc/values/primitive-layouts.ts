@@ -3,6 +3,7 @@
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
+import { asEq } from "./emit-idioms.js";
 
 /** Exact five-field carrier shared by legacy and prepared native values. */
 export function buildAnyValueType(): StructTypeDef {
@@ -21,57 +22,9 @@ export function buildAnyValueType(): StructTypeDef {
   };
 }
 
-/**
- * `(externref) -> i32` "is this value `undefined`?" under the singleton
- * regime: a tag-1 `$AnyValue` (the singleton), or a number box carrying the
- * `UNDEF_F64` sentinel bits (#2979: an `undefined` that crossed an f64 carrier).
- * A null externref answers 0 through the failing tests: null is not undefined.
- * Param 0 is the value; `scratchAnyLocal` is an anyref local.
- */
-export function buildIsUndefinedBody(
-  anyTypeIdx: number,
-  boxNumberTypeIdx: number | undefined,
-  scratchAnyLocal: number,
-  undefF64Bits: bigint,
-): NeutralInstr[] {
-  const boxedNumArm: NeutralInstr[] =
-    boxNumberTypeIdx !== undefined
-      ? [
-          { op: "local.get", index: scratchAnyLocal },
-          { op: "object.is", type: boxNumberTypeIdx },
-          {
-            op: "if",
-            blockType: { kind: "val", type: { kind: "i32" } },
-            then: [
-              { op: "local.get", index: scratchAnyLocal },
-              { op: "object.as", type: boxNumberTypeIdx },
-              { op: "record.get", type: boxNumberTypeIdx, field: 0 },
-              { op: "i64.reinterpret_f64" },
-              { op: "i64.const", value: undefF64Bits },
-              { op: "i64.eq" },
-            ],
-            else: [{ op: "i32.const", value: 0 }],
-          },
-        ]
-      : [{ op: "i32.const", value: 0 }];
-  return [
-    { op: "local.get", index: 0 },
-    { op: "value.to_object" },
-    { op: "local.tee", index: scratchAnyLocal },
-    { op: "object.is", type: anyTypeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: scratchAnyLocal },
-        { op: "object.as", type: anyTypeIdx },
-        { op: "record.get", type: anyTypeIdx, field: 0 },
-        { op: "i32.const", value: 1 },
-        { op: "i32.eq" },
-      ],
-      else: boxedNumArm,
-    },
-  ];
+/** `(externref) -> i32`: whether the value is `undefined`, whose one record `undefinedGlobal` holds. */
+export function buildIsUndefinedBody(undefinedGlobal: number): NeutralInstr[] {
+  return [...asEq({ op: "local.get", index: 0 }), { op: "global.get", index: undefinedGlobal }, { op: "object.same" }];
 }
 
 /**
@@ -147,6 +100,11 @@ export interface ToBooleanLayout {
   readonly emulatesUndefinedIdx?: number;
 }
 
+/** ToBoolean after checking and casting the carrier. Its tag determines the result. */
+export function anyValueTruth(type: number): NeutralInstr[] {
+  return [{ op: "record.get", type, field: 0 }, { op: "i32.const", value: 1 }, { op: "i32.gt_u" }];
+}
+
 /** Ordered comparison rejects both signs of zero and every NaN. */
 function numberTruth(booleanFirst: boolean): NeutralInstr[] {
   return booleanFirst
@@ -208,14 +166,7 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
   if (anyValueTypeIdx !== undefined)
-    body.push(
-      ...(booleanFirst ? [any()] : internalize()),
-      ...arm(anyValueTypeIdx, [
-        { op: "record.get", type: anyValueTypeIdx, field: 0 },
-        { op: "i32.const", value: 1 },
-        { op: "i32.gt_u" },
-      ]),
-    );
+    body.push(...(booleanFirst ? [any()] : internalize()), ...arm(anyValueTypeIdx, anyValueTruth(anyValueTypeIdx)));
   if (booleanFirst) body.push(...string);
   const converted = booleanFirst || (layout.schedule === "tag-first" && anyValueTypeIdx !== undefined);
   body.push(

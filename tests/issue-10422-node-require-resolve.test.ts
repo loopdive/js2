@@ -126,7 +126,7 @@ it("keeps a lookup separate from an unrelated loader and from a conditional load
   const code = `require.resolve('./dir');
     function f(require) { return require.resolve('./not-here'); }
     if (false) require('./dir');`;
-  expect([...sourceFacts("main.cjs", code).lookups]).toEqual(["./dir"]);
+  expect([...sourceFacts("main.cjs", code, "/fixtures").lookups]).toEqual(["./dir"]);
   const g = graph(code);
   expect(g.missingModules).toEqual([]);
   expect(g.conditionalModules).toContain("never-linked");

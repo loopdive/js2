@@ -13,6 +13,7 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+import { PAST_THE_END, positions } from "./string-positions.js";
 
 type OperationBuilders = Pick<ChainBuilders, "branch" | "fresh" | "kinds">;
 
@@ -213,6 +214,29 @@ export const numberOrNaN = (
     number,
     F64,
   );
+
+/**
+ * The element of a dense array at the Number `index`, and whether the runtime `missed` it. (#10769) An element that is
+ * undefined counts as missed too: the caller reads it again in the general way. The test of the index stands here and not in the runtime: a loop can then count it as an integer (`wide-values.ts`, `convert-indexes.ts`, which
+ * know the test by its upper bound). A Number that is no index is passed as -1, which is past the end of every array.
+ */
+export function denseElement(
+  b: Pick<MemberAccessBuilders, "anyKind" | "fresh">,
+  instr: IrInstr,
+  object: IrValueId,
+  index: IrValueId,
+  { element, missed }: { readonly element: IrValueId; readonly missed: IrValueId },
+): IrInstr[] {
+  const body: IrInstr[] = [];
+  const p = positions(b.fresh, body);
+  const at = p.integer(index);
+  const place = p.select(p.isIndex(index, at, p.constant(PAST_THE_END)), at, p.constant(-1));
+  body.push(
+    realmCall("js.object.dense-element", [object, place], element),
+    ...b.anyKind(instr, ["undefined"], element, missed),
+  );
+  return body;
+}
 
 /**
  * `element` of the once-evaluated `key` where it holds an integer index, else `other`: a Number that is none (1.5, -1,

@@ -12,6 +12,9 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
+layer-budget-allow-built-ins:
+  count: 53
+  reason: "2027-01-01: Filename Workers must send the entry and process options across the existing eval channel. The existing message and worker data handling remains shared."
 sprint: current
 related: [10123, 10432, 10613]
 ---

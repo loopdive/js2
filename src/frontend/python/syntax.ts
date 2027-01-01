@@ -3,6 +3,7 @@
  * Python's syntax tree. The staged translation (`staged/`) takes all of it; the typed one refuses what it has no types
  * for (`typed-subset.ts`).
  */
+import type { DictName } from "./dictionaries.js";
 import type { PythonPosition } from "./diagnostics.js";
 
 export type NumberOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@";
@@ -23,6 +24,7 @@ export type Expression = Node &
   (
     | { readonly kind: "int"; readonly value: number; /** As the program has it. */ readonly text?: string }
     | { readonly kind: "float"; readonly value: number }
+    | { readonly kind: "imaginary"; readonly value: number }
     | { readonly kind: "bool"; readonly value: boolean }
     | { readonly kind: "none" }
     /** One code unit per byte, including zeros. Never a Python str. */
@@ -41,7 +43,12 @@ export type Expression = Node &
       }
     | { readonly kind: "dict"; readonly entries: readonly DictEntry[] }
     /** `(name := value)` */
-    | { readonly kind: "named"; readonly target: ExpressionOf<"name">; readonly value: Expression }
+    | {
+        readonly kind: "named";
+        readonly spelling?: string;
+        readonly target: ExpressionOf<"name">;
+        readonly value: Expression;
+      }
     /** `*value` among the elements of a list or the arguments of a call. */
     | { readonly kind: "starred"; readonly value: Expression }
     | {
@@ -59,17 +66,19 @@ export type Expression = Node &
         readonly clauses: readonly ComprehensionClause[];
       }
     /** Without a value it gives None; `isFrom`: all that `value` gives. */
+    | { readonly kind: "await"; readonly operand: Expression }
     | { readonly kind: "yield"; readonly value: Expression | undefined; readonly isFrom: boolean }
     | { readonly kind: "lambda"; readonly parameters: readonly Parameter[]; readonly body: Expression }
     /** `{value!r:spec}` in an f-string, with a conversion or a format. */
     | {
         readonly kind: "formatted";
+        readonly expressionText?: string;
         readonly value: Expression;
         readonly conversion: string | undefined;
         readonly spec: Expression;
       }
     /** The texts and values of an f-string, in order. */
-    | { readonly kind: "format"; readonly parts: readonly Expression[] }
+    | { readonly kind: "format"; readonly parts: readonly Expression[]; readonly template?: boolean }
     | { readonly kind: "negate"; readonly operand: Expression }
     /** `+operand` */
     | { readonly kind: "plus"; readonly operand: Expression }
@@ -129,6 +138,7 @@ export interface DictEntry {
 }
 
 export interface ComprehensionClause {
+  readonly isAsync?: boolean;
   readonly target: Expression;
   readonly iterable: Expression;
   readonly conditions: readonly Expression[];
@@ -136,16 +146,20 @@ export interface ComprehensionClause {
 
 export type ExpressionOf<K extends Expression["kind"]> = Extract<Expression, { readonly kind: K }>;
 
-export type Annotation = Node &
-  (
+export type Annotation = Node & {
+  /** What an import has to give a meaning: `Optional`, `deque`, `typing.List`. */
+  readonly imported?: string;
+} & (
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
-    | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
+    /** `isLong`: `tuple[X, ...]`, with any number of the only element. */
+    | { readonly kind: "tuple"; readonly elements: readonly Annotation[]; readonly isLong?: boolean }
+    | { readonly kind: "deque"; readonly element: Annotation }
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }
-    | { readonly kind: "dict"; readonly key: Annotation; readonly value: Annotation }
+    | { readonly kind: DictName; readonly key: Annotation; readonly value: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
     /** `X | Y` */
@@ -170,6 +184,10 @@ export interface Parameter extends Node {
   readonly rest?: "*" | "**";
   /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
   readonly only?: "keyword" | "position";
+  /** `standard` makes a new value for each call. */
+  readonly isMade?: boolean;
+  /** Whether it stands for a variable around a `lambda` that can have another value once the code runs again. */
+  readonly changes?: boolean;
 }
 
 /** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */
@@ -180,7 +198,16 @@ export interface Foreign {
   readonly result: string;
 }
 
+export interface TypeParameter extends Node {
+  readonly declaredName?: string;
+  readonly name: string;
+  readonly flavor: "TypeVar" | "TypeVarTuple" | "ParamSpec";
+  readonly bound?: Expression;
+  readonly defaultType?: Expression;
+}
+
 interface DefinitionName {
+  readonly typeParameters?: readonly TypeParameter[];
   /** The binding seen by a lookup, and the original spelling if the enclosing class changed it. */
   readonly name: string;
   readonly declaredName?: string;
@@ -196,6 +223,9 @@ export interface FunctionDefinition extends Node, DefinitionName {
   readonly body: readonly Statement[];
   /** There is a `yield` in its code. */
   readonly isGenerator?: boolean;
+  readonly isAsync?: boolean;
+  /** Python writes it, for whoever uses it. Its code can need more than the types have. */
+  readonly isWritten?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {
@@ -207,15 +237,30 @@ export interface ClassDefinition extends Node, DefinitionName {
   readonly decorators?: readonly Expression[];
   readonly bases?: readonly Expression[];
   /** Evaluated after the bases, including the metaclass in its source position. */
-  readonly classKeywords?: readonly { readonly name: string; readonly value: Expression }[];
+  readonly classKeywords?: ExpressionOf<"call">["keywords"];
   /** All of its code, in order. */
   readonly body?: readonly Statement[];
+  /** Present for a `@dataclass`, whose methods are among the others (`dataclasses.ts`). */
+  readonly data?: {
+    readonly isFrozen: boolean;
+    /** Python writes the four methods for its order. */
+    readonly isOrdered: boolean;
+    /** Python writes `__init__`. */
+    readonly isInitialized: boolean;
+    /** The fields that its hash comes from; undefined if it has none. */
+    readonly hashed: readonly string[] | undefined;
+    /** The fields to which the class assigns something: inside of it, that is what their names mean. */
+    readonly assigned: readonly string[];
+  };
+  /** Present for an `Enum` (`enums.ts`). `mixed`: its members are values of this type, too. */
+  readonly enumeration?: { readonly mixed: "int" | "str" | undefined; readonly showsValue: boolean };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;
 
 /** `except type as name:` */
 export interface Handler extends Node {
+  readonly star?: boolean;
   /** One exception or a tuple; without it, every one. */
   readonly type: Expression | undefined;
   readonly name: string | undefined;
@@ -233,11 +278,41 @@ export interface ImportedNames extends Node {
   })[];
 }
 
+/** Structural patterns have their own grammar. Capture names are bindings, never value expressions. */
+export type Pattern = Node &
+  (
+    | { readonly form: "capture"; readonly name: string }
+    | { readonly form: "value"; readonly value: Expression }
+    | { readonly form: "as"; readonly pattern: Pattern; readonly name: string }
+    | { readonly form: "or"; readonly alternatives: readonly Pattern[] }
+    | { readonly form: "sequence"; readonly items: readonly Pattern[]; readonly star?: number }
+    | {
+        readonly form: "mapping";
+        readonly entries: readonly { readonly key: Expression; readonly pattern: Pattern }[];
+        readonly rest?: string;
+      }
+    | {
+        readonly form: "class";
+        readonly type: Expression;
+        readonly args: readonly Pattern[];
+        readonly attributes: readonly { readonly name: string; readonly pattern: Pattern }[];
+      }
+  );
+
+export interface MatchCase extends Node {
+  readonly pattern: Pattern;
+  readonly names: readonly string[];
+  readonly guard?: Expression;
+  readonly body: readonly Statement[];
+}
+
 export type Statement =
   | FunctionDefinition
   | ClassDefinition
   | (Node &
       (
+        | ({ readonly kind: "typeAlias"; readonly value: Expression } & DefinitionName)
+        | { readonly kind: "match"; readonly subject: Expression; readonly cases: readonly MatchCase[] }
         | { readonly kind: "expression"; readonly value: Expression }
         | {
             readonly kind: "assign";
@@ -269,6 +344,8 @@ export type Statement =
           }
         | {
             readonly kind: "for";
+            readonly delegates?: boolean;
+            readonly isAsync?: boolean;
             readonly target: Expression;
             readonly iterable: Expression;
             readonly body: readonly Statement[];
@@ -298,6 +375,7 @@ export type Statement =
         | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
         | {
             readonly kind: "with";
+            readonly isAsync?: boolean;
             readonly items: readonly { readonly context: Expression; readonly target: Expression | undefined }[];
             readonly body: readonly Statement[];
           }
@@ -306,7 +384,7 @@ export type Statement =
         | { readonly kind: "import"; readonly module: string; readonly local?: string; readonly bindRoot?: boolean }
         | ImportedNames
         /** `from __future__ import annotations`: no annotation is evaluated. */
-        | { readonly kind: "future" }
+        | { readonly kind: "future"; readonly names: ImportedNames["names"] }
         | { readonly kind: "break" }
         | { readonly kind: "continue" }
         | { readonly kind: "pass" }

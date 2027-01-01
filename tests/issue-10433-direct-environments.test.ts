@@ -108,6 +108,8 @@ it("keeps all direct targets and creates only one environment for four mutually 
   ]);
   const chain = watFunction(wat, "chain");
   expect(chain.match(/\bref\.func\b/g)).toHaveLength(1);
+  // The shared closure is already the first argument of each lifted call.
+  expect(chain.match(/\bstruct\.new\b/g)).toHaveLength(1);
   const name = (i: number) => "chain__closure_" + i;
   for (let i = 0; i < 4; i++) expect(watCallTargets(wat, watFunction(wat, name(i)))).toContain(name((i + 1) % 4));
 });

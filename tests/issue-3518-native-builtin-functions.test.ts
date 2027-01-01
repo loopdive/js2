@@ -76,6 +76,24 @@ describe("review regression controls for native builtin dependencies", () => {
   );
 });
 describe("native builtin issuer authentication", () => {
+  it("calls the matched algorithm directly and keeps independent wrapper checks", () => {
+    const f = builtinFunctionFixture(),
+      p = f.kernel!;
+    completeBuiltinFunctionFixture(f);
+    const match = { op: "call", funcIdx: p.functions.match.handle };
+    const body = p.functions.callVector.object.body;
+    expect(body[1]).toEqual(match);
+    const arms = body.filter((i) => i.op === "if");
+    expect(arms.map((i) => i.then)).toEqual(
+      p.entries.map((entry) => [
+        { op: "local.get", index: 1 },
+        { op: "local.get", index: 2 },
+        { op: "call", funcIdx: entry.algorithm.handle },
+        { op: "return" },
+      ]),
+    );
+    for (const entry of p.entries) expect(entry.lifted.object.body).toContainEqual(match);
+  });
   it("admits genuine immutable captures and refuses a future mutable-capture provider", () => {
     const policy = {
       backend: "wasmgc",

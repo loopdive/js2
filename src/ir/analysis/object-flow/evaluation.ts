@@ -12,16 +12,20 @@ import { isGlobalObject } from "./built-ins.js";
 import {
   add,
   arithmetic,
+  fraction,
   BOOLEAN,
   From,
   isNothing,
+  isText,
   join,
   type Known,
+  leadingOf,
   logical,
   NONE,
-  NUMBER,
   INT32,
   map,
+  isNumber,
+  keep,
   numeric,
   only,
   objectsOf,
@@ -48,9 +52,10 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, leadingKeysIn, spelledKeys } from "./keys.js";
+import { keysOfType, spelledKeys, textsOfKey } from "./keys.js";
+import { textOfSum, textOfTemplate } from "./leading-keys.js";
 import { nameInList } from "./listed-names.js";
-import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
+import { isBitOperation, isNegativeInt32, isOnlyInt32, leavesWhole, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
@@ -61,7 +66,7 @@ import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
-import { isBinding, isFunction } from "./source-index.js";
+import { type Access, isAccess, isBinding, isFunction } from "./source-index.js";
 import { TestedValues } from "./tested-values.js";
 
 /** The code being walked. */
@@ -74,8 +79,6 @@ export interface Place {
   /** The object whose prototype `super` means. */
   readonly home?: AbstractObject;
 }
-
-type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** A property access: the object, the keys it can spell, and what it gives. */
 interface Reached {
@@ -115,7 +118,17 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys(at && placedArgument(at, index), value);
-    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, limit, audit);
+    this.flow = new ProgramFlow(
+      entry,
+      modules,
+      this.valueOf,
+      keysAt,
+      refine,
+      isScript,
+      guardsKeys && !audit,
+      limit,
+      audit,
+    );
     this.names = names(this.flow);
     this.tested = new TestedValues(this.names.prior, (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
     this.definitions = new Definitions(this, checker);
@@ -148,11 +161,21 @@ export class Evaluation {
     for (const { statements } of this.modules.sources)
       for (const statement of statements) {
         if (!this.#walks.has(statement)) this.#walks.set(statement, new Walk());
-        walkIfDue(this.#walks.get(statement)!, () => this.statements.atTop(statement));
+        walkIfDue(this.#walks.get(statement)!, () => {
+          this.flow.at = statement;
+          this.statements.atTop(statement);
+        });
       }
     for (const fn of functions)
       if (isFunction(fn))
-        contexts.each(fn, () => reached.whenReached(fn, (walk) => walkIfDue(walk, () => this.definitions.body(fn))));
+        contexts.each(fn, () =>
+          reached.whenReached(fn, (walk) =>
+            walkIfDue(walk, () => {
+              this.flow.at = fn;
+              this.definitions.body(fn);
+            }),
+          ),
+        );
   }
 
   within<T>(place: Place, walk: () => T): T {
@@ -222,13 +245,25 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
-    const spelledTexts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
+    // (#10719) The guard of a build with `guardKeys` tells what the source spells from what it passes on.
+    const textsAt = this.guardsKeys ? spelledKeys : textsOfKey;
+    const spelledTexts = node ? textsAt(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (spelledTexts.length > 0) return spelledTexts;
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;
     const texts: readonly Key[] = names ? [...names] : node && this.#endsInDigit(node) ? [NUMBERED] : [ANY];
-    const ofType = (type: Type): readonly Key[] => (type === "string" ? texts : keysOfType(type));
-    return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
+    const { leadingKeys } = this.flow;
+    // What the analysis knows nothing of, and the text of an object, can be any that the program has.
+    const ofUnknown = (): readonly Key[] => [ANY, ...leadingKeys.apart()];
+    const ofType = (type: Type): readonly Key[] => {
+      if (typeof type !== "string") return ofUnknown();
+      const { key, share } = leadingOf(type) ?? {};
+      // Whoever goes through the names of the object gets the text, which nothing tells from others there.
+      if (share === "around") leadingKeys.lose(only(type));
+      if (key && share === "all" && !names) return [...texts, ...leadingKeys.apart([key])];
+      return isText(type) ? texts : keysOfType(type);
+    };
+    return unknown ? ofUnknown() : [...new Set([...types].flatMap(ofType))];
   }
 
   /** (#10154) `x + i`, where `i` is an int32: a number, or a text to which the digits of `i` are added. */
@@ -279,7 +314,7 @@ export class Evaluation {
       );
     }
     if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
-    if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) return this.#access(node).value;
+    if (isAccess(node)) return this.#access(node).value;
     if (api.isCallExpression(node)) return this.#call(node);
     if (api.isNewExpression(node))
       return this.flow.construct(this.expression(node.expression), this.#arguments(node.arguments), node);
@@ -289,8 +324,9 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.flow.conversions.addOperands(this.expression(expression));
-      return STRING;
+      const parts = node.templateSpans.map(({ expression }) => this.expression(expression));
+      this.flow.conversions.addOperands(join(...parts));
+      return textOfTemplate(parts, node);
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
     if (api.isAwaitExpression(node)) return this.flow.settled(this.expression(node.expression), node);
@@ -306,13 +342,11 @@ export class Evaluation {
     if (api.isDeleteExpression(node)) return this.#delete(node);
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
-    if (api.isStringLiteralLike(node)) {
-      const given = leadingKeysIn(node);
-      for (const key of given?.keys ?? []) this.flow.giveKey(key, given!.source);
-      return STRING;
+    if (api.isStringLiteralLike(node)) return this.flow.leadingKeys.ofLiteral(node);
+    if (api.isRegularExpressionLiteral(node)) {
+      const source = this.flow.leadingKeys.ofText(node.text.slice(1, node.text.lastIndexOf("/")));
+      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [source] }, node);
     }
-    if (api.isRegularExpressionLiteral(node))
-      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [] }, node);
     if (api.isMetaProperty(node)) {
       const isTarget = node.keywordToken === api.SyntaxKind.NewKeyword;
       return join(
@@ -350,7 +384,7 @@ export class Evaluation {
   readonly #certain = (node: ts.Expression): Known =>
     this.#isAbsent(node)
       ? UNDEFINED
-      : this.#isOfLanguage(node)
+      : this.flow.audit || this.#isOfLanguage(node)
         ? this.valueOf(node)
         : open("value of a condition", node);
 
@@ -363,14 +397,17 @@ export class Evaluation {
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return decided(condition, this.flow.audit ? this.valueOf : this.#certain);
+    return decided(condition, this.#certain);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
-    const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
+    const { template } = node;
+    const spans = api.isTemplateExpression(template) ? template.templateSpans : [];
+    const texts = api.isTemplateExpression(template)
+      ? [template.head, ...spans.map(({ literal }) => literal)].map(({ text }) => this.flow.leadingKeys.ofText(text))
+      : [this.expression(template)];
+    const parts = this.flow.builtIns.array(template, ...texts, UNDEFINED);
     this.flow.define(parts, "raw", parts);
-    if (api.isStringLiteralLike(node.template)) this.expression(node.template);
-    const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
     const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
     return this.#invoke(node.tag, { listed }, node);
   }
@@ -398,8 +435,7 @@ export class Evaluation {
   /** `node` may be the global object, which has the `var`s and the functions of a script as properties. */
   #reachGlobals(node: ts.Node): void {
     const { parent } = outermostParenthesized(node as ts.Expression);
-    const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
-    const key = isAccess ? literalFieldName(parent) : undefined;
+    const key = isAccess(parent) ? literalFieldName(parent) : undefined;
     if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
     else if (!isOperandUse(parent) && !this.names.isNeverRead(parent)) this.names.reachAsProperty(undefined, node);
   }
@@ -469,20 +505,27 @@ export class Evaluation {
     const value = shortCircuit
       ? logical(shortCircuit, a, b)
       : isPlus
-        ? add(a, b)
+        ? this.#sum(a, b, node)
         : isBitOperation(node)
           ? toInt32(arithmetic(a, b))
-          : arithmetic(a, b);
+          : leavesWhole(node)
+            ? fraction(arithmetic(a, b))
+            : arithmetic(a, b);
     if (kind >= api.SyntaxKind.FirstAssignment && kind <= api.SyntaxKind.LastAssignment)
       this.stores.assign(left, shortCircuit ? b : value);
     return value;
+  }
+
+  #sum(a: Known, b: Known, node: ts.BinaryExpression): Known {
+    const sum = add(a, b);
+    return sum.types.has("string") ? join(sum, textOfSum([a, b], node)) : sum;
   }
 
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
     this.flow.conversions.addOperands(value);
-    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
+    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : keep(numeric(value), isNumber);
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;
     const result = this.#stepped(node, value);
@@ -497,7 +540,7 @@ export class Evaluation {
     const symbol = limit && this.symbolOf(step.operand as ts.Identifier);
     if (!symbol || !isOnlyInt32(value) || !this.names.isWrittenOnlyBy(symbol, step)) return numeric(value);
     const below = this.expression(limit);
-    return below.open ? NUMBER : map(below, (type) => (type === "int32" ? type : "number"));
+    return below.open ? numeric(value) : map(below, (type) => (type === "int32" ? type : "whole"));
   }
 
   #access(node: Access): Reached {
@@ -516,7 +559,7 @@ export class Evaluation {
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     // All symbols are one key, so that another can be there than the one that is read.
     const absent = keys.includes(SYMBOL) ? UNDEFINED : NONE;
-    return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
+    return join(absent, ...keys.map((key) => this.flow.accessed(of, key, at, self)));
   }
 
   #call(node: ts.CallExpression): Known {

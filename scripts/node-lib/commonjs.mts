@@ -131,6 +131,7 @@ function runnerText(
           table([
             ["createEntry", own(library, "entry")],
             ["defineGlobals", own(library, "globals")],
+            ["printed", own(library, "printed")],
           ]),
         ]
       : [
@@ -154,14 +155,17 @@ ${context}const parts = ${parts};
 const onEnd = (exitCode, ...errors) => {
   const reason = gaps.length ? "not provided: " + gaps.join(", ")
     : errors.length ? textOf(errors[0]) : exitCode ? "exit code " + exitCode : null;
+  flush?.();
   log(${JSON.stringify(END)} + JSON.stringify(reason));
 };
 let log;
+let flush;
 return (print, files, main, globals, givenFiles, startup, totalMemory, argv1, streams) => {
   log = print;
   if (parts !== undefined) {
     requireBuiltin.library.givenFiles = givenFiles;
     requireBuiltin.library.totalMemory = totalMemory;
+    if (!streams) flush = parts.printed(requireBuiltin, print);
     ${outputSetup(library, builtins)}
   }
   return runMain({ loader, files, main, globals, requireBuiltin, parts, onEnd, startup, argv1, notFound });

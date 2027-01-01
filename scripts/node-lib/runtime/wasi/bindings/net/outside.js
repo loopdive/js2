@@ -6,102 +6,23 @@
  */
 const { library } = requireBuiltin;
 const { watch } = library.internalBinding("net/readiness");
-const { calls, ERROR, WORDS, BYTES, BYTES_SIZE, load, loadBytes, loadWord, storeBytes, storeNumber } =
-  library.internalBinding("wasi");
-const { UV_ECONNRESET, UV_EOF, UV_EPIPE } = library.internalBinding("uv");
+const { ERROR, WORDS, load, loadWord } = library.internalBinding("wasi");
+// By name: a call of a member of an object is not one of the host's functions to js2, but one of any.
+const { fd_fdstat_get, sock_accept } = library.internalBinding("wasi");
+const { HostStream } = library.internalBinding("net/host-stream");
 const { setTimeout } = library.internalBinding("timers");
 
 const FIRST_DESCRIPTOR = 3;
 const SOCKET_STREAM = 6;
 const NONBLOCKING = 4;
-const WRITE_END = 2;
 /** Milliseconds until the next try to accept a connection. */
 const RETRY = 100;
-/** Where a call leaves its answer, and the one buffer of a call. */
-const [RESULT, VECTOR] = [WORDS + 8, WORDS + 16];
+/** Where a call leaves its answer. */
+const RESULT = WORDS + 8;
 
 function* givenSockets() {
-  for (let descriptor = FIRST_DESCRIPTOR; calls.fd_fdstat_get(descriptor, WORDS + 24) === 0; descriptor++)
+  for (let descriptor = FIRST_DESCRIPTOR; fd_fdstat_get(descriptor, WORDS + 24) === 0; descriptor++)
     if (load(WORDS + 24) === SOCKET_STREAM) yield descriptor;
-}
-
-const [NOT_READY, FAILED] = [-1, -2];
-/** The call `name` with a vector of `length` bytes: how many it moved, or one of these. */
-function move(name, descriptor, length) {
-  storeNumber(VECTOR, BYTES);
-  storeNumber(VECTOR + 4, length);
-  const error = calls[name](descriptor, VECTOR, 1, RESULT);
-  if (error !== 0) return error === ERROR.again ? NOT_READY : FAILED;
-  return loadWord(RESULT);
-}
-
-/** The other end of a connection from outside: the socket `descriptor`, for `end`, which the program has. */
-class HostSocket {
-  #descriptor;
-  #end;
-  #watch;
-  /** Whether the client sends nothing more, and whether the host takes nothing at the moment. */
-  #hasReadAll = false;
-  #isFull = false;
-
-  constructor(descriptor, end) {
-    this.#descriptor = descriptor;
-    this.#end = end;
-    this.#watch = watch(
-      descriptor,
-      () => this.#read(),
-      () => {
-        this.#isFull = false;
-        end.flush();
-        this.flush();
-      },
-    );
-    end.join(this);
-    this.flush();
-  }
-
-  // What the program's end calls (`net/connection.js`).
-  isClosing = false;
-  /** Hands on at once what the host takes, as Node does: the program may end right after it. */
-  receive(bytes) {
-    let taken = 0;
-    while (taken < bytes.length && !this.#isFull) {
-      const length = Math.min(bytes.length - taken, BYTES_SIZE);
-      storeBytes(BYTES, bytes, taken, length);
-      const size = move("fd_write", this.#descriptor, length);
-      if (size === FAILED) return UV_EPIPE;
-      if (size === NOT_READY || size === 0) this.#isFull = true;
-      else taken += size;
-    }
-    this.flush();
-    return taken;
-  }
-  finish() {
-    calls.sock_shutdown(this.#descriptor, WRITE_END);
-  }
-  /** Waits for what the program's end has room for, and for the host where it is full. */
-  flush() {
-    this.#watch.wait(!this.#hasReadAll && this.#end.receiveCapacity > 0, this.#isFull);
-  }
-  /** The program has closed its end. */
-  fail() {
-    this.isClosing = true;
-    this.#watch.end();
-    calls.fd_close(this.#descriptor);
-  }
-
-  #read() {
-    // Unlike a local sender, the host cannot replay a suffix after fd_read.
-    const room = Math.min(BYTES_SIZE, this.#end.receiveCapacity);
-    if (!room) return this.flush();
-    const size = move("fd_read", this.#descriptor, room);
-    if (size > 0) this.#end.receive(loadBytes(BYTES, size));
-    else if (size !== NOT_READY) {
-      this.#hasReadAll = true;
-      this.#end.finish(size === 0 ? UV_EOF : UV_ECONNRESET);
-    }
-    this.flush();
-  }
 }
 
 /** A listening socket of the host, for one server after the other. */
@@ -109,6 +30,7 @@ class GivenSocket {
   #descriptor;
   #server;
   #makeSocket;
+  #copies;
   #watch;
 
   constructor(descriptor) {
@@ -117,19 +39,20 @@ class GivenSocket {
   get isFree() {
     return this.#server === undefined || this.#server.isClosing;
   }
-  serve(server, makeSocket) {
+  serve(server, makeSocket, copies) {
     this.#server = server;
     this.#makeSocket = makeSocket;
+    this.#copies = copies;
     this.#watch ??= watch(this.#descriptor, () => this.#accept());
     this.#watch.wait(true, false);
   }
   #accept() {
     if (this.isFree) return this.#watch.wait(false, false);
-    const error = calls.sock_accept(this.#descriptor, NONBLOCKING, RESULT);
+    const error = sock_accept(this.#descriptor, NONBLOCKING, RESULT);
     if (error === 0) {
       const descriptor = loadWord(RESULT);
       const socket = this.#makeSocket();
-      new HostSocket(descriptor, socket);
+      new HostStream(descriptor, socket, this.#copies);
       this.#server.accept(socket);
     } else if (error !== ERROR.again) {
       // Too many open files, for one: the client waits until a descriptor may be free again.
@@ -140,13 +63,21 @@ class GivenSocket {
 }
 
 let sockets;
-function listenOutside(server, makeSocket) {
+function listenOutside(server, makeSocket, copies) {
   sockets ??= [...givenSockets()].map((descriptor) => new GivenSocket(descriptor));
-  sockets.find(({ isFree }) => isFree)?.serve(server, makeSocket);
+  sockets.find(({ isFree }) => isFree)?.serve(server, makeSocket, copies);
 }
 
 // The descriptor is installed when the command reads its environment, after some modules have loaded.
 function family() {
   if (library.familyDescriptor !== undefined) return library.internalBinding("net/family");
 }
-module.exports = { listenOutside, family };
+module.exports = {
+  listenOutside,
+  family,
+  /** Makes the stream that the host has under `descriptor` the other end of `end`. */
+  openOutside(descriptor, end) {
+    new HostStream(descriptor, end);
+    return 0;
+  },
+};

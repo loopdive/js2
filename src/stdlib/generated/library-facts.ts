@@ -3,47 +3,47 @@
 
 /** Digests of the texts that only define what their library supplies (`leavesBuiltIns`), also several of them joined. */
 export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
-  "7fe624b42be21ae8", // timers
+  "bf7c9f5a687d0c98", // timers
   "8f3b1026c10efcd8", // microtasks
   "e653cecb663ec899", // performance
-  "6089e24449778118", // text-decoder
-  "4a1843cf32eda212", // text-encoder
+  "fa70ab6f9d3f73a1", // text-decoder
+  "226a7bcc7fd593c7", // text-encoder
   "30feba6fd8df131c", // console-tasks
   "38f0da2ebc2f029d", // console-assert
-  "340f05766c8e3e35", // console
-  "e09f5656cffd44e0", // console
-  "65a72a9710d0a613", // console
-  "912dfed347131012", // console
-  "68d596604549d69e", // console
-  "31c1a19a0c7c9813", // console
-  "81cf91cf6e0acb90", // console
-  "27462076aaa70c71", // console
-  "07d6091843228633", // console
-  "e4f8ec1ec3479832", // console
-  "8ec786206f087555", // console
-  "e275368619fe0580", // console
-  "8b5adc25fee05c30", // console
-  "a3de1e82c6f4c391", // console
-  "c24a9162e05afac6", // console
-  "632cdeb59a26d4fb", // console
-  "54671841e2d1007d", // console
-  "c72d49b88e31ada8", // console
-  "7b0411d3a8ea0e6b", // console
-  "309aa4cb0579718a", // console
-  "eb9662ad72a74776", // console
-  "0708ff73d9f3222b", // console
-  "d80f21e098715418", // console
-  "12da4dfbdff6cc19", // console
-  "1fa7d2155a2e997b", // console
-  "f2f9314fcc151f9a", // console
-  "d50cd737a9170e0d", // console
-  "9ced0ac1f7521d38", // console
-  "fb62a4b4fad8cd08", // console
-  "3727ee78f1c398c9", // console
-  "158a56522182094e", // console
-  "6194dffb11dd41c3", // console
+  "04d6500e81ef6bdd", // console
+  "8dd9f85126a3f6ae", // console
+  "5ce57081c923dfeb", // console
+  "b3f56cab1aa60598", // console
+  "f1c44232d87fa488", // console
+  "1e6e05623baa013f", // console
+  "4e29b81de19ecb1a", // console
+  "7077ba33830a9ad5", // console
+  "0988bfcc68b89e17", // console
+  "f56400c8fb685b94", // console
+  "23eed6c8f9c76b71", // console
+  "dd0606d00158c9e2", // console
+  "79ea3e71fd93297e", // console
+  "2b5e5d8f0424e2a9", // console
+  "2ed355e3d14ba1bc", // console
+  "bdbefd7e9891c0a3", // console
+  "96e3795eaeb05f21", // console
+  "3fd1f591c6e81112", // console
+  "e20932e6f7ae1d07", // console
+  "ce038f5bcc4ce9c4", // console
+  "e1107eea6c4cd9fc", // console
+  "bdda191fa451d4e3", // console
+  "08317d9bb3bead16", // console
+  "52cad3a6741db8a1", // console
+  "5e6550c03b341ffb", // console
+  "ff6b6103f487d528", // console
+  "b713836c0fdb212d", // console
+  "b5bccb9f03bfd17e", // console
+  "9624418563645b52", // console
+  "e6915cfc877de4cd", // console
+  "3c7a0a521c208f78", // console
+  "f45170da9b8ffb6f", // console
   "d602c9e43a24fee7", // web-values
-  "377d493300cde869", // web-utf8
+  "af6f0c541e675d9e", // web-utf8
   "00a309985f3e9f7e", // web-urls
   "920ef8af838dbb25", // web-headers
   "a9cf22e4de56cad0", // web-exception

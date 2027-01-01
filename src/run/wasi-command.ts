@@ -3,6 +3,7 @@
 import type { ScriptCommand } from "../shared/contracts/script-command.js";
 import type { EvalCommand } from "../shared/contracts/eval-command.js";
 import type { THREAD_ERROR_STREAM } from "../shared/contracts/thread-host.js";
+import type { SystemCalls } from "./child-streams.js";
 import type { CommandPort } from "./command-port.js";
 
 /** What a command sees of the system. */
@@ -11,13 +12,13 @@ export interface CommandSurroundings {
   readonly env?: Readonly<Record<string, string>>;
   /** The folders that it may open, each by the name that it has for the command. */
   readonly preopens?: Readonly<Record<string, string>>;
-  /** Absolute guest executable name. Grants synchronous starts of this command and registered children. */
+  /** Absolute guest executable name. Grants starts of this command and registered children. */
   readonly selfSpawn?: string;
   /** Physical memory in bytes reported to node:os. WASI Preview 1 does not expose a total by itself. */
   readonly totalMemory?: number;
   /** Additional Wasm commands keyed by absolute guest entry path. Requires selfSpawn. */
   readonly childPrograms?: ReadonlyMap<string, Uint8Array>;
-  /** Allow asynchronous children with inherited, ignored or piped standard streams. Requires selfSpawn. */
+  /** Allow asynchronous starts of additional registered images. Self-execution is already granted by selfSpawn. */
   readonly allowAsyncSpawn?: boolean;
   /** Concurrent asynchronous children, across all entry paths. Defaults to four. */
   readonly maxChildren?: number;
@@ -44,22 +45,12 @@ export function runWasiCommand(
 ): EndedCommand {
   const { WASI } = load("node:wasi") as typeof import("node:wasi");
   const { args = [], env = {}, preopens = {} } = command;
-  const variables = { ...env };
+  const variables = { ...env, ...port?.variables };
   if (command.totalMemory !== undefined) {
     if (!Number.isSafeInteger(command.totalMemory) || command.totalMemory <= 0)
       throw new RangeError("totalMemory must be a positive safe integer in bytes");
     variables.JS2_WASI_TOTAL_MEMORY = String(command.totalMemory);
   }
-  if (port && port.family !== "child") {
-    variables.JS2_WASI_EXEC_PATH = command.selfSpawn!;
-    variables.JS2_WASI_SPAWN_FD = String(port.descriptor);
-  }
-  if (port?.family !== "child") Reflect.deleteProperty(variables, "JS2_WASI_PIPES");
-  if (port?.family === "child" && (variables.NODE_CHANNEL_FD || variables.JS2_WASI_PIPES))
-    variables.JS2_WASI_IPC_FD = String(port.descriptor);
-  else Reflect.deleteProperty(variables, "JS2_WASI_IPC_FD");
-  if (port?.family && command.allowChildTCP) variables.JS2_WASI_TCP_FD = String(port.descriptor);
-  else Reflect.deleteProperty(variables, "JS2_WASI_TCP_FD");
   const wasi = new WASI({ version: "preview1", returnOnExit: true, args: [...args], env: variables, preopens });
   const system = wasi.getImportObject() as Record<"wasi_snapshot_preview1", Record<string, WebAssembly.ImportValue>>;
   const { wasi_snapshot_preview1: calls } = system;
@@ -80,15 +71,7 @@ export function runWasiCommand(
   };
   // This WASI instance belongs to this command. Only replace the calls we intercept.
   calls.fd_write = writeOrKeep;
-  if (port) {
-    const channel = port.calls(() => instance.exports.memory as WebAssembly.Memory);
-    for (const name of ["fd_read", "fd_write"]) {
-      const standard = calls[name] as (...args: number[]) => number;
-      const transfer = channel[name] as (...args: number[]) => number;
-      calls[name] = (fd: number, ...args: number[]) =>
-        fd === port.descriptor ? transfer(fd, ...args) : standard(fd, ...args);
-    }
-  }
+  port?.extend(calls as unknown as SystemCalls, () => instance.exports.memory as WebAssembly.Memory);
   const instance = new WebAssembly.Instance(module, { ...imports, ...system });
   const exitCode = Number(wasi.start(instance));
   // Its report is a line.

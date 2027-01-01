@@ -64,6 +64,12 @@ export const userPlace = <Row extends Place>(forms: readonly FileOrigins[], row:
     return origin ? { ...(origin.edited ? originalPlace(origin.edited, place) : place), file: origin.file } : place;
   }, row);
 
+/** (#10727) Holds only `forms`: a function written where the program is analyzed keeps its syntax trees. */
+export const locateIn =
+  (forms: readonly FileOrigins[]): Locate =>
+  (row) =>
+    userPlace(forms, row);
+
 /** The place that an error thrown by unsupported code names. The code of the bridge to JavaScript has none. */
 export const placeToThrow =
   (forms: readonly FileOrigins[]): LocatePlace =>
@@ -85,8 +91,8 @@ export function editText(original: string, edits: readonly TextEdit[]): EditedTe
   return { text, original, stages: [spans] };
 }
 
-/** `original` with the values of `define` in place. */
-export function defineText(original: string, define: Record<string, string>): EditedText {
-  const { source, positionMap } = applyDefineSubstitutionsWithMap(original, define);
+/** `original`, the text of `file`, with the values of `define` in place. */
+export function defineText(file: string, original: string, define: Record<string, string>): EditedText {
+  const { source, positionMap } = applyDefineSubstitutionsWithMap(original, define, undefined, file);
   return { text: source, original, stages: positionMap.stages };
 }

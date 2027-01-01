@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { frames, program } from "./helpers/command-frames.js";
+import { FIRST, frames, program } from "./helpers/command-frames.js";
 import { describe, expect, it } from "vitest";
 import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
 import { runCommand } from "../src/threads.js";
@@ -8,53 +8,54 @@ import { assemble } from "./native-helpers.js";
 const file = "/bin/js2";
 const entry = "/app.js";
 const command = { args: [entry], selfSpawn: file, env: { PARENT: "private" } };
-const request = { file, args: [file, entry, "child"], envPairs: ["TEST=child", "JS2_WASI_SPAWN_FD=2147483646"] };
+const envPairs = ["TEST=child", "JS2_WASI_SPAWN_FD=2147483646"];
+const request = { file, args: [file, entry, "child"], envPairs, streams: ["ignore", "pipe", "pipe"] };
 
 describe("WASI commands with an explicit selfSpawn grant", () => {
-  it("uses Node's argument strings and preserves arbitrary bytes across partial reads", () => {
-    const module = { exports: {} as { spawn: (options: object) => { output: (Buffer | null)[] } } };
-    const chunks = [
-      Buffer.from('{"status":0,"signal":null,"pid":2,"out":3,"err":1}'),
-      Buffer.from([255]),
-      Buffer.from([0, 1]),
-      Buffer.from([128]),
-    ];
-    let sent;
+  it("asks with Node's argument strings, and not for what a child cannot have", () => {
+    let sent: object | undefined;
     const wasi = {
       encode: (s: string) => Buffer.from(s),
       decode: (s: Buffer) => s.toString(),
       BYTES_SIZE: 65536,
-      readBytes: () => chunks.shift(),
-      writeBytes: (_fd: number, bytes: Buffer) => {
-        sent = JSON.parse(bytes.toString());
-      },
+      readBytes: () => Buffer.from('{"pid":2,"first":8}'),
+      writeBytes: (_fd: number, bytes: Buffer) => (sent = JSON.parse(bytes.toString())),
     };
-    const wrap = { exports: {} };
+    const waitForEnd = (_options: object, pipes: object[], ending: number) => ({ pipes, ending });
+    const bindings: Record<string, object> = {
+      wasi,
+      uv: { UV_ENOTSUP: -95 },
+      "net/host-stream": {},
+      "process/synchronous": { waitForEnd },
+    };
     const library = {
       spawnDescriptor: 2147483646,
-      internalBinding: (id: string) => (id === "process_wrap" ? wrap.exports : wasi),
+      process: { execPath: file },
+      internalBinding: (id: string) => bindings[id],
     };
-    const requireBuiltin = Object.assign(() => ({ Buffer }), { library });
-    for (const [id, target] of [
-      ["process_wrap", wrap],
-      ["spawn_sync", module],
-    ] as const) {
-      new Function("module", "requireBuiltin", WASI_LIBRARY.runtime("bindings/" + id)!)(target, requireBuiltin);
+    for (const id of ["process/denial", "process/children"]) {
+      const made = { exports: {} };
+      new Function("module", "requireBuiltin", WASI_LIBRARY.runtime("bindings/" + id)!)(made, { library });
+      bindings[id] = made.exports;
     }
-    const options = { ...request, args: [file, entry, 0, undefined, true], stdio: Array(3).fill({ type: "pipe" }) };
-    expect(() => module.exports.spawn({ ...options, shell: true })).toThrow(
-      expect.objectContaining({ code: "ERR_ACCESS_DENIED" }),
-    );
+    const { runChild } = bindings["process/children"] as { runChild(options: object): object };
+    const stdio = [{ type: "ignore" }, { type: "pipe" }, { type: "inherit", fd: 2 }];
+    const options = { file, args: [file, entry, 0, undefined, true], envPairs, stdio };
+    expect(runChild({ ...options, detached: true })).toMatchObject({ error: -95, pid: 0 });
     expect(sent).toBeUndefined();
-    expect(module.exports.spawn(options).output).toEqual([null, Buffer.from([255, 0, 1]), Buffer.from([128])]);
-    expect(sent).toEqual({ ...request, args: [file, entry, "0", "undefined", "true"] });
+    expect(runChild(options)).toEqual({ pid: 2, pipes: [{ index: 1, descriptor: 9 }], ending: 11 });
+    expect(sent).toEqual({
+      file,
+      args: [file, entry, "0", "undefined", "true"],
+      envPairs,
+      streams: ["ignore", "pipe", 2],
+    });
   });
 
   it("returns a real child's status, isolated environment and separate streams", async () => {
-    const [header, output, error] = frames(await program(JSON.stringify(request)), command);
-    const reply = JSON.parse(header!);
-    expect(reply).toMatchObject({ status: 19, signal: null, out: output!.length, err: 1 });
-    expect(reply.pid).toBeGreaterThan(0);
+    const [header, output, error, ended] = frames(await program(JSON.stringify(request)), command);
+    expect(JSON.parse(header!)).toEqual({ pid: expect.any(Number), first: FIRST });
+    expect(JSON.parse(ended!)).toEqual({ status: 19, signal: null, leftInput: false });
     expect(output!.split("\0").sort()).toEqual(["", "JS2_WASI_EXEC_PATH=/bin/js2", "TEST=child"]);
     expect(error).toBe("!");
   });
@@ -78,10 +79,10 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
     const parent = (path: string) => program(JSON.stringify({ ...request, args: [file, path, "child"] }));
     const binary = await parent(name);
     const granted = { ...command, childPrograms };
-    expect(JSON.parse(frames(binary, granted)[0]!)).toMatchObject({ status: 37, signal: null });
+    expect(JSON.parse(frames(binary, granted)[3]!)).toMatchObject({ status: 37, signal: null });
     expect(JSON.parse(frames(binary, command)[0]!)).toMatchObject({ denied: true });
     expect(JSON.parse(frames(await parent("/jobs/../jobs/child.js"), granted)[0]!)).toMatchObject({ denied: true });
-    expect(frames(binary, { args: [entry], childPrograms })).toEqual(["", "", ""]);
+    expect(frames(binary, { args: [entry], childPrograms })).toEqual(["", "", "", ""]);
     for (const bad of [entry, "-e", "relative.js", "/bad\0path"])
       expect(() => runCommand(binary, { ...command, childPrograms: new Map([[bad, bytes]]) })).toThrow(/childPrograms/);
   });
@@ -96,7 +97,7 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
       );
       return frames(binary, { ...command, childEvaluations });
     };
-    const [header, output] = await launch([...execArgv, "argument"], cwd);
+    const [, output, , header] = await launch([...execArgv, "argument"], cwd);
     expect(JSON.parse(header!)).toMatchObject({ status: 19 });
     expect(output!.split("\0").sort()).toEqual([
       "",
@@ -114,7 +115,7 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
 
   it("has no endpoint by default, even with matching guest variables", async () => {
     const env = { JS2_WASI_EXEC_PATH: file, JS2_WASI_SPAWN_FD: "2147483646" };
-    expect(frames(await program(JSON.stringify(request)), { args: [entry], env })).toEqual(["", "", ""]);
+    expect(frames(await program(JSON.stringify(request)), { args: [entry], env })).toEqual(["", "", "", ""]);
   });
 
   it.each([
@@ -122,8 +123,8 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
     JSON.stringify({ ...request, file: "/bin/other" }),
     JSON.stringify({ ...request, args: [file, "/other.js", "child"] }),
     JSON.stringify({ ...request, args: [file, "-e", "child"] }),
-    JSON.stringify({ ...request, timeout: -1 }),
+    JSON.stringify({ ...request, streams: undefined }),
   ])("rejects a request outside the grant (%s)", async (message) => {
-    expect(JSON.parse(frames(await program(message), command)[0]!)).toEqual({ denied: true, out: 0, err: 0 });
+    expect(JSON.parse(frames(await program(message), command)[0]!)).toEqual({ denied: true });
   });
 });

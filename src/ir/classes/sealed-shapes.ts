@@ -9,30 +9,29 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { irClassTypeRef } from "../abi-bindings.js";
 import {
   IR_CLASS_SHAPE_CELL,
   type IrClassFieldDescriptor,
   type IrClassShape,
   type IrType,
+  PROTOTYPE_SLOT,
   irDynamic,
   irVal,
   irVec,
 } from "../core/types.js";
 import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
-import type { ArrayKind, ElementKind } from "../analysis/object-flow/proven-arrays.js";
+import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
 
-/** The header's one slot. No field slot has this name: theirs start with a dot. */
-export const PROTOTYPE_SLOT = "[[Prototype]]";
-export const slotOf = (key: string): string => `.${key}`;
-
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
+export const I64 = irVal({ kind: "i64" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
 export const CARRIER = irVal({ kind: "externref" });
@@ -93,6 +92,8 @@ export interface SealedShape extends StructShape {
 
 export interface SealedShapes {
   readonly header: IrClassShape;
+  /** Every sealed instance, known by nothing but the header. */
+  readonly root: SealedShape;
   readonly of: ReadonlyMap<SealedConstructor, SealedShape>;
   /** The arrays of a kind (`proven-array-forms.ts`). */
   arrayOf(kind: ArrayKind): StructShape;
@@ -134,7 +135,7 @@ function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[])
   return { kind: "dynamic", type: CARRIER };
 }
 
-const referenceTo = (
+export const referenceTo = (
   classId: IrClassId,
   target: () => StructShape,
   absent: FieldType["nullable"],
@@ -149,10 +150,13 @@ const referenceTo = (
 /** The slots of an array: its elements by index, and an ordinary array for the keys that are no dense index. */
 export const ELEMENTS_SLOT = "elements";
 export const OTHERS_SLOT = "others";
+/** (#10720) Beside a vector of int32s: a vector with the numbers that are none, or null. */
+export const FAR_SLOT = "far";
 /** An element of an array of numbers, and whatever else is a number or undefined. */
 export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undefined" } as const;
 const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;
 const OBJECT_OR_NULL = { kind: "object", type: CARRIER } as const;
+export const FAR_NUMBERS = { kind: "object", type: irVec(F64) } as const;
 
 /** What the vector holds for an element, by kind. */
 export const ELEMENT_TYPES: Readonly<Record<ElementKind, IrType>> = { number: F64, value: CARRIER, int32: I32 };
@@ -162,15 +166,21 @@ const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => (
   slots: new Map(),
 });
 
-function growingArrayShape(classId: IrClassId, element: IrType, header: IrClassShape): StructShape {
+function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClassShape): StructShape {
+  const element = ELEMENT_TYPES[kind];
   const elements = { kind: "elements", type: irVec(element), element } as const;
-  const fields = [HEADER, { name: ELEMENTS_SLOT, type: elements.type }, { name: OTHERS_SLOT, type: CARRIER }];
+  const hidden: [name: string, storage: HiddenStorage][] = [
+    [ELEMENTS_SLOT, elements],
+    [OTHERS_SLOT, OBJECT_OR_NULL],
+  ];
+  const fields: IrClassFieldDescriptor[] = hidden.map(([name, { type }]) => ({ name, type }));
+  if (kind === "int32") {
+    hidden.push([FAR_SLOT, FAR_NUMBERS]);
+    fields.push({ name: FAR_SLOT, type: FAR_NUMBERS.type, isReplaced: true });
+  }
   return {
-    shape: shapeOf(classId, "ProvenArray", fields, header),
-    slots: new Map<string, { readonly storage: HiddenStorage }>([
-      [ELEMENTS_SLOT, { storage: elements }],
-      [OTHERS_SLOT, { storage: OBJECT_OR_NULL }],
-    ]),
+    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields], header),
+    slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
   };
 }
 
@@ -197,21 +207,28 @@ export const headerShape = (parentId: IrUnitId): IrClassShape =>
 export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "arrayOf"> {
   const header = headerShape(parentId);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const growingArrays = {
-    number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),
-    value: growingArrayShape(arrayId(1), ELEMENT_TYPES.value, header),
+  const growing = (first: number) => ({
+    number: growingArrayShape(arrayId(first), "number", header),
+    value: growingArrayShape(arrayId(first + 1), "value", header),
+  });
+  const arrays = {
+    growing: {
+      ...growing(0),
+      int32: growingArrayShape(arrayId(7 + NUMBER_BUFFER_ELEMENTS.length), "int32", header),
+    },
+    fixed: {
+      number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
+      value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
+      int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+    },
+    dense: growing(5 + NUMBER_BUFFER_ELEMENTS.length),
   };
-  const fixedArrays = {
-    number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
-    value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
-    int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
-  };
-  const typedArrays = new Map(
+  const typed = new Map(
     NUMBER_BUFFER_ELEMENTS.map((element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)]),
   );
   const arrayOf = (kind: ArrayKind): StructShape => {
-    if (kind.form === "typed") return typedArrays.get(kind.elements)!;
-    return kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
+    if (kind.form === "typed") return typed.get(kind.elements)!;
+    return kind.form === "dense" ? arrays.dense[kind.elements] : arrays[kind.form][kind.elements];
   };
   return { header, arrayOf };
 }
@@ -222,10 +239,7 @@ export function sealedShapes(
   unitOf: (maker: SealedConstructor) => IrUnitId,
   parentId: IrUnitId,
 ): SealedShapes {
-  const {
-    constructors,
-    arrays: { exist },
-  } = facts;
+  const { constructors } = facts;
   const { header, arrayOf } = arrayShapes(parentId);
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([
@@ -261,9 +275,8 @@ export function sealedShapes(
       if (type.form === "fixed" && type.nullable === "both") return { kind: "dynamic", type: CARRIER };
       return referenceTo(array.shape.classId, () => array, type.nullable);
     }
-    // What the elements of these arrays give goes on into fields and variables.
     const isNumeric = type.kind === "number" || type.kind === "int32";
-    if (isNumeric && type.nullable === "undefined" && exist) return OPTIONAL_NUMBER;
+    if (isNumeric && type.nullable === "undefined") return OPTIONAL_NUMBER;
     if (isNumeric && type.nullable === "null") return NULLABLE_NUMBER;
     return storageOf(type, targetOf);
   };
@@ -280,13 +293,14 @@ export function sealedShapes(
     for (const [key, slot] of parent.slots)
       slots.set(key, { ...slot, declaredBy: slot.declaredBy ?? parent.shape, field: own.get(key) ?? slot.field });
     for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
-    const descriptors = [...slots].map(([key, slot]) => ({ name: slotOf(key), type: slot.storage.type }));
+    const descriptors = [...slots].map(([key, slot]) => ({ name: propertySlot(key), type: slot.storage.type }));
     shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });
   };
   for (const family of families) addShape(family, "SealedFamily", [...family.fields.values()], family.parent);
   for (const maker of constructors) addShape(maker, maker.layout.name, maker.layout.fields, familyOf([maker]));
   return {
     header,
+    root,
     of: new Map(constructors.map((maker) => [maker, shapes.get(maker)!])),
     arrayOf,
     storageOf: storage,

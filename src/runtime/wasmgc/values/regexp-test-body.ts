@@ -5,12 +5,13 @@
  * (`realm-regexp-replace.ts`), despite the module's name.
  */
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
-import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { GlobalHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { i32Const as int, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
   codePointStartInstrs,
+  matcherField,
   regExpFlagSet,
   regExpSearchCall,
   regExpSlotCount,
@@ -21,10 +22,6 @@ import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
 const i32 = { kind: "i32" } as const;
 const f64 = { kind: "f64" } as const;
-
-function field(local: number, typeIdx: TypeHandle, fieldIdx: number): NeutralInstr[] {
-  return [get(local), { op: "record.get", type: typeIdx, field: fieldIdx }];
-}
 
 interface RegExpLastIndexAccess {
   /** Read and coerce the receiver's lastIndex to Number. */
@@ -39,24 +36,33 @@ export interface RegExpBuiltinExecOperands extends RegExpSearchOperands {
   readonly units: TypeHandle;
 }
 
-/** Only the built-in Boolean matcher can discard the capture result of an authenticated indexed program. */
-export function indexedBooleanCaptureArray(
-  { regexp, carrier, words }: Pick<RegExpBuiltinExecOperands, "regexp" | "carrier" | "words">,
-  program: number,
-  emptyCaptures: number,
-  ordinary: NeutralInstr[],
+/** One bounded scratch array per realm, including both ends of group zero and any progress slots. */
+export const REGEXP_CAPTURE_WORDS = 32;
+
+function captureArray(
+  { regexp, carrier, words }: RegExpBuiltinExecOperands,
+  slots: number,
+  { scratch, emptyCaptures, local }: RegExpBuiltinExecOutput,
 ): NeutralInstr[] {
-  const indexedWithoutFlags = andThen(eqz(field(regexp, carrier, RE_FIELD_FLAGS)), [
-    ...field(regexp, carrier, RE_FIELD_PROG),
+  // Coercions precede this core. No user code runs until the bounds have been
+  // copied into results or consumed by the replacement template. The search
+  // initializes the active prefix on success and a miss never reads it.
+  const type = { kind: "ref", typeIdx: words } as const;
+  const ordinary = sel(
+    type,
+    [get(slots), int(REGEXP_CAPTURE_WORDS), { op: "i32.le_u" }],
+    [{ op: "global.get", index: scratch }],
+    [get(slots), { op: "sequence.new_default", type: words }],
+  );
+  if (emptyCaptures === undefined) return ordinary;
+  // Only an indexed Boolean test can discard the match bounds entirely.
+  const program = local("indexedProgram", type);
+  const indexedWithoutFlags = andThen(eqz(matcherField(regexp, carrier, RE_FIELD_FLAGS)), [
+    ...matcherField(regexp, carrier, RE_FIELD_PROG),
     set(program),
     ...hasIndexedAlternativeProgram(words, program),
   ]);
-  return sel(
-    { kind: "ref", typeIdx: words },
-    indexedWithoutFlags,
-    [{ op: "global.get", index: emptyCaptures }],
-    ordinary,
-  );
+  return sel(type, indexedWithoutFlags, [{ op: "global.get", index: emptyCaptures }], ordinary);
 }
 
 interface RegExpBuiltinExecOutput {
@@ -64,7 +70,8 @@ interface RegExpBuiltinExecOutput {
   prepare(...instructions: NeutralInstr[]): void;
   emit(...instructions: NeutralInstr[]): void;
   local(name: string, type: ValType): number;
-  acquireCaptures(slots: number): number;
+  readonly scratch: GlobalHandle;
+  readonly emptyCaptures?: GlobalHandle;
   readonly lastIndex: RegExpLastIndexAccess;
   /** (#9545) Records a match that the search from `start` on found. */
   readonly matchedFrom?: (start: readonly NeutralInstr[]) => readonly NeutralInstr[];
@@ -82,14 +89,14 @@ export interface RegExpBuiltinMatch {
  */
 export function emitRegExpBuiltinExec(
   operands: RegExpBuiltinExecOperands,
-  { prepare, emit, local, acquireCaptures, lastIndex, matchedFrom }: RegExpBuiltinExecOutput,
+  output: RegExpBuiltinExecOutput,
 ): RegExpBuiltinMatch {
+  const { prepare, emit, local, lastIndex, matchedFrom } = output;
   const { regexp, carrier, words } = operands;
   const slots = local("nslots", i32);
   prepare(...regExpSlotCount(regexp, carrier), set(slots));
-  // Every successful search fills the capture slots. A miss reads none and
-  // a replacement consumes all substitutions before the next search.
-  const captures = acquireCaptures(slots);
+  const captures = local("captures", { kind: "ref", typeIdx: words });
+  prepare(...captureArray(operands, slots, output), set(captures));
   const sticky = local("sticky", i32);
   prepare(...regExpFlagSet(regexp, carrier, RE_FLAG_Y), set(sticky));
   const stateful = local("gy", i32);

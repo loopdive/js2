@@ -7,15 +7,9 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import { iteratedArray, throwsForNullish } from "./proven-array-iteration.js";
-import {
-  type ElementRange,
-  GrowingArray,
-  growingArray,
-  type ProvenArray,
-  provenArray,
-  when,
-} from "./proven-array-forms.js";
+import { type ElementRange, GrowingArray, type ProvenArray, when } from "./proven-array-forms.js";
 import { number, numberKey } from "./proven-array-keys.js";
+import { growingArray, provenArray } from "./proven-array-views.js";
 import { type ArraySource, arrayToFill, growingStruct, growingVector } from "./proven-array-making.js";
 import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
 import { F64, I32, type SealedShapes } from "./sealed-shapes.js";
@@ -129,9 +123,12 @@ class JoinedArray {
     const before = joined.length();
     const after = (index: IrValueId) => builder.emitBinary("f64.add", before, index, F64);
     joined.setLength(after(count));
-    eachPresent(builder, array, start, count, (index, element) =>
-      joined.write(numberKey(builder, after(index)), this.#elements.into(element)),
-    );
+    const oneByOne = () =>
+      eachPresent(builder, array, start, count, (index, element) =>
+        joined.write(numberKey(builder, after(index)), this.#elements.into(element)),
+      );
+    if (made.elements === known.elements && array instanceof GrowingArray) joined.store(array, before, count, oneByOne);
+    else oneByOne();
   }
 }
 

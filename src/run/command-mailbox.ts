@@ -69,8 +69,8 @@ export function childPackets(load: Load) {
       at += count;
     }
   }
-  return (request: Uint8Array): Uint8Array[] => {
-    if (request[0] !== 255 || request.length < 5) return [Uint8Array.of(0)];
+  return (request: Uint8Array): Uint8Array => {
+    if (request[0] !== 255 || request.length < 5) return Uint8Array.of(0);
     const header = Buffer.alloc(4);
     header.writeUInt32LE(request.length);
     move(header, true);
@@ -80,7 +80,7 @@ export function childPackets(load: Load) {
     if (length === 0 || length > 65536) throw new Error("invalid child channel reply");
     const reply = Buffer.alloc(length);
     move(reply, false);
-    return [reply];
+    return reply;
   };
 }
 

@@ -6,13 +6,15 @@
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
-import { asVal } from "../core/types.js";
+import { returnsCallOf } from "../../shared/function-returns.js";
+import { asVal, irDynamic } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import type { SealedView } from "./sealed-facts.js";
+import { inPlaceCall } from "../functions/in-place-callback.js";
+import type { SealedArrayCall, SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, fromContent, intoContent, undefinedTest, valueType } from "./sealed-values.js";
+import { emptyContent, fromContent, intoContent, referenceStorage, undefinedTest, valueType } from "./sealed-values.js";
 
 /** What the slot of `local` holds, or undefined where it holds what the lowering gives it. */
 export function localStorage(
@@ -20,19 +22,48 @@ export function localStorage(
   facts: SealedView,
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
-  if (!api.isVariableDeclaration(local) || !api.isIdentifier(local.name) || local.type) return undefined;
-  const fn = api.findAncestor(local, api.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
-  if (!fn || hasOwnFrame(fn)) return undefined;
+  if (!api.isVariableDeclaration(local) || !api.isIdentifier(local.name) || local.type || !isInPlainFrame(local))
+    return undefined;
   const storage = typed(storageOf(facts.typeOfLocal(local)));
   // `undefined` would be a new instance here, for a name that mostly gets its value later.
   const isCostly = !local.initializer && storage?.kind === "reference" && storage.absent === "both";
   return isCostly ? undefined : storage;
 }
 
+/**
+ * What holds the value that the arms of `expr` join in, or undefined where that is the dynamic value. `undefined` beside
+ * null would be a new instance, and a call that is returned from there would need its frame to change its result.
+ */
+export function joinStorage(
+  expr: ts.Expression,
+  { typeOf }: SealedView,
+  { storageOf }: SealedShapes,
+): SlotStorage | undefined {
+  if (!isInPlainFrame(expr) || returnsCallOf(expr)) return undefined;
+  const storage = typed(storageOf(typeOf(expr)));
+  return storage?.kind === "reference" && storage.absent === "both" ? undefined : storage;
+}
+
 /** The frame of an async function or a generator keeps its slots in the types it knows. */
 const hasOwnFrame = (fn: ts.SignatureDeclaration): boolean =>
   (fn as ts.FunctionLikeDeclaration).asteriskToken !== undefined ||
   api.getModifiers(fn as ts.MethodDeclaration)?.length! > 0;
+
+/** (#10780) What may run in place of its call has the frame around that. */
+const isInPlainFrame = (node: ts.Node): boolean => {
+  const fn = api.findAncestor(node, api.isFunctionLike);
+  return fn !== undefined && !hasOwnFrame(fn) && (inPlaceCall(fn) === undefined || isInPlainFrame(fn.parent));
+};
+
+/** (#10780) What holds the answer of a function that `call`, a method of a proven array, runs for the elements. */
+export function answerStorage(
+  call: ts.CallExpression,
+  { answer }: SealedArrayCall,
+  { storageOf }: SealedShapes,
+): SlotStorage | undefined {
+  const storage = typed(storageOf(answer));
+  return storage?.kind === "reference" && !isInPlainFrame(call) ? undefined : storage;
+}
 
 /** A string or a dynamic value has a representation of its own already. */
 export const typed = (storage: SlotStorage): SlotStorage | undefined =>
@@ -112,6 +143,18 @@ export const writeSealedLocal = (
   value: IrValueId,
 ): void => builder.emitSlotWrite(slotIndex, intoContent(builder, value, content));
 
+/** (#9698) Puts a dynamic value in a slot and gives its reads. One made of a reference to an instance stays that. */
+export function keepDynamic(builder: IrFunctionBuilder, name: string, value: IrValueId): () => IrValueId {
+  const content = referenceStorage(builder, value);
+  if (content) {
+    const { slotIndex } = declareSealedLocal(builder, name, content, value);
+    return () => readSealedLocal(builder, slotIndex, content);
+  }
+  const slotIndex = builder.declareSlot(name, { kind: "externref" });
+  builder.emitSlotWrite(slotIndex, value);
+  return () => builder.emitSlotReadAs(slotIndex, irDynamic());
+}
+
 /**
  * (#9115) What the parameter holds, where the facts give it a type of its own. One with a default gets its value from the
  * code of the entry, and one that a function inside shares lives in the cell that function knows.
@@ -121,8 +164,8 @@ export function parameterStorage(
   { typeOfLocal }: SealedView,
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
-  const { name, initializer, dotDotDotToken, type, parent } = parameter;
-  if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || hasOwnFrame(parent)) return undefined;
+  const { name, initializer, dotDotDotToken, type } = parameter;
+  if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || !isInPlainFrame(parameter)) return undefined;
   const storage = typed(storageOf(typeOfLocal(parameter)));
   // The dynamic value of a Boolean is no allocation, and most uses take that.
   return storage?.kind === "boolean" ? undefined : storage;
@@ -146,8 +189,7 @@ export function hoistedVarStorage(
     api.isIdentifier(each.name) &&
     !each.type &&
     enclosingFunctionBody(each) === body;
-  if (declarations.length === 0 || !declarations.every(isVar) || hasOwnFrame(body.parent as ts.SignatureDeclaration))
-    return undefined;
+  if (declarations.length === 0 || !declarations.every(isVar) || !isInPlainFrame(body)) return undefined;
   const type = typeOfLocal(declarations[0]!);
   // Where null is a value too, undefined would be an instance of its own.
   if (type.nullable === "null" || type.nullable === "both") return undefined;

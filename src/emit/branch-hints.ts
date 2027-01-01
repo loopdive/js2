@@ -329,9 +329,13 @@ export function applyStaticBranchHints(binary: Uint8Array, target: "linear" | "w
 }
 
 /** The module without its hints, which are those of the compiler and of an earlier optimizer run. */
-export function withoutBranchHints(binary: Uint8Array) {
+export const withoutBranchHints = (binary: Uint8Array): Uint8Array => withoutCustom(binary, BRANCH_HINT_SECTION);
+/** The module without the names of its functions. */
+export const withoutNames = (binary: Uint8Array): Uint8Array => withoutCustom(binary, "name");
+
+function withoutCustom(binary: Uint8Array, name: string): Uint8Array {
   const parts = sections(binary.subarray(8));
-  const kept = parts.filter(({ id, payload }) => id !== 0 || customName(payload) !== BRANCH_HINT_SECTION);
+  const kept = parts.filter(({ id, payload }) => id !== 0 || customName(payload) !== name);
   if (kept.length === parts.length) return binary;
   const out = new WasmEncoder();
   out.bytes(binary.subarray(0, 8));

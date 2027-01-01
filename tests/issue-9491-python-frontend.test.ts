@@ -16,6 +16,12 @@ const FIXTURES = [
   "algorithms",
   "angles",
   "classes",
+  "data-classes",
+  "deques",
+  "counters",
+  "asdict",
+  "enums",
+  "functools-functions",
   "dictionaries",
   "exceptions",
   "iteration-rules",
@@ -27,11 +33,15 @@ const FIXTURES = [
   "library-arguments",
   "own-exceptions",
   "sets",
+  "math-functions",
+  "itertools-functions",
+  "lambdas",
   "known-values",
   "library",
   "numbers",
   "optionals",
   "tuples",
+  "long-tuples",
   "unions",
 ];
 const NODE = `class Node:
@@ -114,6 +124,11 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
   });
 });
 
+it.each(["linear", "wasmgc"] as const)("writes complete Unicode literals on %s", async (backend) => {
+  const binary = compilePython("print('😀', 'α', sep='🕊', end='🚀')", { backend });
+  expect(await runPython(binary)).toMatchObject({ output: "😀🕊α🚀", error: undefined });
+});
+
 it("refuses what it would not run as Python does", () => {
   const refusals: Record<string, RegExp> = {
     "if 1 > 2:\n    x = 1\nprint(x)": /line 3, column 7: 'x' may have no value here/,
@@ -130,10 +145,10 @@ it("refuses what it would not run as Python does", () => {
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
-    "print('😀')": /characters beyond U\+FFFF/,
+    "print(len('😀'))": /characters beyond U\+FFFF/,
     "class A(B):\n    pass": /extends another one is not supported/,
     "class A:\n    count = 0": /a value of the class itself is not supported/,
-    "class A:\n    def __eq__(self, other: 'A') -> bool:\n        return True": /'__eq__' is not supported/,
+    "class A:\n    def __ne__(self, other: 'A') -> bool:\n        return True": /'__ne__' is not supported/,
     "class A:\n    def __init__(self, n: int):\n        if n:\n            self.x = n":
       /'self.x' may have no value here/,
     "class A:\n    def __init__(self):\n        self.show()\n        self.x = 1\n    def show(self):\n        print(self.x)":
@@ -148,7 +163,7 @@ it("refuses what it would not run as Python does", () => {
     "class A:\n    def f(self) -> int:\n        return __g()": /the function '_A__g' is not defined or not supported/,
     "print(len('a'))\nlen = 5": /'len' is a variable, no function/,
     "class A:\n    def list(self) -> int:\n        return 1\n    def all(self) -> list[int]:\n        return [1]":
-      /'list' can be the method of the class here/,
+      /'list' can be a member of the class here/,
     "list = 3\nx: list[int] = [1]": /the program gives 'list' another meaning/,
     "class A:\n    'a' if print('hi') else 'b'": /code in a class is not supported/,
     [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,

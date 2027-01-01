@@ -13,6 +13,9 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
+layer-budget-allow-built-ins:
+  count: 310
+  reason: "2027-01-01: Request and Response lack a transport. The three protocols share byte decoding, cancellation and response construction. Removing existing APIs would break callers."
 sprint: current
 related: [9351, 9832, 10402, 10480]
 ---

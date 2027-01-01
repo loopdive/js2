@@ -96,7 +96,9 @@ export const popularSpecs = {
     (p, s) => p.decodeHTML(s).length,
     true,
   ),
-  glob: probe("glob.escape(path).length", ["a*b", "plain.js", "a?b*"], (p, s) => p.escape(s).length, true),
+  glob: privateNodeSpec(
+    probe("glob.escape(path).length", ["a*b", "plain.js", "a?b*"], (p, s) => p.escape(s).length, true),
+  ),
   "escape-string-regexp": probe("escapeStringRegexp(text).length", ["[a]", "foo+bar", "."], (p, s) => p(s).length),
   "json-schema-traverse": probe("traverse(schema, visitor)", ["a", "first", "last"], (p, s) => {
     let n = 0;
@@ -105,15 +107,17 @@ export const popularSpecs = {
     });
     return n;
   }),
-  "readable-stream": probe(
-    "PassThrough.write and read",
-    ["a", "bytes", "sample"],
-    (p, s) => {
-      const x = new p.PassThrough();
-      x.write(s);
-      return x.read().length;
-    },
-    true,
+  "readable-stream": privateNodeSpec(
+    probe(
+      "PassThrough.write and read",
+      ["a", "bytes", "sample"],
+      (p, s) => {
+        const x = new p.PassThrough();
+        x.write(s);
+        return x.read().length;
+      },
+      true,
+    ),
   ),
   // The published entry initializes read-wasm.js, which requires fs even for SourceNode (#10279).
   "source-map": Object.freeze({
@@ -126,8 +130,10 @@ export const popularSpecs = {
       true,
     ),
   }),
-  which: probe("which.sync(command, {nothrow:true})", ["node", "js2-nonexistent-xyz", "npm"], (p, s) =>
-    Number(Boolean(p.sync(s, { nothrow: true }))),
+  which: besideShell(
+    probe("which.sync(command, {nothrow:true,path})", ["sh", "js2-nonexistent-xyz", "ls"], (p, s) =>
+      Number(Boolean(p.sync(s, { nothrow: true, path: "/bin" }))),
+    ),
   ),
   "react-is": probe("isValidElementType(type)", ["div", "", "main"], (p, s) => Number(p.isValidElementType(s || null))),
   postcss: privateNodeSpec(
@@ -160,22 +166,26 @@ export const popularSpecs = {
   "color-convert": probe("hex.rgb(text)[0]", ["FF0011", "003300", "abc"], (p, s) => p.hex.rgb(s)[0]),
   "glob-parent": probe("globParent(pattern).length", ["src/*", "public/js/*.js", "*.md"], (p, s) => p(s).length),
   "mime-types": probe("lookup(file).length", ["a.txt", "file.html", "x.json"], (p, s) => p.lookup(s).length),
-  ws: probe(
-    "WebSocketServer.shouldHandle(request)",
-    ["/ws", "/ws?a=3", "/other"],
-    (p, s) => Number(new p.WebSocketServer({ noServer: true, path: "/ws" }).shouldHandle({ url: s })),
-    true,
+  ws: privateNodeSpec(
+    probe(
+      "WebSocketServer.shouldHandle(request)",
+      ["/ws", "/ws?a=3", "/other"],
+      (p, s) => Number(new p.WebSocketServer({ noServer: true, path: "/ws" }).shouldHandle({ url: s })),
+      true,
+    ),
   ),
   "magic-string": probe(
     "MagicString.append().toString()",
     ["x", "123", "hello"],
     (p, s) => new p(s).append(";").toString().length,
   ),
-  isexe: probe(
-    "isexe.sync(path)",
-    ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
-    (p, s) => Number(p.sync(s, { ignoreErrors: true })),
-    true,
+  isexe: besideShell(
+    probe(
+      "isexe.sync(path)",
+      ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
+      (p, s) => Number(p.sync(s, { ignoreErrors: true })),
+      true,
+    ),
   ),
   "path-key": probe("pathKey({env,platform})", ["PATH", "Path", "path"], (p, s) =>
     p({ platform: "win32", env: { [s]: "bin" } }).charCodeAt(0),
@@ -186,16 +196,14 @@ export const popularSpecs = {
     (p, s) => p.customRandom("ab", Number(s), (n) => new Uint8Array(n))().length,
     true,
   ),
-  "find-up": Object.freeze({
-    platform: "node",
-    privateFs: true,
-    ...probe(
+  "find-up": privateNodeSpec(
+    probe(
       "findUpSync(file)",
       ["package.json", "js2-missing-file", "node_modules"],
       (p, s) => Number(Boolean(p.findUpSync(s))),
       true,
     ),
-  }),
+  ),
   "@babel/parser": probe(
     "parseExpression(text).end",
     ["a+b", "x", "foo(42)"],
@@ -220,4 +228,9 @@ export const popularSpecs = {
 /** Package entries and performance drivers share the same instance-local Node modules. */
 export function privateNodeSpec(spec) {
   return Object.freeze({ ...spec, privateFs: true, platform: "node" });
+}
+
+/** (#10743) The driver first puts these two programs, which Node finds on the machine, into its own filesystem. */
+function besideShell(spec) {
+  return privateNodeSpec({ ...spec, guestExecutables: ["/bin/sh", "/bin/ls"] });
 }

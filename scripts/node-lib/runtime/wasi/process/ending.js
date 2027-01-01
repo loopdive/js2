@@ -15,19 +15,6 @@ module.exports = function watchEnd(requireBuiltin, createEntry) {
       exitCommand(code);
     }
   });
-  if (library.ipcDescriptor !== undefined && library.process.env.NODE_CHANNEL_FD) {
-    const { env } = library.process;
-    const fd = Number(env.NODE_CHANNEL_FD);
-    library.ipcFd = fd;
-    const mode = env.NODE_CHANNEL_SERIALIZATION_MODE;
-    delete env.NODE_CHANNEL_FD;
-    delete env.NODE_CHANNEL_SERIALIZATION_MODE;
-    requireBuiltin("child_process")._forkChild(fd, mode);
-    if (env.NODE_UNIQUE_ID) {
-      requireBuiltin("cluster")._setupWorker();
-      delete env.NODE_UNIQUE_ID;
-    }
-  }
   // Behind the script, which is no entry: it is a module that the program loads.
   setImmediate(() => library.enter(() => {}));
 };

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9324) The method names that a program spells for a call by a parameter: with `pick("trim")` as the only call of
+ * (#9324) The names that a program passes for a parameter: with `pick("trim")` as the only call of
  * `function pick(name) { return (text) => text[name](); }`, `name` is always `"trim"`, as if it stood in the brackets.
  */
 import type ts from "typescript";
@@ -17,7 +17,7 @@ import { hasModifier } from "./source-index.js";
 
 type SymbolOf = (name: ts.Identifier) => ts.Symbol | undefined;
 
-/** The most names that count as spelled: the call tests for each of them, and more would cost more than they give. */
+/** The most names that count as spelled: an access tests for each of them, and more would cost more than they give. */
 const MOST_NAMES = 8;
 
 /** Whether `key` is the computed name of a called method: `object[key](…)`. The method itself goes nowhere else. */
@@ -75,9 +75,16 @@ function namesPassedFor(parameter: ts.ParameterDeclaration, symbolOf: SymbolOf):
 
 const passedNames = new WeakMap<ts.ParameterDeclaration, readonly string[]>();
 
-/** The names that the source spells for the called method `object[key](…)`, where `key` is a parameter; else none. */
-export function spelledMethodNames(key: ts.Expression, symbolOf: SymbolOf): readonly string[] {
-  if (!api.isIdentifier(key) || !namesCalledMethod(key)) return [];
+/**
+ * (#9190) `namesPassed` for the called method `object[key](…)` alone, which a build with `guardKeys` takes for spelled:
+ * what another access finds could be handed on.
+ */
+export const spelledMethodNames = (key: ts.Expression, symbolOf: SymbolOf): readonly string[] =>
+  namesCalledMethod(key) ? namesPassed(key, symbolOf) : [];
+
+/** The names that the source passes for `key`, where that is a parameter; else none. */
+export function namesPassed(key: ts.Expression, symbolOf: SymbolOf): readonly string[] {
+  if (!api.isIdentifier(key)) return [];
   const declarations = symbolOf(key)?.declarations ?? [];
   const [parameter] = declarations;
   if (declarations.length !== 1 || !api.isParameter(parameter!) || !api.isIdentifier(parameter.name)) return [];

@@ -94,6 +94,9 @@ export interface OptimizeOptions {
   preserveNames?: boolean;
   /** Optional offline profile for the final optimized Wasm. Preserves function names. */
   wasmBranchProfile?: WasmBranchProfile;
+  /** (#10701) Runs the program on sample data, given the exports of a new instance. Code that runs often there is kept
+   * together, and code that never runs is moved away. The module must not have imports. */
+  train?: (exports: WebAssembly.Exports) => void;
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
   /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
@@ -351,6 +354,7 @@ async function withExactTypeTests(result: OptimizeResult, options: OptimizeOptio
 }
 
 async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  if (options.train) return withTraining(result, options, options.train);
   const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
   if (profile === undefined && contexts === undefined) return withUntrainedHints(result, options);
 
@@ -375,6 +379,33 @@ async function withBranchHints(result: OptimizeResult, options: OptimizeOptions)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return warn(`Wasm branch profile was not applied: ${reason.slice(0, 320)}`);
+  }
+}
+
+/** (#10701) Orders the code by what a training run does. Where that fails, the module ships as it would without one. */
+async function withTraining(
+  result: OptimizeResult,
+  options: OptimizeOptions,
+  run: NonNullable<OptimizeOptions["train"]>,
+): Promise<OptimizeResult> {
+  const { withoutNames } = await import("./emit/branch-hints.js");
+  const finished = (ordered: OptimizeResult): OptimizeResult =>
+    options.preserveNames ? ordered : { ...ordered, binary: withoutNames(ordered.binary) };
+  if (!result.optimized) return finished(result);
+  try {
+    const { orderedByTraining } = await import("./emit/branch-training.js");
+    // The places of a source map would move with the code, so a build with one only gets hints.
+    const ordered = orderedByTraining(result.binary, run, {
+      outlineCold: !options.sourceMap,
+      inlineHot: !options.sourceMap && !buildLimits(options.prefer).shrinks,
+    });
+    if (validateEmittedBinary(ordered.binary).valid) return finished(withHints(result, ordered));
+    throw new Error("the ordered module is not valid");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const message = `The training run was not used: ${reason.slice(0, 320)}`;
+    const warning = result.warning ? result.warning + "\n" + message : message;
+    return finished({ ...(await withUntrainedHints(result, options)), warning });
   }
 }
 
@@ -444,7 +475,9 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
   const gc = options.gc !== false;
   const referenceTypes = options.referenceTypes !== false;
   const exceptionHandling = options.exceptionHandling !== false;
-  const preserveNames = options.preserveNames === true || options.wasmBranchProfile !== undefined;
+  // The profile and a training run find a function by its name.
+  const preserveNames =
+    options.preserveNames === true || options.wasmBranchProfile !== undefined || options.train !== undefined;
   // Out here, a preference it does not know reaches the caller; the fallbacks below catch what a backend throws.
   const run = optimizerRun(options);
 
@@ -670,34 +703,20 @@ function optimizeWithBinaryenModule(
 const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
 
 /**
- * (#6985) Keep the compiler's module-init chunks out of Binaryen's FULL
- * inliner. A large module initializer is deliberately emitted as bounded
- * `__module_init_chunk_*` helpers (`shared/module-init-chunk-plan.ts`, whose
- * prefix this pattern mirrors), but each chunk has exactly one caller and
- * Binaryen's one-caller rule (`-ocimfs`, unlimited by default) inlines every
- * one of them back. lodash-es then re-optimized a 985 KB `__module_init` in
- * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
- * with the chunks kept opaque. Initializers run once, so the call boundary
- * costs nothing measurable. The same pattern keeps explicitly outlined
- * `__module_cold_chunk_*` tails out of hot frames.
- *
- * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
- * only compares strings. Inlined, it takes string equality past the 500 bytes
- * up to which V8 inlines a function, and most comparisons end before it.
- * (#10125) The write to an element that an array does not hold yet does the same
- * to every write by an index, most of which replace an element.
- * (#10382) Each shared built-in has one caller, the realm dispatcher. Folding
- * their algorithms back into it undoes #8455: even a bound call on Zod then
- * enters a 425 KB function with 1,558 locals. Keep the dispatcher eligible.
- *
- * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
- * passes, run in command order. A module without such a function matches nothing.
+ * Binaryen can fully inline a function with one caller regardless of size.
+ * Run one pass per pattern before `-O<level>` to preserve these boundaries.
  */
-const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill", "__realm_builtin:*"];
-const NO_FULL_INLINE_ARGS = NO_FULL_INLINE.flatMap((pattern) => [
-  "--no-full-inline",
-  `--pass-arg=no-full-inline@${pattern}`,
-]);
+const NO_FULL_INLINE_ARGS = [
+  // (#6985) Rejoining init chunks took 402 s instead of 72 s. Keep cold tails separate too.
+  "__module_*_chunk_*",
+  // (#8493, #10125) Keep common string comparisons and array updates small enough to inline.
+  "__same_bytes",
+  "native-realm:arrays:dense:fill",
+  // (#10382) Keep the shared built-ins out of their dispatcher, which remains eligible.
+  "__realm_builtin:*",
+  // (#10671) Until the first proxy link, the live flag and a tag test suffice.
+  "*:source-objects:helper:proxy-walk",
+].flatMap((pattern) => ["--no-full-inline", `--pass-arg=no-full-inline@${pattern}`]);
 
 /**
  * (#6732) Reduce a failed `wasm-opt` run to the lines a reader can act on.
@@ -758,7 +777,8 @@ function writeSourceMap(n: NodeImports, path: string, text: string): void {
  * source; here it belongs to the code before it in its function, as everywhere (`encodePositionedInstrs`).
  */
 function readOptimized({ n, sourceMap }: WasmOptCli, path: string): Pick<OptimizeResult, "binary" | "sourceMap"> {
-  const binary = new Uint8Array(n.readFileSync(path));
+  // Keep the file buffer for native indexOf during the instruction scan.
+  const binary = n.readFileSync(path);
   if (!sourceMap) return { binary };
   const starts = Array.from(emittedFunctionBodies(binary), (body) => ({
     wasmOffset: body.byteOffset - binary.byteOffset,
@@ -778,8 +798,8 @@ function readOptimized({ n, sourceMap }: WasmOptCli, path: string): Pick<Optimiz
  * text and re-assemble it with no passes. A module without one (pre-scan
  * miss, or printed text with nothing to rewrite) keeps its bytes exactly.
  *
- * Failure policy. The structural pre-scan has no known false positive, so a
- * hit means the optimized bytes almost certainly trap on Node 22. If the
+ * Failure policy. A hit means a ref-typed try_table or an instruction
+ * that the pre-scan cannot decode. In either case, if the
  * print OR the re-assembly then fails or times out, ship the unoptimized
  * input with `warning` set (and `timedOut` on a timeout). That costs size,
  * but the result is correct on every engine.
@@ -800,6 +820,8 @@ function reshapeOptimizedTryTables(
   const optimized = readOptimized(cli, outputPath);
   const ok = (result: typeof optimized): OptimizeResult => ({
     ...result,
+    // Preserve Uint8Array slice semantics at the public boundary.
+    binary: new Uint8Array(result.binary),
     optimized: true,
     ...(warning ? { warning } : {}),
   });

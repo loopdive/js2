@@ -4,7 +4,7 @@
  * what reaches them over all of their calls. (#9117) A function object that a helper makes for each of its calls has a
  * body for each: one text is then several functions, told apart by the call.
  */
-import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
 import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import {
@@ -21,12 +21,14 @@ import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { join, type Known, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject } from "../analysis/object-flow/objects.js";
+import { join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { hasModifier } from "../analysis/object-flow/source-index.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
 import { useOfClass } from "./local-classes.js";
+import { isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -47,6 +49,7 @@ export interface CodeFacts {
   receivesObject(fn: ts.Node): boolean;
   /** `SourceJoin.replacesBody`. */
   replacesBody(fn: ts.Node): boolean;
+  isStruct(object: AbstractObject): boolean;
   readonly privateNames: Pick<PrivateNames, "isFixed" | "isFixedIn">;
 }
 
@@ -77,6 +80,8 @@ export interface SealedCallable {
 export interface Callables {
   /** The function, or the constructor of the class. */
   of(made: AbstractObject): SealedCallable | undefined;
+  /** What `super(…)` runs in the constructor of the class: "none" where no parent has code. */
+  ofParent(made: AbstractObject): SealedCallable | "none" | undefined;
   /** (#9530) The code of the class's instance fields, which `super(…)` runs once the parent is done. */
   fieldsOf(node: ts.ClassLikeDeclaration): SealedCallable | undefined;
 }
@@ -142,17 +147,19 @@ export function sealedCallables(
   const constructorOf = (made: AbstractObject, node: ts.ClassLikeDeclaration): SealedCallable | undefined => {
     const own = fieldsOf(node);
     if (!classHeritage(node)) return own;
+    const before = ofParent(made);
+    if (!own || !before) return undefined;
+    return before === "none" ? own : { ...own, parameters: before.parameters, before };
+  };
+  const ofParent = (made: AbstractObject): SealedCallable | "none" | undefined => {
     const parent = parentOf(made);
-    const before = parent && of(parent);
-    return own && before && { ...own, parameters: before.parameters, before };
+    if (!parent || !hasNoCode(parent)) return parent && of(parent);
+    return classHeritage(parent.origin.at as ts.ClassLikeDeclaration) ? ofParent(parent) : "none";
   };
 
   /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
-  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean => {
-    if (!leadingSuper(fn)) return true;
-    const parent = parentOf(made);
-    return parent !== undefined && of(parent) !== undefined;
-  };
+  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean =>
+    !leadingSuper(fn) || ofParent(made) !== undefined;
 
   const of = (made: AbstractObject): SealedCallable | undefined => {
     if (found.has(made)) return found.get(made);
@@ -167,7 +174,13 @@ export function sealedCallables(
     }
     return found.get(made);
   };
-  return { of, fieldsOf };
+  return { of, ofParent, fieldsOf };
+}
+
+/** Whether the class has neither a constructor nor fields, so that only its parents run code for a new instance. */
+export function hasNoCode({ origin: { at } }: AbstractObject): boolean {
+  const code = codeOf(at as ts.Node);
+  return api.isClassLike(code) && classFields(code, "instance").length === 0;
 }
 
 /** The class of the file that another one has as its parent for good. */
@@ -198,7 +211,7 @@ export function hasPlainBody(made: AbstractObject, known: KnownTypes, code: Code
 export const isNothing = ({ types, open }: Known): boolean => !open && [...types].every((type) => type === "undefined");
 
 const canRunDirectly = (fn: SealedFunction, isApart: boolean, code: CodeFacts): boolean =>
-  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && makesFunctions(fn.body));
+  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && holds(fn.body, hasOneUnit));
 
 /** Whether the body for direct calls is never the function object's. */
 const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolean =>
@@ -211,12 +224,23 @@ const readsThis = (fn: SealedFunction): boolean =>
 const startsWithFields = (fn: SealedFunction): boolean =>
   isClassConstructor(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
 
-/** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
-const makesFunctions = (code: ts.Node): boolean => nodesOf(code, isFunctionOrClass).length > 0;
+/** Whether several bodies with the function in their text can each make its own: it is neither async nor a generator. */
+const canHaveCopies = (node: ts.Node): boolean =>
+  (api.isFunctionDeclaration(node) || api.isFunctionExpression(node) || api.isArrowFunction(node)) &&
+  !node.asteriskToken &&
+  !node.modifiers?.length;
+
+/** (#9664) Whether only one body can hold the function or class. */
+const hasOneUnit = (node: ts.Node): boolean => isFunctionOrClass(node) && !canHaveCopies(node);
+
+const holds = (code: ts.Node, isOne: (node: ts.Node) => boolean): boolean => nodesOf(code, isOne).length > 0;
 
 const isFunctionOrClass = (node: ts.Node): boolean => api.isFunctionLike(node) || api.isClassLike(node);
 
-const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
+const refersTo = (node: ts.Node, name: string): boolean =>
+  api.isIdentifier(node) && node.text === name && !isNonReferenceName(node);
+
+const isArguments = (node: ts.Node): boolean => refersTo(node, "arguments");
 
 /**
  * Whether the function's body can be one of its own: it takes its parameters as they come, closes over nothing but the
@@ -226,7 +250,7 @@ function isTypable(fn: ts.Node, known: KnownTypes, { privateNames, replacesBody 
   return (
     (hasNoOwnScope(fn) || (isClassCode(fn, known) && hasFixedNames(fn, privateNames))) &&
     !fn.asteriskToken &&
-    !fn.modifiers?.length &&
+    !hasModifier(fn, api.ModifierFlags.Async | api.ModifierFlags.Static) &&
     !replacesBody(fn) &&
     fn.parameters.every(
       (parameter) =>
@@ -251,7 +275,7 @@ function isTypableClass(
     !modifiers?.length &&
     (!initializer ||
       (hasFixedNames(initializer, privateNames) &&
-        !makesFunctions(initializer) &&
+        !holds(initializer, isFunctionOrClass) &&
         nodesOf(initializer, isSuper).length === 0 &&
         ownNodesOf(initializer, looksAtItsCall).length === 0 &&
         closesOverNothing(initializer, node, known)));
@@ -295,9 +319,14 @@ function hasPlainDefault(
   return nodesOf(initializer, needsMore).length === 0;
 }
 
-/** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
-const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
-  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
+/** Whether the code uses no name that belongs to the function alone, as that of a function expression, and no call around makes it. */
+const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction => {
+  if (!api.isFunctionExpression(fn)) return api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
+  const { name, parameters, body } = fn;
+  return (
+    !name || [...parameters, body].every((code) => nodesOf(code, (node) => refersTo(node, name.text)).length === 0)
+  );
+};
 
 function isClassCode(fn: ts.Node, known: KnownTypes): fn is ClassCode & { readonly body: ts.Block } {
   if (!(api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) || !fn.body) return false;

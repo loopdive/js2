@@ -7,7 +7,7 @@ import { afterAll, expect, it } from "vitest";
 import { evaluation } from "../scripts/node-tests/eval-command.mts";
 import { resolveProject } from "../src/project-resolution.js";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
-import { frames, program } from "./helpers/command-frames.js";
+import { frames, launch as launchRequest } from "./helpers/command-frames.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-syntax-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -115,12 +115,14 @@ async function compareWithNode(cases: string[][]) {
   const file = "/bin/js2";
   for (const { cwd, execArgv } of children) {
     const native = spawnSync(process.execPath, execArgv, { cwd: root, encoding: "utf8" });
-    const request = await program(JSON.stringify({ file, cwd, args: [file, ...execArgv], envPairs: [] }));
+    const request = await launchRequest({ file, cwd, args: [file, ...execArgv], envPairs: [] });
     const syntax = execArgv[0] === "--input-type=commonjs";
     expect(native.status, native.stderr).toBe(syntax ? 1 : 0);
     for (const { command } of programs) {
-      const [header, data] = frames(request, command);
-      expect(JSON.parse(header!)).toMatchObject({ status: native.status, ...(syntax ? { out: 0 } : { err: 0 }) });
+      const [, out, err, header] = frames(request, command);
+      expect(JSON.parse(header!)).toMatchObject({ status: native.status });
+      expect(syntax ? out : err).toBe("");
+      const data = syntax ? err : out;
       if (syntax) {
         expect(data).toContain("SyntaxError: Cannot use 'import.meta' outside a module");
         expect(native.stderr).toContain(data!.trim());

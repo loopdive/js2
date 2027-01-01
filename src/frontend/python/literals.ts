@@ -1,18 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Lists and dictionaries as the program writes them out, whose values can be of several types. */
 import { commonType } from "./common-types.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { isDict, newDict, setItem } from "./dictionaries.js";
+import { type DictName, isDict, isPlainDict, newDict, setItem } from "./dictionaries.js";
+import { isDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
+import { COLLECTIONS_MODULE } from "./library.js";
+import { functionOfLibrary } from "./library-calls.js";
 import { newList } from "./lists.js";
 import { emptyDictType, emptyListType } from "./empty-literals.js";
-import { lengthened, widest } from "./open-types.js";
-import { isOptional, withoutNothing } from "./optionals.js";
-import { isSet, isSetName } from "./sets.js";
+import { lengthened } from "./open-types.js";
+import { isOptional, NONE, nothingOf, withoutNothing } from "./optionals.js";
+import type { GenericFunction } from "./generic.js";
+import { isSet, isSetName, type SetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
-import { INTEGER, isList, listOf, OBJECT, type ValueType } from "./types.js";
+import { isList, listOf, type ValueType } from "./types.js";
 import { adapted, isAny, isUnion } from "./unions.js";
 
 /** What engines let one instruction take off the stack. */
@@ -20,30 +24,56 @@ export const MAX_ELEMENTS = 10_000;
 
 /** The expressions that can need a type from the context. */
 const LITERALS: ReadonlySet<Expression["kind"]> = new Set(["list", "dict", "set", "tuple", "none"]);
-export const isLiteral = (expression: Expression): boolean => LITERALS.has(expression.kind) || isEmptySet(expression);
+export const isLiteral = (body: PythonBody, expression: Expression): boolean =>
+  LITERALS.has(expression.kind) || emptyCallOf(body, expression) !== undefined;
 
-/** `set()` or `frozenset()` */
-export const isEmptySet = (expression: Expression): expression is ExpressionOf<"call"> =>
-  expression.kind === "call" &&
-  expression.callee.kind === "name" &&
-  isSetName(expression.callee.name) &&
-  !expression.args.length &&
-  !expression.keywords.length;
+/** The classes of containers that a program calls by their names, not by a literal. */
+export type ClassName = SetName | DictName | "deque";
 
-export const isEmpty = (expression: Expression): boolean =>
+/** The class of containers that `callee` names. */
+export function classNamed(body: PythonBody, callee: Expression): ClassName | undefined {
+  if (callee.kind === "attribute") return ofCollections(functionOfLibrary(body, callee));
+  if (callee.kind !== "name" || body.isVariable(callee.name)) return undefined;
+  const { name } = callee;
+  if (isSetName(name) || name === "dict") return body.isOwnName(name) ? undefined : name;
+  return ofCollections(body.module.generic(name));
+}
+
+const ofCollections = (generic: GenericFunction | undefined): ClassName | undefined =>
+  generic?.module.name === COLLECTIONS_MODULE ? (generic.definition.name as ClassName) : undefined;
+
+/** The class that a call makes an empty value of, such as `set()`, `deque(maxlen=n)` or `defaultdict(list)`. */
+export function emptyCallOf(body: PythonBody, expression: Expression): ClassName | undefined {
+  if (expression.kind !== "call") return undefined;
+  const { callee, args, keywords } = expression;
+  const name = classNamed(body, callee);
+  if (args.length > (name === "defaultdict" ? 1 : 0)) return undefined;
+  return keywords.every(({ name: keyword }) => name === "deque" && keyword === "maxlen") ? name : undefined;
+}
+
+export const isEmpty = (body: PythonBody, expression: Expression): boolean =>
   (expression.kind === "list" && !expression.elements.length) ||
   (expression.kind === "dict" && !expression.entries.length) ||
-  isEmptySet(expression);
+  emptyCallOf(body, expression) !== undefined;
+
+/** The types of what makes a literal of a kind or a call of a class. */
+const KINDS: Readonly<Partial<Record<string, (type: ValueType) => boolean>>> = {
+  list: isList,
+  dict: isPlainDict,
+  defaultdict: (type) => isDict(type) && type.name === "defaultdict",
+  Counter: (type) => isDict(type) && type.name === "Counter",
+  set: isSet,
+  frozenset: isSet,
+  deque: isDeque,
+};
 
 /** The type that `expression` can have by itself in a place of the type `type`; undefined if it can be one of several. */
-export function typeWithin(expression: Expression, type: ValueType): ValueType | undefined {
-  if (isOptional(type)) return typeWithin(expression, type.element);
+export function typeWithin(body: PythonBody, expression: Expression, type: ValueType): ValueType | undefined {
+  if (isOptional(type)) return typeWithin(body, expression, type.element);
   if (!isUnion(type)) return type;
-  const isWanted = isEmptySet(expression)
-    ? isSet
-    : { list: isList, dict: isDict, set: isSet }[expression.kind as string];
+  const isWanted = KINDS[emptyCallOf(body, expression) ?? expression.kind];
   const [wanted, ...others] = isWanted ? type.arms.filter(isWanted) : [];
-  return others.length && !isEmpty(expression) ? undefined : wanted;
+  return others.length && !isEmpty(body, expression) ? undefined : wanted;
 }
 
 /** The type of what `lower` gives, whose code is thrown away. */
@@ -57,16 +87,17 @@ export function typeOfOther(
   second: Expression,
   lower: (value: Expression) => PythonValue,
 ): ValueType | undefined {
-  const isOpen = (value: Expression): boolean => value.kind === "none" || isEmpty(value);
+  const isNone = (value: Expression): boolean => nothingOf(body, value) === NONE;
+  const isOpen = (value: Expression): boolean => isNone(value) || isEmpty(body, value);
   const [open, other] = isOpen(first) ? [first, second] : [second, first];
-  if (!isOpen(open) || other.kind === "none") return undefined;
+  if (!isOpen(open) || isNone(other)) return undefined;
   const type = typeBy(body, () => lower(other));
-  return open.kind !== "none" || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
+  return !isNone(open) || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
 }
 
 /** The one type for all lists and dictionaries that the program writes next to each other, whose elements can differ. */
 function sharedType(body: PythonBody, expressions: readonly Expression[]): ValueType | undefined {
-  const nested = expressions.filter((each) => (each.kind === "list" || each.kind === "dict") && !isEmpty(each));
+  const nested = expressions.filter((each) => (each.kind === "list" || each.kind === "dict") && !isEmpty(body, each));
   return nested.length > 1
     ? merged(
         body,
@@ -79,8 +110,8 @@ function sharedType(body: PythonBody, expressions: readonly Expression[]): Value
 function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueType {
   const inside = types.map(withoutNothing);
   const arms = inside.flatMap((type) => (isUnion(type) && !isAny(type) ? type.arms : [type]));
-  const [lists, dicts] = [arms.filter(isList), arms.filter(isDict)];
-  const others = arms.filter((type) => !isList(type) && !isDict(type));
+  const [lists, dicts] = [arms.filter(isList), arms.filter(isPlainDict)];
+  const others = arms.filter((type) => !isList(type) && !isPlainDict(type));
   const of = (parts: readonly ValueType[]): ValueType => merged(body, parts, at);
   if (lists.length) others.push(listOf(of(lists.map(({ element }) => element))));
   if (dicts.length)
@@ -89,7 +120,7 @@ function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueT
 }
 
 /** The elements of `tuple` in a list. */
-export function listOfTuple(body: PythonBody, tuple: TupleValue, at: Node): PythonValue {
+export function listOfTuple(body: PythonBody, tuple: TupleValue, at: Node): ListValue {
   const { elements } = tuple.type;
   const type = commonType(body.module, elements, false)!;
   const element = elementsOf(body, tuple);
@@ -123,10 +154,10 @@ class Alike {
   next(): void {
     const { expected } = this;
     const expression = this.expressions[this.given.length]!;
-    const isOpen = !expected && (expression.kind === "none" || isEmpty(expression));
+    const isOpen = !expected && (expression.kind === "none" || isEmpty(this.body, expression));
     const value = isOpen
       ? undefined
-      : this.body.value(expression, expected ?? (isLiteral(expression) ? this.hint : undefined));
+      : this.body.value(expression, expected ?? (isLiteral(this.body, expression) ? this.hint : undefined));
     this.given.push(value);
     this.hint ??= value?.type;
   }
@@ -139,7 +170,7 @@ class Alike {
     const isOpen = (kind: Expression["kind"]): boolean =>
       expressions.some((expression, index) => !given[index] && expression.kind === kind);
     if (isOpen("list") && !types.some(isList)) types.push(listOf(module.any));
-    if (isOpen("dict") && !types.some(isDict)) types.push(module.dictOf("str", module.any, expressions[0]!));
+    if (isOpen("dict") && !types.some(isPlainDict)) types.push(module.dictOf("str", module.any, expressions[0]!));
     const type = commonType(body.module, types, isOpen("none")) ?? module.any;
     const values = expressions.map((expression, index) => {
       const value = given[index] ?? body.value(expression, type);
@@ -176,7 +207,7 @@ export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?:
 
 export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?: ValueType): PythonValue {
   const { entries } = at;
-  const wanted = expected && isDict(expected) ? expected : undefined;
+  const wanted = expected && isPlainDict(expected) ? expected : undefined;
   if (!entries.length) return newDict(body, wanted ?? emptyDictType(body, at));
   const names = entries.map(({ key, value }) => key ?? refuse("'**' in a dictionary is not supported", value));
   const contents = entries.map(({ value }) => value);

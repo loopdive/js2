@@ -187,12 +187,15 @@ const checkModules = `
  }`;
 
 const checkInFlight = `
+   // Node 25.9 reports an internal assertion here and omits the stack on async require.
+   // The guest targets Node 24.24 and must provide its specific error and non-enumerable stack.
+   const node25=proc.version.startsWith("v25.");
    const pending=get("./pending-root.mjs");
    const concurrent=get("./pending-root.mjs");
    for(const name of ["pending-root.mjs","pending-leaf.mjs"]){
      let race;
      try{load(name)}catch(e){race=e}
-     if(race?.code!=="ERR_REQUIRE_ESM_RACE_CONDITION"||require.cache[path.join(folder,name)])throw Error("pending "+name);
+     if(race?.code!==(node25?"ERR_INTERNAL_ASSERTION":"ERR_REQUIRE_ESM_RACE_CONDITION")||require.cache[path.join(folder,name)])throw Error("pending "+name);
    }
    const ready=await pending;
    if(ready!==await concurrent||load("pending-leaf.mjs").mark!==ready.mark||load("pending-root.mjs")!==ready)
@@ -280,7 +283,7 @@ const checkDynamic = `
    let code;
    try{load("parent.mjs");}catch(error){
      code=error.code;
-     if(error.requireStack.join()!==__filename||Object.keys(error).includes("requireStack"))throw Error("require stack");
+     if(node25 ? "requireStack" in error : error.requireStack.join()!==__filename||Object.keys(error).includes("requireStack"))throw Error("require stack");
    }
    if(code!=="ERR_REQUIRE_ASYNC_MODULE")throw Error("sync after async");
    const json=await get("./data.json",{with:{type:"json"}});

@@ -112,7 +112,8 @@ function lowerLinks(
       return lowerLinks(rest, called, undefined, host, end);
     }
     if (rest.length === 0) return end.member(link, value, host);
-    return lowerLinks(rest, readMember(link, value, host), value, host, end);
+    const object = host.builder.made(value);
+    return lowerLinks(rest, readMember(link, object, host), object, host, end);
   };
   if (link.questionDotToken === undefined) return apply(cx);
   const { builder } = cx;

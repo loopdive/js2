@@ -112,6 +112,16 @@ describe("#10373 Node startup options", () => {
     });
   });
 
+  it("takes the bounds of the TLS versions that js2 speaks", () => {
+    expect(startupOptions(["--tls-min-v1.1", "--tls-min-v1.2", "--tls-max-v1.3"])).toEqual({
+      startup: {
+        execArgv: ["--tls-min-v1.2", "--tls-max-v1.3"],
+        values: { "--tls-min-v1.2": true, "--tls-max-v1.3": true },
+      },
+      unsupported: ["--tls-min-v1.1"],
+    });
+  });
+
   it("only exposes internals for an enabled switch and reports unsupported arguments", () => {
     const body = "require('internal/options');";
     const hidden = graph("--disable-warning=--expose-internals --unknown", body);

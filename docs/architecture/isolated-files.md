@@ -47,7 +47,7 @@ its work while the box behind it goes on.
 ## What a box can still do
 
 - **See what it is handed.** A tampered `isLuhnNumber` sees the card number that it is asked to check.
-- **Lie.** It can return a wrong result, and its result can carry what it was handed.
+- **Lie.** It can return a wrong result, and its result can carry what it was handed. [Contracts](#contracts) bound that.
 - **Call what it imports**, with any arguments. A package may import any file of another package by its name, as in
   Node, internal ones too; `package.json` is not read. It cannot import a file of the app: a relative path that leaves
   the package is refused.
@@ -87,3 +87,89 @@ name and message. A function with any number of parameters takes at most eight a
 
 So a program differs from ordinary JavaScript where boxes share an object and change it, or pass callbacks. Boxes that
 import each other in a circle are refused, because one could be entered again in the middle of a call.
+
+## Boxes in one memory
+
+`keepObjectsApart` (`src/isolate/merged/`, #9655) is for a program that is compiled as a whole, where a call to a package
+costs nothing and objects are shared. It works on the sources, before they are compiled with `freezeBuiltIns` and
+`guardKeys`, and sees to it that no box changes an object that another box made:
+
+| What the program shows | What happens |
+|---|---|
+| No box changes an object of another | The object is shared |
+| A box changes it, and the one that made it has passed or returned it as the last thing it does with it | The object belongs to the other box from then on |
+| A box changes it, and the one that made it uses it again | The other box gets a copy at the call. With `refusesCopies` this is an error |
+| A copy is not possible: a function, an instance of a class, a Map, or an object that comes on another way than an argument or a result | An error, with file and line |
+
+An example, where `describe` of the package sets `order.price`: the app reads the price afterwards, so
+`describe(order)` becomes `describe(copy(order))`.
+
+The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`). An object
+belongs to the box that makes it and to the boxes of its classes: where a class of the app extends one of the package,
+the package may change its instances. The memory behind an `ArrayBuffer`, a typed array or a `DataView` belongs to its
+maker only, whatever its class, and reading `buffer` or making a view of a buffer counts as a change of it. A value
+without known objects belongs to every box whose code had it, and to all boxes where the analysis does not follow where it comes from. A
+function of the language counts as changing what it gets, unless a list says that it does not. So does storing an object of
+another box in a value that is not known, such as the result of `JSON.parse`. So what the analysis does
+not know leads to a copy or an error. After the copies are in, the analysis runs again: what is still changed by another
+box is an error.
+
+What it does not protect against: a mistake in the analysis, in the rule for handing over (`handover.ts`), in the list of
+harmless functions, or in the compiler. Boxes with a memory each do not depend on any of these.
+
+Limits:
+
+- **A copy changes what a program does that means to be changed.** Where a package fills or sorts a list of the app in
+  place, or lends the app's callback an object to change, the change stays in the copy and the app does not see it. The
+  result lists all copies; with `refusesCopies` each is an error instead.
+- A copy holds plain data: numbers, strings, booleans, bigints, arrays, plain objects and typed arrays. A function, an
+  instance of a class or a Map is an error at compile time where the program shows it, and otherwise a `TypeError` when
+  the copy is made. So are an object without a prototype, one with properties under symbols, and an array with holes or
+  with properties besides its elements. A copy is another object: `===` and the keys of a WeakMap tell them apart.
+- An error where a box takes values from an iterator of another box, matches with its regular expression (which keeps
+  `lastIndex`), or makes a view of a buffer that the other box has handed over by itself.
+- An anonymous default export gets the name `js2$default`, which its property `name` shows.
+- An error where the analysis does not follow a value that a box changes: through a proxy, a reviver or replacer of JSON,
+  a function reached through a namespace (`import * as name`), or a function of the other box that is called by
+  one of the language, as in `list.forEach(describe)`. A namespace cannot go to another box.
+- The box that made an object may still change it, and those that read it see that.
+- A name on the global object is not an object of a box: where two boxes give `globalThis.n` a number, each changes that
+  of the other. An object there is guarded like any other.
+- At most 24 boxes.
+
+## Contracts
+
+Walls do not help against a wrong answer. `withContracts` (`src/isolate/contracts/`, #9671) lets the app state what it
+accepts from a package. The contract is a declaration file, the form in which a package describes its types anyway, so
+both sides can compile against it. What types cannot say stands behind `@ensures`, over `result`, the parameters and what
+the contract imports:
+
+```ts
+import { count } from "./payments.js";
+/** @ensures result >= 0 && result <= count() * 1000 */
+export function total(): number;
+```
+
+The app's imports of the package then lead to a generated module, which calls the package and checks what comes back. It is
+source of the app's box, so contracts work with `compileIsolated` and with `keepObjectsApart`; run `withContracts` first
+and pass its `files` and `boxOf` on. What breaks the contract becomes a `TypeError` in the app that names the function and the place in its result.
+
+- A list or an object is **built anew** with the properties that the type names, and each is read once. So the package can
+  change neither what was checked nor what the app got.
+- A condition holds only if it is `true`. It may test, but not assign. It cannot use another function of a package that has a
+  contract.
+- What cannot be checked is an error: a name that the app imports and the contract does not mention, `import()` in a file of
+  the app, another file of the same package without a contract, an `@ensures` that belongs to no function, and a contract
+  that no file is bound by, for example because the app and the package share a box. With `import * as name`, a function
+  that the contract does not mention is missing when the program runs.
+- A contract can name numbers, strings, booleans, bigints, `null`, `undefined`, literals, lists, objects, and unions with at
+  most one list and one object. Other types, functions among them, are an error with file and line.
+
+What a contract does not do:
+
+- **It bounds a lie and does not find the truth.** A total that is one too high passes the condition above.
+- It passes on the arguments that it names, and no others. It does not check them, nor what the package passes to a callback of the app.
+- An error that the package throws goes to the app as it is.
+- It binds the files on the contract's side of `node_modules`. Another package that uses the same package has none, and what
+  the app gets through it is not checked.
+- A package that never answers breaks no contract.

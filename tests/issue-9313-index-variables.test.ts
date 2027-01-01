@@ -47,6 +47,22 @@ function found(fn: IrFunction) {
 
 it.each<[string, number, Build]>([
   [
+    "takes a conversion that a select chooses where the test holds",
+    1,
+    (b, key) => {
+      const { index, isIndex } = indexTest(b, key);
+      return b.emitSelect(isIndex, index, i32(b, -1), I32);
+    },
+  ],
+  [
+    "leaves a conversion that a select chooses where the test fails",
+    0,
+    (b, key) => {
+      const { index, isIndex } = indexTest(b, key);
+      return b.emitSelect(isIndex, i32(b, -1), index, I32);
+    },
+  ],
+  [
     "takes a conversion that is read where the test holds",
     1,
     (b, key) => {
@@ -107,6 +123,16 @@ it.each<[string, number, Build]>([
     },
   ],
   [
+    "takes one that is tested for the same bits",
+    1,
+    (b, key) => {
+      const index = b.emitUnary("i32.trunc_sat_f64_s", key, I32);
+      const bitsOf = (number: IrValueId) => b.emitUnary("i64.reinterpret_f64", number, irVal({ kind: "i64" }));
+      const isSame = b.emitBinary("i64.eq", bitsOf(b.emitUnary("f64.convert_i32_s", index, F64)), bitsOf(key), I32);
+      return b.emitSelect(isSame, index, i32(b, -1), I32);
+    },
+  ],
+  [
     "keeps one that is tested against another number",
     0,
     (b, key) => {
@@ -151,4 +177,13 @@ it.each<[string, number, (b: IrFunctionBuilder, i: IrValueId) => IrValueId]>([
 ])("a loop with i = %s has %i such variables", (_name, count, next) => {
   const { conversions, variables } = found(functionOf(loop(next)));
   expect([conversions, variables.length]).toEqual([1, count]);
+});
+
+it("makes the index in front of the loop, and not where the variable is written outside of it", () => {
+  const fn = functionOf(loop((b, i) => b.emitBinary("f64.add", i, f64(b, 1), F64)));
+  const { instrs } = convertIndexes(fn).blocks[0]!;
+  const slots = instrs.flatMap((instr) =>
+    instr.kind === "slot.write" ? [instr.slotIndex] : instr.kind === "while.loop" ? ["loop"] : [],
+  );
+  expect(slots).toEqual([0, 1, "loop"]);
 });

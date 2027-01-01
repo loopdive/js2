@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Decimal rendering shared by real and complex values at translation time. */
+import { refuse } from "../diagnostics.js";
+import type { Node } from "../syntax.js";
+import { binary64 } from "./arithmetic.js";
+import { raise } from "./errors.js";
+import type { Complex } from "./values.js";
+
+/** The shortest text that reads as the same float, as Python writes it. */
+export function floatText(value: number): string {
+  if (Number.isNaN(value)) return "nan";
+  if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
+  if (Object.is(value, -0)) return "-0.0";
+  const [digits, exponent] = value.toExponential().split("e") as [string, string];
+  const power = Number(exponent);
+  if (power < -4 || power >= 16) return `${digits}e${power < 0 ? "-" : "+"}${String(Math.abs(power)).padStart(2, "0")}`;
+  const plain = /e/.test(String(value))
+    ? value.toFixed(-power + digits.replace(/[-.]/g, "").length - 1)
+    : String(value);
+  return plain.includes(".") ? plain : `${plain}.0`;
+}
+
+/** Round the exact binary fraction once, including exact decimal halfway cases. */
+function digits(n: number, places: number): string {
+  if (!n) return "0";
+  const [mantissa, shift] = binary64(n);
+  const numerator = (mantissa << BigInt(Math.max(0, shift))) * 10n ** BigInt(Math.max(0, places));
+  const denominator = (1n << BigInt(Math.max(0, -shift))) * 10n ** BigInt(Math.max(0, -places));
+  const whole = numerator / denominator;
+  const twice = (numerator % denominator) * 2n;
+  return String(whole + BigInt(twice > denominator || (twice === denominator && whole % 2n === 1n)));
+}
+
+function point(raw: string, places: number, alternate: boolean) {
+  if (places <= 0) return raw + "0".repeat(-places) + (alternate ? "." : "");
+  const padded = raw.padStart(places + 1, "0");
+  return padded.slice(0, -places) + "." + padded.slice(-places);
+}
+
+function magnitude(n: number, kind: string, precision: number, alternate: boolean): string {
+  if (!Number.isFinite(n)) return floatText(n);
+  if (kind === "f") return point(digits(n, precision), precision, alternate);
+  let exponent = Number(n.toExponential().split("e")[1]);
+  const count = kind === "e" ? precision + 1 : Math.max(1, precision);
+  let raw = digits(n, count - exponent - 1).padStart(count, "0");
+  if (raw.length > count) {
+    exponent++;
+    raw = raw.slice(0, count);
+  }
+  const scientific = kind === "e" || exponent < -4 || exponent >= count;
+  let body = point(raw, count - 1 - (scientific ? 0 : exponent), alternate);
+  if (kind !== "e" && !alternate && body.includes(".")) body = body.replace(/0+$/, "").replace(/\.$/, "");
+  if (scientific) body += "e" + (exponent < 0 ? "-" : "+") + String(Math.abs(exponent)).padStart(2, "0");
+  return body;
+}
+
+export function numericText(n: number, type: string, precision: number, alternate = false): string {
+  const result = magnitude(Math.abs(n), type.toLowerCase(), precision, alternate);
+  return (n < 0 || Object.is(n, -0) ? "-" : "") + (type === type.toUpperCase() ? result.toUpperCase() : result);
+}
+export const fixed = (n: number, precision: number) => numericText(n, "f", precision);
+
+export function aligned(text: string, width: number, fill: string, side: string): string {
+  if (side === "<") return text.padEnd(width, fill);
+  if (side === ">") return text.padStart(width, fill);
+  const before = Math.floor(Math.max(0, width - text.length) / 2);
+  return (fill.repeat(before) + text).padEnd(width, fill);
+}
+
+export function complexText(z: Complex, spec: string, at: Node): string {
+  const match = /^(?:(.)?([<>^=]))?([+ -])?(z)?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?$/.exec(spec);
+  if (!match) return raise("ValueError", "Invalid format specifier '" + spec + "' for object of type 'complex'", at);
+  const [, fill = " ", side = ">", sign, normalize, alternate, zero, width, sep, precision, type] = match;
+  if (zero || fill === "0") return raise("ValueError", "Zero padding is not allowed in complex format specifier", at);
+  if (side === "=") return raise("ValueError", "'=' alignment flag is not allowed in complex format specifier", at);
+  if (type && !"eEfFgGn".includes(type))
+    return raise("ValueError", "Unknown format code '" + type + "' for object of type 'complex'", at);
+  if (Number(precision) > 1000 || Number(width) > 1000000) return refuse("complex format is too large", at);
+  const component = (v: number, plus: string) => {
+    const shortest = !type && precision === undefined;
+    let body = shortest
+      ? floatText(v).replace(/\.0$/, alternate ? "." : "")
+      : numericText(v, !type || type === "n" ? "g" : type, Number(precision ?? 6), !!alternate);
+    if (normalize && /^-0(?:\.0*)?(?:[eE][+-]\d+)?$/.test(body)) body = body.slice(1);
+    if (sep) body = body.replace(/^-?\d+/, (s) => s.replace(/\B(?=(\d{3})+$)/g, sep));
+    return body.startsWith("-") ? body : plus + body;
+  };
+  const prefix = sign === "+" || sign === " " ? sign : "";
+  let text: string;
+  if (!type && Object.is(z.real, 0)) text = component(z.imag, prefix) + "j";
+  else {
+    text = component(z.real, prefix) + component(z.imag, "+") + "j";
+    if (!type) text = "(" + text + ")";
+  }
+  return aligned(text, Number(width ?? 0), fill, side);
+}

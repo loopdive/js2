@@ -2,8 +2,9 @@
 /** Python's arithmetic on two numbers that are known. */
 import { refuse } from "../diagnostics.js";
 import { isBitOperator, isShift, type ArithmeticOperator, type BitOperator, type Node } from "../syntax.js";
+import { bitResult, integer } from "./wide-integers.js";
 import { raise } from "./errors.js";
-import { type Constant, float, int } from "./values.js";
+import { type Constant, type Value, float, int } from "./values.js";
 
 export type NumberConstant = Exclude<Constant, { kind: "str" }>;
 
@@ -12,10 +13,10 @@ export const exact = (value: number, at: Node): Constant =>
   Number.isSafeInteger(value) ? int(value + 0) : refuse("an int beyond 2**53 - 1 is not supported", at);
 
 /** What `int`, `math.floor` and the like make of a float, whose digits `cut` drops. */
-export function toInteger(value: number, cut: (value: number) => number, at: Node): Constant {
+export function toInteger(value: number, cut: (value: number) => number, at: Node): Value {
   if (Number.isNaN(value)) return raise("ValueError", "cannot convert float NaN to integer", at);
   if (!Number.isFinite(value)) return raise("OverflowError", "cannot convert float infinity to integer", at);
-  return exact(cut(value), at);
+  return integer(BigInt(cut(value)));
 }
 
 /** Python's `left operator right` for two known numbers. */
@@ -40,7 +41,7 @@ export function calculatedNow(
     case "**":
       return isFloat || right < 0 ? float(power(left, right, at)) : exact(integerPower(left, right), at);
     case "@":
-      return refuse("'@' of numbers is not supported", at);
+      return raise("TypeError", `unsupported operand type(s) for @: '${one.kind}' and '${two.kind}'`, at);
   }
   if (right === 0) return raise("ZeroDivisionError", BY_ZERO[operator][isFloat ? 0 : 1], at);
   if (operator === "/") return float(left / right);
@@ -60,15 +61,7 @@ function combined(operator: BitOperator, one: NumberConstant, two: NumberConstan
     return raise("TypeError", `unsupported operand type(s) for ${operator}: '${one.kind}' and '${two.kind}'`, at);
   const [left, right] = [BigInt(one.value), BigInt(two.value)];
   const shift = isShift(operator);
-  if (shift && right < 0n) return raise("ValueError", "negative shift count", at);
-  if (operator === "<<" && right > 64n) return left ? exact(Infinity, at) : int(0);
-  const value = {
-    "|": () => left | right,
-    "^": () => left ^ right,
-    "&": () => left & right,
-    "<<": () => left << right,
-    ">>": () => left >> right,
-  }[operator]();
+  const value = bitResult(operator, left, right, at);
   const isTruth = !shift && one.kind === "bool" && two.kind === "bool";
   if (isTruth) return { kind: "bool", value: value !== 0n };
   // Unlike a sum, it surely is no rounded one.
@@ -116,6 +109,15 @@ function wholePower(base: number, exponent: number): number {
   const bits = size.toString(2).length + 64;
   const quotient = (1n << BigInt(bits)) / (size < 0n ? -size : size);
   return scaled((quotient | 1n) * (size < 0n ? -1n : 1n), shift * exponent - bits);
+}
+
+/** Exact nonnegative finite binary64 value as mantissa times 2**shift, including subnormals. */
+export function binary64(n: number): readonly [bigint, number] {
+  const bits = new DataView(new ArrayBuffer(8));
+  bits.setFloat64(0, n);
+  const exponent = bits.getUint16(0) >> 4;
+  const mantissa = (bits.getBigUint64(0) & ((1n << 52n) - 1n)) + (exponent ? 1n << 52n : 0n);
+  return [mantissa, Math.max(1, exponent) - 1075];
 }
 
 /** `value` as an integer times a power of two. */

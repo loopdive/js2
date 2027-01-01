@@ -4,12 +4,15 @@ import { asVal, irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
+import type { LongTupleType } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import type { OpenType } from "./open-types.js";
 import type { Node } from "./syntax.js";
 import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
+import type { LambdaType } from "./lambda-type.js";
+import type { DequeType } from "./deques.js";
 import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 
@@ -34,10 +37,13 @@ export type ValueType =
   | UnionType
   | DictType
   | SetType
+  | DequeType
   | ViewType
   | ObjectType
   | IntegerType
-  | OpenType;
+  | OpenType
+  | LambdaType
+  | LongTupleType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -84,6 +90,11 @@ export abstract class ReferenceType {
   /** Whether its values have a hash. */
   get canBeKey(): boolean {
     return false;
+  }
+
+  /** Whether a field with such a value has a part in the hash of its instance. */
+  get hasHash(): boolean {
+    return this.canBeKey;
   }
 
   /** The same for no other type, as its text can be for two classes with one name. */
@@ -168,6 +179,7 @@ const SCALAR_LISTS: Readonly<Record<ScalarType, ListType>> = {
 };
 
 export const canBeKey = (type: ValueType): boolean => typeof type === "string" || type.canBeKey;
+export const hasHash = (type: ValueType): boolean => typeof type === "string" || type.hasHash;
 export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
 export const isList = (type: ValueType): type is ListType => type instanceof ListType;
 
@@ -175,5 +187,6 @@ export function listOf(element: ValueType): ListType {
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 
-/** What a local variable or a field holds: an instance and a tuple keep their type there. */
-export const ownStorage = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));
+/** What a local variable or a field holds: an instance and a tuple keep their type there, but nothing with a vector. */
+export const ownStorage = (type: ValueType): IrType =>
+  type === "str" || irTypeOf(type).kind === "vec" ? EXTERNREF : irTypeOf(type);

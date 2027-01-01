@@ -6,15 +6,17 @@
 import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { isMissing, isOptionalValue, NONE, unboxed } from "./optionals.js";
+import { mixedType, plain } from "./mixed-members.js";
 import type { Node } from "./syntax.js";
-import { nameOfType } from "./type-names.js";
+import { fullNameOf, nameOfType } from "./type-names.js";
 import { isAny } from "./unions.js";
 
 /** What raises Python's error in the prelude: for `<` and its siblings, and for arithmetic. */
 type OperatorFailure = "_no_order" | "_no_operation";
 
-/** What `value` is if it is not None, for which `raise` raises an exception. */
+/** What `value` is if it is not None, for which `raise` raises an exception; a number or a text for a member that is one. */
 function presentOr(body: PythonBody, value: PythonValue, raise: () => void): PythonValue {
+  if (mixedType(value.type)) return plain(body, value, raise);
   if (!body.objects || !isOptionalValue(value) || isAny(value.type) || value.type.nothing !== NONE) return value;
   body.rarely(isMissing(body, value), raise);
   return unboxed(body, value);
@@ -45,5 +47,6 @@ export function raiseForOperator(
   [left, right]: readonly [PythonValue, PythonValue],
   at: Node,
 ): void {
-  body.runPrelude(failure, textConstant(body, operator), nameOfType(body, left, at), nameOfType(body, right, at));
+  const name = (value: PythonValue): PythonValue => nameOfType(body, value, at, fullNameOf);
+  body.runPrelude(failure, textConstant(body, operator), name(left), name(right));
 }

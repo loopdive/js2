@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { JsValueType } from "./analysis/ir-operand-family.js";
 import type { NamespaceAccess } from "./modules/module-export-resolution.js";
 import type { IrSourceId, IrUnitId } from "./identity.js";
 import type { IrHostDateSnapshotGetter } from "./core/date-callables.js";
@@ -650,8 +651,8 @@ export interface IrFromAstResolver
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
   localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
-  /** (#9382) A later store may be of another type than `first`, the type of the lowered initializer. */
-  localStoresOther?(declaration: LocalDeclaration, first: "number" | "boolean"): boolean;
+  /** (#9382) A later store may not fit the slot of `first`, the type of the lowered initializer. */
+  localStoresOther?(declaration: LocalDeclaration, first: JsValueType): boolean;
   /** (#10144) The local has no initializer, and all that a read finds in it are numbers. */
   localHoldsLateNumbers?(declaration: LocalDeclaration): boolean;
   /**
@@ -856,6 +857,8 @@ export interface IrFromAstResolver
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
   readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
   readonly becomesText?: (fn: ts.Node) => boolean; // (#9902) `ProgramObjectFacts` in `classes/sealed-program.ts`
+  oneRunHome?(name: string, body: ts.Node): ModuleBindingGlobal | undefined; // (#9658) `SealedProgram.oneRunHome`
+  readonly isFurtherBody?: true; // (#9664) the function has another body too, and its inner functions their units there
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

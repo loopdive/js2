@@ -703,9 +703,11 @@ const FLOAT16: ElementLayout = {
   },
 };
 
+export const UINT8 = integerLayout("Uint8", false);
+
 const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   Int8: integerLayout("Int8", true),
-  Uint8: integerLayout("Uint8", false),
+  Uint8: UINT8,
   Int16: integerLayout("Int16", true),
   Uint16: integerLayout("Uint16", false),
   Int32: integerLayout("Int32", true),
@@ -722,7 +724,8 @@ const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   },
   Float64: {
     size: ELEMENT_SIZE.Float64,
-    decode: (bits) => [...bits, { op: "f64.reinterpret_i64" }],
+    // Any bits can lie in a buffer. The addition makes a NaN quiet, so none is read as the marker of `undefined`.
+    decode: (bits) => [...bits, { op: "f64.reinterpret_i64" }, f64(-0), { op: "f64.add" }],
     encode: (number) => [get(number), { op: "i64.reinterpret_f64" }],
   },
   Uint8Clamped: uint8Clamped,

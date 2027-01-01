@@ -49,6 +49,7 @@
 
 import { successorsOf } from "../core/node-questions.js";
 import type { IrBlock, IrFunction } from "../core/nodes.js";
+import { ByFunction } from "./function-answers.js";
 
 /** Successor block ids of a block, derived from its terminator. */
 export function blockSuccessors(block: IrBlock): readonly number[] {
@@ -262,7 +263,7 @@ export function dominanceOfGraph(successors: readonly (readonly number[])[]): Do
 // object when they change nothing), so identity-keyed caching IS the
 // invalidation discipline: a mutated function is a different key, an
 // untouched one is a hit. No explicit invalidation hook exists to forget.
-const cache = new WeakMap<IrFunction, DominanceInfo>();
+const cache = new ByFunction<DominanceInfo>();
 
 /** Cached {@link computeDominance}, keyed on `IrFunction` object identity. */
 export function dominanceOf(fn: IrFunction): DominanceInfo {

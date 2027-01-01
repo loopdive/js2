@@ -8,11 +8,14 @@ import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
 import { isWasiVersion, wasiFormat, type WasiVersion } from "./shared/contracts/wasi-version.js";
 import { requestsModule, wasmCommand } from "./cli/output.js";
+import { nativeSetting, type NativeSettings } from "./cli/native-options.js";
+import { profileConflict } from "./native/execution-profile.js";
 import { sourceFilePath } from "./cli/source-file.js";
 import { batchFunctionStore, openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory, openCacheDirectory } from "./cli-cache-directory.js";
 import { type DriverAnswer, inspectDriver, PROGRAM_SUFFIX } from "./native/clang.js";
+import type { NativeResult } from "./native/build-executable.js";
 import type { CompileOptions, CompileResult } from "./index.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
@@ -151,11 +154,21 @@ Options:
                     runs, and it cannot use a web page. This makes Spectre
                     attacks harder, it does not prevent them: keep secrets in
                     another process.
+  --evaluate-start  Run all top-level code while compiling, however long it
+                    takes (up to some minutes) and however much it leaves in
+                    memory. The module then begins with the result. By default
+                    only what takes seconds and leaves up to 1 MB does. A
+                    warning says if the code has to stay (always with WASI).
   --native          Write a program for this machine (the default for js2):
                     linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one). Linux, macOS and Windows.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
+  --native-profile-generate
+                    Instrument the native build. Run it on representative input
+                    with LLVM_PROFILE_FILE set, then merge with llvm-profdata.
+  --native-profile-use <file>
+                    Optimize a native build with the merged LLVM profile.
   --native-webgpu <dir>
                     Give a native program navigator.gpu for calculations on the
                     graphics processor. <dir> is an unpacked release of
@@ -177,6 +190,16 @@ Options:
   --cpu-profile <f> Order the performance report by the time that a real run
                     took: a profile of the module by node --cpu-prof, compiled
                     with --no-optimize.
+  --train <file>    Run the program on sample data while it is compiled, and
+                    order its code by what runs often, as V8 does while it
+                    runs JavaScript. <file> is a JavaScript module whose default
+                    export gets the program's exports and calls them:
+                      export default ({ parse }) => parse("some text");
+                    For standalone and linear modules without imports.
+                    With --native it gets the path of the program, starts it,
+                    uses it as in real life and waits for its end. SIGTERM ends
+                    a server, but not on Windows. Not for programs with
+                    workers. See examples/http-server/train.mjs.
   --no-performance-report
                     Leave out the performance report and its file.
   --emit-wat        Also write <name>.wat, the module as text. Off by default,
@@ -289,6 +312,7 @@ let wasiVersion: WasiVersion | undefined;
 let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
+let trainingFile: string | undefined;
 let watOnly = false;
 let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
@@ -318,13 +342,14 @@ let hasQuickJs = true;
 let directIntl = false;
 let jsStringBuiltins = false;
 let hideTime = false;
+let evaluateStart = false;
 let besideLinear = false;
 let besideNative = false;
 let threads = false;
 let watch = false;
 let native = false;
 const flags: string[] = [];
-let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
+let nativeOptions: NativeSettings = {};
 // Where builds keep what later builds can use again.
 let cacheDirectory: string | undefined;
 // #2603 — `--emulate node`: opt into Node API emulation (ambient `process` typing).
@@ -435,16 +460,13 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--native") {
     native = true;
-  } else if (/^--native-(cpu|webgpu)(=|$)/.test(arg)) {
-    const [option, given] = arg.split(/=(.*)/s);
-    const value = given ?? args[++i];
-    const isCpu = option === "--native-cpu";
-    if (!value || value.startsWith("-")) {
-      const wanted = isCpu ? "the name of a processor, such as x86-64-v2" : "the folder of a release of wgpu-native";
-      console.error(`error: ${option} requires ${wanted}`);
+  } else if (/^--native-(cpu|webgpu|profile-generate|profile-use)(=|$)/.test(arg)) {
+    const setting = nativeSetting(nativeOptions, arg, () => args[++i]);
+    if (typeof setting === "string") {
+      console.error(`error: ${setting}`);
       process.exit(1);
     }
-    nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
+    nativeOptions = setting;
   } else if (arg === "--ir") {
     ir = true;
   } else if (arg === "--guard-keys") {
@@ -470,6 +492,8 @@ for (let i = 0; i < args.length; i++) {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--evaluate-start") {
+    evaluateStart = true;
   } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
     const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
     if (!isLibraryLink(value)) {
@@ -538,6 +562,12 @@ for (let i = 0; i < args.length; i++) {
     cpuProfile = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
     if (!cpuProfile) {
       console.error("Error: --cpu-profile expects a file that node --cpu-prof wrote");
+      process.exit(1);
+    }
+  } else if (arg === "--train" || arg.startsWith("--train=")) {
+    trainingFile = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (!trainingFile) {
+      console.error("error: --train expects a JavaScript file");
       process.exit(1);
     }
   } else if (arg === "--explain") {
@@ -686,7 +716,32 @@ if (explainMode !== undefined || cpuProfile) {
 // Neither a standalone executable nor WAT on stdout writes the report. Keep it for profile checks and explain.
 if ((native || watOnly) && !cpuProfile && !explainMode) emitPerformanceReport = false;
 
+let train: CompileOptions["train"];
+let nativeTrain: Awaited<ReturnType<typeof import("./cli/training.js").loadNativeTraining>> | undefined;
+if (trainingFile) {
+  const { loadNativeTraining, loadTraining, trainingConflict } = await import("./cli/training.js");
+  const conflict = trainingConflict({
+    "--beside-native": besideNative,
+    "--native-webgpu": nativeOptions.webgpu,
+    "--native-profile-generate and --native-profile-use": nativeOptions.profile,
+    "--target wasi": target === "wasi",
+    "--component": component,
+    "--cache-dir": cacheDirectory,
+    "--no-optimize": optimize === false,
+    "--prefer quick-build": prefer === "quick-build",
+  });
+  try {
+    if (conflict) throw new Error(conflict);
+    if (native) nativeTrain = await loadNativeTraining(trainingFile);
+    else train = await loadTraining(trainingFile);
+  } catch (error) {
+    console.error(`error: ${(error as Error).message}`);
+    process.exit(1);
+  }
+}
+
 const compileOptions: CompileOptions = {
+  ...(train && { train }),
   regExpLink,
   ...(component && {
     component:
@@ -720,6 +775,7 @@ const compileOptions: CompileOptions = {
   ...(directIntl ? { directIntl: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
+  ...(evaluateStart ? { evaluateStart } : {}),
   ...(besideLinear ? { besideLinear } : {}),
   ...(besideNative ? { besideNative } : {}),
   ...(threads ? { threads } : {}),
@@ -762,6 +818,11 @@ if (reach) {
 
 // (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
 const isDevelopmentBuild = optimize === false || prefer === "quick-build";
+const profileError = profileConflict(nativeOptions.profile, [programPath], !isDevelopmentBuild);
+if (profileError) {
+  console.error(`error: ${profileError}`);
+  process.exit(1);
+}
 const usesLibraries = Boolean(
   libraryLink ? libraryLink !== "whole-program" : (cacheDirectory && isDevelopmentBuild) || packageLink === "static",
 );
@@ -806,7 +867,12 @@ const snapshots = !watch && buildStore ? new (await import("./cli/command-store.
 
 async function compileAndPublish(build: () => Promise<CompileResult>) {
   const driver =
-    (native || besideNative) && cacheDirectory && !nativeOptions.webgpu && !watOnly && !explainMode
+    (native || besideNative) &&
+    cacheDirectory &&
+    !nativeOptions.webgpu &&
+    !nativeOptions.profile &&
+    !watOnly &&
+    !explainMode
       ? inspectDriver(nativeOptions.cpu)
       : undefined;
   let published = false;
@@ -890,19 +956,25 @@ async function print(text: string): Promise<void> {
 
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array, answer?: DriverAnswer): Promise<boolean> {
-  const { buildCommand } = await import("./native/build-executable.js");
+  const { buildCommand, buildTrainedExecutable } = await import("./native/build-executable.js");
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
     const objects =
       buildStore?.sibling("native") ?? (cacheDirectory ? openCacheDirectory(cacheDirectory, "native") : undefined);
-    const pending = buildCommand(
-      binary,
-      programPath,
-      { ...nativeOptions, optimize: !isDevelopmentBuild, objects: preparedValidationEnabled() ? undefined : objects },
-      answer,
-    );
+    const pending: Promise<NativeResult> = nativeTrain
+      ? buildTrainedExecutable(binary, programPath, { cpu: nativeOptions.cpu, train: nativeTrain })
+      : buildCommand(
+          binary,
+          programPath,
+          {
+            ...nativeOptions,
+            optimize: !isDevelopmentBuild,
+            objects: preparedValidationEnabled() ? undefined : objects,
+          },
+          answer,
+        );
     // Launch independent object jobs before serializing compiler data. Always
     // settle the native driver, even when preparation unexpectedly throws.
     try {
@@ -911,7 +983,8 @@ async function writeProgram(binary: Uint8Array, answer?: DriverAnswer): Promise<
       await pending;
       throw error;
     }
-    const { compiler } = await pending;
+    const { compiler, warnings } = await pending;
+    if (warnings) await new Promise<void>((done) => process.stderr.write(warnings, () => done()));
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
     return true;
   } catch (error) {
@@ -1032,66 +1105,44 @@ async function writeWasm(
   answer?: DriverAnswer,
 ): Promise<boolean> {
   const { linear, native: ownModule } = result;
-  const emittedWasmPath = resolve(dir, `${name}.wasm`);
   const bytes = component ? result.component : result.binary;
   if (!bytes) {
     console.error("error: missing requested component");
     return false;
   }
-  writeFileSync(emittedWasmPath, bytes);
-  console.log(`${emittedWasmPath}  (${bytes.byteLength} bytes)`);
-  if (result.componentJspi) {
-    const path = resolve(dir, `${name}.jspi.json`);
-    writeFileSync(path, JSON.stringify(result.componentJspi, null, 2) + "\n");
-    console.log(path);
+  const files: { path: string; data: string | Uint8Array; label?: string }[] = [];
+  function add(suffix: string, data: string | Uint8Array, label?: string, base = name) {
+    files.push({ path: resolve(dir, base + suffix), data, label });
   }
-  if (result.regExpModule) {
-    const enginePath = resolve(dir, `${name}.regexp.wasm`);
-    writeFileSync(enginePath, result.regExpModule);
-    console.log(`${enginePath}  (${result.regExpModule.byteLength} bytes)`);
-  }
+  add(".wasm", bytes);
+  if (result.componentJspi) add(".jspi.json", JSON.stringify(result.componentJspi, null, 2) + "\n", "");
+  if (result.regExpModule) add(".regexp.wasm", result.regExpModule);
   if (result.libraryModule) {
-    const libraryPath = resolve(dir, `${result.libraryModule.name}.wasm`);
-    writeFileSync(libraryPath, result.libraryModule.binary);
-    console.log(`${libraryPath}  (${result.libraryModule.binary.byteLength} bytes, the same for other programs)`);
+    const { name: lib, binary } = result.libraryModule;
+    add(".wasm", binary, `${binary.byteLength} bytes, the same for other programs`, lib);
   }
-  if (wit && result.wit) {
-    const path = resolve(dir, `${name}.wit`);
-    writeFileSync(path, result.wit);
-    console.log(`${path}  (${result.wit.length} chars)`);
-  }
-
+  if (wit && result.wit) add(".wit", result.wit);
   if (linear) {
-    const wasmPath = resolve(dir, `${name}.linear.wasm`);
-    writeFileSync(wasmPath, linear.binary);
-    console.log(`${wasmPath}  (${linear.binary.byteLength} bytes)`);
-    const helperPath = resolve(dir, `${name}.linear.imports.js`);
-    writeFileSync(helperPath, linear.importsHelper);
-    console.log(`${helperPath}  (${linear.importsHelper.length} chars)`);
+    add(".linear.wasm", linear.binary);
+    add(".linear.imports.js", linear.importsHelper);
   }
+  if (result.wat) add(".wat", result.wat);
+  if (emitDts && !component) add(".d.ts", result.dts);
+  if (!component) add(".imports.js", result.importsHelper);
+  if (performance) add(".performance.json", JSON.stringify(performance) + "\n", performanceSummary(performance));
 
-  if (result.wat) {
-    const watPath = resolve(dir, `${name}.wat`);
-    writeFileSync(watPath, result.wat);
-    console.log(`${watPath}  (${result.wat.length} chars)`);
+  const conflict = profileConflict(
+    nativeOptions.profile,
+    files.map(({ path }) => path),
+  );
+  if (conflict) {
+    console.error(`error: ${conflict}`);
+    return false;
   }
-
-  if (emitDts && !component) {
-    const dtsPath = resolve(dir, `${name}.d.ts`);
-    writeFileSync(dtsPath, result.dts);
-    console.log(`${dtsPath}  (${result.dts.length} chars)`);
-  }
-
-  if (!component) {
-    const helperPath = resolve(dir, `${name}.imports.js`);
-    writeFileSync(helperPath, result.importsHelper);
-    console.log(`${helperPath}  (${result.importsHelper.length} chars)`);
-  }
-
-  if (performance) {
-    const reportPath = resolve(dir, `${name}.performance.json`);
-    writeFileSync(reportPath, `${JSON.stringify(performance)}\n`);
-    console.log(`${reportPath}  (${performanceSummary(performance)})`);
+  for (const { path, data, label } of files) {
+    writeFileSync(path, data);
+    const description = label ?? (typeof data === "string" ? `${data.length} chars` : `${data.byteLength} bytes`);
+    console.log(description ? `${path}  (${description})` : path);
   }
 
   // Last, so that all other files are there if clang fails.
@@ -1129,7 +1180,7 @@ async function writeWasm(
   } else if (!quiet && threads) {
     console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
   } else if (!quiet && (!component || target === "wasi") && !libraryModule) {
-    console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
+    console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${files[0]!.path}`);
   }
 
   return true;

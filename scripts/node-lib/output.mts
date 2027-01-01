@@ -9,7 +9,7 @@ const STREAMS = "wasi/process/streams";
 const PREFIX = "\0js2:fd:";
 
 export function runnerParts(builtins: readonly string[]) {
-  const parts = ["entry", "globals", "commonjs"];
+  const parts = ["entry", "globals", "commonjs", "printed"];
   if (builtins.includes(OUTPUT_MODULE)) parts.push(OUTPUT, STREAMS);
   return parts;
 }

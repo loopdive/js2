@@ -6,7 +6,6 @@ import { virtualFilename } from "../shared/contracts/virtual-filename.js";
 import { ts } from "../ts-api.js";
 import { parseModule } from "./module-specifiers.js";
 import { type NodeImportOptions, shippedModule } from "../node-library/shipped-modules.js";
-import { linksVm } from "../node-library/vm-methods.js";
 import { isWorkerThreadsModule } from "../shared/contracts/thread-host.js";
 
 /** What the program of a graph is, and what it runs in. */
@@ -20,17 +19,9 @@ export interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
 }
 
 /** Node modules available without resolving a file on disk. */
-export function supplies(
-  specifier: string,
-  { hasSystem, privateFs, hasProcess }: ProgramKind,
-  source?: ts.SourceFile,
-): boolean {
-  return (
-    (hasSystem === true && isWorkerThreadsModule(specifier)) ||
-    shippedModule(specifier, hasSystem === true, privateFs, hasProcess) !== undefined ||
-    linksVm(specifier, source)
-  );
-}
+export const supplies = (specifier: string, { hasSystem, privateFs, hasProcess }: ProgramKind): boolean =>
+  (hasSystem === true && isWorkerThreadsModule(specifier)) ||
+  shippedModule(specifier, hasSystem === true, privateFs, hasProcess) !== undefined;
 
 /** A lone Node command has no file graph. Direct worker imports were linked by threadedProgram. */
 export function commandSource(entry: string, text: string): string {
@@ -40,7 +31,7 @@ export function commandSource(entry: string, text: string): string {
   const names = wrapperNames(source);
   if (names.declared.has("require") || (!names.requires.length && !names.keepsRequire)) return text;
   const kind = { hasSystem: true, hasProcess: true };
-  const linked = new Set([...requiredSpecifiers(names)].filter((id) => supplies(id, kind, source)));
+  const linked = new Set([...requiredSpecifiers(names)].filter((id) => supplies(id, kind)));
   const filename = virtualFilename(entry) ?? virtualFilename(entry.split(/[\\/]/).pop()!);
   const paths = filename ? { filename, command: true, resolve: () => undefined } : undefined;
   const links = { linked, entryIsEsModule: false, freshModule: true, paths };

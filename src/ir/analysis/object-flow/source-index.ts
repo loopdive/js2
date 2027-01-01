@@ -15,15 +15,16 @@ import {
 } from "../../../shared/binding-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isDeclaredGlobally } from "../../../shared/script-global-names.js";
-import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import { Locals } from "./locals.js";
 import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
+import { runsInOrder, statementAtTop } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 import { NO_PARTS, variableParts } from "./variable-parts.js";
 
@@ -33,6 +34,11 @@ export type Solved = Binding | FunctionNode;
 
 export const isBinding = (node: ts.Node): node is Binding =>
   api.isVariableDeclaration(node) || api.isParameter(node) || api.isBindingElement(node);
+
+export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+export const isAccess = (node: ts.Node): node is Access =>
+  api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node);
 
 export const isFunction = (node: ts.Node | undefined): node is FunctionNode =>
   node !== undefined && api.isFunctionLike(node) && "body" in node && node.body !== undefined;
@@ -160,11 +166,12 @@ function isApplied(node: ts.Identifier): boolean {
   return api.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "apply";
 }
 
-/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
+/** A start-up statement declares the `var`, which holds its value or an earlier one after that. */
 export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
-  return (
-    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
-  );
+  const statement = variable.parent.parent;
+  if (api.isVariableStatement(statement) && runsInOrder(statement.parent)) return true;
+  const at = statementAtTop(variable);
+  return at !== undefined && storeWhereMissing(at)?.target === variable.name;
 }
 
 function indexSource(
@@ -211,15 +218,15 @@ function indexSource(
     const list = declaration.parent;
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
-    if (!declaration.initializer) {
-      const symbol = checker.getSymbolAtLocation(declaration.name);
-      const local = symbol && locals.of(symbol);
-      return !local || !isStoredBeforeRead(declaration, local);
+    if (declaration.initializer) {
+      if (!isVarDeclarationList(list) || isStoredByTopStatement(declaration)) return false;
+      const isLocal = api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike);
+      if (!isLocal) return true;
+      if (!isHoistedVar(declaration, checker)) return false;
     }
-    if (!isVarDeclarationList(list)) return false;
-    return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
-      ? isHoistedVar(declaration, checker)
-      : !isStoredByTopStatement(declaration);
+    const symbol = checker.getSymbolAtLocation(declaration.name);
+    const local = symbol && locals.of(symbol);
+    return !local || !isStoredBeforeRead(declaration, local);
   };
 
   const isAtTop = (declaration: ts.Declaration): boolean =>

@@ -83,16 +83,19 @@ function lazyExportsOf(node: ts.Node): LazyExports[] {
   return [{ name: name.text, members: members.elements.filter(ts.isStringLiteralLike).map(({ text }) => text) }];
 }
 
+export const moduleLoader = (standIn: boolean) => (standIn ? "requireBuiltin" : "require");
+
 export function libraryFacts(id: string, text: string, standIn = false): LibraryFile {
   const source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const loader = moduleLoader(standIn);
   const requires = new Map<string, boolean>();
   const bindings = new Map<string, { lazy: boolean; members: Set<string> }>();
   const members = { primordials: new Set<string>(), process: new Set<string>() };
   const options = new Set<string>();
   const lazyExports: LazyExports[] = [];
   const visit = (node: ts.Node, lazy: boolean, inBranch: boolean): void => {
-    if (isCallOf(node, "require")) {
-      const required = literalArgument(node, "require") ?? COMPUTED_SPECIFIER;
+    if (isCallOf(node, loader)) {
+      const required = literalArgument(node, loader) ?? COMPUTED_SPECIFIER;
       requires.set(required, lazy && requires.get(required) !== false);
     }
     const binding = literalArgument(node, "internalBinding");
@@ -167,6 +170,7 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
         { asker: "internal/socketaddress" },
         { asker: "internal/worker" },
         { asker: "_http_client" },
+        { asker: "tls" },
         { asker: "internal/test_runner/test" },
       ],
     ],
@@ -204,6 +208,11 @@ const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["internal/repl/history", ["require('fs')", "{}"]],
   // `process.argv0` is "node" (`runtime/process.js`).
   ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
+  // The key is one of V8's own, which no other object shows and no proxy hears of.
+  [
+    "internal/vm",
+    ["object[contextify_context_private_symbol] !== undefined", "internalBinding('contextify').isContext(object)"],
+  ],
   // It starts other programs, which a command cannot. A call says what is missing.
   [
     "test",

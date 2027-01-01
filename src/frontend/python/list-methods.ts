@@ -1,16 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `items.append(value)` and the other methods of lists, and `del items[place]`. */
+import { plain } from "./mixed-members.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { eachOf, isGenerator } from "./comprehensions.js";
 import { append, elementAt, sliceBound } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { callInstance } from "./generic.js";
+import { callInstance, type GenericFunction } from "./generic.js";
 import { lowerIterable, sort } from "./iteration.js";
 import { LISTS_MODULE } from "./library.js";
 import { isLiteral } from "./literals.js";
+import { elementsIn } from "./long-tuples.js";
 import { intConstant, MAX_INT } from "./numbers.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { asLongTuple } from "./tuple-operations.js";
 import { I32, irTypeOf } from "./types.js";
 
 /** The call `at` of the method `name` of the list `list`, the value of `object`; undefined if it returns None. */
@@ -43,11 +46,37 @@ export function callListMethod(
   const lists = body.module.library(LISTS_MODULE)!;
   const generic = name === "pop" ? lists.generic("_pop") : lists.offered(name);
   if (!generic) return refuse(`the method '${name}' of ${type} is not supported`, at);
+  return callForList(body, object, list, name, generic, at);
+}
+
+/** The call `at` of the method `name` of the tuple `tuple`, the value of `object`. */
+export function callTupleMethod(
+  body: PythonBody,
+  object: Expression,
+  tuple: PythonValue,
+  name: string,
+  at: ExpressionOf<"call">,
+): PythonValue {
+  if (name !== "index" && name !== "count") return refuse(`the method '${name}' of ${tuple.type} is not supported`, at);
+  refuseKeywords(at);
+  const generic = body.module.library(LISTS_MODULE)!.generic(name === "index" ? "_index_in_tuple" : name)!;
+  return callForList(body, object, elementsIn(asLongTuple(body, tuple, at)!), name, generic, at)!;
+}
+
+function callForList(
+  body: PythonBody,
+  object: Expression,
+  list: ListValue,
+  name: string,
+  generic: GenericFunction,
+  at: ExpressionOf<"call">,
+): PythonValue | undefined {
   // None is a value here, and none that decides which code a call gets.
   const args = boundArguments(name, generic.definition.parameters, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return list;
     const isElement = arg.kind === "none" || (name === "insert" && arg === at.args[1]);
-    return body.value(arg, isElement ? type.element : undefined);
+    const value = body.value(arg, isElement ? list.type.element : undefined);
+    return name === "pop" ? plain(body, value) : value;
   });
   return callInstance(body, generic, args, at);
 }
@@ -72,7 +101,7 @@ export function extend(body: PythonBody, list: ListValue, more: Expression): voi
     eachOf(body, more, list.type.element, (value) => append(body, list, value, more));
     return;
   }
-  const values = isLiteral(more) ? body.value(more, list.type) : lowerIterable(body, more);
+  const values = isLiteral(body, more) ? body.value(more, list.type) : lowerIterable(body, more);
   runLists(body, "extend", [list, values], more);
 }
 

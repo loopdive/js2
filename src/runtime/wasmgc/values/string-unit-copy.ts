@@ -19,7 +19,7 @@ const WRITTEN_ONE_BY_ONE = 16;
  * Copies `count` code units from `source[from]` on to `target[to]` on. Every operand is a local. `cursor` is a spare
  * i32 local for scalar loops. Omit it for linear batches. Both sequences are non-null.
  */
-function copyStringUnits(
+export function copyStringUnits(
   dataType: TypeHandle,
   at: {
     readonly target: number;

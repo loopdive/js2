@@ -2,7 +2,7 @@
 "use strict";
 // js2 asks no name server: it knows its own machine by name.
 const { library } = requireBuiltin;
-const { canonical, groupsOf, isIPv4 } = library.internalBinding("net/addresses");
+const { bytesOfIPv6, canonical, isIPv4 } = library.internalBinding("net/addresses");
 const LOCAL_ADDRESSES = ["127.0.0.1", "::1"];
 const ORDERS = { DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 };
 Object.assign(module.exports, {
@@ -28,8 +28,8 @@ module.exports.getaddrinfo = (request, name, family, hints, order) => {
 };
 module.exports.canonicalizeIP = canonical;
 module.exports.convertIpv6StringToBuffer = (text) => {
-  const groups = groupsOf(text);
-  return groups && requireBuiltin("buffer").Buffer.from(groups.flatMap((group) => [group >> 8, group & 255]));
+  const bytes = bytesOfIPv6(text);
+  return bytes && requireBuiltin("buffer").Buffer.from(bytes);
 };
 const DNS_PORT = 53;
 const QUERIES = "Any A Aaaa Caa Cname Mx Ns Tlsa Txt Srv Ptr Naptr Soa".split(" ").map((type) => `query${type}`);

@@ -12,6 +12,9 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
+layer-budget-allow-built-ins:
+  count: 6
+  reason: "2027-01-01: The shared environment reader must consume the optional total memory field once without exposing it through the small process module."
 sprint: current
 related: [10445, 10537, 10586]
 ---

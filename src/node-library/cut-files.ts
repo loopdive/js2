@@ -9,7 +9,7 @@
  * without their scopes, and a module that is passed around whole keeps all its exports.
  */
 import { ts } from "../ts-api.js";
-import { type LibraryFile, libraryFacts } from "./library-file.js";
+import { type LibraryFile, libraryFacts, moduleLoader } from "./library-file.js";
 import { PROCESS } from "./module-names.js";
 import { ANY_BINDING, type FileOutline, type ModuleUses, outlineOf, type Unit, type Uses } from "./outline.js";
 
@@ -37,6 +37,7 @@ export interface CutLibrary {
 
 // runtime/loader.js calls these exports only when the corresponding module loads.
 const LOADER_INITIALIZERS = new Map([
+  ["internal/dns/utils", "initializeDns"],
   ["internal/util/debuglog", "initializeDebugEnv"],
   ["internal/url", "installObjectURLMethods"],
 ]);
@@ -55,7 +56,7 @@ class Cutter {
     files: readonly LibraryFile[],
     private readonly part: OwnPart,
   ) {
-    for (const { id, text } of files) this.outlines.set(id, outlineOf(id, text));
+    for (const { id, text, standIn } of files) this.outlines.set(id, outlineOf(id, text, moduleLoader(standIn)));
     this.outlines.set(PROCESS, outlineOf(PROCESS, part.process, "requireBuiltin"));
   }
 

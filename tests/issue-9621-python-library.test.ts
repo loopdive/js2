@@ -35,6 +35,16 @@ it.each(["wasmgc", "linear"] as const)("raises what the Python code raises on %s
   });
 });
 
+it("refuses the calls of merge that have no type", () => {
+  const refused: Record<string, RegExp> = {
+    "merge()": /'iterables' is None or a function here/,
+    "merge([1], ['a'])": /append to a list\[int\] takes one int/,
+    "merge(*'ab')": /'\*' is only supported in a call: in front of/,
+  };
+  for (const [call, reason] of Object.entries(refused))
+    expect(() => pythonProgram(`from heapq import merge\n${call}`, "m.py"), call).toThrow(reason);
+});
+
 /** A class whose code needs `LIMIT`, behind `first`. */
 const late = (first: string, init: string, less: string): string => `${first}
 class K:
@@ -70,7 +80,6 @@ it("refuses a call at its own place", () => {
     [`${list}bisect.insort(h, 1, x=2)`]: /gets two values for 'x'/,
     [`${list}bisect.insort(h, 1, y=2)`]: /has no parameter 'y'/,
     [`${list}bisect.bisect(h, None)`]: /'x' is None or a function here/,
-    [`${list}print(heapq.merge(h, h))`]: /heapq\.merge\(\) is not supported/,
     "from heapq import nope": /heapq\.nope is not supported/,
     "from heapq import *": /'import \*' is not supported/,
     "def f() -> None:\n    heappop([1])\nf()\nfrom heapq import heappop": /f\(\) may run before 'heappop' has a value/,

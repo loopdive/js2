@@ -82,7 +82,7 @@ const whereNull = (value: NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] 
 const answer = (value: number): NeutralInstr[] => [{ op: "i32.const", value }, { op: "return" }];
 
 /** Sets `holder`, and `node` to the holder's node of the class, null without one. */
-const findNode = (d: PrivateElementOperands, at: NodeLocals): NeutralInstr[] => [
+const findNode = (d: PrivateElementOperands, at: NodeLocals, visit: NeutralInstr[] = []): NeutralInstr[] => [
   ...holderOfObject(d, [get(OBJECT)], at.value),
   set(at.holder),
   ...unlessNull(
@@ -96,6 +96,7 @@ const findNode = (d: PrivateElementOperands, at: NodeLocals): NeutralInstr[] => 
         body: unlessNull(
           [get(at.node)],
           [
+            ...visit,
             ...nodeField(d, at, "key"),
             ...classKey(),
             { op: "object.same" },
@@ -187,11 +188,19 @@ export function buildPrivateFieldFindDefinition(d: PrivateElementOperands): Defi
 export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Definition {
   const [INDEX, COUNT, VALUE] = [2, 3, 4] as const;
   const at = nodeLocals(5);
+  const occupied = at.node + 1;
+  const noteStore: NeutralInstr[] = [
+    ...nodeField(d, at, "key"),
+    { op: "object.is", type: d.propEntryTypeIdx },
+    get(occupied),
+    { op: "i32.or" },
+    set(occupied),
+  ];
   const none: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   return {
-    locals: localTypes(d),
+    locals: [...localTypes(d), { name: "weakStore", type: { kind: "i32" } }],
     body: [
-      ...findNode(d, at),
+      ...findNode(d, at, noteStore),
       // A weak entry is keyed by a private field record, which no source class can be.
       // It may be installed on a frozen holder. Symbols have no holder and keep their old storage.
       get(CLASS),
@@ -200,7 +209,20 @@ export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Defin
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: whereNull([get(at.holder)], answer(0)),
+        then: [
+          ...whereNull([get(at.holder)], answer(0)),
+          // A local token holds JS undefined. It may coexist with class fields, but a second store
+          // on a long-lived key stays with its map. Permanent startup tokens have a null reference.
+          get(occupied),
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: unlessNull(
+              [...foundField(d, CLASS), { op: "record.get", type: d.propEntryTypeIdx, field: PROP_ENTRY_FIELD.value }],
+              answer(0),
+            ),
+          },
+        ],
         else: unlessExtensible(d, at),
       },
       ...whereNull([get(at.node)], addNode(d, at)),
@@ -227,8 +249,8 @@ export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Defin
   };
 }
 
-const foundField = (d: PrivateElementOperands): NeutralInstr[] => [
-  get(0),
+const foundField = (d: PrivateElementOperands, index = 0): NeutralInstr[] => [
+  get(index),
   { op: "value.to_object" },
   { op: "object.as", type: d.propEntryTypeIdx },
 ];

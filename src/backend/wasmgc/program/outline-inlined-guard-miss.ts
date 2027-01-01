@@ -5,6 +5,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { openingBlock, type Packed, type PackedCode, withLocals } from "../../../wasm/physical/packed-code.js";
 import { escapes } from "../../../wasm/physical/packed-escapes.js";
+import { readsIncoming } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 const MAX_OUTLINED = 4;
@@ -23,23 +24,6 @@ function accesses(code: PackedCode, list: number) {
     if (!code.is(row, "local.get")) written.add(code.word(row, 0));
   });
   return { used, written, size };
-}
-
-/**
- * Whether `list` can read the value that `local` has before it. A nested write cannot initialize a sibling or enclosing
- * continuation. A straight-line write kills the incoming value on every following path.
- */
-function readsIncoming(code: PackedCode, list: number, local: number): boolean {
-  const pending = new Set([list]);
-  for (const inner of pending)
-    for (let row = code.start(inner); row < code.end(inner); row++) {
-      if (code.isLocalAccess(row) && code.word(row, 0) === local) {
-        if (code.is(row, "local.get")) return true;
-        break;
-      }
-      for (const nested of code.nestedIn(row)) pending.add(nested);
-    }
-  return false;
 }
 
 /** The region of `row` if it is an empty block that begins with an empty guard of at least three tests. */
