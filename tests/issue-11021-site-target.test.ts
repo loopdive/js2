@@ -3,7 +3,11 @@
 // (#11021) The menu of every page chooses what the whole website shows: every compile target, or one.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { JSDOM } from "jsdom";
 import { expect, it, vi } from "vitest";
+
+// Node 25 has a `localStorage` of its own, which stores nothing and hides the one of jsdom.
+vi.stubGlobal("localStorage", new JSDOM("", { url: "https://js2.test/" }).window.localStorage);
 
 const website = join(import.meta.dirname, "../website");
 
