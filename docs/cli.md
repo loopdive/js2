@@ -1010,6 +1010,13 @@ warnings during profile use even if the build succeeds. Code size
 and build time can increase. Both modes skip the native object cache and
 require optimization. Leave off `-O0` and `--prefer quick-build`.
 
+For a command split into regular LLVM code files (`code-1.ll` and peers),
+`--native-profile-use` lets Apple clang and its linker optimize frequent calls
+between those files with ThinLTO. This can increase the executable size.
+It requires the plain Apple driver on an Apple target. Oversized modules
+with separate compilation units, process workers, counter collection and
+automatic training with `--train` keep their usual link settings.
+
 ### `--train <file>`
 
 Runs the program on sample data while it is compiled, and orders its code by what runs often. V8 does the same for
