@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
+import { watFunction } from "./helpers/wat-functions.js";
 import { finalizeInternalGcProgram, internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
 import { readIdentityComparison } from "../src/backend/wasmgc/program/receiver-paths.js";
@@ -433,15 +434,17 @@ it("uses native String equality for an immutable literal without coercing the le
       function dynamic(value) { return value === needle; }
       function joined(a, b) { return a + b; }
       var object = { valueOf: function() { throw 17; }, toString: function() { throw 18; } };
-      if (!literal(joined("tar", "get")) || !literal(String.fromCharCode(116,97,114,103,101,116)))
+      // Keep the three comparator bodies observable even when direct calls inline.
+      var compare = [literal, empty, dynamic];
+      if (!compare[0](joined("tar", "get")) || !literal(String.fromCharCode(116,97,114,103,101,116)))
         throw 1;
       if (literal(undefined) || literal(null) || literal(0) || literal(false) || literal(object) ||
           literal(new String("target")) || literal("targét"))
         throw 2;
-      if (!dynamic("target")) throw 3;
+      if (!compare[2]("target")) throw 3;
       needle = "other";
       if (dynamic("target") || !dynamic("other")) throw 4;
-      if (!empty("") || empty("z") || empty(0) || empty(null) || empty(new String(""))) throw 5;
+      if (!compare[1]("") || empty("z") || empty(0) || empty(null) || empty(new String(""))) throw 5;
       if (!astral(String.fromCharCode(0xd83d, 0xde00)) || astral("ab") || astral("😀a")) throw 6;
       if (!surrogate(String.fromCharCode(0xd800)) || surrogate("a") || surrogate("😀")) throw 7;
       if (!longLiteral(joined("abcdefghijklmnop", "qrstuvwxyz0123456789")) ||
@@ -462,12 +465,13 @@ it("uses native String equality for an immutable literal without coercing the le
   for (const [name, index] of Object.entries({ own, empty, strict, strings }))
     expect(index, name).toBeGreaterThanOrEqual(0);
   const call = (index: number) => new RegExp(`call ${index}\\s*$`, "m");
-  expect(call(own).test(functions.find((body) => body.startsWith("$literal ")) ?? "")).toBe(true);
-  expect(call(strict).test(functions.find((body) => body.startsWith("$dynamic ")) ?? "")).toBe(true);
+  for (const [name, target] of Object.entries({ literal: own, empty, dynamic: strict })) {
+    const body = watFunction(result.wat!, name + "__value");
+    for (const candidate of [own, empty, strict]) expect(call(candidate).test(body), name).toBe(candidate === target);
+  }
   expect(call(strings).test(functions[own]!)).toBe(true);
   expect(functions[own]!).toMatch(/struct\.get[\s\S]*i32\.eq[\s\S]*\(if/);
   expect(functions[own]!.match(/ref\.test/g)).toHaveLength(1);
-  expect(call(empty).test(functions.find((body) => body.startsWith("$empty ")) ?? "")).toBe(true);
   expect(functions[empty]!).toContain("i32.eqz");
   expect(functions[empty]!).not.toContain("call ");
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary));

@@ -3,7 +3,7 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
-import { indexPhysicalTypes, supertypeOf } from "../../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, isExtensible, supertypeOf } from "../../../wasm/physical/type-layout.js";
 import {
   addRejection,
   type Argument,
@@ -31,6 +31,19 @@ export function referenceTypes(definitions: readonly TypeDef[]) {
     const t = types[index]?.definition;
     return t?.kind === "sub" ? t.type : t;
   };
+  // The issuer marks the primitive layout. Count wrapped definitions too.
+  function booleanLayout() {
+    let found: number | undefined;
+    for (const { typeIndex, definition: raw } of types) {
+      const t = definition(typeIndex);
+      if (t?.kind !== "struct" || t.role !== "boolean") continue;
+      const [bit] = t.fields;
+      if (found !== undefined || isExtensible(raw) || t.fields.length !== 1 || bit?.type.kind !== "i32" || bit.mutable)
+        return;
+      found = typeIndex;
+    }
+    return found;
+  }
   const parentOf = (type: number) => supertypeOf(types[type]?.definition);
   function category(type: number | undefined) {
     if (type === SMALL_INTEGER) return "i31";
@@ -170,6 +183,7 @@ export function referenceTypes(definitions: readonly TypeDef[]) {
     }
   };
   return {
+    booleanLayout,
     writesReference,
     definition,
     fieldAt,

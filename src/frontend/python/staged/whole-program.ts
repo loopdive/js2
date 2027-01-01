@@ -5,7 +5,7 @@ import { createIrSourceId } from "../../../shared/contracts/identity-values.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "../../program-input.js";
 import { PythonCode } from "../code.js";
 import { functionOf, MODULE_INIT, startOf } from "../program.js";
-import { KernelCode, type KernelImage, type KernelOptions } from "./kernels.js";
+import type { CompileKernels, KernelImage, KernelOptions, Kernels } from "./kernel-code.js";
 import type { ResidualProgram } from "./program.js";
 
 export interface EvaluatedProgram extends KernelImage {
@@ -15,6 +15,7 @@ export interface EvaluatedProgram extends KernelImage {
 export function evaluatedProgram(
   fileName: string,
   residual: ResidualProgram,
+  compileKernels: CompileKernels,
   options?: KernelOptions,
 ): EvaluatedProgram {
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
@@ -25,7 +26,7 @@ export function evaluatedProgram(
   const unitId = (functionAt: () => ProgramFunction) =>
     sourceUnitId(sourceId, "top-level-function", placed.push(functionAt) - 1);
   const home = { sourceId, start, storageOwner: start.unitId, firstGlobal: 0, allocations };
-  const kernels: KernelCode = new KernelCode(
+  const kernels: Kernels = compileKernels(
     { ...home, unitId: (ordinal) => unitId(() => kernels.module.functions[ordinal]!) },
     residual.kernels,
   );

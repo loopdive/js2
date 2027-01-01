@@ -40,6 +40,7 @@ export function compilePart(
   const image = {
     holds: [...source.holds, PARTS_ON_IMAGE.library.name],
     globals: [...source.globals, PARTS_GLOBAL],
+    onlyAdds: false,
   };
   const load = (): CompiledLibrary => ({ ...compiled, ...library });
   return compileMulti(
