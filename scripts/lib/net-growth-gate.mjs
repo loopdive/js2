@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { baseBlob, changedPaths, changeSetAllowances, resolveChangeBase } from "./change-scope.mjs";
+import { COMPILER_PATHS } from "./workspace-packages.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -20,7 +21,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
  */
 export function runNetGrowthGate({ name, folders, patterns, advice }) {
   const { base, how } = resolveChangeBase(REPO_ROOT);
-  const changed = base && changedPaths(REPO_ROOT, base, "src", "packages");
+  const changed = base && changedPaths(REPO_ROOT, base, ...COMPILER_PATHS);
   if (!changed) {
     console.error(`${name} gate: FAILED - no base to compare with (${how}). Fetch main.`);
     process.exit(1);

@@ -4,10 +4,10 @@
 // scripts/move-to-package.mjs — moves a folder of `src/` into a package of this repository and rewrites every import
 // that crosses the new boundary (#10820).
 //
-//   node scripts/move-to-package.mjs src/frontend/rust packages/frontend-rust
+//   node scripts/move-to-package.mjs src/<folder> packages/<name>
 //
 // The package's `package.json` must exist; the script adds the link that names the package. A module keeps its path
-// below the folder, so `src/frontend/rust/mir.ts` becomes `<package>/mir.js` for its importers. An import inside one
+// below the folder, so `src/<folder>/mir.ts` becomes `<package>/mir.js` for its importers. An import inside one
 // package stays relative. An import into another package names that package where names resolve, which is below
 // `packages/`, and is a path everywhere else (`canNamePackages`).
 //

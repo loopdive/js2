@@ -11,6 +11,9 @@ coordination PR #8775.
 | `@loopdive/js2-frontend-c`    | `packages/frontend-c/`    | C to the shared IR                            |
 | `@loopdive/js2-frontend-rust` | `packages/frontend-rust/` | rustc's MIR to the shared IR                  |
 
+`packages/js2wasm/` is something else: the published proxy `js2wasm`, which re-exports `@loopdive/js2`. It is no
+part of the compiler and has no link.
+
 ## What a package is
 
 A folder with three things:

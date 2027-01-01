@@ -249,7 +249,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 - **One issue per PR.** Every code PR has its own issue file with the plan and
   the result. A larger effort keeps one parent issue that only lists children.
 - **Docs-only changes go in ONE open docs PR.** Docs-only means no `src/`,
-  `tests/`, `scripts/`, `.github/` or `benchmarks/` change. If a docs PR is
+  `packages/`, `tests/`, `scripts/`, `.github/` or `benchmarks/` change. If a docs PR is
   open (`gh pr list --state open --label docs`), push onto its branch. A code
   PR still carries its own issue-file edits.
 - **PR bodies link issues to the website, never bare `#NNNN`** (which

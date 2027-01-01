@@ -15,9 +15,10 @@ import dts from "vite-plugin-dts";
 const nodeBuiltins = [...builtinModules, ...builtinModules.map((m) => `node:${m}`)];
 const PROCESS_ENV_BINDING = "__js2wasmProcessEnv";
 const OUT_DIR = resolve(import.meta.dirname, "dist");
+const folders = sourceFolders(import.meta.dirname);
 const declarationSources = {
-  include: sourceFolders(import.meta.dirname).map((folder) => `${folder}/**/*.ts`),
-  exclude: sourceFolders(import.meta.dirname).map((folder) => `${folder}/**/*.test.ts`),
+  include: folders.map((folder) => `${folder}/**/*.ts`),
+  exclude: folders.map((folder) => `${folder}/**/*.test.ts`),
 };
 const places = declarationPlaces(import.meta.dirname);
 

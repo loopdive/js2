@@ -6,12 +6,21 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 
+const PACKAGES = "packages";
+
 /**
  * Where the packages are named: one link per package, which is what lets a file below `packages/` import a package
  * by its name. The links are in the repository, so every checkout resolves a name to its own files; a link in the
  * root's `node_modules` would not, because worktrees share that folder.
  */
-export const PACKAGE_LINKS = "packages/node_modules";
+export const PACKAGE_LINKS = `${PACKAGES}/node_modules`;
+
+/**
+ * What a change to the compiler touches, as paths for git: the sources, and the manifests and links of the packages.
+ * The folder also holds the published proxy (`packages/js2wasm/`), so a reader that must not count it filters by
+ * `isInSources`.
+ */
+export const COMPILER_PATHS = ["src", PACKAGES];
 
 /** The names that have a link, a scoped one as `@scope/name`. A root without the folder has no packages. */
 function linkedNames(repoRoot) {
@@ -77,7 +86,7 @@ export const sourceFolders = (repoRoot) => [
  * `node_modules` folders above the importing file, and the links are above the packages only. What is still in `src/`
  * and every test or script imports a package's file by its path.
  */
-export const canNamePackages = (path) => path.startsWith(`${posix.dirname(PACKAGE_LINKS)}/`);
+export const canNamePackages = (path) => path.startsWith(`${PACKAGES}/`);
 
 /** The package that holds a file, or undefined for a file outside every package, such as a test. */
 export const packageOf = (packages, path) => packages.find(({ folder }) => path.startsWith(`${folder}/`));

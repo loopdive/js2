@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { baseBlob, changedPaths, issueFilesAmong } from "./change-scope.mjs";
-import { isInSources, sourceFolders } from "./workspace-packages.mjs";
+import { COMPILER_PATHS, isInSources, sourceFolders } from "./workspace-packages.mjs";
 
 /**
  * A compiler source: TypeScript in `src/` or in the `src/` of a package (#10820), declaration files left out. Paths
@@ -35,7 +35,7 @@ export function listSources(repoRoot) {
  * } | undefined}
  */
 export function readChangeSet(repoRoot, base) {
-  const changed = changedPaths(repoRoot, base, "src", "packages", "plan/issues");
+  const changed = changedPaths(repoRoot, base, ...COMPILER_PATHS, "plan/issues");
   if (!changed) return undefined;
   const sources = [...changed]
     .filter(isSource)
