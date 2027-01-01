@@ -130,17 +130,26 @@ describe("#8802 Node modules a test gets", () => {
     expect(missingModules).toEqual(["cluster", "punycode", "wasi", "assert"]);
   });
 
-  it("gives an ES module graph none, in evaluation order", () => {
-    const { missingModules, conditionalModules } = graph(
-      "require('path');\nrequire('assert');\nrequire('./x.mjs');\nfunction f() { require('util'); }",
+  it("distinguishes supplied builtins from missing ones when require loads an ES module", () => {
+    const { modules, missingModules, conditionalModules } = graph(
+      "require('path');\nrequire('assert');\nrequire('./x.mjs');\nfunction f() { require('util'); require('cluster'); }",
     );
-    expect(missingModules).toEqual(["path", "assert"]);
-    expect(conditionalModules).toEqual(["util"]);
+    expect(modules?.parts.builtins).toEqual(expect.arrayContaining(["path", "util"]));
+    expect(missingModules).toEqual(["assert"]);
+    expect(conditionalModules).toEqual(["cluster"]);
   });
 
-  it("keeps a module missing that an import() names beside its require", () => {
-    expect(graph("require('path');\nimport('path');").missingModules).toEqual(["path"]);
-    expect(graph("import('path');\nrequire('path');").missingModules).toEqual(["path"]);
+  it.each(["require", "import"])("shares path between require and import when %s comes first", (first) => {
+    const pair = (args: string) => {
+      const calls = ["require('path');", "import(" + args + ");"];
+      return graph((first === "require" ? calls : calls.reverse()).join("\n"));
+    };
+    const linked = pair("'path'");
+    expect(linked.missingModules).toEqual([]);
+    expect(linked.modules?.parts.builtins.filter((id) => id === "path")).toEqual(["path"]);
+    const unknown = pair("'path', options");
+    expect(unknown.missingModules).toEqual(["path"]);
+    expect(unknown.unverified).toContain("dynamic import: path");
   });
 
   it("covers what the library can leave unseen, also a gap in a microtask", () => {

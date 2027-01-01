@@ -36,6 +36,10 @@ related: [10962, 10966]
 - Check the compiled program against native Node for aliases, repeated
   loads, subscription changes and failures. Verify existing loader tests.
 
+- Recheck the older module inventory against both sides of this change.
+  Assert linked builtins in both load orders and preserve negative cases
+  for absent libraries and unverified import options.
+
 ## Results
 
 The pinned Node v24.24.0 runner on fb95cccd2b84 refused both module.import
@@ -55,3 +59,12 @@ for the dispatch arguments. The official files use the original library.
 The support here covers the prepared Node runner. Requests with unknown
 options, unprovided builtins and unresolved relative imports stay visible.
 This does not extend tracing to separate WASI project loaders.
+
+## Inventory regression
+
+The older #8802 inventory suite reported 1/4 failures at fb95cccd2b84
+and 2/4 at 44ac4fed6bb0. It expected a supplied path module to go
+missing when require reached an ES module or when import used the same
+name. The revised 5/5 cases check actual linked entries, keep assert
+missing and cluster conditional, and require unknown import options
+to remain unverified in both orders. The runtime code is unchanged.
