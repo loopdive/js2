@@ -43,7 +43,7 @@ Acceptance: no case slower; answers those of the JS engine on both backends.
 
 ## Result
 
-ns for 100 elements, WasmGC, best of 7 runs on 2027-01-01, main d6eb5b5262 against this branch, which contains #10807:
+ns for 100 elements, WasmGC, best of 7 runs on 2027-01-01, main 0009f7fe39 against this branch, which contains #10807:
 
 | case | before | after | V8 |
 | --- | --- | --- | --- |
