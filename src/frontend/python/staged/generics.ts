@@ -50,8 +50,8 @@ export function subscriptType(run: Evaluator, object: Value, item: Value, at: No
     if (!object.variable) return alias(object, item);
   }
   if (object.kind === "class") {
-    const meta = object.metaclass?.find("__getitem__");
-    if (meta !== undefined) return run.call(meta, { values: [object, item], keywords: new Map() }, at);
+    const result = run.special(object, "__getitem__", [item], at);
+    if (result) return result;
     const hook = findAttribute(run, object, "__class_getitem__", at);
     if (hook && hook.kind !== "none") return run.call(hook, { values: [item], keywords: new Map() }, at);
     if (object.isFromLibrary && object.name === "Protocol") return object;

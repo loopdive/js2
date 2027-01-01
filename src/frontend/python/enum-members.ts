@@ -7,7 +7,7 @@ import { writtenName } from "./written-code.js";
 
 export const OFFERED = ["Enum", "IntEnum", "StrEnum", "auto", "unique"];
 
-type Kind = NonNullable<ClassDefinition["enumeration"]>;
+type Kind = Omit<NonNullable<ClassDefinition["enumeration"]>, "members">;
 
 /** By the bases of a class, in order. */
 const KINDS: ReadonlyMap<string, Kind> = new Map([

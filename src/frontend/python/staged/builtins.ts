@@ -303,12 +303,19 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "flush",
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
-  range: takes([1, 3], (run, args, at) => {
-    const bounds = args.map((value) => requireIndex(run, value, at));
-    const [start, stop, step = int(1)] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
-    if (step.kind === "int" && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
-    return { kind: "range", start: start!, stop: stop!, step };
-  }),
+  range: takes(
+    [0, Infinity],
+    (run, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "range() takes no keyword arguments", at);
+      if (!args.length) return raise("TypeError", "range expected at least 1 argument, got 0", at);
+      if (args.length > 3) return raise("TypeError", "range expected at most 3 arguments, got " + args.length, at);
+      const bounds = args.map((value) => requireIndex(run, value, at));
+      const [start, stop, step = int(1)] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
+      if (step.kind === "int" && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
+      return { kind: "range", start: start!, stop: stop!, step };
+    },
+    "**",
+  ),
   str: takes(
     [0, 3],
     (run, [value = str(""), ...args], at, keywords) => {
@@ -458,12 +465,17 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   ),
   set: setConstructor("set"),
   frozenset: setConstructor("frozenset"),
-  slice: takes([0, Infinity], (_, args, at) => {
-    if (!args.length) return raise("TypeError", "slice expected at least 1 argument, got 0", at);
-    if (args.length > 3) return raise("TypeError", `slice expected at most 3 arguments, got ${args.length}`, at);
-    const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
-    return { kind: "slice", start, stop, step };
-  }),
+  slice: takes(
+    [0, Infinity],
+    (_, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "slice() takes no keyword arguments", at);
+      if (!args.length) return raise("TypeError", "slice expected at least 1 argument, got 0", at);
+      if (args.length > 3) return raise("TypeError", `slice expected at most 3 arguments, got ${args.length}`, at);
+      const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
+      return { kind: "slice", start, stop, step };
+    },
+    "**",
+  ),
   isinstance: takes(2, (run, [value, type], at) => bool(isInstanceOf(run, value!, type!, at))),
   hasattr: takes(2, (run, [object, attribute], at) =>
     bool(attributeOrNone(run, object!, name(attribute, at), at) !== undefined),
@@ -503,12 +515,12 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   dir: takes([0, 1], (run, [value], at) => {
     if (value && machineOf(value)) return suspensionDirectory(typeName(value));
     if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);
-    if (value?.kind === "module" && value.origin === "program") {
-      const hook = value.cells.get("__dir__");
-      if (hook) return run.call(run.builtins.get("sorted")!, positional(run.call(hook, positional(), at)), at);
-      return new ListObject([...value.cells.keys()].sort().map(str));
-    }
-    if (value?.kind === "class" && value.definition && !value.metaclass?.find("__dir__")) {
+    const module = value?.kind === "module" && value.origin === "program" ? value : undefined;
+    const hook = module?.cells.get("__dir__");
+    const names = hook ? run.call(hook, positional(), at) : value && run.special(value, "__dir__", [], at);
+    if (names) return run.call(run.builtins.get("sorted")!, positional(names), at);
+    if (module) return new ListObject([...module.cells.keys()].sort().map(str));
+    if (value?.kind === "class" && value.definition) {
       const names = new Set([
         "__class__",
         "__delattr__",

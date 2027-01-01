@@ -63,7 +63,12 @@ node "$driver" compare .tmp/ts-report .tmp/ts-pair
 ```
 
 To compare several commits, repeat `build` with these same benchmark files
-in each checkout. Supply all output directories to one comparison, for example
+in each checkout. Every `build.json` must carry the same `graph` fingerprint.
+It covers resolved sources, import edges, guest files and compiler options
+before field ranking. Static and ranked builds can therefore be compared
+even though their layout inputs differ. A missing fingerprint or a changed
+resolution stops the comparison before timing. Supply all output directories
+to one comparison, for example
 
 ```sh
 node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integrated-pair
@@ -99,6 +104,11 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   `summary["0-trained"].vs.Node` is the median of matched V8 time divided by
   trained time. Above 1 means faster. `vs.Bun` compares with a fresh
   `bun build --compile --aot` executable. `0-plain` is the corresponding control.
+  The primary score uses all eight warm calls. To see whether performance
+  still shifts during that window, compare `warmMs` with `lateMs` and
+  `vs.Node` with `vsLate.Node` (or `vsLate.Bun`). The late diagnostic uses
+  the mean of calls 9–12 in each of the same processes, with the same
+  paired ratios. Neither window discards spikes.
   Times are milliseconds. Native `init` measures `js2_prepare`. The process
   residual includes startup, harness and output, plus imports for JS.
   `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot

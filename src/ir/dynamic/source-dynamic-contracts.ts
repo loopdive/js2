@@ -30,7 +30,7 @@
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import { typedArrayStructs, type TypedArrayStructs } from "../classes/proven-typed-arrays.js";
 import { arrayShapes } from "../classes/sealed-shapes.js";
-import { objectCarriers, convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
+import { objectCarriers, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { legalizeDerivedFunction, legalizeOwnDynamicValues, ownedGap } from "./legalize-function.js";
@@ -49,6 +49,7 @@ import { primitiveRealmMethodCall } from "../functions/function-object-lowering.
 import { knownClosureOf } from "../../shared/known-closures.js";
 import { isPassedAsProven, isReturnedAsProven, isStoredAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
+import { SEALED_HEADER } from "../core/sealed-header.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
@@ -1014,7 +1015,7 @@ export function programDynamicContracts<Restart = never>(
       makesRealms: makesRealms(sourceFiles),
       realmCode,
       objectCarriers: nativeDynamicLane(policy) && !tableMemory ? objectCarriers(sealedFacts, identity) : undefined,
-      convertedStructs: sealedFacts && convertedStructs(sealedFacts, identity),
+      convertedStructs: sealedFacts?.convertsStructs ? SEALED_HEADER : undefined,
       guardsKeys: input.guardsKeys,
       freezesBuiltIns: input.freezesBuiltIns || libraryFreezesBuiltIns(sourceFiles),
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).

@@ -21,7 +21,6 @@ export type IrSyntheticClassRole =
   | "sealed-instance"
   /** (#9433) The struct of the objects of a literal. */
   | "sealed-literal"
-  | "sealed-header"
   /** (#9151) A struct between the header and those of several constructors. */
   | "sealed-family"
   /** (#9115, #9151) The struct of a proven array, under the same header. */

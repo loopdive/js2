@@ -13,7 +13,6 @@ import {
   findConstructorImplementation,
   isClassConstructor,
   isDerivedConstructor,
-  isTopLevelClass,
 } from "../../shared/class-syntax.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import { ts as api } from "../../ts-api.js";
@@ -27,8 +26,7 @@ import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-la
 import { hasModifier } from "../analysis/object-flow/source-index.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
-import { useOfClass } from "./local-classes.js";
-import { isScopeOfOneRun } from "./names-of-one-run.js";
+import { isClassOfOneRun, isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -37,7 +35,7 @@ export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | C
 export type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
 
 /** (#9530) Or a class, for the code of its instance fields. */
-export type SealedSource = SealedFunction | ts.ClassDeclaration;
+export type SealedSource = SealedFunction | ts.ClassLikeDeclaration;
 
 /** The code that a call or `new` of the function or class runs: a class without a constructor only has its fields. */
 export const codeOf = (maker: ts.Node): ts.Node =>
@@ -248,7 +246,7 @@ const isArguments = (node: ts.Node): boolean => refersTo(node, "arguments");
  */
 function isTypable(fn: ts.Node, known: KnownTypes, { privateNames, replacesBody }: CodeFacts): fn is SealedFunction {
   return (
-    (hasNoOwnScope(fn) || (isClassCode(fn, known) && hasFixedNames(fn, privateNames))) &&
+    (hasNoOwnScope(fn) || (isClassCode(fn) && hasFixedNames(fn, privateNames))) &&
     !fn.asteriskToken &&
     !hasModifier(fn, api.ModifierFlags.Async | api.ModifierFlags.Static) &&
     !replacesBody(fn) &&
@@ -265,11 +263,7 @@ function isTypable(fn: ts.Node, known: KnownTypes, { privateNames, replacesBody 
 }
 
 /** (#9530) The same of the code of the class's instance fields, whose names nothing computes. */
-function isTypableClass(
-  node: ts.ClassLikeDeclaration,
-  known: KnownTypes,
-  { privateNames }: CodeFacts,
-): node is ts.ClassDeclaration {
+function isTypableClass(node: ts.ClassLikeDeclaration, known: KnownTypes, { privateNames }: CodeFacts): boolean {
   const isPlainField = ({ name, initializer, modifiers }: ts.PropertyDeclaration): boolean =>
     fieldKey(name) !== undefined &&
     !modifiers?.length &&
@@ -280,7 +274,7 @@ function isTypableClass(
         ownNodesOf(initializer, looksAtItsCall).length === 0 &&
         closesOverNothing(initializer, node, known)));
   const own = classFields(node, "instance");
-  return isTopLevelClass(node) && own.length > 0 && own.every(isPlainField);
+  return isClassOfOneRun(node) && own.length > 0 && own.every(isPlainField);
 }
 
 /** The key of the slot for a field of a class; none for one that is computed or {@link spelledName} excludes. */
@@ -328,10 +322,9 @@ const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction => {
   );
 };
 
-function isClassCode(fn: ts.Node, known: KnownTypes): fn is ClassCode & { readonly body: ts.Block } {
+function isClassCode(fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } {
   if (!(api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) || !fn.body) return false;
-  if (!isTopLevelClass(fn.parent) && !(api.isClassExpression(fn.parent) && useOfClass(fn.parent, known) === "direct"))
-    return false;
+  if (!isClassOfOneRun(fn.parent)) return false;
   // Without a leading `super(…)`, a derived constructor may throw at its end, or give an object of its own.
   const leading = leadingSuper(fn);
   return (
@@ -355,9 +348,8 @@ function leadingSuper({ body }: Pick<ts.FunctionLikeDeclaration, "body">): ts.Ca
 function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {
   const declaration = known.declarationOf(name);
   if (!declaration || isInside(declaration, fn)) return false;
-  const isOwnName = api.isFunctionExpression(declaration) || api.isClassExpression(declaration);
   const isCaught = api.findAncestor(declaration, api.isCatchClause) !== undefined;
-  return isOwnName || isCaught || !known.isAtTop(declaration);
+  return isCaught || !known.isAtTop(declaration);
 }
 
 const looksAtItsCall = (node: ts.Node): boolean =>

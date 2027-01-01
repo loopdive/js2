@@ -68,7 +68,7 @@ import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
-import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
+import { endsRefused, lowerOrThrow, valueOrThrow } from "./control-flow/unsupported-throws.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
@@ -2982,16 +2982,13 @@ const classValueHost = (cx: LowerCtx): ClassValueHost => ({
     evaluateDecorator(e, boundReferenceHost(strict(cx)), functionObjectLoweringHost(strict(cx))),
   memberClosure: (member, signature) =>
     lowerClosureExpressionWithSignature(member, signature, undefined, cx, dynamicClosureEntry(member, cx)),
-  initializerClosure: (initializer) =>
-    emitInitializerClosure(cx, initializer, (body) =>
-      initializerCode({
-        ...strict(liftedBodyContext(cx, makeUnitSynthetic(body.funcName, []))),
-        ...body,
-        returnType: irDynamic(),
-        mutatedLets: new Set(),
-      }),
-    ),
-  classScope: () => classValueHost({ ...cx, scope: new Map(cx.scope) }),
+  initializerClosure(classInitializer) {
+    const code = makeUnitSynthetic(cx.funcName, []);
+    liftBodiesApart(code, cx, { classInitializer, functionCodeStrict: true });
+    const inner = { ...strict(liftedBodyContext(cx, code)), returnType: irDynamic(), mutatedLets: new Set<string>() };
+    return emitInitializerClosure(cx, classInitializer, (body) => initializerCode({ ...inner, ...body }));
+  },
+  classScope: (hidden) => classValueHost({ ...cx, scope: new Map([...cx.scope].filter(([name]) => name !== hidden)) }),
   bindLocal: (name, value) => void cx.scope.set(name, { kind: "local", value, type: cx.builder.typeOf(value) }),
 });
 
@@ -3015,12 +3012,10 @@ function lowerNamedDefinition(
 
 /** (#8336) The lowering of an initializer's fields and static blocks in `cx`, its body. */
 const initializerCode = (cx: LowerCtx): InitializerCode => ({
-  value: (initializer, functionName) => {
-    if (throwsRefused(initializer, cx)) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-    return owningRefusals(initializer, () =>
+  value: (initializer, functionName) =>
+    valueOrThrow(initializer, cx, () =>
       boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
-    );
-  },
+    ),
   block: (body) => {
     // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
     const scope = new Map(cx.scope);
@@ -14971,7 +14966,8 @@ function liftNestedFunction(
       `ir/from-ast: void nested function signatures are outside slice 3 (${liftedName})`,
     );
   }
-  if (!fn.body) demoteToLegacy("body-shape-rejected", `ir/from-ast: nested function ${innerName(fn)} has no body`);
+  if (!fn.body)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: nested function ${fn.name?.text ?? "<anon>"} has no body`);
   const builder = new IrFunctionBuilder(
     liftedIdentity,
     [signature.returnType],
@@ -15060,7 +15056,7 @@ function liftSealedBody(
     if (before) runBody(builder, before, self, parameters);
     bindSealedParameters(fn, signature, parameters, inner, mutableParameter);
   });
-  const lower = (initializer: ts.Expression) => lowerExpr(initializer, inner, irDynamic());
+  const lower = (e: ts.Expression) => valueOrThrow(e, inner, () => lowerExpr(e, inner, irDynamic()));
   const box = (value: IrValueId, initializer: ts.Expression) => boxDynamicStoreOperand(value, initializer, inner);
   storeFields(builder, fields, cx.resolver!.sealedSites!, () => requireThisValue(inner), { lower, box });
   lowerStatementList(fn.body.statements, inner);
@@ -15141,10 +15137,6 @@ function addSealedBody(
   recordLiftedUnitProvenance(identity, cx);
   cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact, body)));
   recordSourceMapDerived(cx, identity, fn);
-}
-
-function innerName(fn: ts.FunctionDeclaration): string {
-  return fn.name?.text ?? "<anon>";
 }
 
 /**
