@@ -32,6 +32,8 @@ import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule, typedModule } from "./support.js";
+import { recordBuiltins } from "./python-names.js";
+import { clearTypeDescriptors } from "./slots.js";
 import { FileScope } from "./scope.js";
 import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
@@ -198,6 +200,7 @@ export function evaluation({
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));
     }
     if (name === "sys" && library) {
+      run.heap.set(module.cells, "_clear_type_descriptors", clearTypeDescriptors(run));
       run.heap.set(module.cells, "modules", run.publishModules());
       run.heap.set(module.cells, "getrefcount", getRefcount(run));
       installSys(run, module.cells);
@@ -232,6 +235,7 @@ export function evaluation({
   names.set("NotImplemented", { kind: "NotImplementedType" });
   const published = installBuiltins(run, names, START);
   modules.set("_struct_ops", structOps(run));
+  recordBuiltins(run.importModule("builtins", START).cells);
   modules.set("_codecs", codecModule(run));
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
