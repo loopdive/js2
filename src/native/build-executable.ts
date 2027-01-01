@@ -310,7 +310,7 @@ export async function buildTrainedExecutable(
   main: ProgramMain = COMMAND,
 ) {
   const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
-  const { train, control, trainingObjects, controlObjects, onProfileObjects } = options;
+  const { train, control, trainingObjects, controlObjects, onProfileObjects, onImmutableInput } = options;
   if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
@@ -328,7 +328,6 @@ export async function buildTrainedExecutable(
   try {
     if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
     const limit = Math.min(jobs, availableParallelism());
-    const { onImmutableInput } = options;
     const inputs = onImmutableInput ? new Map<string, string>() : undefined;
     const files = build.inputs(false, inputs);
     if (onImmutableInput)
@@ -447,9 +446,7 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
           if (deferred) unlinkSync(source);
           return object;
         }
-        if (!deferred || !name.endsWith(".ll")) return nativeInput(source, name, text, cache);
-        deferred.set(source, text);
-        return source;
+        return nativeInput(source, text, cache, deferred);
       });
     },
     link(files: string[]) {
@@ -467,12 +464,14 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
 }
 
 /** The runtime depends on system headers. Only LLVM files are self-contained. */
-function nativeInput(source: string, name: string, text: string, cache?: LlvmObjects): string {
-  if (!cache || !name.endsWith(".ll")) {
-    writeFileSync(source, text);
+function nativeInput(source: string, text: string, cache?: LlvmObjects, deferred?: Map<string, string>): string {
+  const llvm = source.endsWith(".ll");
+  if (!cache || !llvm) {
+    if (llvm && deferred) deferred.set(source, text);
+    else writeFileSync(source, text);
     return source;
   }
-  const task = llvmTask(cache, source, name, text);
+  const task = llvmTask(cache, source, basename(source), text);
   if (task) {
     writeFileSync(source, text);
     run(cache.tool.compiler, task.args);
@@ -540,7 +539,7 @@ function executable(
         ...(linked ? [WITHOUT_UNUSED] : []),
       ];
       const written = (texts: Record<string, string>, into: string) =>
-        Object.entries(texts).map(([name, text]) => nativeInput(join(into, name), name, text));
+        Object.entries(texts).map(([name, text]) => nativeInput(join(into, name), text));
       const inputs = compiled ?? [...written(sources(), folder), ...written(linked?.sources() ?? {}, libraryFolder)];
       inputs.push(...(library?.link ?? []));
       runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);

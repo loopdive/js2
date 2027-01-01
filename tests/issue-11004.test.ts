@@ -2,12 +2,13 @@
 
 import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { buildTrainedExecutable, nativeSources } from "../src/native/build-executable.js";
 import { madeFor, PROGRAM_SUFFIX, selectClang } from "../src/native/clang.js";
+import { compileTasks } from "../src/native/compile-tasks.js";
 import { assemble } from "./native-helpers.js";
 
 // Inspect the files at dispatch, before the next worker can finish. Still compile and link with real clang.
@@ -60,7 +61,10 @@ it("keeps only active LLVM inputs on disk without changing link order, training 
     read: (k: string) => saved.get(k),
     write: (k: string, v: Uint8Array) => saved.set(k, v),
   };
-  for (const mode of ["mutable", "bounded", "cached"]) {
+  onTestFinished(() => {
+    observe.mockReset();
+  });
+  for (const mode of ["bounded", "mutable", "cached"]) {
     const bounded = mode !== "mutable";
     const control = join(dir, mode + "-plain" + PROGRAM_SUFFIX);
     const output = join(dir, mode + PROGRAM_SUFFIX);
@@ -115,17 +119,16 @@ it("keeps only active LLVM inputs on disk without changing link order, training 
         jobs,
         control,
         maxTrainingBodyBytes,
-        ...(bounded && {
-          onImmutableInput,
-          trainingObjects: store,
-          controlObjects: store,
-        }),
+        onImmutableInput: bounded ? onImmutableInput : undefined,
+        trainingObjects: store,
+        controlObjects: store,
       },
       main,
     );
     expect(train).toHaveBeenCalledOnce();
-    const misses = mode === "cached" ? [] : units;
-    expect(inputs).toEqual({ generate: misses, control: misses, use: units });
+    // Only the edited control unit should miss after warming the cache.
+    const misses = mode === "bounded" ? units : [];
+    expect(inputs).toEqual({ generate: misses, control: bounded ? misses : [units[0]], use: units });
     for (const exe of [control, output]) expect(execFileSync(exe, { encoding: "utf8" })).toBe("120");
   }
 }, 90_000);
@@ -148,3 +151,15 @@ it("stops before training if the input observer rejects the manifest", async () 
   expect(train).not.toHaveBeenCalled();
   expect(readFileSync(output, "utf8")).toBe("previous");
 }, 30_000);
+
+it("removes a failed worker's source without removing a pre-existing file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "js2 worker "));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "program.ll");
+  const task = { args: ["-e", "console.error('rejected input');process.exit(1)"], input: { path, text: "input" } };
+  await expect(compileTasks(process.execPath, [task], 1)).rejects.toThrow("rejected input");
+  expect(existsSync(path)).toBe(false);
+  appendFileSync(path, "other file");
+  await expect(compileTasks(process.execPath, [task], 1)).rejects.toMatchObject({ code: "EEXIST" });
+  expect(readFileSync(path, "utf8")).toBe("other file");
+});

@@ -13,7 +13,7 @@ export function compileUnit(compiler: string, args: string[]) {
   return new Promise<void>((resolve, reject) => {
     execFile(compiler, args, (error, _stdout, stderr) => {
       if (!error) resolve();
-      else if (typeof error.code === "number") reject(clangFailure(compiler, stderr || error.message));
+      else if (stderr || typeof error.code === "number") reject(clangFailure(compiler, stderr || error.message));
       else reject(new NativeBuildError(`cannot run ${compiler}: ${error.message}`));
     });
   });
@@ -28,8 +28,9 @@ export async function compileTasks(compiler: string, tasks: readonly Task[], lim
         const task = tasks[next++]!;
         // Preserve the usual source path for clang and LLVM's profile names.
         if (task.input) writeFileSync(task.input.path, task.input.text, { flag: "wx" });
-        await compileUnit(compiler, task.args);
-        if (task.input) unlinkSync(task.input.path);
+        await compileUnit(compiler, task.args).finally(() => {
+          if (task.input) unlinkSync(task.input.path);
+        });
         task.save?.();
       }
     } catch (error) {
