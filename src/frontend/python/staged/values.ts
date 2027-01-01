@@ -48,6 +48,8 @@ export interface Slice {
   readonly step: Value;
 }
 
+export const sliceParts = ({ start, stop, step }: Slice) => [start, stop, step] as const;
+
 export type Wide = { readonly kind: "wide"; readonly value: bigint };
 export interface Range {
   readonly kind: "range";
