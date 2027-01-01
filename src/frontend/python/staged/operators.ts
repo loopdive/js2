@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Truth, comparisons and operators between any two values. */
-import { exactRange } from "./ranges.js";
+import { differenceOrder } from "./set-order.js";
+import { exactRange, rangeKey } from "./ranges.js";
 import { MAX_SSIZE } from "./indices.js";
 import { SPECIAL } from "./special-names.js";
 import { refuse } from "../diagnostics.js";
@@ -124,6 +125,7 @@ export function operated(
     const result = new DictObject(left.kind);
     for (const key of left.inOrder())
       if (right.cells.has(lookupName(run, right, key, at)) === (operator === "&")) enter(result, key, NONE, at, run);
+    if (operator === "-") differenceOrder(left, right, result);
     if (operator === "^")
       for (const key of right.inOrder())
         if (!left.cells.has(lookupName(run, left, key, at))) enter(result, key, NONE, at, run);
@@ -418,14 +420,7 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
     return bool(left === right);
   }
   if (left.kind === "code" && left === right) return bool(true);
-  if (left.kind === "range" && right.kind === "range") {
-    const a = knownLength(left),
-      b = knownLength(right);
-    if (a !== undefined && b !== undefined)
-      return bool(
-        a === b && (a === 0 || (isSame(left.start, right.start) && (a === 1 || isSame(left.step, right.step)))),
-      );
-  }
+  if (left.kind === "range" && right.kind === "range") return bool(isSame(rangeKey(left, at), rangeKey(right, at)));
   if (isSequence(left) && isSequence(right) && right.kind === left.kind) {
     const [one, two] = [knownItems(left), knownItems(right)];
     if (!one || !two) return comparedLater(run, "==", left, right, at);
@@ -523,17 +518,45 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     }
     return refuse("membership scan exceeds the iteration limit", at);
   }
-  if (container.kind === "range" && (value.kind === "int" || value.kind === "wide" || value.kind === "bool")) {
-    const r = exactRange(container);
-    if (r) {
-      const offset = BigInt(value.value) - r.first;
-      const i = offset / r.by;
-      return bool(offset % r.by === 0n && i >= 0n && i < r.count);
-    }
-  }
-  if (!["tuple", "list", "view", "range"].includes(container.kind))
+  if (container.kind === "range") return bool(searchRange(run, container, value, "contains", at) >= 0n);
+  if (!["tuple", "list", "view"].includes(container.kind))
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, isItem(run, item, value, at), at)));
+}
+
+/** Only exact integers bypass equality callbacks. A non-integer can equal multiple elements. */
+export function searchRange(
+  run: Evaluator,
+  range: Range,
+  value: Value,
+  mode: "index" | "contains" | "count",
+  at: Node,
+): bigint {
+  let matches = 0n;
+  const integral = value.kind === "int" || value.kind === "wide" || value.kind === "bool";
+  if (integral) {
+    const r = exactRange(range) ?? refuse("search of a range with dynamic bounds is not supported", at);
+    const offset = BigInt(value.value) - r.first;
+    const i = offset / r.by;
+    if (offset % r.by === 0n && i >= 0n && i < r.count) return mode === "count" ? 1n : i;
+  } else {
+    const it = iteratorOf(run, range, at);
+    for (let i = 0; ; i++) {
+      const item = it.next(at);
+      if (!item) break;
+      if (i >= MAX_PASSES) refuse("range search exceeds the iteration limit", at);
+      if (!isKnownTrue(run, isItem(run, item, value, at), at)) continue;
+      if (mode !== "count") return BigInt(i);
+      matches++;
+    }
+  }
+  if (mode === "index")
+    return raise(
+      "ValueError",
+      integral ? "range.index(x): x not in range" : "sequence.index(x): x not in sequence",
+      at,
+    );
+  return mode === "count" ? matches : -1n;
 }
 
 /** The truth of `value`, of the type `bool`. */

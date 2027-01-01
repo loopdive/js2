@@ -40,6 +40,7 @@ import {
   ListObject,
   type ModuleObject,
   NONE,
+  type Range,
   type Super,
   str,
   tuple,
@@ -226,6 +227,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__dict__" && object === run.type.builtin) return typeNamespace(run);
       if (name === "__type_params__" && isType(object)) return tuple([]);
       if (name === "__self__") return object.self;
+      if (object.name === "range" || object.name === "slice") {
+        const method = unboundMethod(run, object.name, name);
+        if (method) return method;
+      }
       if (name === "__qualname__") return str(object.name);
       if (name === "__module__" && isType(object) && run.builtins.get(object.name) === object) return str("builtins");
       if (name === "__module__" || name === "__reduce_ex__") {
@@ -364,26 +369,31 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
     }
     case "range":
-      if (name !== "__reduce__" && name !== "__reduce_ex__") return;
-      return {
-        kind: "builtin",
-        name,
-        self: object,
-        call: ({ values, keywords }, node) => {
-          if (values.length !== (name === "__reduce_ex__" ? 1 : 0) || keywords.size)
-            return raise("TypeError", "invalid reduction arguments", node);
-          return tuple([run.builtins.get("range")!, tuple([object.start, object.stop, object.step])]);
-        },
-      };
+      return rangeAttribute(run, object, name);
     case "memoryview":
       return viewAttribute(object, name, at) ?? methodOfBuiltin(run, object, name);
     case "super":
       return ofSuper(run, object, name, at);
     case "slice":
-      return name === "start" || name === "stop" || name === "step" ? object[name] : undefined;
+      return name === "start" || name === "stop" || name === "step" ? object[name] : methodOfBuiltin(run, object, name);
     default:
       return methodOfBuiltin(run, object, name);
   }
+}
+
+function rangeAttribute(run: Evaluator, object: Range, name: string): Value | undefined {
+  if (name === "__hash__") return { kind: "method", self: object, callee: hashMethod(run, "range") as Builtin };
+  if (name !== "__reduce__" && name !== "__reduce_ex__") return methodOfBuiltin(run, object, name);
+  return {
+    kind: "builtin",
+    name,
+    self: object,
+    call: ({ values, keywords }, node) => {
+      if (values.length !== (name === "__reduce_ex__" ? 1 : 0) || keywords.size)
+        return raise("TypeError", "invalid reduction arguments", node);
+      return tuple([run.builtins.get("range")!, tuple([object.start, object.stop, object.step])]);
+    },
+  };
 }
 
 /** Both with protocols look up special methods on the type, exit first. */

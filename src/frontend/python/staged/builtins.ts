@@ -303,12 +303,19 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "flush",
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
-  range: takes([1, 3], (run, args, at) => {
-    const bounds = args.map((value) => requireIndex(run, value, at));
-    const [start, stop, step = int(1)] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
-    if (step.kind === "int" && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
-    return { kind: "range", start: start!, stop: stop!, step };
-  }),
+  range: takes(
+    [0, Infinity],
+    (run, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "range() takes no keyword arguments", at);
+      if (!args.length) return raise("TypeError", "range expected at least 1 argument, got 0", at);
+      if (args.length > 3) return raise("TypeError", "range expected at most 3 arguments, got " + args.length, at);
+      const bounds = args.map((value) => requireIndex(run, value, at));
+      const [start, stop, step = int(1)] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
+      if (step.kind === "int" && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
+      return { kind: "range", start: start!, stop: stop!, step };
+    },
+    "**",
+  ),
   str: takes(
     [0, 3],
     (run, [value = str(""), ...args], at, keywords) => {
