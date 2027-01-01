@@ -28,6 +28,13 @@ class Test extends TestRun {
   diagnostic() {}
   setTimeout() {}
   jobs() {}
+  /** `mocks.mjs` put a maker of new instances in the place of the module's name. */
+  mock(subject, mocks) {
+    return subject.instance(mocks);
+  }
+  async mockImport(subject, mocks) {
+    return subject.instance(mocks);
+  }
 
   onAssertion(value) {
     if (this.onProgress && this.isOver()) this.onProgress();
@@ -153,7 +160,18 @@ function current() {
 
 // Each of them is also a function of its own: const { test } = require("tap").
 const t = (...args) => current().test(...args);
-for (const name of [...Object.keys(names), "test", "plan", "end", "teardown", "beforeEach", "afterEach", "comment"])
+for (const name of [
+  ...Object.keys(names),
+  "test",
+  "plan",
+  "end",
+  "teardown",
+  "beforeEach",
+  "afterEach",
+  "comment",
+  "mock",
+  "mockImport",
+])
   t[name] = (...args) => current()[name](...args);
 t.test.skip = t.test.todo = t.skip = t.todo = () => undefined;
 t.test.only = t.only = t;

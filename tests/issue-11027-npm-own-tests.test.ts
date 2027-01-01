@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addMockedModules } from "./dogfood/own-tests/mocks.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
 import { popularNames } from "./dogfood/popular/setup.mjs";
@@ -22,9 +23,10 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
+  for (const file of files) await addMockedModules(root, file);
   const name = `program-${framework.replace(":", "-")}`;
-  const { directory } = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
-  const result = await runInNode(directory);
+  const entryFile = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
+  const result = await runInNode(root, entryFile);
   return files.map((file) => {
     const { names, statuses, errors } = resultOfFile(result, file);
     return Object.fromEntries(
@@ -124,5 +126,89 @@ describe("the npm packages' own tests", () => {
     expect(Object.keys(first)).toEqual(["a"]);
     expect(first.a).toContain("the hook of the first file");
     expect(second).toEqual({ b: expect.stringContaining("no"), c: "" });
+  });
+
+  it("compares with the snapshots that the repository has (#11029)", async () => {
+    const stored = [
+      "exports[`values > a b 1`] = `\n{\n  'b-c': Kind {\n    d: undefined\n  },\n  a: [\n    1,\n    \\`'\"\\\\n\\`\n  ]\n}\n`\n",
+      "exports[`values 1`] = `\nas it is\n`\n",
+      "exports[`other 1`] = `\n1\n`\n",
+    ];
+    mkdirSync(join(root, "ubq-snapshots"));
+    writeFileSync(join(root, "ubq-snapshots/ubqtest-0.test.mjs.snap"), stored.join("\n"));
+    const [result] = await outcomes(
+      "ubqtest",
+      `import { assert, test } from "ubqtest"; class Kind { d = undefined; }
+       test("values", () => {
+         assert.snapshot({ "b-c": new Kind(), a: [1, "'\\"\\n"] }, " a  b");
+         assert.snapshot("as it is");
+       });
+       test("other", () => assert.snapshot(2));
+       test("new", () => assert.snapshot(1));`,
+    );
+    rmSync(join(root, "ubq-snapshots"), { recursive: true });
+    expect(result).toEqual({
+      values: "",
+      other: expect.stringContaining("expected"),
+      new: "no stored snapshot new 1",
+    });
+  });
+
+  it("loads modules with mocks as new instances (#11029)", async () => {
+    writeFileSync(
+      join(root, "place.mjs"),
+      'import { sep } from "node:path"; export const place = () => sep; export const state = {};',
+    );
+    writeFileSync(
+      join(root, "user.mjs"),
+      'import { place, state } from "./place.mjs"; export const use = () => "at " + place(); export { state };',
+    );
+    writeFileSync(
+      join(root, "user.cjs"),
+      'const path = require("path"); module.exports = () => path.join("a", "b"); module.exports.state = {};',
+    );
+    const [ubqtest] = await outcomes(
+      "ubqtest",
+      `import { assert, mockImport, test } from "ubqtest"; import * as real from "./user.mjs";
+       test("a module", async () => {
+         const { state, use } = await mockImport(() => import("./user.mjs"), [[() => import("./place.mjs"), { place: () => "home" }]]);
+         assert.equal(use(), "at home");
+         assert.notEqual(state, real.state);
+         assert.equal(real.use(), "at /");
+       });
+       test("a module of Node", async () => {
+         const load = () => mockImport(() => import("./user.mjs"), [[() => import("path"), { sep: "|" }]]);
+         assert.equal((await load()).use(), "at |");
+         assert.notEqual((await load()).state, (await load()).state);
+       });`,
+    );
+    const [tap] = await outcomes(
+      "tap",
+      `import t from "tap"; import real from "./user.cjs";
+       t.test("CommonJS", async (t) => {
+         const mocks = {};
+         const copy = t.mock("./user.cjs", mocks);
+         t.equal(copy(), real()); t.not(copy.state, real.state);
+         mocks.path = { join: () => "mocked" };
+         t.equal(t.mock("./user.cjs", mocks)(), "mocked");
+         const { use } = await t.mockImport("./user.mjs", { path: { sep: "|" } });
+         t.equal(use(), "at |");
+       });`,
+    );
+    const [vitest] = await outcomes(
+      "vitest",
+      `import { expect, it, vi } from "vitest"; import * as real from "./user.mjs";
+       it("resets", async () => {
+         expect((await import("./user.mjs")).state === real.state).toBe(true);
+         vi.resetModules();
+         const copy = await import("./user.mjs");
+         expect(copy.state === real.state).toBe(false);
+       });`,
+    );
+    expect([ubqtest, tap, vitest]).toEqual([
+      { "a module": "", "a module of Node": "" },
+      { CommonJS: "" },
+      { resets: "" },
+    ]);
   });
 });

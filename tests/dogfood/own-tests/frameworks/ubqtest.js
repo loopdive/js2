@@ -14,18 +14,23 @@ import {
   text,
   thrownBy,
 } from "./checks.js";
-import { group, register } from "./registry.ts";
+import { fileName, group, register } from "./registry.ts";
+import { Snapshots } from "./snapshots.js";
 export { afterAll, afterEach, beforeAll, beforeEach } from "./registry.ts";
 
 const mocks = new Mocks();
 /** Clean-up that hooks asked for, before the test that it belongs to began. */
 let beforeTest = [];
+/** Of the last test that began, whose hooks may still compare something after its end. */
+let snapshots;
 
 const bodyOf = (args) => args.find((value) => typeof value === "function");
 export function test(name, ...args) {
   const body = bodyOf(args);
-  register(name, () => {
+  const file = fileName();
+  const fullName = register(name, () => {
     const run = new TestRun(name);
+    snapshots = new Snapshots(file, fullName);
     run.cleanup(() => mocks.restoreAll());
     for (const hook of beforeTest) run.cleanup(hook);
     beforeTest = [];
@@ -96,11 +101,16 @@ export function fakeClock(options = {}) {
     await settled();
     while (step(end)) await settled();
   };
+  const runAll = async () => {
+    await settled();
+    while (timers.length > 0) await tick(Math.min(...timers.map(({ at }) => at)) - now);
+  };
   const restore = () => clock.restoreAll();
   cleanup(restore);
   return {
     advance,
     tick,
+    runAll,
     restore,
     set: (time) => advance(time - now),
     get now() {
@@ -112,8 +122,9 @@ export function fakeClock(options = {}) {
 const unavailable = (what) => () => {
   throw new Error(what + " is not available in this test setup");
 };
-/** Without mocks it is an import. */
-export const mockImport = (load, mocks) => (mocks.length === 0 ? load() : unavailable("a mocked module")());
+/** Without mocks it is an import. With them, `mocks.mjs` put a maker of new instances in the place of the import. */
+export const mockImport = async (subject, mocks) =>
+  mocks.length === 0 ? subject() : subject.instance(mocks.map(([, exports]) => exports));
 export const testdir = unavailable("testdir");
 
 export const any = {
@@ -136,5 +147,5 @@ Object.assign(assert, {
   match: (value, pattern, message) => check(looksLike(value, pattern), message, text(value) + " does not match"),
   throws: (call, expected) => thrownBy(call, expected),
   rejects: (work, expected) => rejectionOf(work, expected),
-  snapshot: unavailable("a stored snapshot"),
+  snapshot: (value, message) => snapshots.check(value, message),
 });

@@ -8,6 +8,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,6 +21,7 @@ import {
 import { dirname, extname, join, relative } from "node:path";
 
 import { cacheRoot, installOnce, setupPopular } from "../popular/setup.mjs";
+import { addMockedModules } from "./mocks.mjs";
 import { REGISTRY_SOURCE } from "./registry.mjs";
 
 const HERE = import.meta.dirname;
@@ -32,6 +34,7 @@ const FRAMEWORKS = {
   tap: "tap",
   tape: "tap",
   "node:test": "node-test",
+  mocha: "mocha",
   ubqtest: "ubqtest",
   uvu: "uvu",
   "uvu/assert": "uvu-assert",
@@ -120,10 +123,11 @@ export function addFrameworks(root) {
 }
 
 /**
- * @returns {{ root: string, version: string, testFiles: string[], deferred: Map<string, string> }} `deferred`: the test
- * files that do not run here, each with the reason
+ * @returns {Promise<{ root: string, version: string, testFiles: string[], deferred: Map<string, string>,
+ * guestFiles?: string }>} `deferred`: the test files that do not run here, each with the reason. `guestFiles`: the list
+ * of the files that the tests may read, if they read any
  */
-export function setupOwnTests(name, pin) {
+export async function setupOwnTests(name, pin) {
   const release = setupPopular(name);
   const root = join(testDependencies(), "packages", `${name}-${pin.commit.slice(0, 12)}`);
   clone(root, pin);
@@ -139,7 +143,10 @@ export function setupOwnTests(name, pin) {
   for (const file of testFiles) writeFileSync(join(frameworks, announcementOf(file)), "");
   const isTestCode = (file) => pattern.test(file) || /(?:^|\/)(?:tests?|specs?|__tests__|__utils)\//.test(file);
   const deferred = new Map(Object.entries(pin.deferred ?? {}));
-  for (const file of files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path))) {
+  const testCode = files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path));
+  const readsFiles = testCode.some((file) => READS_FILES.test(readFileSync(join(root, file), "utf8")));
+  const guestFiles = readsFiles ? writeGuestFiles(root, files) : undefined;
+  for (const file of testCode) {
     const path = join(root, file);
     const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
     const usesMocha = pin.framework === "mocha" && pattern.test(file);
@@ -153,5 +160,6 @@ export function setupOwnTests(name, pin) {
       }),
     );
   }
-  return { root, version: release.version, testFiles, deferred };
+  for (const file of testFiles) await addMockedModules(root, file);
+  return { root, version: release.version, testFiles, deferred, guestFiles };
 }
