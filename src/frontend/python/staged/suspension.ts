@@ -6,6 +6,7 @@ import { deprecate } from "./standard/warnings.js";
 import { isInstanceOf } from "./attributes.js";
 import { tracebackNew } from "./tracebacks.js";
 import { codeOf } from "./closures.js";
+import { SuspensionCells } from "./heap.js";
 import type { Scope } from "./scope.js";
 import { dictOf } from "./dicts.js";
 import { Raised, raise } from "./errors.js";
@@ -14,7 +15,6 @@ import { exceptionOf, isException, raiseInstance, linkContext } from "./exceptio
 
 import {
   bool,
-  Cells,
   ClassObject,
   type FunctionObject,
   Instance,
@@ -55,7 +55,7 @@ const machines = new WeakMap<Value, Machine>();
 export const machineOf = (value: Value) => machines.get(value);
 
 export class Machine {
-  private readonly progress = new Cells([["step", int(0)]]);
+  private readonly progress = new SuspensionCells([["step", int(0)]]);
   private count = 0;
   private refused?: PythonCompileError;
   private handled: Raised[] = [];
