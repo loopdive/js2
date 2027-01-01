@@ -246,6 +246,7 @@ export const TOOLS: readonly (readonly [string, string])[] = [
     `
 import _staged
 ${CLASS_HELPERS}
+ModuleType = type(_staged)
 GenericAlias = type(list[int])
 UnionType = type(int | str)
 GeneratorType = _staged.suspension_type("generator")

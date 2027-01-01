@@ -2,6 +2,7 @@
 /** The iterator protocols share the live cursor used by next(), including after rollback. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { requireBuiltin } from "./builtin-namespace.js";
 import { raise } from "./errors.js";
 import { raiseInstance } from "./exceptions.js";
 import { enumerateReduction } from "./enumeration.js";
@@ -104,18 +105,19 @@ function restore(run: Evaluator, it: IteratorObject, value: Value, at: Node): Va
 }
 
 function reduce(run: Evaluator, it: IteratorObject, at: Node): Value {
-  const iter = run.builtins.get("iter")!;
-  const source = it.retained?.();
   if (it.name === "enumerate") return enumerateReduction(run, it, at);
+  // Resolving a non-string key may exhaust this very iterator. Snapshot
+  // its source and position only after looking up the reconstruction callable.
+  const iter =
+    it.name === "reversed"
+      ? run.builtins.get("reversed")!
+      : requireBuiltin(run, it.name === "list_reverseiterator" ? "reversed" : "iter", at);
+  const source = it.retained?.();
+  if (it.name === "generic_alias_iterator") return tuple([iter, tuple([source ?? tuple([])])]);
   if (it.name === "callable_iterator") return tuple([iter, source ?? tuple([tuple([])])]);
   const position = it.cursor!.get("position");
   if (position?.kind !== "int") return refuse("this iterator is consumed at run time", at);
   const index = position.value;
-  if (isReverse(it.name)) {
-    const reverse = run.builtins.get("reversed")!;
-    if (source && index >= 0) return tuple([reverse, tuple([source]), position]);
-    return tuple([reverse, tuple([it.name === "list_reverseiterator" ? new ListObject([]) : tuple([])])]);
-  }
   if (entries.has(it.name) && it.cursor instanceof IndexedCursor) {
     it.cursor.checkSize(run, source, at, false);
     return tuple([iter, tuple([it.cursor.snapshot(index, at)])]);
@@ -126,7 +128,12 @@ function reduce(run: Evaluator, it: IteratorObject, at: Node): Value {
     return tuple([iter, tuple([rest]), NONE]);
   }
   if (source && index >= 0) return tuple([iter, tuple([source]), position]);
-  const empty = it.name === "list_iterator" ? new ListObject([]) : it.name === "str_iterator" ? str("") : tuple([]);
+  const empty =
+    it.name === "list_iterator" || it.name === "list_reverseiterator"
+      ? new ListObject([])
+      : it.name === "str_iterator"
+        ? str("")
+        : tuple([]);
   return tuple([iter, tuple([empty])]);
 }
 
@@ -151,7 +158,12 @@ function supports(type: string, name: string): boolean {
   const reduction = name === "__reduce__" || name === "__reduce_ex__";
   if (reduction)
     return (
-      type === "enumerate" || isReverse(type) || indexed.has(type) || entries.has(type) || type === "callable_iterator"
+      type === "generic_alias_iterator" ||
+      type === "enumerate" ||
+      isReverse(type) ||
+      indexed.has(type) ||
+      entries.has(type) ||
+      type === "callable_iterator"
     );
   if (name === "__setstate__") return indexed.has(type) || isReverse(type);
   return name === "__length_hint__" && (indexed.has(type) || entries.has(type) || isReverse(type));

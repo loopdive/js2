@@ -106,6 +106,8 @@ export const isStackOverflow = (error: unknown): boolean =>
 
 export class Evaluator {
   readonly heap: Heap;
+  /** The live module namespace after bootstrap, distinct from intrinsic identities. */
+  builtinNamespace?: ModuleObject;
   /** Current statement scopes, including callers that may still hold buffer views. */
   readonly frames: Scope[] = [];
   candidates?: Set<Value>;

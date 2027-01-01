@@ -202,6 +202,8 @@ export function counting(
     ? () => {
         if (source.kind === "range") return source;
         const pos = state.get("position");
+        // GenericAlias transfers its single value on the first successful next().
+        if (source.kind === "generic" && pos?.kind === "int" && pos.value !== 0) return undefined;
         return pos?.kind === "int" && pos.value === ENDED ? undefined : source;
       }
     : undefined;
