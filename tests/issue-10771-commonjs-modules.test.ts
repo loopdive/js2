@@ -245,7 +245,7 @@ describe("#10771 a class that only its parents give code", TIMEOUT, () => {
       "new Late().g + new Late().one()",
       ["Late"],
     ],
-    ["no code at all", "class Big extends Child {}", "new Big().one()", []],
+    ["no code at all", "class Big extends Child {}", "new Big().one()", ["Big"]],
     [
       "a parent that reads new.target",
       "class Target { constructor() { this.t = new.target.name; } } class Hit extends Target {}",
