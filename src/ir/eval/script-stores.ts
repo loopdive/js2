@@ -11,18 +11,20 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import { declaredAtScriptStart } from "./eval-rewrite.js";
 import { WRITTEN_VALUE } from "./written-names.js";
 
-/** What makes the text the body of a function, where a `return` and the names of a function's scope mean the same. */
-const HEAD = "(function () {";
+/** What ends the text as the body of a function, where a `return` and the names of a function's scope mean the same. */
 const TAIL = "\n})";
 
 /**
  * `body` with each plain or compound store into a `var` of the script as a call of a function that the script's start
  * gets: the program knows every store of its own code into those. A function of the text answers the text it had
  * (`ownTextMark`); one that has no place for it keeps its stores, and so does a class, whose code is strict.
+ * `parameters`: those of the function that `body` is of.
  */
-export function storedByScript(script: ts.SourceFile, atScript: string[], body: string): string {
+export function storedByScript(script: ts.SourceFile, atScript: string[], body: string, parameters = ""): string {
+  // A comment may end the parameters.
+  const head = `(function (${parameters}\n) {`;
   const declared = new Set(scriptGlobalDeclarations(script).names);
-  const file = ts.createSourceFile("body.js", HEAD + body + TAIL, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const file = ts.createSourceFile("body.js", head + body + TAIL, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
     if (isScriptStore(node, declared)) edits.push(...storeEdits(node, atScript));
@@ -40,7 +42,7 @@ export function storedByScript(script: ts.SourceFile, atScript: string[], body: 
   };
   const statement = file.statements[0] as ts.ExpressionStatement;
   visit(((statement.expression as ts.ParenthesizedExpression).expression as ts.FunctionExpression).body);
-  return applyEdits(file.text, edits).slice(HEAD.length, -TAIL.length);
+  return applyEdits(file.text, edits).slice(head.length, -TAIL.length);
 }
 
 type ScriptStore = ts.BinaryExpression & { readonly left: ts.Identifier };

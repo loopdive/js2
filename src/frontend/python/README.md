@@ -343,7 +343,7 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Lists that change at a place, or a number of times, that only the run knows: `lists.ts`, `comprehensions.ts` | lists of the residual program, of numbers, truth values or texts |
 | `torch.nn`: PyTorch's own files, unchanged, in `torch/generated/`, written by `scripts/build-pytorch-files.mts` | compile time |
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
-| Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| Kernels in C: `torch/kernels.ts`, compiled by `packages/frontend-c/` | the same Wasm module |
 | Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
 | `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
 | The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
@@ -879,6 +879,15 @@ Sequence patterns require a known length. Mapping patterns use `get`
 without calling the default factory. Class patterns read `__match_args__`
 and treat a missing attribute as a failed match. Known source passed to
 `compile` in exec or eval mode uses the same parser as the caller.
+
+Python name lookup uses the frame's live builtin dictionary. Rebinding or
+deleting a name through `builtins.__dict__` affects subsequent lookups.
+`__main__.__builtins__` exposes the module, and a function's
+`__builtins__` exposes its dictionary. An explicit `__builtins__` dictionary
+in `eval` or `exec` globals belongs to that execution. Reducing a sequence iterator
+resolves the reconstruction callable before reading its cursor because
+dictionary lookup can run Python code and exhaust the iterator. Range,
+dictionary and set iterators take a snapshot before that lookup.
 
 The staged evaluator supports `iter(callable, sentinel)`. It compares the
 sentinel before returning a value, propagates other exceptions and remembers

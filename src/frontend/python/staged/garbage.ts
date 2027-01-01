@@ -50,6 +50,16 @@ function collect(run: Evaluator, untracked: WeakSet<Value>): Value {
     run.candidates!.delete(object);
     if (roots.disconnectedCycle(object)) collected++;
   }
+  // Subclass registries are weak. Walk them after tracing, never as roots.
+  if (!roots.uncertain) {
+    const pending = new Set([run.object, ...run.builtinBases.values()]);
+    for (const base of pending) {
+      for (const [key, child] of base.subclasses) {
+        if (!roots.has(child)) run.heap.delete(base.subclasses, key);
+        else if (child.kind === "class") pending.add(child);
+      }
+    }
+  }
   return int(collected);
 }
 
@@ -58,6 +68,18 @@ export function gcModule(run: Evaluator): ModuleObject {
   run.candidates ??= new Set();
   run.operands ??= [];
   const cells = new Cells();
+  // Automatic cycle collection is independent of explicit collect() and reference-counted releases.
+  for (const name of ["isenabled", "enable", "disable"]) {
+    cells.set(name, {
+      kind: "builtin",
+      name,
+      call: ({ values, keywords }, at) => {
+        if (values.length || keywords.size) return raise("TypeError", "gc." + name + "() takes no arguments", at);
+        if (name === "isenabled") return run.settings.get("gc") ?? bool(true);
+        return run.configure("gc", bool(name === "enable"));
+      },
+    });
+  }
   cells.set("is_tracked", {
     kind: "builtin",
     name: "is_tracked",

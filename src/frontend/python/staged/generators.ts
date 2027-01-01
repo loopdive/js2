@@ -6,16 +6,17 @@ import { contextMethods, isInstanceOf } from "./attributes.js";
 import type { Completion } from "./completions.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { tracebackOf } from "./tracebacks.js";
+import { crossedFrame, tracebackOf } from "./tracebacks.js";
 import { contained, exceptionOf } from "./exceptions.js";
 import { iteratorOf, MAX_PASSES } from "./iteration.js";
+import { matcher } from "./patterns.js";
 import { isKnownTrue, operated } from "./operators.js";
 import { resolving, suspends, asyncIterator, asyncNext } from "./resumable.js";
 import type { Scope } from "./scope.js";
 import { runStatements, changedInPlace } from "./statements.js";
 import { awaitValue } from "./delegation.js";
 import { Captured } from "./expressions.js";
-import { chained, Machine, type Steps, type Within } from "./suspension.js";
+import { Machine, type Steps, type Within } from "./suspension.js";
 import { assign, reference } from "./targets.js";
 import { type FunctionObject, NONE, type Value } from "./values.js";
 
@@ -37,7 +38,12 @@ function* block(machine: Machine, scope: Scope, body: readonly Statement[]): Cod
     if (!suspends(at)) end = runStatements(run, scope, [at]);
     else {
       run.residual.position = run.lineOf(scope, at);
-      end = yield* statement(machine, scope, at);
+      try {
+        end = yield* statement(machine, scope, at);
+      } catch (error) {
+        if (error instanceof Raised) crossedFrame(error, scope, at);
+        throw error;
+      }
     }
     if (typeof end === "object" && end.kind === "mixed")
       return refuse("the end of a suspended function depends on a runtime condition", at);
@@ -77,6 +83,25 @@ function* statement(machine: Machine, scope: Scope, at: Statement): Code {
         changedInPlace(run, at.operator, old, value, at) ??
           operated(run, at.operator, old, value, at, at.operator + "="),
       );
+      return;
+    }
+    case "match": {
+      const subject = yield* resolving(machine, scope, at.subject);
+      const match = matcher<boolean>(run, scope, subject, (test, yes, no, site) =>
+        isKnownTrue(run, test, site) ? yes() : no(),
+      );
+      for (const item of at.cases) {
+        if (
+          !match(
+            item.pattern,
+            () => true,
+            () => false,
+          )
+        )
+          continue;
+        if (item.guard && !isKnownTrue(run, yield* resolving(machine, scope, item.guard), item.guard)) continue;
+        return yield* block(machine, scope, item.body);
+      }
       return;
     }
     case "if":
@@ -149,6 +174,20 @@ function* protectedBody(run: Evaluator, steps: Code, at: Node): Code {
   }
 }
 
+/** Keep the active exception through yields. Only lazy builtin errors still
+ * need a context on departure. Python handlers may have edited their own. */
+function* handling<T>(run: Evaluator, error: Raised, steps: Steps<T>): Steps<T> {
+  run.handled.push(error);
+  try {
+    return yield* steps;
+  } catch (other) {
+    if (other instanceof Raised && other !== error) exceptionOf(run, other);
+    throw other;
+  } finally {
+    run.handled.pop();
+  }
+}
+
 function* guarded(machine: Machine, scope: Scope, at: StatementOf<"try">): Code {
   const { run } = machine;
   function* attempt(): Code {
@@ -161,12 +200,11 @@ function* guarded(machine: Machine, scope: Scope, at: StatementOf<"try">): Code 
       for (const handler of at.handlers) {
         if (handler.type && !isInstanceOf(run, instance, yield* resolving(machine, scope, handler.type), handler.type))
           continue;
+        tracebackOf(run, error, instance, scope);
         if (handler.name) scope.assign(run.heap, handler.name, instance);
-        run.handled.push(error);
         try {
-          return yield* block(machine, scope, handler.body);
+          return yield* handling(run, error, block(machine, scope, handler.body));
         } finally {
-          run.handled.pop();
           if (handler.name) scope.remove(run.heap, handler.name);
         }
       }
@@ -179,14 +217,9 @@ function* guarded(machine: Machine, scope: Scope, at: StatementOf<"try">): Code 
     result = yield* attempt();
   } catch (error) {
     if (!(error instanceof Raised)) throw error;
-    run.handled.push(error);
-    try {
-      const end = yield* block(machine, scope, at.last);
-      if (end) return end;
-      throw error;
-    } finally {
-      run.handled.pop();
-    }
+    const end = yield* handling(run, error, block(machine, scope, at.last));
+    if (end) return end;
+    throw error;
   }
   return (yield* block(machine, scope, at.last)) || result;
 }
@@ -207,20 +240,18 @@ function* managed(machine: Machine, scope: Scope, at: StatementOf<"with">, index
   let end: Completion;
   try {
     if (item.target) assign(run, scope, item.target, value);
-    end = yield* protectedBody(run, managed(machine, scope, at, index + 1), at);
+    machine.exits.push(exit);
+    try {
+      end = yield* protectedBody(run, managed(machine, scope, at, index + 1), at);
+    } finally {
+      machine.exits.pop();
+    }
   } catch (e) {
     if (!(e instanceof Raised)) throw e;
     const ex = exceptionOf(run, e);
-    run.handled.push(e);
-    try {
-      if (isKnownTrue(run, yield* call(exit, [ex.type, ex, tracebackOf(run, e, ex, scope)]), at)) return;
-      throw e;
-    } catch (other) {
-      if (other instanceof Raised && other !== e) throw chained(run, other, e);
-      throw other;
-    } finally {
-      run.handled.pop();
-    }
+    const args = [ex.type, ex, tracebackOf(run, e, ex, scope)];
+    if (isKnownTrue(run, yield* handling(run, e, call(exit, args)), at)) return;
+    throw e;
   }
   yield* call(exit, [NONE, NONE, NONE]);
   return end;

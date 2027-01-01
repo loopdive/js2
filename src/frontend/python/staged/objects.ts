@@ -4,6 +4,7 @@ import { refuse } from "../diagnostics.js";
 import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
+import { instanceAttribute } from "./attributes.js";
 import { reprOf } from "./text.js";
 import { reduceObject } from "./reduce.js";
 import { raiseInstance } from "./exceptions.js";
@@ -96,6 +97,14 @@ function descriptorOn(self: Value, name: string): Value | undefined {
 
 const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplemented")!);
 const OF_OBJECT: Methods = {
+  __getattribute__: takes(2, (run, [self, attr], at) => {
+    const name = nameIn(attr, at);
+    if (self?.kind !== "instance") return refuse("object.__getattribute__ requires an instance here", at);
+    return (
+      instanceAttribute(run, self, name, at) ??
+      raise("AttributeError", `'${typeName(self)}' object has no attribute '${name}'`, at)
+    );
+  }),
   __lt__: unordered,
   __le__: unordered,
   __gt__: unordered,
@@ -230,6 +239,31 @@ export function classWith(
   return type;
 }
 
+export function booleanClass(run: Evaluator, integer: ClassObject): ClassObject {
+  const base = classWith(
+    run,
+    "bool",
+    {
+      __new__: takes(
+        [0, Infinity],
+        (run, [type, ...values], at, keywords) => {
+          if (!type) return raise("TypeError", "bool.__new__(): not enough arguments", at);
+          if (type !== base.builtin) {
+            if (!isType(type) || (type.kind !== "class" && type.kind !== "builtin"))
+              return raise("TypeError", "bool.__new__(X): X is not a type object (" + typeName(type) + ")", at);
+            return raise("TypeError", `bool.__new__(${type.name}): ${type.name} is not a subtype of bool`, at);
+          }
+          return run.call(type, { values, keywords }, at);
+        },
+        "**",
+      ),
+    },
+    [integer],
+  );
+  base.builtin = run.builtins.get("bool");
+  return base;
+}
+
 const INTEGER_METHODS: Methods = {
   __index__: takes(1, (_, [self], at) =>
     self?.kind === "instance" && self.scalarValue?.kind === "int"
@@ -247,6 +281,8 @@ export function scalarClass(run: Evaluator, name: "int" | "str" | "bytes"): Clas
       __new__: takes(
         [1, name === "int" ? 3 : 4],
         (run, [type, ...values], at, keywords) => {
+          if (name === "int" && type === run.builtins.get("bool"))
+            return raise("TypeError", "int.__new__(bool) is not safe, use bool.__new__()", at);
           const result = run.call(base.builtin!, { values, keywords }, at);
           if (type === base.builtin) return result;
           if (type?.kind !== "class" || !type.order.includes(base))

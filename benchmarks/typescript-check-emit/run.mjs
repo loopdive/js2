@@ -11,6 +11,7 @@ import { fingerprint } from "./checkpoint.mjs";
 const here = import.meta.dirname;
 const caller = join(here, "measure.mjs");
 const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
+const diagnosticAnswer = "46f6db2896e0eaac1d931e4d2ed86c1fb507966e7b721fa4deb0732956924de6";
 const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs", "checkpoint.mjs"];
 const programs = ["plain", "trained"];
 const artifacts = [...programs, "raw.wasm"];
@@ -32,20 +33,23 @@ function fingerprints(dir, names) {
   );
 }
 
-export function checkAnswers(output, expected) {
+export function checkAnswers(output, expected, verification) {
   const answer = Buffer.from(expected, "utf16le");
-  assert.equal(output.length, calls * answer.length, "wrong native verification byte count");
+  const diagnostics = Buffer.from(verification, "utf16le");
+  const end = calls * answer.length;
+  assert.equal(output.length, end + diagnostics.length, "wrong native verification byte count");
+  assert(diagnostics.equals(output.subarray(end)), "wrong native diagnostics");
   for (let i = 0; i < calls; i++) {
     const bytes = output.subarray(i * answer.length, (i + 1) * answer.length);
     assert(answer.equals(bytes), "wrong native answer in round " + (i + 1));
   }
 }
 
-function verifiedPrograms(folder, expected) {
+function verifiedPrograms(folder, expected, verification) {
   return programs.map((name) => {
     const exe = join(folder, name);
-    const output = execFileSync(exe, ["verify"], { timeout: 240000, maxBuffer: calls * expected.length * 2 });
-    checkAnswers(output, expected);
+    const maxBuffer = (calls * expected.length + verification.length) * 2;
+    checkAnswers(execFileSync(exe, ["verify"], { timeout: 240000, maxBuffer }), expected, verification);
     return { name, exe };
   });
 }
@@ -64,14 +68,16 @@ export function checked(output, native, expected) {
     assert.equal(hash("sha256", row.text), answer);
     assert.equal(row.chars, row.text.length);
     delete row.text;
+    delete row.verification;
   }
   assert.equal(row.chars, expected.length);
   assert.equal(row.times.length, calls);
   assert(row.times.every((t) => Number.isFinite(t) && (expected === "OK🌐" ? t >= 0 : t > 0)));
   const rss = native ? row.peakKiB : row.endKiB;
   assert(Number.isSafeInteger(rss) && rss > 0);
-  const sum = row.times.reduce((a, b) => a + b, 0);
-  return { ...row, firstMs: row.times[0], warmMs: row.times.slice(4).reduce((a, b) => a + b, 0) / 8, totalMs: sum };
+  const sum = (start) => row.times.slice(start).reduce((a, b) => a + b, 0);
+  const mean = (start) => sum(start) / (calls - start);
+  return { ...row, firstMs: row.times[0], warmMs: mean(4), lateMs: mean(8), totalMs: sum(0) };
 }
 
 function sample([exe, ...args], native, expected) {
@@ -82,14 +88,27 @@ function sample([exe, ...args], native, expected) {
   return { ...row, processMs, residualMs: processMs - row.totalMs - (row.init ?? 0) };
 }
 
+export function checkDiagnostics(text, verification) {
+  assert(
+    typeof verification === "string" && verification.startsWith(text + "\n"),
+    "verification changed the timed answer",
+  );
+  assert.equal(hash("sha256", Buffer.from(verification, "utf16le")), diagnosticAnswer, "wrong TypeScript diagnostics");
+}
+
+function verifyJS(exe, ...args) {
+  const raw = execFileSync(exe, [...args, "verify"], { timeout: 240000 });
+  const { text, verification } = JSON.parse(raw);
+  checkDiagnostics(text, verification);
+  return { text, verification, row: checked(raw, false, text) };
+}
+
 export function reference() {
   assert.equal(
     hash("sha256", readFileSync(new URL(import.meta.resolve("typescript")))),
     "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
   );
-  const raw = execFileSync(process.execPath, [caller], { timeout: 240000 });
-  const { text } = JSON.parse(raw);
-  return { text, row: checked(raw, false, text) };
+  return verifyJS(process.execPath, caller);
 }
 
 // A Williams order balances both positions and adjacent pairs in one even-sized block.
@@ -109,13 +128,12 @@ export function summary(groups, keys) {
   return Object.fromEntries(
     keys.map((key) => {
       const values = groups.map((group) => group[key]);
-      const metrics = ["firstMs", "warmMs", "processMs", "residualMs"];
+      const metrics = ["firstMs", "warmMs", "lateMs", "processMs", "residualMs"];
       for (const field of ["init", "peakKiB", "endKiB"]) if (values[0][field] !== undefined) metrics.push(field);
       const result = Object.fromEntries(metrics.map((m) => [m, median(values.map((v) => v[m]))]));
-      const vs = Object.fromEntries(
-        keys.map((base) => [base, median(groups.map((g) => g[base].warmMs / g[key].warmMs))]),
-      );
-      return [key, { ...result, vs }];
+      const paired = (field) =>
+        Object.fromEntries(keys.map((base) => [base, median(groups.map((g) => g[base][field] / g[key][field]))]));
+      return [key, { ...result, vs: paired("warmMs"), vsLate: paired("lateMs") }];
     }),
   );
 }
@@ -131,7 +149,7 @@ function compilerCommit() {
   return execFileSync("git", ["rev-parse", "HEAD"], options).trim();
 }
 
-export async function replay(trainingDir, identity, expected, fixedRankSha256) {
+export async function replay(trainingDir, identity, expected, fixedRankSha256, verification) {
   const manifest = readFileSync(join(trainingDir, "fields.json"));
   const record = JSON.parse(manifest);
   const producer = { ...identity };
@@ -145,7 +163,7 @@ export async function replay(trainingDir, identity, expected, fixedRankSha256) {
   assert.deepEqual(record.artifacts, { "raw.wasm": fingerprint(bytes) }, "field training module changed");
   // A stale or edited ranking must never silently become the static control.
   const { checkWasm } = await import("./build.mjs");
-  assert.deepEqual(await checkWasm(bytes, expected, true), record.profile);
+  assert.deepEqual(await checkWasm(bytes, expected, true, identity.fixture ? expected : verification), record.profile);
   return fixedRankSha256 === undefined ? record : { ...record, fixedRankSha256 };
 }
 
@@ -165,13 +183,15 @@ export function buildInputs(mode, [out, ...folders]) {
 }
 
 async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 }) {
-  const expected = fixture ? "OK🌐" : reference().text;
+  const { text: expected, verification } = fixture ? { text: "OK🌐", verification: "OK🌐" } : reference();
   const commit = compilerCommit();
   const sources = fingerprints(here, inputs);
   const identity = { fixture, commit, host: host(), sources };
   const { compileModule } = await import("./build.mjs");
   const order = { schema: "wasmgc-field-order-v1", layouts: [], wideFields: "instrument" };
-  const training = trainingDir ? await replay(trainingDir, identity, expected, fixedRankSha256) : undefined;
+  const training = trainingDir
+    ? await replay(trainingDir, identity, expected, fixedRankSha256, verification)
+    : undefined;
   const assertCurrent = () => {
     assert.deepEqual(fingerprints(here, inputs), sources);
     assert.equal(compilerCommit(), commit);
@@ -182,11 +202,12 @@ async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 
     training,
     resume,
     assertCurrent,
+    verification,
   });
   const original = fingerprints(dir, rank ? ["raw.wasm"] : artifacts);
   if (!rank) {
     assert.deepEqual(original["raw.wasm"], raw, "module changed during native build");
-    for (const { exe } of verifiedPrograms(dir, expected)) sample([exe], true, expected);
+    for (const { exe } of verifiedPrograms(dir, expected, verification)) sample([exe], true, expected);
   }
   assertCurrent();
   const result = rank
@@ -242,12 +263,13 @@ export function buildBunAot(dir) {
   const binary = readFileSync(output);
   const buildId = bunBuildId(log, binary);
   assert.equal(hash("sha256", readFileSync(tool.compiler)), compilerSha256, "Bun compiler changed during build");
+  assert.equal(verifyJS(output).row.version, tool.version);
   const bun = { "bun-aot": { bytes: binary.length, sha256: hash("sha256", binary) } };
   return { bun, bunBuildMs, bunVersion: tool.version, bunAot: { ...tool, compilerSha256, argv, buildId } };
 }
 
 function compare(dir, folders) {
-  const { text } = reference();
+  const { text, verification } = reference();
   const sources = fingerprints(here, inputs);
   const builds = folders.map((folder) => {
     const build = JSON.parse(readFileSync(join(folder, "build.json")));
@@ -264,7 +286,7 @@ function compare(dir, folders) {
     ["Bun", [join(dir, "bun-aot")]],
   ]);
   folders.forEach((folder, i) => {
-    for (const { name, exe } of verifiedPrograms(folder, text)) commands.set(i + "-" + name, [exe]);
+    for (const { name, exe } of verifiedPrograms(folder, text, verification)) commands.set(i + "-" + name, [exe]);
   });
   const keys = [...commands.keys()];
   const groups = [];
@@ -282,6 +304,7 @@ function compare(dir, folders) {
   const result = {
     host: host(),
     answer,
+    diagnosticAnswer,
     sources,
     ...referenceBuild,
     folders,

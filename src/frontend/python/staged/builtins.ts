@@ -19,7 +19,8 @@ import {
   isSubclassOf,
   setAttribute,
 } from "./attributes.js";
-import { functionDirectory } from "./function-attributes.js";
+import { moduleNames } from "./python-names.js";
+import { codeDirectory, functionDirectory, objectNames } from "./function-attributes.js";
 import { compileBuiltin } from "./compile.js";
 import { chosen } from "./branches.js";
 import { type NumberConstant, summed } from "./arithmetic.js";
@@ -356,7 +357,15 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return operated(run, "**", a!, b!, at);
   }),
   float: conversion("float"),
-  bool: takes([0, 1], (run, [value = NONE], at) => truth(run, value, at)),
+  bool: takes(
+    [0, Infinity],
+    (run, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "bool() takes no keyword arguments", at);
+      if (args.length > 1) return raise("TypeError", "bool expected at most 1 argument, got " + args.length, at);
+      return truth(run, args[0] ?? NONE, at);
+    },
+    "**",
+  ),
   abs: takes(
     1,
     orMethod("abs", (run, [value], at) => {
@@ -513,44 +522,18 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
   hash: takes(1, (run, [value], at) => int(pythonHash(run, value!, at))),
   dir: takes([0, 1], (run, [value], at) => {
+    if (value?.kind === "code" || (value?.kind === "builtin" && value.intrinsicType && value.name === "code"))
+      return codeDirectory();
     if (value && machineOf(value)) return suspensionDirectory(typeName(value));
     if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);
-    const module = value?.kind === "module" && value.origin === "program" ? value : undefined;
+    const module =
+      value?.kind === "module" && (value.origin === "program" || value.name === "builtins") ? value : undefined;
     const hook = module?.cells.get("__dir__");
     const names = hook ? run.call(hook, positional(), at) : value && run.special(value, "__dir__", [], at);
     if (names) return run.call(run.builtins.get("sorted")!, positional(names), at);
-    if (module) return new ListObject([...module.cells.keys()].sort().map(str));
+    if (module) return new ListObject(moduleNames(module.cells).sort().map(str));
     if (value?.kind === "class" && value.definition) {
-      const names = new Set([
-        "__class__",
-        "__delattr__",
-        "__dir__",
-        "__doc__",
-        "__eq__",
-        "__format__",
-        "__ge__",
-        "__getattribute__",
-        "__getstate__",
-        "__gt__",
-        "__hash__",
-        "__init__",
-        "__init_subclass__",
-        "__le__",
-        "__lt__",
-        "__ne__",
-        "__new__",
-        "__reduce__",
-        "__reduce_ex__",
-        "__repr__",
-        "__setattr__",
-        "__sizeof__",
-        "__str__",
-        "__subclasshook__",
-        "__firstlineno__",
-        "__static_attributes__",
-      ]);
-      if (value.hasDict) names.add("__dict__");
-      if (value.hasWeakRef) names.add("__weakref__");
+      const names = new Set([...objectNames, "__firstlineno__", "__static_attributes__"]);
       for (const cls of value.order) for (const key of cls.cells.keys()) names.add(key);
       return new ListObject([...names].sort().map(str));
     }

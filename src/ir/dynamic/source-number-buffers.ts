@@ -34,6 +34,7 @@ import {
 import {
   type ArrayCopy,
   type ArrayFill,
+  arrayWrite,
   copyTarget,
   isOnlyConstructed,
   writeStatement,
@@ -115,7 +116,7 @@ export interface SourceNumberBuffers {
   readonly accessOf: (
     member: ts.ElementAccessExpression | ts.PropertyAccessExpression,
   ) => NumberBufferAccess | undefined;
-  /** The `fill` or `set` statement of a buffer. */
+  /** A `fill` anywhere or a `set` statement of a buffer. */
   readonly writeOf: (call: ts.CallExpression) => NumberBufferWrite | undefined;
 }
 
@@ -372,7 +373,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       return { memory, missing, property: propertyBuffer(memory.buffer!), storesMissing };
     },
     writeOf: (call) => {
-      const write = writeStatement(call);
+      const write = arrayWrite(call);
       const memory = write && memoryOf(write.array);
       if (!memory) return undefined;
       return write.method === "fill" ? { ...write, memory } : { ...write, memory, from: memoryOf(write.source)! };

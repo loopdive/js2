@@ -76,7 +76,7 @@ export function ofFunction(run: Evaluator, fn: FunctionObject, name: string, at:
     case "__defaults__":
       return fn.positionalDefaults;
     case "__module__":
-      return fn.properties.get(name) ?? scope.module.cells.get("__name__");
+      return fn.properties.get(name);
     case "__name__":
       return fn.properties.get(name) ?? str(fn.name);
     case "__qualname__":
@@ -100,6 +100,16 @@ export function changeSpecial(
   value: Value | undefined,
   at: Node,
 ): boolean {
+  if (name.startsWith("f_") && object.kind === "instance" && object.type === suspensionType(run, "frame")) {
+    if (name === "f_lineno") return refuse("jumping to another line in a trace callback is not supported", at);
+    if (name === "f_trace_lines" || name === "f_trace_opcodes") {
+      if (!value) return raise("TypeError", "can't delete numeric/char attribute", at);
+      if (value.kind !== "bool") return raise("TypeError", "attribute value type must be bool", at);
+      if (name === "f_trace_opcodes" && value.value) return refuse("opcode tracing is not supported", at);
+    } else if (name !== "f_trace") return raise("AttributeError", "readonly attribute", at);
+    run.heap.set(object.cells, name, value ?? NONE);
+    return true;
+  }
   if (name.startsWith("tb_") && object.kind === "instance" && object.type === suspensionType(run, "traceback")) {
     if (name !== "tb_next") return raise("AttributeError", "readonly attribute", at);
     setNext(run, object, value, at);
@@ -179,11 +189,17 @@ const common =
 const specific =
   "annotate annotations builtins closure code defaults dict globals kwdefaults module name qualname type_params";
 
+export const objectNames = common
+  .split(" ")
+  .filter((n) => n !== "get" && n !== "call")
+  .map((n) => "__" + n + "__");
+const codeFields =
+  "__replace__ _co_code_adaptive _varname_from_oparg co_argcount co_branches co_cellvars co_code co_consts co_exceptiontable co_filename co_firstlineno co_flags co_freevars co_kwonlyargcount co_lines co_linetable co_lnotab co_name co_names co_nlocals co_positions co_posonlyargcount co_qualname co_stacksize co_varnames replace";
+export function codeDirectory(): ListObject {
+  return new ListObject([...objectNames, ...codeFields.split(" ")].sort().map(str));
+}
+
 export function suspensionNames(name: string): string[] {
-  const names = common
-    .split(" ")
-    .filter((n) => n !== "get" && n !== "call")
-    .map((n) => "__" + n + "__");
   const metadata = "__class_getitem__ __del__ __name__ __qualname__ ";
   const sync = "__iter__ __next__ close send throw";
   const fields =
@@ -196,7 +212,7 @@ export function suspensionNames(name: string): string[] {
           : name === "coroutine_wrapper"
             ? sync
             : sync + " __await__";
-  return [...names, ...fields.split(" ")];
+  return [...objectNames, ...fields.split(" ")];
 }
 export function suspensionDirectory(name: string): ListObject {
   return new ListObject(suspensionNames(name).sort().map(str));
