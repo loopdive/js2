@@ -65,7 +65,7 @@ import { RESULTS } from "./built-ins/primitive-results.js";
 import { Patterns } from "./built-ins/patterns.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
-import { regExpFlags, STRINGS } from "./built-ins/strings.js";
+import { madeByMethod, regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
 import { convertedBy, joinedBy, readBy, writtenBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
@@ -692,7 +692,7 @@ export class BuiltIns {
     const makesPattern = MAKES_ANOTHER_PATTERN.test(path);
     const maker = makesAnother || makesPattern ? this.#maker(path, makesPattern ? argument(args, 0) : self, at) : NONE;
     if (row && objectsOf(maker).length === 0) {
-      const result = typeof row === "function" ? row(call) : row;
+      const result = madeByMethod(path, call) ?? (typeof row === "function" ? row(call) : row);
       return makesAnother ? join(result, openPart(self)) : result;
     }
     const made = machine.construct(maker, { listed: [], more: machine.outside.anything }, at);
