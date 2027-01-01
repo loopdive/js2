@@ -19,9 +19,8 @@ import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-
 import { specifierOf, type ModuleStatement } from "../../../src/node/library/module-statements.ts";
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
 import { HOOK_MODULES, canLinkHooks, textCandidate } from "../lib/module-hooks.mts";
-import { dynamicTarget, embeddedTarget, staticFormat } from "./import-target.mts";
-import { type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
-import { requestedType } from "../../../src/shared/requested-module.ts";
+import { dynamicTarget, embeddedTarget, staticFormat, missingPackage } from "./import-target.mts";
+import { requestedType, requestedAttributes } from "../../../src/shared/requested-module.ts";
 import type { PackageFailure } from "../../../src/node/resolve/package-errors.ts";
 import { invalidRequire } from "../../../src/node/commonjs/cjs-request-error.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../../src/resolve.ts";
@@ -39,6 +38,7 @@ import {
   importsCreator,
   type LinkedModule,
   type DynamicLinks,
+  type DynamicTarget,
   modulesOnNodeLibrary,
   staticClosure,
 } from "../lib/es-modules.mts";
@@ -242,8 +242,8 @@ function collectRequests(
     if (typeof target !== "string") return target;
     if (target && (/\.(?:c?js|json)$/.test(target) || resolver.resolve(specifier, file) === target)) return target;
   };
-  const addDynamic = (call: ts.CallExpression, specifier: string, resolved: LocalTarget) => {
-    const choices = dynamic.get(call) ?? new Map<string, LocalTarget>();
+  const addDynamic = (call: ts.CallExpression, specifier: string, resolved: DynamicTarget) => {
+    const choices = dynamic.get(call) ?? new Map<string, DynamicTarget>();
     choices.set(specifier, resolved);
     dynamic.set(call, choices);
     usesNode = true;
@@ -275,6 +275,23 @@ function collectRequests(
     if (file.startsWith("data:") && (required || (!isBuiltin(specifier) && !/^file:\/\/\//.test(specifier)))) {
       unverified.add(`unsupported request from data URL: ${specifier}`);
       return;
+    }
+    const builtin = moduleName(specifier);
+    if (
+      ref.dynamic &&
+      !hooks &&
+      requestedAttributes(ref.dynamic.arguments[0]!, true)?.length === 0 &&
+      provides(library, "process")
+    ) {
+      if (isNodeModule(specifier) && provides(library, builtin)) {
+        imports.add(builtin);
+        addDynamic(ref.dynamic, specifier, { builtin });
+        return;
+      }
+      if (!isBuiltin(specifier)) {
+        const failure = missingPackage(resolver, root, file, specifier);
+        if (failure) return addDynamic(ref.dynamic, specifier, failure);
+      }
     }
     const target = targetOf(ref, file);
     if (target && typeof target === "object") {
@@ -326,7 +343,6 @@ function collectRequests(
     if (required && target === null && !isBuiltin(specifier)) {
       if (files.get(file)!.written && isFileRequest(specifier)) return;
     }
-    const builtin = moduleName(specifier);
     if (vmSource) {
       const requests = vmRequests.get(vmSource) ?? [];
       requests.push((linked) => {

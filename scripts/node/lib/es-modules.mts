@@ -141,26 +141,33 @@ const START = "./start.js";
 const NODE = `import { runtime } from "${START}";\n`;
 
 /** Reading an unrelated built-in getter can load an entire module, or ask for an unavailable host service. */
-function builtinNames(library: NodeLibrary, id: string, requests: readonly ModuleStatement[]) {
+function builtinNames(library: NodeLibrary, id: string, requests: readonly ModuleStatement[], namespace: boolean) {
   const names = providedMembers(library, id)!;
-  if (requests.some(takesNamespace)) return names;
+  if (namespace || requests.some(takesNamespace)) return names;
   const wanted = new Set(requests.flatMap((request) => namedElements(request).map(elementMember)));
   return names.filter((name) => wanted.has(name));
 }
 
-export type DynamicLinks = Map<ts.CallExpression, Map<string, LocalTarget>>;
+export type DynamicTarget = LocalTarget | RequireTarget;
+export type DynamicLinks = Map<ts.CallExpression, Map<string, DynamicTarget>>;
 
 function importCase(name: string, operation: string, prepare: string) {
   const match = `if (name === ${JSON.stringify(name)})`;
   return prepare ? `${match} { ${prepare} return ${operation}; }` : `${match} return ${operation};`;
 }
 
-function importFunction(fn: string, cases: string[], exported: boolean, options: string) {
+function importFunction(fn: string, cases: string[], exported: boolean, options: string, parent?: string) {
+  const dispatch = [...cases, "return runtime.missing(name);"].join("\n    ");
+  // Conversion precedes Node's import hook. Loader errors reject its promise.
+  const body = parent
+    ? `return importChannel.tracePromise(() => {
+    try { ${dispatch} } catch (error) { return Promise.reject(error); }
+  }, { __proto__: null, parentURL: ${JSON.stringify(parent)}, url: name });`
+    : dispatch;
   return `${exported ? "export " : ""}function ${fn}(value${options}) {
   try {
     const name = \`\${value}\`;
-    ${cases.join("\n    ")}
-    return runtime.missing(name);
+    ${body}
   } catch (error) { return Promise.reject(error); }
 }`;
 }
@@ -171,8 +178,9 @@ function importSites(
   sites: DynamicLinks,
   graph: RequireGraph,
   modules: ReadonlyMap<string, string>,
-  keyOf: (file: string, type: string) => string,
+  keyOf: (target: RequireTarget, type: string) => string,
   resolutions: ProjectModuleResolutions,
+  trace: boolean,
   hooked?: Imports,
 ) {
   const links = resolutions[START]!;
@@ -191,7 +199,7 @@ function importSites(
     const local = caller ? resolutions[caller] : undefined;
     const argument = call.arguments[0]!;
     // Even a literal import needs the original caller's base outside the module.
-    const literal = !hooked && ts.isStringLiteralLike(argument) && !graph.get(fileName)?.separateBody;
+    const literal = !trace && !hooked && ts.isStringLiteralLike(argument) && !graph.get(fileName)?.separateBody;
     const cases: string[] = [];
     const options = call.arguments.length === 2 ? ", options" : "";
     for (const [name, target] of targets) {
@@ -203,7 +211,7 @@ function importSites(
         continue;
       }
       const type = hooked ? requestedType(argument) : "javascript";
-      const key = keyOf(target.file, type);
+      const key = keyOf(target, type);
       if (literal && local) {
         local[name] = key;
         continue;
@@ -213,7 +221,7 @@ function importSites(
       if (literal) changes.push(replacement(argument, request));
       else {
         const prepare =
-          hooked && type !== "other"
+          hooked && "file" in target && type !== "other"
             ? `loader.prepare(${hookPlan(hooked, fileName, name, target.file, type)});`
             : guard;
         cases.push(importCase(name, `import(${request}${options})`, prepare));
@@ -229,7 +237,8 @@ function importSites(
       local[fn] = START;
       changes.push({ start: source.text.length, end: source.text.length, text: `\nimport { ${fn} } from "${fn}";\n` });
     } else helpers.push(fn);
-    functions.push(importFunction(fn, cases, !!local, options));
+    const parent = fileName.startsWith("data:") ? fileName : pathToFileURL(fileName).href;
+    functions.push(importFunction(fn, cases, !!local, options, trace ? parent : undefined));
   }
   const wrappers = new Map<string, string>();
   for (const [file, { source, changes, helpers }] of callers)
@@ -295,14 +304,15 @@ export function modulesOnNodeLibrary(
   const modules = new Map([...imports.keys()].map((file, i) => [file, `./es${i}.mjs`]));
   // Static and dynamic requests share a facade. Only declarations can
   // make a CommonJS record part of the eager module graph.
-  const facades = new Map<string, { key: string; builtin: boolean; requests: ModuleStatement[] }>();
+  const facades = new Map<string, { key: string; builtin: boolean; namespace: boolean; requests: ModuleStatement[] }>();
   function facade(id: string, builtin: boolean, declaration?: ModuleStatement) {
     let entry = facades.get(id);
     if (!entry) {
-      entry = { key: `./imports${facades.size}.js`, builtin, requests: [] };
+      entry = { key: `./imports${facades.size}.js`, builtin, namespace: false, requests: [] };
       facades.set(id, entry);
     }
     if (declaration) entry.requests.push(declaration);
+    else entry.namespace = true;
     return entry.key;
   }
   // The CommonJS JSON factory runs only when the typed namespace evaluates.
@@ -315,7 +325,9 @@ export function modulesOnNodeLibrary(
     return json.get(file)!;
   }
   const texts = new Map<string, string>();
-  function dynamicKey(file: string, type: string) {
+  function dynamicKey(target: RequireTarget, type: string) {
+    if ("builtin" in target) return facade(target.builtin, true);
+    const { file } = target;
     if (!hooks || !textCandidate(file)) return keyOf(file);
     if (!texts.has(file)) texts.set(file, `./text${texts.size}.mjs`);
     const key = texts.get(file)!;
@@ -323,12 +335,14 @@ export function modulesOnNodeLibrary(
   }
   const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
   for (const key of modules.values()) projectResolutions[key] = Object.create(null);
+  const trace = dynamic.size > 0 && parts.builtins.includes("diagnostics_channel");
   const { callers, wrappers, helpers } = importSites(
     dynamic,
     graph,
     modules,
     dynamicKey,
     projectResolutions,
+    trace,
     hooks ? imports : undefined,
   );
   const { loaders, requires } = requireSites(library, imports, modules, wrappers);
@@ -339,6 +353,8 @@ export function modulesOnNodeLibrary(
     [START]: `${requires}${helpers}\nexport const runtime = ${start}`,
     [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
+  if (trace)
+    files[START] += '\nconst importChannel = runtime.builtin("diagnostics_channel").tracingChannel("module.import");\n';
   if (hooks) files[START] += hookStartup(library, parts.startup);
   for (const [file, { source, requests }] of imports) {
     const key = modules.get(file)!;
@@ -379,13 +395,13 @@ export function modulesOnNodeLibrary(
   // must not populate require.cache until the guest actually imports them.
   const eager = staticClosure(imports, main);
   const linked = new Set<string>();
-  for (const [id, { key, builtin, requests }] of facades) {
+  for (const [id, { key, builtin, namespace, requests }] of facades) {
     const registry = builtin && id === "module";
-    if (registry && requests.every(importsCreator)) {
+    if (registry && !namespace && requests.every(importsCreator)) {
       files[key] = NODE + "export const createRequire = runtime.createRequire;";
     } else {
       const seen = new Set<string>();
-      const names = new Set(builtin ? builtinNames(library, id, requests) : commonNames(graph, id, seen));
+      const names = new Set(builtin ? builtinNames(library, id, requests, namespace) : commonNames(graph, id, seen));
       if (registry) names.add("createRequire");
       if (requests.some((request) => eager.has(request.getSourceFile().fileName)))
         for (const file of seen) linked.add(file);

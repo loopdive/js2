@@ -11,9 +11,18 @@ import { ES_LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2 node modules ")));
 const library = new NodeLibrary(root);
-const builtins = ["process", "path", "os", "timers", "internal/process/task_queues"];
+const builtins = ["process", "path", "os", "timers", "internal/process/task_queues", "diagnostics_channel"];
 const files = {
   ...ES_LIBRARY,
+  // Observe the arguments passed to Node. The upstream module.import
+  // tests exercise tracePromise itself with the complete Node library.
+  "lib/diagnostics_channel.js": `
+    const channels = Object.create(null);
+    exports.tracingChannel = name => channels[name] ??= {
+      subscribe(handlers) { this.start = handlers.start; },
+      unsubscribe() { this.start = undefined; },
+      tracePromise(load, context) { this.start?.(context); return load(); }
+    };`,
   "lib/os.js": "exports.totalmem = internalBinding('os').getTotalMem;",
   "lib/timers.js": "exports.setImmediate = cb => internalBinding('timers').completer()(cb);",
   "test/lazy.mjs":
@@ -174,7 +183,7 @@ describe("ES module resolution", () => {
     const script = loadTestGraph(file, root, library);
     expect(script.unverified).toEqual([]);
     expect(script.script!.onLibrary()).not.toContain("Function(");
-    expect(graph('import "node:path"; import "./sloppy.cjs"; import("never-resolved");').unverified.join()).toContain(
+    expect(graph('import "node:path"; import "./sloppy.cjs"; import("./absent.cjs");').unverified.join()).toContain(
       "dynamic import",
     );
   });
@@ -182,6 +191,9 @@ describe("ES module resolution", () => {
   it("keeps unresolved dynamic imports, unbound names and unknown metadata visible", () => {
     for (const code of [
       "if (true) import(globalThis.name)",
+      "import('node:path', {with:{type:'json'}})",
+      "import('node:unavailable')",
+      "import('missing-package', options)",
       "import('./values.cjs', {with:{type:unknown}})",
       "import('./values.mjs?query')",
       "import(flag ? './values.mjs' : './absent.mjs')",
@@ -353,6 +365,45 @@ describe("ES entry on the same compiled Node library", () => {
       exitCode: 0,
       phases: ["compile", "run"],
       row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it("shares builtin namespaces and rejects proven package misses lazily", async () => {
+    const result = await compare(`
+      import path from "path";
+      import { createRequire } from "node:module";
+      const require = createRequire(import.meta.url);
+      import { tracingChannel } from "node:diagnostics_channel";
+      const channel = tracingChannel("module.import");
+      const seen = [];
+      const handlers = { start(ctx) { seen.push(ctx); } };
+      channel.subscribe(handlers);
+      const first = await import("node:path");
+      const choose = flag => import(flag ? "path" : "node:path");
+      if (first.default !== path || first.sep !== "/" || first.default !== require("path") ||
+          first !== await choose(true) || first !== await choose(false)) throw Error("builtin identity");
+      let sync = true;
+      const load = () => import("never-resolved");
+      const pending = load().then(() => { throw Error("unexpected package"); }, error => {
+        if (sync || error.code !== "ERR_MODULE_NOT_FOUND" || error.constructor !== Error ||
+            error.message !== "Cannot find package 'never-resolved' imported from " + import.meta.filename ||
+            "url" in error) throw error;
+        return error;
+      });
+      sync = false;
+      const error = await pending;
+      const again = await load().catch(e => e);
+      if (again === error || again.code !== error.code) throw Error("cached rejection");
+      channel.unsubscribe(handlers);
+      await choose(true);
+      if (seen.map(ctx => ctx.url).join() !== "node:path,path,node:path,never-resolved,never-resolved" ||
+          seen.some(ctx => ctx.parentURL !== import.meta.url || Object.getPrototypeOf(ctx) !== null))
+        throw Error("import trace");
+    `);
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass", missingModules: [], unverified: [] },
     });
   }, 300_000);
 

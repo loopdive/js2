@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { projectGuestFilename } from "../../../src/resolve/keyed-project-graph.ts";
+import type { ModuleResolver } from "../../../src/resolve.ts";
 import { ts } from "../../../src/ts-api.ts";
 import { dataModule } from "../../../src/node/resolve/data-url.ts";
 import { fileTarget, type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
@@ -9,6 +11,17 @@ import { sourceError } from "./unverified.mts";
 
 type Failure = Exclude<LocalTarget, { file: string }>;
 const reject = (code: string, message: string, url: string | null = null): Failure => ({ code, message, url });
+
+// Only a proven package miss has an answer here. A missing export file
+// needs a URL and an unresolved edge can still be an unavailable module.
+export function missingPackage(resolver: ModuleResolver, root: string, file: string, id: string): Failure | undefined {
+  if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*(?:\/[\w.-]+)*$/.test(id)) return;
+  const target = resolver.dynamicPackage(id, file);
+  if (!target || typeof target === "string" || !("code" in target) || target.code !== "ERR_MODULE_NOT_FOUND") return;
+  const owner = projectGuestFilename(root, file);
+  if (owner && target.message.endsWith(" imported from " + owner))
+    return reject(target.code, target.message.slice(0, -owner.length) + file, "");
+}
 
 // Leave getters, spreads and dynamic values to the actual import operation.
 // Node checks unknown attribute names before it checks the type.
