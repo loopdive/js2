@@ -25,6 +25,7 @@ import {
   jsonLoader,
   linkRequireCalls,
   loadedCommonJs,
+  strictnessOf,
   type MainModule,
   PROCESS_IMPORT,
   type RequireUses,
@@ -39,6 +40,7 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
+import { addsVar, annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { type ProgramKind as CommandKind, supplies } from "./cjs-command.js";
@@ -78,6 +80,9 @@ function rewrittenRequires(source: ts.SourceFile, written: ts.SourceFile): Reado
   for (const specifier of importedSpecifiers(source)) added.delete(specifier);
   return added;
 }
+
+/** (#10231) Whether a sloppy file binds the function of a block outside of it too, which the top of a module cannot. */
+const bindsBlockFunction = (source: ts.SourceFile): boolean => annexBBlockFunctions(source).some(addsVar);
 
 interface ModuleImports {
   readonly text: string;
@@ -175,9 +180,10 @@ class CjsLoaderGraph {
         freshModule,
         paths: paths && { ...paths, readsFolder: (use: ts.Node) => this.takeData(filePath, paths.filename, use) },
       };
-      const text = inOrder.has(filePath)
-        ? evaluatedCommonJs(source, links)
-        : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
+      const text =
+        inOrder.has(filePath) && !bindsBlockFunction(source)
+          ? evaluatedCommonJs(source, links)
+          : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
     };
     // Local wrappers reserve their require.resolve answers before dependencies get names.
@@ -447,8 +453,13 @@ class CjsLoaderGraph {
     // The rewrite exports no names of a file that uses `module` as a value, as `require.main === module` does.
     const answered = entry ? withMainAnswered(source, this.mainModule(filePath, filePath)) : source.text;
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
-    const text =
+    const rewritten =
       isCommonJs || createdRequire ? source.text : rewriteCjsRequire(answered, { linkMembers: commonJsEntry });
+    // TypeScript takes every `.cjs` file for a module, and the rewrite makes one.
+    const isModule = entry && (rewritten !== source.text || filePath.endsWith(".cjs"));
+    const text = isModule
+      ? rewritten.replace(/^(?:#!.*\r?\n)?/, (shebang) => shebang + strictnessOf(source))
+      : rewritten;
     const written = text === source.text ? source : parseModule(filePath, text);
     const specifiers = isCommonJs ? new Set<string>() : importedSpecifiers(written);
     const readsProcess = !isCommonJs && !!packageOfFile(filePath) && wrapperNames(written).readsProcess;
