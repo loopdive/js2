@@ -95,14 +95,15 @@ const dictOfKeys = (run: Evaluator): Builtin => ({
 });
 
 /** What `self.name` means for `found` in the class of `self`. */
-function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at: Node): Value {
+function bound(run: Evaluator, found: Value, self: Value, type: Value, at: Node): Value {
   if (found instanceof Slot && self.kind !== "class")
     return readSlot(found, self, at) ?? raise("AttributeError", found.member, at);
-  if (found.kind === "function") return { kind: "method", self, callee: found };
+  if (found.kind === "function") return self === NONE ? found : { kind: "method", self, callee: found };
   const wrapped = descriptorOf(found);
   if (!wrapped) return run.special(found, "__get__", [self, type], at) ?? found;
   const { role, callee } = wrapped;
   if (role === "property") {
+    if (self === NONE) return found;
     if (callee.kind === "none") return raise("AttributeError", "property has no getter", at);
     return run.call(callee, { values: [self], keywords: new Map() }, at);
   }
@@ -126,7 +127,7 @@ function classAttribute(run: Evaluator, object: ClassObject, name: string, at: N
   )
     return bound(run, descriptor, object, object.metaclass!, at);
   if (name === "__type_params__") return object.cells.get(name) ?? tuple([]);
-  if (name === "__module__" && object === run.object) return str("builtins");
+  if (name === "__module__" && !object.definition && !object.isFromLibrary) return str("builtins");
   if (name === "__module__" && object.isFromLibrary)
     return object.cells.get(name) ?? object.annotationScope?.module.cells.get("__name__");
   if (name === "__name__") return str(object.name);
@@ -164,13 +165,28 @@ function classAttribute(run: Evaluator, object: ClassObject, name: string, at: N
   if (!found && name === "__subclasses__" && object.definition)
     return { kind: "builtin", name, call: () => new ListObject([...object.subclasses.values()]) };
   const wrapped = descriptorOf(found);
-  if (found && wrapped && wrapped.role !== "property") return bound(run, found, object, object, at);
+  if (found && wrapped) return bound(run, found, NONE, object, at);
   if (found?.kind === "instance" && !(found instanceof Slot) && !wrapped)
     return run.special(found, "__get__", [NONE, object], at) ?? found;
   return found;
 }
 
 export function findAttribute(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
+  if (name === "__get__" && (object.kind === "function" || object.kind === "descriptor")) {
+    return {
+      kind: "builtin",
+      name,
+      self: object,
+      call: ({ values, keywords }, node) => {
+        const [self, owner] = values;
+        if (!self || keywords.size || values.length > 2)
+          return raise("TypeError", "__get__ expects one or two positional arguments", node);
+        const type = owner && owner !== NONE ? owner : self === NONE ? undefined : pythonType(run, self);
+        if (!type) return raise("TypeError", "__get__(None, None) is invalid", node);
+        return bound(run, object, self, type, node);
+      },
+    };
+  }
   if (object.kind === "iterator" || object.kind === "instance") {
     const machine = machineOf(object);
     const special = machine
@@ -236,6 +252,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "annotation":
       return annotationAttribute(run, object, name, at);
     case "module":
+      if (name === "__warningregistry__" && object.origin !== "program") return object.cells.get(name);
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
       if (name === "__dict__" && (object.origin === "program" || object.name === "errno" || object.name === "builtins"))
         return object.dict;
@@ -531,7 +548,7 @@ const isInPython = (object: Value, name: string): boolean => {
 function surelyLacks(object: Value, name: string): boolean {
   switch (object.kind) {
     case "module":
-      return object.origin === "program";
+      return object.origin === "program" || name === "__warningregistry__";
     case "instance":
       return object.type.hasSlot(name) || !object.type.isFromLibrary;
     case "class":
@@ -597,6 +614,13 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
     ].includes(name)
   )
     return undefined;
+  if (
+    (name === "__get__" || name === "__set__" || name === "__delete__") &&
+    !descriptorOf(object) &&
+    !(object instanceof Slot) &&
+    object.kind !== "dynamic"
+  )
+    return found;
   if (name === "__annotate__" && (object === run.object || object.kind === "builtin")) return found;
   if (name === "st_file_attributes" && object.kind === "class") {
     const posix = run.modules.get("posix");

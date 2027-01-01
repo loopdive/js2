@@ -271,6 +271,9 @@ test("parallel LLVM training is opt-in and rejects invalid limits before code ge
   const { requestedJobs } = await import("./build.mjs");
   assert.equal(requestedJobs(undefined), undefined);
   assert.equal(requestedJobs("3"), 3);
+  assert.equal(requestedJobs("2", ".tmp/objects"), 2);
+  assert.throws(() => requestedJobs(undefined, ".tmp/objects"), /JS2_LLVM_JOBS/);
+  assert.throws(() => requestedJobs("2", "  "), /JS2_LLVM_OBJECTS/);
   for (const value of ["", "0", "-3", "1.5", "3x", " 2", "9007199254740992"])
     assert.throws(() => requestedJobs(value), /JS2_LLVM_JOBS/);
 });

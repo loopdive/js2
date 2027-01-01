@@ -5,7 +5,7 @@
 import type ts from "typescript";
 import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { copyTarget, writeStatement } from "../../arrays/typed-array-uses.js";
+import { arrayWrite, copyTarget } from "../../arrays/typed-array-uses.js";
 import type { NumberBufferElement } from "../../core/number-buffers.js";
 import {
   allocationIn,
@@ -93,7 +93,10 @@ export class NumberMemoryUses {
     );
   }
 
-  /** Whether memory answers what is done with `node`, whose value it is: an access, a question, or a `fill` or `set` statement. */
+  /**
+   * Whether memory answers what is done with `node`, whose value it is: an access, a question, a `fill`
+   * anywhere or a `set` statement.
+   */
   isAnswered(node: ts.Expression, value: Known): boolean {
     const { parent } = node;
     const question = questionOf(node, this.known);
@@ -141,9 +144,9 @@ export class NumberMemoryUses {
     return isKnown && this.#isNumeric(store.right);
   }
 
-  /** Whether `call` is a statement that runs such a method of the language with numbers. */
+  /** Whether `call` is such a `fill` or `set` that runs the method of the language with numbers. */
   #isWrite(call: ts.Node): boolean {
-    const write = writeStatement(call);
+    const write = arrayWrite(call);
     if (!write) return false;
     const { expression: callee, arguments: args } = call as ts.CallExpression;
     if (onlyBuiltIn(this.known.expression(callee)) !== `%TypedArray%.prototype.${write.method}`) return false;

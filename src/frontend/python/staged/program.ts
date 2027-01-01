@@ -22,6 +22,7 @@ import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
+import { marshalModule } from "./standard/marshal.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
 import { structOps } from "./standard/struct-ops.js";
@@ -167,12 +168,19 @@ export function evaluation({
     const file = library ? { name, text: library.modules.get(name)! } : find(name);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
-    if (!own && !definitionOf && (name === "unicodedata" || name === "gc")) {
-      const module = name === "gc" ? gcModule(run) : unicodeModule();
-      run.heap.set(run.modules, name, module);
-      return module;
-    }
     if (!own && !definitionOf) {
+      const intrinsic =
+        name === "gc"
+          ? gcModule(run)
+          : name === "unicodedata"
+            ? unicodeModule()
+            : name === "marshal"
+              ? marshalModule(run)
+              : undefined;
+      if (intrinsic) {
+        run.heap.set(run.modules, name, intrinsic);
+        return intrinsic;
+      }
       if (isStandardCodec(name)) refuse(`the codec '${name}' is not supplied`, at);
       if (OPTIONAL_MODULES.has(name)) return undefined;
       if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);

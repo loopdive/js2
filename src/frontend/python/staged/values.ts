@@ -436,7 +436,9 @@ export class FunctionObject {
     readonly scope: Scope,
     readonly definition: FunctionDefinition | Node,
     readonly qualifiedName: string,
-  ) {}
+  ) {
+    this.properties.set("__module__", scope.module.cells.get("__name__") ?? NONE);
+  }
 
   get isAsync(): boolean {
     return "isAsync" in this.definition && this.definition.isAsync === true;
