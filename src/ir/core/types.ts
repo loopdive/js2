@@ -193,6 +193,10 @@ export interface IrClassFieldDescriptor {
   readonly isInline?: true;
 }
 
+/** (#10959) The vector that an object with this shape is itself. */
+export const inlineFieldOf = ({ fields }: IrClassShape): IrClassFieldDescriptor | undefined =>
+  fields.find(({ isInline }) => isInline);
+
 /**
  * Descriptor for one projected callable class member. The implicit `this`
  * receiver on instance methods/accessors is NOT listed in `params`; the

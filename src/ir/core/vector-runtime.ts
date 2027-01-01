@@ -35,11 +35,15 @@ export function irVecElemSetSymbol(elementType: IrType): string {
 }
 
 /** (#8537) What a helper does with a vector's elements. */
-export type IrVectorOperation = "append" | "slice" | "fill" | "filled" | "reverse";
+export type IrVectorOperation = "append" | "slice" | "fill" | "reverse";
 
 export function irVecOperationSymbol(operation: IrVectorOperation, elementType: IrType): string {
   return `__ir_vec_${operation}_${requireRuntimeElementKind(elementType, `vector ${operation}`)}`;
 }
+
+/** (#10959) Allocates a vector that has the same element at every place. */
+export const irVecNewFilledSymbol = (elementType: IrType): string =>
+  `__ir_vec_new_filled_${requireRuntimeElementKind(elementType, "filled vector allocation")}`;
 
 /** Backend-neutral sized-vector provider identity. */
 export function irVecNewSizedSymbol(elementType: IrType): string {

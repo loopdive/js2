@@ -342,8 +342,12 @@ export function lowerIrFunctionBody<S, Slot>(
   };
   const ensureAwaitScratchPromise = lazyExternrefScratch("$await_operand");
   const ensureRejectedScratchPromise = lazyExternrefScratch("$rejected_promise");
-  const vecDataScratch = scratchByType("$vec_data", addScratchLocal);
-  const ensureVecDataScratch = (typeIdx: number): number => vecDataScratch({ kind: "ref_null", typeIdx });
+  const scratchByIndex = (name: string): ((typeIdx: number) => number) => {
+    const scratch = scratchByType(name, addScratchLocal);
+    return (typeIdx) => scratch({ kind: "ref_null", typeIdx });
+  };
+  const ensureVecScratch = scratchByIndex("$vec");
+  const ensureVecDataScratch = scratchByIndex("$vec_data");
   const ensureVecElementScratch = scratchByType("$vec_element", addScratchLocal);
   // Keep the original f64 for the exact conversion and reuse both i64 temporaries.
   let bitwiseScratch: WasmInt32CoercionScratch | undefined;
@@ -885,6 +889,7 @@ export function lowerIrFunctionBody<S, Slot>(
     ensureBitwiseScratch,
     ensureMathMinMaxScratch,
     ensureDateSnapshotScratch,
+    ensureVecScratch,
     ensureVecDataScratch,
     ensureVecElementScratch,
     ensureAwaitScratchPromise,

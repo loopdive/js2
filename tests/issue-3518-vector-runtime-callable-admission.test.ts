@@ -141,9 +141,9 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the ten runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the eleven runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(10);
+    expect(Object.keys(canonical)).toHaveLength(11);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });
@@ -153,6 +153,7 @@ describe("complete canonical vector identity relocation", () => {
       const type: IrType = { kind: "val", val: { kind } };
       expect(canonical.irVecElemSetSymbol(type)).toBe(`__ir_vec_elem_set_${kind}`);
       expect(canonical.irVecNewSizedSymbol(type)).toBe(`__ir_vec_new_sized_${kind}`);
+      expect(canonical.irVecNewFilledSymbol(type)).toBe(`__ir_vec_new_filled_${kind}`);
     },
   );
 });
@@ -349,12 +350,12 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "fill.externref": "__ir_vec_fill_externref",
       "fill.i32": "__ir_vec_fill_i32",
       "fill.instance": "__ir_vec_fill_instance",
-      // (#10959) what `new Array(n)` makes
-      "filled.f64": "__ir_vec_filled_f64",
-      "filled.externref": "__ir_vec_filled_externref",
-      "filled.i32": "__ir_vec_filled_i32",
-      "filled.instance": "__ir_vec_filled_instance",
       "reverse.f64": "__ir_vec_reverse_f64",
+      // (#10959) what `new Array(n)` makes
+      "new-filled.f64": "__ir_vec_new_filled_f64",
+      "new-filled.externref": "__ir_vec_new_filled_externref",
+      "new-filled.i32": "__ir_vec_new_filled_i32",
+      "new-filled.instance": "__ir_vec_new_filled_instance",
       // (#9091) the zeros of a typed array
       "new-typed.i8": "__ir_typed_array_new_i8",
       "new-typed.i16": "__ir_typed_array_new_i16",

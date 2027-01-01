@@ -9,9 +9,9 @@ import {
   elementOfCallable,
   VECTOR_CALLABLE_ELEMENTS,
   vectorElementOf,
-  type VectorCallable,
   type VectorCallableElement,
 } from "../../../ir/runtime/vector-callables.js";
+import type { VectorCallable, VectorHelper } from "../../../ir/runtime/contracts/manifest.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { HOLE_F64_BITS, NO_WORD } from "../../../shared/contracts/f64-value-markers.js";
@@ -304,27 +304,25 @@ export function fillNativeVectorHelper(
   transaction.fillFunction(helper.function, helperBody(callable, types, tagIndex));
 }
 
-const GAP_FILLS = {
-  f64: { kind: "f64-hole", bits: HOLE_F64_BITS },
-  i32: { kind: "word", value: NO_WORD },
-  externref: { kind: "default" },
-  instance: { kind: "default" },
-} as const;
-
-type OperationOf<Callable> = Callable extends `${infer Operation}.${string}` ? Operation : never;
+/** What a store behind the end leaves in the places before it. */
+const gapFillOf = (element: VectorCallableElement) =>
+  element === "f64"
+    ? ({ kind: "f64-hole", bits: HOLE_F64_BITS } as const)
+    : element === "i32"
+      ? ({ kind: "word", value: NO_WORD } as const)
+      : ({ kind: "default" } as const);
 
 function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptionTagIndex: number): NeutralFunction {
-  const [operation, element] = callable.split(".") as [OperationOf<VectorCallable>, keyof typeof GAP_FILLS];
-  switch (operation) {
+  switch (callable.split(".")[0] as VectorHelper) {
     case "elem-set":
-      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: GAP_FILLS[element] });
+      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: gapFillOf(elementOfCallable(callable)) });
     case "append":
       return vectorAppendBody(types);
     case "slice":
       return vectorSliceBody(types);
     case "fill":
       return vectorFillBody(types);
-    case "filled":
+    case "new-filled":
       return filledVectorBody(types);
     case "new-typed":
       return typedVectorBody(types);

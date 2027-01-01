@@ -8,6 +8,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import {
   irTypedArrayNewSymbol,
   irVecElemSetSymbol,
+  irVecNewFilledSymbol,
   irVecOperationSymbol,
   type IrVectorOperation,
 } from "../core/vector-runtime.js";
@@ -15,7 +16,15 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { StructTypeDef } from "../../wasm/model/module-records.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
-import { RUNTIME_BACKENDS, type RuntimeFeature, type RuntimeProviderDefinition } from "./contracts/manifest.js";
+import {
+  RUNTIME_BACKENDS,
+  type RuntimeFeature,
+  type RuntimeProviderDefinition,
+  VECTOR_HELPERS,
+  type VectorCallable,
+  type VectorHelper,
+  type VectorHelperElement,
+} from "./contracts/manifest.js";
 import { collectCallableDemands, type IrNativeAsyncCallableDemand } from "./native-async-callables.js";
 
 /** The element carriers the native backend lays a vector out with, in the order a plan names them. */
@@ -52,33 +61,21 @@ export const createInstanceHeaderType = (): StructTypeDef => ({
   fields: SEALED_HEADER.fields.map(({ name, type }) => ({ name, type: asVal(type)!, mutable: true })),
 });
 
-/** The vector helpers by operation and element carrier, not a general vector or allocation catalog. */
-export type VectorCallable =
-  | `${"elem-set" | "fill" | "filled" | "slice"}.${(typeof HELPER_ELEMENTS)[number]}`
-  | `${"append" | "reverse"}.f64`
-  | `new-typed.${(typeof TYPED_ARRAY_STORAGES)[number]}`;
-
-/** What the program's own arrays can hold. */
-const HELPER_ELEMENTS = ["f64", "externref", "i32", "instance"] as const;
-
-/** (#9091) How the elements of a typed array lie in a vector. */
-const TYPED_ARRAY_STORAGES = ["i8", "i16", "i32", "f32", "f64"] as const;
-
 const typeOf = (element: VectorCallableElement): IrType =>
   element === "instance" ? ANY_INSTANCE : Object.freeze({ kind: "val", val: Object.freeze({ kind: element }) });
 const vectorOf = (elementType: IrType): IrType => Object.freeze({ kind: "vec", elementType, nullable: true });
 const I32 = typeOf("i32");
 
-/** The helpers of one operation, one for each of the `elements`. */
-function helpers<Operation extends string, Element extends VectorCallableElement>(
-  operation: Operation,
-  elements: readonly Element[],
+/** The declarations of one helper, one for each of the elements that it takes. */
+function helpers<Helper extends VectorHelper>(
+  helper: Helper,
   signatureOf: (type: IrType) => { readonly params: readonly IrType[]; readonly results?: readonly IrType[] },
-  symbolOf = (type: IrType, _: Element): string => irVecOperationSymbol(operation as IrVectorOperation, type),
+  symbolOf: (type: IrType, element: VectorHelperElement<Helper>) => string,
 ) {
+  const elements: readonly VectorHelperElement<Helper>[] = VECTOR_HELPERS[helper];
   const rows = elements.map((element): [string, IrRuntimeCallableDeclaration] => {
     const { params, results = [] } = signatureOf(typeOf(element));
-    const callable = `${operation}.${element}`;
+    const callable = `${helper}.${element}`;
     return [
       callable,
       Object.freeze({
@@ -89,24 +86,27 @@ function helpers<Operation extends string, Element extends VectorCallableElement
       }),
     ];
   });
-  return Object.fromEntries(rows) as Record<`${Operation}.${Element}`, IrRuntimeCallableDeclaration>;
+  return Object.fromEntries(rows) as Record<`${Helper}.${VectorHelperElement<Helper>}`, IrRuntimeCallableDeclaration>;
 }
 
-/**
- * `elem-set` grows the vector where it has no such index, and stores. (#8666) `append` stores a number behind the last one if
- * the vector has room, and answers whether it had. (#8537) `slice` and `fill` touch a range `[start, end)`. (#10959) `filled`
- * makes a vector with the element at every place, (#9091) `new-typed` the zeros of a typed array.
- */
+/** A helper that works on the elements of a vector that is there. */
+const rangeHelpers = <Helper extends IrVectorOperation>(helper: Helper, signatureOf: Parameters<typeof helpers>[1]) =>
+  helpers(helper, signatureOf, (type) => irVecOperationSymbol(helper, type));
+
 export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
-  ...helpers("elem-set", HELPER_ELEMENTS, (type) => ({ params: [vectorOf(type), I32, type] }), irVecElemSetSymbol),
-  ...helpers("append", ["f64"], (type) => ({ params: [vectorOf(type), type], results: [I32] })),
-  ...helpers("slice", HELPER_ELEMENTS, (type) => ({ params: [vectorOf(type), I32, I32], results: [vectorOf(type)] })),
-  ...helpers("fill", HELPER_ELEMENTS, (type) => ({ params: [vectorOf(type), type, I32, I32] })),
-  ...helpers("filled", HELPER_ELEMENTS, (type) => ({ params: [type, I32], results: [vectorOf(type)] })),
-  ...helpers("reverse", ["f64"], (type) => ({ params: [vectorOf(type)] })),
+  // Grows the vector where it has no such index, and stores.
+  ...helpers("elem-set", (type) => ({ params: [vectorOf(type), I32, type] }), irVecElemSetSymbol),
+  // (#8666) Stores a number behind the last one if the vector has room, and answers whether it had.
+  ...rangeHelpers("append", (type) => ({ params: [vectorOf(type), type], results: [I32] })),
+  // (#8537) These two touch a range `[start, end)`.
+  ...rangeHelpers("slice", (type) => ({ params: [vectorOf(type), I32, I32], results: [vectorOf(type)] })),
+  ...rangeHelpers("fill", (type) => ({ params: [vectorOf(type), type, I32, I32] })),
+  ...rangeHelpers("reverse", (type) => ({ params: [vectorOf(type)] })),
+  // (#10959) Makes a vector with the element at every place.
+  ...helpers("new-filled", (type) => ({ params: [type, I32], results: [vectorOf(type)] }), irVecNewFilledSymbol),
+  // (#9091) Makes the zeros of a typed array.
   ...helpers(
     "new-typed",
-    TYPED_ARRAY_STORAGES,
     (type) => ({ params: [I32], results: [vectorOf(type)] }),
     (_, storage) => irTypedArrayNewSymbol(storage),
   ),

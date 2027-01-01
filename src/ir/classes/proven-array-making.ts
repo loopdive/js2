@@ -10,7 +10,7 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
-import { irVecOperationSymbol } from "../core/vector-runtime.js";
+import { irVecNewFilledSymbol } from "../core/vector-runtime.js";
 import { tableOf } from "../dynamic/number-memory-allocations.js";
 import { ARRAY_APPEND_HELPER, ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
@@ -145,7 +145,7 @@ export function makeProvenArray(
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
   // Not `arrayToFill`: undefined is an element here, and the ordinary code tells it from a length.
   const count = builder.emitSelect(isBelow, index, word(builder, 0), I32);
-  const filled = irIntrinsicFuncRef(irVecOperationSymbol("filled", elements.type));
+  const filled = irIntrinsicFuncRef(irVecNewFilledSymbol(elements.type));
   const holes = builder.emitCall(filled, [elements.stored(hole()), count], irVec(elements.type))!;
   const others = builder.emitIfElseValue(isBelow, () => noOthers(builder), ordinary, CARRIER);
   return growingStruct(builder, array, shapes, holes, others);

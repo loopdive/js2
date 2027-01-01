@@ -173,22 +173,16 @@ const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => (
   slots: new Map(),
 });
 
-/** What is special about the vectors that an array has. */
-const VECTOR_SLOTS: Readonly<Record<string, Partial<IrClassFieldDescriptor>>> = {
-  [ELEMENTS_SLOT]: { isInline: true },
-  [FAR_SLOT]: { isReplaced: true },
-};
-
 /** (#10959) The struct extends that of the vector, so it has no header above it: no general operation meets an array. */
 function growingArrayShape(classId: IrClassId, kind: ElementKind): StructShape {
   const element = ELEMENT_TYPES[kind];
   const elements = { kind: "elements", type: irVec(element), element } as const;
-  const hidden: [name: string, storage: HiddenStorage][] = [
-    [ELEMENTS_SLOT, elements],
+  const hidden: [name: string, storage: HiddenStorage, vector?: Partial<IrClassFieldDescriptor>][] = [
+    [ELEMENTS_SLOT, elements, { isInline: true }],
     [OTHERS_SLOT, OBJECT_OR_NULL],
   ];
-  if (kind === "int32") hidden.push([FAR_SLOT, FAR_NUMBERS]);
-  const fields = hidden.map(([name, { type }]): IrClassFieldDescriptor => ({ name, type, ...VECTOR_SLOTS[name] }));
+  if (kind === "int32") hidden.push([FAR_SLOT, FAR_NUMBERS, { isReplaced: true }]);
+  const fields = hidden.map(([name, { type }, vector]): IrClassFieldDescriptor => ({ name, type, ...vector }));
   return {
     shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields]),
     slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
