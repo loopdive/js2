@@ -61,7 +61,7 @@ describe("complete formatter resource ownership", () => {
       recipe.declarations.map(({ key, space }) => ({ key, space })),
     );
     expect(rows.filter((row) => row.space === "function")).toHaveLength(13);
-    expect(rows.filter((row) => row.space === "global")).toHaveLength(3);
+    expect(rows.filter((row) => row.space === "global")).toHaveLength(4);
     expect(rows.filter((row) => row.space === "type")).toHaveLength(2);
     expect(rows[7]!.reservation).toBe(pack.ryu.mulShift);
     expect(rows[8]!.reservation).toBe(pack.ryu.tableType);
@@ -134,7 +134,7 @@ describe("complete formatter resource ownership", () => {
       check(`reauthenticates actual ${mutation} descriptors at independent ${operation}`, () => {
         const { tx, strings } = fixture();
         const pack = reserveNativeNumberFormatResources(tx, input, strings);
-        expect(nativeNumberFormatReservationInventory(tx, pack)).toHaveLength(18);
+        expect(nativeNumberFormatReservationInventory(tx, pack)).toHaveLength(19);
         if (mutation === "name") pack.functions.new.object.name = "changed";
         if (mutation === "signature") pack.functions.get.object.typeIdx = pack.functions.set.object.typeIdx;
         if (mutation === "table") Reflect.set(pack.ryu.tableType.object, "mutable", true);

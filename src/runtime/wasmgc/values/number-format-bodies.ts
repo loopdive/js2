@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { f64Const, i32Const, ifEmpty, increment, localGet, localSet } from "./emit-idioms.js";
+import { f64Const, globalGet, i32Const, ifEmpty, increment, localGet, localSet } from "./emit-idioms.js";
 import { firstUnits, firstUnitsLocals, type NumberFormatStringTypes } from "./number-format-radix-bodies.js";
-import { LONGEST_NUMBER_TEXT } from "./number-ryu-to-buffer.js";
 import { C_MINUS } from "./string-number-grammar.js";
 
 export interface NativeNumberFormatBody {
@@ -46,6 +45,7 @@ function putConst(strDataTypeIdx: number, bufLocal: number, posLocal: number, co
 function emitNonFinitePrologue(
   finalizeIdx: number,
   strDataTypeIdx: number,
+  buffer: number,
   valueLocal: number,
   bufLocal: number,
   posLocal: number,
@@ -61,8 +61,7 @@ function emitNonFinitePrologue(
   ];
 
   return [
-    i32Const(LONGEST_NUMBER_TEXT),
-    { op: "sequence.new_default", type: strDataTypeIdx },
+    globalGet(buffer),
     localSet(bufLocal),
     i32Const(0),
     localSet(posLocal),
@@ -97,7 +96,7 @@ export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): N
 }
 
 /**
- * Whether `number_toString` answers a small integer before it allocates its scratch buffer: on unless
+ * Whether `number_toString` answers a small integer before it takes its buffer: on unless
  * `JS2WASM_NUMBER_TO_STRING_INTEGER_FASTPATH=0`. One reading for both pipelines, which must agree on the body.
  */
 export function numberToStringIntegerBeforeScratch(): boolean {
@@ -109,6 +108,8 @@ export function buildNumberFormatToStringBody(resources: {
   readonly finalize: FuncHandle;
   readonly radix: FuncHandle;
   readonly ryuToBuffer: FuncHandle;
+  /** The global with room for the longest text, which every call uses again. */
+  readonly buffer: number;
   readonly integerBeforeScratch: boolean;
 }): NativeNumberFormatBody {
   const { finalize, radix, ryuToBuffer, integerBeforeScratch } = resources;
@@ -135,9 +136,9 @@ export function buildNumberFormatToStringBody(resources: {
       { name: "abs", type: { kind: "f64" } },
     ],
     body: [
-      // Small integers (indices, counters) are the common case and do not need the buffer that the prologue allocates.
+      // Small integers (indices, counters) are the common case and do not need the buffer.
       ...(integerBeforeScratch ? smallIntegerReturn([localGet(value)], [localGet(value), { op: "f64.abs" }]) : []),
-      ...emitNonFinitePrologue(finalize, strDataTypeIdx, value, buffer, position, negative, abs),
+      ...emitNonFinitePrologue(finalize, strDataTypeIdx, resources.buffer, value, buffer, position, negative, abs),
       ...(integerBeforeScratch ? [] : smallIntegerReturn([localGet(abs)], [localGet(abs)])),
       // (#1537) Every other number, with and without an exponent.
       localGet(abs),

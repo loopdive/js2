@@ -182,6 +182,15 @@ const quoted = (
   ];
 };
 
+/** `[] -> []`: the small integer that `value` pushes. */
+const smallInteger = (d: JsonPlainOperands, out: number, value: readonly NeutralInstr[]): NeutralInstr[] => [
+  get(out),
+  ...value,
+  objectAs(SMALL_INTEGER),
+  { op: "integer.unbox" },
+  call(d.integer),
+];
+
 /**
  * `(output, value) -> i32`: a value that holds no other one. It stands apart from the containers, which call each other:
  * an engine keeps the many locals of those on the stack at each call.
@@ -203,10 +212,7 @@ export function buildJsonValue(d: JsonPlainOperands): Definition {
         [objectIs(d.strings.anyStrTypeIdx)],
         [...quoted(d, out, [get(value), objectAs(d.strings.anyStrTypeIdx)], [n(0), n(0)]), ...answer(WRITTEN)],
       ),
-      ...when(
-        [objectIs(SMALL_INTEGER)],
-        [get(out), get(value), objectAs(SMALL_INTEGER), { op: "integer.unbox" }, call(d.integer), ...answer(WRITTEN)],
-      ),
+      ...when([objectIs(SMALL_INTEGER)], [...smallInteger(d, out, [get(value)]), ...answer(WRITTEN)]),
       ...when(
         [objectIs(d.boxedNumberTypeIdx)],
         [
@@ -334,11 +340,21 @@ export const memberValue = (
   d: JsonPlainOperands,
   at: Readonly<Record<"out" | "depth" | "start" | "separator" | "result", number>>,
   value: readonly NeutralInstr[],
-): NeutralInstr[] => [
-  ...nested(d, at, value),
-  ...equals(at.result, WITHOUT_TEXT),
-  ifEmpty<NeutralInstr>(writeOutputField(d, at.out, "length", [get(at.start)]), [n(COMMA), set(at.separator)]),
-];
+): NeutralInstr[] => {
+  const written: NeutralInstr[] = [n(COMMA), set(at.separator)];
+  return [
+    ...value,
+    objectIs(SMALL_INTEGER),
+    ifEmpty<NeutralInstr>(
+      [...smallInteger(d, at.out, value), ...written],
+      [
+        ...nested(d, at, value),
+        ...equals(at.result, WITHOUT_TEXT),
+        ifEmpty<NeutralInstr>(writeOutputField(d, at.out, "length", [get(at.start)]), written),
+      ],
+    ),
+  ];
+};
 
 /** `[] -> [i32]`: the end of an object whose next member would come after the unit in `separator`. */
 const closeObject = (d: JsonPlainOperands, out: number, separator: number): NeutralInstr[] => [

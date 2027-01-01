@@ -17,6 +17,9 @@ const NUMBERS = `${JSON_PUT}
   }
   for (var v of list) { put(function () { return v; }); out += v + ";"; }
   put(function () { return list; });
+  // Every text is one of its own, although all of them are made in the same place.
+  var texts = list.map(function (v) { return String(v); });
+  out += texts.join();
 `;
 
 const TEXTS = `${JSON_PUT}
@@ -38,8 +41,16 @@ const TEXTS = `${JSON_PUT}
   put(function () { return [mixed, mixed.slice(5), mixed + mixed, { m: mixed }]; });
   for (var escape of escapes) for (var i = 15; i < 60; i += 11)
     put(function () { return [escape.repeat(i), escape.repeat(i) + large + escape, large + escape.repeat(i) + plain]; });
-  // The text's buffer grows within a string, between two escapes and at its end.
-  for (var i = 1; i < 300; i += 7) put(function () { return ["\\n".repeat(i) + large + "\\n".repeat(i), i]; });
+  // A surrogate pair across the end of the units that are written one by one.
+  for (var i = 0; i < 5; i++) put(function () { return "\\n" + "a".repeat(i) + "\\ud83d\\ude00".repeat(70) + plain; });
+  // The room that is kept from text to text ends after 65,536 units: here within a string, at its end and right after it.
+  var filled = "p".repeat(65536);
+  for (var i = 1; i < 60; i += 7) for (var before of [0, i, i * 3, i * 6 - 6, i * 6, i * 6 + 6])
+    for (var tail of ["", plain]) for (var shift = 0; shift < 6; shift++) {
+      var list = [filled.slice(before + shift + 8), "\\n" + "\\u0001".repeat(i) + tail, "z"];
+      var text = JSON.stringify(list);
+      out += text.length + text.slice(65536 - before - shift - 8) + ";";
+    }
 `;
 
 describe.each(["wasmgc", "linear"] as const)("#10904 JSON.stringify of numbers and strings (%s)", (backend) => {

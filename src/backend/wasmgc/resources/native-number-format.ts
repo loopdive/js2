@@ -18,6 +18,7 @@ import {
   buildNumberFormatToStringBody,
   buildNumberFormatNativeAdapterBody,
 } from "../../../runtime/wasmgc/values/number-format-bodies.js";
+import { LONGEST_NUMBER_TEXT } from "../../../runtime/wasmgc/values/number-ryu-to-buffer.js";
 import {
   buildNumberFormatNewBody,
   buildNumberFormatGetBody,
@@ -72,6 +73,8 @@ export interface NativeNumberFormatReservations {
   readonly functions: Readonly<Record<NativeNumberFormatFunctionRole, FunctionReservation>>;
   /** The texts of small whole numbers, kept once asked for. */
   readonly indexTexts: { readonly type: TypeReservation; readonly global: GlobalReservation };
+  /** Where the text of a number is made, before it is copied into a string. */
+  readonly buffer: GlobalReservation;
 }
 export type NativeNumberFormatResourceRow =
   | { readonly key: string; readonly space: "type"; readonly reservation: TypeReservation }
@@ -93,6 +96,7 @@ function validateInput(input: NativeNumberFormatResourceInput): void {
     fail("invalid resource input");
 }
 const indexTextKeys = (key: string) => ({ type: `${key}:index-texts-type`, global: `${key}:index-texts` });
+const bufferKey = (key: string) => `${key}:buffer`;
 function recipes(input: NativeNumberFormatResourceInput) {
   validateInput(input);
   const keys = nativeStringTypeKeys(input.stringKey);
@@ -141,6 +145,14 @@ function recipes(input: NativeNumberFormatResourceInput) {
       space: "global",
       name: KEPT_INDEX_TEXTS.answers,
       valueType: { kind: "ref", typeKey: texts.type },
+      mutable: false,
+    },
+    {
+      key: bufferKey(input.key),
+      role: ["number-format", "buffer"],
+      space: "global",
+      name: "__number_text_buffer",
+      valueType: { kind: "ref", typeKey: keys.data },
       mutable: false,
     },
   ];
@@ -290,6 +302,7 @@ export function reserveNativeNumberFormatResources(
     type: requireNativeDeclaredReservation(suffix, textKeys.type, "type"),
     global: requireNativeDeclaredReservation(suffix, textKeys.global, "global"),
   });
+  const buffer = requireNativeDeclaredReservation(suffix, bufferKey(input.key), "global");
   const functionRow = (token: FunctionReservation): NativeNumberFormatResourceRow =>
     Object.freeze({ key: token.key, space: "function", reservation: token });
   const inventory: readonly NativeNumberFormatResourceRow[] = Object.freeze([
@@ -311,10 +324,11 @@ export function reserveNativeNumberFormatResources(
     functionRow(functions["to-string"]),
     Object.freeze({ key: textKeys.type, space: "type" as const, reservation: indexTexts.type }),
     Object.freeze({ key: textKeys.global, space: "global" as const, reservation: indexTexts.global }),
+    Object.freeze({ key: buffer.key, space: "global" as const, reservation: buffer }),
     functionRow(functions["index-text"]),
     functionRow(functions["native-to-string"]),
   ]);
-  const pack = Object.freeze({ strings, ryu, functions, indexTexts });
+  const pack = Object.freeze({ strings, ryu, functions, indexTexts, buffer });
   owners.set(pack, {
     tx,
     input: Object.freeze({ ...input }),
@@ -363,9 +377,14 @@ export function fillNativeNumberFormatResources(
       finalize: functions.finalize.handle,
       radix: functions["radix-thunk"].handle,
       ryuToBuffer: owner.ryu.toBuffer.handle,
+      buffer: tx.physicalIndex(pack.buffer),
       integerBeforeScratch: owner.input.integerBeforeScratch,
     }),
   );
+  tx.fillGlobal(pack.buffer, [
+    { op: "i32.const", value: LONGEST_NUMBER_TEXT },
+    { op: "sequence.new_default", type: types.dataTypeIdx },
+  ]);
   const textsType = tx.physicalIndex(pack.indexTexts.type);
   tx.fillGlobal(pack.indexTexts.global, [
     { op: "i32.const", value: KEPT_INDEX_TEXT_COUNT },

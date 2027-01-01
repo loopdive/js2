@@ -39,11 +39,14 @@ origin: "Left open by #10827 (project lead: overtake V8)."
    the formatter.
 3. `buildJsonInteger` counts the digits by comparisons and takes the remainder from the quotient.
 4. `buildJsonString` has two ways over the same steps. The one for up to 16 units writes unit by unit. The other one looks
-   for the next escape and copies what stands before it as a whole; where that was little, it goes on unit by unit until
-   many units stand between two escapes. It asks for room itself before it calls for more.
+   for the next escape and copies what stands before it as a whole; where that was little, it writes the next 64
+   units one by one. It knows how long its room lasts before it calls for more.
    A flat string is not sent through `flatten`.
 5. Offset in the same layer: the two functions of the number formatter that copy a buffer's first units into a string
    share `firstUnits`, and its prologue uses the shared idioms.
+6. `number_toString` makes every text in one buffer, held in a global, and copies it into the string. Before, each call
+   made a buffer of its own.
+7. `memberValue` writes small integers without the call for values of any kind.
 
 ## Acceptance criteria
 
@@ -58,29 +61,28 @@ origin: "Left open by #10827 (project lead: overtake V8)."
 
 | Values                        | WasmGC before | after | linear before | after | V8  |
 | ----------------------------- | ------------- | ----- | ------------- | ----- | --- |
-| timestamps                    | 259           | 55    | 284           | 48    | 37  |
-| `String(timestamp)`, each     | 235           | 96    | 231           | 82    | 65  |
+| timestamps                    | 260           | 54    | 283           | 46    | 37  |
+| `String(timestamp)`, each     | 235           | 74    | 229           | 74    | 65  |
+| `String(decimal)`, each       | 63            | 49    | 52            | 50    | 62  |
 | decimals                      | 78            | 37    | 67            | 33    | 31  |
 | square roots (17 digits)      | 174           | 99    | 152           | 100   | 38  |
 | nine digits                   | 37            | 29    | 33            | 26    | 20  |
 | six digits                    | 26            | 21    | 23            | 20    | 15  |
-| three digits                  | 19            | 16    | 15            | 14    | 10  |
-| one digit                     | 10.8          | 10.2  | 7.0           | 7.3   | 5.7 |
+| three digits                  | 18.4          | 19.0  | 15            | 13.5  | 10  |
+| one digit                     | 10.8          | 10.5  | 7.0           | 7.3   | 5.7 |
 | strings, 4 units              | 27            | 25    | 24            | 22    | 11  |
 | strings, 10 units             | 40            | 39    | 43            | 41    | 14  |
 | strings, 20 units             | 65            | 65    | 78            | 51    | 20  |
-| strings, 120 units            | 313           | 265   | 396           | 194   | 34  |
-| lines of text with few quotes | 534           | 490   | 540           | 308   | 105 |
-| an escape every few units     | 299           | 295   | 240           | 176   | 148 |
-| chat text with three emoji    | 141           | 113   | 91            | 90    | -   |
-| 20 emoji                      | 322           | 287   | 221           | 231   | -   |
-| 20 to 28 line breaks          | 193           | 191   | 133           | 145   | -   |
-| parsed objects                | 228           | 222   | 188           | 182   | 100 |
+| strings, 120 units            | 327           | 278   | 399           | 190   | 39  |
+| lines of text with few quotes | 575           | 539   | 547           | 308   | 108 |
+| an escape every few units     | 296           | 295   | 242           | 156   | 150 |
+| chat text with three emoji    | 143           | 111   | 92            | 87    | -   |
+| 20 emoji                      | 320           | 270   | 221           | 215   | -   |
+| 20 to 28 line breaks          | 193           | 183   | 133           | 127   | -   |
+| parsed objects                | 226           | 219   | 189           | 180   | 102 |
 
-77 programs of the earlier issues (objects, records, dictionaries, mixed data) stay the same on average on both
-backends, each between 6 % faster and 6 % slower. Objects with two or three small integers are 2 to 4 % slower.
-`String(x)` of a decimal takes 3 % longer on WasmGC, and 12 % longer in a program that also has `JSON.stringify`: the
-formatter has two callers there, so wasm-opt no longer builds it into the first one.
+77 programs of the earlier issues (objects, records, dictionaries, mixed data) are 4 % faster on average on both
+backends. Objects with two or three small integers gain 2 to 7 %.
 
 The digits that the formatter works with are no longer the shortest ones for an integer below 2^53: 70 is `(70, 0)`, not
 `(7, 1)`. Its only reader writes the same text for both.
@@ -89,10 +91,17 @@ A fresh-context review compared about a million units of numbers and strings wit
 difference. It found the test of these digits, which is adapted, long strings of escapes alone (up to 31 % slower, now as
 in the table), a second test of the same number, and comments out of date.
 
+A second review read steps 6 and 7 and the new test for room. It compared about 480,000 units with node, also with texts
+that end around the largest kept buffer, and found no difference. It found tests that counted the formatter's parts, and
+that a limit which was too lax passed the tests; now it fails them. Its proposal to delete the switch
+`JS2WASM_NUMBER_TO_STRING_INTEGER_FASTPATH` is left out: nine files of the program's formatter contract carry it, which is
+a change of its own.
+
 Tests: `tests/issue-10904-json-short-values.test.ts`.
 
 ## Limits
 
-- On linear memory a long string that is nothing but escapes takes 4 to 9 % longer.
+- Single small cases are slower: lists of one digit on linear memory by 5 % (0.3 ns each), lists of two or three digits on
+  WasmGC by 3 %, strings of 17 to 20 units on WasmGC by 0 to 6 %, `toFixed` by 3 to 4 %.
 - A short string costs 25 ns, V8 11: each goes through two calls and is tested unit by unit. Testing without branches,
   four units at a time or after one copy as a whole was slower on V8.
