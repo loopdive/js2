@@ -59,3 +59,14 @@ a quiet machine:
 
 | Task | V8 | WasmGC before | WasmGC | linear before | linear |
 | --- | --- | --- | --- | --- | --- |
+| Matrices | 0.77 | 37.2 | 0.71 | 29.2 | 0.75 |
+| Vectors and quaternions | 1.60 | 46.7 | 1.45 | 39.5 | 1.72 |
+| Scene graph | 2.29 | 37.9 | 3.14 | 31.3 | 2.22 |
+| Geometry | 0.71 | 11.9 | 0.94 | 10.9 | 0.87 |
+| Raycast | 3.37 | 149 | 5.74 | 121 | 5.70 |
+| Frustum culling | 0.58 | 18.4 | 1.22 | 16.2 | 1.38 |
+| Animation | 0.42 | 9.10 | 2.79 | 7.96 | 2.56 |
+| Geometric mean, V8 = 1 | 1 | 27.5 | 1.67 | 23.3 | 1.63 |
+
+"Before" is the head of PR 10639 (56588dc6cf); all results equal V8's. The module shrinks from 2.89 to 1.49 MB on WasmGC
+and from 4.10 to 2.06 MB on linear memory, and compiles in 67 instead of 72 s, and in 74 instead of 78 s.
