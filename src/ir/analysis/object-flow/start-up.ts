@@ -40,13 +40,15 @@ export function isOnlyCalledInPlace(node: ts.Node): node is CalledInPlace {
   return isPlain && callInPlace(node) !== undefined && !(api.isFunctionExpression(node) && usesArguments(node));
 }
 
+const usingArguments = new WeakMap<ts.Node, boolean>();
+
 /** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
-const usesArguments = ({ parameters, body }: ts.FunctionExpression): boolean =>
-  forEachOwnScopeUse(
-    [...parameters, body],
-    (node) => api.isIdentifier(node) && node.text === "arguments",
-    () => true,
-  ) === true;
+function usesArguments(fn: ts.FunctionExpression): boolean {
+  const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
+  if (!usingArguments.has(fn))
+    usingArguments.set(fn, forEachOwnScopeUse([...fn.parameters, fn.body], isArguments, () => true) === true);
+  return usingArguments.get(fn)!;
+}
 
 /** The body of the function that `statement` does nothing but call, where only that call runs it, and to its end. */
 export function bodyRunBy(statement: ts.Node): ts.Block | undefined {
