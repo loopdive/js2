@@ -145,21 +145,6 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     stopAfterEnd();
   };
 
-  process.umask = (mask = library.fileMask) => {
-    const before = library.fileMask;
-    library.fileMask = requireBuiltin("internal/validators").parseFileMode(mask, "mask") & 0o777;
-    return before;
-  };
-
-  process.chdir = (directory) => {
-    requireBuiltin("internal/validators").validateString(directory, "directory");
-    const { answer } = library.internalBinding("fs/answers");
-    answer([], "chdir", [process.cwd(), directory], () => {
-      const path = library.internalBinding("fs/files").directoryPath(directory);
-      process.cwd = () => path;
-    });
-  };
-
   process.exit = function exitProgram(code) {
     if (arguments.length > 0) process.exitCode = code;
     exit();
