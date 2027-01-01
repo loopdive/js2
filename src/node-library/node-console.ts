@@ -13,7 +13,10 @@ const FURTHER: ReadonlySet<string> = new Set(FURTHER_NAMES.split(" "));
 const FURTHER_CALL = /\.\s*(?:countReset|dirxml|group|groupCollapsed|groupEnd|table|timeEnd|timeLog)\s*\(/;
 /** The same for reads of a property named `console`, as of `{ console }`. */
 const FURTHER_OF_PROPERTY = new RegExp(String.raw`\.\s*console\s*\??\.\s*(?:${FURTHER_NAMES.replaceAll(" ", "|")})\b`);
-const namesFurther = (text: string): boolean => FURTHER_CALL.test(text) || FURTHER_OF_PROPERTY.test(text);
+/** A walk over the members of an object that is called a console, as jsdom's `forwardTo(anyConsole)` does. */
+const WALKS_MEMBERS = /\b(?:keys|values|entries|getOwnPropertyNames|ownKeys|assign)\s*\([^()]*console\s*[,)]/i;
+const NAMING_FURTHER = [FURTHER_CALL, FURTHER_OF_PROPERTY, WALKS_MEMBERS];
+const namesFurther = (text: string): boolean => NAMING_FURTHER.some((pattern) => pattern.test(text));
 
 /**
  * `imports` without the global `console` where js2's own is enough for all files. One indents what every file prints

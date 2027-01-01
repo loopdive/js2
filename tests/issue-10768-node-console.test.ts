@@ -69,10 +69,13 @@ describe("the choice of the console", () => {
     "class Logger { out = console; open() { this.out.group(); } }",
     "const keep = { console }; export const has = () => !!keep.console.profile;",
     'import { Console } from "node:console";',
+    "function forwardTo(anyConsole) { return Object.keys(anyConsole); } forwardTo(console);",
+    "console.log(Object.entries(globalThis.console).length);",
   ])("is Node's for %s", (text) => expect(isNodes(text)).toBe(true));
 
   it.each([
     "console.error(1); const all = console;",
+    "const all = console; all.log(Object.keys({ a: 1 }));",
     "const keep = { console }; keep.console.log(1);",
     "const console = { table() {} }; console.table();",
     "console = { table() {} }; console.table();",
