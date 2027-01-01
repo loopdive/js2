@@ -44,6 +44,7 @@ import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
+import { unpackWhenRead } from "../wasm/physical/stored-bodies.js";
 import { compactReferenceFrames } from "../wasm/physical/large-reference-frames.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
@@ -378,7 +379,7 @@ export function lowerPreparedProgram(
     // Closed WASI commands can have the same oversized startup frames as a standalone module.
     const framed = command || environment === "none" ? compactReferenceFrames(shared, command && !optimizes) : shared;
     return lowerToGc(
-      overflow !== undefined ? packModule(counted(unpackModule(framed)), keepsPositions, "neutral") : framed,
+      overflow !== undefined ? packModule(counted(unpackWhenRead(framed)), keepsPositions, "neutral") : framed,
       start,
     );
   };

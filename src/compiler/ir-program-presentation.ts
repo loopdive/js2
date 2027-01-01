@@ -60,7 +60,7 @@ import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { lookAtBody } from "../wasm/physical/stored-bodies.js";
+import { lookAtBody } from "../wasm/physical/stored-body.js";
 import { defersTopLevelInit } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
@@ -1272,8 +1272,8 @@ export interface PreparedPresentationFinalization {
 export interface PreparedPresentationFinalizationReceipt {
   readonly kind: "prepared-presentation-finalization";
   readonly phase: "after-reference-widening";
-  readonly widenedSlots: number;
-  /** `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  /** Both are `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  readonly widenedSlots: number | "unchecked";
   readonly originalEmissionUnchanged: true | "unchecked";
 }
 type DetachedPresentation = Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
@@ -1410,13 +1410,14 @@ export function beginPreparedPresentationFinalization(
   const released = releaseOwnedFunctions(presentation.emission.module);
   // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
   const outputModule = original.length > 0 ? copyModuleData(released) : released;
+  const output = observeModuleData(outputModule);
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,
     plan,
     original,
-    output: observeModuleData(outputModule),
-    widening: wideningSlots(outputModule),
+    output,
+    widening: output.length > 0 ? wideningSlots(outputModule) : new Map(),
   });
   return token;
 }
@@ -1440,7 +1441,10 @@ export function completePreparedPresentationFinalization(
   return Object.freeze({
     kind: "prepared-presentation-finalization",
     phase: "after-reference-widening",
-    widenedSlots: [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0),
+    widenedSlots:
+      observation.output.length > 0
+        ? [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0)
+        : "unchecked",
     originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
   });
 }

@@ -1,43 +1,38 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
-import { PackedCode } from "./packed-code.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { type Packed, PackedCode, unpackModule } from "./packed-code.js";
+import { isStored, storeBody } from "./stored-body.js";
 
 /** So many functions go into columns together. A small program has fewer. */
 const STORED_TOGETHER = 1024;
 
+const storeList = <F extends Omit<WasmFunction, "body">>(code: PackedCode, list: number, fn: F): F =>
+  storeBody(fn, () => code.unpack(list, new Map()));
+
 /**
  * The bodies that a large program has so far, in columns while the others are written. As objects they take ten times
- * the memory, next to all that writing the others needs. The first read of a `body` makes objects of it again, of which
- * equal parts, such as block types, are one object.
+ * the memory, next to all that writing the others needs. Equal parts of a body that is made again, such as block types,
+ * are one object.
  */
 export class StoredBodies {
-  readonly #waiting: WasmFunction[] = [];
+  readonly #waiting: WasmFunction<LoweredInstr>[] = [];
 
-  add(fn: WasmFunction): void {
-    if (this.#waiting.push(fn) < STORED_TOGETHER) return;
+  add(fn: WasmFunction<LoweredInstr>): void {
+    if (isStored(fn) || this.#waiting.push(fn) < STORED_TOGETHER) return;
     const code = new PackedCode(true, "neutral");
     const lists = this.#waiting.map(({ body }) => code.pack(body));
     code.forgetBodies();
-    for (const [at, stored] of this.#waiting.splice(0).entries()) readFrom(code, lists[at]!, stored);
+    for (const [at, stored] of this.#waiting.splice(0).entries()) storeList(code, lists[at]!, stored);
   }
 }
 
-/** How each stored body is made from the columns. */
-const makers = new WeakMap<WasmFunction, () => Instr[]>();
-/** The body of `fn` for one look. Of a stored body the caller gets objects of its own, and it stays stored. */
-export const lookAtBody = (fn: WasmFunction): readonly Instr[] => makers.get(fn)?.() ?? fn.body;
-
-const OWN = { enumerable: true, configurable: true };
-
-function readFrom(code: PackedCode, list: number, fn: WasmFunction): void {
-  const make = () => code.unpack(list, new Map());
-  const settle = (value: Instr[]): Instr[] => {
-    makers.delete(fn);
-    Object.defineProperty(fn, "body", { value, writable: true, ...OWN });
-    return value;
-  };
-  makers.set(fn, make);
-  Object.defineProperty(fn, "body", { get: () => settle(make()), set: settle, ...OWN });
+/** `module` for a step that wants objects: of a large program the bodies stay in columns until one is read. */
+export function unpackWhenRead<M extends PhysicalModuleStorage<LoweredInstr>>(module: Packed<M>): M {
+  if (module.functions.length < STORED_TOGETHER) return unpackModule(module);
+  const { code, ...rest } = module;
+  const functions = module.functions.map(({ list, ...head }) => storeList(code, list, head));
+  return { ...rest, functions } as unknown as M;
 }

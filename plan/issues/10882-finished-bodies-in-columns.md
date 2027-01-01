@@ -36,6 +36,14 @@ runs out of 11.3 GB in the middle of it.
    compares the objects themselves, so nothing is stored then.
 2. `allocationSitesOf` in `src/ir/analysis/alloc-registry.ts`: `resolve` over the snapshot itself. `resolve` and
    `canonicalIndex` walked the alias chain in two copies. There is one now.
+3. The bodies stay in columns until the module is encoded. Once all are written, jsdom is at 3.9 GB, but the steps behind
+   made objects of every body again and a second time to count the depth of recursions: out of memory at 11.2 GB.
+   - `src/wasm/physical/stored-body.ts` has what a step needs to go without the objects: `lookAtBody`, `changeBody` (the
+     widening of block types, `widenNonDefaultableTypes`) and `headOf` (`packFunction`).
+   - `unpackWhenRead` in place of `unpackModule` in front of `countStackDepth`, which reads one body at a time and stores
+     what it writes. It knew a `try` by its object, which is another one at each look. `guardedCycles` answers for what a
+     `try` runs instead (`leads`), so no table of `try`s is needed.
+   - The slots to widen are collected only where the self-checks compare them (`wideningSlots`).
 
 Acceptance: same bytes, no slower, one walk of the alias chain.
 

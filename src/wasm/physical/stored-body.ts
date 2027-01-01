@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * A function whose `body` is made when it is asked for, as its instructions are kept in another form (see
+ * `stored-bodies.ts`). The first read of `body` keeps the objects that it makes. A step over all functions of a large
+ * program reads them with what is here instead, so that only one body at a time is there as objects.
+ */
+import type { Instr } from "../model/instructions.js";
+import type { WasmFunction } from "../model/module-records.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
+
+const makers = new WeakMap<object, () => Instr[]>();
+const OWN = { enumerable: true, configurable: true };
+
+type FunctionHead = Omit<WasmFunction, "body">;
+
+/** `fn` with the body that `make` makes, each time another one. */
+export function storeBody<F extends FunctionHead>(fn: F, make: () => Instr[]): F {
+  const settle = (value: Instr[]): Instr[] => {
+    makers.delete(fn);
+    Object.defineProperty(fn, "body", { value, writable: true, ...OWN });
+    return value;
+  };
+  makers.set(fn, make);
+  return Object.defineProperty(fn, "body", { get: () => settle(make()), set: settle, ...OWN });
+}
+
+export const isStored = (fn: FunctionHead): boolean => makers.has(fn);
+
+/** The body of `fn` for one look. Of a stored body the caller gets objects of its own, and it stays stored. */
+export const lookAtBody = <I extends LoweredInstr>(fn: WasmFunction<I>): I[] =>
+  (makers.get(fn)?.() as I[] | undefined) ?? fn.body;
+
+/** Has `change` write to the body of `fn`: now, or to each that is made of a stored one. */
+export function changeBody(fn: WasmFunction, change: (body: Instr[]) => void): void {
+  const make = makers.get(fn);
+  if (!make) {
+    change(fn.body);
+    return;
+  }
+  storeBody(fn, () => {
+    const body = make();
+    change(body);
+    return body;
+  });
+}
+
+/** All of `fn` but its body, which stays stored. */
+export const headOf = <I extends LoweredInstr>(fn: WasmFunction<I>): FunctionHead => {
+  const fields = Object.keys(fn).filter((key) => key !== "body") as (keyof FunctionHead)[];
+  return Object.fromEntries(fields.map((key) => [key, fn[key]])) as unknown as FunctionHead;
+};
