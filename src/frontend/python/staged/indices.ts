@@ -14,7 +14,10 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 
 /** What stands for an integer as an index or a bound. */
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
-  run.special(value, "__index__", [], at) ?? value;
+  // CPython reads the integer payload before consulting an overridden __index__.
+  value.kind === "instance" && value.scalarValue?.kind === "int"
+    ? value.scalarValue
+    : (run.special(value, "__index__", [], at) ?? value);
 
 /** operator.index, range and integer base conversion require an integer result. */
 export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {

@@ -357,23 +357,30 @@ export function unboundMethod(
   type: "list" | "bytes" | "bytearray" | "range" | "slice",
   name: string,
 ): Value | undefined {
-  const methods = METHODS[type]!;
-  if (!Object.hasOwn(methods, name)) return;
-  const signature = methods[name] as Signature<MethodOf<Value>>;
+  if (Object.hasOwn(METHODS[type]!, name)) return methodDescriptor(run, type, name);
+}
+
+/** String methods include the Python definitions used for general arguments. */
+export function unboundText(run: Evaluator, name: string): Value | undefined {
+  if (Object.hasOwn(METHODS.str!, name) || (!name.startsWith("_") && run.textMethods().get(name)?.kind === "function"))
+    return methodDescriptor(run, "str", name);
+}
+
+function methodDescriptor(run: Evaluator, type: string, name: string): Value {
   return {
     kind: "builtin",
     name,
     call: ({ values: [self, ...args], keywords }, at) => {
       if (!self) return raise("TypeError", "unbound method " + type + "." + name + "() needs an argument", at);
-      const target = self.kind === "instance" ? (self.sequenceValue ?? self.container) : self;
+      const target = self.kind === "instance" ? (self.sequenceValue ?? self.container ?? self.scalarValue) : self;
       if (target?.kind !== type)
         return raise(
           "TypeError",
           "descriptor '" + name + "' for '" + type + "' objects doesn't apply to a '" + typeName(self) + "' object",
           at,
         );
-      checkArguments(name, signature, { values: args, keywords }, at);
-      return signature.call(run, target, args, at, keywords);
+      // Bound and unbound calls must agree on validation and text dispatch.
+      return run.call(methodOfBuiltin(run, target, name)!, { values: args, keywords }, at);
     },
   };
 }

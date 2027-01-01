@@ -23,7 +23,7 @@ import { complexAttribute } from "./complex.js";
 import { iteratorAttribute } from "./iterator-state.js";
 import { iteratorOf } from "./iteration.js";
 import { itemOf, missingItem } from "./items.js";
-import { unboundMethod, methodOfBuiltin } from "./methods.js";
+import { unboundMethod, unboundText, methodOfBuiltin } from "./methods.js";
 import { builtinRepr } from "./text.js";
 import { annotationProvider } from "./deferred.js";
 import { hashMethod } from "./number-hash.js";
@@ -313,6 +313,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
         return { kind: "method", self: object, callee: run.type.cells.get(name) as Builtin };
       if (object.name === "list" || object.name === "bytes" || object.name === "bytearray") {
         const method = unboundMethod(run, object.name, name);
+        if (method) return method;
+      }
+      if (object === run.builtins.get("str")) {
+        const method = unboundText(run, name);
         if (method) return method;
       }
       if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
