@@ -25,6 +25,8 @@ Derived.inheritsFrom(Base);
 Derived.prototype.both = function () { return this.sum() + this.m; };
 `;
 const SUPER = "Derived.superConstructor.call";
+/** The program gives every function that method. */
+const INHERITS = "Derived.inheritsFrom";
 
 /** The answer is the engine's, and no claim about the program is wrong in a run. */
 async function agrees(source: string): Promise<void> {
@@ -38,7 +40,7 @@ describe("#9410 direct calls of function declarations", { timeout: 120_000 }, ()
     const source = `${CLASSES} function test() { var d = new Derived(1.5, 2), b = new Base(7);
       return [d.both(), d.log, d.n, b.sum(), d instanceof Base, d instanceof Derived, b instanceof Derived,
         Derived.length].join(); }`;
-    await checkCalls(source, [SUPER, "d.both", "b.sum", "this.sum"]);
+    await checkCalls(source, [INHERITS, SUPER, "d.both", "b.sum", "this.sum"]);
     expect(await directConstructions(source)).toEqual(["new Derived(1.5, 2)", "new Base(7)"]);
   });
 
@@ -48,7 +50,7 @@ describe("#9410 direct calls of function declarations", { timeout: 120_000 }, ()
       function Third(n) { log += "3"; Third.superConstructor.call(this, n, n * 2); log += this.m; this.n += 1; }
       Third.inheritsFrom(Derived);
       function test() { var t = new Third(4), u = new Third(0.5); return log + t.both() + u.both() + (t instanceof Base); }`,
-      [SUPER, "Third.superConstructor.call", "t.both", "u.both", "this.sum"],
+      [INHERITS, "Third.inheritsFrom", SUPER, "Third.superConstructor.call", "t.both", "u.both", "this.sum"],
     ));
 
   it("call another function through a `this` that is one object", () =>
@@ -99,7 +101,7 @@ describe("#9410 direct calls of function declarations", { timeout: 120_000 }, ()
     checkCalls(
       `${CLASSES} function test() { var a = new Derived(1), b = new Derived(1, 2, 3), c = new Derived();
         return [a.m, b.m, c.n, c.m, a.both(), b.both()].join(); }`,
-      [SUPER, "a.both", "b.both", "this.sum"],
+      [INHERITS, SUPER, "a.both", "b.both", "this.sum"],
     ));
 
   it("let an exception of either constructor through", () =>
@@ -113,7 +115,7 @@ describe("#9410 direct calls of function declarations", { timeout: 120_000 }, ()
         for (var n = -1; n < 20; n += 10) try { out.push(new Derived(n).get()); } catch (e) {
           out.push(e instanceof Derived ? "own" + e.m : e.name + e.message); }
         return out.join() + made; }`,
-      [SUPER],
+      [INHERITS, SUPER],
     ));
 
   it.each([

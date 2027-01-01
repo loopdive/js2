@@ -14,6 +14,10 @@ struct datagram {
   uint8_t bytes[];
 };
 
+size_t js2_next_packet_size(const struct guest_socket *socket) {
+  return socket->last ? socket->last->next->size : 0;
+}
+
 static void discard(struct guest_socket *socket) {
   struct datagram *first = socket->last->next;
   if (first == socket->last) socket->last = NULL;

@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 """Run inside the threaded guest. The process deadline also covers blocking calls."""
 import errno
+import fcntl
 import os
 import select
 import socket
@@ -37,6 +38,55 @@ class Streams(unittest.TestCase):
         self.addCleanup(os.close, r)
         self.addCleanup(os.close, w)
         return r, w
+
+    def fifo(self):
+        path = "/tmp/stream"
+        os.mkfifo(path)
+        self.addCleanup(os.unlink, path)
+        return path
+
+    def test_fifo_reader_first(self):
+        path = self.fifo()
+
+        def send():
+            with open(path, "wb", buffering=0) as writer:
+                writer.write(b"buffered before close")
+
+        with worker(send), open(path, "rb") as reader:
+            self.assertEqual(reader.read(), b"buffered before close")
+
+    def test_fifo_writer_first(self):
+        path = self.fifo()
+
+        def receive():
+            with open(path, "rb", buffering=0) as reader:
+                self.assertEqual(select.select([reader], [], [])[0], [reader])
+                self.assertEqual(reader.readall(), b"ab" * 50000)
+
+        with worker(receive), open(path, "wb", buffering=0) as writer:
+            remaining = memoryview(b"ab" * 50000)
+            while remaining:
+                n = writer.write(remaining)
+                self.assertGreater(n, 0)
+                remaining = remaining[n:]
+
+    def test_final_close_unlocks(self):
+        with open("/tmp/flock", "w+b") as owner, open("/tmp/flock", "rb") as waiter:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            alias = os.dup(owner.fileno())
+            owner.close()
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(waiter, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with worker(lambda: os.close(alias)):
+                fcntl.flock(waiter, fcntl.LOCK_SH)
+
+    def test_resize_wakes_writer(self):
+        r, w = self.pipe()
+        self.assertEqual(fcntl.fcntl(r, fcntl.F_SETPIPE_SZ, 4096), 4096)
+        os.write(w, b"a" * 4096)
+        with worker(lambda: fcntl.fcntl(r, fcntl.F_SETPIPE_SZ, 8192)):
+            self.assertEqual(os.write(w, b"more"), 4)
+        self.assertEqual(os.read(r, 8192), b"a" * 4096 + b"more")
 
     def test_pipe(self):
         r, w = self.pipe()

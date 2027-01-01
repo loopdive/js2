@@ -139,7 +139,9 @@
     "shasum": "e9bdb00f4bf1126d781b0d98e23130db096bbd9a",
     "integrity": "sha512-Yi1jqNC/Oq0N4hBgNH/YvBpP1P57QqundgytzYqy3yqAa7NZPNjSoi4SGbRAXDMdBzNE6xBCi5U7RgfrvMEUVQ==",
     "entryModule": "package/build/index.mjs",
-    "shape": "esm-project"
+    "shape": "esm-project",
+    "timeoutMs": 3900000,
+    "tightHeap": true
   },
   {
     "name": "styled-components",

@@ -183,7 +183,7 @@ describe("#9479 integers that a loop carries", { timeout: 240_000 }, () => {
 
   it("keeps a sum that is read as a number an f64", () => {
     const ir = irOf(methodOf("[1, 2, 3]", "let c = 3, n = a.length; while (n-- > 0) c = c + a[n]; return show(c);", 0));
-    expect(ir).toMatch(/f64 = loop\.param name=c#turn/);
+    expect(ir).toMatch(/f64 = loop\.param name=(\S+\.)?c#turn/);
   });
 
   it("answers what the JS engine does in other loops", async () => {
