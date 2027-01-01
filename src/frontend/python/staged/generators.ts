@@ -2,12 +2,12 @@
 /** The same suspension mechanism drives def with yield, async def and asynchronous generators. */
 import { refuse } from "../diagnostics.js";
 import type { Node, Statement, StatementOf } from "../syntax.js";
-import { contextMethods, isInstanceOf } from "./attributes.js";
+import { contextMethods } from "./attributes.js";
 import type { Completion } from "./completions.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { crossedFrame, tracebackOf } from "./tracebacks.js";
-import { contained, exceptionOf } from "./exceptions.js";
+import { catches, contained, exceptionOf, whileHandling } from "./exceptions.js";
 import { iteratorOf, MAX_PASSES } from "./iteration.js";
 import { matcher } from "./patterns.js";
 import { isKnownTrue, operated } from "./operators.js";
@@ -198,8 +198,11 @@ function* guarded(machine: Machine, scope: Scope, at: StatementOf<"try">): Code 
       if (!(error instanceof Raised)) throw error;
       const instance = exceptionOf(run, error);
       for (const handler of at.handlers) {
-        if (handler.type && !isInstanceOf(run, instance, yield* resolving(machine, scope, handler.type), handler.type))
-          continue;
+        const type = handler.type;
+        if (type) {
+          const value = yield* handling(run, error, resolving(machine, scope, type));
+          if (!whileHandling(run, error, () => catches(run, instance, value, type))) continue;
+        }
         tracebackOf(run, error, instance, scope);
         if (handler.name) scope.assign(run.heap, handler.name, instance);
         try {

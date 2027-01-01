@@ -112,14 +112,22 @@ export function codecModule(run: Evaluator): ModuleObject {
       ...WIDE_CODECS,
       _error_message: takes(5, (_, [encoding, input, start, end, reason], at) => {
         if (
-          encoding?.kind !== "str" ||
+          (encoding?.kind !== "str" && !(encoding?.kind === "none" && input?.kind === "str")) ||
           (input?.kind !== "bytes" && input?.kind !== "str") ||
           start?.kind !== "int" ||
           end?.kind !== "int" ||
           reason?.kind !== "str"
         )
           return refuse("unsupported Unicode error fields", at);
-        return str(codecErrorMessage(encoding.value, input, start.value, end.value, reason.value));
+        return str(
+          codecErrorMessage(
+            encoding.kind === "none" ? undefined : encoding.value,
+            input,
+            start.value,
+            end.value,
+            reason.value,
+          ),
+        );
       }),
       register: takes(1, (run, [fn], at) => {
         if (!isKnownTrue(run, run.call(run.builtins.get("callable")!, positional(fn!), at), at))

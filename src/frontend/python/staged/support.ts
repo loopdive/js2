@@ -13,6 +13,7 @@ import { requireIndex } from "./indices.js";
 import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { raise } from "./errors.js";
+import { restoreException } from "./exceptions.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
@@ -177,6 +178,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    restore_exception: ({ values: [self, state] }, at) => restoreException(run(), self!, state!, at),
     defaultdict: ({ values, keywords }, at) => {
       const [factory = NONE, items] = values;
       if (values.length > 2)
