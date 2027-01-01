@@ -40,10 +40,12 @@ very large types (sampled 2027-01-01). The same search in a small program took 2
 - `passes/same-arguments.ts`: a parameter that gets the same constant from every known call is that constant. A parameter handed on
   counts as what it gets itself, so recursion and chains of calls are no obstacle (least fixpoint over the calls).
 - `inlined-bodies.ts`: a version whose last call was inlined has no body either. Its calls would otherwise count as calls.
-- `analysis/midpoints.ts`: `low + ((high - low) >> n)` behind `low <= high` is between the two, as long as their distance is an int32.
-- `check-loop-bounds.ts`: a loop with such a middle runs in two copies, by a check whether both ends are indexes (0 to 2 ** 30 - 1) in
-  front of it. The check, the copies and the trial by the ranges are those of #9659. The bounds of a search are variables of the loop,
-  so the checked copy starts with what the check made of them (`starts`).
+- `analysis/ordered-distance.ts`: behind a test of their order, the distance of two numbers is not negative, and the lower one with a
+  part of it (a shift, or a rounded quotient by 1 or more) is between the two. No spelling of a middle is asked for: for
+  `(low + high) >> 1` the ranges alone are enough.
+- `check-loop-bounds.ts`: a loop that runs while one of its variables is below another one runs in two copies, by a check whether both
+  are indexes (0 to 2 ** 30 - 1) in front of it. The check, the copies and the trial by the ranges are those of #9659. The checked copy
+  starts with what the check made of them (`starts`).
 - `llvm-definitions.ts`: the version for all that a guess does not fit stays a function of its own.
 - Acceptance: answers as the JS engine for ends that are negative, fractions, `-0`, NaN, infinite, past int32 or missing, on both
   backends; the small program faster; no loop of #9659 changes.
@@ -51,6 +53,19 @@ very large types (sampled 2027-01-01). The same search in a small program took 2
 ## Result
 
 The search in a small native program: 253 ns before, about 145 ns after, 134 ns in Node 25.9 (2027-01-01).
+
+The rule first asked for the spelling `low + ((high - low) >> n)`. A review against "abstract rules over special cases" (2027-01-01)
+replaced that. Best of 12 runs on V8, linear memory / WasmGC, ns per search of 1,000 numbers:
+
+| middle | asked for the spelling | asks for the order |
+|---|---|---|
+| `low + ((high - low) >> 1)` | 110 / 107 | 111 / 107 |
+| `low + ((high - low) >>> 1)` | 162 / 161 | 101 / 110 |
+| `low + Math.floor((high - low) / 2)` | 147 / 148 | 103 / 109 |
+| `(low + high) >> 1` | 102 / 102 | 74 / 74 |
+| `(low + high) >>> 1` | 104 / 104 | 71 / 75 |
+| `Math.floor((low + high) / 2)` | 124 / 133 | 82 / 83 |
+| no search: two ends that swap their elements, per step | 13.1 / 11.7 | 9.0 / 7.3 |
 
 Measured together with #10920 and the main of 2027-01-01 (the version before had #10909, not these):
 

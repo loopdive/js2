@@ -56,6 +56,29 @@ const ENDS: readonly (readonly [string, string])[] = [
   ["undefined", "99"],
   ["null", "99"],
 ];
+/** Other ways to write the middle. The sum of both ends is past int32 for some of them. */
+const MIDDLES = [
+  "low + ((high - low) >>> 1)",
+  "low + Math.floor((high - low) / 2)",
+  "low + Math.trunc((high - low) / 3)",
+  "low + Math.floor((high - low) / 0.5)",
+  "(low + high) >> 1",
+  "(low + high) >>> 1",
+  "Math.floor((low + high) / 2)",
+];
+const withMiddle = (middle: string): string => SEARCHES.replace("low + ((high - low) >> 1)", middle);
+/** Two ends that come closer, with steps that the list decides. */
+const CLOSER = `
+function closer(list, low, high) {
+  let sum = 0;
+  for (let turns = 0; low < high && turns < 200; turns++) {
+    sum += (list[low] ?? 1) - (list[high] ?? 2) * 3;
+    if (list[low] < 50) low++; else high--;
+    if (sum > 1e6) sum = 0;
+  }
+  return sum * 8 + low + high / 2;
+}
+`;
 /** `from` is missing in all calls, `by` is always the same text, `deep` comes from a call of the function itself. */
 const SAME_ARGUMENTS = `
 function pick(list, key, from, by, deep) {
@@ -79,6 +102,19 @@ const programs: Readonly<Record<string, NumberProgram>> = {
   "all ends in one program": [
     SEARCHES,
     ENDS.map(([low, high]) => `all(sorted, ${low}, ${high});`).join("") + "return mixed;",
+  ],
+  ...Object.fromEntries(
+    MIDDLES.map((middle) => [
+      `the middle ${middle}`,
+      [
+        withMiddle(middle),
+        ENDS.map(([low, high]) => `all(sorted, ${low}, ${high});`).join("") + "return mixed;",
+      ] as const,
+    ]),
+  ),
+  "ends that come closer": [
+    SEARCHES + CLOSER,
+    ENDS.map(([low, high]) => `mix(closer(sorted, ${low}, ${high}));`).join("") + "return mixed;",
   ],
   "the same arguments": [
     SAME_ARGUMENTS,
@@ -105,9 +141,13 @@ async function watOf(program: NumberProgram): Promise<string> {
   return wat!;
 }
 
-/** The check in front of a search is the one place that masks a number with the greatest index. */
-it("checks the ends of a search in front of it", async () => {
-  expect(await watOf(programs["all ends in one program"]!)).toMatch(/i32\.const 1073741823\b/);
+/** The check in front of a loop is the one place that masks a number with the greatest index. */
+it.each([
+  "all ends in one program",
+  ...MIDDLES.filter((m) => !m.includes("0.5")).map((m) => `the middle ${m}`),
+  "ends that come closer",
+])("checks the ends in front of the loop: %s", async (name) => {
+  expect(await watOf(programs[name]!)).toMatch(/i32\.const 1073741823\b/);
 });
 
 /** Whether the counters of `name`, from `from ?? 2` on, are integers. */
