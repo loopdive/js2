@@ -202,7 +202,7 @@ export function pythonStreams(archive, linesOf) {
         checked(
           files,
           "_sysconfigdata__wasi_wasm32-wasi.py",
-          "11969e0657c0ecfe0bdfe15f525a6466092babe5ee89187bd56a25142d9d5e3b",
+          "ee553de8f5b8e735a4fae2cbf7ca7ab9c327e17ba7fe93073bd9d1c09e274721",
         ),
       ),
       source(

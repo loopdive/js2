@@ -2,7 +2,7 @@
 
 `build.sh <work folder>` writes `third_party/cpython/interpreter.wasm` and `interpreter-library.json.br`. It downloads the
 sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard, OpenSSL and libffi plus the WASI SDK
-into the work folder. The build needs `python3.14`, Perl and Node on the PATH. For the interpreter design see
+into the work folder. The build needs a host C compiler (`cc`), `python3.14`, Perl and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
 The package includes the [tzdata 2026.6 wheel](https://pypi.org/project/tzdata/2026.6/)
@@ -11,6 +11,24 @@ wheel. CPython's `zoneinfo` reads the original TZif resources offline via
 `importlib.resources`. A project's installed packages still precede the bundled
 library on the import path. This provides named zones independently of the
 C library's local time settings.
+
+The build compiles the host tool `zic` from the same IANA release as
+the guest C code. It reads the wheel's `tzdata.zi` with `-b fat` to install
+both transition tables in the guest's `/usr/share/zoneinfo`. This lets
+older readers use the 32-bit table, empty in the wheel's slim files.
+Python's default lookup keeps using the wheel, since changing the table
+layout can change how `ZoneInfo` infers DST and repeated local times.
+Programs can select the system copy via `zoneinfo.reset_tzpath`.
+
+The build verifies [IANA tzcode 2026f](https://data.iana.org/time-zones/releases/tzcode2026f.tar.gz)
+and links its local time functions into the guest. With no `TZ` the guest
+uses UTC. After `time.tzset()`, POSIX rules and names such as
+`Australia/Lord_Howe` work in `time.localtime`, `time.mktime` and
+`datetime.fromtimestamp`. Named zones use the bundled TZif files.
+In the temporary copy of `localtime.c`, the build takes the weekday
+modulo seven before narrowing to `int`. POSIX rules repeat in 400-year
+cycles from the lower limit of 64-bit `time_t`, where the intermediate
+day count can overflow a 32-bit field even for current dates.
 
 CPython 3.14.6 froze its zoneinfo fixtures at IANA 2020a. For a separate
 build with those historical rules, set `JS2_TZDATA_VERSION=2020.1` when
@@ -35,9 +53,10 @@ and return types as on CPython, using the guest's 32-bit pointer and long sizes.
 from the archive. Clang identifies variadic functions declared by `Python.h` so they receive an argument block even
 when it is empty. The build sets `FUNCFLAG_PYTHONAPI` in a temporary copy of CPython's `callproc.c` to keep the GIL
 and propagate Python exceptions through `CDLL(None)` too. The original source tree and tests stay unchanged by this step.
-Guest C can hold up to 16 simultaneous Python destructor callbacks with signature `void (void *)`. Keep the Python
-objects alive while C needs them. Other C-to-Python callback signatures and passing aggregates by value remain
-unsupported. As in CPython, using invalid addresses is unsafe even when the Wasm value types agree.
+The Wasm call bridge passes multi-field structures in private copies and returns them through a result address.
+A 128-bit `long double` argument occupies two 64-bit slots. Guest C can hold 16 simultaneous Python callbacks,
+including destructors. Keep their Python objects alive while C needs them. The bridge checks supported shapes
+against the Wasm table. As in CPython, invalid addresses and incorrect pointer declarations are unsafe.
 
 CPython's original `Modules/_lzmamodule.c` and `Modules/_zstd` provide the built-in modules for `lzma` and
 `compression.zstd`. The build verifies the SHA-256 digests of the XZ Utils and Zstandard sources and compiles
@@ -87,7 +106,7 @@ A blocking operation that needs a peer on another thread returns `EDEADLK` in th
 Use nonblocking endpoints and `select` to drive both peers on the same thread.
 
 `build.sh <work folder> --threads` builds an interpreter with shared memory, pthreads and
-six Wasm shared libraries in `<work folder>/threaded`. It keeps its own build cache.
+the [Wasm test libraries](test-modules.txt) in `<work folder>/threaded`. It keeps its own build cache.
 The C extensions use the same pthread target and obtain errno through the reactor's
 libc accessor. Each file retains all of its CPython initializers, including aliases.
 The descriptor lock protects each readiness check and registration for wakeup.
@@ -101,12 +120,29 @@ searchable (0555) and `/dev/null` as readable and writable (0666). Both path and
 report these bits. This lets `py_compile` preserve read permission on a bytecode copy under `/tmp`.
 Temporary files and directories keep their own inode modes.
 
+Guest files and directories under `/tmp` support CPython's `os.*xattr` functions.
+The guest stores `user.*` and `trusted.*` as private byte strings. Neither namespace
+grants host privileges. Names use up to 255 bytes. Values and the list of names
+each have a 64 KiB limit. Hard links share attributes and a descriptor keeps them
+alive after unlink. The owner read and write bits govern value access. A lookup
+with `follow_symlinks=False` addresses the link itself. Packaged files have no
+attributes and remain read-only. Anonymous streams reject attribute operations.
+
 The build checks the SQLite archive against its pinned SHA3-256 digest and compiles CPython's original
 `Modules/_sqlite` sources. Databases live in memory or in guest files under `/tmp`. SQLite's Unix VFS coordinates
 connections by inode. The guest has one process and shares no files with other processes. The build supports
 rollback journals, serialization, FTS4, FTS5 and RTree. WAL and loadable SQLite extensions are disabled.
 
-CPython's `os.pipe()` creates two guest descriptors sharing a 64 KiB FIFO. Writes of up to
+The guest builds CPython's original `Modules/grpmodule.c`. Its group database
+contains `guest` (1000) for the process, private files and streams, and `root` (0)
+for read-only packaged objects. Paths and file descriptors use the same group
+lookup. Following a symbolic link reports the target's group. The guest has
+no host accounts, supplementary memberships, user lookup or group changes.
+
+CPython's `os.pipe()` and `os.pipe2(flags)` create two guest descriptors sharing a 64 KiB FIFO.
+`O_NONBLOCK` applies to both ends before they become visible to other threads.
+The WASI SDK defines `O_CLOEXEC` as zero because guest descriptors cannot be inherited.
+Other flag bits raise `EINVAL`. Writes of up to
 4096 bytes are atomic. Duplicates share blocking flags and keep their end open. An empty
 pipe reports EOF only after its last writer closes. WASI polling can report queued data,
 remaining space and hangup. No host pipe is opened. CPython's vector I/O functions are enabled here
@@ -116,6 +152,28 @@ because both the file and pipe implementations support multiple buffers in one r
 `fdopendir` and the guest's `fd_readdir`. CPython duplicates the descriptor, so
 closing the iterator leaves the caller's handle open. This also enables
 `os.fwalk` and the descriptor-based implementation of `shutil.rmtree`.
+
+Named pipes created with `os.mkfifo(path, mode, dir_fd=...)` use the same buffer,
+polling and transfer code. Names, links and modes belong to the private filesystem.
+Independent opens join the live channel on that inode. Unlinking the name leaves open
+ends usable. Closing the last description drops any buffered data. A nonblocking
+write-only open requires a reader (`ENXIO`). A blocking open can wait for a peer
+with `--threads`. With one thread an impossible wait returns `EDEADLK`.
+
+The guest builds CPython's `Modules/fcntlmodule.c`. The build passes typed arguments and
+buffer lengths to the guest instead of treating Python integers as pointers. `F_DUPFD`
+and `F_DUPFD_CLOEXEC` share the file offset and status flags. All descriptors stay
+close-on-exec. Clearing that flag is unsupported. `flock` belongs to an open file
+description. It conflicts with separate opens of the same inode, including hard links.
+The final close releases the lock. A blocking conflict without threads reports
+`EDEADLK`. POSIX record locks (`lockf` and `F_*LK`) belong to the single guest
+process, so its own valid ranges never conflict. No lock reaches the host.
+
+Pipes initially hold 64 KiB. `F_SETPIPE_SZ` changes the writable limit in powers of two
+from 4 to 64 KiB without moving buffered data. Shrinking below the queued length fails.
+The WASI SDK's `FIONBIO` and `FIONREAD` requests take an integer buffer. The latter
+reports remaining file bytes, queued pipe or stream bytes, or the next datagram size.
+Terminal controls and process inheritance are unavailable.
 
 The guest builds CPython's original `Modules/mmapmodule.c`. Anonymous and private
 maps have independent memory. Shared views of a file use ordinary guest storage
@@ -138,7 +196,9 @@ are denied. No host files, processes or executable memory are involved.
 | `files.c`, `tree.c` | WASI's functions for files: those of the compiler, and temporary ones in `/tmp` that the program writes |
 | `paths.c` | resolves up to 40 symbolic links per lookup, relative to their parent or to the guest root. Temporary names can contain raw bytes. The compiler exchanges paths as UTF-8. |
 | `streams.c`, `streams.h` | guest descriptor locking, wakeups and descriptor reuse tracking |
-| `pipes.c` | bounded anonymous pipes shared by guest descriptors, including across subinterpreters |
+| `file-control.sh`, `file-control.c` | adapt the original fcntl module and manage guest locks |
+| `pipes.c` | anonymous and named pipes shared by guest descriptors, including across subinterpreters |
+| `xattr.c`, `xattr.h` | extended attributes for CPython and guest C extensions |
 | `modes.c` | creation masks and file permissions for the single guest user |
 | `mappings.c` | anonymous memory, independent copies and shared mappings of guest file ranges |
 | `copy-range.c` | positioned copies between regular guest files, with the same sparse and mapped contents as reads and writes |
@@ -162,6 +222,20 @@ CPython's C test extensions in `<work folder>/test-modules`. This mode
 leaves the production files in `third_party/cpython` untouched. See the
 [CPython test runner](../../tests/dogfood/cpython/README.md) for a complete example.
 
+## Caching modules created at run time
+
+The default build starts with `sys.dont_write_bytecode` set to true.
+To let CPython cache imports from writable guest directories such as
+`/tmp`, set `JS2_PYTHON_WRITE_BYTECODE=1` when running `build.sh`.
+Set it to `0` or leave it unset for the default. The build always
+recompiles the startup code, even when it reuses libpython.
+
+The setting applies to all programs in that build. CPython uses its
+normal `__pycache__` files and checks them against the source when it
+reloads a module. Packaged files remain read-only. The cache under
+`/tmp` lasts for one program invocation. The compiler's package cache
+is independent of this setting.
+
 ## Packages with parts in C, C++ or Rust
 
 Once `build.sh` has run, this builds a package from its source at PyPI for the interpreter, with the package's own build
@@ -179,10 +253,17 @@ accepts the platform suffix, `.abi3.so` and tagless `.so` files containing Wasm 
 image stays readable at `__file__`, in addition to the code linked into the program. This increases the
 size of programs with extensions. There is no second copy for an alias or another initializer in the same file.
 
-The guest resolves `dlopen` by file identity. Its table contains only the `PyInit_*` and `PyInitU_*` functions
-defined in that library with the Wasm signature `() -> i32`. CPython handles names, Unicode encoding and
-module state. A symlink to a linked file works. Copying bytes into a new file never registers code. Opening
-the program itself still exposes only the guest C API described above.
+The guest resolves `dlopen` by file identity. A symlink works. A copy has no linked code. A handle exposes
+that library's public C functions and relocated data. Python initializers still require `() -> i32`.
+Opening the program exposes the guest Python API and scalar functions from the guest math library.
+
+For a C file that accepts Python callbacks, export the entry points with default visibility and run
+`bash scripts/cpython-interpreter/ctypes-library.sh "$work" example.so example.c`. For a threaded guest
+add `--threads` just before the source file. This single-source build records Clang's function-pointer
+parameters in a Wasm custom section. Without those declarations a pointer stays opaque. Do not pass
+callbacks to unannotated libraries. Supported callbacks include unary integer and double functions,
+two-pointer comparisons, five integer or double arguments and a multi-field struct passed to a void
+function. An unsupported annotated callback raises `TypeError` before entering C.
 
 NumPy takes about 3 minutes; the option leaves out its code for the vector instructions of processors. A part is a
 [shared library](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md) under CPython's name for it,
