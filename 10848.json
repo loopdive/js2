@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "codex/python-ipaddress-jan1",
-  "reserved_at": "2027-01-01T03:24:43Z",
-  "claimed_at": "2027-01-01T03:24:43Z",
-  "updated_at": "2027-01-01T03:24:43Z",
-  "write_id": "68409-2ng5qk55",
-  "pr_scan": "ok"
+  "branch": "codex/10848-python-ipaddress",
+  "claimed_at": "2027-01-01T03:25:13Z",
+  "updated_at": "2027-01-01T03:25:13Z",
+  "write_id": "68825-uxkgm5eb"
 }
