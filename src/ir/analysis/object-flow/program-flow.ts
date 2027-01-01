@@ -425,7 +425,8 @@ export class ProgramFlow implements Machine {
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
       else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
-      if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
+      // Unknown code that the language calls there can use any name.
+      if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self, !value.open);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
       else if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOutLoose(value);

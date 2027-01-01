@@ -14,7 +14,8 @@ const { signHash, verifyHash } = library.internalBinding("cryptography/ecdsa");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
 const { hashOf } = library.internalBinding("cryptography/hmac");
 const { bitsOf, bytesOfNumber, numberOfBytes } = library.internalBinding("cryptography/number-bytes");
-const { drawBelow, fillRandomly } = library.internalBinding("cryptography/random");
+const { fillRandomly } = library.internalBinding("cryptography/random");
+const { drawBelow } = library.internalBinding("cryptography/random-number");
 const { privatePower, publicPower, rsaSize } = library.internalBinding("cryptography/rsa");
 const { filled, longestSalt, opensPss, sealedPss } = library.internalBinding("cryptography/rsa-padding");
 

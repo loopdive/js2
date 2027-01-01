@@ -745,9 +745,11 @@ export class AbstractObject {
     return new Set([...this.#accessors.get.keys(), ...this.#accessors.set.keys()]);
   }
 
-  accessors(accessor: Accessor): Known {
+  /** All its getters or setters, or those with names that the caller uses; one without a known name can have any. */
+  accessors(accessor: Accessor, isUsed: (name: string) => boolean = () => true): Known {
     this.#state.read();
-    return join(...this.#accessors[accessor].values());
+    const found = [...this.#accessors[accessor]].filter(([name]) => name === "" || isUsed(name));
+    return join(...found.map(([, functions]) => functions));
   }
 
   /** All that is stored in its properties. */
