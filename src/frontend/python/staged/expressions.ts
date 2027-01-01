@@ -322,7 +322,11 @@ export function evaluate(run: Evaluator, scope: Scope, expression: Expression, d
   const value = (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression, discard);
   if (
     run.candidates &&
-    (value.kind === "list" || value.kind === "dict" || value.kind === "instance" || value.kind === "set")
+    (value.kind === "list" ||
+      value.kind === "dict" ||
+      value.kind === "instance" ||
+      value.kind === "set" ||
+      value.kind === "slice")
   )
     run.candidates.add(value);
   if (run.operands) {
