@@ -5,15 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { COMMONJS_LOAD } from "../src/node/library/generated/commonjs.js";
+import { COMMONJS_LOAD, REQUIRE_TRACE } from "../src/node/library/generated/commonjs.js";
 import { own } from "../src/node/library/library-text.js";
 import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
 import { CHECKOUT } from "../scripts/node/tests/fetch.mjs";
 import { runCommand } from "../src/threads.js";
-import { compileProjectApart } from "./helpers/child-compile.js";
+import { compileApart, compileProjectApart } from "./helpers/child-compile.js";
 
 it("ships the prepared loader and leaves diagnostics unloaded for a plain require", () => {
   expect(COMMONJS_LOAD).toBe(own(new NodeLibrary(CHECKOUT), "commonjs-load"));
+  expect(REQUIRE_TRACE).toBe(own(new NodeLibrary(CHECKOUT), "require-trace"));
   const loader = runInNewContext(COMMONJS_LOAD);
   const builtins: string[] = [];
   const program = { cache: Object.create(null), requireBuiltin: (id: string) => builtins.push(id) };
@@ -50,26 +51,17 @@ if (!error || error.code !== "MODULE_NOT_FOUND" || failed.error !== error) throw
 module.exports = 23;
 `;
 
-it("traces nested loads, repeated hits and failures like native Node in both WASI commands", async () => {
+async function compare(file: string, source: string, guestCommonJs?: string[]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-require-trace-")));
   try {
     mkdirSync(join(root, "templates"));
-    const entry = join(root, "main.cjs");
+    const entry = join(root, file);
     writeFileSync(join(root, "templates/check.cjs"), check);
     writeFileSync(join(root, "templates/child.cjs"), 'exports.path = require("node:path");');
-    writeFileSync(
-      entry,
-      `
-const proc = require("node:process");
-const fs = require("node:fs");
-const dir = proc.argv[2];
-fs.mkdirSync(dir);
-for (const name of ["check.cjs", "child.cjs"]) fs.copyFileSync("templates/" + name, dir + "/" + name);
-proc.exitCode = require("./" + dir + "/check.cjs");`,
-    );
-    const native = spawnSync(process.execPath, ["main.cjs", "native"], { cwd: root, encoding: "utf8" });
+    writeFileSync(entry, source);
+    const native = spawnSync(process.execPath, [file, "native"], { cwd: root, encoding: "utf8" });
     expect(native.status, native.stderr).toBe(23);
-    const result = await compileProjectApart(entry, {
+    const options = {
       target: "standalone",
       environment: "wasi",
       platform: "node",
@@ -77,15 +69,78 @@ proc.exitCode = require("./" + dir + "/check.cjs");`,
       prefer: "quick-build",
       skipSemanticDiagnostics: true,
       emitWat: false,
-      resolve: { projectRoot: root, guestCommonJs: ["templates/check.cjs", "templates/child.cjs"] },
-    });
+    } as const;
+    const result =
+      file === "single.cjs"
+        ? await compileApart(source, { ...options, fileName: file })
+        : await compileProjectApart(entry, { ...options, resolve: { projectRoot: root, guestCommonJs } });
     for (const [index, image] of [result, result.linear!].entries()) {
       expect(image.success, JSON.stringify(image.errors)).toBe(true);
-      expect(runCommand(image.binary, { args: ["/main.cjs", "guest" + index], preopens: { "/": root } })).toBe(
+      expect(runCommand(image.binary, { args: ["/" + file, "guest" + index], preopens: { "/": root } })).toBe(
         native.status,
       );
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 600_000);
+}
+
+it(
+  "traces nested linked loads, repeated hits and failures like native Node",
+  () => compare("main.cjs", 'process.exitCode = require("./templates/check.cjs");'),
+  600_000,
+);
+
+it(
+  "traces a guest load once across the static boundary and traces nested guest calls",
+  () =>
+    compare(
+      "main.cjs",
+      `
+const proc = require("node:process");
+const fs = require("node:fs");
+const dir = proc.argv[2];
+fs.mkdirSync(dir);
+for (const name of ["check.cjs", "child.cjs"]) fs.copyFileSync("templates/" + name, dir + "/" + name);
+const trace = require("node:diagnostics_channel").tracingChannel("module.require");
+let count = 0;
+const handlers = { start(ctx) { if (ctx.id === "./" + dir + "/check.cjs") count++; } };
+trace.subscribe(handlers);
+const result = require("./" + dir + "/check.cjs");
+trace.unsubscribe(handlers);
+proc.exitCode = count === 1 ? result : 50 + count;`,
+      ["templates/check.cjs", "templates/child.cjs"],
+    ),
+  600_000,
+);
+
+it.each([
+  ["single.cjs", 'const trace = require("node:diagnostics_channel").tracingChannel("module.require");'],
+  [
+    "main.mjs",
+    `import {createRequire} from "node:module";
+    import {tracingChannel} from "node:diagnostics_channel";
+    const require = createRequire(import.meta.url);
+    const trace = tracingChannel("module.require");`,
+  ],
+])(
+  "traces only subscribed calls to the same builtin in %s",
+  (file, setup) =>
+    compare(
+      file,
+      setup +
+        `
+const path = require("node:path");
+let argument = 0;
+const events = [];
+const handlers = { start(ctx) { events.push([argument, ctx]); }, end(ctx) { events.push([argument, ctx]); } };
+trace.subscribe(handlers);
+const again = require("node:path", ++argument);
+trace.unsubscribe(handlers);
+require("node:path");
+process.exitCode = events.length === 2 && events[0][0] === 1 && events[0][1] === events[1][1] &&
+  events[0][1].id === "node:path" && events[0][1].parentFilename.endsWith("/${file}") &&
+  events[0][1].result === path && path === again ? 23 : 50 + events.length;`,
+    ),
+  600_000,
+);

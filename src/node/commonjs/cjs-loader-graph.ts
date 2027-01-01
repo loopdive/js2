@@ -53,7 +53,7 @@ import { getDefaultEnvironment } from "../../env.js";
 import type { ModuleResolver } from "../../resolve.js";
 import { importedCommonJsName } from "../../shared/contracts/typed-module.js";
 import { ts } from "../../ts-api.js";
-import { type ProgramKind as CommandKind, supplies } from "./cjs-command.js";
+import { type ProgramKind as CommandKind, diagnosticsChannel, supplies } from "./cjs-command.js";
 import { DependencyFilenames } from "../../resolve/dependency-filenames.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "../../resolve/browser-files.js";
@@ -122,7 +122,8 @@ interface LoadedFile extends LoadedModule, ModuleImports {
 interface ProgramKind extends CommandKind {
   readonly importChoices?: ImportChoices;
   readonly linkFailures?: LinkFailures;
-  readonly guestLoader?: (dynamic: boolean, data: ReadonlySet<string>) => string;
+  readonly guestLoader?: ReturnType<typeof import("../resolve/guest-commonjs.js").guestCommonJs>;
+  readonly traceRequests?: boolean;
   readonly evalEntry?: { file: string; text: string };
   readonly previous?: PreviousImports;
   readonly current?: PreviousImports;
@@ -144,6 +145,7 @@ class CjsLoaderGraph {
   private readonly open = new Set<string>();
   private relinkEntry = false;
   private observesCache = false;
+  private traceRequested = false;
   private validateAddress = false;
   private computed?: ComputedRequests;
   private evalRequests?: Set<string>;
@@ -168,7 +170,7 @@ class CjsLoaderGraph {
           () => this.canonicalize(rootDir),
           this.guestPaths,
           () => this.linker().context,
-          (id, file) => (supplies(id, this.kind) ? undefined : resolver.dynamicPackage(id, file)),
+          (id, file) => (this.supplied(id) ? undefined : resolver.dynamicPackage(id, file)),
           kind.evalEntry?.file,
           kind.linkFailures,
         );
@@ -224,10 +226,13 @@ class CjsLoaderGraph {
     const warning = startup ? (startup.quiet ? "quiet" : "warn") : undefined;
     // A mapped require must remain lazy even if the program never reads require.cache.
     if (!this.cacheFile && (this.resolver.packageRequests?.size || warning === "warn")) this.observesCache = true;
-    if (relink || this.observesCache || lateFailure) {
+    // A listener in any dependency can observe earlier callers after it subscribes.
+    const traceRequests = this.kind.traceRequests || this.traceRequested || this.kind.guestLoader?.traceRequests;
+    const startTracing = traceRequests && !this.kind.traceRequests;
+    if (relink || this.observesCache || lateFailure || startTracing) {
       // A cache observer needs a loader for the entry too. Hoisted imports cannot see cache changes before a require.
       let cache = this.cacheFile;
-      if (this.observesCache) {
+      if (this.observesCache || (startTracing && !cache)) {
         cache = entry + ".__cache.js";
         while (this.files.has(cache)) cache += ".js";
       }
@@ -240,6 +245,7 @@ class CjsLoaderGraph {
         exportingEntry,
         {
           ...kind,
+          traceRequests,
           importChoices: importChoices ?? kind.importChoices,
           linkFailures: linkFailures ?? kind.linkFailures,
         },
@@ -256,8 +262,13 @@ class CjsLoaderGraph {
       }
       this.files.set(
         this.cacheFile,
-        cacheSource(this.resolver.packageErrors, this.validateAddress, this.resolver.packageRequests, warning) +
-          (this.kind.guestLoader?.(this.dynamicGuest, this.dataImports) ?? ""),
+        cacheSource({
+          errors: this.resolver.packageErrors,
+          validateAddress: this.validateAddress,
+          requests: this.resolver.packageRequests,
+          startup: warning,
+          trace: this.kind.traceRequests,
+        }) + (this.kind.guestLoader?.(this.dynamicGuest, this.dataImports) ?? ""),
       );
       this.computed?.finish(this.files, this.cacheFile);
     }
@@ -295,15 +306,14 @@ class CjsLoaderGraph {
     if (!this.cacheFile) return;
     const paths = this.guestPaths?.(file);
     if (paths)
-      return new ModuleCache(
-        source ? freshName(source, "__cjs_cache") : "__cjs_cache",
-        paths.filename,
-        main && this.kind.evalEntry ? "eval" : main,
-        this.resolver.packageErrors?.length ? (main ? "entry" : "module") : undefined,
-        !!this.kind.guestLoader,
-        this.resolver.packageRequests,
-        withPaths ? modulePaths(path.posix.dirname(paths.filename)) : undefined,
-      );
+      return new ModuleCache(source ? freshName(source, "__cjs_cache") : "__cjs_cache", paths.filename, {
+        entry: main && this.kind.evalEntry ? "eval" : main,
+        mapped: this.resolver.packageErrors?.length ? (main ? "entry" : "module") : undefined,
+        guest: !!this.kind.guestLoader,
+        requests: this.resolver.packageRequests,
+        paths: withPaths ? modulePaths(path.posix.dirname(paths.filename)) : undefined,
+        trace: this.kind.traceRequests,
+      });
   }
 
   private emitCommonJs(entry: string, withPaths: boolean): void {
@@ -323,7 +333,7 @@ class CjsLoaderGraph {
         ? guestImportEdits(
             source,
             cache.importer(),
-            (id) => imports.has(id) || supplies(id, this.kind) || this.resolver.hasImportTarget(id, filePath),
+            (id) => imports.has(id) || this.supplied(id) || this.resolver.hasImportTarget(id, filePath),
             this.dataImports,
           )
         : [];
@@ -340,6 +350,7 @@ class CjsLoaderGraph {
         linked,
         main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
         freshModule,
+        soleCommand: filePath === entry && this.visited.size === 1 && !cache?.guest && !this.kind.evalEntry,
         evalScript: filePath === this.kind.evalEntry?.file ? this.evalRequests : undefined,
         cache,
         paths,
@@ -493,6 +504,12 @@ class CjsLoaderGraph {
     return browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
   }
 
+  private supplied(id: string): boolean {
+    if (!supplies(id, this.kind)) return false;
+    if (this.kind.hasSystem && this.kind.hasProcess && diagnosticsChannel(id)) this.traceRequested = true;
+    return true;
+  }
+
   private resolveRequire(specifier: string, filePath: string): string | null {
     if (this.kind.hasSystem && this.guestPaths && specifier.startsWith("/")) {
       const owner = this.guestPaths(filePath);
@@ -507,7 +524,7 @@ class CjsLoaderGraph {
     for (const specifier of specifiers) {
       // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
       // A web project resolves its packages and browser replacements first.
-      if (!this.resolver.browserFiles && supplies(specifier, this.kind)) continue;
+      if (!this.resolver.browserFiles && this.supplied(specifier)) continue;
       const target = this.resolve(specifier, filePath, (from) =>
         !requires.has(specifier)
           ? this.resolver.resolve(from, filePath, "esm-import")
@@ -577,6 +594,7 @@ class CjsLoaderGraph {
         search: paths.search,
         errors: this.resolver.packageErrors,
         requests: this.resolver.packageRequests,
+        trace: this.kind.traceRequests,
       };
     });
   }
@@ -602,7 +620,7 @@ class CjsLoaderGraph {
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target, specifier)) modules.set(specifier, target);
-      else if (supplies(specifier, this.kind)) modules.set(specifier, null);
+      else if (this.supplied(specifier)) modules.set(specifier, null);
       else this.observeMiss(filePath, specifier);
     }
     return modules;
@@ -684,7 +702,7 @@ class CjsLoaderGraph {
           return text;
         },
       },
-      (id) => supplies(id, this.kind),
+      (id) => this.supplied(id),
       this.kind.evalEntry?.file.endsWith(".mjs") ? this.kind.evalEntry.file : undefined,
     ));
   }

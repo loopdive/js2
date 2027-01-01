@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { diagnosticsChannel } from "../commonjs/cjs-command.js";
 import { isAbsolute, resolve } from "node:path";
 import { applyEdits, freshName } from "../commonjs/cjs-module-loader.js";
 import { cjsExportNames } from "../commonjs/cjs-export-names.js";
@@ -99,7 +100,7 @@ function table<T>(entries: Map<string, T>, emit: (entry: T) => string) {
 /** Only these source bodies may run, wherever the guest writes or copies them. */
 export function guestCommonJs(root: string, names: readonly string[], preserve: boolean) {
   const { importsFromCopy, modules, sources, builtins, data } = registrations(root, names);
-  return (dynamic: boolean, projectData: ReadonlySet<string>) => {
+  const emit = (dynamic: boolean, projectData: ReadonlySet<string>) => {
     const embedded = embeddedModules(new Set([...data, ...projectData]), builtins);
     const { creator, imports, built } = builtinImports(builtins);
     const esm = dynamic || importsFromCopy || modules.size > 0;
@@ -163,17 +164,17 @@ const guestProgram = {
   files:Object.create(null),
   cache:registry.cache,
   notFound:registry.missing,
-  traceRequests:guestBuiltins.diagnostics_channel !== undefined,
+  trace:registry.trace,
   requireBuiltin:id=>guestBuiltins[id]()
 };
-function guestRequire(owner, lookupPaths){
+function guestRequire(owner, lookupPaths, forwarded = false){
   guestProgram.main=registry.main;
   return guestLoader.makeRequire(guestProgram,owner,{
-    directory:owner.path, lookupPaths, resolved:Object.create(null),written:guestWritten
+    directory:owner.path, lookupPaths, forwarded, resolved:Object.create(null),written:guestWritten
   });
 }
 registry.guest = function(id,owner,lookup){
-  const local=guestRequire(owner);
+  const local=guestRequire(owner,undefined,true);
   return lookup ? local.resolve(id) : local(id);
 };
 ${
@@ -186,4 +187,5 @@ registry.importFrom=guestImportFrom;`
 }
 `;
   };
+  return Object.assign(emit, { traceRequests: [...builtins].some(diagnosticsChannel) });
 }

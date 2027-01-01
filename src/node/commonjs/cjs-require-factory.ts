@@ -271,6 +271,7 @@ export function factorySource(
         linked: Map<string, string>;
         errors?: PackageErrors;
         requests?: ReadonlySet<string>;
+        trace?: boolean;
       })
     | undefined,
 ) {
@@ -294,14 +295,11 @@ export function factorySource(
     const uses = { requires: [], passesRequire: true, passedSpecifiers: loads };
     const result = link(parent, uses, prefix);
     if (!result) continue;
-    const cache = new ModuleCache(
-      prefix + "_cache",
-      filename,
-      false,
-      result.errors?.length ? "module" : undefined,
-      false,
-      result.requests,
-    );
+    const cache = new ModuleCache(prefix + "_cache", filename, {
+      mapped: result.errors?.length ? "module" : undefined,
+      requests: result.requests,
+      trace: result.trace,
+    });
     const calls = loaderImports(prefix + "_dep", result.linked, cache);
     imports += calls.imports.join("");
     const load = requireFunction("require", uses, calls.loaders, { call: () => `${stop}("id", id)` }, false, cache);

@@ -12,6 +12,7 @@
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
+import { leadingCode } from "./cjs-leading-code.js";
 import { invalidRequire, throwRequestError } from "./cjs-request-error.js";
 import type { ModuleCache } from "./cjs-module-cache.js";
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
@@ -59,6 +60,7 @@ export interface CommonJsLinks {
   readonly dynamic?: readonly TextEdit[];
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
+  readonly soleCommand?: boolean;
   /** A Node -e script observes its CommonJS bindings on the global object. */
   readonly evalScript?: ReadonlySet<string>;
   readonly forwarded?: { loads: ReadonlySet<string>; properties: string; stop: string };
@@ -146,12 +148,14 @@ export function requireFunction(
   const missing = [...requiredSpecifiers(uses)].filter((id) => !loaders.has(id));
   const match = (id: string) => `id === ${JSON.stringify(id)}`;
   let body = "";
-  if (uses.passesRequire) {
-    for (const [id, loader] of loaders) body += `  if (${match(id)}) return ${loader}(${cache?.owner ?? ""});\n`;
-    if (!closedModuleAlias && !cache?.guest) {
-      const guard = missing.length ? `if (!(${missing.map(match).join(" || ")})) ` : "return ";
-      body += `  ${guard}${aborts.call("require of a computed name")};\n`;
-    }
+  if (uses.passesRequire || cache?.trace) {
+    const targets = uses.passesRequire ? loaders : requiredSpecifiers(uses);
+    for (const [id, loader] of loaders)
+      if (targets.has(id)) body += `  if (${match(id)}) return ${loader}(${cache?.owner ?? ""});\n`;
+  }
+  if (uses.passesRequire && !closedModuleAlias && !cache?.guest) {
+    const guard = missing.length ? `if (!(${missing.map(match).join(" || ")})) ` : "return ";
+    body += `  ${guard}${aborts.call("require of a computed name")};\n`;
   }
   for (const id of missing) {
     const failure = invalidRequire(id);
@@ -160,6 +164,7 @@ export function requireFunction(
   }
   if (!uses.passesRequire || closedModuleAlias || missing.length || cache?.guest)
     body += cache ? `  return ${cache.request("id")};\n` : `  ${MISSING_MODULE}`;
+  if (cache?.trace) body = `  return ${cache.trace}(id, ${cache.owner}, (id) => {\n${body}  });\n`;
   return `function ${name}(id) {\n${body}}\n`;
 }
 
@@ -211,10 +216,11 @@ export function linkRequireCalls(
   linked: ReadonlyMap<string, string>,
   require: string,
   cache?: ModuleCache,
+  direct?: ReadonlySet<ts.CallExpression>,
 ) {
   const { loaders, imports } = loaderImports(freshName(source, "__cjs_dep"), linked, cache);
   const edits = requires.flatMap(({ specifier, call }) =>
-    loaders.has(specifier)
+    (!cache?.trace || direct?.has(call)) && loaders.has(specifier)
       ? requireEdit(call, loaders.get(specifier)!, cache?.owner)
       : [replacement(call.expression, require)],
   );
@@ -352,11 +358,20 @@ export function withMainAnswered(source: ts.SourceFile, main: MainModule | undef
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(
   source: ts.SourceFile,
-  { linked, main, freshModule, paths, cache, dynamic, evalScript, forwarded }: CommonJsLinks,
+  { linked, main, freshModule, soleCommand, paths, cache, dynamic, evalScript, forwarded }: CommonJsLinks,
 ) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
-  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require", cache);
+  // Before any user code can subscribe, keep direct builtin reads visible
+  // to library pruning. A later call with the same id still needs tracing.
+  const direct = new Set<ts.CallExpression>();
+  if (cache?.trace && soleCommand)
+    leadingCode(source, (id, call) => {
+      if (!id.startsWith("node:") || !linked.has(id)) return false;
+      direct.add(call);
+      return true;
+    });
+  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require", cache, direct);
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
@@ -370,14 +385,17 @@ function linkSource(
   const extra =
     forwarded && evalScript ? new Set([...forwarded.loads, ...evalScript]) : (forwarded?.loads ?? evalScript);
   const uses = linkedUses(names, extra);
+  const dispatched = direct.size ? { ...uses, requires: uses.requires.filter(({ call }) => !direct.has(call)) } : uses;
   const leavesRequire =
-    evalScript || names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
+    evalScript ||
+    names.keepsRequire ||
+    dispatched.requires.some(({ specifier }) => cache?.trace || !loaders.has(specifier));
   const closed =
     (!!evalScript?.size && !names.passesRequire) ||
     names.moduleAlias === "closed" ||
     (freshModule === true && names.moduleAlias === "fresh");
   const unknown = forwarded ? { call: () => `${forwarded.stop}("id", id)` } : aborts;
-  const requireText = leavesRequire ? requireFunction("require", uses, loaders, unknown, closed, cache) : "";
+  const requireText = leavesRequire ? requireFunction("require", dispatched, loaders, unknown, closed, cache) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
   const globals = evalScript
     ? `globalThis.module=module;

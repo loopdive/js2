@@ -44,7 +44,7 @@ class LeadingCodeReader {
   constructor(
     private readonly source: ts.SourceFile,
     private readonly names: WrapperNames,
-    private readonly isLinked: (specifier: string) => boolean,
+    private readonly isLinked: (specifier: string, call: ts.CallExpression) => boolean,
   ) {
     for (const statement of source.statements) {
       if (!ts.isFunctionDeclaration(statement) || !statement.name) continue;
@@ -205,7 +205,7 @@ class LeadingCodeReader {
     if (this.inBranch) return undefined;
     const required = this.names.requires.find((known) => known.call === call);
     if (required) {
-      if (call.arguments.length !== 1 || !this.isLinked(required.specifier)) return undefined;
+      if (call.arguments.length !== 1 || !this.isLinked(required.specifier, call)) return undefined;
       this.specifiers.add(required.specifier);
       return "value";
     }
@@ -287,7 +287,10 @@ function isPlainClass({ heritageClauses, members }: ts.ClassLikeDeclaration): bo
 }
 
 /** Reads the code `source` starts with; `isLinked` tells the specifiers the graph has a module for. */
-export function leadingCode(source: ts.SourceFile, isLinked: (specifier: string) => boolean): LeadingCode {
+export function leadingCode(
+  source: ts.SourceFile,
+  isLinked: (specifier: string, call: ts.CallExpression) => boolean,
+): LeadingCode {
   const reader = new LeadingCodeReader(source, wrapperNames(source), isLinked);
   const isWholeFile = source.statements.every((statement) => reader.readStatement(statement));
   return { specifiers: reader.specifiers, isWholeFile };

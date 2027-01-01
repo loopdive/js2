@@ -2,7 +2,7 @@
 /** The private cache of a WASI project that can inspect or replace CommonJS modules. */
 import * as path from "path";
 import { packageErrorSource, type PackageErrors } from "../resolve/package-errors.js";
-import { EXPERIMENTAL_WARNING, REQUIRE_ADDRESS } from "../library/generated/commonjs.js";
+import { EXPERIMENTAL_WARNING, REQUIRE_ADDRESS, REQUIRE_TRACE } from "../library/generated/commonjs.js";
 import { missingModule } from "./cjs-request-error.js";
 import { getDefaultEnvironment } from "../../env.js";
 import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
@@ -25,12 +25,21 @@ function lookup(id, result) {
 }
 
 // The parent accessor lives on the prototype. Its value belongs to the record, including after eviction.
-export function cacheSource(
-  errors?: PackageErrors,
-  validateAddress = false,
-  requests?: ReadonlySet<string>,
-  startup?: "quiet" | "warn",
-): string {
+export function cacheSource({
+  errors,
+  validateAddress,
+  requests,
+  startup,
+  trace,
+  local,
+}: {
+  errors?: PackageErrors;
+  validateAddress?: boolean;
+  requests?: ReadonlySet<string>;
+  startup?: "quiet" | "warn";
+  trace?: boolean;
+  local?: string;
+}): string {
   const warning = warningSource(requests, startup);
   const creator = validateAddress
     ? `
@@ -41,7 +50,8 @@ export const requireAddress = ${REQUIRE_ADDRESS}(creatorPath,{URL:creatorURL,fil
 `
     : "";
   const mapped = errors?.length ? packageErrorSource(errors) : "";
-  return `${warning}${mapped}${creator}class Module {
+  const tracing = trace ? 'import { tracingChannel as requireChannel } from "node:diagnostics_channel";\n' : "";
+  return `${warning}${mapped}${creator}${tracing}class Module {
   #parent;
   constructor(id, filename, path, parent) {
     this.id = id;
@@ -55,7 +65,7 @@ export const requireAddress = ${REQUIRE_ADDRESS}(creatorPath,{URL:creatorURL,fil
   get parent() { return this.#parent; }
   set parent(value) { this.#parent = value; }
 }
-export const registry = {
+${local ? "const " + local : "export const registry"} = {${trace ? `\n  trace: ${REQUIRE_TRACE}(requireChannel),` : ""}
   record(id, filename, path, parent) { return new Module(id, filename, path, parent); },
   cache: Object.create(null),
   main: undefined,${warning ? "\n  lookup," : ""}
@@ -90,20 +100,30 @@ export class ModuleCache {
   readonly name: string;
   readonly main: string;
   readonly owner: string;
+  readonly guest: boolean;
+  readonly trace?: string;
 
   constructor(
     private readonly binding: string,
     private readonly filename: string,
-    private readonly entry: boolean | "eval" = false,
-    private readonly mapped?: "entry" | "module",
-    readonly guest = false,
-    private readonly requests?: ReadonlySet<string>,
-    private readonly paths?: readonly string[],
+    private readonly options: {
+      entry?: boolean | "eval";
+      mapped?: "entry" | "module";
+      guest?: boolean;
+      requests?: ReadonlySet<string>;
+      paths?: readonly string[];
+      trace?: boolean;
+      local?: boolean;
+    },
   ) {
+    this.guest = !!options.guest;
+    if (options.trace) this.trace = binding + ".trace";
     this.name = binding + ".cache";
     this.owner = binding + "_owner";
     this.main = binding + ".main";
-    this.declaration = `import { registry as ${binding} } from "${CACHE_SPECIFIER}";\n`;
+    this.declaration = options.local
+      ? cacheSource({ local: binding, trace: options.trace })
+      : `import { registry as ${binding} } from "${CACHE_SPECIFIER}";\n`;
   }
 
   /** A createRequire address acts as a synthetic parent outside the cache. */
@@ -121,26 +141,26 @@ export class ModuleCache {
   }
   request(id: string, lookup = false): string {
     if (!this.guest) return this.missing(id);
-    if (this.mapped)
+    if (this.options.mapped)
       return `${this.binding}.mappedMissing(${id}, ${this.owner}, ${JSON.stringify(path.posix.normalize(this.filename))}, ${lookup})`;
     return `${this.binding}.guest(${id}, ${this.owner}, ${lookup})`;
   }
 
   /** Resolve the argument before reporting first use. A miss throws only after the warning. */
   lookup(id: string, value: string): string {
-    return this.requests?.size ? `${this.binding}.lookup(${id},${value})` : value;
+    return this.options.requests?.size ? `${this.binding}.lookup(${id},${value})` : value;
   }
 
   missing(id: string): string {
     id = this.lookup(id, id);
-    if (this.mapped)
+    if (this.options.mapped)
       return `${this.binding}.mappedMissing(${id}, ${this.owner}, ${JSON.stringify(path.posix.normalize(this.filename))})`;
     return `${this.binding}.missing(${id}, ${this.owner})`;
   }
 
   /** A bare builtin can be shadowed in require.cache. A node: request always names the original. */
   loaderImport(specifier: string, loader: string, from: string): string | undefined {
-    if (this.requests?.has(specifier))
+    if (this.options.requests?.has(specifier))
       return `import { ${LOADER_EXPORT} as ${loader}_target } from ${JSON.stringify(from)};
 function ${loader}(owner) {
   return ${loader}_target(${this.lookup(JSON.stringify(specifier), "owner")});
@@ -159,10 +179,10 @@ function ${loader}() {
    * record local even when the body deletes or replaces its own cache entry. */
   loader(evaluate: string, requireText = "", exposeRequire = false): string {
     // Node creates the eval parent outside require.cache, with a guest filename but a relative module path.
-    const script = this.entry === "eval";
+    const script = this.options.entry === "eval";
     const file = JSON.stringify(script ? this.filename.slice(0, -4) : this.filename);
     const slot = `${this.name}[${file}]`;
-    const id = script ? '"[eval]"' : this.entry ? `parent ? ${file} : "."` : file;
+    const id = script ? '"[eval]"' : this.options.entry ? `parent ? ${file} : "."` : file;
     const directory = script ? '"."' : this.directory();
     const lookup = script
       ? ""
@@ -173,12 +193,12 @@ function ${loader}() {
   }`;
     return `export function ${LOADER_EXPORT}(parent) {
   ${lookup}
-  ${requireText}const __cjs_module = ${this.binding}.record(${id}, ${file}, ${directory}, ${this.entry === true ? "parent ?? null" : "parent"});
+  ${requireText}const __cjs_module = ${this.binding}.record(${id}, ${file}, ${directory}, ${this.options.entry === true ? "parent ?? null" : "parent"});
   ${requireText || this.guest ? `const ${this.owner} = __cjs_module;` : ""}
-  ${this.paths ? `__cjs_module.paths = ${JSON.stringify(this.paths)};\n  ` : ""}${exposeRequire ? "__cjs_module.require = require;" : ""}
+  ${this.options.paths ? `__cjs_module.paths = ${JSON.stringify(this.options.paths)};\n  ` : ""}${exposeRequire ? "__cjs_module.require = require;" : ""}
   ${this.binding}.link(parent, __cjs_module);
   ${script ? "" : `${slot} = __cjs_module;`}
-  ${this.entry === true ? `${this.main} ??= __cjs_module;` : ""}
+  ${this.options.entry === true ? `${this.main} ??= __cjs_module;` : ""}
   try {
     ${this.guest ? `${this.binding}.executing?.set(__cjs_module, null);` : ""}
     ${evaluate}
@@ -187,7 +207,7 @@ function ${loader}() {
   } catch (error) {
     ${script ? "" : `delete ${slot};`}
     ${this.binding}.unlink(parent, __cjs_module);
-    throw ${this.mapped === "entry" ? `parent ? error : ${this.binding}.uncaught(error)` : "error"};
+    throw ${this.options.mapped === "entry" ? `parent ? error : ${this.binding}.uncaught(error)` : "error"};
   }${this.guest ? ` finally { ${this.binding}.executing?.delete(__cjs_module); }` : ""}
 }
 `;

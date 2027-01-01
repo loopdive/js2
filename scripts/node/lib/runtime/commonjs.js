@@ -93,7 +93,6 @@ module.exports = function runMain({
     files,
     requireBuiltin,
     notFound,
-    traceRequests,
     parents,
     cache: { __proto__: null },
     main: undefined,
@@ -116,6 +115,7 @@ module.exports = function runMain({
   library.process.argv.push("node", argv1);
   parts.createEntry(requireBuiltin, onEnd);
   parts.defineGlobals(globals, requireBuiltin);
+  if (traceRequests) program.trace = parts.requireTrace(requireBuiltin("diagnostics_channel").tracingChannel);
   if (files[main].url !== undefined || files[main].imports) return modulesOf(program, loader);
   library.enter(script);
 };

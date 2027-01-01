@@ -169,6 +169,7 @@ function runnerText(
           `(${libraryText(library, wholeModules(builtins), mentions, runnerParts(builtins))})(gaps, ${JSON.stringify(cwd)})`,
           table([
             ["createEntry", own(library, "entry")],
+            ["requireTrace", own(library, "require-trace")],
             ["defineGlobals", own(library, "globals")],
             ["printed", own(library, "printed")],
           ]),
