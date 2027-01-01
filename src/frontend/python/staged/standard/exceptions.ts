@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ERRNO_TYPES } from "./errno.js";
 /** Python's built-in exceptions, which are names of every module. */
 const CLASSES = `
 GeneratorExit(BaseException) KeyboardInterrupt(BaseException) Exception(BaseException) MemoryError(Exception) ArithmeticError(Exception) FloatingPointError(ArithmeticError)
@@ -52,16 +53,39 @@ ${CLASSES.trim()
   .split(/\s+/)
   .map((name) =>
     name === "OSError(Exception)"
-      ? `class OSError(Exception):
+      ? `def _oserror_deferred(cls):
+    # Defer parsing only for a subclass overriding just __init__.
+    return cls.__init__ is not OSError.__init__ and cls.__new__ is OSError.__new__
+
+class OSError(Exception):
     errno = strerror = filename = filename2 = None
-    def __init__(self,*args):
-        self.args=args
-        if 2 <= len(args) <= 5:
-            self.errno,self.strerror=args[:2]
-            if len(args)>=3 and args[2] is not None:
-                self.filename=args[2]
-                self.args=args[:2]
-                if len(args)==5:self.filename2=args[4]
+    def __new__(cls, *args, **kwargs):
+        if _oserror_deferred(cls):
+            return object.__new__(cls)
+        if kwargs: raise TypeError(cls.__name__ + "() takes no keyword arguments")
+        if cls is OSError and 2 <= len(args) <= 5 and isinstance(args[0],int):
+            cls=_errno_types.get(args[0],cls)
+        self=object.__new__(cls)
+        _oserror_init(self,args)
+        return self
+
+    def __init__(self,*args,**kwargs):
+        if _oserror_deferred(type(self)):
+            if kwargs: raise TypeError(type(self).__name__ + "() takes no keyword arguments")
+            _oserror_init(self,args)
+
+    @property
+    def characters_written(self):
+        if "_written" not in self.__dict__: raise AttributeError("characters_written")
+        return self._written
+    @characters_written.setter
+    def characters_written(self,n):
+        if not isinstance(n,int): raise TypeError("an integer is required")
+        self._written=n
+    @characters_written.deleter
+    def characters_written(self):
+        if "_written" not in self.__dict__: raise AttributeError("characters_written")
+        del self._written
 
     def __str__(self):
         if self.errno is None and self.strerror is None: return BaseException.__str__(self)
@@ -69,10 +93,25 @@ ${CLASSES.trim()
         if self.filename is not None:msg+=f": {self.filename!r}"
         if self.filename2 is not None:msg+=f" -> {self.filename2!r}"
         return msg
+
+def _oserror_init(self,args):
+    self.args=args
+    if 2 <= len(args) <= 5:
+        self.errno,self.strerror=args[:2]
+        if len(args)>=3 and args[2] is not None:
+            if type(self) is BlockingIOError and isinstance(args[2],int):
+                self.characters_written=args[2]
+            else:
+                self.filename=args[2]
+                self.args=args[:2]
+                if len(args)==5:self.filename2=args[4]
+
+EnvironmentError=IOError=OSError
 `
       : `class ${name}: pass\n`,
   )
   .join("")}
+_errno_types={${ERRNO_TYPES}}
 class SyntaxError(Exception):
     filename = lineno = offset = text = end_lineno = end_offset = None
     def __init__(self, *args):

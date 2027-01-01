@@ -79,7 +79,7 @@ const SLICED: readonly Program[] = [
   ],
   [
     "one that is used in other ways",
-    "const a = [3, 1]; a.push(2); return a.slice().reverse().join() + all(a);",
+    "const a = [3, 1]; a.push(2); return a.slice().toReversed().join() + all(a);",
     ["[3, 1]"],
   ],
   ["nothing", "const a = p.x > 5 ? [1] : null; return thrown(() => a.slice().length);", ["[1]", "a.slice()"]],
@@ -135,7 +135,7 @@ const JOINED: readonly Program[] = [
     ["[1]", "[0, ...a]"],
   ],
   ["a list that is no array", "const a = [1]; return all([...a, ...'xy']);", []],
-  ["a literal that is used in other ways", "const a = [2, 1]; return [...a].reverse().join();", []],
+  ["a literal that is used in other ways", "const a = [2, 1]; return [...a].toReversed().join();", []],
   ["a pattern", "const a = [1, 2]; let b, c; [b, ...c] = a; return b + c.join();", []],
   [
     "another iterator",
