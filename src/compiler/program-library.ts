@@ -19,7 +19,7 @@ import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
-import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../runtime/platform/wasi/command-module.js";
+import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../wasi/platform/command-module.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";

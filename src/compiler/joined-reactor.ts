@@ -3,9 +3,9 @@
 import { OP, TYPE } from "../emit/opcodes.js";
 import { parseObject, type ParsedObject } from "../link/reader.js";
 import { contractPosition, openModule, replaceBody, signatureAt } from "../runtime/platform/host-functions.js";
-import { connectCopies, hostAreaEnd } from "../runtime/platform/wasi/command-module.js";
-import { WASI } from "../runtime/platform/wasi/system-calls.js";
-import { systemContract } from "../shared/contracts/system-calls.js";
+import { connectCopies, hostAreaEnd } from "../wasi/platform/command-module.js";
+import { WASI } from "../wasi/platform/system-calls.js";
+import { systemContract } from "../wasi/contracts/system-calls.js";
 import type { Instr } from "../wasm/model/instructions.js";
 import { sameValTypes } from "../wasm/physical/function-types.js";
 import type { PhysicalModuleStorage } from "../wasm/physical/module-reservations.js";

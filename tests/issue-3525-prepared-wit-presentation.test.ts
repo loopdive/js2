@@ -14,7 +14,7 @@ import * as wat from "../src/emit/wat.js";
 import * as output from "../src/compiler/output.js";
 import { preparedIrProgramOwner } from "../src/ir/prepared-program/program.js";
 import { emittedProgramBindingIndex } from "../src/ir/prepared-program/program-consumer.js";
-import { renderPreparedWit, type PreparedWitView } from "../src/wit-generator.js";
+import { renderPreparedWit, type PreparedWitView } from "../src/component-model/wit-generator.js";
 import { ts } from "../src/ts-api.js";
 import type { CompileOptions } from "../src/index.js";
 

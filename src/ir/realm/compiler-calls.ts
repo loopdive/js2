@@ -20,7 +20,7 @@ import { ENGINE, ENGINE_CALL } from "../../shared/contracts/engine-abi.js";
 import { INTL_CALL, INTL_EXCHANGE } from "../../shared/contracts/direct-intl.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
-import { systemFunctions } from "../../shared/contracts/system-calls.js";
+import { systemFunctions } from "../../wasi/contracts/system-calls.js";
 import {
   ADDRESS_CALL,
   MAILBOX_CALLS,
@@ -52,7 +52,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { coerceIrToNumber } from "../numeric/numeric-slot-coercion.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_RESUME_HELPER } from "../program/dynamic-realm-calls.js";
-import { isNodeLibraryFile } from "../../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile } from "../../node/contracts/node-library-files.js";
 import { holdsBuiltins } from "../realm-library/program-parts.js";
 
 interface CompilerCallHost {

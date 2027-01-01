@@ -3,9 +3,9 @@
 // #9576 — Node's own `net` and `http` in a WASI command, on the sockets of its host.
 
 import { describe, expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
-import { shippedModule } from "../src/node-library/shipped-modules.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
+import { shippedModule } from "../src/node/library/shipped-modules.js";
 import type { ClientStep } from "./helpers/scripted-sockets.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 

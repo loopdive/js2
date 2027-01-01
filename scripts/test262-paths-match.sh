@@ -19,7 +19,7 @@ set -euo pipefail
 is_test262_path() {
   case "$1" in
     # The build environment.
-    .github/actions/setup-node-pnpm/action.yml | scripts/prune-node-modules.mjs) ;;
+    .github/actions/setup-node-pnpm/action.yml | scripts/node/prune-node-modules.mjs) ;;
     .github/actions/test262-runner-setup/action.yml | .github/workflows/test262-sharded.yml) ;;
     package.json | pnpm-lock.yaml | tsconfig.json | scripts/tsconfig.json | vitest.config.ts) ;;
     # The compiler: what is still in src/, and the packages of the repository (#10820).

@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import { evaluatedCommonJs, loadedCommonJs, requiredSpecifiers } from "../src/cjs-module-loader.ts";
-import { wrapperNames } from "../src/cjs-wrapper-names.ts";
+import { evaluatedCommonJs, loadedCommonJs, requiredSpecifiers } from "../src/node/commonjs/cjs-module-loader.ts";
+import { wrapperNames } from "../src/node/commonjs/cjs-wrapper-names.ts";
 import { ModuleResolver } from "../src/resolve.ts";
-import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
+import { resolveCjsLoaderGraph } from "../src/node/commonjs/cjs-loader-graph.ts";
 import { unsupportedCall } from "../src/shared/contracts/unsupported-call.ts";
 import { ts } from "../src/ts-api.ts";
 

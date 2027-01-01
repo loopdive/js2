@@ -36,11 +36,11 @@ runs:
       uses: actions/cache@v5
       with:
         path: node_modules
-        key: test262-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/prune-node-modules.mjs', '.github/actions/setup-node-pnpm/action.yml') }}
+        key: test262-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/node/prune-node-modules.mjs', '.github/actions/setup-node-pnpm/action.yml') }}
 
     - name: Install the test262 dependencies
       if: inputs.test262 == 'true' && steps.test262.outputs.cache-hit != 'true'
       shell: bash
       run: |
         pnpm install --frozen-lockfile
-        node scripts/prune-node-modules.mjs acorn binaryen esbuild tsx typescript typescript7 vitest
+        node scripts/node/prune-node-modules.mjs acorn binaryen esbuild tsx typescript typescript7 vitest

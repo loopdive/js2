@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { pruneNodeModules } from "../scripts/prune-node-modules.mjs";
+import { pruneNodeModules } from "../scripts/node/prune-node-modules.mjs";
 
 let root = "";
 afterEach(() => rmSync(root, { recursive: true, force: true }));

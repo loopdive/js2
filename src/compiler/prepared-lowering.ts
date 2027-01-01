@@ -16,12 +16,7 @@ import { trappingOnServices, withHostServices, withLibraryHosts } from "../runti
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
 import { connectSharedBytes, usesSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
-import {
-  type CommandOptions,
-  hostAreaEnd,
-  keptByCommand,
-  toWasiCommand,
-} from "../runtime/platform/wasi/command-module.js";
+import { type CommandOptions, hostAreaEnd, keptByCommand, toWasiCommand } from "../wasi/platform/command-module.js";
 import { storeLibrary, withoutLibraryCode, withStoredLibrary, writtenByLibrary } from "./linker-library.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";

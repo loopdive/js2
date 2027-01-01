@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { resolveProject } from "../src/project-resolution.js";
 import { compileProject, ModuleResolver } from "../src/index.js";
-import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.js";
+import { resolveCjsLoaderGraph } from "../src/node/commonjs/cjs-loader-graph.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 
 const roots: string[] = [];

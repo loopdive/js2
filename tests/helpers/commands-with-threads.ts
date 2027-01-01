@@ -15,6 +15,8 @@ export async function commands(source: string, options: CompileOptions): Promise
     allowJs: true,
     environment: "wasi",
     prefer: "quick-build",
+    // The test runner executes the binary. Large commands can exceed the IPC buffer with WAT.
+    emitWat: false,
     ...options,
   } as const;
   const result = await compileApart(source, own);

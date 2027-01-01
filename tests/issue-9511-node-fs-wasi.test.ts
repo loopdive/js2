@@ -5,9 +5,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { outlineOf } from "../src/node-library/outline.js";
-import { SHIPPED_LIBRARY, WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { outlineOf } from "../src/node/library/outline.js";
+import { SHIPPED_LIBRARY, WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 describe("#9511 what a program holds of Node's library", () => {

@@ -3,7 +3,7 @@
  * (#9859) What a file asks for by a name that it spells: global names and modules. This reads the text as it stands, also
  * code that may never run, and follows no value.
  */
-import { isEqualityTest, isWrapperName, memberName, type WrapperNames } from "../cjs-wrapper-names.js";
+import { isEqualityTest, isWrapperName, memberName, type WrapperNames } from "../node/commonjs/cjs-wrapper-names.js";
 import { isTested } from "../compiler/typed-operations.js";
 import { isGlobalObjectName } from "../ir/analysis/object-flow/audit.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
