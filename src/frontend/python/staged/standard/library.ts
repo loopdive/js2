@@ -4,6 +4,7 @@ import { RE, RE_CASEFIX } from "../../../../stdlib/generated/python-re.js";
 import { RE_PARSER } from "../../../../stdlib/generated/python-re-parser.js";
 import { RE_COMPILER, RE_CONSTANTS } from "../../../../stdlib/generated/python-re-compiler.js";
 import { FILE_IO } from "../../../../stdlib/generated/python-file-io.js";
+import { UNRAISABLE } from "./unraisable.js";
 import { SOURCE_IO } from "./source-io.js";
 import { SRE } from "./regular-expressions.js";
 import { AST } from "../../../../stdlib/generated/python-ast.js";
@@ -58,6 +59,8 @@ import {
   IMPORT_ABC,
 } from "../../../../stdlib/generated/python-imports.js";
 import { LOCALE, SUBPROCESS, SELECTORS } from "../../../../stdlib/generated/python-processes.js";
+import { SOCKET } from "../../../../stdlib/generated/python-socket.js";
+import { SOCKET_CORE } from "./socket.js";
 import { SELECT } from "./select.js";
 import { OPCODE } from "./opcode.js";
 import { SIGNAL } from "./signal.js";
@@ -66,6 +69,7 @@ import { OPCODE_METADATA, OPCODE_PY } from "../../../../stdlib/generated/python-
 import { DIS } from "../../../../stdlib/generated/python-dis.js";
 import { POSIX_PATH, GENERIC_PATH, STAT } from "../../../../stdlib/generated/python-paths.js";
 import { ERRNO } from "./errno.js";
+import { IPADDRESS } from "../../../../stdlib/generated/python-ipaddress.js";
 import { EXCEPTIONS } from "./exceptions.js";
 import { OS, POSIX } from "./posix.js";
 import { RANDOM } from "./random.js";
@@ -86,7 +90,6 @@ export const OPTIONAL_ACCELERATORS: ReadonlySet<string> = new Set([
   "_posixsubprocess",
   "_bisect",
   "_heapq",
-  "_operator",
   "_pickle",
   "_stat",
   "posix._path_normpath",
@@ -120,6 +123,7 @@ def excepthook(exc_type, exc_value, tb, /):
     import traceback
     traceback.print_exception(exc_type, exc_value, tb)
 __excepthook__ = excepthook
+${UNRAISABLE}
 byteorder = "little"
 platform = "wasi"
 def getfilesystemencoding(): return "utf-8"
@@ -275,6 +279,8 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
   ["re._parser", { name: "re/_parser.py", text: RE_PARSER }],
   ["re._compiler", { name: "re/_compiler.py", text: RE_COMPILER }],
   ["re._constants", { name: "re/_constants.py", text: RE_CONSTANTS }],
+  ["socket", { name: "socket.py", text: SOCKET }],
+  ["_socket", { name: "_socket.py", text: SOCKET_CORE }],
   ["array", { name: "array.py", text: ARRAY }],
   ["binascii", { name: "binascii.py", text: BINASCII }],
   ["_opcode", { name: "_opcode.py", text: OPCODE }],
@@ -373,7 +379,15 @@ def release_lock():
   ["pickle", { name: "pickle.py", text: PICKLE + UNPICKLE }],
   ["copyreg", { name: "copyreg.py", text: COPYREG }],
   ["_compat_pickle", { name: "_compat_pickle.py", text: COMPAT_PICKLE }],
+  [
+    "_operator",
+    {
+      name: "_operator.py",
+      text: '__doc__="Operator helpers."\nimport _staged\ndef index(a, /): return _staged.index(a)\n',
+    },
+  ],
   ["operator", { name: "operator.py", text: OPERATOR }],
+  ["ipaddress", { name: "ipaddress.py", text: IPADDRESS }],
   ["struct", { name: "struct.py", text: STRUCT }],
   ["quopri", { name: "quopri.py", text: QUOPRI }],
   ...[...pythonFiles]

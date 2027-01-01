@@ -28,6 +28,7 @@ import {
 import { WORKER_THREADS_GLOBAL } from "../shared/contracts/thread-host.js";
 import { CONSOLE, GET_BUILTIN, isNamedBuiltin, PROCESS } from "./module-names.js";
 import { withConsoleAsNeeded } from "./node-console.js";
+import { withPerformanceAsNeeded } from "./node-performance.js";
 import { withStreamsAsNeeded } from "./node-web-streams.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
@@ -35,6 +36,7 @@ import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
 import { withScriptsVm } from "./vm-module.js";
+import { PERF_HOOKS, PERFORMANCE_CLASSES } from "../shared/contracts/performance-names.js";
 import { WEB_STREAM_CLASSES, WEB_STREAMS } from "../shared/contracts/web-stream-names.js";
 import { LIBRARY_FILE, moduleFile, OBJECT_URL_FILE, SCRIPTS_VM } from "../shared/contracts/node-library-files.js";
 import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
@@ -67,6 +69,7 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
     ["Buffer", BUFFER],
     ["URLPattern", "url"],
     ...[...WEB_STREAM_CLASSES.own, ...WEB_STREAM_CLASSES.lacking].map((name) => [name, WEB_STREAMS]),
+    ...["performance", ...PERFORMANCE_CLASSES].map((name) => [name, PERF_HOOKS]),
   ].map(([name, id]) => ({ name: name!, id: id!, member: name, statement: `import { ${name} } from` })),
 ];
 
@@ -287,7 +290,8 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const all = sources.flatMap(({ file, source }) =>
     nodeImports(source, file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
   );
-  const vm = withScriptsVm(withStreamsAsNeeded(withConsoleAsNeeded(all, texts), texts));
+  const asNeeded = [withConsoleAsNeeded, withPerformanceAsNeeded, withStreamsAsNeeded] as const;
+  const vm = withScriptsVm(asNeeded.reduce<typeof all>((rest, choose) => [...choose(rest, texts)], all));
   if ("what" in vm) {
     if (!options.unsupported) throw new Error(vm.what);
     options.unsupported(vm.what, vm.at);

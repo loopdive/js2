@@ -83,6 +83,16 @@ and matching discovery, execution and success counts. This preserves repeated
 IDs produced by class factories in test_abc. The direct target uses _py_abc
 for both factories because the optional C accelerator is unavailable.
 
+The direct runtime identifies itself as `js2`. For a separate, supplementary
+run, pass `--include-cpython-only` to `test:cpython:aot`. The driver temporarily
+makes `test.support.cpython_only` an identity decorator during the subject
+import, including its transitive imports. It restores the decorator before
+discovery. This enables extra tests without changing `sys.implementation`,
+the source files, other skip conditions or the ID comparison. Rows from
+this run carry `includeCPythonOnly: true`. Report these separately. For
+example, the ordinary `test.test_enumerate` result stays incomplete with
+14 implementation-specific skips even when the supplementary run passes.
+
 Known operations can run during staging. The counter measures successful
 execution through the direct compiler and cannot establish how much work
 remains in the emitted Wasm. Keep import-only probes, individual extracted

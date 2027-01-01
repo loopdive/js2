@@ -50,6 +50,7 @@ function* statement(machine: Machine, scope: Scope, at: Statement): Code {
   const { run } = machine;
   switch (at.kind) {
     case "expression":
+      if (at.value.kind === "yield" && !at.value.value && !at.value.isFrom) machine.bareYield = at;
       yield* resolving(machine, scope, at.value);
       return;
     case "assert": {
