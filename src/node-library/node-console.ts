@@ -7,14 +7,15 @@ import { CONSOLE, isAssignment } from "./module-names.js";
 import { globalsAsNeeded } from "./needed-globals.js";
 
 /** What js2's own lacks. The last three are the inspector's: Node's answers undefined, where js2's own ends the program. */
-const FURTHER: ReadonlySet<string> = new Set([
-  ..."Console clear count countReset dir dirxml group groupCollapsed groupEnd table time timeEnd timeLog trace".split(
-    " ",
-  ),
-  ..."profile profileEnd timeStamp".split(" "),
-]);
+const FURTHER_NAMES =
+  "Console clear count countReset dir dirxml group groupCollapsed groupEnd table time timeEnd timeLog trace " +
+  "profile profileEnd timeStamp";
+const FURTHER: ReadonlySet<string> = new Set(FURTHER_NAMES.split(" "));
 /** Calls on any object that say enough where the program hands its console on. Maps have `clear`, loggers `trace`. */
 const FURTHER_CALL = /\.\s*(?:countReset|dirxml|group|groupCollapsed|groupEnd|table|timeEnd|timeLog)\s*\(/;
+/** The same for reads of a property named `console`, as of `{ console }`. */
+const FURTHER_OF_PROPERTY = new RegExp(String.raw`\.\s*console\s*\??\.\s*(?:${FURTHER_NAMES.replaceAll(" ", "|")})\b`);
+const namesFurther = (text: string): boolean => FURTHER_CALL.test(text) || FURTHER_OF_PROPERTY.test(text);
 
 type Reading = "further" | "passed" | "replaced";
 
@@ -45,6 +46,6 @@ export const withConsoleAsNeeded = <Import extends NodeImport>(
     const sources = new Set(globals.map(({ source }) => source));
     const readings = new Set([...sources].flatMap((source) => allGlobalReads(source, CONSOLE).map(readingOf)));
     if (readings.has("replaced")) return false;
-    const isPassed = readings.has("passed") && texts.some((text) => FURTHER_CALL.test(text));
+    const isPassed = readings.has("passed") && texts.some(namesFurther);
     return isImported || readings.has("further") || isPassed;
   });

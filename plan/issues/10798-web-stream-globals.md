@@ -34,6 +34,8 @@ those of Node's `stream/web`, so `Readable.toWeb(…) instanceof ReadableStream`
   of a program come from Node's `stream/web` if one file uses a class that js2 lacks, imports `stream/web`, or hands
   streams to Node's modules (`toWeb`, `fromWeb`, `finished` and others). To ask `typeof TransformStream` alone does not count: packages do so, and
   Node's library costs about a minute of compile time. Then js2's own classes stay.
+- `src/node-library/node-console.ts`: a program that hands its console on as `{ console }` and reads what js2's own lacks
+  through it (`keep.console.profile`) gets Node's too. webpack's bundles do so. Under another name only calls count.
 - `src/node-library/needed-globals.ts`: the frame that this choice and the one of the console share, and
   `allGlobalReads` in `global-reads.ts`, which both now ask for the reads of a global.
 - `src/node-library/module-names.ts`: the name in `export { T as TransformStream }` or `import { TransformStream as T }`
