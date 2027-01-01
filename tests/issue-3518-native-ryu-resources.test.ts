@@ -241,7 +241,9 @@ describe("issued native Ryū resources", () => {
             expect(String.fromCharCode(...Array.from({ length }, (_, i) => readUnit(i)))).toBe(String(value));
           }
         const digits = instance.exports.digits as (value: number) => [bigint, number];
-        expect(digits(70)).toEqual([7n, 1]);
+        // An integer below 2^53 keeps its zeros, a larger number has its shortest digits.
+        expect(digits(70)).toEqual([70n, 0]);
+        expect(digits(7e20)).toEqual([7n, 20]);
         for (const value of corpus.admitted) {
           const length = formatValue(value);
           const result = String.fromCharCode(...Array.from({ length }, (_, i) => readUnit(i)));

@@ -44,7 +44,7 @@ import {
   units,
   writeOutputField,
 } from "./json-output-bodies.js";
-import { copyFlat } from "./string-unit-copy.js";
+import { copyFlat, WRITTEN_ONE_BY_ONE } from "./string-unit-copy.js";
 
 /** What the writer of a value answers: the value is not plain, its text is written, or it has none (`undefined`). */
 export const NOT_PLAIN = 0;
@@ -118,8 +118,6 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly toJsonKey: readonly NeutralInstr[];
   readonly findOwn: FuncHandle;
   readonly arrayIndex: FuncHandle;
-  /** `(f64) -> string`. */
-  readonly numberToString: FuncHandle;
   /** `(key) -> i32`: the hash of a property key, never 0. */
   readonly hashKey: FuncHandle;
   readonly value: FuncHandle;
@@ -172,12 +170,25 @@ const quoted = (
   out: number,
   text: readonly NeutralInstr[],
   around: readonly NeutralInstr[],
-): NeutralInstr[] => [
-  ...limitText(d, out, [...text, recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN)]),
+): NeutralInstr[] => {
+  const length: NeutralInstr[] = [...text, recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN)];
+  const write = (string: FuncHandle): NeutralInstr[] => [get(out), ...text, ...around, call(string)];
+  return [
+    ...limitText(d, out, length),
+    ...length,
+    n(WRITTEN_ONE_BY_ONE),
+    { op: "i32.gt_u" },
+    ifEmpty(write(d.longString), write(d.string)),
+  ];
+};
+
+/** `[] -> []`: the small integer that `value` pushes. */
+const smallInteger = (d: JsonPlainOperands, out: number, value: readonly NeutralInstr[]): NeutralInstr[] => [
   get(out),
-  ...text,
-  ...around,
-  call(d.string),
+  ...value,
+  objectAs(SMALL_INTEGER),
+  { op: "integer.unbox" },
+  call(d.integer),
 ];
 
 /**
@@ -201,10 +212,7 @@ export function buildJsonValue(d: JsonPlainOperands): Definition {
         [objectIs(d.strings.anyStrTypeIdx)],
         [...quoted(d, out, [get(value), objectAs(d.strings.anyStrTypeIdx)], [n(0), n(0)]), ...answer(WRITTEN)],
       ),
-      ...when(
-        [objectIs(SMALL_INTEGER)],
-        [get(out), get(value), objectAs(SMALL_INTEGER), { op: "integer.unbox" }, call(d.integer), ...answer(WRITTEN)],
-      ),
+      ...when([objectIs(SMALL_INTEGER)], [...smallInteger(d, out, [get(value)]), ...answer(WRITTEN)]),
       ...when(
         [objectIs(d.boxedNumberTypeIdx)],
         [
@@ -226,8 +234,7 @@ export function buildJsonValue(d: JsonPlainOperands): Definition {
           ifEmpty(written("null")),
           get(out),
           get(number),
-          call(d.numberToString),
-          call(d.append),
+          call(d.number),
           ...answer(WRITTEN),
         ],
       ),
@@ -333,11 +340,21 @@ export const memberValue = (
   d: JsonPlainOperands,
   at: Readonly<Record<"out" | "depth" | "start" | "separator" | "result", number>>,
   value: readonly NeutralInstr[],
-): NeutralInstr[] => [
-  ...nested(d, at, value),
-  ...equals(at.result, WITHOUT_TEXT),
-  ifEmpty<NeutralInstr>(writeOutputField(d, at.out, "length", [get(at.start)]), [n(COMMA), set(at.separator)]),
-];
+): NeutralInstr[] => {
+  const written: NeutralInstr[] = [n(COMMA), set(at.separator)];
+  return [
+    ...value,
+    objectIs(SMALL_INTEGER),
+    ifEmpty<NeutralInstr>(
+      [...smallInteger(d, at.out, value), ...written],
+      [
+        ...nested(d, at, value),
+        ...equals(at.result, WITHOUT_TEXT),
+        ifEmpty<NeutralInstr>(writeOutputField(d, at.out, "length", [get(at.start)]), written),
+      ],
+    ),
+  ];
+};
 
 /** `[] -> [i32]`: the end of an object whose next member would come after the unit in `separator`. */
 const closeObject = (d: JsonPlainOperands, out: number, separator: number): NeutralInstr[] => [
@@ -759,7 +776,7 @@ export function buildJsonQuotedKey(d: JsonPlainOperands): Definition {
       ...text,
       n(0),
       n(COLON),
-      call(d.string),
+      call(d.longString),
       ...outputText(d, out, data),
     ],
   };

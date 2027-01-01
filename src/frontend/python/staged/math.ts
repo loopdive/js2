@@ -4,6 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { asFloat } from "./wide-integers.js";
 import { toInteger } from "./arithmetic.js";
+import { common, isqrt } from "./math-integers.js";
 import { numericMethod } from "./number-conversions.js";
 import { bind, type Call } from "./builtins.js";
 import { raise } from "./errors.js";
@@ -12,7 +13,7 @@ import { membersOf } from "./iteration.js";
 import { operated } from "./operators.js";
 import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { bool, float, int, isNumber, isConstant, type ScalarType, type Value } from "./values.js";
+import { bool, float, int, isNumber, isConstant, typeName, type ScalarType, type Value } from "./values.js";
 
 /** `now`: the result for known numbers. */
 const calculation = (
@@ -51,7 +52,20 @@ const real = (
   });
 
 const whole = (name: string, cut: (value: number) => number): Signature<Call> =>
-  calculation(name, "int", 1, ([value], at) => toInteger(value!, cut, at));
+  takes(1, (run, [value], at) => {
+    const result = run.special(value!, "__" + name + "__", [], at);
+    if (result) return result;
+    // The inherited integer methods are exact, even beyond the precision of a double.
+    const raw = value?.kind === "instance" ? (value.scalarValue ?? value) : value!;
+    if (raw.kind === "wide" || raw.kind === "split integer" || raw.kind === "int") return raw;
+    if (raw.kind === "bool") return int(Number(raw.value));
+    if (name === "trunc" && !isNumber(raw))
+      return raise("TypeError", "type " + typeName(value!) + " doesn't define __trunc__ method", at);
+    const number = argument(run, isNumber(raw) ? raw : value!, at);
+    return number.kind === "dynamic"
+      ? calledLater(run.residual, "int", name, [number], "math")
+      : toInteger(Number(number.value), cut, at);
+  });
 
 const isPositive = (value: number): boolean => value > 0;
 
@@ -59,7 +73,7 @@ function argument(run: Evaluator, v: Value, at: Node) {
   const x = numericMethod(run, v, "__float__", at) ?? numericMethod(run, v, "__index__", at) ?? v;
   if (x.kind === "wide") return asFloat(x.value, at);
   if (isNumber(x)) return x;
-  return raise("TypeError", "must be real number", at);
+  return raise("TypeError", "must be real number, not " + typeName(v), at);
 }
 
 // Scale towards the desired binade in exact powers of two. Only the last multiplication may round.
@@ -85,6 +99,31 @@ const MATH: Readonly<Record<string, Signature<Call>>> = {
   exp: real("exp", Math.exp, () => true),
   fabs: real("fabs", Math.abs, () => true),
   floor: whole("floor", Math.floor),
+  gcd: common("gcd"),
+  lcm: common("lcm"),
+  isqrt,
+  isclose: takes(
+    2,
+    (run, [a, b], at, kwargs) => {
+      const given = [a!, b!, kwargs.get("rel_tol") ?? float(1e-9), kwargs.get("abs_tol") ?? float(0)].map((x) =>
+        argument(run, x, at),
+      );
+      if (!given.every(isConstant)) {
+        const { residual } = run;
+        const inputs = given.slice(0, 2).map((v) => residual.of(v));
+        const options = ["rel_tol", "abs_tol"].map((name, i) => ({ name, value: residual.of(given[i + 2]!) }));
+        return residual.hold("bool", residual.callOf("math", "isclose", inputs, options));
+      }
+      const [x, y, rel, abs] = given.map((v) => Number(v.value)) as [number, number, number, number];
+      if (rel < 0 || abs < 0) return raise("ValueError", "tolerances must be non-negative", at);
+      if (x === y) return bool(true);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return bool(false);
+      const diff = Math.abs(x - y);
+      return bool(diff <= Math.abs(rel * x) || diff <= Math.abs(rel * y) || diff <= abs);
+    },
+    "rel_tol",
+    "abs_tol",
+  ),
   isfinite: calculation("isfinite", "bool", 1, ([value]) => bool(Number.isFinite(value))),
   isnan: calculation("isnan", "bool", 1, ([x]) => bool(Number.isNaN(x))),
   isinf: calculation("isinf", "bool", 1, ([x]) => bool(Math.abs(x!) === Infinity)),
