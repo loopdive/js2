@@ -19,7 +19,7 @@ layer-budget-allow-middle:
   count: 120
   reason: "2027-01-01: where structs keep late properties, read-only fields and their order are new; step 3 of #10757"
 layer-budget-allow-built-ins:
-  count: 2
+  count: 3
   reason: "2027-01-01: a conversion needs the object and the place where its methods are looked up"
 ---
 

@@ -11,7 +11,7 @@ import type { Machine } from "./machine.js";
 import { type AbstractObject, isPrivate } from "./objects.js";
 import { onlyBuiltIn } from "./only-built-in.js";
 import { fieldNames, hasHolder } from "./sealed-layouts.js";
-import { isSeenOnceStored, lateNames, startOrderOf } from "./start-order.js";
+import { lateField, startOrderOf } from "./start-order.js";
 
 type PrintCall = ts.CallExpression & { readonly expression: ts.PropertyAccessExpression };
 
@@ -59,9 +59,8 @@ export interface PrintedFields {
 export function printedFields(object: AbstractObject): PrintedFields | undefined {
   const start = startOrderOf(object);
   const names = fieldNames(object);
-  if (!start || !names) return undefined;
-  const [late, ...others] = lateNames(object, names)!;
-  if (others.length > 0 || (late !== undefined && !isSeenOnceStored(object, late))) return undefined;
+  const told = names && lateField(object, names);
+  if (!start || !told) return undefined;
   const always = start.order.filter((name) => !isPrivate(name) && names.includes(name) && !start.hidden.has(name));
-  return { always, late, hasHolder: hasHolder(object) };
+  return { always, late: told.late, hasHolder: hasHolder(object) };
 }

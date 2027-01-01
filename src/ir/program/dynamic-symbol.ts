@@ -459,7 +459,10 @@ export const readProxySpecies = (
   present: (species: IrValueId) => Arm,
 ): Arm => readSpecies({ ...b, splitKinds: b.answeringProxies.splitKinds }, instr, ctor, absent, present);
 
-/** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. `holder`: where the lookup starts (`methodHolder`). */
+/**
+ * §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion.
+ * `holder`: where the lookup starts (`methodHolder`).
+ */
 export function exoticToPrimitive(
   b: ChainBuilders,
   program: LegalizationProgram,

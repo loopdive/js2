@@ -61,7 +61,7 @@ export class Cell extends Fact implements Known {
     return this.#open;
   }
 
-  /** (#10757) Keeps the texts apart only while they are few. */
+  /** (#10885) Keeps the texts apart only while they are few. */
   #blur(): void {
     const types = blurred(this.#types, this.growth.everywhere);
     if (types === this.#types) return;
@@ -236,7 +236,7 @@ export class AbstractObject {
   readonly #accesses = new Map<string, Set<ts.PropertyAccessExpression> | undefined>();
   /** The names that code stores otherwise than under a key in brackets. */
   readonly #spelled = new Set<string>();
-  /** (#10886) Properties for which its struct has no slot, so that they are with the elements. */
+  /** (#10886) Properties for which its struct has no slot, so that they are with the elements: `sealedLayouts` says which. */
   beside: ReadonlySet<string> = new Set();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
@@ -342,7 +342,10 @@ export class AbstractObject {
    */
   store(key: Key, value: Known, run?: Run, access?: ts.Node): void {
     if (this.#isOfElement(key)) return;
-    if (typeof key === "string") this.#noteAccess(key, access);
+    if (typeof key === "string") {
+      this.#noteAccess(key, access);
+      if (!access || !api.isElementAccessExpression(access)) this.#noteSpelled(key);
+    }
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (key === NUMBERED) this.#nameElements();
@@ -355,7 +358,10 @@ export class AbstractObject {
     const accesses = this.#accesses.has(name) ? this.#accesses.get(name) : new Set<ts.PropertyAccessExpression>();
     const isSpelled = access && api.isPropertyAccessExpression(access);
     this.#accesses.set(name, isSpelled ? accesses?.add(access) : undefined);
-    if ((access && api.isElementAccessExpression(access)) || this.#spelled.has(name)) return;
+  }
+
+  #noteSpelled(name: string): void {
+    if (this.#spelled.has(name)) return;
     this.#spelled.add(name);
     this.#state.changed();
   }
@@ -426,8 +432,7 @@ export class AbstractObject {
     if (before === at || before === "several") return;
     this.#definitions.set(name, before ? "several" : at);
     if (isReadOnly) this.#readOnly.add(name);
-    if (this.#readOnly.has(name)) this.#state.changed();
-    else this.progress.growth.count++;
+    this.#state.changed();
   }
 
   /**

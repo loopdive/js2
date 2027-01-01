@@ -16,8 +16,7 @@ type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 const isThroughSuper = ({ expression }: Access): boolean => expression.kind === api.SyntaxKind.SuperKeyword;
 
 const isOfThis = ({ expression }: Access): boolean =>
-  skipOuterExpressions(expression).kind === api.SyntaxKind.ThisKeyword ||
-  expression.kind === api.SyntaxKind.SuperKeyword;
+  skipOuterExpressions(expression).kind === api.SyntaxKind.ThisKeyword;
 
 export class Stores {
   /** The objects of every `with`. */
@@ -69,7 +68,7 @@ export class Stores {
   #storeUnder(key: Key, target: Access, given: Known, value: Known): void {
     // `this` can be an object whose constructor still has to define the property.
     const into =
-      typeof key !== "string" || isOfThis(target)
+      typeof key !== "string" || isOfThis(target) || isThroughSuper(target)
         ? given
         : keep(given, (type) => typeof type === "string" || !type.isReadOnly(key));
     this.evaluation.flow.store(into, key, value, target);

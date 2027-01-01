@@ -12,7 +12,7 @@ import { type AbstractObject, isIndexName, type OnlyAccessors } from "./objects.
 import type { ProgramFlow } from "./program-flow.js";
 import type { ArrayKind } from "./array-forms.js";
 import type { ProvenArrays } from "./proven-arrays.js";
-import { isPlainLiteral, lateNames, namesBeside } from "./start-order.js";
+import { isPlainLiteral, lateField, namesBeside } from "./start-order.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
@@ -82,13 +82,14 @@ export const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin
  * finds an accessor above.
  */
 export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
+  ownFields(object)?.filter((name) => !object.beside.has(name));
+
+/** (#10886) The same with those that a struct has beside it. */
+const ownFields = (object: AbstractObject): readonly string[] | undefined =>
   object
     .namesBesideElements()
     ?.filter(
-      (name) =>
-        !isIndexName(name) &&
-        !object.beside.has(name) &&
-        (object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name)),
+      (name) => !isIndexName(name) && (object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name)),
     );
 
 /** (#10751) The names under which a read finds more than the prototypes alone tell: fields, and accessors that get the object. */
@@ -167,7 +168,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   const instances = instancesOf(flow);
   const literals = literalsOf(flow);
   const printed = flow.conversions.printed();
-  for (const object of printed) object.beside = namesBeside(object, fieldNames(object) ?? []);
+  for (const object of printed) object.beside = namesBeside(object, ownFields(object) ?? []);
 
   const layout = (object: AbstractObject): SealedLayout | undefined => {
     const found = layouts.get(object);
@@ -202,7 +203,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
       continue;
     }
     const fields: Field[] = [];
-    const late = printed.has(object) && hasHolder(object) ? lateNames(object, fieldNames(object)!)?.[0] : undefined;
+    const late = printed.has(object) && hasHolder(object) ? lateField(object, fieldNames(object)!)?.late : undefined;
     layouts.set(object, { declaration, name, fields, beside: object.beside, late });
     pending.push(() => {
       for (const field of fieldNames(object)!) {

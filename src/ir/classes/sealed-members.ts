@@ -16,6 +16,7 @@ import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core
 import type { IrGlobalRef } from "../core/value-references.js";
 import { namedKey, readNamed, storeNamed } from "../dynamic/named-keys.js";
 import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { propertyErrorText } from "../program/dynamic-property-errors.js";
 import { emitThrowTypeErrorAlways } from "../realm/throw-type-error.js";
 import { holderOr, prototypeOfInstance, prototypeOr, prototypeSlot } from "./element-holders.js";
 import { throwUnlessInstance } from "./present-values.js";
@@ -260,7 +261,7 @@ export class SealedMember implements MemberSite {
     const from = (index: number): void => {
       const place = places[index];
       if (!place) {
-        // (#9589) An instance without a place has a getter alone, which lets nothing be stored.
+        // The property is with the elements, or (#9589) has a getter alone, which lets nothing be stored.
         const isKeptBeside = receivers.some(({ layout }) => layout.beside.has(key));
         set(isKeptBeside ? holderOr(builder, receiver, this.shapes, receivers) : this.prototypeOf(builder, receiver));
         return;
@@ -272,7 +273,7 @@ export class SealedMember implements MemberSite {
           return;
         }
         if (place.isReadOnly && !this.access.isFirstStore) {
-          const error = `Cannot assign to read only property '${key}' of object`;
+          const error = propertyErrorText({ access: "assign", kind: "object" }, key);
           if (!sloppy) emitThrowTypeErrorAlways(builder, error, REALM_TYPE_ERROR);
           return;
         }

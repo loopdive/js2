@@ -10,10 +10,6 @@ export const VALUE_OF = "Object.prototype.valueOf";
 /** The conversion methods that do not look into the object they get. */
 const BUILT_IN: ReadonlySet<unknown> = new Set([VALUE_OF, "Object.prototype.toString"]);
 
-/** Whether neither the instance nor a prototype can have a `Symbol.toPrimitive`. */
-export const hasNoSymbol = (instance: AbstractObject): boolean =>
-  [...instance.chain()].every((above) => above.namesBesideElements()?.includes(SYMBOL) === false);
-
 /**
  * (#10199) Whether a conversion finds its methods from the prototype on (`program/sealed-method-holder.ts`): the
  * instance has none of its own, no getter runs, which would get the prototype as `this`, and no built-in one reads the

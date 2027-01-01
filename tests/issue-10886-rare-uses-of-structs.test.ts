@@ -113,17 +113,14 @@ describe("#10886 the conversion to a primitive", () => {
     ]));
 
   it.each([
-    ["Symbol.toPrimitive", `[Symbol.toPrimitive](hint) { return hint === "number" ? this.x : hint; }`],
-    ["Symbol.toStringTag", `get [Symbol.toStringTag]() { return "T" + this.x; }`],
-  ])("asks %s", (_name, member) =>
-    check(program(`out.push(p * 2, p + "", ${"`${q}`"});`, converting(member)), expect.anything()),
+    ["Symbol.toPrimitive", `[Symbol.toPrimitive](hint) { return hint === "number" ? this.x : hint; }`, ["P"]],
+    ["Symbol.toStringTag", `get [Symbol.toStringTag]() { return "T" + this.x; }`, []],
+  ])("asks %s", (_name, member, sealed) =>
+    check(program(`out.push(p * 2, p + "", ${"`${q}`"});`, converting(member)), sealed),
   );
 
   it("asks a text under Symbol.toStringTag", () =>
-    check(
-      program(`P.prototype[Symbol.toStringTag] = "T"; out.push(p + "", ${"`${q}`"});`, converting("")),
-      expect.anything(),
-    ));
+    check(program(`P.prototype[Symbol.toStringTag] = "T"; out.push(p + "", ${"`${q}`"});`, converting("")), []));
 });
 
 const PRINTED: readonly (readonly [name: string, source: string])[] = [
