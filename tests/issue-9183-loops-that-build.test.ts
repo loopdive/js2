@@ -202,6 +202,25 @@ describe("#9183 a loop that builds something", () => {
     }
   });
 
+  it.each([0, 3])("checks a region at the collection limit with %i retained boxes", (kept) => {
+    const limit = 3 * BATCH;
+    const { run, collected } = instance(limit);
+    expect(run(3, kept)).toBe(kept);
+    if (kept) expect(collected.value).toBeGreaterThan(limit);
+    else expect(collected.value).toBe(limit);
+  });
+
+  it("uses only the collection delay after a region had to stay at the limit", () => {
+    const { run, patience, due } = instance(3 * BATCH);
+    const first = instance(3 * BATCH);
+    first.patience.value = 4 * BATCH;
+    expect(first.run(1, 1)).toBe(1);
+    patience.value = 4 * BATCH;
+    expect(run(2, 2)).toBe(2);
+    expect(patience.value).toBe(2 * BATCH);
+    expect(due.value).toBe(first.due.value);
+  });
+
   it("tries nothing in a run that allocates less than a batch", () => {
     const { run, due } = instance();
     expect(run(0, 0)).toBe(0);
