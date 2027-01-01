@@ -4,7 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { type Slice, typeName, type Value } from "./values.js";
+import { int, type Slice, typeName, type Value } from "./values.js";
 
 /** Py_ssize_t on the 32-bit Python target. Slice endpoints are clipped separately. */
 export const MAX_SSIZE = 0x7fff_ffff;
@@ -16,12 +16,22 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
   run.special(value, "__index__", [], at) ?? value;
 
+/** operator.index, range and integer base conversion require an integer result. */
+export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {
+  const given = indexOf(run, value, at);
+  const bound = given.kind === "instance" && given.scalarValue?.kind === "int" ? given.scalarValue : given;
+  if (bound.kind === "bool") return int(Number(bound.value));
+  if (bound.kind === "int" || bound.kind === "wide" || (bound.kind === "dynamic" && bound.type === "int")) return bound;
+  if (value.kind === "instance" && value.type.find("__index__"))
+    return raise("TypeError", "__index__ returned non-int (type " + typeName(given) + ")", at);
+  return raise("TypeError", error ?? "'" + typeName(value) + "' object cannot be interpreted as an integer", at);
+}
+
 /** CPython converts both C int and long to signed 32-bit values on WASI. */
 export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
-  const x = indexOf(run, value, at);
+  const x = requireIndex(run, value, at, error);
   if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
-  if (x.kind === "int" || x.kind === "bool" || x.kind === "wide") return Number(x.value);
-  return raise("TypeError", x === value ? error : "__index__ returned non-int (type " + typeName(x) + ")", at);
+  return Number(x.value);
 }
 
 export function cInteger(

@@ -23,7 +23,7 @@ it.each([
   ],
   ["a deque as a key", `${DEQUE}print({deque([1])})`, /deque\[int\] as the type of an element/],
   ["another operator", `${DEQUE}q = deque([1])\nq -= 1`, /line 3, .*'-=' on a deque is not supported/],
-  ["the class as a value", `${DEQUE}print(deque)`, /the name 'deque' is not defined/],
+  ["the class as a value", `${DEQUE}print(deque)`, /'deque' is not supported as a value/],
   ["another meaning for the name", `${DEQUE}deque = 1`, /'deque' is defined twice/],
   ["a name of typing without its import", "x: Optional[int] = None", /'Optional' is not imported/],
   [

@@ -13,7 +13,6 @@ import type { NativeSourceClosureRequirements } from "./native-source-closure-re
 import {
   occurrenceAt,
   occurrencesOfKind,
-  occurrenceBuffer,
   indexNativeStringValueOwners,
   type NativeStringValueOwnerIndex,
 } from "./native-string-value-demands.js";
@@ -53,7 +52,8 @@ function literalKey(value: IrValueId, definitions: NativeValueDefinitions): stri
   return instruction?.kind === "string.const" ? instruction.value : undefined;
 }
 function sameBuffer(access: NativeObjectAccessRequirements, left: number, right: number): boolean {
-  return occurrenceBuffer(access.demands, left) === occurrenceBuffer(access.demands, right);
+  const { bufferIndices } = access.demands.occurrences;
+  return bufferIndices.at(left) === bufferIndices.at(right);
 }
 function before(access: NativeObjectAccessRequirements, left: number, right: number): boolean {
   return (
@@ -67,7 +67,7 @@ function prefixGap(access: NativeObjectAccessRequirements, creation: number, get
   if (!before(access, creation, get)) return "creation/Get needs its authenticated control-flow order";
   const start = occurrenceAt(access.demands, creation)!,
     end = occurrenceAt(access.demands, get)!;
-  const buffer = access.demands.buffers[start.bufferIndex]!;
+  const buffer = access.demands.buffers.at(start.bufferIndex)!;
   if (buffer.root.kind !== "block" || buffer.path) return "nested ordinary Get needs its control/effect join";
   for (const instruction of buffer.instructions.slice(start.instructionIndex + 1, end.instructionIndex)) {
     const ordinary = feature(instruction);
@@ -256,7 +256,7 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
       const population: { get: number | undefined; resultType: IrType | null }[] = [];
       const rows = occurrencesOfKind(access.demands, INTENT_KINDS, owner.unitId, index);
       for (const { occurrence, bufferIndex, instruction } of rows) {
-        const buffer = access.demands.buffers[bufferIndex]!;
+        const buffer = access.demands.buffers.at(bufferIndex)!;
         if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
         const intent = projectedIntent(instruction, types);
         if (!intent) continue;

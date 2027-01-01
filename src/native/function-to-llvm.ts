@@ -8,6 +8,7 @@
 
 import type { BranchHint } from "../emit/branch-hint-section.js";
 import { GC, OP, SIMD } from "../emit/opcodes.js";
+import type { GlobalWalks } from "./global-walks.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -40,6 +41,7 @@ import {
 
 /** What a function has to know about the module around it. */
 export interface ModuleNames {
+  readonly walks?: GlobalWalks;
   readonly module: NativeModule;
   readonly inlineSites: ReadonlySet<number> | undefined;
   readonly machine: Machine;
@@ -657,12 +659,10 @@ class FunctionTranslation {
       case OP.global_get: {
         const index = this.#code.u32();
         const { type } = module.globals[index]!;
-        const constant = this.#names.constant(index);
-        if (constant !== undefined) {
-          this.#push(type, constant);
-          return;
-        }
-        this.#pushNew(type, this.#machine.read(this.#global(index), type));
+        const walk = this.#names.walks?.read(this.#names, this.#index, this.#code, index);
+        if (walk) this.#emit(walk);
+        else
+          this.#push(type, this.#names.constant(index) ?? this.#define(this.#machine.read(this.#global(index), type)));
         return;
       }
       case OP.global_set: {

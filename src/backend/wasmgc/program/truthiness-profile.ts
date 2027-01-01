@@ -4,6 +4,7 @@ import { anyValueTruth } from "../../../runtime/wasmgc/values/primitive-layouts.
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -153,6 +154,19 @@ function guard(types: Carriers, kind: FastCase | "null", get: NeutralInstr, miss
   ];
 }
 
+/** The closed carrier consumed by both static and profile-guided truth tests. */
+export function truthInput(signature?: TypeDef) {
+  if (
+    signature?.kind !== "func" ||
+    signature.params.length !== 1 ||
+    signature.results.length !== 1 ||
+    signature.results[0]?.kind !== "i32"
+  )
+    return;
+  const input = signature.params[0];
+  return input?.kind === "eqref" || input?.kind === "anyref" ? input : undefined;
+}
+
 /** Map or specialize remaining physical calls to the authenticated native
  * ToBoolean helper. A request changes only these uses, never the SSA value. */
 export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, mod: M): M {
@@ -163,17 +177,8 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
   const matcher = directCallMatcher(mod);
   const signatures = indexPhysicalTypes(mod.types).entries;
   const toBoolean = mod.functions[check];
-  const signature = toBoolean && signatures[toBoolean.typeIdx]?.definition;
-  const input = signature?.kind === "func" ? signature.params[0] : undefined;
-  if (
-    !toBoolean ||
-    (input?.kind !== "eqref" && input?.kind !== "anyref") ||
-    signature?.kind !== "func" ||
-    signature.params.length !== 1 ||
-    signature.results.length !== 1 ||
-    signature.results[0]?.kind !== "i32"
-  )
-    return mod;
+  const input = truthInput(toBoolean && signatures[toBoolean.typeIdx]?.definition);
+  if (!input) return mod;
   const candidates = new Map<number, number>();
   const present = options.ranked && new Map<string, Set<number>>();
   for (const [index, fn] of mod.functions.entries()) {

@@ -95,6 +95,7 @@ function closureOf(fn: FunctionObject) {
       body,
       free,
       fileName: fn.scope.module.fileName,
+      sourceText: fn.scope.module.code?.sourceText,
     };
     codes.set(definition, code);
   }
