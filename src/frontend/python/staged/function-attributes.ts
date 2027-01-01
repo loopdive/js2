@@ -179,11 +179,17 @@ const common =
 const specific =
   "annotate annotations builtins closure code defaults dict globals kwdefaults module name qualname type_params";
 
+export const objectNames = common
+  .split(" ")
+  .filter((n) => n !== "get" && n !== "call")
+  .map((n) => "__" + n + "__");
+const codeFields =
+  "__replace__ _co_code_adaptive _varname_from_oparg co_argcount co_branches co_cellvars co_code co_consts co_exceptiontable co_filename co_firstlineno co_flags co_freevars co_kwonlyargcount co_lines co_linetable co_lnotab co_name co_names co_nlocals co_positions co_posonlyargcount co_qualname co_stacksize co_varnames replace";
+export function codeDirectory(): ListObject {
+  return new ListObject([...objectNames, ...codeFields.split(" ")].sort().map(str));
+}
+
 export function suspensionNames(name: string): string[] {
-  const names = common
-    .split(" ")
-    .filter((n) => n !== "get" && n !== "call")
-    .map((n) => "__" + n + "__");
   const metadata = "__class_getitem__ __del__ __name__ __qualname__ ";
   const sync = "__iter__ __next__ close send throw";
   const fields =
@@ -196,7 +202,7 @@ export function suspensionNames(name: string): string[] {
           : name === "coroutine_wrapper"
             ? sync
             : sync + " __await__";
-  return [...names, ...fields.split(" ")];
+  return [...objectNames, ...fields.split(" ")];
 }
 export function suspensionDirectory(name: string): ListObject {
   return new ListObject(suspensionNames(name).sort().map(str));

@@ -2,6 +2,7 @@
 /** Small modules of Python's library, each with the part that libraries ask for. */
 import { CONTEXT_MANAGERS, COPY_MODULE } from "../../../../stdlib/generated/python-collections.js";
 import { WEAKREF } from "./weakref.js";
+import { SINGLE_DISPATCH } from "../../../../stdlib/generated/python-dispatch.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
 import { CACHED_PROPERTY, ORDERING } from "../../../../stdlib/generated/python-introspection.js";
@@ -58,6 +59,10 @@ def reduce(function, iterable, *initial):
     for value in values:
         result = function(result, value)
     return result
+
+from types import MappingProxyType, UnionType
+from abc import get_cache_token
+${SINGLE_DISPATCH}
 `;
 
 const ITERTOOLS = `
@@ -247,6 +252,9 @@ class _Sample:
         pass
 MethodType = type(_Sample().method)
 MemberDescriptorType = type(_Sample.member)
+class _Storage: pass
+GetSetDescriptorType = type(_Storage.__dict__["__dict__"])
+del _Storage
 del _Sample
 
 class MappingProxyType:

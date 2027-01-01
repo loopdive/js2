@@ -9,6 +9,7 @@ import type { Evaluator } from "./evaluator.js";
 import { tracebackOf } from "./tracebacks.js";
 import { contained, exceptionOf } from "./exceptions.js";
 import { iteratorOf, MAX_PASSES } from "./iteration.js";
+import { matcher } from "./patterns.js";
 import { isKnownTrue, operated } from "./operators.js";
 import { resolving, suspends, asyncIterator, asyncNext } from "./resumable.js";
 import type { Scope } from "./scope.js";
@@ -77,6 +78,25 @@ function* statement(machine: Machine, scope: Scope, at: Statement): Code {
         changedInPlace(run, at.operator, old, value, at) ??
           operated(run, at.operator, old, value, at, at.operator + "="),
       );
+      return;
+    }
+    case "match": {
+      const subject = yield* resolving(machine, scope, at.subject);
+      const match = matcher<boolean>(run, scope, subject, (test, yes, no, site) =>
+        isKnownTrue(run, test, site) ? yes() : no(),
+      );
+      for (const item of at.cases) {
+        if (
+          !match(
+            item.pattern,
+            () => true,
+            () => false,
+          )
+        )
+          continue;
+        if (item.guard && !isKnownTrue(run, yield* resolving(machine, scope, item.guard), item.guard)) continue;
+        return yield* block(machine, scope, item.body);
+      }
       return;
     }
     case "if":
@@ -207,7 +227,12 @@ function* managed(machine: Machine, scope: Scope, at: StatementOf<"with">, index
   let end: Completion;
   try {
     if (item.target) assign(run, scope, item.target, value);
-    end = yield* protectedBody(run, managed(machine, scope, at, index + 1), at);
+    machine.exits.push(exit);
+    try {
+      end = yield* protectedBody(run, managed(machine, scope, at, index + 1), at);
+    } finally {
+      machine.exits.pop();
+    }
   } catch (e) {
     if (!(e instanceof Raised)) throw e;
     const ex = exceptionOf(run, e);

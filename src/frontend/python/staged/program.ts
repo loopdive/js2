@@ -30,6 +30,8 @@ import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule, typedModule } from "./support.js";
+import { recordBuiltins } from "./python-names.js";
+import { clearTypeDescriptors } from "./slots.js";
 import { FileScope } from "./scope.js";
 import { OPTIONAL_ACCELERATORS, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
@@ -125,7 +127,8 @@ export function evaluation({
     const { module, scope } = open(name, file.name, isLibrary);
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
-    if (file === ORIGINALS.get(name)) {
+    const original = file === ORIGINALS.get(name);
+    if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
     }
@@ -135,7 +138,7 @@ export function evaluation({
       run.inFile(scope, at, () => {
         let body: readonly Statement[];
         try {
-          body = (isLibrary ? libraryCode : parse)(text);
+          body = (isLibrary || original ? libraryCode : parse)(text);
         } catch (error) {
           if (!(error instanceof PythonSyntaxError) || isLibrary || name === "__main__") throw error;
           sourceError(run, error, text, file.name, "exec", at);
@@ -197,6 +200,7 @@ export function evaluation({
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));
     }
     if (name === "sys" && library) {
+      run.heap.set(module.cells, "_clear_type_descriptors", clearTypeDescriptors(run));
       run.heap.set(module.cells, "modules", run.publishModules());
       run.heap.set(module.cells, "getrefcount", getRefcount(run));
       for (const field of ["exc_info", "exception"])
@@ -268,6 +272,7 @@ export function evaluation({
   for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
   for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
   modules.set("_struct_ops", structOps(run));
+  recordBuiltins(run.importModule("builtins", START).cells);
   modules.set("_codecs", codecModule(run));
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(

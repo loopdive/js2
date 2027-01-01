@@ -59,6 +59,8 @@ export class Machine {
   private count = 0;
   private refused?: PythonCompileError;
   private handled: Raised[] = [];
+  /** Bound exit methods on the suspended frame's value stack. */
+  readonly exits: Value[] = [];
   bareYield?: Node;
   running = false;
   finished = false;

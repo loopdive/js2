@@ -241,7 +241,10 @@ export class ClassObject {
   }
 
   find(name: string): Value | undefined {
-    for (const { cells } of this.order) if (cells.has(name)) return cells.get(name);
+    for (const { cells } of this.order) {
+      const value = cells.get(name);
+      if (value) return value;
+    }
     return undefined;
   }
 }
@@ -303,6 +306,7 @@ export class Slot extends Instance {
     type: ClassObject,
     readonly owner: ClassObject,
     readonly member: string,
+    readonly getter?: (self: Instance, at: Node) => Value,
   ) {
     super(type);
   }

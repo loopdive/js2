@@ -4,7 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { visible, forReleased } from "./lifetimes.js";
-import { bool, Cells, Instance, NONE, type Value } from "./values.js";
+import { bool, Cells, Instance, isType, NONE, type Value } from "./values.js";
 
 const references = new WeakMap<Value, Instance>();
 const targets = new WeakMap<Instance, Value>();
@@ -13,7 +13,7 @@ export function weakReference(run: Evaluator, cls: Value, target: Value, callbac
   if (cls.kind !== "class" || cls.name !== "ReferenceType" || !cls.isFromLibrary)
     return refuse("subclassing weakref.ref is not supported", at);
   if (
-    target.kind !== "class" &&
+    !isType(target) &&
     target.kind !== "function" &&
     target.kind !== "method" &&
     !(target.kind === "dict" && target.attributes) &&

@@ -4,6 +4,7 @@ import { refuse } from "../diagnostics.js";
 import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
+import { instanceAttribute } from "./attributes.js";
 import { reprOf } from "./text.js";
 import { reduceObject } from "./reduce.js";
 import { raiseInstance } from "./exceptions.js";
@@ -96,6 +97,14 @@ function descriptorOn(self: Value, name: string): Value | undefined {
 
 const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplemented")!);
 const OF_OBJECT: Methods = {
+  __getattribute__: takes(2, (run, [self, attr], at) => {
+    const name = nameIn(attr, at);
+    if (self?.kind !== "instance") return refuse("object.__getattribute__ requires an instance here", at);
+    return (
+      instanceAttribute(run, self, name, at) ??
+      raise("AttributeError", `'${typeName(self)}' object has no attribute '${name}'`, at)
+    );
+  }),
   __lt__: unordered,
   __le__: unordered,
   __gt__: unordered,
