@@ -67,6 +67,11 @@ const PROGRAMS: readonly Program[] = [
     "const a = p.x > 5 ? [1] : null; return thrown(() => a.reverse().length) + thrown(() => a.fill(1).length);",
     ["[1]"],
   ],
+  [
+    "arguments that `reverse` ignores",
+    "const a = [1, 2]; let n = 0; a.push(4); a.reverse(n++, a.push(5)); return n + all(a);",
+    [],
+  ],
 ];
 
 describeArrays("#10831 reverse and fill of proven arrays", PROGRAMS);

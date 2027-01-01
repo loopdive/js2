@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9888) The arrays that take the elements of proven ones: by `slice` and `concat`, and by `...` in a literal. */
 import { ts } from "../../ts-api.js";
+import { emitRelativePlaces } from "../array-methods/relative-index.js";
 import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import { iteratedArray, throwsForNullish } from "./proven-array-iteration.js";
 import { type ElementRange, GrowingArray, type ProvenArray, when } from "./proven-array-forms.js";
-import { number, numberKey, relativeRange } from "./proven-array-keys.js";
+import { number, numberKey } from "./proven-array-keys.js";
 import { growingArray, provenArray } from "./proven-array-views.js";
 import { type ArraySource, arrayToFill, growingStruct, growingVector } from "./proven-array-making.js";
 import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
@@ -25,7 +26,7 @@ export function sliceArray(
 ): IrValueId {
   const array = provenArray(builder, receiver, known, shapes);
   const places = call.arguments.map((argument) => numberOf(builder, value(argument), false));
-  return partOf(builder, array, known, relativeRange(builder, places, array.length()), known.made, shapes);
+  return partOf(builder, array, known, emitRelativePlaces(builder, places, array.length()), known.made, shapes);
 }
 
 /** Gives `store` each of the `count` elements from `start` on, by its distance from there, and no hole. */
