@@ -7,13 +7,15 @@ import { RE_FLAGS } from "../../../runtime/contracts/regexp-bytecode.js";
 import { ts as api } from "../../../ts-api.js";
 import {
   ARRAY,
-  From,
   BOOLEAN,
   canBeArray,
+  CHARACTER,
+  From,
   isArray,
   isNothing,
   isNullish,
   isNumber,
+  hasText,
   isPrimitive,
   join,
   keep,
@@ -28,11 +30,11 @@ import {
   openPart,
   ownObjects,
   PROTOTYPE_OWNERS,
+  Reason,
   STRING,
   type Type,
   UNDEFINED,
   WHOLE,
-  Reason,
 } from "./known.js";
 import {
   type AbstractObject,
@@ -337,7 +339,7 @@ export class BuiltIns {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
     }
-    if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
+    if (hasText(from)) this.machine.store(into, INDEX, CHARACTER);
     this.machine.leadingKeys.lose(from);
     if (from.open) this.machine.store(into, ANY, from);
   }

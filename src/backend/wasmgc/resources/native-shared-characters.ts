@@ -18,10 +18,9 @@ export function reserveSharedCharacters(
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   const type = tx.reserveType(key + ":table", createSharedCharactersType(strings));
   const global = tx.reserveGlobal(key, key, { kind: "ref", typeIdx: type.typeIndex }, false);
-  const units = { kind: "ref", typeIdx: strings.nativeStrDataTypeIdx } as const;
   const text = tx.reserveFunction(key + ":text", key + ":text", {
-    params: [units, { kind: "i32" }],
-    results: [{ kind: "externref" }],
+    params: [{ kind: "i32" }],
+    results: [{ kind: "ref", typeIdx: strings.anyStrTypeIdx }],
   });
   return { strings, type, global, text };
 }

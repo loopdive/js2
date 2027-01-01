@@ -78,6 +78,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.built-in-name": CONSTANT,
   // Strings never change, and one that is still being filled (`string-buffer-put`) is not read before it is done.
   "js.object.string-char-code-at": CONSTANT,
+  "js.object.text-of-unit": CONSTANT,
   "js.object.string-is-flat": CONSTANT,
   "js.object.string-flatten": CONSTANT,
   "js.object.flat-string-unit": CONSTANT,

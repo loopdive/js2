@@ -93,6 +93,8 @@ export const INT32 = only("int32");
  */
 export const WHOLE = only("whole");
 export const STRING = only("string");
+/** (#10985) A text of at most one code unit; it can stand next to "string", which covers it. */
+export const CHARACTER = only("character");
 export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
@@ -102,6 +104,8 @@ export const LEADING_KEYS = ["__proto__", "constructor"] as const;
 export type LeadingKey = (typeof LEADING_KEYS)[number];
 /** (#9698) What such a key and a text can have to do with each other: the text is all of it, has more around it, or less. */
 export type Share = "all" | "around" | "piece";
+/** The types one of which each text has, whatever else its type says of it. */
+export const isPlainText = (type: Type): boolean => type === "string" || type === "character";
 /** The types that a text has beside "string" where it can be one of these. */
 const LEADING_TEXTS: ReadonlyMap<Type, { readonly key: LeadingKey; readonly share: Share }> = new Map(
   LEADING_KEYS.flatMap((key) =>
@@ -110,7 +114,9 @@ const LEADING_TEXTS: ReadonlyMap<Type, { readonly key: LeadingKey; readonly shar
 );
 export const leadingText = (key: LeadingKey, share: Share = "all"): Known => only("string", `${share} "${key}"`);
 export const leadingOf = (type: Type) => LEADING_TEXTS.get(type);
-export const isText = (type: Type): boolean => type === "string" || LEADING_TEXTS.has(type);
+export const isText = (type: Type): boolean => isPlainText(type) || LEADING_TEXTS.has(type);
+/** Whether the value can be a text, as far as it is known. */
+export const hasText = ({ types }: Known): boolean => [...types].some(isPlainText);
 /** What is known of the value, where nobody asks which text it is. */
 export const withoutLeadingTexts = (known: Known): Known =>
   [...known.types].some((type) => LEADING_TEXTS.has(type)) ? keep(known, (type) => !LEADING_TEXTS.has(type)) : known;
@@ -120,6 +126,7 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
   "int32",
   "whole",
   "string",
+  "character",
   "boolean",
   "undefined",
   "null",

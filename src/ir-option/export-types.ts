@@ -9,7 +9,7 @@
  */
 import type { MultiTypedAST } from "../checker/index.js";
 import { ANY, FOUND_TYPES, promiseOf, VOID } from "../checker/own-types.js";
-import { isNumber, join, type Known, objectsOf, type Type } from "../ir/analysis/object-flow/known.js";
+import { isNumber, isPlainText, join, type Known, objectsOf, type Type } from "../ir/analysis/object-flow/known.js";
 import { PROMISE } from "../ir/analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
 import { programModules } from "../ir/analysis/object-flow/program-modules.js";
@@ -186,7 +186,7 @@ function scalarAnswer({ types, open }: Known, checker: ts.TypeChecker, expected:
   if (!open && values.length === 0) return { type: checker.getVoidType() };
   if (!open && values.every(isNumber)) return { type: checker.getNumberType(), mayBeAbsent };
   if (!open && !mayBeAbsent && values.every((type) => type === "boolean")) return { type: checker.getBooleanType() };
-  if (!open && !mayBeAbsent && values.every((type) => type === "string")) return { type: checker.getStringType() };
+  if (!open && !mayBeAbsent && values.every(isPlainText)) return { type: checker.getStringType() };
   const isUntyped = (expected.flags & ts.TypeFlags.Any) !== 0;
   return { type: isUntyped && values.some(isNumber) ? checker.getNumberType() : expected, mayAnswerOther: true };
 }

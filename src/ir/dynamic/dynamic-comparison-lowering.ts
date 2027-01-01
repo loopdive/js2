@@ -9,6 +9,7 @@
 import { ts } from "../../ts-api.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { orderOfCharacters } from "../classes/sealed-characters.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { asVal, irVal, type IrType, type IrValueId } from "../nodes.js";
 import {
@@ -83,6 +84,8 @@ export function tryLowerDynamicRelational(
 ): IrValueId | null {
   const relational = relationalOperator(op);
   if (relational === undefined) return null;
+  const ordered = orderOfCharacters(host.builder, relational.sign, lhs, rhs);
+  if (ordered !== undefined) return ordered;
   const helper = (l: IrValueId, r: IrValueId): IrValueId => {
     const result = host.builder.emitCall(irRuntimeFuncRef(relational.helper), [l, r], BOOL);
     if (result === null) {
@@ -123,6 +126,8 @@ export function emitStringRelational(
   host: FunctionObjectLoweringHost,
 ): IrValueId {
   const relational = relationalOperator(op)!;
+  const ordered = orderOfCharacters(host.builder, relational.sign, lhs, rhs);
+  if (ordered !== undefined) return ordered;
   const sign = onPreparedDynamicLane(host)
     ? host.builder.emitIntrinsic("js.value.string_compare", [lhs, rhs])
     : host.builder.emitCall(irIntrinsicFuncRef(IR_STRING_COMPARE_FN), [lhs, rhs], I32);

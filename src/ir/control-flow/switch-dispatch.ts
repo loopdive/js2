@@ -10,6 +10,7 @@
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { keepDynamic } from "../classes/sealed-locals.js";
+import { characterOf, contentOfLiteral } from "../classes/sealed-characters.js";
 import { sameKnown } from "../classes/sealed-values.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
@@ -19,7 +20,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { unmatchedI32 } from "../core/switch-table.js";
-import { numericCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
+import { numericCaseTestValue, stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
 import { clauseMatch } from "./switch-clause-match.js";
 import { dispatchText } from "./switch-on-texts.js";
 
@@ -65,6 +66,8 @@ export function switchDiscriminant(
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
   const indexes = stmt.caseBlock.clauses.map((clause, k) => (ts.isCaseClause(clause) ? k : null));
+  const character = kind === "string" ? characterOf(host.builder, disc) : undefined;
+  if (character) return { disc: character.content, tests: stmt.caseBlock.clauses.map(contentOfTest) };
   if (kind === "string" && discKind === "string")
     return { disc: dispatchText(disc, stmt, host.builder), tests: indexes };
   const literals = numericTests(stmt);
@@ -91,6 +94,10 @@ export function switchDiscriminant(
     );
   return demoteToLegacy("body-shape-rejected", `ir/from-ast: switch disc must lower to i32/f64 in ${host.funcName}`);
 }
+
+/** (#10985) What the test of a clause, a text, counts as where the discriminant is one character. */
+const contentOfTest = (clause: ts.CaseOrDefaultClause): number | null =>
+  ts.isCaseClause(clause) ? contentOfLiteral(stringCaseTestValue(clause.expression)!) : null;
 
 const numericTests = (stmt: ts.SwitchStatement): (number | null)[] =>
   stmt.caseBlock.clauses.map((clause) => (ts.isCaseClause(clause) ? numericCaseTestValue(clause.expression) : null));

@@ -13,6 +13,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { CallLimit } from "./call-limit.js";
 import { Fact, type Growth } from "./facts.js";
 import {
+  CHARACTER,
   isPrimitive,
   isText,
   join,
@@ -189,6 +190,7 @@ export class LeadingKeys {
    * whole key as a text, those near it count.
    */
   ofText(text: string): Known {
+    if (text.length < 2) return CHARACTER;
     if (!this.areFollowed) return STRING;
     for (const key of LEADING_KEYS)
       if (text === key) this.give(key, "open");

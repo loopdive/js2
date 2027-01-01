@@ -127,7 +127,7 @@ export class IrFunctionBuilder {
   // captures them as a self-contained sequence rather than appending to the
   // current block.
   private bodyBuffer: IrInstr[] | null = null;
-  private readonly constantTexts = new Set<IrValueId>();
+  private readonly constantTexts = new Map<IrValueId, string>();
   // Slice 7a (#1169f): generator / async metadata. Set via `setFuncKind`
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
@@ -492,13 +492,13 @@ export class IrFunctionBuilder {
   emitStringConst(value: string, message?: true): IrValueId {
     const alloc = this.allocId("string", irString);
     const result = this.produce({ kind: "string.const", value, ...(message && { message }), alloc }, irString);
-    this.constantTexts.add(result);
+    this.constantTexts.set(result, value);
     return result;
   }
 
-  /** (#9190) Whether `value` is a text that this function holds, or the box of one. */
-  isConstantText(value: IrValueId): boolean {
-    return this.constantTexts.has(value);
+  /** (#9190) The text that `value` is, or is the box of, where this function holds it. */
+  constantText(value: IrValueId): string | undefined {
+    return this.constantTexts.get(value);
   }
 
   emitStringConcat(
@@ -605,7 +605,8 @@ export class IrFunctionBuilder {
     }
     const alloc = this.allocId("box", toType);
     const result = this.produce({ kind: "box", value, toType, alloc }, toType);
-    if (this.constantTexts.has(value)) this.constantTexts.add(result);
+    const text = this.constantTexts.get(value);
+    if (text !== undefined) this.constantTexts.set(result, text);
     this.noteBox(result, value);
     return result;
   }

@@ -14,7 +14,7 @@ import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js
 import { forEachChild, ts } from "../../ts-api.js";
 import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
-import { isArray, isNumber, type Known, onlyHolds } from "../analysis/object-flow/known.js";
+import { isArray, isNumber, isPlainText, type Known, onlyHolds } from "../analysis/object-flow/known.js";
 import { INDEX } from "../analysis/object-flow/objects.js";
 import { type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { initializedVariables, preparedOtherWrites } from "../modules/module-binding-script-var.js";
@@ -238,5 +238,5 @@ function typesInFunction(fn: NamedFunction, types: KnownTypes, calls: CallsInSig
 function provenType(known: Known, { flow }: KnownTypes, at: ts.Node): ProvenType | undefined {
   if (onlyHolds(known, isArray)) return onlyHolds(flow.stored(known, INDEX, at), isNumber) ? "number[]" : undefined;
   if (onlyHolds(known, isNumber)) return "number";
-  return onlyHolds(known, (type) => type === "string") ? "string" : undefined;
+  return onlyHolds(known, isPlainText) ? "string" : undefined;
 }

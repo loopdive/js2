@@ -20,15 +20,18 @@ import { Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
 import { LeadingKeys } from "./leading-keys.js";
 import {
+  CHARACTER,
   From,
+  INT32,
+  isNothing,
   isNullish,
+  isPlainText,
   isPrimitive,
   join,
   keep,
   type Known,
   NONE,
   NUMBER,
-  INT32,
   objectPart,
   objectsOf,
   only,
@@ -36,10 +39,10 @@ import {
   openPart,
   ownObjects,
   PROTOTYPE_OWNERS,
+  Reason,
   STRING,
   type Type,
   UNDEFINED,
-  Reason,
 } from "./known.js";
 import {
   AbstractObject,
@@ -307,13 +310,15 @@ export class ProgramFlow implements Machine {
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
-      else if (type === "string" && key === "length") found.add(INT32);
-      else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
-        found.add(join(STRING, absent));
+      else if (isPlainText(type) && key === "length") found.add(INT32);
       else {
-        if (type === "string" && typeof key !== "string") found.add(STRING);
-        for (const prototype of objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!)))
-          prototype.read(key, run, found, absent);
+        const prototypes = objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!));
+        const isUnit = isPlainText(type) && (key === INDEX || (typeof key === "string" && isIndexName(key)));
+        const above = isUnit ? this.cell() : found;
+        for (const prototype of prototypes) prototype.read(key, run, above, isUnit ? NONE : absent);
+        // Where the text has no unit, the program can have put something else in its place.
+        if (isUnit) found.add(join(isNothing(above) ? CHARACTER : STRING, above, absent));
+        else if (isPlainText(type) && typeof key !== "string") found.add(STRING);
       }
     }
     return found;
@@ -500,7 +505,7 @@ export class ProgramFlow implements Machine {
     audit?.iterating(value, at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
-      if (type === "string") {
+      if (isPlainText(type)) {
         values.push(this.#characters(at));
         this.leadingKeys.lose(value);
       } else if (typeof type === "string")

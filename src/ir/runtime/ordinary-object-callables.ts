@@ -682,6 +682,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [STRING, I32], [FLAGS]),
+  // (#10985) The text of one unit.
+  "js.object.text-of-unit": declaration("js.object.text-of-unit", [I32], [STRING]),
   // (#9133) What the read consists of (`read-flat-strings.ts`): is the string flat, the flat one with its characters,
   // and the unit of a flat string at one of its indices.
   "js.object.string-is-flat": declaration("js.object.string-is-flat", [STRING], [BOOLEAN]),

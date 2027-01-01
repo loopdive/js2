@@ -53,6 +53,7 @@ import {
 import { isPrivateAccess } from "../../shared/private-names.js";
 import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
+import { readCodeOfCharacter, readUnit } from "./unit-reads.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
 function initialContent(
@@ -219,7 +220,7 @@ type Primitive = "number" | "boolean" | "string";
 
 const primitiveOf = ({ kind, nullable }: FieldType): Primitive | undefined => {
   if (nullable !== "never" || kind === "dynamic" || kind === "instance" || kind === "array") return undefined;
-  return kind === "int32" ? "number" : kind;
+  return kind === "int32" ? "number" : kind === "character" ? "string" : kind;
 };
 
 export function sealedSites(
@@ -263,7 +264,9 @@ export function sealedSites(
       lowerCall(call, builder, source) ??
       lowerArrayCall(call, builder, arrays, shapes, source) ??
       lowerArrayTest(call, builder, arrays, source) ??
-      listTypedArray(call, builder, arrays, shapes, source),
+      listTypedArray(call, builder, arrays, shapes, source) ??
+      readUnit(call, builder, facts, source) ??
+      readCodeOfCharacter(call, builder, facts, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     typedArrays: typedArrayStructs(shapes, listReader(arrays, shapes)),
@@ -279,7 +282,8 @@ export function sealedSites(
       return print && lowerStructView(print, host, shapes);
     },
     array(expr, builder, source) {
-      if (ts.isElementAccessExpression(expr)) return readStringChoice(expr, builder, facts, source);
+      if (ts.isElementAccessExpression(expr))
+        return readStringChoice(expr, builder, facts, source) ?? readUnit(expr, builder, facts, source);
       const array = arrays.madeAt(expr);
       if (!array) return undefined;
       return joinsLists(expr)

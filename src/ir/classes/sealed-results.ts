@@ -8,7 +8,7 @@ import { ts } from "../../ts-api.js";
 import { isOneOfSeveral, tailCallsOf } from "../../shared/function-returns.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
-import { DYNAMIC, NUMBER, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
+import { type CharacterStorage, DYNAMIC, NUMBER, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
 import { valueType } from "./sealed-values.js";
 
 /**
@@ -22,17 +22,25 @@ function commonNumber(results: readonly (SlotStorage | undefined)[]): SlotStorag
   return areNumbers && new Set(optional.map(({ absent }) => absent)).size < 2 ? (optional[0] ?? NUMBER) : DYNAMIC;
 }
 
+/** The string that holds texts of any length. */
+const commonText = (results: readonly (SlotStorage | undefined)[]): SlotStorage | undefined =>
+  results.every((each) => each?.kind === "string" || (each?.kind === "character" && each.absent === "never"))
+    ? results.find((each) => each?.kind === "string")
+    : undefined;
+
 /** What holds a result of any of them: a type of its own where all agree, up to null and undefined. */
 export function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
   const [first, ...others] = results;
   if (!first || first.kind === "dynamic") return DYNAMIC;
-  if (first.kind !== "reference") {
+  if (first.kind !== "reference" && first.kind !== "character") {
     const areAlike = first.kind !== "optional-f64" && others.every((other) => other?.kind === first.kind);
-    return areAlike ? first : commonNumber(results);
+    return areAlike ? first : (commonText(results) ?? commonNumber(results));
   }
-  const isOneClass = (each: SlotStorage | undefined): each is ReferenceStorage =>
-    each?.kind === "reference" && each.classId === first.classId;
-  if (!others.every(isOneClass)) return DYNAMIC;
+  const isLikeFirst = (each: SlotStorage | undefined): each is ReferenceStorage | CharacterStorage =>
+    first.kind === "reference"
+      ? each?.kind === "reference" && each.classId === first.classId
+      : each?.kind === first.kind;
+  if (!others.every(isLikeFirst)) return commonText(results) ?? DYNAMIC;
   const absences = new Set([first, ...others].map(({ absent }) => absent).filter((absent) => absent !== "never"));
   return { ...first, absent: absences.size > 1 ? "both" : ([...absences][0] ?? "never") };
 }

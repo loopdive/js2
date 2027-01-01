@@ -57,6 +57,13 @@ export interface OptionalNumberStorage {
   readonly absent: "null" | "undefined";
 }
 
+/** (#10985) A text of at most one code unit, as a number (`sealed-characters.ts`). */
+export interface CharacterStorage {
+  readonly kind: "character";
+  readonly type: IrType;
+  readonly absent: FieldType["nullable"];
+}
+
 /**
  * How a slot, a parameter or a result holds its values. (#9609) `numbers` is for a parameter or a result alone: an array
  * for which `source-number-vectors.ts` has a form of its own, which the code on both sides uses.
@@ -64,6 +71,7 @@ export interface OptionalNumberStorage {
 export type SlotStorage =
   | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic" | "numbers"; readonly type: IrType }
   | OptionalNumberStorage
+  | CharacterStorage
   | ReferenceStorage;
 
 /** A dynamic value that a parameter or a result holds. */
@@ -127,6 +135,7 @@ const shapeOf = (
 function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[]) => Target | undefined): SlotStorage {
   const target = type.kind === "instance" ? targetOf(type.layouts) : undefined;
   if (target) return referenceTo(target.classId, target.shape, type.nullable);
+  if (type.kind === "character") return { kind: "character", type: I32, absent: type.nullable };
   if (type.nullable === "never") {
     if (type.kind === "number") return NUMBER;
     if (type.kind === "int32") return { kind: "int32", type: I32 };

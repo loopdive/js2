@@ -7,7 +7,7 @@
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { TypeHandle } from "../../../wasm/model/instructions.js";
-import { globalGet, i32Const, i32Local, ifEmpty, localGet, localSet, nullableRef } from "./emit-idioms.js";
+import { globalGet, i32Const, ifEmpty, localGet, localSet, nullableRef } from "./emit-idioms.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 
@@ -26,14 +26,14 @@ export const createSharedCharactersType = ({ nativeStrTypeIdx }: CharacterString
 });
 
 /**
- * `(units, at) -> string`: the text of the one unit there, shared or, outside of ASCII, made. A function of its own, so
- * that the cut of a longer text stays small enough for an engine to build it into the code around.
+ * `(unit) -> string`: the text of that one unit, shared or, outside of ASCII, made. A function of its own, so that the cut
+ * of a longer text stays small enough for an engine to build it into the code around.
  */
 export function buildCharacterTextDefinition(
   strings: CharacterStrings,
   table: { readonly type: TypeHandle; readonly global: number },
 ): NeutralFunction {
-  const [units, at, unit, found] = [0, 1, 2, 3];
+  const [unit, found] = [0, 1];
   const place: NeutralInstr[] = [globalGet(table.global), localGet(unit)];
   const ifShared = (then: NeutralInstr[]): NeutralInstr[] => [
     localGet(unit),
@@ -42,12 +42,8 @@ export function buildCharacterTextDefinition(
     ifEmpty<NeutralInstr>(then),
   ];
   return {
-    locals: [i32Local("unit"), { name: "found", type: nullableRef(strings.nativeStrTypeIdx) }],
+    locals: [{ name: "found", type: nullableRef(strings.nativeStrTypeIdx) }],
     body: [
-      localGet(units),
-      localGet(at),
-      { op: "sequence.get_unsigned", type: strings.nativeStrDataTypeIdx },
-      localSet(unit),
       ...ifShared([...place, { op: "sequence.get", type: table.type }, localSet(found)]),
       localGet(found),
       { op: "object.is_null" },
@@ -61,7 +57,7 @@ export function buildCharacterTextDefinition(
         ...ifShared([...place, localGet(found), { op: "sequence.set", type: table.type }]),
       ]),
       localGet(found),
-      { op: "value.from_object" },
+      { op: "object.non_null" },
     ],
   };
 }

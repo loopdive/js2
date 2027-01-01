@@ -233,7 +233,7 @@ import {
   boxed,
   boxedLater,
   emptyContent,
-  knownNullish,
+  knownTruth,
   nullishTest,
   numberOf,
   sameKnown,
@@ -5483,7 +5483,7 @@ function dynamicMember(
   const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
   const key = guardedKey(lhs.argumentExpression, boxDynamicStoreOperand(value, lhs.argumentExpression, cx), cx);
   const convertsKey =
-    !cx.builder.isConstantText(key) && keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
+    cx.builder.constantText(key) === undefined && keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
   return { target, key, convertsKey, sloppy };
 }
 
@@ -10010,14 +10010,11 @@ function lowerToBooleanForCondition(
 ): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== conditionExpr)
     return withNodeSourceSite(cx, conditionExpr, () => lowerToBooleanForCondition(condValue, conditionExpr, cx));
+  const truth = knownTruth(cx.builder, condValue);
+  if (truth !== undefined) return truth;
   const irType = cx.builder.typeOf(condValue);
-  if (irType.kind === "dynamic") {
-    // (#9045) An instance is true. Otherwise full JS truthiness on the boxed-any carrier: one ToBoolean engine (D4).
-    const nullish = knownNullish(cx.builder, condValue);
-    return nullish === undefined
-      ? cx.builder.emitDynTruthy(condValue)
-      : cx.builder.emitUnary("i32.eqz", nullish, IR_BOOL);
-  }
+  // Full JS truthiness on the boxed-any carrier: one ToBoolean engine (D4).
+  if (irType.kind === "dynamic") return cx.builder.emitDynTruthy(condValue);
   const kind = asVal(irType)?.kind;
   if (kind === "i32") return condValue;
   if (kind === "f64") {
@@ -13642,10 +13639,14 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
       }
       case ts.SyntaxKind.EqualsEqualsEqualsToken:
       case ts.SyntaxKind.EqualsEqualsToken:
-        return cx.builder.emitStringEq(lhs, rhs, false);
+        return sameKnown(cx.builder, lhs, rhs, false) ?? cx.builder.emitStringEq(lhs, rhs, false);
       case ts.SyntaxKind.ExclamationEqualsEqualsToken:
-      case ts.SyntaxKind.ExclamationEqualsToken:
-        return cx.builder.emitStringEq(lhs, rhs, true);
+      case ts.SyntaxKind.ExclamationEqualsToken: {
+        const same = sameKnown(cx.builder, lhs, rhs, false);
+        return same === undefined
+          ? cx.builder.emitStringEq(lhs, rhs, true)
+          : cx.builder.emitUnary("i32.eqz", same, IR_BOOL);
+      }
       // (#3167) Two strings by code units, the sign of the compare folded (`emitStringRelational`).
       case ts.SyntaxKind.LessThanToken:
       case ts.SyntaxKind.GreaterThanToken:

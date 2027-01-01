@@ -57,10 +57,11 @@ function targetOf(branch: ts.Statement): StoreWhereMissing["target"] | undefined
     : undefined;
 }
 
-/** `A.b.c`, where it consists of names only. */
-function pathOf(node: ts.Node): string | undefined {
+/** `A.b.c`, where it consists of names only. `ofThis`: what `this` counts as, which is no name. */
+export function pathOf(node: ts.Node, ofThis?: string): string | undefined {
   if (api.isIdentifier(node)) return node.text;
+  if (node.kind === api.SyntaxKind.ThisKeyword) return ofThis;
   if (!api.isPropertyAccessExpression(node) || node.questionDotToken) return undefined;
-  const above = pathOf(skipOuterExpressions(node.expression));
+  const above = pathOf(skipOuterExpressions(node.expression), ofThis);
   return above === undefined ? undefined : `${above}.${node.name.text}`;
 }

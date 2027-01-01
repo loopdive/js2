@@ -2,7 +2,8 @@
 //
 // (#8869) What the functions of strings and regular expressions give and call.
 import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
-import { From, join, type Known, WHOLE, only, open, STRING, UNDEFINED } from "../known.js";
+import { CHARACTER, From, join, type Known, only, open, STRING, UNDEFINED, WHOLE } from "../known.js";
+import { isSteadyNumber, placeOfUnit } from "../characters.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
 import { type Call, callAdded, first, type Row } from "./calls.js";
 
@@ -35,7 +36,21 @@ const replace = ({ args, at, in: { machine } }: Call): Known => {
   return STRING;
 };
 
+/** (#10985) What a method gives that cuts a part out of a text: no more than a unit where the call spells that. */
+const cut =
+  (method: string): Row =>
+  ({ at, in: { machine } }) => {
+    const place = placeOfUnit(at, method);
+    return place && isSteadyNumber(place, machine) ? CHARACTER : STRING;
+  };
+
+const ofCodes = ({ args: { listed, more } }: Call): Known => (listed.length < 2 && !more ? CHARACTER : STRING);
+
 export const STRINGS: Record<string, Row> = {
+  ...Object.fromEntries(["slice", "substr", "substring"].map((name) => [`String.prototype.${name}`, cut(name)])),
+  "String.prototype.charAt": CHARACTER,
+  "String.prototype.at": join(CHARACTER, UNDEFINED),
+  "String.fromCharCode": ofCodes,
   "String.prototype.split": unlessDelegated((call) => call.in.array(call.at, only("string", "undefined"))),
   "String.prototype.search": unlessDelegated(() => WHOLE),
   "String.prototype.match": unlessDelegated(matches),

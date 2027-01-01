@@ -28,7 +28,7 @@ import {
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { RAISED_ERROR_ROW } from "./native-raised-error-row.js";
-import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
+import { STRING_UNIT_ROWS, TEXT_OF_UNIT } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import { STATEFUL_NUMBER_ROWS } from "./native-stateful-numbers.js";
 import {
@@ -314,6 +314,11 @@ type Signature = { readonly params: readonly ValType[]; readonly results: readon
 export type DeclaredSignature =
   | Signature
   | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
+const signatureOf = (
+  signature: DeclaredSignature,
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+): Signature => (typeof signature === "function" ? signature(dependencies, tx) : signature);
 /** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
 interface RecordHelpers {
   readonly toPropertyDescriptor: FuncHandle;
@@ -570,12 +575,12 @@ const stringAffixRow = (affix: StringAffix): Row =>
     buildStringAffixDefinition(layout, flatten, affix),
   );
 /** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
-const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
+const packEntryRow = (signature: DeclaredSignature, after: readonly NeutralInstr[] = []): Row => ({
   signature,
-  body: (_dependencies, _tx, _helpers, [entry]) => ({
+  body: (dependencies, tx, _helpers, [entry]) => ({
     locals: [],
     body: [
-      ...signature.params.map((_type, index) => ({ op: "local.get", index }) as const),
+      ...signatureOf(signature, dependencies, tx).params.map((_type, index) => ({ op: "local.get", index }) as const),
       { op: "call", funcIdx: entry! },
       ...after,
     ],
@@ -805,6 +810,7 @@ const ROWS = {
     ["charCodeAt", "slice"],
   ),
   ...STRING_UNIT_ROWS,
+  "js.object.text-of-unit": packEntryRow(TEXT_OF_UNIT),
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
@@ -1262,7 +1268,7 @@ export function reserveNativeSourceObjectResources(
   dependencies: NativeSourceObjectDependencies,
 ): NativeSourceObjectReservations {
   const reserve = (key: string, signature: DeclaredSignature): FunctionReservation => {
-    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
+    const { params, results } = signatureOf(signature, dependencies, tx);
     return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
   };
   const served = [...new Set(features)]

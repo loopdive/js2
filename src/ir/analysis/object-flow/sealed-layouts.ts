@@ -6,7 +6,7 @@
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNullish, isNumber, type Known, objectsOf, withoutLeadingTexts } from "./known.js";
+import { isNullish, isNumber, isPlainText, type Known, objectsOf, withoutLeadingTexts } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import { type AbstractObject, canNameSlot, isIndexName, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -18,7 +18,7 @@ type Nullable = "never" | "null" | "undefined" | "both";
 
 /** `array`: one of `proven-arrays.ts`. */
 export type FieldType = { readonly nullable: Nullable } & (
-  | { readonly kind: "int32" | "number" | "boolean" | "string" | "dynamic" }
+  | { readonly kind: "int32" | "number" | "boolean" | "character" | "string" | "dynamic" }
   | ({ readonly kind: "array" } & ArrayKind)
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
@@ -166,8 +166,9 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     if (value.open || present.length === 0) return dynamic;
     if (isOnlyInt32({ types: new Set(present) })) return { kind: "int32", nullable };
     if (present.every(isNumber)) return { kind: "number", nullable };
-    const [first, ...others] = present;
-    if (others.length === 0 && (first === "boolean" || first === "string")) return { kind: first, nullable };
+    if (present.every((type) => type === "character")) return { kind: "character", nullable };
+    if (present.every(isPlainText)) return { kind: "string", nullable };
+    if (present.every((type) => type === "boolean")) return { kind: "boolean", nullable };
     const array = arrays?.kindOf(value);
     if (array) return { kind: "array", ...array, nullable };
     const held = objectsOf({ types: new Set(present) }).map(layout);

@@ -55,6 +55,8 @@ export interface Machine {
   settled(value: Known, at: ts.Node): Known;
   /** What the walked code gave an expression. */
   valueAt(node: ts.Expression): Known;
+  /** Whether reading the property `name` of the value runs code of the program. */
+  runsGetter(value: Known, name: string, at: ts.Node): boolean;
   /** The prototypes of the values. */
   above(of: Known, at: ts.Node): Known;
   /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */

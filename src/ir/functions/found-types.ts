@@ -19,12 +19,13 @@ import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import {
   isArray,
-  objectsOf,
   isNothing,
   isNumber,
   isPrimitive,
-  onlyHolds,
+  isText,
   type Known,
+  objectsOf,
+  onlyHolds,
   type Type,
 } from "../analysis/object-flow/known.js";
 import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
@@ -189,6 +190,7 @@ function oneType({ types, open }: Known, ownUndefined: boolean, ownBigInt: boole
 
 function foundType(type: Type): FoundType | undefined {
   if (isNumber(type)) return "number";
+  if (isText(type)) return "string";
   if (isPrimitive(type)) return type === "symbol" ? undefined : (type as Exclude<FoundType, "function" | "object">);
   // A String object is iterated and joined as a string is, which "object" would deny.
   if (type.name === "String") return undefined;

@@ -66,8 +66,8 @@ export const RESULTS: readonly (readonly [Row, Record<string, string>])[] = [
       "Date.prototype":
         "toDateString toISOString toLocaleDateString toLocaleString toLocaleTimeString toString toTimeString toUTCString",
       "String.prototype":
-        "charAt concat normalize padEnd padStart repeat slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase toWellFormed trim trimEnd trimStart valueOf",
-      String: "fromCharCode fromCodePoint",
+        "concat normalize padEnd padStart repeat toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase toWellFormed trim trimEnd trimStart valueOf",
+      String: "fromCodePoint",
       "": "String decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape",
     },
   ],
@@ -114,5 +114,4 @@ export const RESULTS: readonly (readonly [Row, Record<string, string>])[] = [
     },
   ],
   [only("number", "undefined"), { "String.prototype": "codePointAt" }],
-  [only("string", "undefined"), { "String.prototype": "at" }],
 ];

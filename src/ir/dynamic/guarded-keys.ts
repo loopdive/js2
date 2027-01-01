@@ -25,7 +25,7 @@ export const spelledKeysOf = (checker: ts.TypeChecker) => (key: ts.Expression) =
  */
 function keyNamed(names: readonly string[], key: IrValueId, cx: GuardedKeyContext): IrValueId {
   const { builder } = cx;
-  const known = builder.isConstantText(key);
+  const known = builder.constantText(key) !== undefined;
   if (names.length === 1) return known ? key : namedKey(builder, names[0]!);
   return known ? builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [key], irDynamic())! : key;
 }

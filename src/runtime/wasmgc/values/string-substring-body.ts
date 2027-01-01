@@ -32,7 +32,7 @@ export function buildFlatStringView(
  * character the text that `characterText` gives. The carrier ABI takes and answers externrefs.
  */
 export function buildStringSubstringDefinition(
-  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "anyStrTypeIdx">,
+  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx" | "anyStrTypeIdx">,
   flattenHandle: number,
   characterText?: number,
 ): NeutralFunction {
@@ -64,7 +64,9 @@ export function buildStringSubstringDefinition(
       localGet(sOff),
       localGet(start),
       { op: "i32.add" },
+      { op: "sequence.get_unsigned", type: layout.nativeStrDataTypeIdx },
       { op: "call", funcIdx: text },
+      { op: "value.from_object" },
       { op: "return" },
     ]),
   ];

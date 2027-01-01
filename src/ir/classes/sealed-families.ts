@@ -24,6 +24,7 @@ function joined(one: FieldType, other: FieldType): FieldType | undefined {
   if (nullable !== other.nullable) return undefined;
   const kinds = new Set([one.kind, other.kind]);
   if (kinds.has("int32") && kinds.has("number")) return { kind: "number", nullable };
+  if (kinds.has("character") && kinds.has("string")) return { kind: "string", nullable };
   if (one.kind === "instance" && other.kind === "instance")
     return { kind: "instance", nullable, layouts: [...new Set([...one.layouts, ...other.layouts])] };
   if (one.kind === "array" && other.kind === "array") return isSameArrayKind(one, other) ? one : undefined;
