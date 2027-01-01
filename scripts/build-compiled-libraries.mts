@@ -11,8 +11,8 @@ import { dirname, join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
 import { CONSOLE_IMAGE, INTL_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.js";
-import { NODE_COMMAND_LIBRARY, NODE_IMAGE, NODE_LIBRARY } from "../src/compiler/node-image.js";
-import { nodeCommandImageText, nodeImageText } from "../src/compiler/node-image-text.js";
+import { NODE_COMMAND_LIBRARY, NODE_IMAGE, NODE_LIBRARY } from "../src/node/node-image.js";
+import { nodeCommandImageText, nodeImageText } from "../src/node/node-image-text.js";
 import { compileForStore, libraryQuestion } from "../src/ir-option/compiled-library-store.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 

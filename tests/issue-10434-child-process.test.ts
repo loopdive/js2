@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createRequire } from "node:module";
 import { expect, it } from "vitest";
-import { loadForInspection } from "../scripts/node-lib/program.mts";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
-import { shippedModule } from "../src/node-library/shipped-modules.js";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { loadForInspection } from "../scripts/node/lib/program.mts";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
+import { shippedModule } from "../src/node/library/shipped-modules.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
 import { runCommand } from "../src/threads.js";
 import { compileApart } from "./helpers/child-compile.js";
 

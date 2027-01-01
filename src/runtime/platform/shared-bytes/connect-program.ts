@@ -6,11 +6,7 @@ import {
   type SharedBytesFunction,
   sharedBytesStub,
 } from "../../../shared/contracts/shared-bytes.js";
-import {
-  THREAD_HOST_CONTRACT,
-  THREAD_HOST_FUNCTION,
-  THREAD_HOST_IMPORT,
-} from "../../../shared/contracts/thread-host.js";
+import { THREAD_HOST_CONTRACT, THREAD_HOST_FUNCTION, THREAD_HOST_IMPORT } from "../../../wasi/contracts/thread-host.js";
 import type { HostStub } from "../../../shared/contracts/host-stub.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { connectHosts, openModule } from "../host-functions.js";

@@ -4,7 +4,7 @@
 // compare generated modules with Node and import-free standalone Wasm.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { jsonLoader } from "../src/cjs-module-loader.ts";
+import { jsonLoader } from "../src/node/commonjs/cjs-module-loader.ts";
 import { ts } from "../src/ts-api.ts";
 
 const modifiedGlobals = `

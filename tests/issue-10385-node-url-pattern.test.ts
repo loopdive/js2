@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 import { nodeBindings } from "./helpers/node-bindings.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";

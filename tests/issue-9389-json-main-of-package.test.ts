@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { ModuleResolver } from "../src/index.js";
-import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.js";
+import { resolveCjsLoaderGraph } from "../src/node/commonjs/cjs-loader-graph.js";
 
 const roots: string[] = [];
 afterEach(() => {

@@ -3,7 +3,7 @@
 // #9468: Node's files are shipped without their comments.
 
 import { expect, it } from "vitest";
-import { withoutComments } from "../scripts/node-lib/without-comments.mts";
+import { withoutComments } from "../scripts/node/lib/without-comments.mts";
 
 it("#9468 removes comments, and nothing that only looks like one", () => {
   const source = `// first

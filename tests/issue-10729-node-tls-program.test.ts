@@ -3,9 +3,9 @@
 import { X509Certificate, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { freeNames } from "../src/ir/realm/realm-script-names.js";
-import { RUNTIME } from "../src/node-library/generated/node-files.js";
-import { shippedFiles, wholeModules } from "../src/node-library/library-text.js";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { RUNTIME } from "../src/node/library/generated/node-files.js";
+import { shippedFiles, wholeModules } from "../src/node/library/library-text.js";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { ts } from "../src/ts-api.js";
 import { certificate } from "./helpers/certificates.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";

@@ -3,7 +3,7 @@
 // (#8838) Which part of the program's source files a function of the final IR was written as.
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { COMMONJS_BODY } from "../../shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY } from "../../node/contracts/cjs-loader-abi.js";
 import { isLiftedBodyRole, isVersionRole } from "../../shared/contracts/identity-values.js";
 import type { IrClassRecord, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { forEachInstrDeep, type IrFunction, type IrSiteId } from "../core/nodes.js";

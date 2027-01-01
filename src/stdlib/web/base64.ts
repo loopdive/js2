@@ -24,7 +24,13 @@ function atob(input: string): string {
   if (data.length % 4 === 0) data = data.replace(/==?$/, "");
   if (data.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(data))
     throw new DOMException("The string to be decoded is not correctly encoded.", "InvalidCharacterError");
+  return decodeBase64(data);
+}
+
+/** Data already validated by atob or Node's forgiving-base64 decoder. */
+export function decodeBase64(data: string, bytes?: Uint8Array): string {
   let decoded = "";
+  let offset = 0;
   let bits = 0;
   let held = 0;
   for (const digit of data) {
@@ -32,7 +38,9 @@ function atob(input: string): string {
     bits += 6;
     if (bits < 8) continue;
     bits -= 8;
-    decoded += String.fromCharCode((held >> bits) & 255);
+    const byte = (held >> bits) & 255;
+    if (bytes) bytes[offset++] = byte;
+    else decoded += String.fromCharCode(byte);
   }
   return decoded;
 }

@@ -16,7 +16,7 @@ import { translateModule } from "./module-to-llvm.js";
 import { calledByMain, observedMain } from "./observed-program-c.js";
 import { RUNTIME_C } from "./runtime-c.js";
 import { type SharedPlace, withSharedFunctions } from "./shared-functions.js";
-import { WASI_RUNTIME_C } from "./wasi-c.js";
+import { WASI_RUNTIME_C } from "../wasi/native/wasi-c.js";
 
 /** A value that left the module, and what it is by `THROWN_SLOT`: empty where the module cannot tell. */
 type Thrown = { readonly value: string; readonly texts: readonly (string | null)[] };

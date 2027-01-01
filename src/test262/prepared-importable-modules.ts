@@ -7,7 +7,8 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import type { CompileOptions } from "../index.js";
-import type { ts } from "../ts-api.js";
+import { ts } from "../ts-api.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { attributesOnTheirLine } from "./import-attributes-line-break.js";
 import { moduleLinking } from "./prepared-module-linking.js";
 import { withoutSourceImports } from "./source-phase-imports.js";
@@ -21,6 +22,31 @@ const ABSENT = `throw new TypeError("Cannot find module");`;
 /** The names of the `importable` modules as the analysis spells them. */
 export const importableNames = (importable: Files | undefined): ReadonlySet<string> =>
   new Set(Object.keys(importable ?? {}).map(normalizeMultiFileName));
+
+/** Blanking an unused declaration may erase the last import() in the
+ * graph. Its target still belongs to the lazy graph, even if the remaining
+ * program never evaluates it. Only inspect changed sources and use their
+ * original bound specifiers, before the next analysis loses those edges. */
+export function retainElidedImports(before: MultiTypedAST, files: Files, names: Set<string>) {
+  if (before.sourceFiles.length < 2) return;
+  const sources = new Map(before.sourceFiles.map((source) => [source.fileName, source]));
+  for (const [file, text] of Object.entries(files)) {
+    const source = sources.get(normalizeMultiFileName(file));
+    if (!source || source.text === text || !/\bimport\s*[(\/]/.test(source.text)) continue;
+    function visit(node: ts.Node): void {
+      if (isImportExpression(node) && text[node.getStart()] === " ") {
+        const id = node.arguments[0];
+        const target =
+          id &&
+          ts.isStringLiteralLike(id) &&
+          before.checker.getSymbolAtLocation(id)?.declarations?.find(ts.isSourceFile);
+        if (target && target !== before.entryFile) names.add(normalizeMultiFileName(target.fileName));
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+}
 
 interface AnalyzedFiles {
   readonly files: Files;

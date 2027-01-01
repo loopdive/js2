@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8990) `import.meta` (§13.3.12.1): a module's one ordinary object without a prototype. The module-init makes it before
- * the module's first statement and keeps it in the module's `*import.meta*` home. Only a program with a private filesystem has a module path. Otherwise there is no
+ * the module's first statement and keeps it in the module's `*import.meta*` home. Node WASI commands and private filesystems supply guest paths. Otherwise there is no
  * file or URL of its own (HostGetImportMetaProperties adds nothing), so code that asks it for a member Node defines is
  * refused where it stands (#9384): a function that is never called does not cost the program.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { boxedBoolean } from "../objects/boxed-constants.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { isImportMeta } from "../../shared/new-target-reads.js";
+import { importMetaURL, isImportMeta } from "../../shared/new-target-reads.js";
 import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -54,9 +55,13 @@ type AskedKey = string | undefined;
  * member access, a pattern, `in`, a spread, a `for-in` head and the statics below count. A value that may be
  * the object (`const meta = import.meta`, an argument of the program's own function, `import.meta ?? {}`) is not followed.
  */
-function hostImportMetaMember(meta: ts.MetaProperty, hasFile: boolean): string | undefined {
+function hostImportMetaMember(meta: ts.MetaProperty, home?: ImportMetaHome): string | undefined {
   const asked = askedKeys(outermostTransparent(meta)).filter(
-    (key) => key === undefined || (HOST_MEMBERS.has(key) && !(hasFile && FILE_MEMBERS.has(key))),
+    (key) =>
+      key === undefined ||
+      (HOST_MEMBERS.has(key) &&
+        !(home?.filename && FILE_MEMBERS.has(key)) &&
+        !(key === "main" && home?.main !== undefined)),
   );
 
   return asked.length === 0 ? undefined : asked[0] === undefined ? "[computed]" : `.${asked[0]}`;
@@ -106,6 +111,8 @@ const FILE_MEMBERS = new Set(["url", "filename", "dirname"]);
 
 export interface ImportMetaHome extends ModuleBindingGlobal {
   readonly filename?: string;
+  readonly main?: boolean;
+  readonly evalModule?: boolean;
 }
 
 /** Make the module's object and store it in `home`. */
@@ -114,10 +121,14 @@ export function emitImportMeta(builder: IrFunctionBuilder, home: ImportMetaHome)
   if (home.filename) {
     const filename = home.filename;
     const dirname = filename.slice(0, filename.lastIndexOf("/")) || "/";
-    const url = "file://" + encodeURI(filename).replaceAll("#", "%23").replaceAll("?", "%3F");
+    const url = importMetaURL(filename, home.evalModule);
     const string = (text: string) => builder.emitCoerceToExternref(builder.emitStringConst(text));
-    for (const [key, value] of Object.entries({ dirname, filename, url }))
-      emitDefineDataProperty(builder, object, string(key), string(value), FULL_DATA_DESCRIPTOR);
+    const define = (key: string, value: IrValueId) =>
+      emitDefineDataProperty(builder, object, string(key), value, FULL_DATA_DESCRIPTOR);
+    define("dirname", string(dirname));
+    define("filename", string(filename));
+    if (home.main !== undefined) define("main", builder.emitCoerceToExternref(boxedBoolean(builder, home.main)));
+    define("url", string(url));
   }
   builder.emitGlobalSet(home.globalRef, builder.emitBox(object, irDynamic()));
 }
@@ -130,7 +141,7 @@ export function lowerImportMeta(
 ): IrValueId | undefined {
   if (!isImportMeta(expr)) return undefined;
   const home = homeOf?.();
-  const member = hostImportMetaMember(expr, home?.filename !== undefined);
+  const member = hostImportMetaMember(expr, home);
   if (member !== undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
