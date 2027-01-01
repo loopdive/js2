@@ -415,21 +415,34 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   const site = readSite(b, member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, result);
-  const read: Arm = (r) => constantKeyRead(b, member, constant, r);
-  return (constant.name === "length" ? arrayLengthOr(b, member, read) : read)(result);
+  if (constant.name === "length") return lengthRead(b, member, constant, result);
+  return constantKeyRead(b, member, constant, result);
 }
 
-/** (#10877) The read of `length`: an array's is a data property of its own, which a dense one holds as a number. */
-function arrayLengthOr(b: MemberAccessBuilders, member: MemberGet, other: Arm): Arm {
-  if (!b.objects.realmFamilies.has("array") || !b.kindsOf(member.recv).includes("object") || forcesMiss()) return other;
+/**
+ * (#10877) The read of `length`: an array's is a data property of its own, which a dense one holds as a number. A string
+ * is asked for before, so that a version of the function for strings (`guess-parameters.ts`) has no question left.
+ */
+function lengthRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
+  const other: Arm = (r) => constantKeyRead(b, member, constant, r);
+  if (!b.objects.realmFamilies.has("array") || !b.kindsOf(member.recv).includes("object") || forcesMiss())
+    return other(result);
   const boxed =
     (length: Arm): Arm =>
     (r) => {
       const number = b.fresh();
       return [...length(number), b.intrinsic(member, "js.number.box", [number], r)];
     };
-  return whereDenseLength(b, member.recv, boxed, other, b.carrier);
+  const arrayFirst = whereDenseLength(b, member.recv, boxed, other, b.carrier);
+  const ofString = constantReadOf(b, member, constant, "string");
+  const isString = (kind: CarrierKind) => kind === "string";
+  return b.answeringProxies.splitKinds(member, member.recv, isString, ofString, () => arrayFirst, result, b.carrier);
 }
+
+/** The read of a constant key off a receiver of `kind`. */
+const constantReadOf =
+  (b: MemberAccessBuilders, member: MemberGet, { name, prelude, key }: ConstantKey, kind: CarrierKind): Arm =>
+  (r) => [...prelude, ...constantRead(b, { ...member, key }, name, r, [kind])];
 
 /** The read of a constant key, whose rarer receivers a shared function may take. */
 function constantKeyRead(
@@ -438,9 +451,9 @@ function constantKeyRead(
   constant: ConstantKey,
   result: IrValueId,
 ): IrInstr[] {
-  const { name, prelude, key } = constant;
+  const { name } = constant;
   if (!sharesNamed(b, member.recv, name)) return namedRead(b, member, constant, result);
-  const ordinary: Arm = (r) => [...prelude, ...constantRead(b, { ...member, key }, name, r, ["object"])];
+  const ordinary = constantReadOf(b, member, constant, "object");
   const shared: Arm = (r) => [sharedNamedCall(member, { access: "read", name }, [member.recv], r)];
   return ordinaryOr(b, member, ordinary, shared, result);
 }

@@ -1,6 +1,6 @@
 ---
 id: 10877
-title: "A read of `length` asks a dense array first"
+title: "A read of `length` asks a dense array before the other kinds"
 status: done
 created: 2027-01-01
 updated: 2027-01-01
@@ -20,7 +20,7 @@ layer-budget-allow-middle:
   reason: "2027-01-01: the read of `length` gets a question of its own. Its helper is shared with LengthOfArrayLike, whose own copy is gone."
 ---
 
-# A read of `length` asks a dense array first
+# A read of `length` asks a dense array before the other kinds
 
 ## Problem
 
@@ -32,11 +32,15 @@ the time of a project with very large types, and `some`, whose loop reads the le
 
 - An array's `length` is a data property of its own that cannot be deleted or become an accessor, so the number that a dense array
   holds is the answer, whatever its prototypes are. A proxy of an array is no dense array.
-- `dynamicMemberRead` asks `js.object.dense-length` first for the constant key `length` where the receiver may be an object and the
-  program has arrays. Any other value takes the chain of kinds as before. Tests that force misses leave the question out.
+- `dynamicMemberRead` asks for a string and then `js.object.dense-length` for the constant key `length` where the receiver may be an
+  object and the program has arrays. Any other value takes the chain of kinds as before. Tests that force misses leave it out.
+- The string comes before the array: a version of a function for strings (#9569) folds the test and has no question left. The guess
+  itself takes `dense-length` for the use of an array, so behind a failed test for a string it does not count any more. Without these
+  two, loops over the characters of a string took 3 to 6 times as long.
 - `lengthOfUsualArray` made the same choice for LengthOfArrayLike. Both use `whereDenseLength` in the new module `dense-lengths.ts`,
   which also takes `withDenseLength` out of `dynamic-array-like.ts`.
-- Acceptance: answers as node for arrays of every form and for other values on both backends; no loss for values that are no arrays.
+- Acceptance: answers as node for arrays of every form and for other values on both backends; loops over strings keep their versions
+  and their time.
 
 ## Result
 
@@ -44,10 +48,13 @@ Linear backend, `clang -O3` without training (2027-01-01, main 563c37da64), ns p
 
 | value | before | after | Node 25.9 |
 |---|---|---|---|
-| array | 7.0 to 8.0 | 3.4 to 3.7 | 3.6 |
-| text | 2.8 to 4.5 | 3.0 to 3.5 | 3.2 |
-| `{ length }` | 8.6 to 10.9 | 8.1 to 8.7 | 3.3 |
-| typed array | 7.0 to 7.5 | 7.2 to 7.9 | 8.8 |
-| object without it | 11.7 to 12.0 | 11.4 to 11.9 | 5.0 |
+| array | 7.0 | 3.9 | 3.6 |
+| text | 3.2 | 3.1 | 3.2 |
+| `{ length }` | 8.9 | 9.1 | 3.3 |
+| typed array | 7.1 | 8.0 | 8.8 |
+| object without it | 12.9 | 12.8 | 5.0 |
 
-`some` over 64 objects: 14.5 -> 10.3 ns per element (Node 5.2). The program keeps its size (801,616 and 801,600 bytes).
+- `some` over 64 objects: 14.5 -> 10.2 ns per element (Node 5.2).
+- Loop over the characters of a string of 22 (`hash`): 23 -> 21 to 24 ns; two strings compared by their characters: 65 -> 62 to 64 ns.
+- The programs keep their size (801,616 bytes for the first).
+- A typed array pays one more test: 0 to 0.9 ns, no more than the runs differ among themselves.
