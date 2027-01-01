@@ -1,0 +1,22 @@
+{
+  "name": "@loopdive/js2-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What is still in src/, under a name that the packages can import. It shrinks as packages leave it.",
+  "license": "Apache-2.0 WITH LLVM-exception",
+  "type": "module",
+  "exports": {
+    "./ir/core/*.js": "./ir/core/*.ts",
+    "./ir/builder.js": "./ir/builder.ts",
+    "./ir/intrinsics.js": "./ir/intrinsics.ts",
+    "./frontend/addressed-module.js": "./frontend/addressed-module.ts",
+    "./frontend/flow.js": "./frontend/flow.ts",
+    "./frontend/machine-code.js": "./frontend/machine-code.ts",
+    "./frontend/program-input.js": "./frontend/program-input.ts",
+    "./shared/contracts/*.js": "./shared/contracts/*.ts"
+  },
+  "dependencies": {
+    "@loopdive/js2-frontend-c": "workspace:*",
+    "@loopdive/js2-frontend-rust": "workspace:*"
+  }
+}

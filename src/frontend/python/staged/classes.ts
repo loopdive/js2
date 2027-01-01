@@ -77,7 +77,7 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
     const frame = new PreparedScope(run, namespace, outer.inside, qualified, at);
     frame.assign(run.heap, "__module__", moduleName);
     frame.assign(run.heap, "__qualname__", str(qualified));
-    frame.assign(run.heap, "__firstlineno__", int(at.position.line));
+    frame.assign(run.heap, "__firstlineno__", int(at.decorators?.[0]?.position.line ?? at.position.line));
     body(frame);
     frame.assign(run.heap, "__static_attributes__", staticAttributes(at));
     const enclosing = run.buildingClass;
@@ -94,6 +94,7 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   }
   const type = new ClassObject(name, classes, at, isLibrary, qualified, meta);
   if (!isLibrary) type.cells.set("__module__", moduleName);
+  type.cells.set("__firstlineno__", int(at.decorators?.[0]?.position.line ?? at.position.line));
   type.annotationScope = body(new Scope(type.cells, outer.inside, scope.module, "class", qualified));
   type.annotationScope.bindClass(type);
   return finishClass(run, type, at, isLibrary, keywords);
@@ -144,22 +145,19 @@ function finishClass(
     if ((name === "__class_getitem__" || name === "__init_subclass__") && value.kind === "function")
       type.cells.set(name, { kind: "descriptor", role: "classmethod", callee: value });
     if (name === "__slots__") continue;
-    if (at.typeParameters && (name === "__type_params__" || name === "__parameters__")) continue;
+    if (value.kind === "tuple" && (name === "__type_params__" || name === "__parameters__")) continue;
     if (!isLibrary && /^__\w+__$/.test(name) && !SPECIAL_NAMES.has(name))
       refuse(`${name} in a class is not supported`, at);
   }
   // A class without a docstring masks its base's __doc__ on instances too.
   if (!type.cells.has("__doc__")) type.cells.set("__doc__", NONE);
   if (type.cells.has("__eq__") && !type.cells.has("__hash__")) type.cells.set("__hash__", NONE);
-  const slots = type.cells.get("__slots__");
-  if (slots) installSlots(run, type, slots, at);
+  installSlots(run, type, type.cells.get("__slots__"), at);
   for (const statement of body)
     if (
       (statement.kind === "declaration" || (statement.kind === "assign" && statement.annotation)) &&
       statement.target.kind === "name"
     ) {
-      if (/ClassVar|InitVar|KW_ONLY/.test(JSON.stringify(statement.annotation)))
-        refuse("this annotation is not supported", statement);
       type.annotated.push(statement.target.name);
     }
   const own = (value: Value | undefined) => {
@@ -184,7 +182,8 @@ function finishClass(
       throw new Raised(error.exception, error.text, error.at, exc, error.args, error.describe);
     }
   }
-  for (const base of type.bases) run.heap.set(base.subclasses, String(type.cells.born), type);
+  for (const base of type.bases.length ? type.bases : [run.object])
+    run.heap.set(base.subclasses, String(type.cells.born), type);
   const inherited = type.order.slice(1).find(({ cells }) => cells.has("__init_subclass__"));
   if (inherited || keywords.size) {
     const hook = (inherited ?? run.object).cells.get("__init_subclass__")!;

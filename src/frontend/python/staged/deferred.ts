@@ -97,13 +97,21 @@ function resolve(run: Evaluator, owner: Owner, expr: Expression, format: number)
     return evaluate(run, scope, expr);
   } catch (error) {
     if (format !== 3 || !(error instanceof Raised) || error.exception !== "NameError") throw error;
-    const ref = run.importModule("annotationlib", expr).cells.get("ForwardRef")!;
+    const library = run.importModule("annotationlib", expr);
+    const ref = library.cells.get("ForwardRef")!;
+    // The evaluator supplies FORWARDREF directly. Preserve the owner passed
+    // to annotationlib even when a new class reuses the original __annotate__.
+    const caller = run.frames.at(-1);
+    const supplied =
+      typeof caller?.running === "object" && caller.running.callee === library.cells.get("call_annotate_function")
+        ? caller.cells.get("owner")
+        : undefined;
     return run.call(
       ref,
       {
         values: [str(spelling(expr))],
         keywords: new Map<string, Value>([
-          ["owner", owner],
+          ["owner", supplied ?? owner],
           ["module", scope.module.cells.get("__name__") ?? NONE],
         ]),
       },

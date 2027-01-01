@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //! rustc up to its MIR. In place of LLVM it writes the whole program, monomorphic and with the parts of the standard
-//! library it uses, as one JSON file: `js2-rust-mir <out.json> <rustc arguments>`. The format: `src/frontend/rust/mir.ts`.
+//! library it uses, as one JSON file: `js2-rust-mir <out.json> <rustc arguments>`. The format: `packages/frontend-rust/src/mir.ts`.
 #![feature(rustc_private)]
 
 extern crate rustc_abi;

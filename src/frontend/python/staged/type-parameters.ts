@@ -48,6 +48,7 @@ export function annotationAttribute(
   at: Node,
 ): Value | undefined {
   if (name === "__name__") return str(object.name);
+  if (name === "__module__" && !object.variable && !object.alias && !object.union) return str("typing");
   if (object.alias) {
     if (name === "__module__") return object.alias.module;
     if (name === "__value__") return object.alias.value();
