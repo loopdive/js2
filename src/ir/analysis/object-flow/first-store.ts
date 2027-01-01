@@ -24,6 +24,7 @@ export function isOnlyUsedBehind(declaration: LexicalDeclaration, local: Local):
   if (api.isClassDeclaration(declaration) && local.stores.size > 0) return false;
   // The code of a class has its name from the start, other than the parts that define it.
   const isOwn = (use: ts.Identifier): boolean =>
+    use !== name &&
     api.isClassDeclaration(declaration) &&
     isInside(use, declaration) &&
     !classDefinitionParts(declaration).some((part) => isInside(use, part));

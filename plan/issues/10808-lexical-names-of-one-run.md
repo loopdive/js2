@@ -48,3 +48,20 @@ with it, 269 ms with another name, V8 138 ms).
   `lowerClassDeclaration` does the same for the class.
 - Done when the program above has the same structs as at the top of a file, and programs that use such a name too early, in
   a loop, in `eval` or after an exception answer as in the JS engine.
+
+## Result
+
+Time in ms, best of three runs, 2027-01-01, on `claude/commonjs-modules` (fdaa58aa6c):
+
+| Program | Before | Now |
+| --- | --: | --: |
+| `storage` of "Are We Fast Yet", classes as declarations | 906 | 219 |
+| the same with its own class `Set` in the function of the file | 912 | 241 |
+| `p = p.add(one)` 1e7 times, in a function that also has loops of its own | 128 | 16 |
+
+Tests: `tests/issue-10808-lexical-names-of-one-run.test.ts` names the structs and the globals of five programs and a
+bundle, and runs 30 programs in a strict function, a sloppy one and a module of a bundler.
+
+#9912 stays. With this change the eight programs of "Are We Fast Yet" are as fast without it, but a program that gets no
+structs is not (Acorn wrapped, with a clock that the analysis does not know: 44 ms opened, 66 ms wrapped), because names
+have their globals only together with structs.

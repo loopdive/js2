@@ -1,40 +1,45 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10808: a class, `let` or `const` of a function that runs once is known as one at the top of a file is. */
 import { describe, expect, it } from "vitest";
-import { agrees, check, engineAnswerOf, programOf, run } from "./helpers/sealed-programs.js";
+import { agrees, check, engineAnswerOf, namesInGlobals, programOf, run } from "./helpers/sealed-programs.js";
 
 const TIMEOUT = { timeout: 120_000 };
 const VEC = "class Vec { constructor(x) { this.x = x; } plus(o) { return new Vec(this.x + o.x); } }";
 
 describe("#10808 the classes of a function that runs once have structs", TIMEOUT, () => {
   it.each([
-    ["a class", `${VEC} get = () => new Vec(1).plus(new Vec(2)).x;`, ["Vec"]],
+    ["a class", `${VEC} get = () => new Vec(1).plus(new Vec(2)).x;`, ["Vec"], ["Vec"]],
     [
       "classes that use each other",
       `class Big extends Vec2 { twice() { return new Pair(this, this).sum(); } } class Pair { constructor(a, b) { this.a = a; this.b = b; } sum() { return this.a.x + this.b.x; } } get = () => new Big(3).twice();`,
+      ["Big", "Pair"],
       ["Big", "Pair"],
     ],
     [
       "names of built-in classes",
       "class Set { constructor() { this.n = 0; } add(v) { this.n += v; return this; } } class Map extends Set { size() { return this.n; } } get = () => new Map().add(2).add(3).size();",
       ["Map"],
+      ["Map"],
     ],
     [
       "class expressions in constants",
       "const Vec = class { constructor(x) { this.x = x; } next() { return new Last(this.x); } }; const Last = class { constructor(x) { this.y = x + 1; } }; get = () => new Vec(1).next().y;",
+      ["Last", "Vec"],
       ["Last", "Vec"],
     ],
     [
       "a class from a pattern",
       `const { Vec: Own } = { Vec: ${VEC} }; class Two { constructor() { this.v = new Own(2); } } get = () => new Two().v.plus(new Own(1)).x;`,
       ["Two", "Vec"],
+      ["Own", "Two", "Vec"],
     ],
-  ])("%s", async (_, body, names) => {
+  ])("%s", async (_, body, sealed, inGlobals) => {
     const first = body.includes("Vec2") ? "class Vec2 { constructor(x) { this.x = x; } }" : "";
     await check(
       `var get; (function () { "use strict"; ${first} ${body} })(); function test() { return get(); }`,
-      names,
+      sealed,
     );
+    expect(namesInGlobals()).toEqual(inGlobals);
   });
   it("in a module that a bundler keeps in a function", async () => {
     const source =
