@@ -86,6 +86,8 @@ test("native timing includes the final UTF-16 answer and all eight warm calls", 
   const row = checked(encode(original), true, original);
   assert.equal(row.firstMs, 90);
   assert.equal(row.warmMs, 4.5);
+  assert.equal(row.lateMs, 6.5);
+  assert.equal(row.totalMs, 186);
   assert.throws(() => checked(encode("A🌐X"), true, original));
   assert.throws(() => checked(encode(original, times.slice(1)), true, original));
   assert.throws(() => checked(encode(original, times.with(6, 0)), true, original));
@@ -107,7 +109,7 @@ test("each executable both precedes and follows each other once per block", () =
 
 test("speed is the median of paired ratios and a partial block has no score", () => {
   function row(warmMs) {
-    return { warmMs, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
+    return { warmMs, lateMs: warmMs / 2, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
   }
   const keys = ["Node", "plain"];
   const groups = [
@@ -116,7 +118,10 @@ test("speed is the median of paired ratios and a partial block has no score", ()
     [2, 1],
     [18, 30],
   ].map(([node, plain]) => ({ Node: row(node), plain: row(plain) }));
-  assert.equal(summary(groups, keys).plain.vs.Node, 1.5);
+  const { plain } = summary(groups, keys);
+  assert.equal(plain.vs.Node, 1.5);
+  assert.equal(plain.lateMs, 1);
+  assert.equal(plain.vsLate.Node, 1.5);
   assert.throws(() => summary(groups.slice(1), keys));
   delete groups[2].plain;
   assert.throws(() => summary(groups, keys));
