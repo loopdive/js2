@@ -1,9 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10817) Which parameters of a function are only called, asked what they are, or handed on to another such parameter. */
 import { answerForFunction, forEachBodyInstruction, forEachInLoops, isPlainCarrier } from "../core/node-questions.js";
-import { directUses, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
-import type { IrUnitId } from "../identity.js";
-import { collectTerminatorUses } from "../nodes.js";
+import {
+  collectTerminatorUses,
+  directUses,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrCall,
+  type IrValueId,
+} from "../core/nodes.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { ofCallee } from "./known-callers.js";
 import { throughCarriers, valueCall } from "./value-calls.js";
 

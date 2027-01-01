@@ -243,6 +243,7 @@
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/known-callers.ts",
         "src/ir/analysis/value-calls.ts",
+        "src/ir/analysis/called-parameters.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
