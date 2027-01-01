@@ -4,14 +4,28 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { mostRead, takesFunction } from "../analysis/object-flow/array-methods.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, type Known } from "../analysis/object-flow/known.js";
+import { isNullish, type Known, objectsOf } from "../analysis/object-flow/known.js";
+import { listingAt } from "../analysis/object-flow/memory-questions.js";
 import { takenApart } from "../analysis/object-flow/pattern-parts.js";
 import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { ANYTHING, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { TYPED_ARRAYS } from "../dynamic/number-memory-allocations.js";
 import { arrayTestAt } from "./proven-array-tests.js";
 import type { MadeArray, SealedArray, SealedArrayCall, SealedArrays, SealedMemory } from "./sealed-facts.js";
 import { found, type Places } from "./sealed-places.js";
 import type { Access } from "../analysis/object-flow/source-index.js";
+
+/** The typed arrays that are all of `value` besides null and undefined. */
+export function memoryIn(
+  value: Known,
+  arrays: Pick<ProvenArrays, "kindOf">,
+): Pick<SealedMemory, "element" | "kinds"> | undefined {
+  const kind = arrays.kindOf(value);
+  if (kind?.form !== "typed") return undefined;
+  if (kind.elements !== "mixed") return { element: kind.elements };
+  const names = new Set(objectsOf(value).map(({ name }) => name));
+  return { element: "float64", kinds: [...TYPED_ARRAYS].flatMap(([name, [own]]) => (names.has(name) ? own : [])) };
+}
 
 /** `here` asks in the context whose code the places belong to. */
 export function sealedArraysAt(
@@ -37,8 +51,13 @@ export function sealedArraysAt(
   };
   const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
     const value = known.expression(node);
-    const kind = arrays.kindOf(value);
-    return kind?.form === "typed" ? { element: kind.elements, mayBeNullish: mayBeNullish(value) } : undefined;
+    const memory = memoryIn(value, arrays);
+    return memory && { ...memory, mayBeNullish: mayBeNullish(value) };
+  };
+  const listAt = (call: ts.CallExpression) => {
+    const listing = listingAt(call, known);
+    const memory = listing && memoryAt(listing.array);
+    return memory && { ...listing, memory };
   };
   const arrayOfPart = ({ parent }: ts.BindingElement) => {
     const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
@@ -58,6 +77,10 @@ export function sealedArraysAt(
     memoryOf: here(memoryAt),
     madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
     iterated: here(arrayAt),
+    listedFor: here((node) => {
+      const value = known.expression(node);
+      return objectsOf(value).length === 0 ? undefined : (arrayOf(value) ?? "ordinary");
+    }),
     accesses: new Map<ts.Node, SealedArray>([
       ...found(
         accesses,
@@ -70,5 +93,6 @@ export function sealedArraysAt(
       calls,
       here((call) => arrayTestAt(call, known, arrays, arrayOf)),
     ),
+    lists: found(calls, here(listAt)),
   };
 }

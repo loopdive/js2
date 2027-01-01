@@ -102,7 +102,9 @@ export function evaluation({
       ["__name__", str(name)],
       ["__package__", str(packageName)],
     ]);
-    if (!isLibrary && fileName && !fileName.startsWith("<")) cells.set("__file__", str(fileName));
+    // Supplied files live under the virtual root. Their paths survive chdir.
+    if (!isLibrary && fileName && !fileName.startsWith("<"))
+      cells.set("__file__", str(fileName.startsWith("/") ? fileName : "/" + fileName));
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", fileName);
     return { module, scope: new FileScope(cells, fileName, isLibrary, packageName, module) };
   };

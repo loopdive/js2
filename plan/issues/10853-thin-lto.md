@@ -16,8 +16,8 @@ sprint: current
 related: [10656, 10713, 10733]
 assignee: "loopdive/claude-tsc"
 layer-budget-allow-output:
-  count: 2
-  reason: "2027-01-01: seven lines ask whether LLVM's linker of the same release is there; five came out of build-executable.ts, and nothing else in these two files is unused or double."
+  count: 8
+  reason: "2027-01-01: seven lines ask whether LLVM's linker of the same release as clang is there, and one chooses the flags of the last pass. #10832 had already tidied the calls around it, so nothing in these two files is left to take out."
 ---
 
 # Trained native programs: small functions also go into the code of other units (ThinLTO)
