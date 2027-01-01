@@ -4,6 +4,7 @@ import { HASH_DATA } from "../../../stdlib/generated/python-hash.js";
 import { standaloneKernel } from "./standard/standalone-kernel.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { rangeKey } from "./ranges.js";
 import { binary64 } from "./arithmetic.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
@@ -104,6 +105,8 @@ export function pythonHash(run: Evaluator, value: Value, at: Node): number {
     case "str":
     case "bytes":
       return sequenceHash(compact(value.value));
+    case "range":
+      return pythonHash(run, rangeKey(value, at), at);
     case "tuple":
       return sequenceHash(Int32Array.from(value.items, (item) => pythonHash(run, item, at)));
     case "class":
