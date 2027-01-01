@@ -58,7 +58,12 @@ linear answers the same; no arm is copied for the new kinds.
 
 ## Result
 
-MEASURED
+DeltaBlue runs 13.6 ±3.5 % faster than main 1f04a92fd0 (26 processes of each in turns on one box, 2027-01-01; 14.9 ±4.6 % against
+main ebb6fe0c19). Richards, RayTrace, Crypto, Splay, NavierStokes, EarleyBoyer and Box2D stay within the noise of the same method.
+Nothing here changes an array that the program asks for what no reference can tell: with `concat`, `join`, `reverse` or a hole that a
+method passes over, arrays were no proven ones before, and are none now.
+
+`sort` (#10807) orders such arrays as well.
 
 What brought nothing: to hold the two meanings of a null reference apart in the kind of the array only, with a conversion at each
 read and store. That gave 8 % instead of 15 %, because each `pop` allocated an undefined.
