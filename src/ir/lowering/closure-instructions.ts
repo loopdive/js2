@@ -3,7 +3,7 @@
  * Closures and their captured state: `closure.new`, `closure.cap`, `closure.call`, and the `refcell.*` boxes
  * that hold captured mutable bindings.
  */
-import { type IrInstr, asVal } from "../nodes.js";
+import { type IrFunction, type IrInstr, asVal } from "../nodes.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { memberValType } from "./value-types.js";
 
@@ -39,7 +39,7 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
       // The lifted body knows its own subtype via the IrFunction's
       // closureSubtype metadata (set at lift time). Read that to find
       // the cast target and field index.
-      const subMeta = func.closureSubtype;
+      const subMeta: IrFunction["closureSubtype"] = instr.environment ?? func.closureSubtype;
       if (!subMeta) {
         throw new Error(`ir/lower: closure.cap requires func.closureSubtype metadata (${func.name})`);
       }
@@ -53,7 +53,8 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
         throw new Error(`ir/lower: resolver cannot resolve closure subtype for ${func.name}`);
       }
       emitValue(instr.self, out);
-      emitter.emitDowncast({ typeIdx: sub.structTypeIdx }, out);
+      // A body runs on no other environment than its own, and a pointer to an outer one comes from a body on that.
+      emitter.emitDowncast({ typeIdx: sub.structTypeIdx }, out, true);
       emitter.emitCaptureGet(sub, instr.index, out);
       return;
     }

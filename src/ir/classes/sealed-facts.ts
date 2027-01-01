@@ -230,6 +230,8 @@ export interface SealedFacts extends SealedView {
   hasIdleObject(fn: ts.Node): boolean;
   /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
   readonly tableMemory?: SealedArrays["memoryOf"];
+  /** (#10890) Whether an instance with a struct can be a key of a Map, Set, WeakMap or WeakSet. */
+  readonly areKeys: boolean;
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
   readonly convertsStructs: boolean;
   /**
@@ -562,6 +564,7 @@ function factsWith(
       !uses.areAll && !areWorthStructs && isOnlyMemory
         ? (array) => (isOnlyMemory(known.expression(array)) ? all.arrays.memoryOf(array) : undefined)
         : undefined,
+    areKeys: objectsOf(flow.collectionKeys).some((key) => constructors.of(key)),
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

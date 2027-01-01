@@ -394,10 +394,15 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "value.from_object" });
   }
 
-  emitDowncast(target: { typeIdx: number } | IrType, out: LoweredInstr[]): void {
+  emitDowncast(target: { typeIdx: number } | IrType, out: LoweredInstr[], proven?: true): void {
     // A nullable IrType target keeps null.
     const nullable = !("typeIdx" in target) && asVal(target)?.kind === "ref_null";
-    out.push({ op: "object.as", type: refTargetTypeIdx(target), ...(nullable && { nullable }) });
+    out.push({
+      op: "object.as",
+      type: refTargetTypeIdx(target),
+      ...(nullable && { nullable }),
+      ...(proven && { proven }),
+    });
   }
 
   emitFromExternref(target: { typeIdx: number } | IrType, out: LoweredInstr[]): void {

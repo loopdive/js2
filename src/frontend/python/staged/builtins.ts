@@ -476,7 +476,16 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     }
     return refuse("dir requires a known scope or complete module", at);
   }),
-  id: takes(1, (run, [value], at) => run.identities.id(value!, at)),
+  id: takes(
+    [0, Infinity],
+    (run, values, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "id() takes no keyword arguments", at);
+      if (values.length !== 1)
+        return raise("TypeError", "id() takes exactly one argument (" + values.length + " given)", at);
+      return run.identities.id(values[0]!, at);
+    },
+    "**",
+  ),
   type: takes(
     [0, Infinity],
     (run, values, at, keywords) => {

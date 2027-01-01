@@ -23,6 +23,8 @@
 
 ## State check
 
+0. [ ] Read [`plan/STRATEGY.md`](../STRATEGY.md) and the board (description of PR #8775); write your row before you start
+
 10. [ ] Read `MEMORY.md` — check for stale entries, update if needed
     - Cloud session that leads the team: subscribe to the main-red alarm, PR 10177 (`subscribe_pr_activity`), unless
       another session holds it. How to handle one: `docs/ci-policy.md`, "When main turns red".

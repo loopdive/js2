@@ -11,6 +11,7 @@ import { returnsCallOf } from "../../shared/function-returns.js";
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isA } from "../core/node-questions.js";
+import { hasIdentity } from "../core/sealed-header.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -301,13 +302,38 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
   }
 }
 
+/** A new struct of `shape` under the header, with `contents` in its slots. A null prototype is the mark of {@link undefinedInstance}. */
+export function newStruct(
+  builder: IrFunctionBuilder,
+  shape: IrClassShape,
+  prototype: IrValueId,
+  contents: readonly IrValueId[],
+  isTemporary?: boolean,
+): IrValueId {
+  const identity = hasIdentity(shape) ? [nullOf(builder, CARRIER)] : [];
+  return builder.emitClassNew(shape, [prototype, ...identity, ...contents], isTemporary);
+}
+
+/**
+ * The struct of a proven array, as a dynamic value. Nothing reads its prototype, but null is the mark of
+ * {@link undefinedInstance}.
+ */
+export function newArrayStruct(
+  builder: IrFunctionBuilder,
+  shape: IrClassShape,
+  contents: readonly IrValueId[],
+): IrValueId {
+  const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
+  return builder.emitBox(newStruct(builder, shape, prototype, contents), irDynamic());
+}
+
 /** A reference that can be null and undefined: null is the null reference, undefined an instance without a prototype. */
 function undefinedInstance(builder: IrFunctionBuilder, storage: ReferenceStorage): IrValueId {
   const { shape, slots } = storage.target();
   const contents = [...slots.values()].map(({ storage: slot }) =>
     slot.kind === "reference" ? nullOf(builder, slot.type) : emptyContent(builder, slot),
   );
-  const made = builder.emitClassNew(shape, [nullOf(builder, CARRIER), ...contents]);
+  const made = newStruct(builder, shape, nullOf(builder, CARRIER), contents);
   return builder.emitFrameHeld(builder.emitCoerceToExternref(made), storage.type);
 }
 

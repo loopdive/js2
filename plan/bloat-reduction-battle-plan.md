@@ -1,5 +1,8 @@
 # Codebase Bloat-Reduction Battle Plan
 
+> **History.** Written in July 2026 for a compiler that has since been replaced. The course of today is
+> [STRATEGY.md](STRATEGY.md).
+
 **Date:** 2026-07-11 · **Author:** architect (fable) · **Baseline:** `origin/main` @ `026f40f771`
 **Evidence:** live `wc -l`/grep sweeps of our `src/`; shallow clone + measurement of
 `CanadaHonk/porffor` @ HEAD (v0.61.13, 2026-07-11); `plan/log/3090-phase0-legacy-delete-list.md`
