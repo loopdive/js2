@@ -8,6 +8,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import { irBool } from "../numeric/boolean-brand.js";
+import { holdsInstances } from "../analysis/object-flow/array-forms.js";
 import { when } from "./proven-array-forms.js";
 import { provenArray } from "./proven-array-views.js";
 import { provenElements } from "./proven-array-iteration.js";
@@ -36,7 +37,8 @@ export function searchArray(
   const start = from && emitRelativePlace(builder, numberOf(builder, from, false), () => count);
   // By SameValueZero, or by `===`.
   const findsNaN = method === "includes";
-  const wantedNumber = known.elements === "value" ? undefined : knownNumber(builder, wanted!);
+  const wantedNumber =
+    known.elements === "value" || holdsInstances(known.elements) ? undefined : knownNumber(builder, wanted!);
   const isWanted =
     wantedNumber === undefined
       ? sameValue(builder, boxed(builder, wanted!), findsNaN)

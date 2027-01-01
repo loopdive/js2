@@ -34,3 +34,13 @@ export function irSupportTypeRef(
     }),
   });
 }
+
+/** Reference the exact layout intention for one source-qualified class. */
+export function irClassTypeRef(classId: IrClassId, adapterName: string): IrTypeRef {
+  const checkedClassId = requireNonEmpty(classId, "class type identity") as IrClassId;
+  return typeRef(adapterName, {
+    kind: "class",
+    classId: checkedClassId,
+    bindingId: createIrBindingId({ ownerId: checkedClassId, domain: "class", role: "layout" }),
+  });
+}

@@ -25,13 +25,25 @@ print(model(torch.ones(1, 2, device="webgpu")).tolist(), model.cpu()[0].weight.d
     expect(() => compiled(text, "webgpu")).not.toThrow();
   });
 
+  it("distinguishes tensor identities when tracking shared parameters", async () => {
+    const binary = compiled(`import torch
+a = torch.ones(2)
+b = a.detach()
+print(hash(a) == id(a), hash(b) == id(b), len({a, a, b}))`);
+    expect(await runPython(binary)).toMatchObject({ output: "True True 2\n", error: undefined });
+  });
+
+  it("dispatches a metaclass call before allocating the module", async () => {
+    const text = "class M(type):\n    def __call__(self): pass\nclass A(metaclass=M): pass\nprint(A())";
+    expect(await runPython(compiled(text))).toMatchObject({ output: "None\n", error: undefined });
+  });
+
   it.each([
     ["import torch\ntorch.nn.functional.conv1d", "'torch.conv1d' is not supported"],
     ["import torch\nhasattr(torch, 'erfinv')", "'torch.erfinv' is not supported"],
     ["from torch import erfinv", "'torch.erfinv' is not supported"],
     ["import torch\ntorch.nn.ELU()(torch.ones(1))", "'torch._C._nn.elu' is not supported"],
     ["import torch\ntorch.ones(1).half()", "'torch.Tensor.half' is not supported"],
-    ["class M(type):\n    def __call__(self): pass\nclass A(metaclass=M): pass", "a metaclass with __call__"],
     ["class A: pass\nA().__class__ = A", "a change of __class__ is not supported"],
   ])("refuses what is not there: %j", (text, message) => {
     expect(() => compiled(text)).toThrow(message);

@@ -3,7 +3,7 @@
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
 import { askAny, hasAny, runAny } from "./any.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { Block, PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
 import { methodName } from "./classes.js";
 import { derived } from "./derived.js";
@@ -269,6 +269,20 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     body.builder.emitBrLabel(innermost.breakLabel, "break");
     body.bound = undefined;
   },
+  block: (body, { name, body: statements }) => {
+    const { builder } = body;
+    const own: Block = { label: builder.freshLoopLabel(), leaves: [] };
+    body.blocks.set(name, own);
+    const code = lowerBlock(body, statements);
+    builder.emitLabeledBlock({ label: own.label, body: code });
+    body.bound = own.leaves.reduce(meet, body.bound);
+  },
+  leave: (body, { name }) => {
+    const { label, leaves } = body.blocks.get(name)!;
+    leaves.push(body.bound);
+    body.builder.emitBrLabel(label, "break");
+    body.bound = undefined;
+  },
   continue: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'continue' not properly in loop", at);
     body.builder.emitBrLabel(innermost.continueLabel, "continue");
@@ -498,8 +512,8 @@ function unlessOpen(body: PythonBody, statement: Statement, lower: () => void): 
 
 function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
   switch (statement.kind) {
-    case "match":
-      return statement.cases.map((arm) => arm.body);
+    case "block":
+      return [statement.body];
     case "if":
       return [statement.then, statement.otherwise];
     case "while":

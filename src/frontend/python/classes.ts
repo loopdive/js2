@@ -2,6 +2,7 @@
 /** A class of the program as a type: its instances are the structs that JavaScript's sealed classes use too. */
 import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
+import { isMatchArgs } from "./typed-subset.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
@@ -199,6 +200,17 @@ export class InstanceType extends ReferenceType {
     const isPlain = ({ parameters: [, ...others], returns }: FunctionDefinition): boolean =>
       !returns && !others.some(({ annotation }) => annotation);
     return !fields.length && methods.every(isPlain);
+  }
+
+  /** The fields that the arguments of a pattern `C(a, b)` stand for. */
+  get matched(): readonly string[] {
+    const { body, matched = [] } = this.definition;
+    const own = body?.find(isMatchArgs);
+    if (own?.kind !== "assign") return matched;
+    const names = own.value.kind === "tuple" ? own.value.elements : [];
+    return names.map((each) =>
+      each.kind === "str" ? each.value : refuse("__match_args__ needs the names of fields", each),
+    );
   }
 
   /** What reads or writes a field of a foreign class, or a property. */

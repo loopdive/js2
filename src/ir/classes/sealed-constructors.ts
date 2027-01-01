@@ -33,8 +33,6 @@ export interface SealedConstructor {
   readonly layout: SealedLayout;
   /** The call of a helper that made the function, where it is told apart from the others with its text. */
   readonly context: Context | undefined;
-  /** Tells apart the constructors of one text, and the literals of the program. */
-  readonly ordinal: number;
   /** Whether every instance inherits from the same object. */
   readonly hasOnePrototype: boolean;
   /**
@@ -59,22 +57,17 @@ export class SealedConstructors {
     canBeStruct: (instance: AbstractObject) => boolean,
   ) {
     const { flow } = known;
-    const ordinals = new Map<ts.Node | undefined, number>();
     for (const [instance, layout] of layouts.ofInstance) {
       if (!("fields" in layout) || !canBeStruct(instance)) continue;
       const isLiteral = api.isObjectLiteralExpression(layout.declaration);
       if (!isLiteral && !isPlainConstructor(instance, known, code)) continue;
       const accessors = accessorsOf(instance, known, code);
       if (!accessors) continue;
-      const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
-      const ordinal = ordinals.get(text) ?? 0;
-      ordinals.set(text, ordinal + 1);
       const fn = flow.madeWith(instance, "function");
       const maker = {
         isLiteral,
         layout,
         context: (fn ?? instance).origin.context,
-        ordinal,
         hasOnePrototype: hasOnePrototype(instance, known),
         kept: new Map<string, Known>(),
         accessors,

@@ -24,7 +24,7 @@ function localsOnly(body: readonly Statement[], point: Node): boolean {
 }
 
 /** Trace the roots iteratively so cycles and deeply nested tuples are safe. */
-class References {
+export class References {
   private readonly seen = new Set<Stored>();
   private readonly visited = new Set<Cells>();
   private readonly pending: Stored[] = [];

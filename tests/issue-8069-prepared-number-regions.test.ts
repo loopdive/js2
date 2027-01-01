@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import { internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
-import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
+import { registeredNumberSlots, registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
 import { specializeNumberRegions } from "../src/backend/wasmgc/program/number-regions.js";
 import { type ValType, type WasmModule } from "../src/ir/types.js";
 import { buildBoxNumberBody, buildBoxNumberLocals } from "../src/runtime/wasmgc/values/number-bodies.js";
@@ -20,7 +20,7 @@ import {
   COMPARABLE_OBJECT,
   SMALL_INTEGER,
 } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule, onColumns } from "./helpers/neutral-programs.js";
+import { emitGc, instantiate, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
 
 // (#9025) Every read off an unknown value shares its base selector. Only this version runs its primitive arms.
@@ -215,6 +215,37 @@ function numberBoxFixture() {
   registerNumberSlots(base.types, { boxedNumber: 0, boxNumber: 0, unboxNumber: 1, isNumber: 2, primitiveTests: [] });
   return { base, input, i32, f64 };
 }
+
+it("tests f64 and signed i32 before boxing only for the registered ToBoolean", () => {
+  const { base, input, i32, f64 } = numberBoxFixture();
+  const toBoolean = base.functions.length;
+  registerNumberSlots(base.types, { ...registeredNumberSlots(base.types)!, toBoolean });
+  // Trap if either adjacent pair still calls the helper. isNumber has the same signature.
+  base.functions.push({ name: "truth", typeIdx: 3, exported: false, locals: [], body: [{ op: "unreachable" }] });
+  for (const [name, type, target] of [
+    ["double", f64, toBoolean],
+    ["signed", i32, toBoolean],
+    ["other", f64, 2],
+  ] as const) {
+    const typeIdx = base.types.push({ kind: "func", params: [type], results: [i32] }) - 1;
+    const body: NeutralInstr[] = [input];
+    if (type === i32) body.push({ op: "f64.convert_i32_s" });
+    body.push({ op: "call", funcIdx: 0 }, { op: "call", funcIdx: target });
+    base.exports.push({ name, desc: { kind: "func", index: base.functions.length } });
+    base.functions.push({ name, typeIdx, exported: true, locals: [], body });
+  }
+  const closed = internalGcCarriers(base);
+  const mod = onColumns((packed) => projectClosedEqref(specializeNumberRegions(base, packed)), closed);
+  for (const fn of mod.functions.slice(4, 6)) {
+    const ops = fn.body.map((op) => op.op);
+    expect(ops).not.toContain("call");
+    expect(ops).not.toContain("f64.convert_i32_s");
+  }
+  const run = instantiate(emitGc(mod));
+  for (const x of [0, -0, NaN, -Infinity, Infinity, -0.5, Number.MIN_VALUE]) expect(run.double!(x)).toBe(x ? 1 : 0);
+  for (const x of [0, -1, -2147483648, 2147483647]) expect(run.signed!(x)).toBe(x ? 1 : 0);
+  expect(run.other!(0)).toBe(1);
+});
 
 it("shares signed i32 boxing without changing unsigned conversion or Number values at the i31 bounds", () => {
   const { base, input, i32 } = numberBoxFixture();

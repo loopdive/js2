@@ -887,7 +887,9 @@ async function compileOne(
     ...unsupportedWarnings(result, plan.originalEntry),
   ];
   const compileWhole = async (): Promise<QuickCompile> =>
-    command ? { result: command, warnings: [] } : compileOnStoredImage(plan.checkedFile, plan.image, compileWith);
+    command
+      ? { result: command, warnings: [] }
+      : compileOnStoredImage(plan.checkedFile, entry, plan.image, compileWith);
   const {
     result,
     warnings: libraryWarnings,
@@ -942,7 +944,10 @@ async function compileOne(
   // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
   // table make it do that, in a form that only engines with garbage collection read.
   const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
-    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());
+    // The library's functions that a program lacks end in `unreachable`, which wasm-opt would believe.
+    nativeLibrary
+      ? Promise.resolve(present(result))
+      : applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   if (plan.component) {

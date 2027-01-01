@@ -583,6 +583,10 @@ class Tensor:
     def __ge__(self, other):
         return self._with(other, 7, bool)
 
+    # Membership of parameter sets follows tensor identity even for shared storage.
+    def __hash__(self):
+        return id(self)
+
     def __eq__(self, other):
         return self._with(other, 8, bool)
 
@@ -655,7 +659,7 @@ class Tensor:
         return Tensor(self.shape, long, copy._address, device=self.device)
 
 
-for _name in "__hash__ char cuda double get_device half int short".split():
+for _name in "char cuda double get_device half int short".split():
     setattr(Tensor, _name, _staged.absent("torch.Tensor." + _name))
 
 
