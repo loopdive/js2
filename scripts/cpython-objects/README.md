@@ -13,6 +13,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 | `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
 | [build-frozen.mjs](build-frozen.mjs) | Derive the frozen module registry and alias sources from the pinned CPython tree with `node scripts/cpython-objects/build-frozen.mjs <cpython-3.14.6> [--check]`. |
 | `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
+| `math.c` | Python object callbacks for the original math and statistics routines. Rebuild with `node scripts/cpython-objects/build-math.mjs <cpython-3.14.6> <wasi-sdk-29>` or append `--check` to verify the generated module. |
 | `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
 | `alone.c` | what `integers.c` needs of CPython in `integers.wasm`: memory, exceptions and the text of digits |
 | `functions.c` | the built-in functions, without those that need the interpreter |

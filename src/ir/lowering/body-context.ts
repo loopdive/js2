@@ -57,6 +57,7 @@ export interface IrBodyLoweringContext<S> {
   readonly ensureBitwiseScratch: () => WasmInt32CoercionScratch;
   readonly ensureMathMinMaxScratch: () => WasmMathMinMaxScratch;
   readonly ensureDateSnapshotScratch: () => { timestamp: number; packed: number; year: number };
+  readonly ensureVecScratch: (vecStructTypeIdx: number) => number;
   readonly ensureVecDataScratch: (arrayTypeIdx: number) => number;
   readonly ensureVecElementScratch: (type: ValType) => number;
   readonly ensureAwaitScratchPromise: () => number;
