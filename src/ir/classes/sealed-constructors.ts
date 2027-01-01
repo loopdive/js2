@@ -153,7 +153,7 @@ function classesOf(maker: AbstractObject): readonly AbstractObject[] | undefined
   return above && [maker, ...above];
 }
 
-/** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
+/** Whether `new` of the class makes the object and does nothing but run constructors on it that can take direct calls. */
 function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: KnownTypes, code: CodeFacts): boolean {
   const classes = classesOf(maker) ?? [];
   const isPlain = (each: AbstractObject): boolean => {
@@ -161,13 +161,13 @@ function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: Kn
     const givesNothing = api.isClassLike(fn) || isNothing(known.declared(fn as ts.ConstructorDeclaration));
     return givesNothing && hasPlainBody(each, known, code);
   };
-  const hasPlainCode = (each: AbstractObject): boolean => (each !== maker && hasNoCode(each)) || isPlain(each);
   const elements = classes.flatMap(privateElementsOf);
   // The analysis does not tell two private names with one text apart.
   const areApart =
     new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
   const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
-  return classes.length > 0 && classes.every(hasPlainCode) && areApart && areFixed;
+  const withCode = classes.filter((each) => !hasNoCode(each));
+  return withCode.length > 0 && withCode.every(isPlain) && areApart && areFixed;
 }
 
 const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementDeclaration[] =>
@@ -198,12 +198,17 @@ export const keepsInherited = (instance: AbstractObject, key: string): boolean =
 /** What every instance finds under a key that is kept, or undefined where it is not. */
 export function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
   if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, known);
-  const later = valueFromLater(instance, key);
-  return later && join(only(later), UNDEFINED);
+  return valueFromLater(instance, key, known);
 }
 
-/** (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before. */
-function valueFromLater(instance: AbstractObject, key: string): AbstractObject | undefined {
+/**
+ * (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before.
+ * (#10771) A class has its methods before anything can make an instance, also where both happen in one call.
+ */
+function valueFromLater(instance: AbstractObject, key: string, { flow }: KnownTypes): Known | undefined {
   const [holder, ...others] = prototypesWith(instance, key)?.filter((each) => each.offers(key)) ?? [];
-  return others.length === 0 ? holder?.onlyStoredObject(key) : undefined;
+  const stored = others.length === 0 ? holder?.onlyStoredObject(key) : undefined;
+  if (!stored) return undefined;
+  const isThere = flow.clock.at(instance.born, () => holder!.isAlways(key));
+  return isThere ? only(stored) : join(only(stored), UNDEFINED);
 }

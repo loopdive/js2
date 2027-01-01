@@ -53,6 +53,7 @@ import { spelledBuiltIn } from "./only-built-in.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
+import { SingleRuns } from "./single-runs.js";
 import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys, textsOfKey } from "./keys.js";
 import { nameInList } from "./listed-names.js";
@@ -122,12 +123,14 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys(at && placedArgument(at, index), value);
+    const singleRuns = new SingleRuns(this);
     this.flow = new ProgramFlow(
       entry,
       modules,
       this.valueOf,
       keysAt,
       refine,
+      (code) => singleRuns.has(code),
       isScript,
       guardsKeys && !audit,
       limit,

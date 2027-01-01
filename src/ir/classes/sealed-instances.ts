@@ -48,7 +48,6 @@ import {
   type MemberSite,
   MissingMember,
   NamedMembers,
-  prototypeSlot,
   type SealedHomes,
   SealedMember,
 } from "./sealed-members.js";
@@ -74,6 +73,8 @@ export interface SealedConstructionSite extends SealedShape {
   readonly prototypeHome?: IrGlobalRef;
   /** Runs F's code on the instance, where a direct call can. */
   readonly run?: (builder: IrFunctionBuilder, instance: IrValueId, given: readonly IrValueId[]) => IrValueId;
+  /** (#10771) Whether F can be undefined or null, for which `run` is not to be used. */
+  readonly mayBeNullish: boolean;
   /** With `run`: whether F itself is needed only for its `prototype`. */
   readonly isSteady: boolean;
   readonly mayReturnInstance: boolean;
@@ -186,6 +187,7 @@ export interface SealedSites {
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
   isInitialized: SealedView["isInitialized"];
+  holdsOnlyNumbers: SealedView["holdsOnlyNumbers"];
   readonly callees: SealedView["callees"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
@@ -256,7 +258,7 @@ export function sealedSites(
     const indexed = facts.indexed.get(node);
     if (indexed) {
       const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
-      return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
+      return new IndexedInstance(shapes, indexed.receivers, new Map(fields), indexed.isAny);
     }
     const absent = facts.absentReads.get(node);
     if (absent !== undefined) return new AbsentMember(absent);
@@ -315,6 +317,7 @@ export function sealedSites(
     },
     constantOf: facts.constantOf,
     isInitialized: facts.isInitialized,
+    holdsOnlyNumbers: facts.holdsOnlyNumbers,
     callees: facts.callees,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);

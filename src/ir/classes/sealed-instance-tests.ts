@@ -21,7 +21,7 @@ import type { IrValueId } from "../core/nodes.js";
 import { comparesPrototypes } from "./general-uses.js";
 import { isOneOf } from "./sealed-calls.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
-import { prototypeSlot } from "./sealed-members.js";
+import { prototypeSlot } from "./element-holders.js";
 import { BOOLEAN, type SealedShapes } from "./sealed-shapes.js";
 import { either, isInstance } from "./sealed-values.js";
 

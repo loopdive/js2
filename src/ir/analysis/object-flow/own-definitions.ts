@@ -16,6 +16,7 @@ interface Descriptor {
   /** Its `value: …`. */
   readonly value: ts.PropertyAssignment;
   readonly isEnumerable: boolean;
+  readonly isWritable: boolean;
 }
 
 export interface OwnDefinition extends Descriptor {
@@ -94,7 +95,8 @@ function spelledDescriptor(descriptor: ts.Expression | undefined): Descriptor | 
     parts.set(part, property);
   }
   const value = parts.get("value");
-  return value && { value, isEnumerable: parts.get("enumerable")?.initializer.kind === api.SyntaxKind.TrueKeyword };
+  const isSet = (flag: string): boolean => parts.get(flag)?.initializer.kind === api.SyntaxKind.TrueKeyword;
+  return value && { value, isEnumerable: isSet("enumerable"), isWritable: isSet("writable") };
 }
 
 const FLAGS = ["configurable", "enumerable", "writable"];
