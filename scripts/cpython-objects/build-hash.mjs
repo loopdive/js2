@@ -4,6 +4,11 @@ import { checkedSource, section, compile, generated } from "./standalone.mjs";
 
 const [root, sdk, flag] = process.argv.slice(2);
 const hash = checkedSource(root, "Python/pyhash.c", "aca23d14c3f4d5407eaacce66edb138167c26a2a89a947b941cd34de73e5680b");
+const slice = checkedSource(
+  root,
+  "Objects/sliceobject.c",
+  "d919cd472e2803a428f9caf4e6a3c142c2f977bf91dc4e72ef5e7a2001a1baa8",
+);
 const tuple = checkedSource(
   root,
   "Objects/tupleobject.c",
@@ -27,7 +32,7 @@ static const struct {struct {uint32_t prefix,suffix;} fnv;} _Py_HashSecret = {0}
 ${section(hash, "static Py_hash_t\nfnv(", "static PyHash_FuncDef PyHash_Func = {fnv,")}
 ${section(header, "#if SIZEOF_PY_UHASH_T > 4", "#define _PyTuple_HASH_EMPTY")}
 
-// The host fills scratch memory after recursively computing all tuple lanes.
+// The host fills scratch memory after recursively computing each component hash.
 extern unsigned char __heap_base;
 __attribute__((export_name("base"))) void *base(void) { return &__heap_base; }
 __attribute__((export_name("bufferHash"))) int bufferHash(int len) {
@@ -40,5 +45,12 @@ __attribute__((export_name("tupleHash"))) int tupleHash(int len) {
 ${section(tuple, "    acc = _PyTuple_HASH_XXPRIME_5;", "    FT_ATOMIC_STORE_SSIZE_RELAXED(v->ob_hash, acc);")}
     return acc;
 }
+
+// Like tupleHash, consume pre-hashed lanes. CPython uses a distinct finalizer for slices.
+typedef void PyObject;
+typedef struct { Py_hash_t start, stop, step; } PySliceObject;
+#define _PySlice_CAST(op) ((PySliceObject *)(op))
+${section(slice, "/* code based on tuplehash()", "PyTypeObject PySlice_Type")}
+__attribute__((export_name("sliceHash"))) int sliceHash(void) { return slice_hash(base()); }
 `;
 generated("hash", compile(sdk, source), flag);

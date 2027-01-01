@@ -152,7 +152,7 @@ export const machineFlags = (cpu: string, quiet = true) => [
   `${processorFlag}=${cpu}`,
 ];
 export const nativeLevel = "-O3";
-export const objectFlags = (cpu: string) => [...machineFlags(cpu), nativeLevel];
+export const objectFlags = (cpu: string, level = nativeLevel) => [...machineFlags(cpu), level];
 
 const canInspect = (compiler: string) => process.platform !== "win32" && !compiler.includes(" ");
 const inspection = (cpu: string) => [...objectFlags(cpu), "-###", "-c", "-x", "ir", "-", "-o", "program.o"];
@@ -181,14 +181,25 @@ function driverOutput(compiler: string, cpu: string, answer?: DriverAnswer) {
 }
 
 /** One driver query gives the toolchain version, the system and the effective CPU flags for the object cache. */
-export function nativeToolchain(wanted: string | undefined, cpu: string, caching: boolean, answer?: DriverAnswer) {
+function inspectedToolchain(compiler: string, cpu: string, answer?: DriverAnswer) {
+  if (!canInspect(compiler)) return undefined;
+  const invocation = driverOutput(compiler, cpu, answer);
+  const system = /^Target: (\S+)/m.exec(invocation)?.[1];
+  const isNative = invocation.includes('"-cc1"') && (clangVersion(invocation) ?? 0) >= NATIVE.oldest;
+  return system && isNative ? { compiler, system, invocation } : undefined;
+}
+
+/** Only with an `invocation` can objects be kept. */
+export function nativeToolchain(
+  wanted: string | undefined,
+  cpu: string,
+  caching: boolean,
+  answer?: DriverAnswer,
+): { compiler: string; system: string; invocation?: string } {
   const preferred = wanted || "clang";
-  if (caching && canInspect(preferred)) {
-    const stderr = driverOutput(preferred, cpu, answer);
-    const system = /^Target: (\S+)/m.exec(stderr)?.[1];
-    if (system && stderr.includes('"-cc1"') && (clangVersion(stderr) ?? 0) >= NATIVE.oldest)
-      return { compiler: preferred, system, invocation: stderr };
-  }
+  const first = caching ? inspectedToolchain(preferred, cpu, answer) : undefined;
+  if (first) return first;
   const compiler = findClang(wanted);
-  return { compiler, system: madeFor(compiler) };
+  const found = caching && compiler !== preferred ? inspectedToolchain(compiler, cpu) : undefined;
+  return found ?? { compiler, system: madeFor(compiler) };
 }

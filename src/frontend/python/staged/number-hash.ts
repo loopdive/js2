@@ -8,7 +8,7 @@ import { rangeKey } from "./ranges.js";
 import { binary64 } from "./arithmetic.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { NONE, int, typeName, type Value } from "./values.js";
+import { NONE, int, sliceParts, typeName, type Value } from "./values.js";
 
 /** Class inspection and hash() share the same mutability and identity rules. */
 const unhashable = new Set(["list", "dict", "set", "cell", "bytearray"]);
@@ -53,6 +53,7 @@ function hashReal(n: number, identity: () => number): number {
 const kernel = standaloneKernel<{
   memory: WebAssembly.Memory;
   base(): number;
+  sliceHash(): number;
   tupleHash(length: number): number;
   bufferHash(length: number): number;
 }>(HASH_DATA);
@@ -73,14 +74,18 @@ function compact(text: string) {
   return width === 2 ? new Uint16Array(points) : new Uint32Array(points);
 }
 
-function sequenceHash(data: Uint8Array | Uint16Array | Uint32Array | Int32Array): number {
+function sequenceHash(
+  data: Uint8Array | Uint16Array | Uint32Array | Int32Array,
+  kind: "slice" | "tuple" | "buffer" = "buffer",
+): number {
   const wasm = kernel(),
     base = wasm.base(),
     mem = wasm.memory;
   const extra = base + data.byteLength - mem.buffer.byteLength;
   if (extra > 0) mem.grow(Math.ceil(extra / 65536));
   new Uint8Array(mem.buffer, base, data.byteLength).set(new Uint8Array(data.buffer));
-  return data instanceof Int32Array ? wasm.tupleHash(data.length) : wasm.bufferHash(data.byteLength);
+  if (kind === "slice") return wasm.sliceHash();
+  return kind === "tuple" ? wasm.tupleHash(data.length) : wasm.bufferHash(data.byteLength);
 }
 
 export function pythonHash(run: Evaluator, value: Value, at: Node): number {
@@ -108,7 +113,13 @@ export function pythonHash(run: Evaluator, value: Value, at: Node): number {
     case "range":
       return pythonHash(run, rangeKey(value, at), at);
     case "tuple":
-      return sequenceHash(Int32Array.from(value.items, (item) => pythonHash(run, item, at)));
+    case "slice": {
+      const items = value.kind === "tuple" ? value.items : sliceParts(value);
+      return sequenceHash(
+        Int32Array.from(items, (item) => pythonHash(run, item, at)),
+        value.kind,
+      );
+    }
     case "class":
     case "function":
       return identity();
