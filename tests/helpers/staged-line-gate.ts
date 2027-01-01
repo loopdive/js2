@@ -16,6 +16,7 @@ const GATE_FILES = [
   "scripts/lib/layer-budget.mjs",
   "scripts/lib/line-counts.mjs",
   "scripts/lib/sources.mjs",
+  "scripts/lib/workspace-packages.mjs",
 ];
 /** A hook exports GIT_DIR and its siblings, which name the real repository: no git or gate here may inherit them. */
 const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));

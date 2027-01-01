@@ -4,19 +4,16 @@ import { strongComponents } from "./strong-components.js";
 
 type Graph<Node> = ReadonlyMap<Node, ReadonlySet<Node>>;
 
-export interface GuardedCycles<Node, Guard> {
+export interface GuardedCycles<Node> {
   readonly recursive: ReadonlySet<Node>;
-  /** The guards that lead to those. */
-  readonly guards: ReadonlySet<Guard>;
+  /** Whether one of `nodes` leads to those. */
+  readonly leads: (nodes: ReadonlySet<Node>) => boolean;
 }
 
 /** `guarded`: what each guard runs. A node that `calls` lacks calls nothing. */
-export function guardedCycles<Node, Guard>(
-  calls: Graph<Node>,
-  guarded: ReadonlyMap<Guard, ReadonlySet<Node>>,
-): GuardedCycles<Node, Guard> {
+export function guardedCycles<Node>(calls: Graph<Node>, guarded: readonly ReadonlySet<Node>[]): GuardedCycles<Node> {
   const reached = reachedFrom(
-    [...guarded.values()].flatMap((nodes) => [...nodes]),
+    guarded.flatMap((nodes) => [...nodes]),
     calls,
   );
   const isCycle = (group: readonly Node[]) => group.length > 1 || !!calls.get(group[0]!)?.has(group[0]!);
@@ -26,8 +23,7 @@ export function guardedCycles<Node, Guard>(
       .flat(),
   );
   const leading = reachedFrom(recursive, reversed(calls));
-  const leads = ([, nodes]: readonly [Guard, ReadonlySet<Node>]) => [...nodes].some((node) => leading.has(node));
-  return { recursive, guards: new Set([...guarded].filter(leads).map(([guard]) => guard)) };
+  return { recursive, leads: (nodes) => [...nodes].some((node) => leading.has(node)) };
 }
 
 function reversed<Node>(calls: Graph<Node>): Graph<Node> {

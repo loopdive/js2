@@ -149,7 +149,11 @@ function memoryReader(rule: MemoryRule = []): MemoryReader {
     return (instr) => ("operation" in instr && instr.operation === "copy" ? addressedMemory() : NO_MEMORY);
   if ("buffer" in rule) return (instr) => memoryOf(bufferMemory(fieldOf<IrNumberBuffer>(instr, rule.buffer)));
   if ("global" in rule) return (instr) => memoryOf(globalMemory(fieldOf<IrGlobalRef>(instr, rule.global)));
-  if ("field" in rule) return (instr) => memoryOf(fieldMemory(fieldOf<string>(instr, rule.field)));
+  if ("field" in rule) {
+    const { field, unless } = rule;
+    return (instr) =>
+      unless && fieldOf<boolean>(instr, unless) ? NO_MEMORY : memoryOf(fieldMemory(fieldOf<string>(instr, field)));
+  }
   const named = memoryOf(...rule);
   return () => named;
 }

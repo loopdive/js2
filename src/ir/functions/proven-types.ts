@@ -149,7 +149,8 @@ function withTailCalls(
  * of the first one's body.
  */
 function declaredByCalls({ closures, calls, form }: KnownClosureGroup): readonly ProvenDeclaration[] {
-  [...closures, ...calls].forEach((node) => recordKnownClosure(node, form));
+  closures.forEach((closure) => recordKnownClosure(closure, form));
+  calls.forEach(([only, ...others], call) => recordKnownClosure(call, others.length ? form : { ...form, only }));
   return [...closures].flatMap((closure) => [
     { declaration: closure, type: form.result },
     ...closure.parameters.map((declaration, index) => ({ declaration, type: form.parameters[index]! })),

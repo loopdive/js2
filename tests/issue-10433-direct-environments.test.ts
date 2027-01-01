@@ -7,9 +7,41 @@ import {
   numberProgramSource,
   type NumberProgram,
 } from "./helpers/number-programs.js";
-import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
+
+const mixed: NumberProgram = [
+  `function factory(a,b,c) {
+     function plus(n){return a+n;}
+     function minus(n){return a-n;}
+     function left(n){return n?right(n-1):b;}
+     function right(n){return n?left(n-1):b+1;}
+     function one(n){return n?two(n-1,2):c;}
+     function two(n,k){return n?one(n-1):c+k;}
+     return n=>plus(n)*1000+minus(n)*100+left(n)*10+one(n);
+   }`,
+  `const f=factory(3,5,7),g=factory(4,6,8);return f(3)*10000+g(2)+f(1);`,
+];
 
 const programs: Readonly<Record<string, NumberProgram>> = {
+  "a version beside a function with the same captures": [
+    `function counted(l, n) {
+       let calls = 0;
+       function sum(k, n) {
+         let s = 0;
+         calls++;
+         for (let i = 0; i < l.length; i++) s = (s + l[i]) * k;
+         return n === 0 ? s : s + sum(1, n - 1);
+       }
+       return sum(2, n) * 10 + calls;
+     }
+     function chain(l, n) {
+       let calls = 0;
+       function down(k, n) { calls++; return n === 0 ? l.length * k : 1 + down(k + l[0], n - 1); }
+       return down(3, n) * 10 + calls;
+     }`,
+    `return counted([1, 2, 3], 3) * 1000 + chain([4, 5], 3) + chain([4, 7], 2);`,
+  ],
+  "an exact pair, a cycle and a private member of a mixed-arity cycle": mixed,
   "different orders of mutable captures and two live activations": [
     `function factory(a,b) {
     function left(n) { a++; return n ? right(n-1) : a - b; }
@@ -114,19 +146,35 @@ it("keeps all direct targets and creates only one environment for four mutually 
   for (let i = 0; i < 4; i++) expect(watCallTargets(wat, watFunction(wat, name(i)))).toContain(name((i + 1) % 4));
 });
 
-it("shares an identical capture list even without a cycle", async () => {
+it("shares the five unary declarations held by one closure and keeps the binary declaration separate", async () => {
+  const wat = await checkedWat(mixed);
+  const factory = watFunction(wat, "factory");
+  expect(factory.match(/\bref\.func\b/g)).toHaveLength(3);
+  expect(factory.match(/\bstruct\.new\b/g)).toHaveLength(4);
+});
+
+it("keeps an exact pair intact when only one member has the same holder as a third declaration", async () => {
   const wat = await checkedWat([
-    `function pair(x) {
+    `function pair(x,y) {
        function first(n){return n+x;}
        function second(n){return x-n;}
-       return n=>first(n)*10+second(n);
+       function third(n){return y+n;}
+       return [n=>first(n)*10+second(n)+third(n), n=>second(n)];
     }`,
-    `const f=pair(11),g=pair(19);return f(4)+g(7)*100;`,
+    `const f=pair(11,5),g=pair(19,3);return f[0](4)+g[0](7)*100+f[1](6);`,
   ]);
   const pair = watFunction(wat, "pair");
-  // The returned function has its own identity and captures the pair's environment.
-  expect(pair.match(/\bref\.func\b/g)).toHaveLength(2);
-  const calls = watCallTargets(wat, watFunction(wat, "pair__closure_2"));
+  // Two returned functions, one exact environment and the independent third declaration.
+  expect(pair.match(/\bref\.func\b/g)).toHaveLength(4);
+  const calls = watCallTargets(wat, watFunction(wat, "pair__closure_3"));
   expect(calls).toContain("pair__closure_0");
   expect(calls).toContain("pair__closure_1");
+  expect(calls).toContain("pair__closure_2");
+});
+
+it("a version of another function with the same captures does not make a function an object", async () => {
+  const wat = await checkedWat(programs["a version beside a function with the same captures"]!);
+  expect(watFunctionNames(wat)).toContain("counted__body_0__closure_0$constant");
+  // The environment of `down` and the cell of `calls`, but no cell for `down` itself.
+  expect(watFunction(wat, "chain__body_0").match(/\bstruct\.new\b/g)).toHaveLength(2);
 });

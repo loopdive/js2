@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10218) The library that gives texts to QuickJS, and brings the engine into a program that has it. */
 import { globalNamesIn, holdsTextRunner, runTimeTextIn } from "../ir/eval/run-time-text.js";
-import { RUN_IN_FUNCTION, RUN_TEXTS } from "../shared/contracts/engine-abi.js";
+import { RUN_IN_FUNCTION, RUN_TEXTS, SCRIPT_SCOPE } from "../shared/contracts/engine-abi.js";
 import { filesOfProgram } from "../shared/contracts/node-library-files.js";
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { GUEST, RUN_TIME_CODE, RUN_TIME_CODE_REFUSED } from "../stdlib/generated/run-time-code-library.js";
@@ -41,7 +41,7 @@ const loadEngine = async (): Promise<Uint8Array> =>
   (engine ??= await unpacked((await import("../stdlib/generated/quickjs-engine.js")).QUICKJS));
 
 const supplyOf = (text: string): SourceSupply =>
-  librarySupply("run-time-code", text, [RUN_TEXTS, RUN_IN_FUNCTION], { isNeededBy: holdsTextRunner });
+  librarySupply("run-time-code", text, [RUN_TEXTS, RUN_IN_FUNCTION, SCRIPT_SCOPE], { isNeededBy: holdsTextRunner });
 
 async function unpacked(base64: string): Promise<Uint8Array> {
   const bytes = Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0));
