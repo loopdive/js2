@@ -5,6 +5,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { isAnyTuple } from "./long-tuples.js";
+import { plain, plainOrNone } from "./mixed-members.js";
 import { numberOf } from "./numbers.js";
 import { isOptional } from "./optionals.js";
 import type { Node } from "./syntax.js";
@@ -78,7 +79,8 @@ function argument(
   [ask, ...texts]: readonly [string, ...string[]],
   at: Node,
 ): PythonValue {
-  const value = wanted === "int" ? numberOf(body, given) : given;
+  const inside = canBeNone ? plainOrNone(body, given) : plain(body, given);
+  const value = wanted === "int" ? numberOf(body, inside) : inside;
   const { type } = value;
   if (type === wanted || (canBeNone && isOptional(type) && type.element === wanted)) return value;
   const open = isOptional(type) || isUnion(type) ? adapted(body, value, body.module.any) : value;

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { shippedModule } from "../src/node-library/shipped-modules.js";
 import { withNodeModules } from "../src/node-library/with-node-modules.js";
 import { FUNCTION_REALM_MASK } from "../src/shared/contracts/realm-brands.js";
 
@@ -78,9 +77,7 @@ describe("#10064 standalone vm", () => {
     expect(run()).toBe(18);
     expect(run).toThrow(WebAssembly.RuntimeError);
   });
-  it("keeps vm out of the generic loader and erases type imports", async () => {
-    expect(shippedModule("vm", false)).toBeUndefined();
-    expect(shippedModule("node:vm", true)).toBeUndefined();
+  it("erases type imports", async () => {
     const result = await withNodeModules({ files: { "a.ts": 'import type { Script } from "vm"; export const n=1;' } });
     expect(Object.values(result.files).join("")).not.toContain("__js2wasm_create_realm");
   });

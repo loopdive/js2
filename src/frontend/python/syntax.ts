@@ -252,6 +252,8 @@ export interface ClassDefinition extends Node, DefinitionName {
     /** The fields to which the class assigns something: inside of it, that is what their names mean. */
     readonly assigned: readonly string[];
   };
+  /** Present for an `Enum` (`enums.ts`). `mixed`: its members are values of this type, too. */
+  readonly enumeration?: { readonly mixed: "int" | "str" | undefined; readonly showsValue: boolean };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;

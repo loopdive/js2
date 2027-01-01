@@ -19,6 +19,7 @@ import type { ListKind } from "../analysis/object-flow/array-forms.js";
 import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
 import {
+  ANYTHING,
   type FieldType,
   holdsNumber,
   type SealedLayouts,
@@ -35,6 +36,7 @@ import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { idleObjects } from "./idle-objects.js";
+import { type IndexedAccess, indexedAccesses } from "./indexed-accesses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { sealedArraysAt } from "./sealed-array-facts.js";
 import {
@@ -50,7 +52,8 @@ import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } fr
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
-import { isAccess, type Access, found, type Places, placesIn } from "./sealed-places.js";
+import { found, type Places, placesIn } from "./sealed-places.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 import { type SealedPrint, sealedPrintAt } from "./sealed-printing.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
@@ -104,6 +107,8 @@ export type SealedArrayCall = SealedArray & {
   readonly made: SealedArray | undefined;
   /** (#9944) How many arguments the function that the method calls can read; 0 for a method that calls none. */
   readonly read: number;
+  /** (#10780) What the call answers, and so the function of `reduce` and the element of `find`; for `map`, what its function does. */
+  readonly answer: FieldType;
 };
 
 /** (#10028) What is known of a value that is a typed array of `proven-arrays.ts`, or null or undefined. */
@@ -140,8 +145,11 @@ export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   /** (#10719) The accesses of instances whose key can be several names, with what is known for each. */
   readonly choices: ReadonlyMap<ts.Node, ReadonlyMap<string, SealedAccess>>;
-  /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
-  readonly indexed: ReadonlySet<ts.Node>;
+  /**
+   * (#10187) The accesses whose names the source does not tell, where instances arrive (`indexed-instances.ts`), each with (#10751) what
+   * it finds under the names that its key can mean.
+   */
+  readonly indexed: ReadonlyMap<ts.Node, IndexedAccess>;
   /**
    * (#10199) The method calls that instances reach, and other values that can have a built-in method there. The code can
    * hold each of them twice, and it spells the name: elsewhere `general-uses.ts` makes the instances ordinary objects.
@@ -174,6 +182,14 @@ export interface SealedView {
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
 }
+
+/** The accessors that run at the accesses. */
+const accessorsIn = ({ accesses, choices, indexed }: SealedView): readonly SealedCallable[] =>
+  [
+    ...accesses.values(),
+    ...[...choices.values()].flatMap((each) => [...each.values()]),
+    ...[...indexed.values()].flatMap(({ named }) => named),
+  ].flatMap(({ getters, setters }) => [...getters.values(), ...setters.values()]);
 
 export interface SealedFacts extends SealedView {
   readonly fixedElements: ProvenArrays["fixedElements"];
@@ -208,7 +224,6 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = { besideStructs: 2, besideArrays: 4 } as const;
-const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 const NONE_RUNS: Running = new Map();
 
@@ -349,9 +364,7 @@ function factsWith(
     if (!names || !accessUnder(node, names[0])) return undefined;
     return new Map(names.map((name) => [name, accessUnder(node, name)!]));
   };
-  const isIndexed = (node: Access): boolean =>
-    namesOf(node, known) === undefined &&
-    objectsOf(known.expression(node.expression)).some((object) => constructors.of(object));
+  const indexedAt = indexedAccesses(known, constructors, accessOf);
   const isMixed = ({ expression: callee }: ts.CallExpression): boolean =>
     isAccess(callee) && accessAt(callee) !== undefined && mayCallBuiltIn(known.expression(callee));
   const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
@@ -457,7 +470,7 @@ function factsWith(
       ]),
       choices: found(accesses, here(choicesAt)),
       definitions,
-      indexed: new Set(accesses.filter(here(isIndexed))),
+      indexed: found(accesses, here(indexedAt)),
       mixedCalls: new Set(calls.filter(here(isMixed))),
       prints: found(
         calls,
@@ -489,14 +502,12 @@ function factsWith(
     if (context) addBodies(view);
     if (before) addBody(before);
   };
-  const addBodies = ({ accesses, choices, calls, constructions, generalConstructions, addends }: SealedView): void => {
+  const addBodies = (view: SealedView): void => {
+    const { calls, constructions, generalConstructions, addends } = view;
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    const running = [...accesses.values(), ...[...choices.values()].flatMap((each) => [...each.values()])].flatMap(
-      ({ getters, setters }) => [...getters.values(), ...setters.values()],
-    );
-    for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...running])
+    for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...accessorsIn(view)])
       addBody(callable);
   };
   addBodies(all);

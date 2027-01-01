@@ -185,29 +185,58 @@ export const libraryEnd = (prefix: PhysicalModulePrefix): LibraryEnd => ({
 
 /** The key of `__library_init` (`program-startup-adapter.ts`), which starts the library. */
 const LIBRARY_START = "physical:library-startup";
-/** The name of the function that stores what the library asks of the program. */
-const STORES_VALUES = "__library_values";
+
+/** The place of `__library_init`, and of the function called before it, which stores what the library asks of the program. */
+function startOfLibrary(program: NeutralProgram, { prefix }: CompiledLibrary) {
+  const start = prefix.resources
+    .filter(({ kind }) => kind === "function")
+    .findIndex(({ key }) => key === LIBRARY_START);
+  const end = libraryEnd(prefix).function;
+  const calleeOf = (instr: NeutralInstr | undefined) =>
+    instr?.op === "call" ? physicalFunctionIndex(program, instr.funcIdx) : undefined;
+  const callsStart = ({ body }: NeutralProgram["functions"][number], position: number): boolean =>
+    position >= end && body.some((instr) => calleeOf(instr) === start);
+  const body = program.functions.find(callsStart)?.body ?? [];
+  const values = calleeOf(body[body.findIndex((instr) => calleeOf(instr) === start) - 1]);
+  return { start, values, calleeOf, callsStart };
+}
 
 /**
  * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
  * library. The first part has done both, for the whole program (`startPart`).
  */
-export function withoutLibraryStart(program: NeutralProgram, { prefix }: CompiledLibrary): NeutralProgram {
-  const start = prefix.resources
-    .filter(({ kind }) => kind === "function")
-    .findIndex(({ key }) => key === LIBRARY_START);
-  const values = program.functions.findIndex(({ name }) => name === STORES_VALUES);
-  const calls = (instr: NeutralInstr, target: number): boolean =>
-    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
-  const end = libraryEnd(prefix).function;
+export function withoutLibraryStart(program: NeutralProgram, library: CompiledLibrary): NeutralProgram {
+  const { start, values, calleeOf, callsStart } = startOfLibrary(program, library);
+  const isKept = (instr: NeutralInstr): boolean => {
+    const callee = calleeOf(instr);
+    return callee === undefined || (callee !== start && callee !== values);
+  };
   return {
     ...program,
     functions: program.functions.map((fn, position) =>
-      position >= end && fn.body.some((instr) => calls(instr, start))
-        ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
-        : fn,
+      callsStart(fn, position) ? { ...fn, body: fn.body.filter(isKept) } : fn,
     ),
   };
+}
+
+/**
+ * (#10785) `program` with what the library asks of it in the initial values of the library's globals, not in code that
+ * stores it, which has one store for each key of a property. A program of parts keeps the code: its first part starts.
+ */
+export function withValuesFromStart(program: NeutralProgram, library: CompiledLibrary): NeutralProgram {
+  const { values } = startOfLibrary(program, library);
+  if (library.part || values === undefined) return program;
+  const [functions, globals] = [[...program.functions], [...program.globals]];
+  let init: NeutralInstr[] = [];
+  for (const instr of functions[values]!.body) {
+    if (instr.op !== "global.set") init.push(instr);
+    else {
+      globals[instr.index] = { ...globals[instr.index]!, init };
+      init = [];
+    }
+  }
+  functions[values] = { ...functions[values]!, body: [] };
+  return { ...program, globals, functions };
 }
 
 /** Where the entries of a program begin that is on `library`, its functions counted with its imports. */
