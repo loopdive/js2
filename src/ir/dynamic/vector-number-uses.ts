@@ -147,7 +147,7 @@ function numberUsers({
     const user = value.parent;
     if (ts.isExpression(user) && skipOuterExpressions(user) !== user) return goesToNumber(user);
     if (isDiscardedValue(value) || isCondition(value) || ts.isPrefixUnaryExpression(user)) return true;
-    // (#8537) The method takes the answer for a number, or for its truth.
+    // (#8537) The method takes the answer for a number or for its truth, or makes its dynamic value.
     if (vectors.isInPlace(answeringFunction(value))) return true;
     if (ts.isVariableDeclaration(user)) return holdsNumbers(user);
     if (ts.isReturnStatement(user)) return returnsNumbers(enclosingFunction(user));

@@ -76,26 +76,13 @@ export class Compactor {
     // Without any stack, each pass over all marked objects could mark only one more.
     const needed = [get(bytes), i32(STACK_STEP), op("i32.add")];
     const body = (): Instr[] => [
-      ...[
-        top,
-        this.#heap.from(),
-        op("i32.sub"),
-        i32((1 << BIT_WORD) - 1),
-        op("i32.add"),
-        i32(BIT_WORD),
-        op("i32.shr_u"),
-      ],
+      ...[top, this.#heap.from(), op("i32.sub"), i32((1 << BIT_WORD) - 1), op("i32.add")],
+      ...[i32(BIT_WORD), op("i32.shr_u")],
       ...[tee(words), i32(BITS_SIZE + WORD_SIZE), op("i32.mul"), i32(7), op("i32.add"), i32(-8), op("i32.and")],
       ...[set(bytes), ...this.#allocator.reserve(needed), op("i32.eqz"), when([i32(0), op("return")])],
       ...[...this.#allocator.claim(get(bytes)), this.#own.write("bitmap")],
-      ...[
-        this.#own.read("bitmap"),
-        get(words),
-        i32(LOG_SIZE.bitmap),
-        op("i32.shl"),
-        op("i32.add"),
-        this.#own.write("table"),
-      ],
+      ...[this.#own.read("bitmap"), get(words), i32(LOG_SIZE.bitmap), op("i32.shl"), op("i32.add")],
+      this.#own.write("table"),
       ...[top, this.#own.write("stack"), top, this.#own.write("stackEnd")],
       ...[i32(MARKING), this.#own.write("phase"), i32(1)],
     ];
@@ -233,16 +220,37 @@ export class Compactor {
     ];
     return call(this.#sink.helper("__compact_mark_all", [], [], [I32, I32, I32, I32, I32, I32], body));
   }
-  /** `[] -> []`: `each` for the marked blocks in the order of their addresses, whose size is in the local `size`. */
+  /**
+   * `[] -> []`: `each` for the marked blocks in the order of their addresses, whose size is in the local `size`. The bitmap
+   * leads to them, so what is not in use is not read (#10783).
+   */
   #eachMarked(block: number, size: number, each: readonly Instr[]): Instr[] {
     return [
       ...[this.#heap.from(), set(block)],
       loop([
-        ...[get(block), this.#own.read("bitmap"), op("i32.eq"), LEAVE],
-        ...[...this.#heap.size(block), set(size), ...this.#isMarked(block), when([...each])],
+        ...[get(block), this.#nextMarked(), tee(block), this.#own.read("bitmap"), op("i32.eq"), LEAVE],
+        ...[...this.#heap.size(block), set(size), ...each],
         ...[get(block), get(size), op("i32.add"), set(block)],
       ]),
     ];
+  }
+  /** `[address] -> [address]`: the first marked block from this address in the heap on, or the end of the heap. */
+  #nextMarked(): Instr {
+    const [block, bits] = [0, 1];
+    const from = this.#heap.from();
+    const heapEnd = this.#own.read("bitmap");
+    const body = (): Instr[] => [
+      loop([
+        ...[get(block), heapEnd, op("i32.ge_u"), when([heapEnd, op("return")])],
+        ...[...this.#wordOf("bitmap", block), ...load(BITS), ...this.#bitOf(block), op("i64.shr_u"), tee(bits)],
+        ...[i64(0n), op("i64.ne"), LEAVE],
+        // To the first bit of the next word.
+        ...[get(block), from, op("i32.sub"), i32((1 << BIT_WORD) - 1), op("i32.or")],
+        ...[i32(1), op("i32.add"), from, op("i32.add"), set(block)],
+      ]),
+      ...[get(block), get(bits), op("i64.ctz"), op("i32.wrap_i64"), i32(BIT), op("i32.shl"), op("i32.add")],
+    ];
+    return call(this.#sink.helper("__compact_next", [I32], [I32], [I64], body));
   }
   /** `[] -> []` */
   #fillTable(): Instr {

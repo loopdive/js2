@@ -35,7 +35,7 @@ it("gives a program the library's bodies, with each number as it was", () => {
     functions: [...moduleWith([], []).functions, ...own.functions],
     globals: [...moduleWith([], []).globals, ...own.globals],
   };
-  const placed = new LibraryBodies(LibraryBodies.of(library).text).putInto(program);
+  const placed = new LibraryBodies(LibraryBodies.of(library).text).putInto(program, library.globals.length);
   expect(placed.functions).toEqual([...library.functions, ...own.functions]);
   expect(placed.globals).toEqual([...library.globals, ...own.globals]);
 });

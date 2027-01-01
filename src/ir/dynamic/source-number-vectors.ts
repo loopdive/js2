@@ -107,7 +107,7 @@ export interface SourceNumberVectors
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
   /** (#8666) For how many elements the number vector `literal` allocates should have room, if it is one. */
   readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
-  /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
+  /** (#8537) `fn` is a callback of a number vector's method, or a proven array's, and takes the place of its calls. */
   readonly isInPlace: (fn: ts.Node | undefined) => boolean;
 }
 
@@ -117,6 +117,8 @@ export interface NumberVectorProgram
     Omit<ModuleVariables, "ranges">,
     Pick<NumberConsumption, "convertsArguments">,
     Pick<NumberBufferProgram, "structMemory" | "isDeadCode"> {
+  /** (#10780) The call is that of a method of a proven array (`classes/proven-array-callbacks.ts`). */
+  readonly visitsProvenArray: (call: ts.CallExpression) => boolean;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   /** The functions all of whose calls the source spells. */
@@ -252,7 +254,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     places.arraysInto(place)?.every(isVector) === true && places.arraysOutOf(place).every(isVector);
   const isInPlace = (fn: ts.Node | undefined): boolean => {
     const place = fn && inPlaceCall(fn);
-    return place !== undefined && isVector(place.receiver);
+    return place !== undefined && (isVector(place.receiver) || program.visitsProvenArray(place.call));
   };
   const sources = { oracle, carries, otherWrites, isInitializedLocal, solved };
   const { isNumber, onlyHoldsNumbers } = provenNumbers({
