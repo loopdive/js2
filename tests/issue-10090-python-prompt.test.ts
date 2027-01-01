@@ -40,6 +40,14 @@ describe("Python at a prompt", () => {
     expect(enter("2 ** 64")).toBe("18446744073709551616\n");
     expect(enter("9007199254740993")).toBe("9007199254740993\n");
   });
+  it("stops a command with the exception of every program", () => {
+    let asksLeft = 50;
+    const enter = started({}, () => asksLeft-- === 0);
+    expect(enter("try:\n    while True: pass\nexcept KeyboardInterrupt as e: print(repr(e))\n")).toBe(
+      "KeyboardInterrupt()\n",
+    );
+    expect(enter("import builtins\nbuiltins.KeyboardInterrupt is KeyboardInterrupt")).toBe("True\n");
+  });
   it("uses the full titlecase mapping on supplementary characters", () => {
     const enter = started();
     expect(enter("'\u{1f600}'.title()")).toBe("'\u{1f600}'\n");
