@@ -85,12 +85,6 @@ tbody td.tests {
   text-transform: uppercase;
   color: var(--fg-soft);
 }
-.head.cold .title {
-  color: var(--cold);
-}
-.head.warm .title {
-  color: var(--warm);
-}
 .note {
   display: block;
   font-size: 13px;
@@ -317,6 +311,7 @@ pre {
   .program,
   tbody td.tests,
   td.build,
+  .speed,
   .problem,
   .detail {
     width: auto;

@@ -1,9 +1,10 @@
-// The rows of a speed table, on the benchmark page and on the npm page: a program per row, cold left of warm, the trend
-// beside them. A program with a source, a trend or details opens to show them.
+// The rows of a speed table, on the benchmark page and on the npm page: a program per row, its first run and its
+// speed after many in one bar, the trend beside it. A program with a source, a trend or details opens to show them.
 //
 // A program is { name, note, href, source, details, tests, lanes }. `lanes` are the ways to run it (benchmark-programs.js);
 // `details()` and `tests` are nodes: what an open program shows first, and what stands in the column with its tests.
-import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
+import { BAR_STYLE, element, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
+import { SETUP_STYLE } from "./benchmark-setup.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
 
 export const hasTrend = ({ trend }) => trend?.length > 1;
@@ -22,12 +23,6 @@ function trendCell(lane) {
   );
 }
 
-const speedColumn = (title, kind, speedOf) => ({
-  title,
-  kind,
-  cell: (lane) => element("td", "", speedBar(kind, speedOf(lane))),
-});
-
 const textColumn = (title, name) => ({
   title,
   kind: "size",
@@ -35,16 +30,14 @@ const textColumn = (title, name) => ({
 });
 
 const COLUMNS = {
-  cold: speedColumn("Cold", "cold", ({ cold }) => cold),
-  warm: speedColumn("Warm", "warm", ({ warm }) => warm),
+  speed: { title: "Speed", kind: "speed", cell: (lane, range) => element("td", "speed", speedBar(lane, range)) },
   compile: textColumn("Compile", "compile"),
   size: textColumn("Size", "size"),
   trend: { title: "Trend", kind: "trend", cell: trendCell },
 };
 
-function heading({ title, kind }, note, baseline) {
-  const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", note));
-  if (kind === "cold" || kind === "warm") cell.append(speedScale(baseline));
+function heading({ title, kind }, note, ...more) {
+  const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", note), ...more);
   cell.scope = "col";
   return cell;
 }
@@ -99,16 +92,16 @@ function testsCell({ tests, lanes }) {
   return cell;
 }
 
-function laneCells(lane, columns) {
-  if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane));
+function laneCells(lane, columns, range) {
+  if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane, range));
   const problem = element("td", "problem", lane.problem);
   problem.colSpan = columns.length;
   return [problem];
 }
 
-function programBody(program, columns, { showBuild, showTests }) {
+function programBody(program, columns, { showTests, range }) {
   const rows = program.lanes.map((lane) =>
-    element("tr", "", ...(showBuild ? [element("td", "build", lane.build)] : []), ...laneCells(lane, columns)),
+    element("tr", "", element("td", "build", lane.build), ...laneCells(lane, columns, range)),
   );
   rows[0].prepend(nameCell(program), ...(showTests ? [testsCell(program)] : []));
   const body = element("tbody", "", ...rows);
@@ -117,7 +110,7 @@ function programBody(program, columns, { showBuild, showTests }) {
     const open = button.ariaExpanded === "true";
     button.ariaExpanded = String(!open);
     if (open) body.lastChild.remove();
-    else body.append(detailRow(program, columns.length + 1 + Number(showBuild) + Number(showTests)));
+    else body.append(detailRow(program, columns.length + 2 + Number(showTests)));
   });
   return body;
 }
@@ -127,17 +120,23 @@ export function tableStyles() {
   const layout = element("link");
   layout.rel = "stylesheet";
   layout.href = new URL("./benchmark-table.css", import.meta.url).href;
-  return [element("style", "", BAR_STYLE), layout];
+  return [element("style", "", BAR_STYLE + SETUP_STYLE), layout];
 }
 
 /**
  * The table of `programs`. `notes` says in a few words what a column measures, and with `notes.tests` there is a column for
- * the tests. `baseline` names what the speeds are relative to.
+ * the tests. `states` names what blue and red stand for where that is not cold and warm.
  */
-export function speedTable({ title = "", programs }, { columns, notes = {}, showBuild = true, baseline = "V8" }) {
-  const shown = { showBuild, showTests: notes.tests !== undefined };
-  const headings = columns.map((name) => heading(COLUMNS[name], notes[name] ?? "", baseline));
-  if (showBuild) headings.unshift(element("th", "head build"));
+export function speedTable({ title = "", programs }, { columns, notes = {}, states }) {
+  const range = speedRange(
+    programs.flatMap(({ lanes }) => lanes),
+    { states },
+  );
+  const shown = { showTests: notes.tests !== undefined, range };
+  const headings = columns.map((name) =>
+    heading(COLUMNS[name], notes[name] ?? "", ...(name === "speed" ? [speedScale(range)] : [])),
+  );
+  headings.unshift(element("th", "head build"));
   if (shown.showTests) headings.unshift(heading({ title: "Tests", kind: "tests" }, notes.tests));
   return element(
     "table",

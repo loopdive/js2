@@ -65,11 +65,11 @@
       </p>
       <p class="lead">
         For each package, js2 builds WebAssembly with linear memory, WebAssembly with garbage collection (WasmGC) and a
-        native program. The bars compare the speed of one typical call with Node.js, the white line.
+        native program. The bars compare the speed of one typical call with the same call in V8, the engine of Node.js.
         <strong class="cold">Cold</strong>
-        is the first call in a new process,
+        (blue) is the first call in a new process,
         <strong class="warm">warm</strong>
-        the speed after many calls. Open a package to see all results, and its speed over time.
+        (red) the speed after many calls. Open a package to see all results, and its speed over time.
       </p>
       <p>
         Measured

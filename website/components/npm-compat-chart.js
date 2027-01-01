@@ -1,12 +1,13 @@
 // <npm-compat-chart src="npm-compat.json" history-src="npm-compat-history.json" parents-src="npm-package-parents.json">
 // <npm-compat-chart … view="summary" limit="8">
 //
-// The tested npm packages in the form of the benchmark page: a package per row, and a line for each build with its tests, its cold and its warm speed
-// relative to Node. A package opens to show the results behind the figures. The visitor chooses the order
-// (`?sort=warm|cold`) and the latest ECMAScript edition that a package may need.
+// The tested npm packages in the form of the benchmark page: a package per row, and a line for each build
+// with its first run and its speed after many relative to V8. A package opens to show the results behind the figures. The
+// visitor chooses the order (`?sort=warm|cold`) and the latest ECMAScript edition that a package may need.
 // The view "summary" is for the homepage: the totals, and the most popular packages that are tested with their own tests.
 import { element } from "./benchmark-bar.js";
 import { whenChosen } from "./benchmark-engine.js";
+import { npmSetup } from "./benchmark-setup.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
 import { ALL, lanesFor } from "./benchmark-speed-data.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
@@ -37,7 +38,7 @@ const STYLE = `
 
 const SORTS = { popular: "Popularity", warm: "Warm speed", cold: "Cold speed" };
 
-const NOTES = { tests: "passed, built for WasmGC", cold: "first run in a new process", warm: "after many calls" };
+const NOTES = { tests: "passed, built for WasmGC", speed: "first call in a new process, and after many" };
 
 function sortIn(href) {
   const sort = new URL(href).searchParams.get("sort");
@@ -140,11 +141,11 @@ class NpmCompatChart extends HTMLElement {
       const tables = groups.map(({ title, programs: group }) =>
         speedTable(
           { title: title && `${title} (${group.length})`, programs: group.map(rowOf) },
-          { columns: ["cold", "warm", "trend"], notes: { ...NOTES, trend: trendStart(group) }, baseline: "Node" },
+          { columns: ["speed", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
         ),
       );
       const nothing = element("p", "message", "No tested package runs with this edition.");
-      results.replaceChildren(totalsList(shown), ...(tables.length > 0 ? tables : [nothing]));
+      results.replaceChildren(totalsList(shown), ...(tables.length > 0 ? [...tables, npmSetup(shown)] : [nothing]));
     };
     const sort = choiceButtons({ name: "Sort by", labels: SORTS }, (value) => {
       history.replaceState(history.state, "", withSort(location.href, value));
@@ -177,7 +178,8 @@ class NpmCompatChart extends HTMLElement {
     }));
     return [
       totalsList(programs),
-      speedTable({ programs: rows }, { columns: ["cold", "warm"], notes: NOTES, baseline: "Node" }),
+      speedTable({ programs: rows }, { columns: ["speed"], notes: NOTES }),
+      npmSetup(shown),
     ];
   }
 }

@@ -142,7 +142,6 @@ function speedCard({ title, times, speed }, at) {
 async function showBenchmarks() {
   const { engine, processor, samples, date, programs } = await json(`${RESULTS}python.json`);
   const source = `${engine}, ${processor}, median of ${samples} runs, ${date}`;
-  byId("benchmark-source").textContent = source;
   const compared = programs
     .map((program) => ({ ...program, speed: program.times.cpython.warm / program.times.standalone.warm }))
     .sort((a, b) => b.speed - a.speed);
@@ -235,5 +234,5 @@ showTransformer(byId("transformer"));
 showHuggingFace(byId("huggingface"));
 showScene(byId("scene-demo"));
 void orSay(showTests, "tests-status");
-void orSay(showBenchmarks, "benchmark-source");
+void orSay(showBenchmarks, "speed-source");
 void orSay(showImportDemo, "solutions-source");

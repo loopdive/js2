@@ -17,6 +17,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACORN_BENCHMARK_FILE, lanesIn, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 import { MODULE_SIZE_LANES } from "./lib/landing-benchmark-corpus.mjs";
+import { measurementEnvironment } from "./lib/measurement-environment.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 2;
 
@@ -939,6 +940,7 @@ export function packageSnapshot({ root, output, sourceSha, generatedAt, toolVers
     generatedAt: generatedAt || process.env.BENCHMARK_GENERATED_AT || new Date().toISOString(),
     sourceSha,
     toolVersions: toolVersions || collectToolVersions(absoluteRoot),
+    environment: measurementEnvironment(),
     provenance: BENCHMARK_PROVENANCE,
     artifacts,
   };
