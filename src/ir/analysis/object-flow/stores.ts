@@ -6,7 +6,7 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNullish, join, type Known, objectsOf, only, orDefault, present, UNDEFINED } from "./known.js";
+import { isNullish, join, keep, type Known, objectsOf, only, orDefault, present, UNDEFINED } from "./known.js";
 import { type Cell, type Key, oneObject } from "./objects.js";
 import type { Certainty } from "./property-values.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -14,6 +14,9 @@ import { storeWhereMissing } from "./store-where-missing.js";
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 const isThroughSuper = ({ expression }: Access): boolean => expression.kind === api.SyntaxKind.SuperKeyword;
+
+const isOfThis = ({ expression }: Access): boolean =>
+  skipOuterExpressions(expression).kind === api.SyntaxKind.ThisKeyword;
 
 export class Stores {
   /** The objects of every `with`. */
@@ -62,7 +65,12 @@ export class Stores {
     return run === "elsewhere" ? undefined : run === "certain" && "stored";
   }
 
-  #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
+  #storeUnder(key: Key, target: Access, given: Known, value: Known): void {
+    // `this` can be an object whose constructor still has to define the property.
+    const into =
+      typeof key !== "string" || isOfThis(target) || isThroughSuper(target)
+        ? given
+        : keep(given, (type) => typeof type === "string" || !type.isReadOnly(key));
     this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")

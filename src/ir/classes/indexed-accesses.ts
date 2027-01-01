@@ -8,7 +8,7 @@ import { type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { canMeet, isPrivate, meansOnlyElements } from "../analysis/object-flow/objects.js";
 import { ownNames } from "../analysis/object-flow/sealed-layouts.js";
 import { namesOf } from "./general-uses.js";
-import type { SealedConstructors } from "./sealed-constructors.js";
+import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import type { Access } from "../analysis/object-flow/source-index.js";
 
@@ -17,6 +17,7 @@ export interface IndexedAccess {
   readonly named: readonly SealedAccess[];
   /** Whether the key can mean other names than those of elements. */
   readonly isAny: boolean;
+  readonly receivers: readonly SealedConstructor[];
 }
 
 type AccessOf = (
@@ -31,11 +32,12 @@ export const indexedAccesses =
     if (!api.isElementAccessExpression(node) || namesOf(node, known)) return undefined;
     const instances = objectsOf(known.expression(node.expression)).filter((object) => constructors.of(object));
     if (instances.length === 0) return undefined;
+    const receivers = instances.map((object) => constructors.of(object)!);
     // Under a name that a store can mean, the instances have no field (`AbstractObject.tellsElementsFrom`).
-    if (isStoreTarget(node)) return { named: [], isAny: false };
+    if (isStoreTarget(node)) return { named: [], isAny: false, receivers };
     const keys = known.keysOf(node);
     const names = new Set(instances.flatMap(ownNames));
     const canMean = (name: string): boolean => !isPrivate(name) && keys.some((key) => canMeet(key, name));
     const read = (name: string) => accessOf(only(...instances), name, { isRead: true, isStored: false })!;
-    return { named: [...names].filter(canMean).map(read), isAny: !keys.every(meansOnlyElements) };
+    return { named: [...names].filter(canMean).map(read), isAny: !keys.every(meansOnlyElements), receivers };
   };

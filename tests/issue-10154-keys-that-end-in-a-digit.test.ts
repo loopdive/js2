@@ -74,7 +74,7 @@ describe("#10154 keys that end in a digit", () => {
       `class A { constructor(v) { this.v = v; } ["get" + 2]() { return this.v; } }
        class B extends A { ["get" + 2]() { return "b" + super.get2(); } last() { return this.get2(); } }
        function test() { return [new A("a").get2(), new A(1).get2(), new B(3).get2(), new B(4).last(), new A(1).get3].join(); }`,
-      ["A"],
+      ["A", "B"],
     ));
 
   it.each(RUNS)("knows what runs in Node: %s", async (code) => {

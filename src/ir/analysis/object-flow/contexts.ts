@@ -10,7 +10,16 @@ import { isInside } from "../loop-shape.js";
 import { Fact, type Growth } from "./facts.js";
 import type { Key } from "./objects.js";
 import type { FunctionNode } from "./source-index.js";
-import { callInPlace, codeAround, runsApart, runsInOrder, statementAtTop, type Turn, turnOf } from "./start-up.js";
+import {
+  callInPlace,
+  codeAround,
+  isOnlyCalledInPlace,
+  runsApart,
+  runsInOrder,
+  statementAtTop,
+  type Turn,
+  turnOf,
+} from "./start-up.js";
 
 /** Code that is walked apart from its other runs, and what it means in this one. */
 interface Run {
@@ -44,6 +53,14 @@ export interface TurnContext extends Run {
 }
 
 export type Context = CallContext | TurnContext;
+
+/** What runs once at most. */
+export interface Runs {
+  /** Whether the call of the context does so with its function. */
+  isRunOnce(context: CallContext): boolean;
+  /** (#10771) Whether `code` does, whatever calls it. */
+  isCodeRunOnce(code: ts.Node): boolean;
+}
 
 /** Of how many turns of one loop, over all calls around it, the analysis keeps apart what they do. */
 const MOST_TURNS = 2_000;
@@ -171,9 +188,8 @@ export class Contexts {
 
   /**
    * Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again.
-   * `isRunOnce` tells whether the call of a context runs its function once.
    */
-  isOnlyOne(node: ts.Node, isRunOnce: (context: CallContext) => boolean): boolean {
+  isOnlyOne(node: ts.Node, runs: Runs): boolean {
     const context = this.at(node);
     for (let at = node.parent; at; at = at.parent) {
       if (api.isIterationStatement(at, false)) return false;
@@ -181,11 +197,11 @@ export class Contexts {
         if (isTurn(context)) {
           // A name has one turn, and all indexes of a text share theirs.
           if (typeof context.key !== "string") return false;
-          return this.within(context.outer, () => this.isOnlyOne(context.loop, isRunOnce));
+          return this.within(context.outer, () => this.isOnlyOne(context.loop, runs));
         }
-        return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
+        return runs.isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, runs));
       }
-      if (runsApart(at) && !(api.isFunctionExpression(at) && runsInOrder(at.body))) return false;
+      if (runsApart(at) && !(isOnlyCalledInPlace(at) && runsInOrder(at.body))) return runs.isCodeRunOnce(at);
     }
     return true;
   }
