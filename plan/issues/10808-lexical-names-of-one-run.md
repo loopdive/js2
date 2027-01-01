@@ -46,6 +46,9 @@ with it, 269 ms with another name, V8 138 ms).
   `isInitialized` is true for them (`sealed-facts.ts`).
 - `entry-lexical-cells.ts` makes no cell for a name with a global and stores the first value there;
   `lowerClassDeclaration` does the same for the class.
+- One rule says which code runs once (`single-runs.ts`): one call runs the function, the call runs nothing else, and it runs
+  once itself. `Contexts.isOnlyOne` and `names-of-one-run.ts` both ask it. Before, each knew the function that is called
+  where it is written, and the flow knew the module of a bundler in addition.
 - Done when the program above has the same structs as at the top of a file, and programs that use such a name too early, in
   a loop, in `eval` or after an exception answer as in the JS engine.
 
@@ -84,3 +87,10 @@ three times and is `runsAfterDefinition` in `class-syntax.ts` now. The store int
 (`initializeLexical`), so the class path no longer asks twice. One type `LexicalDeclaration` instead of two, a redundant
 test and a stale comment are gone. Eight of the first 30 test programs could not fail, because nothing in them had a global:
 the test program now has a class with a struct, and each row names its globals.
+
+A second reviewer read the change for its generality (2027-01-01, the project's rule of that day) and found that "this code
+runs once" was written for two spellings, `(() => { … })()` and the module of a bundler. It is one rule now, so a class also
+has a struct in `const main = () => { … }; main();`, in a declared function, in a method and in a function that a helper
+calls. `tests/issue-10808-code-that-runs-once.test.ts` has 13 such spellings, seven of which had no struct before, and 25
+programs in which the code runs again or only looks as if it ran once. Letting a function with several calls pass makes six
+of them fail.
