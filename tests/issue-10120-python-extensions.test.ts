@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { brotliDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { interpretedPython } from "../src/compiler/python-interpreter/program.js";
+import { withCustomSection } from "../src/emit/wasm-sections.js";
 import { parseObject } from "../src/link/reader.js";
 import { runPython } from "../src/runtime/python-run.js";
 
@@ -222,5 +223,59 @@ print(duo.__file__, installed.__file__, duo.order, installed.order)`;
     await expect(compile("import tally\n", { [FILE]: () => renamed })).rejects.toThrow(
       `${FILE} needs functions that the interpreter does not have: PyList_Sizf`,
     );
+  });
+
+  it.each([
+    ["scale", 1, 9],
+    ["factor", 0, 9],
+    ["apply", 1, 18],
+    ["scale", 0, 2 ** 32 + 9],
+  ])("#10571 rejects invalid callback metadata for %s slot %i", async (name, index, kind) => {
+    const math = read("tests/fixtures/python/ctypes/math.so");
+    const payload = Buffer.from(JSON.stringify([[name, index, kind]]));
+    const invalid = withCustomSection(math, "js2.callbacks", payload);
+    await expect(
+      compile("import samples\n", {
+        "samples/__init__.py": text(""),
+        "samples/math.so": () => invalid,
+      }),
+    ).rejects.toThrow("Invalid callback declaration");
+  });
+
+  it("#10571 resolves data per library and distinguishes callbacks from opaque pointers", async () => {
+    const math = read("tests/fixtures/python/ctypes/math.so");
+    const program = `import ctypes as c
+import samples
+a = c.CDLL("/packages/samples/alpha.so")
+b = c.CDLL("/packages/samples/beta.so")
+factor = c.c_int.in_dll(a, "factor")
+print(factor.value, b.scale(2))
+factor.value = 11
+print(a.scale(2), b.scale(2))
+increment = c.CFUNCTYPE(c.c_int, c.c_int)(lambda v: v + 3)
+wide = c.CFUNCTYPE(c.c_longlong, c.c_longlong)(lambda v: v - 1)
+print(a.apply(2, increment))
+a.twice.argtypes = [type(wide), c.c_longlong]
+a.twice.restype = c.c_longlong
+print(a.twice(wide, 2**40))
+p = c.cast(increment, c.c_void_p)
+print(a.opaque(p) == p.value)
+try:
+    b.apply(2, wide)
+except TypeError:
+    print("wrong signature")
+for name in ("__wasm_apply_data_relocs", "Py_GetVersion"):
+    try: a[name]
+    except AttributeError: print("private", name)`;
+    const { binary } = await compile(program, {
+      "samples/__init__.py": text(""),
+      "samples/alpha.so": () => math,
+      "samples/beta.so": () => math,
+    });
+    expect(await runPython(binary)).toMatchObject({
+      output:
+        "7 14\n22 14\n25\n1099511627774\nTrue\nwrong signature\nprivate __wasm_apply_data_relocs\nprivate Py_GetVersion\n",
+      errorOutput: "",
+    });
   });
 });

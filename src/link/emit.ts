@@ -2,6 +2,7 @@
 /** Writes the linked module: the sections of all modules one after another, with mapped indices. */
 
 import { WasmEncoder } from "../emit/encoder.js";
+import { MODULE_HEADER } from "../emit/wasm-sections.js";
 import { OP, SECTION, TYPE } from "../emit/opcodes.js";
 import { readEnv } from "../env.js";
 import { ByteReader, type Limits } from "./byte-reader.js";
@@ -15,13 +16,19 @@ export interface EmitLayout {
   readonly hostImports: readonly { readonly module: Pick<ModuleLayout, "map">; readonly entry: ImportEntry }[];
 }
 
+export function writeExport({ name, kind, index }: ExportEntry, s: WasmEncoder) {
+  s.name(name);
+  s.byte(kind);
+  s.u32(index);
+}
+
 export function emitLinked(
   parsed: readonly ParsedObject[],
   layout: EmitLayout,
   exports: readonly ExportEntry[],
 ): Uint8Array {
   const enc = new WasmEncoder();
-  enc.bytes([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  enc.bytes(MODULE_HEADER);
 
   /** All entries that `select` finds, each with the index map of its module. */
   const all = <T>(select: (obj: ParsedObject) => T[]): [T, IndexMap][] =>
@@ -74,11 +81,7 @@ export function emitLinked(
       emitExpression(s, global.init, map);
     },
   );
-  section(SECTION.export, [...exports], (entry, s) => {
-    s.name(entry.name);
-    s.byte(entry.kind);
-    s.u32(entry.index);
-  });
+  section(SECTION.export, [...exports], writeExport);
   if (starts.length > 0) {
     const imported = layout.hostImports.filter(({ entry }) => IMPORT_SPACES[entry.kind] === "function").length;
     enc.section(SECTION.start, (s) => s.u32(imported + functionTypes.length - 1));

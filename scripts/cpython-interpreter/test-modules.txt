@@ -7,3 +7,5 @@ _testsinglephase
 xxlimited
 xxlimited_35
 _xxtestfuzz
+xxsubtype
+_ctypes_test

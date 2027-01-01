@@ -38,6 +38,7 @@ import { generalUses, mayCallBuiltIn, namesOf, spelledKey } from "./general-uses
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
+import { idleObjects } from "./idle-objects.js";
 import { type IndexedAccess, indexedAccesses } from "./indexed-accesses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { sealedArraysAt } from "./sealed-array-facts.js";
@@ -225,6 +226,8 @@ export interface SealedFacts extends SealedView {
    * and (#10261) such programs still gain beside three times as many general ones.
    */
   readonly areWorthStructs: boolean;
+  /** (#10795) Whether nothing runs the function object of `fn`. */
+  hasIdleObject(fn: ts.Node): boolean;
   /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
   readonly tableMemory?: SealedArrays["memoryOf"];
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
@@ -544,6 +547,7 @@ function factsWith(
       return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
+    hasIdleObject: idleObjects(known, all, bodies),
     areWorthStructs,
     tableMemory:
       !uses.areAll && !areWorthStructs && isOnlyMemory

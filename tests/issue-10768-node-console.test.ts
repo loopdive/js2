@@ -67,11 +67,13 @@ describe("the choice of the console", () => {
     "export const profile = console.profile && ((name) => console.profile(name));",
     "const c = console; c.group();",
     "class Logger { out = console; open() { this.out.group(); } }",
+    "const keep = { console }; export const has = () => !!keep.console.profile;",
     'import { Console } from "node:console";',
   ])("is Node's for %s", (text) => expect(isNodes(text)).toBe(true));
 
   it.each([
     "console.error(1); const all = console;",
+    "const keep = { console }; keep.console.log(1);",
     "const console = { table() {} }; console.table();",
     "console = { table() {} }; console.table();",
     "typeof console; console.log(new Map().clear()); console.toString();",

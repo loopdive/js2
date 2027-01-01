@@ -18,6 +18,12 @@ under the [license of that version](objects.LICENSE).
 [libcrypto and libssl from OpenSSL 3.5.7](https://github.com/openssl/openssl/releases/tag/openssl-3.5.7), zlib, bzip2 and parts of libffi.
 The packed library includes the Python project's [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/)
 with the wheel's license files in `tzdata-2026.6.dist-info/licenses/`.
+The interpreter also links the public-domain local time routines from
+[IANA tzcode 2026f](https://data.iana.org/time-zones/releases/tzcode2026f.tar.gz).
+The build uses the same release's zic to compile the wheel's rules for
+the guest's `/usr/share/zoneinfo`. Python still loads the original wheel by default.
+The [build notes](../../scripts/cpython-interpreter/README.md) describe the
+weekday arithmetic change applied to the extracted source.
 `scripts/cpython-interpreter/build.sh` makes these files.
 
 `scripts/build-python-library.mjs` also reads the packed Python sources.

@@ -72,7 +72,7 @@ export function objectStorageFixture(offset = false) {
     ],
   });
   const flatten = reserveNativeStringFlattenResources(tx, "flatten", strings);
-  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten, true);
+  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten);
   const symbols = reserveNativeSymbolCarrierResources(tx, "symbols", strings);
   const layoutRequirements = { key: "objects" },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
