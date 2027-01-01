@@ -19,3 +19,13 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
 A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.
+
+## Instruction metadata
+
+Run `node scripts/cpython-objects/build-opcode.mjs <cpython-3.14.6> <wasi-sdk-29>`
+from the repository root. Append `--check` to compare against the checked-in
+object without writing it. This build verifies the input hashes, extracts
+CPython's C predicates and stack calculation, and checks that the resulting
+Wasm object has no imports. The module descriptions and operand names
+come from the corresponding C tables. Regenerate the three original Python
+modules from the bundled archive with `node scripts/build-python-library.mjs`.

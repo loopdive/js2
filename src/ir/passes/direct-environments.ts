@@ -73,7 +73,7 @@ class Environments {
       const source = targets.get(member.make)!;
       // Every owner read follows the entire declaration prefix. Capturing
       // an uninitialized binding is possible earlier, reading it is not.
-      if (member.readInOwner) {
+      if (member.reads.has(fn)) {
         if (source.make.resultType?.kind === "closure") reads.set(member.cell, source.make.result!);
         else needed.add(source);
       }
