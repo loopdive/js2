@@ -50,6 +50,10 @@ pnpm -s run test:cpython:aot "$lib" .tmp/reference.json --backend wasmgc
 pnpm -s run test:cpython:aot "$lib" .tmp/reference.json --backend linear
 ```
 
+Both drivers change to a private writable `/tmp` before importing the test
+module. Each direct compilation starts with a fresh filesystem. Supplied
+source files stay read-only and no files are created on the host.
+
 Append module names to select a subset of the report. Each selected reference
 module must have discovered and passed at least one test with no skips or other
 outcomes. A partial reference cannot establish parity. The direct driver
