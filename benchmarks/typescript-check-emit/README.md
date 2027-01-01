@@ -252,3 +252,25 @@ covers resolving the graph through saving the rechecked module. It excludes
 the reference run and field replay. Use the finished directory with
 `compare` as usual. A lone module, ranking, incomplete checkpoint or
 successful build cannot be resumed.
+
+## Repeat only the native build
+
+Use `rebuild` with a completed build to compare LLVM job counts or
+object-store settings on the same Linear module. For example, after a
+successful static build, run the following in the same checkout.
+
+```sh
+JS2_LLVM_JOBS=2 node --max-old-space-size=12288 --import tsx "$driver" rebuild .tmp/native-two .tmp/ts-static
+```
+
+Use a new destination. Pass the original field ranking directory and
+pin, if any, as for `resume`. Use `fixture-rebuild` for the small fixture.
+The driver checks the finished build record and all three artifacts,
+revalidates the checkpoint and reruns the Wasm answer checks. Both native
+programs are built and verified again, including fresh LLVM training.
+The source directory stays unchanged.
+
+In the new `build.json`, `resume.completed` is true. The Linear timings
+describe the original build. Report `resume.validationMs` and
+`native.pairMs` separately. Use a fresh `build` to measure a full compile
+or to compare compiler revisions.

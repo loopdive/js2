@@ -209,15 +209,23 @@ export async function compileModule(dir, expected, fixture, fieldOrderProfile, c
   const graph = fieldOrderProfile ? workerInput(program, options) : inputs.worker;
   const training = checkpoint?.training;
   if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
+  const summary = { options, graph, graphFiles: Object.keys(program.files).length };
   const from = checkpoint?.resume;
-  const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
+  const { binary, ...timings } = from
+    ? readCheckpoint(from, inputs, checkpoint.rebuild ? summary : undefined)
+    : await compileLinear(program, settings, graphMs);
   const profile = await checkWasm(binary, expected, ranking, fixture ? expected : checkpoint.verification);
   writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
-  const metrics = { options, graph, ...timings, graphFiles: Object.keys(program.files).length };
+  const metrics = { ...summary, ...timings };
   if (ranking) return { ...metrics, profile };
   checkpoint.assertCurrent();
   const raw = saveCheckpoint(dir, inputs, binary, timings);
-  if (from) metrics.resume = { from, validationMs: performance.now() - start };
+  if (from)
+    metrics.resume = {
+      from,
+      ...(checkpoint.rebuild ? { completed: true } : {}),
+      validationMs: performance.now() - start,
+    };
   const native = await nativePair(binary, dir, tool, expected.length, parallel);
   return { ...metrics, raw, native };
 }

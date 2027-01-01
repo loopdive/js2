@@ -11543,6 +11543,8 @@ const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost 
  * ({@link objectEnvironments}).
  */
 function lowerResolvedReferenceForm(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  // (#10933) The closures that a known call reaches have their own contract. Only `lowerCall` uses it, not the dispatcher.
+  if (ts.isCallExpression(expr) && cx.resolver?.knownCallSignature?.(expr)) return undefined;
   const host = boundReferenceHost(cx);
   const form = privateElements.lowerPrivateReferenceForm(expr, host) ?? lowerSuperReferenceForm(expr, host);
   if (form !== undefined || !cx.objectEnvironment) return form;
@@ -11561,15 +11563,9 @@ function resolvedReferencePut(target: ts.Expression, cx: LowerCtx): ((value: IrV
 function lowerResolvedReferenceStatement(stmt: ts.Statement, cx: LowerCtx): boolean {
   if (ts.isExpressionStatement(stmt))
     return lowerResolvedReferenceForm(skipOuterExpressions(stmt.expression), cx) !== undefined;
-  return (
-    cx.objectEnvironment !== undefined &&
-    ts.isVariableStatement(stmt) &&
-    objectEnvironments.lowerObjectEnvironmentVarList(
-      stmt.declarationList,
-      cx.objectEnvironment,
-      objectEnvironmentHost(cx),
-    )
-  );
+  const records = cx.objectEnvironment;
+  if (!records || !ts.isVariableStatement(stmt)) return false;
+  return objectEnvironments.lowerObjectEnvironmentVarList(stmt.declarationList, records, objectEnvironmentHost(cx));
 }
 
 /**
