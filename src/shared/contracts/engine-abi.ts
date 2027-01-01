@@ -23,7 +23,7 @@ export const ENGINE_FILE = { export: "js2_engine", import: { module: "js2", name
  * stored into.
  */
 export const RUN_IN_FUNCTION = "__js2wasm_run_in_function";
-/** Its global that gets the global names of the program's script before that runs: `(globals, names, writable, get, set)`. */
+/** Its global that gets the `let`s, `const`s and classes of the program's script before that runs: `(names, writable, get, set)` as there. */
 export const SCRIPT_SCOPE = "__js2wasm_script_scope";
 /** Its global that answers for the realm's `eval` and constructors of functions, `(kind, texts)`. */
 export const RUN_TEXTS = "__js2wasm_run_texts";

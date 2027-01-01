@@ -70,6 +70,9 @@ parameter's default before an empty body broke the text. All are fixed and have 
 Its checks also led to an older wrong value: after a text with `var x` of a script's `x`, later texts read the value that
 `x` had then. QuickJS got a copy of a property that cannot be deleted.
 
+A second look at the fixed version confirmed that and left remarks on comments, names, limits and a parameter that
+nothing read, which are followed.
+
 ## Result
 
 - With the page's runner and its host for js2, the eight files, nine further ones with the strict helper and the two Intl files pass.
@@ -79,7 +82,7 @@ Its checks also led to an older wrong value: after a text with `var x` of a scri
 
 **Limits**
 
-- Run-time texts: two, in `docs/run-time-code.md`. The engine asks one object for global names and for members of
+- Run-time texts: four, in `docs/run-time-code.md`. The engine asks one object for global names and for members of
   `globalThis`, and finds its own built-ins before that.
 - A `Function` text of a strict script that the compiler knows stores by `=` and `+=` into `var`s. `x++`, a store into a
   `let`, a pattern, a loop head and a store in a parameter's default are refused as before.

@@ -37,7 +37,8 @@ What any text finds of a script:
 
 - Its `let`s, `const`s and classes are there as members of `globalThis` too. One with the name of a built-in
   (`let Map = …`) is not there: the text finds the built-in.
-- A text cannot declare a function of the script again. That throws a `TypeError`.
+- A text cannot declare a function with the name of a function or `var` of the script. That throws a `TypeError`.
+- `Object.getOwnPropertyDescriptor(globalThis, …)` says of each global of the program that it is configurable.
 
 Objects:
 

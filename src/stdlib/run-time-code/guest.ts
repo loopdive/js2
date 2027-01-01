@@ -65,12 +65,13 @@ export function guest(engine: Engine): () => void {
     }
     // The one built-in that the engine lacks: it has no threads.
     const builtIns = new Set([...Reflect.ownKeys(realm), "Atomics"]);
-    const withBuiltIns = (program: any): object => {
+    const withBuiltIns = (handler: any): object => {
       const traps: any = {};
-      for (const trap of Object.getOwnPropertyNames(Reflect)) traps[trap] = program[trap].bind(program);
-      // A `var` cannot be deleted. Told so, the engine would want it in its own global object, and read its old value there.
+      for (const trap of Object.getOwnPropertyNames(Reflect)) traps[trap] = handler[trap].bind(handler);
+      // What is told not to be configurable has to be in the engine's own global object as well, where the engine would read
+      // its old value. So nothing is, and the handler puts its copy into an object that nobody reads.
       traps.getOwnPropertyDescriptor = (_: object, key: PropertyKey) => {
-        const descriptor = program.getOwnPropertyDescriptor({}, key);
+        const descriptor = handler.getOwnPropertyDescriptor({}, key);
         return descriptor && { ...descriptor, configurable: true };
       };
       for (const trap of KEY_TRAPS) {

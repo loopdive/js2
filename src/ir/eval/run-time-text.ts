@@ -50,7 +50,7 @@ export const runTimeText = (checker: ts.TypeChecker): RunTimeText => ({
   // Code that reads every key of the global object, and never runs, makes the other globals its properties.
   scriptScope: (script) => {
     const names = scriptGlobalLexicalNames(script).map(({ text }) => text);
-    return `${SCRIPT_SCOPE}(() => ({ ...globalThis }), ${variablesOf(byStores(names, script, checker))}); `;
+    return `void (() => ({ ...globalThis })); ${SCRIPT_SCOPE}(${variablesOf(byStores(names, script, checker))}); `;
   },
 });
 

@@ -94,12 +94,8 @@ let hasStarted = false;
 /** The values of the request `SCRIPT_SCOPE`. */
 let scriptScope: readonly unknown[] | undefined;
 
-/**
- * The `let`s, `const`s and classes of the program's script, as `runInFunction` gets the variables of a function. The
- * compiler sees in `_globals` that a text may read any other global of the script.
- */
+/** The `let`s, `const`s and classes of the program's script, as `runInFunction` gets the variables of a function. */
 export function setScriptScope(
-  _globals: () => object,
   names: readonly string[],
   writable: number,
   get: (place: number) => unknown,
