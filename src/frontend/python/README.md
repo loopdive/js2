@@ -882,6 +882,23 @@ closure cells for `exec`. Nested source evaluation, arbitrary mappings,
 bytecode construction and changes between generator and regular code
 are outside this subset.
 
+### Enumeration and reversal in evaluated programs
+
+`enumerate` and its subclasses preserve the original iterator and the next
+integer index through pickling. A unary `map` calling the built-in `id`,
+`len`, `type` or `bool` may borrow a reusable pair. Other consumers get
+independent tuples. `reversed` honors `__reversed__` and otherwise reads
+the original sequence at descending indices. A sequence can change between
+calls. Reversal of dictionaries and their views checks for size changes.
+
+`sys.getrefcount` counts references in the evaluator's visible Python roots
+and the argument, excluding compiler bookkeeping. `gc.is_tracked` and
+`gc.collect()` cover explicit tracking of reachable tuples and cycles of
+mutable containers and instances observed after the module loads. The
+evaluator retains candidates until collection. Generation control,
+automatic collection timing, exact temporary reference counts and
+finalizer behavior remain outside this model.
+
 ### Monitoring in evaluated programs
 
 `from sys import monitoring` exposes the CPython 3.14 event constants

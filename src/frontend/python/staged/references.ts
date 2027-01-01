@@ -22,6 +22,25 @@ class References {
   private readonly pending: Stored[] = [];
 
   uncertain = false;
+  constructor(private readonly outside?: References) {}
+  has(value: Stored): boolean {
+    return this.seen.has(value);
+  }
+  count(target: Value): number {
+    let count = 0;
+    this.reaches(
+      () => false,
+      (v) => {
+        if (v === target) count++;
+      },
+    );
+    return count;
+  }
+  disconnectedCycle(target: Value): boolean {
+    const edges = new References(this);
+    edges.follow(target);
+    return edges.reaches((v) => v === target);
+  }
 
   cells(source?: Cells): void {
     if (!source || this.visited.has(source)) return;
@@ -32,9 +51,11 @@ class References {
     for (const v of values) if (v) this.pending.push(v);
   }
 
-  reaches(test: (value: Stored) => boolean): boolean {
+  reaches(test: (value: Stored) => boolean, edge?: (value: Stored) => void): boolean {
     while (this.pending.length) {
       const value = this.pending.pop()!;
+      if (this.outside?.has(value)) continue;
+      edge?.(value);
       if (this.seen.has(value)) continue;
       this.seen.add(value);
       if (test(value)) return true;
@@ -60,7 +81,7 @@ class References {
         this.cells(value.cells);
         this.cells(value.slotValues);
         this.cells(value.descriptorSlots);
-        this.keep(value.type, value.tupleValue, value.container);
+        this.keep(value.type, value.tupleValue, value.container, value.iteratorValue);
         break;
       case "class":
         this.cells(value.cells);
