@@ -15,6 +15,8 @@ export const INDEX: unique symbol = Symbol("index");
 export const NUMBERED: unique symbol = Symbol("name that ends in a digit");
 /** Taken to be no property that the language gives every object, such as `constructor`. */
 export const ANY: unique symbol = Symbol("any key");
+/** Symbols are not told apart: what is stored under one can be missing under another. */
+export const SYMBOL = "@@symbol";
 /** Of all names, few start like a number, `NaN` and `Infinity` among them. */
 const STARTS_AS_NUMBER = /^[-0-9IN]/;
 /** The name of a property that a number spells. */
@@ -22,8 +24,9 @@ export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name
 
 /** The key is the private name of a class, which only its own code can spell. */
 export const isPrivate = (key: Key): boolean => typeof key === "string" && key.startsWith("#");
-/** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
-export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !isPrivate(key);
+/** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has, nor any symbol. */
+export const canNameSlot = (key: string): boolean =>
+  key !== "__proto__" && key !== SYMBOL && !isIndexName(key) && !isPrivate(key);
 /** Whether code that spells `key` can mean the property `name`. */
 export function spells(key: Key, name: string): boolean {
   if (typeof key === "string") return key === name;

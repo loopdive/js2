@@ -70,7 +70,7 @@ function literalArgs(s: ReturnType<typeof setup>) {
   const demand = s.input.demands.literals[s.input.plan.literalUses[0]!.demandIndex]!;
   if (demand.kind !== "string.const") throw new Error("expected string demand");
   const occurrence = occurrenceAt(s.input.demands, demand.occurrence)!;
-  const owner = s.input.demands.buffers[occurrence.bufferIndex]!.ownerUnitId;
+  const owner = s.input.demands.buffers.at(occurrence.bufferIndex)!.ownerUnitId;
   const i = demand.instruction;
   return [owner, i.value, i.alloc, i.storage, i.materializer] as const;
 }

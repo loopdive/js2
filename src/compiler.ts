@@ -754,7 +754,7 @@ export function runPreparedIrPipelinePresentation(
 ): PreparedIrPipelinePresentationResult {
   if (library)
     for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])]) {
-      markOnCompiledLibrary(source, library.globals);
+      markOnCompiledLibrary(source, library);
       if (!library.part) continue;
       markReplacedGlobals(source, library.part.replacedGlobals);
       if (!library.part.isLast) markStartupGoesOn(source);

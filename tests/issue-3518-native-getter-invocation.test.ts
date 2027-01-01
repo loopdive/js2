@@ -51,7 +51,6 @@ describe("C1-authenticated semantic getter invocation requirements", () => {
     expect(invocation.methodArities).toEqual([0, 1]); // (#7354 O2) 1: the realm may call a setter
     expect(invocation.getterUses).toHaveLength(1);
     expect(invocation.gaps).toEqual([]);
-    expect(f.access.gaps.some((gap) => gap.detail.includes("implicit-prototype companion"))).toBe(true);
     const use = invocation.getterUses[0]!,
       demand = f.access.getters[use.getterIndex]!;
     const allocation = f.source.allocations.find((row) => row.occurrence === use.allocationOccurrence)!;

@@ -1066,6 +1066,9 @@ js2wasm server.cjs --native --train train.mjs
 - SIGTERM and SIGINT end a program with counters, which writes them first. So a script can train a server:
   [`examples/http-server/train.mjs`](../examples/http-server/train.mjs). On Windows only programs that end by themselves
   can be trained.
+- On Linux, install LLVM's linker of the same release as clang (on Debian and Ubuntu: `apt install lld`). Then small
+  functions also go into other parts of a large program: the TypeScript compiler ran 4 to 7 % faster. Without it the
+  program is built all the same.
 - If the script fails, or no process writes counters, js2 says why and writes no program.
 - Programs with workers cannot be trained.
 

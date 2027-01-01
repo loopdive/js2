@@ -3,11 +3,12 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { type InstanceType, isInstance } from "./classes.js";
+import { type InstanceType, isInstance, methodName } from "./classes.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { DATACLASSES_MODULE } from "./library.js";
-import type { Node } from "./syntax.js";
+import type { PythonModule } from "./module.js";
+import type { ExpressionOf, Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
 import { isCounted, isList, ownStorage, type ValueType } from "./types.js";
 
@@ -60,7 +61,8 @@ function fieldOf(
 export function readField(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
   const { instance, type } = fieldOf(body, object, name, at);
   const owner = checked(body, instance, "_no_attribute", name);
-  if (instance.type.isForeign) return body.call(instance.type.accessor("get", name)!, [owner], at)!;
+  const getter = instance.type.accessor("get", name);
+  if (getter) return body.call(getter, [owner], at)!;
   const id = body.builder.emitClassGet(owner.id, name, ownStorage(type));
   return { ...body.shared(type, id), place: instance.type.placeOf(name) };
 }
@@ -71,7 +73,7 @@ export function writeField(body: PythonBody, object: PythonValue, name: string, 
   const held = isForeign ? forTypeScript(value, type) : value;
   if (type !== held.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
   const owner = checked(body, instance, "_no_attribute_to_set", name);
-  if (isForeign) {
+  if (isForeign || instance.type.isProperty(name)) {
     const setter = instance.type.accessor("set", name) ?? refuse(`'${name}' cannot be changed`, at);
     body.call(setter, [owner, held], at);
     return;
@@ -103,6 +105,21 @@ export function receiverOf(body: PythonBody, object: InstanceValue, name: string
   if (!object.type.hasMethod(name))
     refuse(`${object.type} has no method '${name}'${object.type.isForeign ? " with types that Python knows" : ""}`, at);
   return checked(body, object, "_no_attribute", name);
+}
+
+/** The static method that `at` names, as in `Point.parse`, or `self.parse` in `__init__`, which needs no instance there. */
+export function staticMethod(
+  body: PythonBody,
+  { object, name }: ExpressionOf<"attribute">,
+): { readonly module: PythonModule; readonly name: string } | undefined {
+  if (object.kind !== "name") return undefined;
+  const { initialization, module } = body;
+  const isOwn = object.name === initialization?.self;
+  if (!isOwn && body.isVariable(object.name)) return undefined;
+  const type = isOwn ? initialization.type : module.class(object.name);
+  if (!type?.isStatic(name)) return undefined;
+  body.useOfModule(`${type}`, object);
+  return { module: type.module, name: methodName(`${type}`, name) };
 }
 
 /** `type(…)`; `args` are those of `__init__` without the instance. */

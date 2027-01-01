@@ -99,8 +99,8 @@ function compiled(name) {
 
 const supplies = {
   libraries: [{ library: EXECUTABLE_LIBRARY, kind: "compiled", load: compiled(EXECUTABLE_LIBRARY.name) }],
-  images: Object.entries(EXECUTABLE_IMAGES).map(([name, { holds, globals }]) => {
-    return { source: { holds, globals }, load: compiled(name) };
+  images: Object.entries(EXECUTABLE_IMAGES).map(([name, { holds, globals, onlyAdds }]) => {
+    return { source: { holds, globals, onlyAdds }, load: compiled(name) };
   }),
 };
 
