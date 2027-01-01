@@ -9,7 +9,6 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { STRUCT_VIEW } from "../../shared/contracts/console-output.js";
-import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, join, only } from "../analysis/object-flow/known.js";
 import { isPrintCall, type PrintedFields, printedFields, printedWith } from "../analysis/object-flow/printing.js";
@@ -20,10 +19,12 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrValueId } from "../core/nodes.js";
-import { type IrClassShape, type IrClosureSignature, irDynamic, PROTOTYPE_SLOT } from "../core/types.js";
+import { type IrClassShape, type IrClosureSignature, irDynamic } from "../core/types.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { namedKey } from "../dynamic/named-keys.js";
+import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
+import { contentOf, inheritingFrom, isHolder, prototypeSlot } from "./element-holders.js";
 import { when } from "./proven-array-forms.js";
 import { provenArray } from "./proven-array-views.js";
 import { elementKey, number } from "./proven-array-keys.js";
@@ -32,8 +33,8 @@ import { ordinaryTypedArray } from "./typed-array-lists.js";
 import { memoryIn } from "./sealed-array-facts.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedMemory } from "./sealed-facts.js";
-import { CARRIER, F64, I32, type SealedShape, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-values.js";
+import { F64, I32, type SealedShape, type SealedShapes } from "./sealed-shapes.js";
+import { boxed, isInstance, numberOf } from "./sealed-values.js";
 
 /** The structs that a call can print. */
 export interface SealedPrint {
@@ -126,29 +127,36 @@ const define = (builder: IrFunctionBuilder, object: IrValueId, key: string, valu
     FULL_DATA_DESCRIPTOR,
   );
 
-const objectView = ({ shape, slots }: SealedShape, { always, late }: PrintedFields): View => ({
-  shape,
+const objectView = (shape: SealedShape, { always, late, hasHolder }: PrintedFields): View => ({
+  shape: shape.shape,
   show(builder, value) {
-    const instance = instanceOf(builder, value, shape);
-    const prototype = builder.emitClassGet(instance, PROTOTYPE_SLOT, CARRIER);
-    const object = builder.emitCall(irIntrinsicFuncRef("js.object.create-with-prototype"), [prototype], DYNAMIC)!;
-    const read = (key: string): IrValueId => {
-      const { storage } = slots.get(key)!;
-      return boxed(
-        builder,
-        fromContent(builder, builder.emitClassGet(instance, propertySlot(key), storage.type), storage),
-      );
-    };
-    for (const key of always) define(builder, object, key, read(key));
+    const above = prototypeSlot(builder, value, shape.shape);
+    const holds = hasHolder ? isHolder(builder, above) : undefined;
+    const prototype =
+      holds === undefined
+        ? above
+        : builder.emitIfElseValue(
+            holds,
+            () => parentOf(builder, above),
+            () => above,
+            DYNAMIC,
+          );
+    const object = inheritingFrom(builder, prototype);
+    for (const key of always) define(builder, object, key, contentOf(builder, value, key, shape));
+    const inherited = late === undefined ? undefined : builder.emitDynMemberGet(object, namedKey(builder, late));
+    if (holds !== undefined)
+      when(builder, holds, () => emitCopyDataProperties(builder, builder.emitCoerceToExternref(object), above));
     if (late !== undefined) {
-      const content = read(late);
-      const inherited = builder.emitDynMemberGet(object, namedKey(builder, late));
-      const isOwn = builder.emitDynEq(content, inherited, { loose: false, negate: true });
+      const content = contentOf(builder, value, late, shape);
+      const isOwn = builder.emitDynEq(content, inherited!, { loose: false, negate: true });
       when(builder, isOwn, () => define(builder, object, late, content));
     }
     return object;
   },
 });
+
+const parentOf = (builder: IrFunctionBuilder, object: IrValueId): IrValueId =>
+  builder.emitCall(irIntrinsicFuncRef("js.object.get-prototype-of"), [object], DYNAMIC)!;
 
 /**
  * Reads any array of the kind, whatever its elements are. Without an index it tells how many elements the vector has, as
