@@ -115,6 +115,22 @@ def takewhile(predicate, iterable, /):
 
 
 def batched(iterable, n, *, strict=False):
+    """Batch data into tuples of length n. The last batch may be shorter than n.
+
+Loops over the input iterable and accumulates data into tuples
+up to size n.  The input is consumed lazily, just enough to
+fill a batch.  The result is yielded as soon as a batch is full
+or when the input iterable is exhausted.
+
+    >>> for batch in batched('ABCDEFG', 3):
+    ...     print(batch)
+    ...
+    ('A', 'B', 'C')
+    ('D', 'E', 'F')
+    ('G',)
+
+If "strict" is True, raises a ValueError if the final batch is shorter
+than n."""
     from operator import index
     n = index(n)
     if n < 1:
@@ -236,6 +252,8 @@ class _Sample:
     def method(self):
         pass
 MethodType = type(_Sample().method)
+MethodWrapperType = type(_Sample().__getattribute__)
+BuiltinMethodType = BuiltinFunctionType
 MemberDescriptorType = type(_Sample.member)
 class _Storage: pass
 GetSetDescriptorType = type(_Storage.__dict__["__dict__"])
