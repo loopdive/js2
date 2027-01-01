@@ -7,23 +7,25 @@ import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
 import { isPythonBuiltin } from "./python-names.js";
+import { loaderAttribute } from "./standard/frozen.js";
 import { namespaceValue } from "./builtin-namespace.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { dictOf, enter } from "./dicts.js";
+import { dictOf, enter, lookupName, storeKey } from "./dicts.js";
 import { raiseInstance } from "./exceptions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { viewAttribute } from "./buffers.js";
 import { byteFactory } from "./byte-codecs.js";
 import { cInteger } from "./indices.js";
+import { ratioMethod } from "./math-integers.js";
 import { integerBytes } from "./integer-bytes.js";
 import { complexAttribute } from "./complex.js";
 import { iteratorAttribute } from "./iterator-state.js";
 import { iteratorOf } from "./iteration.js";
 import { itemOf, missingItem } from "./items.js";
-import { unboundMethod, methodOfBuiltin } from "./methods.js";
+import { unboundMethod, unboundText, methodOfBuiltin } from "./methods.js";
 import { builtinRepr } from "./text.js";
 import { annotationProvider } from "./deferred.js";
 import { hashMethod } from "./number-hash.js";
@@ -39,6 +41,7 @@ import {
   float,
   isComplex,
   isType,
+  isSet,
   ListObject,
   sliceParts,
   type ModuleObject,
@@ -51,20 +54,26 @@ import {
   type Value,
 } from "./values.js";
 
-/** None and NoneType expose the same allocator. Enum compares its identity with candidate constructors. */
-const noneNew: Builtin = {
-  kind: "builtin",
-  name: "__new__",
-  call: ({ values: [cls, ...args], keywords }, at) => {
-    if (!cls) return raise("TypeError", "NoneType.__new__(): not enough arguments", at);
-    if ((cls.kind !== "class" && cls.kind !== "builtin") || !isType(cls))
-      return raise("TypeError", `NoneType.__new__(X): X is not a type object (${typeName(cls)})`, at);
-    if (cls.kind !== "builtin" || cls.name !== "NoneType")
-      return raise("TypeError", `NoneType.__new__(${cls.name}): ${cls.name} is not a subtype of NoneType`, at);
-    if (args.length || keywords.size) return raise("TypeError", "NoneType takes no arguments", at);
-    return NONE;
-  },
-};
+/** A non-subclassable builtin and its instances share one allocator. */
+function allocator(type: "NoneType" | "function"): Builtin {
+  return {
+    kind: "builtin",
+    name: "__new__",
+    call: ({ values: [cls, ...values], keywords }, at) => {
+      if (!cls) return raise("TypeError", `${type}.__new__(): not enough arguments`, at);
+      if ((cls.kind !== "class" && cls.kind !== "builtin") || !isType(cls))
+        return raise("TypeError", `${type}.__new__(X): X is not a type object (${typeName(cls)})`, at);
+      if (cls.kind !== "builtin" || cls.name !== type)
+        return raise("TypeError", `${type}.__new__(${cls.name}): ${cls.name} is not a subtype of ${type}`, at);
+      if (type === "function") return cls.call({ values, keywords }, at);
+      if (values.length || keywords.size) return raise("TypeError", "NoneType takes no arguments", at);
+      return NONE;
+    },
+  };
+}
+
+const noneNew = allocator("NoneType");
+const functionNew = allocator("function");
 
 /** Both Wasm float formats are IEEE 754 with little-endian memory layout. */
 const floatFormat: Builtin = {
@@ -88,7 +97,12 @@ const dictOfKeys = (run: Evaluator): Builtin => ({
   name: "fromkeys",
   call: ({ values: [keys, value = NONE] }, at) => {
     const dict = dictOf([]);
-    for (const key of run.iterate(keys!, at)) enter(dict, key, value, at, run);
+    if (keys && (isSet(keys) || keys.kind === "dict")) {
+      for (const name of keys.cells.keys()) {
+        const key = keys.keyOf(name);
+        storeKey(dict, lookupName(run, dict, key, at, name), key, value);
+      }
+    } else for (const key of run.iterate(keys!, at)) enter(dict, key, value, at, run);
     return dict;
   },
 });
@@ -99,6 +113,10 @@ function bound(run: Evaluator, found: Value, self: Value, type: Value, at: Node)
     return readSlot(found, self, at) ?? raise("AttributeError", found.member, at);
   if (found.kind === "function") return self === NONE ? found : { kind: "method", self, callee: found };
   const wrapped = descriptorOf(found);
+  if (found.kind === "builtin" && self.kind === "instance" && self.container && found.name !== "__new__") {
+    const base = run.builtinBases.get(run.builtins.get(self.container.kind)!);
+    if (base?.find(found.name) === found) return { kind: "method", self, callee: found };
+  }
   if (!wrapped) return run.special(found, "__get__", [self, type], at) ?? found;
   const { role, callee } = wrapped;
   if (role === "property") {
@@ -118,7 +136,7 @@ export function metaclassMethod(run: Evaluator, cls: ClassObject, name: string, 
   return found && bound(run, found, cls, meta, at);
 }
 
-function classAttribute(run: Evaluator, object: ClassObject, name: string, at: Node): Value | undefined {
+export function classAttribute(run: Evaluator, object: ClassObject, name: string, at: Node): Value | undefined {
   const descriptor = object.metaclass?.find(name);
   if (
     descriptor &&
@@ -223,12 +241,18 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     const method = byteFactory(run, object, name);
     if (method) return method;
   }
+  if (name === "as_integer_ratio" && object.kind !== "instance") {
+    const method = ratioMethod(run, object);
+    if (method) return method;
+  }
   if (name === "to_bytes" || name === "from_bytes") {
     const method = integerBytes(run, object, name);
     if (method) return method;
   }
   if (object.kind === "int" || object.kind === "wide" || object.kind === "bool" || object.kind === "float") {
-    if (name === "real") return object.kind === "bool" ? int(Number(object.value)) : object;
+    if (name === "denominator" && object.kind !== "float") return int(1);
+    if (name === "real" || (name === "numerator" && object.kind !== "float"))
+      return object.kind === "bool" ? int(Number(object.value)) : object;
     if (name === "imag") return object.kind === "float" ? float(0) : int(0);
   }
   if (
@@ -252,7 +276,11 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     if (object.kind === "function" && object.cells.has(name)) return object.cells.get(name);
     return { kind: "builtin", name, self: object, call: (args, node) => run.call(object, args, node) };
   }
-  if (name === "__new__" && (object.kind === "none" || object === run.builtins.get("NoneType"))) return noneNew;
+  if (name === "__new__") {
+    if (object.kind === "none" || object === run.builtins.get("NoneType")) return noneNew;
+    if (object.kind === "function") return object.cells.get(name) ?? functionNew;
+    if (object.kind === "builtin" && object.intrinsicType && object.name === "function") return functionNew;
+  }
   if (name === "__class__" && object.kind !== "instance") {
     const type = pythonType(run, object);
     if (type) return type;
@@ -266,19 +294,31 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "module":
       if (name === "__warningregistry__" && object.origin !== "program") return object.cells.get(name);
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      if (name === "__dict__" && (object.origin === "program" || object.name === "errno" || object.name === "builtins"))
+      if (name === "__dict__" && (object.hasKnownExports || object.name === "errno" || object.name === "builtins"))
         return object.dict;
       if (object.name === "builtins")
         return namespaceValue(run, object.dict, name, at) ?? moduleAttribute(run, object, name, at);
       return object.cells.get(name) ?? moduleAttribute(run, object, name, at);
     case "class": {
-      if (!object.metaclass?.find("__getattr__")) return classAttribute(run, object, name, at);
-      // A descriptor may decline class access with AttributeError (DynamicClassAttribute).
-      const found = attributeOrNone(run, object, name, at, () => classAttribute(run, object, name, at));
+      const hook = object.metaclass?.find("__getattribute__");
+      const lookup =
+        hook && hook !== run.type.find("__getattribute__")
+          ? () => run.special(object, "__getattribute__", [str(name)], at)
+          : () => classAttribute(run, object, name, at);
+      if (!object.metaclass?.find("__getattr__")) return lookup();
+      const found = attributeOrNone(run, object, name, at, lookup);
       return found ?? run.special(object, "__getattr__", [str(name)], at);
     }
     case "builtin":
+      if (name === "__doc__" && object.doc !== undefined) return str(object.doc);
+      if (name === "__module__" && object.self?.kind === "module") return str(object.self.name);
       if (name === "__repr__" && isType(object)) return builtinRepr(run, object);
+      if (object.name === "__new__" && object.self?.kind === "class") {
+        if (name === "__module__") return NONE;
+        if (name === "__self__") return object.self.builtin ?? object.self;
+        if (name === "__qualname__") return str(object.self.qualifiedName + ".__new__");
+        if (name === "__doc__") return str("Create and return a new object.  See help(type) for accurate signature.");
+      }
       if (object.intrinsicType || object.name === "reversed") {
         const method = iteratorAttribute(run, object, name);
         if (method) return method;
@@ -288,7 +328,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__init__" && object.intrinsicType && object.name === "code") return run.object.find(name);
       if (name === "__type_params__" && isType(object)) return tuple([]);
       if (name === "__self__") return object.self;
-      if (object.name === "range" || object.name === "slice") {
+      if (object.name === "range" || object.name === "slice" || object.name === "set" || object.name === "frozenset") {
         const method = unboundMethod(run, object.name, name);
         if (method) return method;
       }
@@ -311,6 +351,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
         return { kind: "method", self: object, callee: run.type.cells.get(name) as Builtin };
       if (object.name === "list" || object.name === "bytes" || object.name === "bytearray") {
         const method = unboundMethod(run, object.name, name);
+        if (method) return method;
+      }
+      if (object === run.builtins.get("str")) {
+        const method = unboundText(run, name);
         if (method) return method;
       }
       if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
@@ -438,6 +482,8 @@ export function instanceAttribute(
     return { kind: "method", self: object, callee: found };
   const own = object.cells.get(name);
   if (own) return own;
+  if (!found && object.scalarValue && (name === "as_integer_ratio" || name === "numerator" || name === "denominator"))
+    return findAttribute(run, object.scalarValue, name, at);
   const builtin = object.sequenceValue ?? object.container;
   if (builtin && !found) {
     const method = methodOfBuiltin(run, builtin, name);
@@ -453,15 +499,17 @@ export function instanceAttribute(
       ? run.builtinBases.get(run.builtins.get(object.iteratorValue.name)!)
       : object.tupleValue
         ? run.tupleBase
-        : undefined;
+        : object.scalarValue?.kind === "int"
+          ? run.builtinBases.get(run.builtins.get("int")!)
+          : undefined;
     if (base?.find(name) === found || found === run.object.find("__getattribute__"))
       return { kind: "method", self: object, callee: found };
   }
   if (found) return bound(run, found, object, object.type, at);
   if (name === "__eq__" || name === "__ne__")
     return { kind: "method", self: object, callee: objectComparison(run, name) };
-  if (name === "__reduce_ex__") return { kind: "method", self: object, callee: run.object.find(name) as Builtin };
-  if (name === "__getattribute__") return { kind: "method", self: object, callee: run.object.find(name) as Builtin };
+  if (name === "__reduce_ex__" || name === "__getattribute__" || name === "__init__")
+    return { kind: "method", self: object, callee: run.object.find(name) as Builtin };
   return undefined;
 }
 
@@ -517,6 +565,10 @@ export function contextMethods(run: Evaluator, obj: Value, at: Node, asyncMode =
 
 /** PEP 562. Only the bundled libraries have implicit submodules here. */
 function moduleAttribute(run: Evaluator, module: ModuleObject, name: string, at: Node): Value | undefined {
+  if (name === "__spec__" || name === "__loader__") {
+    const value = loaderAttribute(run, module, name, at);
+    if (value) return value;
+  }
   const part = module.origin === "library" ? run.partOf(module, name, at) : undefined;
   const fallback = part ? undefined : module.cells.get("__getattr__");
   return part ?? (fallback && run.call(fallback, { values: [str(name)], keywords: new Map() }, at));
@@ -564,6 +616,7 @@ const nameOf = (object: Value): string => (object.kind === "module" ? object.nam
 const OF_FLOAT = "as_integer_ratio conjugate imag is_integer real";
 const OF_INT = `${OF_FLOAT} bit_count bit_length denominator from_bytes numerator to_bytes`;
 const ATTRIBUTES: Readonly<Record<string, string>> = {
+  str: "capitalize casefold center count encode endswith expandtabs find format format_map index isalnum isalpha isascii isdecimal isdigit isidentifier islower isnumeric isprintable isspace istitle isupper join ljust lower lstrip maketrans partition removeprefix removesuffix replace rfind rindex rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title translate upper zfill",
   list: "append clear copy count extend index insert pop remove reverse sort",
   tuple: "count index",
   frozenset: "copy difference intersection isdisjoint issubset issuperset symmetric_difference union __iter__ __len__",
@@ -574,6 +627,7 @@ const ATTRIBUTES: Readonly<Record<string, string>> = {
 };
 
 const isInPython = (object: Value, name: string): boolean => {
+  if (object.kind === "str" && name.startsWith("_")) return true;
   const names = object.kind === "instance" ? undefined : ATTRIBUTES[typeName(object)];
   return !names || names.split(" ").includes(name);
 };
@@ -582,7 +636,7 @@ const isInPython = (object: Value, name: string): boolean => {
 function surelyLacks(object: Value, name: string): boolean {
   switch (object.kind) {
     case "module":
-      return object.origin === "program" || name === "__warningregistry__";
+      return object.hasKnownExports || name === "__warningregistry__";
     case "instance":
       return object.type.hasSlot(name) || !object.type.isFromLibrary;
     case "class":
@@ -622,6 +676,7 @@ export function requirePresent(run: Evaluator, found: Value, at: Node): void {
 export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   const found = findAttribute(run, object, name, at);
   if (found) requirePresent(run, found, at);
+  if (object.kind === "builtin" && !isType(object) && (name === "__type_params__" || name === "__dict__")) return found;
   if (
     !found &&
     object.kind === "module" &&
@@ -675,7 +730,13 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   if (name === "__module__" && object.kind === "none") return found;
   if (
     (name === "__copy__" || name === "__deepcopy__") &&
-    (object.kind === "slice" || (object.kind === "dict" && object.factory))
+    (isSet(object) || object.kind === "slice" || (object.kind === "dict" && object.factory))
+  )
+    return found;
+  if (
+    name === "__getitem__" &&
+    object.kind === "builtin" &&
+    ["int", "bool", "float", "complex", "set", "frozenset", "object", "NoneType"].includes(object.name)
   )
     return found;
   if (name === "__index__" && object.kind !== "class" && object.kind !== "builtin" && object.kind !== "module")

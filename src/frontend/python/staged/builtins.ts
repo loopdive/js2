@@ -4,6 +4,7 @@ import { descriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
+import { printStream } from "./standard/sys.js";
 import { pythonHash } from "./number-hash.js";
 import { complexAbs } from "./complex-arithmetic.js";
 import { constructComplex } from "./complex.js";
@@ -24,9 +25,12 @@ import { codeDirectory, functionDirectory, objectNames } from "./function-attrib
 import { compileBuiltin } from "./compile.js";
 import { chosen } from "./branches.js";
 import { type NumberConstant, summed } from "./arithmetic.js";
+import { modularPower } from "./wide-integers.js";
+import { divmod } from "./divmod.js";
 import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
-import { dictOf, enter, enterAll, setFrom } from "./dicts.js";
+import { dictOf, enter, enterAll } from "./dicts.js";
+import { setFrom } from "./sets.js";
 import { importByName } from "./imports.js";
 import { requireIndex } from "./indices.js";
 import { itemOf } from "./items.js";
@@ -273,12 +277,12 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
     [0, Infinity],
     (run, args, at, keywords) => {
-      const file = keywords.get("file");
-      if (file && file.kind !== "none") return printTo(run, file, args, at, keywords);
+      const file = printStream(run, keywords.get("file"), at);
+      if (file) return file.kind === "none" ? NONE : printTo(run, file, args, at, keywords);
       const { residual, live } = run;
       const written = args.map((value) => textOf(run, value, at));
       const options = [...keywords].flatMap(([key, value]) => {
-        if (key === "flush" || value.kind === "none") return [];
+        if (key === "file" || key === "flush" || value.kind === "none") return [];
         if ((key !== "sep" && key !== "end") || !isScalar(value))
           return refuse(`print with '${key}' is not supported`, at);
         return [{ name: key, value }];
@@ -352,7 +356,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   pow: takes([2, 3], (run, [a, b, m], at) => {
     if (m && m.kind !== "none") {
       if ((a && isComplex(a)) || (b && isComplex(b))) return raise("ValueError", "complex modulo", at);
-      return refuse("modular exponentiation is not supported", at);
+      return modularPower(a!, b!, m, at);
     }
     return operated(run, "**", a!, b!, at);
   }),
@@ -526,8 +530,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       return codeDirectory();
     if (value && machineOf(value)) return suspensionDirectory(typeName(value));
     if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);
-    const module =
-      value?.kind === "module" && (value.origin === "program" || value.name === "builtins") ? value : undefined;
+    const module = value?.kind === "module" && (value.hasKnownExports || value.name === "builtins") ? value : undefined;
     const hook = module?.cells.get("__dir__");
     const names = hook ? run.call(hook, positional(), at) : value && run.special(value, "__dir__", [], at);
     if (names) return run.call(run.builtins.get("sorted")!, positional(names), at);
@@ -556,9 +559,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   bytearray: bufferConstructor(true),
   memoryview: VIEW_CONSTRUCTOR,
   issubclass: takes(2, (run, [type, wanted], at) => bool(isSubclassOf(run, type!, wanted!, at))),
-  divmod: takes(2, (run, [left, right], at) =>
-    tuple([operated(run, "//", left!, right!, at), operated(run, "%", left!, right!, at)]),
-  ),
+  divmod: takes([0, Infinity], divmod, "**"),
   format: takes([1, 2], (run, [value, spec = str("")], at) => formatted(run, value!, name(spec, at), at)),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),

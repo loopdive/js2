@@ -194,7 +194,7 @@ def product(*iterables, repeat=1):
 
 `;
 
-const NUMBERS = `
+export const NUMBERS = `
 class _Question(type):
     def __instancecheck__(self, value):
         return isinstance(value, self._types)
@@ -249,6 +249,8 @@ del _Sample
 
 class MappingProxyType:
     def __init__(self, names, /):
+        if isinstance(names, (list, tuple)) or not (isinstance(names, (dict, str, bytes, bytearray, range, memoryview)) or hasattr(type(names), "__getitem__")):
+            raise TypeError("mappingproxy() argument must be a mapping, not " + type(names).__name__)
         self._mapping = names
 
     def __getitem__(self, key):
@@ -294,6 +296,5 @@ class SimpleNamespace:
   ["inspect", INSPECT],
   ["copy", COPY_MODULE],
   ["itertools", ITERTOOLS],
-  ["numbers", NUMBERS],
   ["weakref", WEAKREF],
 ];

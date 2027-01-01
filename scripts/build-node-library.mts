@@ -18,6 +18,7 @@ import {
   wholeModules,
   wrapLibraryFile,
 } from "../src/node-library/library-text.ts";
+import { NAVIGATOR } from "../src/node-library/module-names.ts";
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
 import { WASI_PARTS } from "../src/node-library/wasi-library.ts";
 import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
@@ -26,20 +27,23 @@ import { experimentalWarning, packageResolution, requireAddress } from "./node-l
 import { withoutComments } from "./node-lib/without-comments.mts";
 import { CHECKOUT, PIN } from "./node-tests/fetch.mjs";
 
+/** What the program of a module or a global loads. */
+const LOADED = [...SHIPPED_MODULES, NAVIGATOR];
+
 const output = (name: string) => fileURLToPath(new URL(`../src/node-library/generated/${name}.ts`, import.meta.url));
 
 function generated(library: NodeLibrary): string {
   const lacking = library.bindingNames().filter((name) => library.runtime(`bindings/${name}`) === undefined);
   if (lacking.length > 0)
     throw new Error(`${CHECKOUT} is old: run scripts/node-tests/fetch.mjs (${lacking.join(", ")})`);
-  const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
+  const missing = LOADED.filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
   // CommonJS globals need the Web Crypto and Web Streams constructors and internal/util's lazy getter.
-  const modules = wholeModules([...SHIPPED_MODULES, ...PROCESS_MODULES, "internal/crypto/webcrypto", "stream/web"]);
+  const modules = wholeModules([...LOADED, ...PROCESS_MODULES, "internal/crypto/webcrypto", "stream/web"]);
   const whole = shippedFiles(library, modules, () => true, ["globals"]);
   // Where a program asks for less than all, a stand-in is there for Node's file.
   const standIns = whole.files.map(({ id }) => library.file(id)!).filter(({ standIn }) => standIn);
-  const alone = [...SHIPPED_MODULES].map((id) => shippedFiles(library, wholeModules([id]), () => false));
+  const alone = LOADED.map((id) => shippedFiles(library, wholeModules([id]), () => false));
   const files = [
     ...whole.files.filter(({ standIn }) => !standIn),
     // Whole: each program reaches other members of it.
@@ -73,7 +77,7 @@ ${constant(
 )}
 /** By a module that a program can import: the members its namespace has. */
 export const MEMBERS: Readonly<Record<string, readonly string[]>> = ${JSON.stringify(
-    Object.fromEntries([...SHIPPED_MODULES].map((id) => [id, moduleMembers(library, id)])),
+    Object.fromEntries(LOADED.map((id) => [id, moduleMembers(library, id)])),
   )};
 
 export const MODULE_IDS: readonly string[] = ${JSON.stringify(library.ids())};

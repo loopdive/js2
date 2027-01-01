@@ -7,7 +7,7 @@ import {
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrDefinitions as Definitions } from "../analysis/value-ranges.js";
-import { effectsOf, touchesNothing } from "../analysis/effects.js";
+import { effectsArePure, effectsOf } from "../analysis/effects.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import { literalEdits } from "./literal-edits.js";
@@ -47,6 +47,18 @@ interface WriteGroup {
   readonly slots: number;
 }
 
+/** The miss runs the original setters after this prelude. Never move a throw ahead of them.
+ * Keep allocating calls in place so a later group cannot split an earlier fill. A fixed
+ * vector is made from evaluated elements, without a call, and reused on either path. */
+function canPrepare(instr: IrInstr, shared: boolean, definitions: Definitions): boolean {
+  if (instr.kind === "string.const" || instr.kind === "const") return true;
+  if (instr.kind === "box")
+    return !shared || (instr.result !== null && literalValue(instr.result, definitions) !== undefined);
+  if (shared) return false;
+  const effects = effectsOf(instr);
+  return effectsArePure(effects) && (!effects.creates || instr.kind === "vec.new_fixed");
+}
+
 function selectWriteGroup(
   buffer: readonly IrInstr[],
   start: number,
@@ -66,12 +78,8 @@ function selectWriteGroup(
   for (let i = start; i < end; i++) {
     const instr = buffer[i]!;
     if (instr.kind === "dyn.member_set") {
-      if (
-        instr.result != null ||
-        !sameReceiver(first, instr, definitions) ||
-        (shared && literalValue(instr.value, definitions) !== value)
-      )
-        return undefined;
+      if (instr.result != null || !sameReceiver(first, instr, definitions)) return undefined;
+      if (shared && literalValue(instr.value, definitions) !== value) return undefined;
       const key = constantKeyOf(definitions, instr.key);
       if (key === undefined) return undefined;
       keys.push(key);
@@ -83,14 +91,8 @@ function selectWriteGroup(
         const slots = freshOrdinaryRecordSlots(keys, initializer);
         return slots === undefined ? undefined : { initializer, end: i + 1, writes, prelude, slots };
       }
-    } else if (
-      instr.kind === "string.const" ||
-      instr.kind === "const" ||
-      (instr.kind === "box" && instr.result !== null && literalValue(instr.result, definitions) !== undefined) ||
-      (!shared && (instr.kind === "box" || touchesNothing(effectsOf(instr))))
-    ) {
-      prelude.push(instr);
-    } else return undefined;
+    } else if (canPrepare(instr, shared, definitions)) prelude.push(instr);
+    else return undefined;
   }
   return undefined;
 }

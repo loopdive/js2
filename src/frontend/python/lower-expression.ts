@@ -64,10 +64,18 @@ import { callDictMethod, internalDictCall } from "./dictionary-methods.js";
 import { callDequeMethod, internalDequeCall } from "./deque-methods.js";
 import { askDeque, isDequeValue } from "./deques.js";
 import { isDictValue } from "./dictionaries.js";
-import { COLLECTIONS_MODULE, DATACLASSES_MODULE, FUNCTOOLS_MODULE, isOwnCode, libraryNumber } from "./library.js";
+import {
+  COLLECTIONS_MODULE,
+  DATACLASSES_MODULE,
+  FUNCTOOLS_MODULE,
+  isOwnCode,
+  libraryNumber,
+  OPERATOR_MODULE,
+} from "./library.js";
 import { classCall, dictCall } from "./collection-classes.js";
 import { ofCounters } from "./counters.js";
 import { newPartial } from "./partials.js";
+import { isGetter, newGetter } from "./getters.js";
 import { functionOfLibrary } from "./library-calls.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
@@ -539,6 +547,7 @@ function callLibrary(
     const use = definition.name === "cmp_to_key" ? "as the key of sorted() and sort()" : "in front of a function";
     refuse(`${definition.name}() is only supported ${use}`, at);
   }
+  if (module.name === OPERATOR_MODULE && isGetter(definition.name)) return newGetter(body, definition.name, at);
   return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, module));
 }
 

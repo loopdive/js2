@@ -6012,6 +6012,14 @@
       "nextBoundary": "The pass takes its new values from new-values.ts. It becomes an ir-passes root together with that module."
     },
     {
+      "path": "src/ir/passes/steady-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9055",
+      "nextBoundary": "It reads the core node module, value-types.ts and function-contents.ts. It becomes an ir-passes root together with instance-uses.ts and rewriting.ts."
+    },
+    {
       "path": "src/ir/passes/scalar-records.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

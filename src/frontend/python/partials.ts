@@ -15,10 +15,10 @@ import type { Expression, ExpressionOf, FunctionDefinition, Node, Parameter } fr
 import { newTuple, type TupleValue } from "./tuples.js";
 
 /** The parameters of the made functions, whose names no program can write. */
-const HELD = (index: number): string => `<held ${index}>`;
+export const HELD = (index: number): string => `<held ${index}>`;
 const ADDED = (index: number): string => `<added ${index}>`;
 
-const parameter = (name: string, position: Node["position"]): Parameter => ({
+export const parameter = (name: string, position: Node["position"]): Parameter => ({
   name,
   annotation: undefined,
   standard: undefined,
@@ -37,10 +37,6 @@ export function newPartial(body: PythonBody, at: ExpressionOf<"call">): LambdaVa
   if (isNamed && callee.kind === "name" && body.module.isOwnFunction(callee.name))
     body.useOfCallee({ module: body.module, name: callee.name }, callee);
   const given = [...(isNamed ? [] : [callee]), ...args, ...keywords.map(({ value }) => value)];
-  const held = newTuple(
-    body,
-    given.map((value) => body.value(value)),
-  ) as TupleValue;
   const { position } = at;
   const definition: FunctionDefinition = {
     kind: "function",
@@ -56,6 +52,22 @@ export function newPartial(body: PythonBody, at: ExpressionOf<"call">): LambdaVa
     count: args.length,
     keywords: keywords.map(({ name }) => name),
   };
+  return holding(
+    body,
+    given.map((value) => body.value(value)),
+    definition,
+    partial,
+  );
+}
+
+/** The function `definition` of this module with `values` for its first parameters. */
+export function holding(
+  body: PythonBody,
+  values: readonly PythonValue[],
+  definition: FunctionDefinition,
+  partial?: PartialCall,
+): LambdaValue {
+  const held = newTuple(body, values) as TupleValue;
   const type = new LambdaType(held.type, { module: body.module, definition }, partial);
   return { type: body.module.lambda(type), id: held.id };
 }

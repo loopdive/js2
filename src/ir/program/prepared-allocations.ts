@@ -1,21 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7354 Perf2) Every Prepared census (string demands, formatter support, ref cells, source closures) resolves
-// allocation sites through a registry restored from the program's snapshot, and a compile runs these censuses dozens
-// of times. Restoring validates every row, a pure function of the snapshot, so it runs once per snapshot that
-// can no longer change.
-import type { AllocSiteId } from "../core/nodes.js";
-import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import type { AllocRegistrySnapshot } from "../analysis/contracts/allocations.js";
+// allocation sites through the program's snapshot, and a compile runs these censuses dozens of times. Validating every
+// row is a pure function of the snapshot, so it runs once per snapshot that can no longer change.
+import { allocationSitesOf } from "../analysis/alloc-registry.js";
+import type { AllocProvenanceLookup, AllocRegistrySnapshot } from "../analysis/contracts/allocations.js";
 import { settledChecks } from "./settled-verdict.js";
 
-/** Read-only: the restored registry is shared by every reader of the same immutable snapshot. */
-export interface PreparedAllocationSites {
-  resolve(id: AllocSiteId): ReturnType<AllocSiteRegistry["resolve"]>;
-}
+export type PreparedAllocationSites = Pick<AllocProvenanceLookup, "resolve">;
 
-const restored = settledChecks<AllocRegistrySnapshot, PreparedAllocationSites>();
+const validated = settledChecks<AllocRegistrySnapshot, PreparedAllocationSites>();
 
 export function preparedAllocationSites(snapshot: AllocRegistrySnapshot): PreparedAllocationSites {
-  return restored.check(snapshot, () => AllocSiteRegistry.overSnapshot(snapshot));
+  return validated.check(snapshot, () => allocationSitesOf(snapshot));
 }

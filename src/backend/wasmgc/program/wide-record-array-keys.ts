@@ -4,6 +4,7 @@
 // an entry of the array's table, whatever the array does with its elements.
 import {
   globalGet,
+  unlessSame,
   i32Const as n,
   i32Local,
   ifEmpty,
@@ -25,6 +26,7 @@ import {
   freshOrdinaryDataEntry,
   guardOrdinaryObject,
 } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
+import { knownPropertyTable } from "../../../runtime/wasmgc/values/known-property-table.js";
 import { unequalKeyHash } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -45,6 +47,7 @@ const ret = { op: "return" } as const;
 export interface ArraySlots {
   readonly type: number;
   readonly prototype: number;
+  readonly lengthEntry?: number;
 }
 
 const [OBJECT, KEY, VALUE, KEY_PLACE] = [0, 1, 2, 3];
@@ -89,9 +92,7 @@ const storeInOwnEntry = (d: WideLayout, at: WriterLocals): NeutralInstr =>
 /** Returns 0 unless neither prototype has the key. */
 function provenAbsentAbove(d: WideLayout, arrays: ArraySlots, at: WriterLocals): NeutralInstr {
   const slots = { owner: at.owner, key: KEY, at };
-  const isArrayPrototype: NeutralInstr[] = [
-    ...[get(at.proto), globalGet(arrays.prototype), objectAs(d.object), { op: "object.same" } as const, eqz, miss],
-  ];
+  const isArrayPrototype = [get(at.proto), globalGet(arrays.prototype), objectAs(d.object), ...unlessSame];
   return block([
     block([
       ...[get(KEY_PLACE), recordGet(d.place, PLACE.array), tee(at.seen), isNull, miss],
@@ -111,13 +112,7 @@ function provenAbsentAbove(d: WideLayout, arrays: ArraySlots, at: WriterLocals):
 /** Puts a new entry into the free `slot`, or into the one of a larger table, and returns. */
 function insertEntry(d: WideLayout, at: WriterLocals): NeutralInstr[] {
   const field = (index: number) => ownField(d, at, index);
-  const count = (index: number): NeutralInstr[] => [
-    get(at.owner),
-    ...field(index),
-    n(1),
-    add,
-    recordSet(d.object, index),
-  ];
+  const count = (i: number): NeutralInstr[] => [get(at.owner), ...field(i), n(1), add, recordSet(d.object, i)];
   return [
     ...lacksRoom([...field(O.count), ...field(O.tombstones), add], [get(at.map), { op: "sequence.length" }]),
     ifEmpty<NeutralInstr>([
@@ -149,6 +144,23 @@ function insertEntry(d: WideLayout, at: WriterLocals): NeutralInstr[] {
 /** (object, key, value, place): 1 where the assignment is done, 0 where the general one has to do it. */
 export function arrayKeyWriter(d: WideLayout, arrays: ArraySlots, typeIdx: number): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(4, writerLocals(d));
+  // A second key forces a two-slot table to grow. Publish with room for it,
+  // using the live length descriptor and the realm's ordinary key placement.
+  const length = arrays.lengthEntry;
+  const publish: NeutralInstr[] =
+    length === undefined
+      ? []
+      : [
+          ...ownField(d, at, O.props),
+          isNull,
+          ifEmpty<NeutralInstr>([
+            get(at.owner),
+            ...knownPropertyTable({ entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap }, 4, [
+              ["length", [get(OBJECT), objectAs(arrays.type), recordGet(arrays.type, length)]],
+            ]),
+            recordSet(d.object, O.props),
+          ]),
+        ];
   return {
     name: "__write_array_key",
     typeIdx,
@@ -158,6 +170,7 @@ export function arrayKeyWriter(d: WideLayout, arrays: ArraySlots, typeIdx: numbe
       block([
         ...[get(OBJECT), objectIs(arrays.type), eqz, miss],
         ...[get(OBJECT), objectAs(arrays.type), set(at.owner)],
+        ...publish,
         ...loadTable(d, at),
         ...[get(KEY), hashOf(d), tee(at.hash), eqz, miss],
         ...firstSlot(at),
