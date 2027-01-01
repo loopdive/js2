@@ -173,20 +173,24 @@ const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => (
   slots: new Map(),
 });
 
-function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClassShape): StructShape {
+/** What is special about the vectors that an array has. */
+const VECTOR_SLOTS: Readonly<Record<string, Partial<IrClassFieldDescriptor>>> = {
+  [ELEMENTS_SLOT]: { isInline: true },
+  [FAR_SLOT]: { isReplaced: true },
+};
+
+/** (#10959) The struct extends that of the vector, so it has no header above it: no general operation meets an array. */
+function growingArrayShape(classId: IrClassId, kind: ElementKind): StructShape {
   const element = ELEMENT_TYPES[kind];
   const elements = { kind: "elements", type: irVec(element), element } as const;
   const hidden: [name: string, storage: HiddenStorage][] = [
     [ELEMENTS_SLOT, elements],
     [OTHERS_SLOT, OBJECT_OR_NULL],
   ];
-  const fields: IrClassFieldDescriptor[] = hidden.map(([name, { type }]) => ({ name, type }));
-  if (kind === "int32") {
-    hidden.push([FAR_SLOT, FAR_NUMBERS]);
-    fields.push({ name: FAR_SLOT, type: FAR_NUMBERS.type, isReplaced: true });
-  }
+  if (kind === "int32") hidden.push([FAR_SLOT, FAR_NUMBERS]);
+  const fields = hidden.map(([name, { type }]): IrClassFieldDescriptor => ({ name, type, ...VECTOR_SLOTS[name] }));
   return {
-    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields], header),
+    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields]),
     slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
   };
 }
@@ -229,7 +233,7 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
     instance: shapeOfKind("instance"),
     "instance-or-null": shapeOfKind("instance-or-null"),
   });
-  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements, header);
+  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements);
   const lists = {
     growing: ofEach(ofVector),
     fixed: ofEach((elements) => fixedArrayShape(arrayId(), ELEMENT_TYPES[elements])),

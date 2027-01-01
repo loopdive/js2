@@ -186,6 +186,16 @@ function slotTypes(
   return { type: lowerIrTypeToValType(logicalType, resolver, fn), logicalType };
 }
 
+/** One local for each type that code of one kind keeps a value in. */
+const scratchByType = (name: string, add: (name: string, type: ValType) => number) => {
+  const known = new Map<string, number>();
+  return (type: ValType): number => {
+    const key = `${type.kind}:${"typeIdx" in type ? type.typeIdx : ""}`;
+    if (!known.has(key)) known.set(key, add(`${name}_${key}`, type));
+    return known.get(key)!;
+  };
+};
+
 /**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
  * `S = Instr[]` (WasmGC, the default) the emitted stream is byte-identical to
@@ -332,30 +342,9 @@ export function lowerIrFunctionBody<S, Slot>(
   };
   const ensureAwaitScratchPromise = lazyExternrefScratch("$await_operand");
   const ensureRejectedScratchPromise = lazyExternrefScratch("$rejected_promise");
-  // #1804 — scratch locals for `vec.new_fixed`: one per (array typeIdx) to stash
-  // the `array.new_fixed` data ref while the length is pushed below it for the
-  // (length, data) struct.new field order. Keyed by arrayTypeIdx so distinct
-  // element types get distinctly-typed data locals; reused across literals.
-  const vecNewFixedDataScratch = new Map<number, number>();
-  const ensureVecDataScratch = (arrayTypeIdx: number): number => {
-    const existing = vecNewFixedDataScratch.get(arrayTypeIdx);
-    if (existing !== undefined) return existing;
-    const idx = func.params.length + locals.length;
-    const type: ValType = { kind: "ref_null", typeIdx: arrayTypeIdx };
-    locals.push({ name: `$vec_data_${arrayTypeIdx}`, type, logicalType: { kind: "val", val: type } });
-    vecNewFixedDataScratch.set(arrayTypeIdx, idx);
-    return idx;
-  };
-  const vecElementScratch = new Map<string, number>();
-  const ensureVecElementScratch = (type: ValType): number => {
-    const key = `${type.kind}:${"typeIdx" in type ? type.typeIdx : ""}`;
-    const existing = vecElementScratch.get(key);
-    if (existing !== undefined) return existing;
-    const idx = func.params.length + locals.length;
-    locals.push({ name: `$vec_element_${key}`, type, logicalType: { kind: "val", val: type } });
-    vecElementScratch.set(key, idx);
-    return idx;
-  };
+  const vecDataScratch = scratchByType("$vec_data", addScratchLocal);
+  const ensureVecDataScratch = (typeIdx: number): number => vecDataScratch({ kind: "ref_null", typeIdx });
+  const ensureVecElementScratch = scratchByType("$vec_element", addScratchLocal);
   // Keep the original f64 for the exact conversion and reuse both i64 temporaries.
   let bitwiseScratch: WasmInt32CoercionScratch | undefined;
   const ensureBitwiseScratch = () =>

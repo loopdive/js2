@@ -35,7 +35,7 @@ export function irVecElemSetSymbol(elementType: IrType): string {
 }
 
 /** (#8537) What a helper does with a vector's elements. */
-export type IrVectorOperation = "append" | "slice" | "fill" | "reverse";
+export type IrVectorOperation = "append" | "slice" | "fill" | "filled" | "reverse";
 
 export function irVecOperationSymbol(operation: IrVectorOperation, elementType: IrType): string {
   return `__ir_vec_${operation}_${requireRuntimeElementKind(elementType, `vector ${operation}`)}`;

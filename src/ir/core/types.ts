@@ -186,6 +186,11 @@ export interface IrClassFieldDescriptor {
   readonly type: IrType;
   /** (#10720) A vector that is not the one which the object was made with; every other field of such a type keeps that. */
   readonly isReplaced?: true;
+  /**
+   * (#10959) The object is this vector itself, and its other fields follow those of the vector. `class.new` takes the vector
+   * over, which nothing may use any longer, and no `class.set` replaces it.
+   */
+  readonly isInline?: true;
 }
 
 /**
