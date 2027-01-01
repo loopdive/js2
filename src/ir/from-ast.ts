@@ -29,6 +29,7 @@ import {
   resolveForWrite,
 } from "./realm/script-property-reference.js";
 import { lowerCallWithSelf } from "./functions/calls-with-self.js";
+import { lowerDynamicConstruct } from "./functions/construct-lowering.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
@@ -6884,8 +6885,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (literalFunction !== undefined) return literalFunction;
   // (#4461) `new Map()` on a lane whose `Map` carrier is the native `$Map`
   // struct. Intercepted before the extern-class registry, which has no `Map`
-  // entry at all in host-free mode — the pre-#4461 behaviour was the
-  // `unknown-class-construction` demote at the bottom of this function.
+  // entry at all in host-free mode.
   // The storage type is obtained INSIDE, after the `new Map()` shape is proven
   // — asking first materialized the whole `$Map` runtime on every `new`.
   const nativeMap = tryLowerNativeMapConstruction(expr, cx);
@@ -6895,7 +6895,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (!ts.isIdentifier(expr.expression)) {
     // (#7688) Where functions are objects, a callee that is no name (`new this(…)`, `new a.b(…)`) is a value.
     if (functionObjects.createsFunctionObjects(cx.resolver))
-      return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
+      return lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
     demoteToLegacy(
       "unknown-class-construction",
       `ir/from-ast: only direct constructor names supported in slice 4 (${cx.funcName})`,
@@ -6913,7 +6913,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
     (!bound && cx.topLevelFunctionValues?.get(expr.expression) !== undefined) ||
     ((bound || read.kind === "global-undefined") && functionObjects.createsFunctionObjects(cx.resolver))
   )
-    return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
+    return lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
   if (cx.resolver?.isDirectModuleBinding?.(expr.expression) === true) {
     demoteToLegacy(
       "unknown-class-construction",
@@ -11518,7 +11518,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
       !resolvesToSourceBinding(name) &&
       cx.resolver?.withFallbackIsGlobalProperty?.(name, ts.findAncestor(name, ts.isWithStatement)!) === true,
     ...referenceFormHost(cx),
-    construct: (expr) => functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
+    construct: (expr) => lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
     deleteHelper: (expr) =>
       cx.resolver?.dynamicDeleteSymbol?.(expr) ?? refuse("delete of a with binding has no [[Delete]]"),
   };

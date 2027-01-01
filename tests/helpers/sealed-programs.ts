@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
+import { constructionOf } from "../../src/ir/classes/constructed-instances.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
@@ -85,7 +86,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       tests.set(node.getText(), (tests.get(node.getText()) ?? new Set()).add(known));
     }
   structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
-  structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
+  structs.makers = [...real.constructions]
+    .filter(([, { callable }]) => callable)
+    .map(([node]) => constructionOf(node as ts.Expression).getText());
   if (structs.claims === "real") return real;
   const wrong = (access: SealedAccess): SealedAccess => ({ ...access, hasOtherReceivers: false });
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, wrong(access)]));
