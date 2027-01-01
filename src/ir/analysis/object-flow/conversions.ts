@@ -60,9 +60,9 @@ const LEAVES_HELD: readonly RegExp[] = [
   /^RegExp\.prototype\.(exec|test)$/,
 ];
 
-/** (#10719) These look at the names of an object, or copy what it holds as code of the program does. */
+/** (#10719) These look at the names of an object or its prototype, or copy what it holds as code of the program does. */
 const HANDS_NOTHING_OUT =
-  /^Object\.(assign|getOwnPropertyNames|hasOwn|keys)$|^Object\.prototype\.(hasOwnProperty|propertyIsEnumerable)$/;
+  /^Object\.(assign|getOwnProperty(Descriptor|Names)|getPrototypeOf|hasOwn|keys)$|^Object\.prototype\.(hasOwnProperty|propertyIsEnumerable)$/;
 
 /**
  * Whether the built-in function takes nothing out of the object: (#10199) it only turns the object into text, and of

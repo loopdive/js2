@@ -7,7 +7,7 @@
 import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import type { AbstractObject } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -15,10 +15,14 @@ import { irDynamic } from "../core/types.js";
 import { type CodeFacts, hasPlainBody } from "./sealed-callables.js";
 import { isOneOf, runBody, type SealedBodies } from "./sealed-calls.js";
 import { keepsInherited, valueWhenBorn } from "./sealed-constructors.js";
-import { hasNoSymbol, VALUE_OF } from "./sealed-conversions.js";
+import { VALUE_OF } from "./sealed-conversions.js";
 import type { SealedTarget } from "./sealed-invocations.js";
 import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
+
+/** Whether neither the instance nor a prototype has anything under a symbol, which could be `Symbol.toPrimitive`. */
+const hasNoSymbol = (instance: AbstractObject): boolean =>
+  [...instance.chain()].every((above) => above.namesBesideElements()?.includes(SYMBOL) === false);
 
 /** Whether `+` on the instance runs one known function, which has a body for direct calls and gives a primitive. */
 export function hasDirectText(
