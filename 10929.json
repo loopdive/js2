@@ -1,11 +1,10 @@
 {
   "id": "10929",
-  "assignee": "",
+  "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2027-01-01T08:55:06Z",
-  "updated_at": "2027-01-01T08:55:06Z",
-  "write_id": "80984-xmt91war",
-  "pr_scan": "ok"
+  "status": "in-progress",
+  "branch": "codex/ts-warm-counters-jan01",
+  "claimed_at": "2027-01-01T08:55:57Z",
+  "updated_at": "2027-01-01T08:55:57Z",
+  "write_id": "82034-y58qt98l"
 }
