@@ -1,9 +1,10 @@
 ---
 id: 11030
 title: "Give the npm packages' own tests directories and the package's files"
-status: in-progress
+status: done
 created: 2027-01-01
 updated: 2027-01-01
+completed: 2027-01-01
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -43,3 +44,19 @@ No compiler change, and no code for a single package.
 ### Code quality
 
 - `testdir` is one implementation for tap and ubqtest, on the clean-up that `TestRun` has.
+
+## Result
+
+Standalone WasmGC, Node 24.24.0, 2027-01-01, main 2429e2ccc and this change:
+
+| Package | Before | Now |
+| --- | --- | --- |
+| find-up | no result, stopped at `fs` of temp-dir | 96 / 104 |
+| isexe | 1 file of 4 counted | 6 / 6, 3 files of 4 |
+| glob, tests that count in Node | 212 | 332 |
+
+p-limit 28 / 28, tslib 38 / 38 and eslint-visitor-keys 10 / 10 passed before this change.
+
+Of find-up's 8 failures 2 come from a global `URL` that is not the one of `node:url`
+([#11035](11035-global-url-of-node.md)), 6 from a program whose working directory is the root of its files
+([#11031](11031-process-chdir.md)). The fourth file of isexe mocks modules.

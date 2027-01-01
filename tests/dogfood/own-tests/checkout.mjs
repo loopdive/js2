@@ -184,6 +184,8 @@ export function setupOwnTests(name, pin) {
   }
   const privateFiles = join(frameworks, "files.json");
   const { texts, links } = filesIn(root, pin.directory ?? "");
+  // A test can look for the repository itself.
+  texts["/.git/HEAD"] = readFileSync(join(root, ".git/HEAD"), "utf8");
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
   return { root, version: release.version, testFiles, deferred, privateFiles };
