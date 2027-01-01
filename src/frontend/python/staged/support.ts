@@ -17,6 +17,7 @@ import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { libraryCode } from "../library.js";
 import { elementOf, readExpression } from "./lists.js";
+import { supportsMethod } from "./standard/typing.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
@@ -205,6 +206,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
       if (value?.kind !== "int") return refuse("integer enum requires an integer value", at);
       return new Instance(type, undefined, undefined, value);
     },
+    supports_method: ({ values: [type, name, obj] }, at) => bool(supportsMethod(type!, nameIn(name, at), obj)),
     typing_type: ({ values: [name] }, at) => run().intrinsicType(nameIn(name, at)),
     type_origin: ({ values: [tp] }, at) =>
       tp?.kind === "generic"

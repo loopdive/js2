@@ -116,7 +116,22 @@ const OF_OBJECT: Methods = {
       ? newObject(run, type, at)
       : refuse("object.__new__() needs a plain class", at),
   ),
-  __init__: takes([1, Infinity], () => NONE, "**"),
+  __init__: takes(
+    [1, Infinity],
+    (run, [self, ...args], at, keywords) => {
+      if ((!args.length && !keywords.size) || self?.kind !== "instance") return NONE;
+      const init = self.type.find("__init__"),
+        make = self.type.find("__new__");
+      const inherited = !init || init === run.object.find("__init__");
+      if (inherited && make && make !== run.object.find("__new__")) return NONE;
+      return raise(
+        "TypeError",
+        (inherited ? self.type.name : "object") + ".__init__() takes exactly one argument (the instance to initialize)",
+        at,
+      );
+    },
+    "**",
+  ),
   __init_subclass__: takes(
     1,
     (run, [cls], at, keywords) => {
