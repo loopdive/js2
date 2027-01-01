@@ -347,6 +347,7 @@ const closureContracts = (
   | "dynamicClosureSignature"
   | "isOnlyCalledDirectly"
   | "knownCallSignature"
+  | "onlyClosureOf"
 > => ({
   closuresBindReceivers: () => costs.closuresBindReceivers,
   closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
@@ -355,6 +356,7 @@ const closureContracts = (
     const form = knownClosureOf(call);
     return form && knownClosureSignature(form);
   },
+  onlyClosureOf: (call) => knownClosureOf(call)?.only,
   dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
 });
 
@@ -533,6 +535,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#9173) What `src/shared/known-closures.ts` holds of a call and of a closure. */
     readonly isOnlyCalledDirectly?: (expression: ts.Node) => boolean;
     readonly knownCallSignature?: (call: ts.CallExpression) => IrClosureSignature | undefined;
+    readonly onlyClosureOf?: (call: ts.CallExpression) => ts.FunctionLikeDeclaration | undefined;
     /** (#7354 Fa) {@link staticFunctionValue}. */
     readonly staticFunctionValue?: (declaration: ts.VariableDeclaration) => boolean;
     /** (#7354 F1b) Closures are function objects (`function-object-lowering.ts`). */

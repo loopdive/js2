@@ -16,6 +16,7 @@ import { ITERTOOLS } from "./itertools-code.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
 import { MATH } from "./math-code.js";
+import { OPERATORS } from "./operator-code.js";
 import { parsePython } from "./parser.js";
 import { RANDOM } from "./random-code.js";
 import type { ExpressionOf, ImportedNames, Node, Statement } from "./syntax.js";
@@ -64,6 +65,8 @@ export const COLLECTIONS_MODULE = "collections";
 
 export const ENUM_MODULE = "enum";
 
+export const OPERATOR_MODULE = "operator";
+
 /** The classes, for the names alone: a call of one is translated by itself (`collection-classes.ts`). */
 const COLLECTIONS = `
 def deque(iterable=(), maxlen=None):
@@ -105,6 +108,7 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [FUNCTOOLS_MODULE, { code: FUNCTOOLS, usesIterators: true }],
   ["itertools", { code: ITERTOOLS, usesIterators: true }],
   ["json", { code: JSON_MODULE }],
+  [OPERATOR_MODULE, { code: OPERATORS }],
   ["textwrap", { code: TEXTWRAP_MODULE }],
 ]);
 

@@ -16,7 +16,9 @@ import { namedKey } from "../dynamic/named-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import { emitConstant } from "../objects/boxed-constants.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import { type ConstantRead, isConstantRead } from "./constant-reads.js";
 import type { GeneralConstructionSite } from "./general-constructions.js";
 import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
@@ -40,6 +42,7 @@ import type { SealedAccess, SealedView } from "./sealed-facts.js";
 import { lowerStructView } from "./sealed-printing.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
+import { AbsentMember } from "./absent-members.js";
 import { KeptMember } from "./kept-members.js";
 import {
   kept,
@@ -185,7 +188,10 @@ export interface SealedSites {
   primitiveOf(expr: ts.Expression): Primitive | undefined;
   /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
-  constantOf: SealedView["constantOf"];
+  /** A number, a boolean or null, where `read` is a constant of the program. */
+  constant(read: ConstantRead, builder: IrFunctionBuilder): IrValueId | undefined;
+  /** Whether `expr` is a constant of the program that holds null. */
+  isNull(expr: ts.Expression): boolean;
   isInitialized: SealedView["isInitialized"];
   holdsOnlyNumbers: SealedView["holdsOnlyNumbers"];
   readonly callees: SealedView["callees"];
@@ -210,8 +216,8 @@ export interface SealedSites {
     place: "cell" | "slot",
     checker: ts.TypeChecker,
   ): SlotStorage | undefined;
-  /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
-  construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
+  /** The constructor's shape where a `new` with this callee makes an instance of a sealed constructor. */
+  construction(callee: ts.Expression): SealedConstructionSite | undefined;
   generalConstruction(expr: ts.NewExpression): GeneralConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
   /** (#10028) */
@@ -256,6 +262,8 @@ export function sealedSites(
       const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
       return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
     }
+    const absent = facts.absentReads.get(node);
+    if (absent !== undefined) return new AbsentMember(absent);
     const property = facts.keptReads.get(node);
     const home = property && homes.property(property);
     return home && new KeptMember(property.key, home);
@@ -309,7 +317,11 @@ export function sealedSites(
       const site = { ...shape, prototypeHome: homes.prototype(maker), isTemporary: false };
       return allocateSealedInstance(builder, site, () => literalPrototype(builder), given);
     },
-    constantOf: facts.constantOf,
+    constant(read, builder) {
+      const value = facts.constantOf(read);
+      return value === undefined ? undefined : emitConstant(builder, value);
+    },
+    isNull: (expr) => isConstantRead(expr) && facts.constantOf(expr) === null,
     isInitialized: facts.isInitialized,
     holdsOnlyNumbers: facts.holdsOnlyNumbers,
     callees: facts.callees,
@@ -335,8 +347,8 @@ export function sealedSites(
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
-    construction(node) {
-      const known = constructions.get(node);
+    construction(callee) {
+      const known = constructions.get(callee);
       if (!known) return undefined;
       const { maker, callable, ...rest } = known;
       const run: SealedConstructionSite["run"] =

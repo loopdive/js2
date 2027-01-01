@@ -13,13 +13,14 @@ import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-m
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { allKeysIn, storeKey, enter, enterAll, lookupName, memberName, missingKey, setFrom } from "./dicts.js";
+import { storeKey, enter, enterAll, lookupName, missingKey } from "./dicts.js";
+import { SET_OPERATIONS, SET_MUTATIONS } from "./sets.js";
 import { hasKey, itemOf } from "./items.js";
-import { elementsOf, gathered, iteratorOf, nextItem, valuesOf } from "./iteration.js";
+import { gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
 import { integer } from "./wide-integers.js";
 import { exactPlaces, requireIndex } from "./indices.js";
-import { comparison, isKnownTrue, negation, searchRange, truth } from "./operators.js";
+import { isKnownTrue, negation, searchRange, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
 import { textMethod } from "./text-methods.js";
 import { percentFormatted } from "./percent.js";
@@ -32,7 +33,6 @@ import {
   int,
   type IteratorObject,
   isNumber,
-  isSet,
   ListObject,
   NONE,
   type Scalar,
@@ -140,6 +140,7 @@ const view = (name: string, pick: View["pick"]): Signature<MethodOf<DictObject>>
 
 /** Dicts and sets use the same table. Mutations go through the heap so evaluation can undo them. */
 const TABLE: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+  __len__: takes(0, (_, self) => int(self.cells.size)),
   copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
   clear: takes(0, (run, { cells }) => {
     for (const name of [...cells.keys()]) run.heap.delete(cells, name);
@@ -215,60 +216,13 @@ function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
   return made;
 }
 
-function drop(run: Evaluator, set: DictObject, value: Value, at: Node, required: boolean): Value {
-  const name = memberName(run, set, value, at);
-  if (!set.cells.has(name)) return required ? missingKey(run, value, at) : NONE;
-  // A set has at least eight slots. Remember the strongest restriction seen.
-  if (value.kind === "int" && value.value >= 0 && value.value < 8) set.deletedKey ??= "small";
-  else set.deletedKey = "other";
-  run.heap.delete(set.cells, name);
-  return NONE;
-}
-
-const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at) =>
-  comparison(run, "in", key!, self, at),
-);
-
-/** These predicates accept any iterable. A failing item leaves the rest untouched. */
-function setPredicate(expected: boolean): Signature<MethodOf<DictObject>> {
-  return takes(1, (run, self, [source], at) => {
-    if (isSet(source!)) return bool(allKeysIn(run, source!, self, at, expected));
-    for (const item of valuesOf(iteratorOf(run, source!, at), at)) {
-      if (self.cells.has(lookupName(run, self, item, at)) !== expected) return bool(false);
-    }
-    return bool(true);
-  });
-}
-const SET_OPERATIONS: typeof TABLE = {
-  issuperset: setPredicate(true),
-  isdisjoint: setPredicate(false),
-  issubset: takes(1, (run, self, [source], at) => {
-    const other = isSet(source!) ? source! : setFrom(run, "set", [source!], at);
-    return bool(allKeysIn(run, self, other, at));
-  }),
-  __contains__: CONTAINS,
-  union: takes([0, Infinity], (run, self, sources, at) =>
-    setFrom(run, self.kind === "frozenset" ? "frozenset" : "set", [self, ...sources], at),
-  ),
-};
-const FROZEN: typeof TABLE = { ...SET_OPERATIONS, copy: takes(0, (_, self) => self) };
-
-const SET: typeof TABLE = {
-  ...TABLE,
+const FROZEN: typeof TABLE = {
   ...SET_OPERATIONS,
-  add: takes(1, (run, self, [value], at) => {
-    enter(self, value!, NONE, at, run, true);
-    return NONE;
-  }),
-  pop: takes(0, (run, self, _, at) => {
-    const first = elementsOf(self, at)[0];
-    if (!first) return raise("KeyError", "pop from an empty set", at);
-    drop(run, self, first, at, true);
-    return first;
-  }),
-  discard: takes(1, (run, self, [value], at) => drop(run, self, value!, at, false)),
-  remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
+  __len__: TABLE.__len__!,
+  __init__: takes([0, Infinity], () => NONE, "**"),
+  copy: takes(0, (_, self) => self),
 };
+const SET: typeof TABLE = { ...TABLE, ...SET_OPERATIONS, ...SET_MUTATIONS };
 
 type Integer = Scalar | Extract<Value, { kind: "wide" }>;
 const INT: Readonly<Record<string, Signature<MethodOf<Integer>>>> = {
@@ -354,26 +308,33 @@ function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<neve
 /** A descriptor fetched through the type takes its receiver explicitly. */
 export function unboundMethod(
   run: Evaluator,
-  type: "list" | "bytes" | "bytearray" | "range" | "slice",
+  type: "list" | "bytes" | "bytearray" | "range" | "slice" | "set" | "frozenset",
   name: string,
 ): Value | undefined {
-  const methods = METHODS[type]!;
-  if (!Object.hasOwn(methods, name)) return;
-  const signature = methods[name] as Signature<MethodOf<Value>>;
+  if (Object.hasOwn(METHODS[type]!, name)) return methodDescriptor(run, type, name);
+}
+
+/** String methods include the Python definitions used for general arguments. */
+export function unboundText(run: Evaluator, name: string): Value | undefined {
+  if (Object.hasOwn(METHODS.str!, name) || (!name.startsWith("_") && run.textMethods().get(name)?.kind === "function"))
+    return methodDescriptor(run, "str", name);
+}
+
+function methodDescriptor(run: Evaluator, type: string, name: string): Value {
   return {
     kind: "builtin",
     name,
     call: ({ values: [self, ...args], keywords }, at) => {
       if (!self) return raise("TypeError", "unbound method " + type + "." + name + "() needs an argument", at);
-      const target = self.kind === "instance" ? (self.sequenceValue ?? self.container) : self;
+      const target = self.kind === "instance" ? (self.sequenceValue ?? self.container ?? self.scalarValue) : self;
       if (target?.kind !== type)
         return raise(
           "TypeError",
           "descriptor '" + name + "' for '" + type + "' objects doesn't apply to a '" + typeName(self) + "' object",
           at,
         );
-      checkArguments(name, signature, { values: args, keywords }, at);
-      return signature.call(run, target, args, at, keywords);
+      // Bound and unbound calls must agree on validation and text dispatch.
+      return run.call(methodOfBuiltin(run, target, name)!, { values: args, keywords }, at);
     },
   };
 }

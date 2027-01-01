@@ -7,11 +7,11 @@ import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir
 import type { ValType } from "../types.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
-import type { TypeDef } from "../../wasm/model/module-records.js";
+import type { StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { SEALED_HEADER } from "../core/sealed-header.js";
-import type { IrClassShape, IrType } from "../core/types.js";
+import { inlineFieldOf, type IrClassFieldDescriptor, type IrClassShape, type IrType } from "../core/types.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 
 const asyncBodies = (fn: PreparedIrFunction): readonly Pick<IrBlock, "instrs">[] =>
@@ -67,6 +67,8 @@ export function sealedAllocations(functions: readonly PreparedIrFunction[]): num
   });
   return count;
 }
+
+const notInline = ({ isInline }: IrClassFieldDescriptor): boolean => !isInline;
 
 /** One class of the plan: its struct takes the ABI's slot. */
 export interface PhysicalSealedClass {
@@ -140,31 +142,49 @@ export function reserveSealedClasses(
       return { kind: "ref_null", typeIdx: structOf(type.typeRef.binding.classId) };
     return { kind: type.val.kind } as ValType;
   };
+  /** (#10959) The vector that the struct extends, whose fields come first in it. */
+  const vectorBelow = (shape: IrClassShape) => {
+    const inline = inlineFieldOf(shape);
+    const type = inline && vectorType(inline.type);
+    if (!type || !("typeIdx" in type)) return undefined;
+    const { typeIndex, definition } = indexPhysicalTypes(types).entries[type.typeIdx]!;
+    return { typeIndex, fields: (definition as StructTypeDef).fields };
+  };
   const parents = new Set(shapes.map(({ parent }) => parent?.classId));
-  for (const { classId, className, fields, elements, parent } of shapes) {
+  for (const shape of shapes) {
+    const { classId, className, fields, elements, parent } = shape;
     const key = `physical:sealed-class:${classId}`;
     if (elements) {
       reserve(key, { kind: "array", name: className, element: fieldType(elements), mutable: false });
       continue;
     }
+    const vector = vectorBelow(shape);
     reserve(key, {
       kind: "struct",
       name: className,
-      fields: fields.map(({ name, type, isReplaced }) => ({
-        name,
-        type: fieldType(type),
-        mutable: type.kind !== "vec" || isReplaced === true,
-      })),
-      superTypeIdx: parent ? structOf(parent.classId) : -1,
-      ...(parent && !parents.has(classId) && { final: true }),
+      fields: [
+        ...(vector?.fields ?? []),
+        ...fields.filter(notInline).map(({ name, type, isReplaced }) => ({
+          name,
+          type: fieldType(type),
+          mutable: type.kind !== "vec" || isReplaced === true,
+        })),
+      ],
+      superTypeIdx: vector?.typeIndex ?? (parent ? structOf(parent.classId) : -1),
+      ...((vector || parent) && !parents.has(classId) && { final: true }),
     });
   }
   return {
     indices: new Map(classes.map(({ bindingId, shape }) => [bindingId, structOf(shape.classId)])),
     structOf,
-    resolveClassRecord: ({ classId, fields }) => ({
-      typeIdx: structOf(classId),
-      fieldIdx: (name) => fields.findIndex((field) => field.name === name),
-    }),
+    resolveClassRecord(shape) {
+      const own = shape.fields.filter(notInline);
+      const first = vectorBelow(shape)?.fields.length ?? 0;
+      const fieldIdx = (name: string): number => {
+        const index = own.findIndex((field) => field.name === name);
+        return index < 0 ? index : first + index;
+      };
+      return { typeIdx: structOf(shape.classId), fieldIdx };
+    },
   };
 }

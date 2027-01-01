@@ -24,7 +24,7 @@ import { isOnlyUsedBehind, isStoredBeforeRead, type LexicalDeclaration } from ".
 import { Locals } from "./locals.js";
 import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
-import { runsInOrder, statementAtTop } from "./start-up.js";
+import { isAssignment, isDoneAtTop, runsInOrder, statementAtTop } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 import { NO_PARTS, variableParts } from "./variable-parts.js";
 
@@ -172,6 +172,11 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   if (api.isVariableStatement(statement) && runsInOrder(statement.parent)) return true;
   const at = statementAtTop(variable);
   return at !== undefined && storeWhereMissing(at)?.target === variable.name;
+}
+
+/** (#10930) The first of `writes` that a start-up statement does for certain, as `x = 1;` after `var x;`. */
+export function firstAssignmentAtTop(writes: readonly IdentifierWrite[] = []): ts.Node | undefined {
+  return writes.map(({ target }) => target.parent).find((node) => isAssignment(node) && isDoneAtTop(node));
 }
 
 function indexSource(

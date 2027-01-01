@@ -30,10 +30,11 @@ def access(path,mode,*,dir_fd=None,effective_ids=False,follow_symlinks=True):
 # Advancing it on mutation lets caches distinguish equal-size rewrites.
 _mtime = 0
 class _Node:
+    readonly=False
     def replace(self,data):
         global _mtime
         _mtime+=1
-        self.mtime=_mtime/1000000
+        self.micros=_mtime
         self.data=data
     def __init__(self,mode,ino=None,data=None):
         self.mode=mode
@@ -41,10 +42,8 @@ class _Node:
         self.ino=ino
         self.replace(data)
     def stat(self):
-        result=stat_result(self.mode,len(self.data) if self.data is not None else 0,self.ino,1)
-        result.st_nlink=self.links
-        result.st_mtime=self.mtime
-        return result
+        size=len(self.data) if self.data is not None else 0
+        return _stat(self.mode,size,self.ino,1,self.links,self.micros)
 
 _nodes={"tmp":_Node(0o40777,1)}
 _next_ino=2
@@ -73,7 +72,7 @@ def _open_node(key,path,flags,mode):
         elif flags & O_DIRECTORY: _failure(NotADirectoryError,54,path)
         required=(R_OK if flags & O_RDONLY else 0) | (W_OK if flags & O_WRONLY else 0)
         if not _allowed(node.mode,required): _failure(PermissionError,2,path)
-        if flags & O_TRUNC: node.replace(b"")
+        if flags & O_TRUNC and node.mode & 0o100000: node.replace(b"")
         return node
     if not flags & O_CREAT or flags & O_DIRECTORY:
         _failure(FileNotFoundError,44,path)
@@ -122,6 +121,7 @@ def lseek(fd,pos,how,/):
 def ftruncate(fd,size,/):
     entry=_descriptor(fd)
     if entry.path is None: _failure(OSError,28)
+    if entry.path is None: _failure(OSError,28)
     entry._resize(size)
 
 def readinto(fd,buffer,/):
@@ -132,14 +132,32 @@ def readinto(fd,buffer,/):
     return len(data)
 
 def mkdir(path,mode=0o777,*,dir_fd=None):
-    key=_path(path,dir_fd)
-    if not _temporary(key): _failure(OSError,69,path)
-    if key in _nodes: _failure(FileExistsError,20,path)
+    key=_new_entry(path,dir_fd,True)
     _create(key,path,mode,True)
 
+def _chmod(node,mode):
+    node.mode=(node.mode & 0o170000) | (mode & 0o7777)
+
+def fchmod(fd,mode):
+    entry=_descriptor(fd)
+    node=getattr(entry,"node",None)
+    if node is None: _failure(OSError,8)
+    if node.readonly: _failure(OSError,69)
+    _chmod(node,mode)
+
+def chmod(path,mode,*,dir_fd=None,follow_symlinks=True):
+    if isinstance(path,int): return fchmod(path,mode)
+    key=_path(path,dir_fd,follow_symlinks)
+    if key not in _nodes:
+        _stat_key(key,path)
+        _failure(OSError,69,path)
+    _chmod(_nodes[key],mode)
+
 def _remove(path,dir_fd,directory):
-    key=_path(path,dir_fd)
-    info=stat("/"+key)
+    name=_filename(path,"rmdir" if directory else "unlink")
+    if directory and name.rstrip("/").rpartition("/")[2] in (".",".."): _failure(OSError,28,path)
+    key=_path(name,dir_fd,False,True)
+    info=_stat_key(key,path)
     if key not in _nodes or key=="tmp": _failure(OSError,69,path)
     _check_parent(key,path)
     if directory:

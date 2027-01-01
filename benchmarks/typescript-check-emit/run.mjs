@@ -6,14 +6,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 
-import { fingerprint } from "./checkpoint.mjs";
+import { artifacts, fingerprint, fingerprints, programs, verifiedBuild } from "./checkpoint.mjs";
 
 const here = import.meta.dirname;
 const caller = join(here, "measure.mjs");
 const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
+const diagnosticAnswer = "46f6db2896e0eaac1d931e4d2ed86c1fb507966e7b721fa4deb0732956924de6";
 const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs", "checkpoint.mjs"];
-const programs = ["plain", "trained"];
-const artifacts = [...programs, "raw.wasm"];
 const calls = 12;
 const host = () => ({
   cpu: cpus()[0].model,
@@ -23,29 +22,23 @@ const host = () => ({
   v8: process.versions.v8,
 });
 
-function fingerprints(dir, names) {
-  return Object.fromEntries(
-    names.map((name) => {
-      const data = readFileSync(join(dir, name));
-      return [name, fingerprint(data)];
-    }),
-  );
-}
-
-export function checkAnswers(output, expected) {
+export function checkAnswers(output, expected, verification) {
   const answer = Buffer.from(expected, "utf16le");
-  assert.equal(output.length, calls * answer.length, "wrong native verification byte count");
+  const diagnostics = Buffer.from(verification, "utf16le");
+  const end = calls * answer.length;
+  assert.equal(output.length, end + diagnostics.length, "wrong native verification byte count");
+  assert(diagnostics.equals(output.subarray(end)), "wrong native diagnostics");
   for (let i = 0; i < calls; i++) {
     const bytes = output.subarray(i * answer.length, (i + 1) * answer.length);
     assert(answer.equals(bytes), "wrong native answer in round " + (i + 1));
   }
 }
 
-function verifiedPrograms(folder, expected) {
+function verifiedPrograms(folder, expected, verification) {
   return programs.map((name) => {
     const exe = join(folder, name);
-    const output = execFileSync(exe, ["verify"], { timeout: 240000, maxBuffer: calls * expected.length * 2 });
-    checkAnswers(output, expected);
+    const maxBuffer = (calls * expected.length + verification.length) * 2;
+    checkAnswers(execFileSync(exe, ["verify"], { timeout: 240000, maxBuffer }), expected, verification);
     return { name, exe };
   });
 }
@@ -64,6 +57,7 @@ export function checked(output, native, expected) {
     assert.equal(hash("sha256", row.text), answer);
     assert.equal(row.chars, row.text.length);
     delete row.text;
+    delete row.verification;
   }
   assert.equal(row.chars, expected.length);
   assert.equal(row.times.length, calls);
@@ -83,14 +77,27 @@ function sample([exe, ...args], native, expected) {
   return { ...row, processMs, residualMs: processMs - row.totalMs - (row.init ?? 0) };
 }
 
+export function checkDiagnostics(text, verification) {
+  assert(
+    typeof verification === "string" && verification.startsWith(text + "\n"),
+    "verification changed the timed answer",
+  );
+  assert.equal(hash("sha256", Buffer.from(verification, "utf16le")), diagnosticAnswer, "wrong TypeScript diagnostics");
+}
+
+function verifyJS(exe, ...args) {
+  const raw = execFileSync(exe, [...args, "verify"], { timeout: 240000 });
+  const { text, verification } = JSON.parse(raw);
+  checkDiagnostics(text, verification);
+  return { text, verification, row: checked(raw, false, text) };
+}
+
 export function reference() {
   assert.equal(
     hash("sha256", readFileSync(new URL(import.meta.resolve("typescript")))),
     "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
   );
-  const raw = execFileSync(process.execPath, [caller], { timeout: 240000 });
-  const { text } = JSON.parse(raw);
-  return { text, row: checked(raw, false, text) };
+  return verifyJS(process.execPath, caller);
 }
 
 // A Williams order balances both positions and adjacent pairs in one even-sized block.
@@ -124,14 +131,14 @@ function compilerCommit() {
   const options = { cwd: resolve(here, "../.."), encoding: "utf8" };
   const changes = execFileSync(
     "git",
-    ["--no-optional-locks", "status", "--short", "--", "src", "scripts/lib"],
+    ["--no-optional-locks", "status", "--short", "--", "src", "packages", "scripts/lib"],
     options,
   );
   assert.equal(changes, "", "compiler changes during benchmark or uncommitted inputs");
   return execFileSync("git", ["rev-parse", "HEAD"], options).trim();
 }
 
-export async function replay(trainingDir, identity, expected, fixedRankSha256) {
+export async function replay(trainingDir, identity, expected, fixedRankSha256, verification) {
   const manifest = readFileSync(join(trainingDir, "fields.json"));
   const record = JSON.parse(manifest);
   const producer = { ...identity };
@@ -145,7 +152,7 @@ export async function replay(trainingDir, identity, expected, fixedRankSha256) {
   assert.deepEqual(record.artifacts, { "raw.wasm": fingerprint(bytes) }, "field training module changed");
   // A stale or edited ranking must never silently become the static control.
   const { checkWasm } = await import("./build.mjs");
-  assert.deepEqual(await checkWasm(bytes, expected, true), record.profile);
+  assert.deepEqual(await checkWasm(bytes, expected, true, identity.fixture ? expected : verification), record.profile);
   return fixedRankSha256 === undefined ? record : { ...record, fixedRankSha256 };
 }
 
@@ -156,22 +163,33 @@ export function buildInputs(mode, [out, ...folders]) {
     return resolve(path);
   };
   const dir = directory(out);
-  const resume = mode.endsWith("resume") ? directory(folders.shift()) : undefined;
+  const rebuild = mode.endsWith("rebuild");
+  const resume = rebuild || mode.endsWith("resume") ? directory(folders.shift()) : undefined;
   assert(folders.length <= (rank ? 0 : 2), "unexpected training arguments");
   const trainingDir = folders.length ? directory(folders[0]) : undefined;
   const flag = folders[1];
   if (flag !== undefined) assert.match(flag, /^--fixed-rank=[0-9a-f]{64}$/);
-  return { dir, fixture: mode.startsWith("fixture"), rank, resume, trainingDir, fixedRankSha256: flag?.split("=")[1] };
+  return {
+    dir,
+    fixture: mode.startsWith("fixture"),
+    rank,
+    resume,
+    rebuild,
+    trainingDir,
+    fixedRankSha256: flag?.split("=")[1],
+  };
 }
 
-async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 }) {
-  const expected = fixture ? "OK🌐" : reference().text;
+async function build({ dir, fixture, rank, trainingDir, resume, rebuild, fixedRankSha256 }) {
+  const { text: expected, verification } = fixture ? { text: "OK🌐", verification: "OK🌐" } : reference();
   const commit = compilerCommit();
   const sources = fingerprints(here, inputs);
   const identity = { fixture, commit, host: host(), sources };
   const { compileModule } = await import("./build.mjs");
   const order = { schema: "wasmgc-field-order-v1", layouts: [], wideFields: "instrument" };
-  const training = trainingDir ? await replay(trainingDir, identity, expected, fixedRankSha256) : undefined;
+  const training = trainingDir
+    ? await replay(trainingDir, identity, expected, fixedRankSha256, verification)
+    : undefined;
   const assertCurrent = () => {
     assert.deepEqual(fingerprints(here, inputs), sources);
     assert.equal(compilerCommit(), commit);
@@ -181,12 +199,14 @@ async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 
     identity,
     training,
     resume,
+    rebuild,
     assertCurrent,
+    verification,
   });
   const original = fingerprints(dir, rank ? ["raw.wasm"] : artifacts);
   if (!rank) {
     assert.deepEqual(original["raw.wasm"], raw, "module changed during native build");
-    for (const { exe } of verifiedPrograms(dir, expected)) sample([exe], true, expected);
+    for (const { exe } of verifiedPrograms(dir, expected, verification)) sample([exe], true, expected);
   }
   assertCurrent();
   const result = rank
@@ -242,20 +262,15 @@ export function buildBunAot(dir) {
   const binary = readFileSync(output);
   const buildId = bunBuildId(log, binary);
   assert.equal(hash("sha256", readFileSync(tool.compiler)), compilerSha256, "Bun compiler changed during build");
+  assert.equal(verifyJS(output).row.version, tool.version);
   const bun = { "bun-aot": { bytes: binary.length, sha256: hash("sha256", binary) } };
   return { bun, bunBuildMs, bunVersion: tool.version, bunAot: { ...tool, compilerSha256, argv, buildId } };
 }
 
 function compare(dir, folders) {
-  const { text } = reference();
+  const { text, verification } = reference();
   const sources = fingerprints(here, inputs);
-  const builds = folders.map((folder) => {
-    const build = JSON.parse(readFileSync(join(folder, "build.json")));
-    assert.deepEqual(build.host, host());
-    assert.deepEqual(build.sources, sources);
-    assert.deepEqual(build.artifacts, fingerprints(folder, artifacts));
-    return build;
-  });
+  const builds = folders.map((folder) => verifiedBuild(folder, { host: host(), sources }));
   requireMatchingBuilds(builds);
   mkdirSync(dir);
   const referenceBuild = buildBunAot(dir);
@@ -264,7 +279,7 @@ function compare(dir, folders) {
     ["Bun", [join(dir, "bun-aot")]],
   ]);
   folders.forEach((folder, i) => {
-    for (const { name, exe } of verifiedPrograms(folder, text)) commands.set(i + "-" + name, [exe]);
+    for (const { name, exe } of verifiedPrograms(folder, text, verification)) commands.set(i + "-" + name, [exe]);
   });
   const keys = [...commands.keys()];
   const groups = [];
@@ -282,6 +297,7 @@ function compare(dir, folders) {
   const result = {
     host: host(),
     answer,
+    diagnosticAnswer,
     sources,
     ...referenceBuild,
     folders,
@@ -295,7 +311,11 @@ function compare(dir, folders) {
 if (import.meta.main) {
   const [mode, out, ...folders] = process.argv.slice(2);
   if (mode === "reference" && !out) console.log(reference().row);
-  else if (["rank", "fixture-rank", "build", "fixture", "resume", "fixture-resume"].includes(mode))
+  else if (
+    ["rank", "fixture-rank", "build", "fixture", "resume", "fixture-resume", "rebuild", "fixture-rebuild"].includes(
+      mode,
+    )
+  )
     console.log(await build(buildInputs(mode, [out, ...folders])));
   else if (mode === "compare" && out && folders.length)
     console.log(
@@ -306,6 +326,6 @@ if (import.meta.main) {
     );
   else
     throw new Error(
-      "expected reference | [fixture-]rank DIR | (fixture | build | [fixture-]resume NEW_DIR) DIR [RANK_DIR [--fixed-rank=SHA256]] | compare REPORT_DIR BUILD_DIR [...]",
+      "expected reference | [fixture-]rank DIR | (fixture | build) DIR [RANK_DIR [--fixed-rank=SHA256]] | [fixture-](resume | rebuild) NEW_DIR SOURCE_DIR [RANK_DIR [--fixed-rank=SHA256]] | compare REPORT_DIR BUILD_DIR [...]",
     );
 }

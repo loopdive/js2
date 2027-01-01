@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { brotliDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { compileRust } from "../src/compiler/rust-program.js";
-import type { RustProgram } from "../src/frontend/rust/mir.js";
+import type { RustProgram } from "../packages/frontend-rust/src/mir.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURES = join(ROOT, "tests/fixtures/rust");

@@ -39,6 +39,8 @@ export class PythonSyntaxError extends PythonCompileError {
     this.end = typeof span === "number" ? { line: position.line, column: position.column + span } : span;
   }
 }
+export class PythonIndentationError extends PythonSyntaxError {}
+
 export function invalid(
   message: string,
   at: { readonly position: PythonPosition },

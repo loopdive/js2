@@ -47,7 +47,7 @@ import { hidesGlobal } from "./sloppy-function-call.js";
 import { suspendsCaller } from "./text-at-call.js";
 import { reachedTexts } from "./reached-texts.js";
 import { heldTextOf } from "./run-texts.js";
-import { runTimeTextEdits } from "./run-time-text.js";
+import { asksForRunTimeText, holdsTextRunner, runTimeTextEdits } from "./run-time-text.js";
 import { codeOfValueTexts } from "./value-texts.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
@@ -120,7 +120,11 @@ function editsWith(
     edits.push(insertion(body.getStart() + 1, ` var eval = ${callMadeAtScriptStart(rewrite, "() => eval")};`));
   const first = file.statements.find((statement) => !isStringStatement(statement));
   const made = [...edits.map(({ text }) => text), ...rewrite.atScript];
-  const start = (made.some(asksForBuiltInEval) ? BUILT_IN_EVAL_CAPTURE : "") + rewrite.atScript.join("");
+  const runsTexts = facts.isOnlyScript && (made.some(asksForRunTimeText) || holdsTextRunner(file));
+  const start =
+    (made.some(asksForBuiltInEval) ? BUILT_IN_EVAL_CAPTURE : "") +
+    (runsTexts ? (facts.runTimeText?.scriptScope(file) ?? "") : "") +
+    rewrite.atScript.join("");
   if (start) edits.unshift(insertion(first?.getStart(file) ?? file.end, start));
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of rewrite.fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
@@ -167,7 +171,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   const { isRejected, run, throws } = textsAt(call, isDirect, isHeld, rewrite);
   // As a value `eval` has no scopes of a call.
   const otherText = facts.runTimeText
-    ? (text: string) => facts.runTimeText!(call, isDirect).join(text)
+    ? (text: string) => facts.runTimeText!.around(call, isDirect).join(text)
     : isDirect
       ? () => ABORT
       : asEvalValue;

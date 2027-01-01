@@ -43,10 +43,10 @@ async function bundleCompiler(tree, outfile) {
   return outfile;
 }
 
-/** Unpack `src/` of the base commit into `tree`. */
+/** Unpack the sources of the base commit into `tree`. The compiler imports from `packages/` too (#10820). */
 function unpackBase(base, tree) {
   mkdirSync(tree, { recursive: true });
-  const archive = execFileSync("git", ["archive", base, "src"], { cwd: REPO_ROOT, maxBuffer: 2 ** 30 });
+  const archive = execFileSync("git", ["archive", base, "src", "packages"], { cwd: REPO_ROOT, maxBuffer: 2 ** 30 });
   execFileSync("tar", ["-x", "-C", tree], { input: archive });
 }
 

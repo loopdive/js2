@@ -15,3 +15,5 @@ export function runTexts(kind: string, texts: readonly unknown[]): unknown {
 }
 
 export const runInFunction = answerFor;
+
+export function setScriptScope(): void {}

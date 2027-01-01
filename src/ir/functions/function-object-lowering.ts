@@ -3,20 +3,12 @@
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
 import type { InPlaceFunction } from "./in-place-callback.js";
-import { constructGeneral } from "../classes/general-constructions.js";
 import { spelledKey } from "../classes/general-uses.js";
-import { throwIfNullish } from "../classes/present-values.js";
-import {
-  allocateSealedInstance,
-  constructedBy,
-  type SealedConstructionSite,
-  type SealedSites,
-} from "../classes/sealed-instances.js";
+import { type SealedSites } from "../classes/sealed-instances.js";
 import {
   isNativeNumberDecimalFormatMethod,
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { holdsPrivateState } from "../analysis/object-flow/instance-state.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { borrowedMethodCandidate } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
@@ -25,7 +17,6 @@ import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowe
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { isRegExpMethod, lowerRegExpMethodCall, probeRegExpMethod } from "../regexp/regexp-method-call-lowering.js";
 import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
-import { lowerRegExpFactory } from "../regexp/regexp-factory.js";
 import type { RegExpBuildAnswers } from "../regexp/regexp-literal-admission.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
@@ -38,7 +29,6 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { accumulateArray } from "../arrays/array-accumulation.js";
 import { IR_CLOSURE_APPLY_ARGUMENTS, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
@@ -75,7 +65,7 @@ import {
 import { checkerOracleOf, isStatementDynamicModuleCall } from "../modules/module-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
-import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
+import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
   createsFunctionObjects,
@@ -625,79 +615,6 @@ export function dynamicStoreOperand(
     "build",
     `ir/from-ast: dynamic ${role} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier (${cx.funcName})`,
   );
-}
-
-/** Evaluate the callee and arguments in order. A spread constructs over the collected array (#8337). */
-export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  const sealed = cx.sealedSites?.construction(expr);
-  if (sealed) return constructSealed(expr, sealed, cx);
-  const lower = (argument: ts.Expression) =>
-    dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
-  const args = expr.arguments ?? [];
-  const kept = (made: IrValueId): IrValueId => {
-    if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
-    return made;
-  };
-  const general = cx.sealedSites?.generalConstruction(expr);
-  if (general)
-    return kept(
-      constructGeneral(cx.builder, general, args.map(lower), () =>
-        namedMemberRead(cx.builder, constructCallee(expr, cx), "prototype"),
-      ),
-    );
-  const callee = constructCallee(expr, cx);
-  if (!hasSpreadArgument(expr)) {
-    const values = args.map(lower);
-    return kept(
-      lowerRegExpFactory(expr, cx, callee, values) ??
-        cx.builder.emitDynConstruct(callee, values, holdsPrivateState(expr)),
-    );
-  }
-  if (!onPreparedDynamicLane(cx)) {
-    throw new IrUnsupportedError(
-      "constructor-arity-unsupported",
-      "build",
-      `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
-    );
-  }
-  const { array } = accumulateArray(cx.builder, args, lower);
-  return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
-}
-
-function constructCallee(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
-  if (cx.builder.typeOf(callee).kind === "dynamic") return callee;
-  throw new IrUnsupportedError(
-    "constructor-resolution-unsupported",
-    "build",
-    `ir/from-ast: dynamic construct callee "${expr.expression.getText()}" lost its carrier (${cx.funcName})`,
-  );
-}
-
-/** (#8948) `new F(…)` of a sealed constructor. (#9117) A direct call runs F's code where it can. */
-function constructSealed(
-  expr: ts.NewExpression,
-  site: SealedConstructionSite,
-  cx: FunctionObjectLoweringHost,
-): IrValueId {
-  const { builder } = cx;
-  const args = expr.arguments ?? [];
-  const early = site.isSteady ? undefined : constructCallee(expr, cx);
-  // §10.2.2 step 5: the prototype is read, and the object made, after the arguments.
-  const make = () =>
-    allocateSealedInstance(builder, site, () =>
-      namedMemberRead(builder, early ?? constructCallee(expr, cx), "prototype"),
-    );
-  if (site.run) {
-    const given = args.map((argument) => functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx));
-    if (site.mayBeNullish)
-      throwIfNullish(builder, early!, () => throwRealmError("%TypeError%", "Value is not a constructor", builder));
-    const instance = make();
-    return constructedBy(builder, site, instance, site.run(builder, instance, given));
-  }
-  let instance!: IrValueId;
-  const result = nativeClosureCall(early!, () => (instance = make()), args, cx);
-  return constructedBy(builder, site, instance, result);
 }
 
 /** (#9045) A call whose function the facts know, or undefined where they do not. */

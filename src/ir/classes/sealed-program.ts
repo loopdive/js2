@@ -362,13 +362,8 @@ function homesOfOneRun(
   const homes = new Map<ts.Node, Map<string, FunctionValueGlobal>>();
   for (const { name, scope, declarations, holdsNumber } of names) {
     const spec = { name, role: `one-run:${name}`, ordinal: scope.pos, span: declarations[0]! };
-    const home = addGlobal(
-      unitAround(scope.parent, identity),
-      spec,
-      identity,
-      storage,
-      holdsNumber ? F64 : irDynamic(),
-    );
+    const type = holdsNumber ? F64 : irDynamic();
+    const home = addGlobal(unitAround(scope.parent, identity), spec, identity, storage, type);
     if (!home) continue;
     homes.set(scope, (homes.get(scope) ?? new Map()).set(name, home));
     for (const declaration of declarations) storage.globalByDeclaration.set(declaration, home);

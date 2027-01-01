@@ -50,6 +50,16 @@ function collect(run: Evaluator, untracked: WeakSet<Value>): Value {
     run.candidates!.delete(object);
     if (roots.disconnectedCycle(object)) collected++;
   }
+  // Subclass registries are weak. Walk them after tracing, never as roots.
+  if (!roots.uncertain) {
+    const pending = new Set([run.object, ...run.builtinBases.values()]);
+    for (const base of pending) {
+      for (const [key, child] of base.subclasses) {
+        if (!roots.has(child)) run.heap.delete(base.subclasses, key);
+        else if (child.kind === "class") pending.add(child);
+      }
+    }
+  }
   return int(collected);
 }
 

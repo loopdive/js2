@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
       size = checked_size(js2___npmCompatStandaloneBenchmark(1.0, 0.0), size);
       write_answer(size);
     }
+    write_answer(checked_size(js2___npmCompatStandaloneBenchmark(1.0, -1.0), 0));
     return ferror(stdout) ? 1 : 0;
   }
   double times[ROUNDS];

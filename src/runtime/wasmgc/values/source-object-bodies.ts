@@ -403,7 +403,6 @@ function refuseUnlessWritable(
   d: Pick<SourceObjectSetOperands, "entryTypeIdx"> & AccessorCallOperands,
   entry: number,
   setter: number,
-  vector: number,
   allowed: number = flags.writable,
 ): NeutralInstr[] {
   const entryFlag = (flag: number): NeutralInstr[] => [
@@ -426,7 +425,7 @@ function refuseUnlessWritable(
         { op: "local.tee", index: setter },
         { op: "object.is_null" },
         { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
-        ...buildAccessorCall(d, setter, 3, { vector, values: [[{ op: "local.get", index: 2 }]] }),
+        ...buildAccessorCall(d, setter, 3, [[{ op: "local.get", index: 2 }]]),
         { op: "drop" },
         { op: "i32.const", value: 1 },
         { op: "return" },
@@ -484,11 +483,11 @@ export function buildSourceObjectSetDefinition(
   arrayDefine?: FuncHandle,
   stringWrapperType?: TypeHandle,
 ): SourceObjectDefinition {
-  const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
-  const requireWritable = refuseUnlessWritable(d, entry, setter, vector);
+  const [status, entry, storage, setter] = [4, 5, 6, 7];
+  const requireWritable = refuseUnlessWritable(d, entry, setter);
   // (#9262) What a frozen prototype holds, `toString` say, does not keep the receiver from having its own.
   const mayOverride = d.freezesBuiltIns
-    ? refuseUnlessWritable(d, entry, setter, vector, flags.writable | flags.frozenBuiltIn)
+    ? refuseUnlessWritable(d, entry, setter, flags.writable | flags.frozenBuiltIn)
     : requireWritable;
   // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
   // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
@@ -545,7 +544,7 @@ export function buildSourceObjectSetDefinition(
     stringWrapperType ?? d.stringWrapperType,
     storage,
     entry,
-    vector + 1,
+    setter + 1,
     lookupWritable(d, status, entry, mayOverride),
   );
   return {
@@ -554,7 +553,6 @@ export function buildSourceObjectSetDefinition(
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "storage", type: { kind: "externref" } },
       { name: "setter", type: { kind: "externref" } },
-      { name: "vector", type: { kind: "externref" } },
       ...inherited.locals,
     ],
     body: [
@@ -598,18 +596,14 @@ export function buildSourceObjectSetDefinition(
  * and none, answers false, since only an object can get the value (§10.1.9.2 step 2.b).
  */
 export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceObjectDefinition {
-  const [status, entry, setter, vector] = [4, 5, 6, 7];
+  const [status, entry, setter] = [4, 5, 6];
   return {
     locals: [
       { name: "status", type: { kind: "i32" } },
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "setter", type: { kind: "externref" } },
-      { name: "vector", type: { kind: "externref" } },
     ],
-    body: [
-      ...lookupWritable(d, status, entry, refuseUnlessWritable(d, entry, setter, vector)),
-      { op: "i32.const", value: 0 },
-    ],
+    body: [...lookupWritable(d, status, entry, refuseUnlessWritable(d, entry, setter)), { op: "i32.const", value: 0 }],
   };
 }
 

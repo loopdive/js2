@@ -8,6 +8,7 @@
  * false`, so wasm-opt runs here on the emitted binary, and the eval provider stays at its default. The import check
  * runs on the final binary: a benchmark module needs no JS host, except for its page (`usesPage`).
  */
+import { usesLinearTruthinessProfile } from "../compiler/ir-program-presentation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { compileMulti as compileProject, type CompileOptions } from "../index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -304,10 +305,13 @@ async function buildPrepared(
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
   const { target, truthinessProfiling: conditions, callTargetProfiling: calls } = options;
+  const linearUse = target === "linear" && usesLinearTruthinessProfile(options);
   const collecting = conditions?.mode === "map" || calls?.instrumentGuardedCalls || calls?.instrumentCallbackCalls;
   if (
     (conditions || calls) &&
-    (target !== "standalone" || options.usesPage || (collecting && (options.optimizeLevel || options.optimizer)))
+    ((target !== "standalone" && !linearUse) ||
+      options.usesPage ||
+      (collecting && (options.optimizeLevel || options.optimizer)))
   )
     return {
       compilerPath: PREPARED_COMPILER_PATH,
@@ -316,7 +320,7 @@ async function buildPrepared(
       ok: false,
       stage: "refused",
       error:
-        "Call-target and truthiness profiling require standalone Wasm without page imports. Collect probes before optimization.",
+        "Collect call-target and truthiness profiles on unoptimized standalone Wasm without page imports. Linear memory can only consume a truthiness profile.",
     };
   return finishBuild(await compileProgram(program, options), options, started);
 }

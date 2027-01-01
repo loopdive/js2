@@ -311,6 +311,7 @@ describe("#3934 — test262-paths-match.sh mirrors the &test262-paths allowlist"
     // Floor the count: a silently-empty parse must not read as "all patterns agree".
     expect(patterns.length).toBeGreaterThanOrEqual(18);
     expect(patterns).toContain("src/**");
+    expect(patterns).toContain("packages/**");
     expect(patterns).toContain(SHARDED_PATH);
   });
 
