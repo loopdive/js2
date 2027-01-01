@@ -152,7 +152,7 @@ export class ClosureUses {
   }
 
   /** When two sites make the same body, the same capture index can denote two different cells. */
-  #body(make: IrInstrClosureNew): IrFunction | undefined {
+  bodyOf(make: IrInstrClosureNew): IrFunction | undefined {
     const ref = make.liftedFunc.binding;
     if (ref.kind !== "unit" || this.#creations.get(ref.unitId) !== make) return undefined;
     // A new layout would have to reach the versions as well.
@@ -170,7 +170,7 @@ export class ClosureUses {
   }
 
   inspect(owner: IrFunction, decl: Declaration): LocalFunction | undefined {
-    const body = this.#body(decl.make);
+    const body = this.bodyOf(decl.make);
     if (!body) return undefined;
     const uses = this.#of(body);
     const metadata = new Set<IrInstr>();
@@ -244,7 +244,7 @@ export class ClosureUses {
         if (user === decl.store) continue;
         if (user.kind === "refcell.get") read(fn, user.result!);
         else if (user.kind === "closure.new") {
-          const child = this.#body(user);
+          const child = this.bodyOf(user);
           if (
             !child ||
             user.captures.some((id, i) => {
