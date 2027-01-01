@@ -21,8 +21,6 @@ export interface ProgramModules {
   isHandedOut(declaration: ts.Declaration): boolean;
   /** Nothing is known of the order in which they run, nor of when one runs in the middle of another. */
   readonly isUnordered?: boolean;
-  /** Those that hold the code of a CommonJS file, which is sloppy unless it says otherwise. */
-  readonly sloppy?: ReadonlySet<ts.SourceFile>;
   /** Whether that is so of a variable of the module. */
   handsOutVariable(source: ts.SourceFile): boolean;
   /** (#10036) Whether the `import()` names a module that the program does not hold, so that its promise is rejected. */
@@ -100,7 +98,6 @@ export function auditedModules(
   sources: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
   exports: ModuleExports,
-  sloppy: ReadonlySet<ts.SourceFile>,
 ): ProgramModules {
   const { links, handOut } = moduleLinks(checker, exports);
   for (const statement of sources.flatMap(({ statements }) => [...statements])) {
@@ -117,7 +114,6 @@ export function auditedModules(
     sources: new Set(sources),
     isEntryLast: false,
     isUnordered: true,
-    sloppy,
     ...links,
     loadsNothing: () => false,
   };

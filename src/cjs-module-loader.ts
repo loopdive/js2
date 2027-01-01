@@ -10,7 +10,7 @@
 //
 // So a module runs when Node runs it, a cycle sees the exports so far, and importers get the final `module.exports`.
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
-// `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
+// `resolve/cjs-loader-graph.ts`. The module's first directive says where the file's code is sloppy.
 
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import {
@@ -27,8 +27,9 @@ import {
   isStoreTarget,
 } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
-import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
+import { hasUseStrictPrologue } from "./shared/is-strict-function.js";
 import { jsonInitializer } from "./shared/json-initializer.js";
 import { ts } from "./ts-api.js";
 
@@ -266,6 +267,10 @@ export function withMainAnswered(source: ts.SourceFile, main: MainModule | undef
   return [text, ...aborts.functions.values()].join("\n");
 }
 
+/** What a module that is made of this CommonJS file begins with: a module's code is strict, and the file's may not be. */
+export const strictnessOf = (source: ts.SourceFile): string =>
+  hasUseStrictPrologue(source.statements) ? "" : SLOPPY_DIRECTIVE;
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
@@ -285,7 +290,7 @@ function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }:
   const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts, closed) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
   return {
-    prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
+    prelude: strictnessOf(source) + imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),
     /** The name of the module's own `this`, where it is used. */
     thisName: thisEdits.length > 0 ? thisName : undefined,

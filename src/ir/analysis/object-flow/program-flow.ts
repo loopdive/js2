@@ -144,8 +144,7 @@ export class ProgramFlow implements Machine {
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
 
-  isStrict = (code: ts.Node): boolean =>
-    isStrictContext(code, !this.isScript && !this.modules.sloppy?.has(code.getSourceFile()));
+  isStrict = (code: ts.Node): boolean => isStrictContext(code, !this.isScript);
 
   cell = (): Cell => new Cell(this.growth);
 

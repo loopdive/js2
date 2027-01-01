@@ -8,7 +8,7 @@ import { ts } from "../ts-api.js";
 import type { CompileOptions } from "../index.js";
 import { type BuildChoices, buildChoices } from "../shared/contracts/build-preference.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
-import { hasUseStrictPrologue, isModuleSourceFile } from "../shared/is-strict-function.js";
+import { hasUseStrictPrologue, isStrictModule } from "../shared/is-strict-function.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
 import { isRealmCode } from "../ir/realm/realm-code.js";
@@ -32,7 +32,7 @@ export function preparedCodeStrictness(
         return (
           isLibrarySource(scope) ||
           hasUseStrictPrologue(scope.statements) ||
-          ((inferModuleStrictArguments !== false || scope !== entry) && isModuleSourceFile(scope))
+          ((inferModuleStrictArguments !== false || scope !== entry) && isStrictModule(scope))
         );
       if (
         (ts.isArrowFunction(scope) || isReceiverBindingFunction(scope)) &&
