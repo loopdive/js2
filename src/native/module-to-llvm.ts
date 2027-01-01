@@ -18,7 +18,7 @@ import {
   type ValueType,
 } from "./decode-module.js";
 import { given, handedFor, handedVariables, received } from "./handed-arguments.js";
-import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
+import { functionReference, functionToLlvm, plainCall, type ModuleNames } from "./function-to-llvm.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import {
   dataConstant,
@@ -31,6 +31,7 @@ import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
 import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
+import { type StackCheck, stackCheckOf, stackOf } from "./stack-check.js";
 import { numberedGlobalNames, StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { analyzeFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
@@ -100,12 +101,14 @@ export function translateModule(
   const { entries, workers } = wasiWorkerEntries(module, requested);
   // Thread-local or shared library addresses cannot live in a private constant table.
   const walks = workers || entries.isLinked || library !== undefined ? undefined : new GlobalWalks();
+  const stackCheck = entries.isLinked || library !== undefined ? undefined : stackCheckOf(module);
   const names = moduleNames(
     module,
     (signatureId, changes) => nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
     entries.isLinked ? undefined : new LoopReaders(module),
     entries.isLinked,
     walks,
+    stackCheck,
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -160,6 +163,7 @@ export function moduleNames(
   readers?: LoopReaders,
   isLinked = false,
   walks?: GlobalWalks,
+  stackCheck?: StackCheck,
 ): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
@@ -171,6 +175,7 @@ export function moduleNames(
   const functionNames = stableFunctionNames(module);
   const names: ModuleNames = {
     walks,
+    stackCheck,
     inlineSites,
     module,
     machine: machine(
@@ -220,6 +225,7 @@ function instanceVariables(names: ModuleNames, threaded: boolean, system: string
     }),
     ...tables(module, names),
     ...handedVariables(module.types, names.machine.handed, system),
+    ...stackOf(names.stackCheck).variables,
   ];
   if (!threaded) return variables;
   return variables.map((variable) =>
@@ -369,10 +375,9 @@ const TEST_THROWN = [
 /** What WebAssembly does when a module starts: copies the data into the memories and runs the start function. */
 function initialize(module: NativeModule, names: ModuleNames, prefix: string): string {
   const { declarations, copies } = initializeData(module, (offset) => initial(names, "i32", offset));
+  const stack = stackOf(names.stackCheck);
   const start =
-    module.start === undefined
-      ? []
-      : [`  call ${names.convention(module.functionTypes[module.start]!)} void ${names.functionName(module.start)}()`];
+    module.start === undefined ? [] : [...stack.enter, `  ${plainCall(names, module.start)}`, ...stack.leave];
   return [
     ...declarations,
     `define void @${prefix}initialize() nounwind {`,
@@ -409,11 +414,14 @@ function entryPoint(
   const result = resultType(signature);
   const operands = signature.params.map((_, i) => `%p${i}`);
   const own = given(signature, operands, names.machine.handed);
+  const stack = stackOf(names.stackCheck);
   const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${own.text})`;
   return [
     `define ${result} @${prefix}${name}(${parameters(signature)}) nounwind {`,
     ...own.lines.map((line) => `  ${line}`),
+    ...stack.enter,
     `  ${result === "void" ? "" : "%r = "}${call}`,
+    ...stack.leave,
     ...(stopsOnThrow ? TEST_THROWN : []),
     `  ret ${result}${result === "void" ? "" : " %r"}`,
     "}",
