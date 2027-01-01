@@ -15,9 +15,7 @@ import {
   leadingOf,
   leadingText,
   NONE,
-  only,
   type Share,
-  STRING,
   textOf,
   type Type,
 } from "./known.js";
@@ -56,17 +54,16 @@ export function leadingsOf(type: Type): readonly Leading[] {
   return leading ? [leading] : [];
 }
 
-/** What a text is told to have to do with a key, unless nobody asks for that one. */
-export const marksOf = ({ key, share }: Leading, unasked: ReadonlySet<LeadingKey>): readonly Known[] =>
-  unasked.has(key) ? [] : [leadingText(key, share)];
+/** What stays known of a text beside any other: what it has to do with the keys that somebody asks for. */
+export const marksOf = (type: Type, unasked: ReadonlySet<LeadingKey>): readonly Type[] =>
+  leadingsOf(type).flatMap(({ key, share }) => (unasked.has(key) ? [] : [...leadingText(key, share).types]));
 
 /** What stays known of `types` where they are too many texts, or stand beside any other. Nobody asks for `unasked`. */
 export function blurred(types: ReadonlySet<Type>, unasked: ReadonlySet<LeadingKey>): ReadonlySet<Type> {
   const texts = [...types].filter((type) => textOf(type) !== undefined);
   if (texts.length === 0 || (texts.length <= MOST_TEXTS && !types.has("string"))) return types;
-  const shares = texts.flatMap(leadingsOf).flatMap((each) => marksOf(each, unasked));
   const others = [...types].filter((type) => textOf(type) === undefined);
-  return join(only(...others), STRING, ...shares).types;
+  return new Set([...others, "string", ...texts.flatMap((type) => marksOf(type, unasked))]);
 }
 
 /** Whether `text` can be a name, or something that one is cut out of. One with blanks is there to be read. */
