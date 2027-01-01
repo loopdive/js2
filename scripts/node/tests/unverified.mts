@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * What a program that finished could still have failed at in Node, unseen by the runner. A rule matches a name wherever
- * it stands, also where it is shadowed: too many of these cost a pass, one too few gives a false one.
+ * What a program that finished could still have failed at in Node, unseen by the runner. Treat names conservatively unless
+ * the binding or the operation proves that the capability is unnecessary.
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { findPackageJSON } from "node:module";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { resolvesToSourceBinding } from "../../../src/ir/analysis/ast-scope.ts";
+import { lexicalVariableDeclarationOf, resolvesToSourceBinding } from "../../../src/ir/analysis/ast-scope.ts";
 import { ts } from "../../../src/ts-api.ts";
 import { isMemberName, NODE_GLOBALS } from "../lib/globals.mts";
 import type { LibraryFile } from "../lib/lib-source.mts";
@@ -68,7 +68,13 @@ function unverifiedName(node: ts.Identifier | ts.StringLiteralLike, inModule: bo
   const reason = REASON_OF_NAME.get(text);
   if (reason !== undefined && !NODE_GLOBALS.has(text)) return reason;
   if (isMemberName(node)) return undefined;
-  return MODULE_SCOPE.has(text) && (inModule || !isProvidedUse(node)) ? lacksName(text) : reason;
+  if (!MODULE_SCOPE.has(text)) return reason;
+  if (!inModule) return isProvidedUse(node) ? reason : lacksName(text);
+  // An ES lexical binding is independent of the CommonJS wrapper.
+  // Keep globalThis.exports distinct and leave require to createdNames.
+  const property = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+  if (!property && text !== "require" && lexicalVariableDeclarationOf(node)) return;
+  return lacksName(text);
 }
 
 const isAsyncSyntax = (node: ts.Node): boolean =>
@@ -127,7 +133,13 @@ function mayReadFunction(node: ts.Node): boolean {
     (ts.isElementAccessExpression(node) &&
       ts.isStringLiteralLike(node.argumentExpression) &&
       node.argumentExpression.text === "constructor");
-  return isRead && !(ts.isPropertyAccessExpression(parent) && parent.expression === node);
+  if (!isRead) return false;
+  // Strict equality consumes the reference without calling or exposing it.
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.kind;
+    return op !== ts.SyntaxKind.EqualsEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsEqualsToken;
+  }
+  return !(ts.isPropertyAccessExpression(parent) && parent.expression === node);
 }
 
 /** A direct member read, without optional chaining or a computed name. */

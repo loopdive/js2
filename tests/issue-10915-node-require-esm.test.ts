@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
 import { startupOptions } from "../scripts/node/lib/startup-options.mts";
+import { sourceFacts } from "../scripts/node/tests/source-facts.mts";
 import { loadTestGraph } from "../scripts/node/tests/graph.mts";
 import { ES_LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
 
@@ -55,6 +56,13 @@ write(
 write("test/node_modules/choice/for-import.mjs", "export const kind='import';");
 write("test/node_modules/choice/for-require.cjs", "exports.kind='require';");
 write("test/forward-package.mjs", 'export * from "shared"; export {kind} from "choice";');
+
+const common = write("test/lib/first.cjs", "globalThis.runs++; module.exports = { value: 1 };");
+const esm = write(
+  "test/lib/second.mjs",
+  "globalThis.runs++; const exports = { value: 2 }; export const value = exports.value;",
+);
+const owner = write("test/lib/owner.cjs", "exports.load = require;");
 
 const library = new NodeLibrary(root);
 const graph = (source: string) => loadTestGraph(write("test/entry.cjs", source), root, library);
@@ -140,4 +148,72 @@ it("keeps a failed require out of the cache and rejects nested top-level await b
     if (!globalThis.started || later.value !== 3 || load.cache[file]) throw Error("retry");
   `,
   );
+}, 300_000);
+
+// #10936. The caller supplies the names, the wrapper supplies the base.
+it("retains the original base for loop inputs passed to a forwarded wrapper", () => {
+  const g = graph(`
+    const { load } = require('./lib/owner.cjs');
+    const items = [['./first.cjs', 1], ['./second.mjs', 2]];
+    for (const [id] of items) { load(id); load(id); }
+  `);
+  expect(g.unverified).toEqual([]);
+  expect(g.sources.slice(1)).toEqual([owner, common, esm]);
+});
+
+it("keeps oversized, mutable and unknown loop inputs out of the linked candidates", () => {
+  for (const loop of [
+    "const id of ['./lib/first.cjs',unknown]",
+    "let id of ['./lib/first.cjs']",
+    "const id of " + JSON.stringify(Array(65).fill("./lib/first.cjs")),
+    "const id of ['./lib/first.cjs', ...unknown]",
+  ]) {
+    const g = graph("for (" + loop + ") require(id);");
+    expect(g.sources, loop).toHaveLength(1);
+    expect(g.conditionalModules, loop).not.toEqual([]);
+  }
+});
+
+it("distinguishes a module-local binding from an absent wrapper name", () => {
+  const reasons = (code: string) => [...sourceFacts("read.mjs", code).unverified];
+  expect(reasons("const exports = {}; export default exports;")).toEqual([]);
+  for (const code of [
+    "{ const exports = {}; } void exports;",
+    "const exports = {}; globalThis.exports;",
+    "module.exports = 1;",
+    "const require = something; require(id);",
+  ])
+    expect(reasons(code).join(), code).toContain("which Node defines");
+});
+
+it("allows only strict comparisons without letting a constructor call or escape go unchecked", () => {
+  const reasons = (code: string) => [...sourceFacts("read.cjs", code).unverified];
+  expect(reasons("obj.constructor === Object; Object !== obj['constructor'];")).toEqual([]);
+  for (const code of [
+    "fn.constructor('x') === Object;",
+    "const x=fn.constructor;",
+    "use(fn['constructor']);",
+    "fn.constructor == x;",
+    "obj.constructor === eval('1');",
+  ])
+    expect(reasons(code).join(), code).toContain("from a string");
+});
+
+it("loads each loop target once and preserves identity across iterations", async () => {
+  const source = `
+    'use strict';
+    globalThis.runs = 0;
+    const ids = ['./lib/first.cjs', './lib/second.mjs', './lib/first.cjs'];
+    let total = 0;
+    for (const id of ids) {
+      const first = require(id);
+      if (first !== require(id)) throw Error('different');
+      total += first.value;
+    }
+    if (total !== 4 || globalThis.runs !== 2) throw Error('count');
+  `;
+  const g = graph(source);
+  expect(g.sources.slice(1)).toEqual([common, esm]);
+  expect(g.unverified).toEqual([]);
+  await compare("loop.cjs", source);
 }, 300_000);
