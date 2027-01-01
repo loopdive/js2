@@ -15,7 +15,7 @@ area: ir
 goal: performance
 related: [9637, 9782, 10771, 10808]
 layer-budget-allow-middle:
-  count: 207
+  count: 238
   reason: "2027-01-01: a second run of the object flow that keeps the objects of container classes apart by their makers is an analysis the compiler did not have: who such classes are (holders.ts), which object a method runs for (receivers.ts) and how answers of the second run become answers of the first (types-by-holder.ts)"
 ---
 
@@ -58,4 +58,19 @@ column:
 The Wasm of cd is 4 KB smaller, that of havlak 1 KB larger. deltablue and json have such classes too and run as fast as before.
 mandelbrot, nbody, richards and storage have none and keep their bytes.
 
-`tests/issue-10944-classes-that-hold-others.test.ts` (20 rows on both backends).
+`tests/issue-10944-classes-that-hold-others.test.ts` (22 rows on both backends).
+
+## Review
+
+A review with fresh context compared every type that the second analysis narrows with what 138 random programs really compute,
+and found two faults, which are fixed:
+
+- A closure made in a method runs in the context of that method and not in one of its call. The second analysis was asked in the
+  context of the call, where such a closure had not run, so its types were too narrow. It is now asked over all runs, and what
+  counts is what both analyses say.
+- The limit on who made the maker of an object had no effect, so that objects of two classes that make each other multiplied
+  until the second analysis gave up. An object is now told apart by its `new` and by one maker. Two makers bring nothing: cd, json
+  and deltablue compile to the same bytes, and havlak is no faster.
+
+After that no narrowed type is wrong in those programs, and the second analysis ends in 134 of 138 of them (before in 82). The
+findings on quality are fixed: `holders.ts` is in smaller units, and `types-by-holder.ts` has one way to start again.

@@ -6,7 +6,7 @@
 import type ts from "typescript";
 import { holdersOf } from "./holders.js";
 import type { Assumptions, KnownTypes } from "./known-types.js";
-import { isNothing, type Known, type Type } from "./known.js";
+import { isNothing, type Known, meet, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import type { Solved } from "./source-index.js";
 
@@ -42,14 +42,17 @@ function combined(joined: KnownTypes, apart: KnownTypes): KnownTypes {
     if (!found.has(object)) found.set(object, find(object));
     return found.get(object);
   };
-  /** What `ask` finds out in the other analysis; `known` where that has nothing, or an object of its own. */
+  /**
+   * `known`, without what `ask` rules out in the other analysis. That one is asked about all runs of the code: one call can
+   * run what methods of several receivers made, which have a context for each receiver there and none for the call.
+   */
   const narrowed = (known: Known, ask: () => Known): Known => {
-    const context = apart.flow.contexts.like(contexts.current);
-    const value = context === "none" ? known : apart.flow.contexts.within(context, ask);
-    if (value === known || isNothing(value)) return known;
+    const value = apart.flow.contexts.within(undefined, ask);
     const types = [...value.types].map((type) => (typeof type === "string" ? type : joinedFor(type)));
     const isKnown = (type: Type | undefined): type is Type => type !== undefined;
-    return types.every(isKnown) ? { types: new Set(types), open: value.open } : known;
+    if (!types.every(isKnown)) return known;
+    const both = meet(known, { types: new Set(types), open: value.open });
+    return isNothing(both) ? known : both;
   };
   return {
     ...joined,

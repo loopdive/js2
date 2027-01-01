@@ -141,16 +141,21 @@ function lastRun(
       return true;
     };
   };
-  const analyze = (begin: typeof start, more: Assumptions): KnownTypes | undefined =>
+  const analyze = (begin: Parameters<typeof knownTypesWhile>[0], more: Assumptions = {}) =>
     knownTypesWhile(begin, entry, checker, { ...assumptions, ...more });
-  const toldApart = (types: KnownTypes): KnownTypes =>
-    withHolders(types, (more) => analyze(() => (flow) => (follow(flow), true), more));
+  /** Without a look at the layouts, which the first analysis has decided on. */
+  const startAgain =
+    () =>
+    (flow: ProgramFlow): boolean => {
+      follow(flow);
+      return true;
+    };
   const types =
     modules &&
     givenUp.unless("whole program", sources, () => {
       statics = objectStaticUse(sources, entry, checker, assumptions);
-      const joined = analyze(start, {});
-      return joined && hasLayouts ? toldApart(joined) : joined;
+      const joined = analyze(start);
+      return joined && hasLayouts ? withHolders(joined, (more) => analyze(startAgain, more)) : joined;
     });
   const found = types && {
     keepsObjectStatics: statics === "stable",

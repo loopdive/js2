@@ -140,6 +140,14 @@ const AGREE: readonly (readonly [what: string, code: string])[] = [
     "recursion between two lists",
     `function fill(list, other, n) { if (n === 0) return; list.add(n); other.add("s" + n); fill(other, list, n - 1); } const a = new List(), b = new List(); fill(a, b, 5); a.each(see); b.each(see);`,
   ],
+  [
+    "a closure of a method that other code calls",
+    `class Cell { constructor(v) { this.v = v; } get() { return this.v; } adder() { return (n) => { let w = this.v; w = w + n; return w; }; } } class More extends Cell { more() { return this.get(); } } function adderOf(cell) { return cell.adder(); } const cells = [new Cell("x"), new More(1)]; const add = adderOf(cells[out.length]); see(add(3)); see(adderOf(cells[out.length])(4)); see(new Cell(5).get() + 1); see(new Cell("t").get() + 1);`,
+  ],
+  [
+    "two classes that make each other",
+    `class Odd { constructor(v) { this.v = v; } other(w) { return new Even(w); } } class Even { constructor(v) { this.v = v; } other(w) { return new Odd(w); } } let a = new Odd(1), b = new Even("q"), c = new Odd("k"); for (let i = 0; i < 3; i++) { a = a.other(i); b = b.other("s" + i); } see(a.v + 1); see(b.v + 1); see(c.v + 1); see(a.other("d").v + 1); see(b.other(7).v + 1);`,
+  ],
 ];
 
 /** What `use` calls where it has to ask a value for its kind first. */

@@ -44,6 +44,7 @@ import {
 import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { CallContext, Context } from "./contexts.js";
+import type { ReceiverCall } from "./receivers.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 import { functionLikeReferencesOwnThis } from "../../../shared/body-references-own-this.js";
 import { isStoredAsPrototype } from "./start-up.js";
@@ -176,22 +177,24 @@ export class Functions {
     return activation;
   }
 
-  /** (#10944) The same as `#run`, apart for each of the objects in `self` that the analysis tells apart. */
+  /** (#10944) Runs `fn` apart for each of the objects in `self` that the analysis tells apart. */
+  #onEach(fn: FunctionNode | ts.ClassLikeDeclaration, on: ReceiverCall, run: (self: Known) => Known): Known {
+    return this.flow.receivers?.run(fn, on, run) ?? run(on.self);
+  }
+
   #runOnEach(fn: FunctionNode, self: Known, args: Arguments, caller?: Context): Known {
-    const run = (each: Known): Known => this.#run(fn, each, args);
-    return this.flow.receivers?.run(fn, { self, args, caller }, run) ?? run(self);
+    return this.#onEach(fn, { self, args, caller }, (each) => this.#run(fn, each, args));
   }
 
   /** What the class does for each object that it makes, besides its constructor; `own` has them for `this`. */
   onInstances(node: ts.ClassLikeDeclaration, run: (instances: Known, own: Activation) => void): void {
     const { self } = this.activation(node);
-    const runOn = (instances: Known): Known => {
+    this.#onEach(node, { self, args: { listed: [] } }, (instances) => {
       const own = this.activation(node);
       own.self.add(instances);
       run(instances, own);
       return NONE;
-    };
-    if (!this.flow.receivers?.run(node, { self, args: { listed: [] } }, runOn)) runOn(self);
+    });
   }
 
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {

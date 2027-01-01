@@ -9,28 +9,29 @@ const MOST_WITH_KEYS = 300_000;
 /** How many calls an analysis still follows; at none it gives up, and what it knows is not all there is. */
 export class CallLimit {
   #isShort = false;
-  #most: number;
+  #taken = 0;
 
   constructor(
     public left: number,
     /** Whether a key that is not spelled leads from a built-in object to its functions, and not to an unknown value. */
     private readonly followsKeys: boolean,
-  ) {
-    this.#most = left;
-  }
+  ) {}
 
   /** How many it has followed. */
   get taken(): number {
-    return this.#most - this.left;
+    return this.#taken;
+  }
+
+  take(calls: number): void {
+    this.left -= calls;
+    this.#taken += calls;
   }
 
   /** The same, asked where there is such a key: the analysis then has to end soon. */
   followKey(): boolean {
     if (this.followsKeys && !this.#isShort) {
       this.#isShort = true;
-      const { taken } = this;
       this.left = Math.min(this.left, MOST_WITH_KEYS);
-      this.#most = taken + this.left;
     }
     return this.followsKeys;
   }

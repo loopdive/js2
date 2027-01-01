@@ -573,7 +573,7 @@ export class ProgramFlow implements Machine {
   /** `selfOutside`: what a function gets for `this` that the file does not create. */
   call(callee: Known, self: Known, args: Arguments, at: ts.Node, selfOutside = self): Known {
     if (this.limit.left <= 0) return NONE;
-    this.limit.left -= callee.types.size;
+    this.limit.take(callee.types.size);
     this.work?.callsFrom(at, callee);
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {

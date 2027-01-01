@@ -124,7 +124,7 @@ export class Contexts {
     return copyIn(holder, variable);
   }
 
-  /** `item` and its copies in this turn of a loop and in what is around it: what one turn does, the code around does. */
+  /** `item` and its copies in this part of what the code does and in the code around, which does what each part does. */
   copies<T extends object>(item: T, node: ts.Node): ReadonlySet<object> {
     const copies = new Set<object>([item]);
     for (const context of outward(this.at(node))) {
@@ -240,8 +240,8 @@ export class Contexts {
     if (this.#ofFunction.size > 0)
       for (let outer = node; outer; outer = outer.parent) contexts.push(...(this.#ofFunction.get(outer) ?? []));
     if (!here) return [undefined, ...contexts].map((context) => this.within(context, get));
-    const turns = contexts.filter((context) => !isCall(context) && outward(context.outer).includes(here));
-    return [get(), ...turns.map((turn) => this.within(turn, get))];
+    const parts = contexts.filter((context) => !isCall(context) && outward(context.outer).includes(here));
+    return [get(), ...parts.map((part) => this.within(part, get))];
   }
 }
 

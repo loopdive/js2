@@ -175,6 +175,16 @@ export function join(...parts: readonly Known[]): Known {
   return { types, open };
 }
 
+/** What is left of a value of which both hold. */
+export function meet(one: Known, other: Known): Known {
+  if (one.open || other.open) return one.open ? other : one;
+  const numbersOf = ({ types }: Known): Type[] => [...types].filter(isNumber);
+  const areInt32s = numbersOf(one).every((type) => type === "int32");
+  const numbers = numbersOf(one).length > 0 && numbersOf(other).length > 0 ? numbersOf(areInt32s ? one : other) : [];
+  const shared = [...other.types].filter((type) => !isNumber(type) && one.types.has(type));
+  return only(...numbers, ...shared);
+}
+
 export const keep = ({ types, open }: Known, holds: (type: Type) => boolean): Known => ({
   types: new Set([...types].filter(holds)),
   open,

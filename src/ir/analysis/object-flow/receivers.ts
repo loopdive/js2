@@ -9,15 +9,24 @@ import { type AbstractObject, type Arguments, argumentsFrom, type Shape } from "
 import type { ProgramFlow } from "./program-flow.js";
 import type { FunctionNode } from "./source-index.js";
 
-/** An object made in a method is also told apart by what that runs on, and so on for so many methods. */
-const MOST_METHODS = 2;
+/**
+ * An object that a method makes is also told apart by the object of the method, as the nodes of two lists are. Going on
+ * from there for what the nodes make gained nothing in the programs measured, and multiplies the objects.
+ */
+const MOST_MAKERS = 1;
 
-interface Call {
+export interface ReceiverCall {
   readonly self: Known;
   readonly args: Arguments;
   /** What the code that makes it belongs to. */
   readonly caller?: Context;
 }
+
+/** The objects whose methods run `context`, the objects whose methods made those, and so on. */
+const makersIn = (context: Context | undefined): readonly AbstractObject[] =>
+  outward(context)
+    .filter(isOfReceiver)
+    .flatMap(({ receiver }) => [receiver, ...makersIn(receiver.origin.context)]);
 
 export class Receivers {
   /** One `new` can make objects of several classes. */
@@ -38,11 +47,11 @@ export class Receivers {
     const role = this.#roles.get(node);
     if (role === undefined) return undefined;
     const { contexts } = this.flow;
-    const around = outward(contexts.at(at)).filter(isOfReceiver);
+    const makers = makersIn(contexts.at(at));
     // A list that a method of lists makes, which could make another one in turn.
-    const same = around.find(({ receiver }) => receiver.origin.at === at && receiver.origin.role === role);
-    if (same) return same.receiver;
-    const context = around.length > MOST_METHODS ? around.at(-1)!.outer : contexts.current;
+    const same = makers.find(({ origin }) => origin.at === at && origin.role === role);
+    if (same) return same;
+    const context = makers.length > MOST_MAKERS ? undefined : contexts.current;
     const object = contexts.within(context, () => this.flow.objectAt(at, role, shape));
     this.#objects.add(object);
     return object;
@@ -54,7 +63,7 @@ export class Receivers {
    */
   run(
     fn: FunctionNode | ts.ClassLikeDeclaration,
-    { self, args, caller }: Call,
+    { self, args, caller }: ReceiverCall,
     run: (self: Known) => Known,
   ): Known | undefined {
     const { contexts } = this.flow;
