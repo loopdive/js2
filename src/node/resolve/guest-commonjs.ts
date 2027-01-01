@@ -163,6 +163,7 @@ const guestProgram = {
   files:Object.create(null),
   cache:registry.cache,
   notFound:registry.missing,
+  traceRequests:guestBuiltins.diagnostics_channel !== undefined,
   requireBuiltin:id=>guestBuiltins[id]()
 };
 function guestRequire(owner, lookupPaths){

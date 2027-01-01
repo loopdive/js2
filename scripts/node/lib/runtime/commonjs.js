@@ -86,12 +86,14 @@ module.exports = function runMain({
   startup,
   argv1,
   notFound,
+  traceRequests,
 }) {
   const parents = startup?.values["--pending-deprecation"] && parts !== undefined ? new WeakMap() : undefined;
   const program = {
     files,
     requireBuiltin,
     notFound,
+    traceRequests,
     parents,
     cache: { __proto__: null },
     main: undefined,

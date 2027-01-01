@@ -8,6 +8,19 @@
  * The state is a parameter and not a captured binding: the Prepared path has no `const` yet that a function declared
  * beside it reads (#8477).
  */
+// Node validates the id before wrapModuleLoad. traceSync owns the context
+// throughout a load, including an exception or an immediate cache hit.
+function tracedRequire(program, parent, request) {
+  const channel = (program.requireChannel ??= program
+    .requireBuiltin("diagnostics_channel")
+    .tracingChannel("module.require"));
+  const require = (id) => {
+    if (typeof id !== "string" || !id || !channel.hasSubscribers) return request(id);
+    return channel.traceSync(request, { __proto__: null, parentFilename: parent.filename, id }, undefined, id);
+  };
+  return Object.assign(require, request);
+}
+
 function makeRequire(program, module, file) {
   const { resolved } = file;
   const missing = (name) => {
@@ -82,7 +95,8 @@ function makeRequire(program, module, file) {
     };
   require.main = program.main;
   require.cache = program.cache;
-  return program.guardRequire ? program.guardRequire(require) : require;
+  const request = program.guardRequire ? program.guardRequire(require) : require;
+  return program.traceRequests ? tracedRequire(program, module, request) : request;
 }
 
 // With --pending-deprecation the public getter and setter warn. Internal lookups stay silent.

@@ -199,7 +199,7 @@ const onEnd = (exitCode, ...errors) => {
 };
 let log;
 let flush;
-return (print, files, main, globals, givenFiles, startup, totalMemory, argv1, streams) => {
+return (print, files, main, globals, givenFiles, startup, totalMemory, argv1, streams, traceRequests) => {
   log = print;
   if (parts !== undefined) {
     requireBuiltin.library.givenFiles = givenFiles;
@@ -207,7 +207,7 @@ return (print, files, main, globals, givenFiles, startup, totalMemory, argv1, st
     if (!streams) flush = parts.printed(requireBuiltin, print);
     ${outputSetup(library, builtins)}
   }
-  return runMain({ loader, files, main, globals, requireBuiltin, parts, onEnd, startup, argv1, notFound });
+  return runMain({ loader, files, main, globals, requireBuiltin, parts, onEnd, startup, argv1, notFound, traceRequests });
 };
 })()`;
 }
@@ -234,6 +234,8 @@ const programArguments = (
     String(totalMemory),
     JSON.stringify(argv1 ?? main),
     String(builtins.includes(OUTPUT_MODULE)),
+    // The shared library can contain modules that this program never requested.
+    ...(builtins.includes("diagnostics_channel") ? ["true"] : []),
   ].join(", ");
 
 /** What the files of `graph` take of `library`; throws where one of Node's files asks js2 for what it does not know. */
