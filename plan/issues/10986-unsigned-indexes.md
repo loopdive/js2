@@ -57,7 +57,8 @@ JS engine on both backends, and no other Octane program gets slower.
 
 - DeltaBlue, three runs of 8 to 10 pairs of processes (Node 22): the median of the pairs is -3.0, -2.9 and -4.6 %. The
   first run had a spread of 0.5 %, the other two of about 10 %.
-- The other seven Octane programs: -1.7 to +1.5 % at the median, all within the spread of the runs. Richards, Crypto and
+- The other seven Octane programs: -1.7 to +3.0 % at the median. Richards, Crypto and Box2D were above zero, so they ran again
+  with 10 pairs: +0.6, +0.8 and -1.1 %, within the spread. Richards, Crypto and
   Box2D change in two to four functions each, two of which are the frame around the program. All modules get smaller, by 86 to
   277 bytes.
 - `tests/issue-10986-unsigned-indexes.test.ts`: the IR of two loops (red on main), and eleven programs with places up to
