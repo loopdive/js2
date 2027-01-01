@@ -207,6 +207,8 @@ export function counting(
     ? () => {
         if (source.kind === "range") return source;
         const pos = state.get("position");
+        // GenericAlias transfers its single value on the first successful next().
+        if (source.kind === "generic" && pos?.kind === "int" && pos.value !== 0) return undefined;
         return pos?.kind === "int" && pos.value === ENDED ? undefined : source;
       }
     : undefined;
@@ -374,7 +376,7 @@ export function hasLaterCount(value: Value): boolean {
  */
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
-  if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  if (elements.length < 2 || elements.every(({ kind }) => kind === "str" || kind === "bytes")) return elements;
   const order = knownOrder(set, elements);
   if (order) return order;
   if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);

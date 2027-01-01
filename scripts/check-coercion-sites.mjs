@@ -9,7 +9,7 @@ const CONVERSIONS = ["number_toString", "__to_primitive", "__str_to_number", "__
 
 runNetGrowthGate({
   name: "coercion-sites",
-  folders: ["src/ir/", "src/frontend/", "src/backend/"],
+  folders: ["src/ir/", "src/frontend/", "src/backend/", "packages/"],
   patterns: new Map(CONVERSIONS.map((name) => [name, new RegExp(`"${name}"`, "g")])),
   advice: "Use the IR's instruction or runtime operation for the conversion.",
 });

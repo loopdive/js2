@@ -5,13 +5,32 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkpointInputs, saveCheckpoint, readCheckpoint, workerInput } from "./checkpoint.mjs";
-import { buildInputs, checkAnswers, checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
+import {
+  buildInputs,
+  checkAnswers,
+  checkDiagnostics,
+  checked,
+  order,
+  reference,
+  requireMatchingBuilds,
+  summary,
+} from "./run.mjs";
 
 test("the pinned compiler produces Build 418's diagnostic summary and emitted JS", () => {
-  const { text, row } = reference();
+  const { text, row, verification } = reference();
   assert.equal(row.chars, 21738);
   assert.match(text, /^40 2322 530 .* 2322 25905 .*\nexport class Store0 /);
   assert(text.includes("export var Level39;"));
+  const lines = verification.slice(text.length + 1).split("\n");
+  assert.equal(lines.length, 40);
+  assert.match(lines[19], /^2322 12825 Type /);
+  for (const change of [lines[19].replace("12825", "12826"), lines[19].replace("number", "bigint")]) {
+    const wrong = text + "\n" + lines.with(19, change).join("\n");
+    assert.equal(wrong.length, verification.length);
+    assert.throws(() => checkDiagnostics(text, wrong), /wrong TypeScript diagnostics/);
+    const answers = Buffer.from(text.repeat(12) + wrong, "utf16le");
+    assert.throws(() => checkAnswers(answers, text, verification), /wrong native diagnostics/);
+  }
 });
 
 test(
@@ -22,12 +41,8 @@ test(
   },
   async (t) => {
     const { buildBunAot } = await import("./run.mjs");
-    const { mkdtempSync, rmSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const { execFileSync } = await import("node:child_process");
-    const dir = mkdtempSync(join(tmpdir(), "js2-bun-aot-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = scratch(t);
     const { text } = reference();
     const build = buildBunAot(dir);
     const row = checked(execFileSync(join(dir, "bun-aot"), [], { timeout: 60000 }), false, text);
@@ -37,12 +52,12 @@ test(
   },
 );
 
-test("native verification requires exactly twelve complete UTF-16 answers", () => {
+test("native verification requires twelve timed-format answers and one diagnostic answer", () => {
   const expected = "OK🌐";
-  const answers = Buffer.from(expected.repeat(12), "utf16le");
-  checkAnswers(answers, expected);
-  assert.throws(() => checkAnswers(answers.subarray(1), expected), /byte count/);
-  assert.throws(() => checkAnswers(Buffer.concat([answers, Buffer.of(0)]), expected), /byte count/);
+  const answers = Buffer.from(expected.repeat(12) + "detail", "utf16le");
+  checkAnswers(answers, expected, "detail");
+  assert.throws(() => checkAnswers(answers.subarray(1), expected, "detail"), /byte count/);
+  assert.throws(() => checkAnswers(Buffer.concat([answers, Buffer.of(0)]), expected, "detail"), /byte count/);
 });
 
 test("the native driver reads each answer before the next call", { skip: process.platform === "win32" }, async (t) => {
@@ -57,7 +72,7 @@ test("the native driver reads each answer before the next call", { skip: process
         (then (return (f64.convert_i32_u (i32.load16_u (i32.mul (i32.trunc_f64_u (local.get $index)) (i32.const 2)))))))
       (global.set $round (i32.add (global.get $round) (i32.const 1)))
       (i32.store8 (i32.const 6) (select (i32.const 17) (i32.const 16) (i32.eq (global.get $round) (i32.const 6))))
-      (f64.const 4)))`);
+      (select (f64.const 2) (f64.const 4) (f64.lt (local.get $index) (f64.const 0)))))`);
   const program = nativeProgram(
     wasm,
     { optimize: false },
@@ -72,8 +87,8 @@ test("the native driver reads each answer before the next call", { skip: process
   checked(timed.stdout, true, "OK🌐");
   const verify = program.run(["verify"]);
   assert.equal(verify.status, 0, String(verify.stderr));
-  assert.deepEqual(verify.stdout, Buffer.from("OK🌐".repeat(5) + "OK🌑" + "OK🌐".repeat(6), "utf16le"));
-  assert.throws(() => checkAnswers(verify.stdout, "OK🌐"), /round 6/);
+  assert.deepEqual(verify.stdout, Buffer.from("OK🌐".repeat(5) + "OK🌑" + "OK🌐".repeat(6) + "OK", "utf16le"));
+  assert.throws(() => checkAnswers(verify.stdout, "OK🌐", "OK"), /round 6/);
 });
 
 test("native timing includes the final UTF-16 answer and all eight warm calls", () => {
@@ -86,6 +101,8 @@ test("native timing includes the final UTF-16 answer and all eight warm calls", 
   const row = checked(encode(original), true, original);
   assert.equal(row.firstMs, 90);
   assert.equal(row.warmMs, 4.5);
+  assert.equal(row.lateMs, 6.5);
+  assert.equal(row.totalMs, 186);
   assert.throws(() => checked(encode("A🌐X"), true, original));
   assert.throws(() => checked(encode(original, times.slice(1)), true, original));
   assert.throws(() => checked(encode(original, times.with(6, 0)), true, original));
@@ -107,7 +124,7 @@ test("each executable both precedes and follows each other once per block", () =
 
 test("speed is the median of paired ratios and a partial block has no score", () => {
   function row(warmMs) {
-    return { warmMs, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
+    return { warmMs, lateMs: warmMs / 2, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
   }
   const keys = ["Node", "plain"];
   const groups = [
@@ -116,7 +133,10 @@ test("speed is the median of paired ratios and a partial block has no score", ()
     [2, 1],
     [18, 30],
   ].map(([node, plain]) => ({ Node: row(node), plain: row(plain) }));
-  assert.equal(summary(groups, keys).plain.vs.Node, 1.5);
+  const { plain } = summary(groups, keys);
+  assert.equal(plain.vs.Node, 1.5);
+  assert.equal(plain.lateMs, 1);
+  assert.equal(plain.vsLate.Node, 1.5);
   assert.throws(() => summary(groups.slice(1), keys));
   delete groups[2].plain;
   assert.throws(() => summary(groups, keys));
@@ -231,6 +251,7 @@ test("field training replays one validated run and rejects mixed evidence", { ti
   save(result.profile);
   assert.deepEqual((await replay(dir, identity, "OK🌐")).profile, result.profile);
   await assert.rejects(checkWasm(bytes, "OK🌐"), /instrumentation/);
+  await assert.rejects(checkWasm(bytes, "OK🌐", true, "NO🌐"), /Wasm result/);
   await assert.rejects(replay(dir, identity, "NO🌐"), /Wasm result/);
   await assert.rejects(replay(dir, { ...identity, commit: "changed" }, "OK🌐"), /identical compiler/);
   const consumer = { ...identity, commit: "b".repeat(40) };
@@ -266,6 +287,9 @@ test("parallel LLVM training is opt-in and rejects invalid limits before code ge
   const { requestedJobs } = await import("./build.mjs");
   assert.equal(requestedJobs(undefined), undefined);
   assert.equal(requestedJobs("3"), 3);
+  assert.equal(requestedJobs("2", ".tmp/objects"), 2);
+  assert.throws(() => requestedJobs(undefined, ".tmp/objects"), /JS2_LLVM_JOBS/);
+  assert.throws(() => requestedJobs("2", "  "), /JS2_LLVM_OBJECTS/);
   for (const value of ["", "0", "-3", "1.5", "3x", " 2", "9007199254740992"])
     assert.throws(() => requestedJobs(value), /JS2_LLVM_JOBS/);
 });

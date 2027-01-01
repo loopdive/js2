@@ -218,7 +218,7 @@ Permitted bypass scopes:
    `pnpm run build:planning-artifacts`. Cf. `ci.yml`'s
    `Commit regenerated planning artifacts` step.
 
-Bypass MUST NOT be used for `src/**`, `tests/**`, `scripts/**`,
+Bypass MUST NOT be used for `src/**`, `packages/**`, `tests/**`, `scripts/**`,
 `.github/workflows/**`, `docs/**`, `CLAUDE.md`, `CODEOWNERS`, or
 `package.json`. If a `[skip-review]` PR touches any of those paths the
 reviewer should require a normal CODEOWNER approval before merging.

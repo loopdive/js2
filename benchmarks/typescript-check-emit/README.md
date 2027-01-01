@@ -8,10 +8,17 @@ The complete answer has 21,738 UTF-16 code units. The npm compatibility
 `transpileModule` row measures a separate operation.
 
 [Source and MIT license](https://github.com/js-runtimes/js-runtimes.github.io/blob/3e3bab3d575dad4dfdfb649b2f6feac3ee8ead06/fork/bench/programs/typescript.js)
-are preserved in [workload.mjs](workload.mjs), formatted for this repository.
+are preserved in [workload.mjs](workload.mjs) with an optional verification result.
 The upstream Git blob is `1194a651247ac7f07277e69eaecfa73efbf48436`.
 The harness checks the installed compiler's SHA-256 and the archived UTF-8
 answer digest. Each build resolves the graph from the current checkout.
+An extra untimed call appends the 40 diagnostic codes, start offsets and
+flattened messages in order, one line per diagnostic. Its 24,242 UTF-16
+code units include the original answer. Node and Bun AOT verify this
+result against the same pinned UTF-16LE SHA-256 (`diagnosticAnswer` in
+`report.json`). The raw module and native executables must match Node
+code unit for code unit. The driver and guest have changed, so rebuild
+older artifacts before comparing them.
 The historical compiler changes and binaries are separate from this benchmark.
 
 ## Run
@@ -89,12 +96,11 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   input hashing, profile merge and the final optimized build. Training uses
   this workload. Treat the result as in-sample performance.
 - Both `build` and `compare` first run each native executable once with
-  `verify` in a separate process. It returns all twelve answers as raw
-  UTF-16LE. The driver requires exactly 521,712 bytes for the full workload
-  and compares each answer with Node's reference. A mismatch stops the
-  comparison before the first timing group. This check covers a separate
-  run of the same executable. Reading every answer between timed calls
-  could change when garbage collection runs.
+  `verify` in a separate process. It returns the twelve ordinary answers
+  (seed 0, 521,712 bytes) followed by the extra diagnostic answer (seed −1,
+  48,484 bytes). The driver checks all 570,196 bytes before timing. Reading
+  every answer between timed calls could change when garbage collection runs.
+  Training and timing retain the original twelve calls and summary format.
 - `groups.jsonl` holds fresh processes in two balanced blocks. Each process
   times 12 calls. The first is cold, calls 1–4 are warmup, and calls 5–12
   give the warm arithmetic mean. JS checks every answer for stability.
@@ -104,6 +110,11 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   `summary["0-trained"].vs.Node` is the median of matched V8 time divided by
   trained time. Above 1 means faster. `vs.Bun` compares with a fresh
   `bun build --compile --aot` executable. `0-plain` is the corresponding control.
+  The primary score uses all eight warm calls. To see whether performance
+  still shifts during that window, compare `warmMs` with `lateMs` and
+  `vs.Node` with `vsLate.Node` (or `vsLate.Bun`). The late diagnostic uses
+  the mean of calls 9–12 in each of the same processes, with the same
+  paired ratios. Neither window discards spikes.
   Times are milliseconds. Native `init` measures `js2_prepare`. The process
   residual includes startup, harness and output, plus imports for JS.
   `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot
@@ -191,6 +202,25 @@ share the same program order and the same prebuilt objects for large bodies.
 Their compilation and timing are separate. More jobs can increase peak
 memory. Keep the measurement machine idle for the comparison.
 
+### Reuse unchanged LLVM units between builds
+
+With `JS2_LLVM_JOBS`, optionally set `JS2_LLVM_OBJECTS` to a trusted local
+directory outside the output folders. For a small repeatable check run
+
+```sh
+JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-first
+JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-next
+```
+
+In `build.json`, `native.objects.training` and `native.objects.control`
+count eligible LLVM units (`lookups`) and successful compilations
+(`compiled`) separately. Their difference counts reused units.
+Zero lookups means no units were eligible or the store was inactive,
+for example when clang could not be identified. Writes are best effort.
+Start with an empty directory for a cold build and report repeat builds
+separately. Each build links fresh executables, compiles the C driver,
+runs training, merges its own counters and applies that new profile.
+
 ## Retry after an interrupted native build
 
 A fresh `build` always compiles the program. It writes `checkpoint.json`
@@ -212,7 +242,8 @@ the checkout, dependencies, host, Node and clang unchanged. The retry
 replays any field training and checks the compiler commit, benchmark files,
 resolved worker input including options, reference answer, module bytes
 and recorded timings. It repeats the full Wasm checks, then builds and
-checks both executables from scratch. No partial native output is reused.
+checks both executables. By default all native units are rebuilt. Only
+the opt-in object store above can supply matching units across builds.
 Only trusted local files may be used. The checks detect accidental changes.
 
 `build.json` retains the original graph and compile times. On a retry,

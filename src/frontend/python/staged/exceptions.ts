@@ -12,7 +12,7 @@ import type { Scope } from "./scope.js";
 import { tracebackOf } from "./tracebacks.js";
 import { runStatements } from "./statements.js";
 import { textOf } from "./text.js";
-import { bool, type ClassObject, type Instance, str, type Value, NONE, typeName } from "./values.js";
+import { bool, type ClassObject, Instance, str, tuple, type Value, NONE, typeName } from "./values.js";
 
 export const isException = (type: ClassObject): boolean => type.order.some(({ name }) => name === "BaseException");
 
@@ -100,7 +100,11 @@ function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">, bodyStep
     return;
   }
   const value = exceptionOf(run, raised);
-  const handler = at.handlers.find(({ type }) => !type || isInstanceOf(run, value, evaluate(run, scope, type), type));
+  const handler = at.handlers.find((clause) => {
+    const { type } = clause;
+    run.trace?.(scope, type ?? clause, "line");
+    return !type || isInstanceOf(run, value, evaluate(run, scope, type), type);
+  });
   if (!handler) throw raised;
   return handle(run, scope, handler, raised, value);
 }
@@ -138,6 +142,17 @@ export function raiseInstance(
   const instance = exceptionOf(run, error);
   if (fields) for (const [key, value] of Object.entries(fields)) instance.cells.set(key, value);
   throw error;
+}
+
+/** There is no frame left in which to invoke BaseException.__init__. */
+export function recursionError(run: Evaluator, at: Node, message = "maximum recursion depth exceeded"): never {
+  const type = run.builtins.get("RecursionError");
+  if (type?.kind !== "class") return raise("RecursionError", message, at);
+  const value = new Instance(type);
+  value.cells.set("args", tuple([str(message)]));
+  const prior = run.handled.at(-1);
+  if (prior) linkContext(run, value, exceptionOf(run, prior));
+  throw new Raised("RecursionError", message, at, value);
 }
 
 export function exceptionOf(run: Evaluator, error: Raised): Instance {
@@ -220,7 +235,11 @@ function mayRaise(run: Evaluator, code: unknown, reaches: (exception: string) =>
       callee.name === "int" &&
       node.args.length === 1 &&
       run.residual.isFiniteClock(node.args[0]);
-    if (!("name" in callee) || (!safeInt && !HARMLESS_CALLS.test(callee.name))) return true;
+    if (
+      !("name" in callee) ||
+      (!safeInt && !run.residual.checkedInsertions.has(node) && !HARMLESS_CALLS.test(callee.name))
+    )
+      return true;
     // Of a list, which can be empty.
     if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;
   }

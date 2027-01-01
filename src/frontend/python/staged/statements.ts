@@ -11,7 +11,7 @@ import type {
 } from "../syntax.js";
 import { finalizeInstances } from "./finalizers.js";
 import { prepareAnnotations, recordAnnotation } from "./deferred.js";
-import { enter, lookupName } from "./dicts.js";
+import { isSetOperation, setOperation, setPayload } from "./sets.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
@@ -130,20 +130,36 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
     run.frames.push(scope);
   }
   try {
+    if (entered && run.trace && typeof scope.running === "object")
+      run.trace(scope, scope.running.callee.definition, "call");
     for (const [index, statement] of statements.entries()) {
       scope.statement = current = statement;
       if (run.operands) run.operands.length = base;
       run.residual.position = run.lineOf(scope, statement);
-      if (run.monitorLine && (index ? statements[index - 1] : previous)?.position.line !== statement.position.line)
-        run.monitorLine(scope, statement);
+      if (
+        (run.monitorLine || run.trace) &&
+        (index ? statements[index - 1] : previous)?.position.line !== statement.position.line
+      ) {
+        run.monitorLine?.(scope, statement);
+        run.trace?.(scope, statement, "line");
+      }
       if (statement.kind in CONTROL) {
         const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
           run,
           scope,
           statement,
         );
-        if (end)
-          return resumed(run, end, "end", () => runStatements(run, scope, statements.slice(index + 1)), statement);
+        if (end) {
+          const result = resumed(
+            run,
+            end,
+            "end",
+            () => runStatements(run, scope, statements.slice(index + 1)),
+            statement,
+          );
+          if (entered && run.trace && typeof result === "object") run.trace(scope, statement, "return", result.value);
+          return result;
+        }
       } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
       if (run.finalizers?.size || run.weakCallbacks?.size) {
         if (run.operands) run.operands.length = base;
@@ -151,9 +167,13 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
         deliverCallbacks(run, statement);
       }
     }
+    if (entered && current) run.trace?.(scope, current, "return");
     return undefined;
   } catch (error) {
-    if (error instanceof Raised && current) crossedFrame(error, scope, current);
+    if (error instanceof Raised && current) {
+      if (crossedFrame(error, scope, current)) run.trace?.(scope, current, "exception", error);
+      if (entered) run.trace?.(scope, current, "return");
+    }
     throw error;
   } finally {
     scope.statement = previous;
@@ -187,14 +207,15 @@ export function changedInPlace(
   value: Value,
   at: Node,
 ): Value | undefined {
-  if (old.kind === "set" && isSet(value) && ["|", "&", "-", "^"].includes(operator)) {
-    const next = operated(run, operator, old, value, at);
-    if (!isSet(next)) return next;
-    for (const key of old.inOrder())
-      if (!next.cells.has(lookupName(run, next, key, at))) run.callMethod(old, "discard", [key], at);
-    for (const key of next.inOrder())
-      if (!old.cells.has(lookupName(run, old, key, at))) enter(old, key, NONE, at, run, true);
-    return old;
+  if (isSetOperation(operator)) {
+    const target = setPayload(old),
+      source = setPayload(value);
+    if (target.kind === "set" && isSet(source)) {
+      if (old.kind === "instance" && old.type.find("__i" + SPECIAL[operator] + "__"))
+        return run.special(old, "__i" + SPECIAL[operator] + "__", [value], at);
+      setOperation(run, target, operator, [source], at, true);
+      return old;
+    }
   }
   if (old.kind === "dict" && operator === "|") {
     run.callMethod(old, "update", [value], at);
@@ -223,6 +244,7 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
   const value = evaluate(run, scope, context);
   const { exit, enter } = contextMethods(run, value, context);
   const entered = run.call(enter, { values: [], keywords: new Map() }, context);
+  const leave = (values: Value[]) => run.call(exit, { values, keywords: new Map() }, context);
   const body = () => {
     if (target) assign(run, scope, target, entered);
     return guarded(run, scope, at, index + 1);
@@ -240,10 +262,10 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
     const exception = exceptionOf(run, error);
     return whileHandling(run, error, () => {
       const values: Value[] = [exception.type, exception, tracebackOf(run, error, exception, scope)];
-      if (isKnownTrue(run, run.call(exit, { values, keywords: new Map() }, at), at)) return undefined;
+      if (isKnownTrue(run, leave(values), at)) return undefined;
       throw error;
     });
   }
-  run.call(exit, { values: [NONE, NONE, NONE], keywords: new Map() }, at);
+  leave([NONE, NONE, NONE]);
   return end;
 }

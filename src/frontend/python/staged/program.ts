@@ -12,6 +12,7 @@ import { PythonCompileError, PythonSyntaxError, refuse } from "../diagnostics.js
 import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
 import { gcModule, getRefcount } from "./garbage.js";
+import { installBuiltins } from "./builtin-namespace.js";
 import { builtins } from "./builtins.js";
 import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
@@ -21,6 +22,8 @@ import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
+import { marshalModule } from "./standard/marshal.js";
+import { statModule } from "./standard/stat.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
 import { structOps } from "./standard/struct-ops.js";
@@ -30,23 +33,15 @@ import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule, typedModule } from "./support.js";
+import { recordBuiltins } from "./python-names.js";
+import { clearTypeDescriptors } from "./slots.js";
 import { FileScope } from "./scope.js";
-import { OPTIONAL_ACCELERATORS, ORIGINALS } from "./standard/library.js";
+import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
-import { activeFrame } from "./tracebacks.js";
-import { exceptionOf } from "./exceptions.js";
-import {
-  NONE,
-  Cells,
-  type Dynamic,
-  type Instance,
-  ModuleObject,
-  moduleCode,
-  str,
-  tuple,
-  type Value,
-} from "./values.js";
+import { FrozenImports, rememberLoader } from "./standard/frozen.js";
+import { installSys } from "./standard/sys.js";
+import { Cells, type Dynamic, type Instance, ModuleObject, moduleCode, str, tuple, type Value } from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -95,6 +90,13 @@ interface Setting {
   readonly parse?: (text: string) => readonly Statement[];
 }
 
+const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
+  ["gc", gcModule],
+  ["unicodedata", () => unicodeModule()],
+  ["marshal", marshalModule],
+  ["_stat", statModule],
+]);
+
 export function evaluation({
   find,
   accelerator,
@@ -106,6 +108,7 @@ export function evaluation({
 }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
+  const imports = new FrozenImports();
   const sources = new Map<string, string>();
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
@@ -114,6 +117,8 @@ export function evaluation({
       ["__name__", str(name)],
       ["__package__", str(packageName)],
     ]);
+    if (!isLibrary && run.builtinNamespace)
+      cells.set("__builtins__", name === "__main__" ? run.builtinNamespace : run.builtinNamespace.dict);
     // Supplied files live under the virtual root. Their paths survive chdir.
     if (!isLibrary && fileName && !fileName.startsWith("<"))
       cells.set("__file__", str(fileName.startsWith("/") ? fileName : "/" + fileName));
@@ -125,7 +130,10 @@ export function evaluation({
     const { module, scope } = open(name, file.name, isLibrary);
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
-    if (file === ORIGINALS.get(name)) {
+    const original = file === ORIGINALS.get(name);
+    // A project file shadowing a bundled library keeps its own location.
+    if (original || !ORIGINALS.has(name)) rememberLoader(module, imports.enabled(name));
+    if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
     }
@@ -135,7 +143,7 @@ export function evaluation({
       run.inFile(scope, at, () => {
         let body: readonly Statement[];
         try {
-          body = (isLibrary ? libraryCode : parse)(text);
+          body = (isLibrary || original ? libraryCode : parse)(text);
         } catch (error) {
           if (!(error instanceof PythonSyntaxError) || isLibrary || name === "__main__") throw error;
           sourceError(run, error, text, file.name, "exec", at);
@@ -171,17 +179,17 @@ export function evaluation({
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
-    const file = library ? { name, text: library.modules.get(name)! } : find(name);
+    const file = library ? { name, text: library.modules.get(name)! } : imports.resolve(name, find);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
-    if (!own && !definitionOf && (name === "unicodedata" || name === "gc")) {
-      const module = name === "gc" ? gcModule(run) : unicodeModule();
-      run.heap.set(run.modules, name, module);
-      return module;
-    }
     if (!own && !definitionOf) {
+      const intrinsic = intrinsicModules.get(name)?.(run);
+      if (intrinsic) {
+        run.heap.set(run.modules, name, intrinsic);
+        return intrinsic;
+      }
       if (isStandardCodec(name)) refuse(`the codec '${name}' is not supplied`, at);
-      if (OPTIONAL_ACCELERATORS.has(name)) return undefined;
+      if (OPTIONAL_MODULES.has(name)) return undefined;
       if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);
       if (parent ? parent.origin === "program" : !isStandard(name)) return undefined;
       if (live && !run.isInLibrary) refuse(`the module '${name}' is not supported`, at);
@@ -192,49 +200,16 @@ export function evaluation({
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(run.modules, name, module);
+    if (name === "_imp" && own === ORIGINALS.get(name)) imports.install(run, module.cells);
     if (name === "types" && library) {
       run.heap.set(module.cells, "CellType", run.intrinsicType("cell"));
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));
     }
     if (name === "sys" && library) {
+      run.heap.set(module.cells, "_clear_type_descriptors", clearTypeDescriptors(run));
       run.heap.set(module.cells, "modules", run.publishModules());
       run.heap.set(module.cells, "getrefcount", getRefcount(run));
-      for (const field of ["exc_info", "exception"])
-        run.heap.set(module.cells, field, {
-          kind: "builtin",
-          name: field,
-          call: ({ values, keywords }, node) => {
-            if (values.length || keywords.size) return raise("TypeError", field + "() takes no arguments", node);
-            const error = run.handled.at(-1);
-            const instance = error && exceptionOf(run, error);
-            if (field === "exception") return instance ?? NONE;
-            return instance
-              ? tuple([instance.type, instance, instance.cells.get("__traceback__") ?? NONE])
-              : tuple([NONE, NONE, NONE]);
-          },
-        });
-      for (const field of ["_getframe", "_getframemodulename"])
-        run.heap.set(module.cells, field, {
-          kind: "builtin",
-          name: field,
-          call: ({ values, keywords }, node) => {
-            const depth = values[0];
-            if (values.length > 1 || keywords.size || (depth && depth.kind !== "int"))
-              return raise("TypeError", "expected an integer depth", node);
-            return field === "_getframe"
-              ? activeFrame(run, depth?.value ?? 0, node)
-              : run.frameModule(depth?.value ?? 0);
-          },
-        });
-      run.heap.set(module.cells, "intern", {
-        kind: "builtin",
-        name: "intern",
-        call: ({ values, keywords }, node) => {
-          if (values.length !== 1 || keywords.size)
-            return raise("TypeError", "intern() takes exactly one argument", node);
-          return run.identities.intern(values[0]!, node);
-        },
-      });
+      installSys(run, module.cells);
     }
     if (parent) run.heap.set(parent.cells, name.slice(parentName.length + 1), module);
     if (library && module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
@@ -264,10 +239,9 @@ export function evaluation({
   names.set("object", run.object);
   names.set("open", openSource(run));
   names.set("NotImplemented", { kind: "NotImplementedType" });
-  const inPython = run.importModule("builtins", START).cells;
-  for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
-  for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
+  const published = installBuiltins(run, names, START);
   modules.set("_struct_ops", structOps(run));
+  recordBuiltins(run.importModule("builtins", START).cells);
   modules.set("_codecs", codecModule(run));
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
@@ -293,7 +267,7 @@ export function evaluation({
     run.inFile(scope, START, () => runStatements(run, scope, libraryCode(TEXT_METHODS)));
     return (textMethods = module.cells);
   };
-  return { run, names, kernels, open, load };
+  return { run, names: published, kernels, open, load };
 }
 
 /** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */

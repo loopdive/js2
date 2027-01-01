@@ -1,0 +1,13 @@
+{
+  "name": "@loopdive/js2-frontend-rust",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0 WITH LLVM-exception",
+  "type": "module",
+  "exports": {
+    "./*.js": "./src/*.ts"
+  },
+  "dependencies": {
+    "@loopdive/js2-core": "workspace:*"
+  }
+}

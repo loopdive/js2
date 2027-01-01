@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Truth, comparisons and operators between any two values. */
-import { differenceOrder } from "./set-order.js";
+import { isSetOperation, setOperation, setPayload } from "./sets.js";
 import { exactRange, rangeKey } from "./ranges.js";
 import { MAX_SSIZE } from "./indices.js";
 import { SPECIAL } from "./special-names.js";
@@ -14,7 +14,8 @@ import { asFloat, wideOperation } from "./wide-integers.js";
 import { chosen } from "./branches.js";
 import { complexComparison, complexOperation } from "./complex-arithmetic.js";
 import { raise } from "./errors.js";
-import type { Evaluator } from "./evaluator.js";
+import { recursionError } from "./exceptions.js";
+import { type Evaluator, isStackOverflow } from "./evaluator.js";
 import { allKeysIn, namesIn, enter, lookupName, memberName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength, iteratorOf, MAX_PASSES } from "./iteration.js";
@@ -23,7 +24,6 @@ import { calculated, compared } from "./scalars.js";
 import {
   bool,
   DictObject,
-  NONE,
   int,
   isComplex,
   isConstant,
@@ -89,6 +89,12 @@ export function operated(
     typeName(right) === "bool"
   )
     if (!isConstant(left) || !isConstant(right)) return truthsCombined(run, operator, left, right, at);
+  if (isSetOperation(operator)) {
+    if (left.kind === "instance" && left.container && !left.type.find("__" + SPECIAL[operator] + "__"))
+      left = setPayload(left);
+    if (right.kind === "instance" && right.container && !right.type.find("__r" + SPECIAL[operator] + "__"))
+      right = setPayload(right);
+  }
   if (left.kind === "instance" && left.scalarValue && !left.type.find("__" + SPECIAL[operator] + "__"))
     left = left.scalarValue;
   if (right.kind === "instance" && right.scalarValue && !right.type.find("__r" + SPECIAL[operator] + "__"))
@@ -122,17 +128,8 @@ export function operated(
     ["str", "tuple", "list"].includes(right.kind)
   )
     return operated(run, operator, right, left, at, sign);
-  if (isSet(left) && isSet(right) && (operator === "-" || operator === "&" || operator === "^")) {
-    const result = new DictObject(left.kind);
-    for (const key of left.inOrder())
-      if (right.cells.has(lookupName(run, right, key, at)) === (operator === "&")) enter(result, key, NONE, at, run);
-    if (operator === "-") differenceOrder(left, right, result);
-    if (operator === "^")
-      for (const key of right.inOrder())
-        if (!left.cells.has(lookupName(run, left, key, at))) enter(result, key, NONE, at, run);
-    return result;
-  }
-  if (operator === "|" && ((left.kind === "dict" && right.kind === "dict") || (isSet(left) && isSet(right)))) {
+  if (isSet(left) && isSet(right) && isSetOperation(operator)) return setOperation(run, left, operator, [right], at);
+  if (operator === "|" && left.kind === "dict" && right.kind === "dict") {
     const result = new DictObject(left.kind);
     for (const group of [left, right]) for (const [key, value] of group.entries()) enter(result, key, value, at, run);
     return result;
@@ -213,19 +210,24 @@ function knownOrdering(value: Value): boolean {
   return (
     COMPLETE.has(value.kind) ||
     value.kind === "wide" ||
+    value.kind === "function" ||
+    value.kind === "iterator" ||
     (value.kind === "instance" && !value.type.isFromLibrary && !value.type.order.some((base) => base.builtin))
   );
 }
 
 function withoutOperator(operator: ArithmeticOperator, sign: string, left: Value, right: Value, at: Node): never {
   const [one, other] = [typeName(left), typeName(right)];
+  const mixedSet =
+    isSetOperation(operator) && (isSet(left) || isSet(right)) && knownOrdering(left) && knownOrdering(right);
   if (
-    !areComplete(left, right) ||
-    (left.kind !== "none" &&
-      right.kind !== "none" &&
-      !isComplex(left) &&
-      !isComplex(right) &&
-      !["+", "-", "/", "//", "**"].includes(operator))
+    !mixedSet &&
+    (!areComplete(left, right) ||
+      (left.kind !== "none" &&
+        right.kind !== "none" &&
+        !isComplex(left) &&
+        !isComplex(right) &&
+        !["+", "-", "/", "//", "**"].includes(operator)))
   )
     return refuse(`'${operator}' between ${one} and ${other} is not supported`, at);
   if (operator === "+" && ["str", "list", "tuple"].includes(one))
@@ -248,7 +250,7 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   if (left.kind === "cell" && right.kind === "cell") {
     const seen = new Set<Value>();
     while (left.kind === "cell" && right.kind === "cell") {
-      if (seen.has(left)) return raise("RecursionError", "maximum recursion depth exceeded in comparison", at);
+      if (seen.has(left)) return recursionError(run, at, "maximum recursion depth exceeded in comparison");
       seen.add(left);
       const a: Value | undefined = left.bindings.get(left.key),
         b: Value | undefined = right.bindings.get(right.key);
@@ -313,6 +315,8 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
     : (trySide(left, own, right) ?? trySide(right, reflected, left));
   if (special) return special;
   if (operator !== "==" && operator !== "!=") {
+    left = setPayload(left);
+    right = setPayload(right);
     if (isSet(left) && isSet(right)) {
       const [a, b] = operator.startsWith("<") ? [left, right] : [right, left];
       return bool((operator.length === 2 || a.cells.size < b.cells.size) && allKeysIn(run, a, b, at));
@@ -365,7 +369,7 @@ function itemsCompared(
     return !other || !isKnownTrue(run, isItem(run, item, other, at), at);
   };
   const index = left.findIndex(differs);
-  if (index >= 0 && index < right.length) return comparison(run, operator, left[index]!, right[index]!, at);
+  if (index >= 0 && index < right.length) return compareItems(run, operator, left[index]!, right[index]!, at);
   return comparison(run, operator, int(left.length), int(right.length), at);
 }
 
@@ -444,9 +448,21 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
 
+/** Nested builtin containers recurse without entering a Python function.
+ * Do not assume a repeated pair is a cycle: __eq__ may mutate either side. */
+function compareItems(run: Evaluator, op: ComparisonOperator, left: Value, right: Value, at: Node): Value {
+  try {
+    return comparison(run, op, left, right, at);
+  } catch (error) {
+    if (isStackOverflow(error) && (left.kind === "dict" || isSequence(left)))
+      return recursionError(run, at, "maximum recursion depth exceeded in comparison");
+    throw error;
+  }
+}
+
 /** Whether `value` is this item: the same object is, also a NaN. */
 export const isItem = (run: Evaluator, item: Value, value: Value, at: Node): Value =>
-  item === value ? bool(true) : comparison(run, "==", item, value, at);
+  item === value ? bool(true) : compareItems(run, "==", item, value, at);
 
 const allEqual = (run: Evaluator, left: readonly Value[], right: readonly Value[], at: Node): Scalar =>
   left.reduce<Scalar>((all, item, index) => {
