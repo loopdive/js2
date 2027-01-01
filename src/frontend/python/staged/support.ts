@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
 import { islice, zipLongest } from "./standard/iterator-adapters.js";
+import { pathOperation } from "./standard/fileutils.js";
 import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
 import { resolveAddress } from "./standard/resolver.js";
@@ -156,6 +157,8 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
             !!machine.fn?.properties.has("iterable_coroutine")),
       );
     },
+    _path_normpath: (args, at) => pathOperation(run(), args, at, false),
+    _path_splitroot_ex: (args, at) => pathOperation(run(), args, at, true),
     islice: (args, at) => islice(run(), args, at),
     zip_longest: (args, at) => zipLongest(run(), args, at),
     suspension_type: ({ values: [name] }, at) => suspensionType(run(), nameIn(name, at)),

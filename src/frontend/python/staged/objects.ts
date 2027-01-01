@@ -263,8 +263,7 @@ export function scalarClass(run: Evaluator, name: "int" | "str" | "bytes"): Clas
   return base;
 }
 
-/** type.__dict__ exposes unbound descriptors. Never synthesize missing builtins as absent keys. */
-export function typeNamespace(run: Evaluator): Instance {
+function annotationsDescriptor(run: Evaluator): Instance {
   const descriptor: Instance = new Instance(
     classWith(run, "getset_descriptor", {
       __get__: takes([1, 2], (run, [owner], at) =>
@@ -273,12 +272,27 @@ export function typeNamespace(run: Evaluator): Instance {
     }),
   );
   descriptor.cells.set("__name__", { kind: "str", value: "__annotations__" });
+  return descriptor;
+}
+
+/** ABC hooks test membership in each MRO entry's own namespace. Builtin
+ * type records are partial, so only report absence for known protocols. */
+export function typeNamespace(run: Evaluator, owner: Value = run.type.builtin!): Instance {
+  const base = owner === run.type.builtin ? run.type : run.builtinBases.get(owner);
+  const own = (name: string, at: Node) => {
+    if (base === run.type && name === "__annotations__") return annotationsDescriptor(run);
+    const value = base?.cells.get(name);
+    if (value) return value;
+    // None of the intrinsic Python types implements the filesystem protocol.
+    if (name === "__fspath__") return undefined;
+    return refuse(`${base?.name ?? typeName(owner)}.__dict__['${name}'] is not supported`, at);
+  };
   return new Instance(
     classWith(run, "mappingproxy", {
+      __contains__: takes(2, (_, [, key], at) => bool(own(nameIn(key, at), at) !== undefined)),
       __getitem__: takes(2, (_, [, key], at) => {
         const name = nameIn(key, at);
-        if (name === "__annotations__") return descriptor;
-        return run.type.cells.get(name) ?? refuse(`type.__dict__['${name}'] is not supported`, at);
+        return own(name, at) ?? raise("KeyError", "'" + name + "'", at);
       }),
     }),
   );
