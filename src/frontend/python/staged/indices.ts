@@ -6,6 +6,19 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { int, type Slice, typeName, type Value } from "./values.js";
 
+type Text = Extract<Value, { kind: "str" }>;
+const indexed = new WeakMap<Text, string | readonly string[]>();
+
+/** UTF-16 indices already count Python characters unless the text contains
+ * a surrogate pair. Amortize repeated indexing over the immutable value. */
+export function lettersOf(text: Text): string | readonly string[] {
+  const prior = text.value.length >= 64 ? indexed.get(text) : undefined;
+  if (prior !== undefined) return prior;
+  const letters = /[\u{10000}-\u{10ffff}]/u.test(text.value) ? [...text.value] : text.value;
+  if (text.value.length >= 64) indexed.set(text, letters);
+  return letters;
+}
+
 /** Py_ssize_t on the 32-bit Python target. Slice endpoints are clipped separately. */
 export const MAX_SSIZE = 0x7fff_ffff;
 export function ssize(n: number, at: Node, message = "Python int too large to convert to C ssize_t"): number {

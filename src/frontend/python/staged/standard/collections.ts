@@ -4,7 +4,8 @@ import {
   USER_DICT,
   USER_LIST,
   MAPPING_EQUAL,
-  MAPPING_UPDATE,
+  MAPPING_GET,
+  MUTABLE_MAPPING_METHODS,
 } from "../../../../stdlib/generated/python-collections.js";
 import { ASYNC_ABC } from "../../../../stdlib/generated/python-async-abc.js";
 import { DEQUE } from "./deque.js";
@@ -104,13 +105,14 @@ class Mapping(metaclass=_Question):
     def values(self):
         return [self[key] for key in self]
 
+${MAPPING_GET}
 ${MAPPING_EQUAL}
 
 class MutableMapping(Mapping):
     @staticmethod
     def _holds(value):
         return isinstance(value, dict)
-${MAPPING_UPDATE}
+${MUTABLE_MAPPING_METHODS}
 
 
 class Sequence(metaclass=_Question):

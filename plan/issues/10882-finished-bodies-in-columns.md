@@ -56,7 +56,10 @@ Acceptance: same bytes, no slower, one walk of the alias chain.
 
 ## Result
 
-- Byte identity: 805 programs same as main, also with every single body stored (`STORED_TOGETHER = 1`).
-- axios 1 with Node's http (`quick-build`, 42.5 MB): same bytes, peak 5,362 -> 4,951 MB, 496 -> 498 s. Both ran at the
-  same time.
-- `tests/issue-10882.test.ts`.
+- jsdom 30.0.1 compiles as a whole package for the first time: 2,287 s and 171 MB with `quick-build` at a heap limit of
+  11.3 GB (2027-01-01). V8 loads it. Its start then needs more of Node (issue 10926).
+- Byte identity: 805 programs same as main, also with every single body stored (`STORED_TOGETHER = 1`). Only quick
+  standalone builds with functions of 4,096 locals or more have other bytes.
+- axios 1 with Node's http (`quick-build`, 42.5 MB): same bytes, peak 5,362 -> 4,951 MB, 496 -> 498 s, before step 3.
+  Both ran at the same time.
+- `tests/issue-10882.test.ts`, `tests/issue-10402-large-reference-frames.test.ts`.

@@ -80,7 +80,7 @@ import { LINECACHE, WARNINGS } from "./warnings.js";
 import { CONTEXT_MANAGERS } from "../../../../stdlib/generated/python-contextlib.js";
 import { FUTURE_FEATURES } from "../../../../stdlib/generated/python-collections.js";
 import { BINASCII } from "./binascii.js";
-import { TOOLS } from "./tools.js";
+import { NUMBERS, TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
 
 /** These extensions may be absent from the guest. Explicit sources and native bindings take precedence. */
@@ -88,6 +88,8 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_testinternalcapi",
   "_abc",
   "msvcrt",
+  "nt",
+  "pwd",
   "_winapi",
   "fcntl",
   "_posixsubprocess",
@@ -276,6 +278,12 @@ export const STANDARD: StagedLibrary = {
   kernels: [CLOCKS],
 };
 
+/** Let a supplied numbers.py provide the full ABC hierarchy. Standalone programs
+ * without a standard library still have the built-in numeric predicates. */
+const numericPredicates = { name: "numbers.py", text: NUMBERS };
+export const defaultSource = (name: string): SourceFile | undefined =>
+  name === "numbers" ? numericPredicates : ORIGINALS.get(name);
+
 /** The remaining bundled sources run as user Python so their exceptions reach their callers. */
 export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, SourceFile>([
   ["__future__", { name: "__future__.py", text: FUTURE_FEATURES }],
@@ -359,7 +367,7 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
     "io",
     {
       name: "io.py",
-      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, StringIO, UnsupportedOperation\nfrom builtins import open\n",
+      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, IncrementalNewlineDecoder, StringIO, UnsupportedOperation\nfrom builtins import open\n",
     },
   ],
   ["_struct", { name: "_struct.py", text: STRUCT_TYPES }],
