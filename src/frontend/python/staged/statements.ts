@@ -130,6 +130,8 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
       scope.statement = current = statement;
       if (run.operands) run.operands.length = base;
       run.residual.position = run.lineOf(scope, statement);
+      if (run.monitorLine && (index ? statements[index - 1] : previous)?.position.line !== statement.position.line)
+        run.monitorLine(scope, statement);
       if (statement.kind in CONTROL) {
         const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
           run,

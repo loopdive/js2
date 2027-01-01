@@ -27,12 +27,22 @@ import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { importByName } from "./imports.js";
-import { descriptorOf } from "./descriptors.js";
-import { indexOf } from "./items.js";
+import { indexOf, itemOf } from "./items.js";
 import { machineOf } from "./suspension.js";
 import { suspensionDirectory } from "./function-attributes.js";
 import { anext, asyncIterator } from "./resumable.js";
-import { bufferIterator, counting, gathered, iteratorOf, iterValue, nextValue, valuesOf } from "./iteration.js";
+import {
+  bufferIterator,
+  callableIterator,
+  collect,
+  counting,
+  gathered,
+  isCallable,
+  iteratorOf,
+  iterValue,
+  nextValue,
+  valuesOf,
+} from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
@@ -387,12 +397,14 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   list: takes([0, 1], (run, [values], at) => {
     if (values?.kind === "list") return run.callMethod(values, "copy", [], at);
     if (values?.kind === "iterator" && values.all) return values.all(at);
-    return new ListObject(values ? run.iterate(values, at) : []);
+    return new ListObject(values ? collect(run, values, at) : []);
   }),
   tuple: takes([0, 1], (run, [values], at) => tuple(values ? run.iterate(values, at) : [])),
   aiter: takes(1, (run, [value], at) => asyncIterator(run, value!, at)),
   anext: takes([1, 2], (run, [value, otherwise], at) => anext(run, value!, otherwise, at)),
-  iter: takes(1, (run, [values], at) => iterValue(run, values!, at)),
+  iter: takes([1, 2], (run, [values, sentinel], at) =>
+    sentinel ? callableIterator(run, values!, sentinel, at) : iterValue(run, values!, at),
+  ),
   next: takes([1, 2], (run, [iterator, otherwise], at) => nextValue(run, iterator!, at, otherwise)),
   __import__: takes(1, importByName, "fromlist", "level"),
   sorted: takes(
@@ -405,12 +417,20 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     const custom = run.special(values!, "__reversed__", [], at);
     if (custom) return custom;
     if (isBuffer(values!)) return bufferIterator(run, values, at, true);
-    if (!isSequence(values!) && values!.kind !== "range")
-      return refuse(`reversed() of a ${typeName(values!)} is not supported`, at);
-    // The items at that time, which a loop can have changed.
-    const itemsAt = (node: Node) => (isSequence(values!) ? itemsOf(values, node) : run.iterate(values!, node));
-    const { length } = itemsAt(at);
-    return counting(run, "reversed", (index, node) => itemsAt(node)[length - 1 - index], undefined, values);
+    if (values?.kind === "range") {
+      const reverse = itemOf(run, values, { kind: "slice", start: NONE, stop: NONE, step: int(-1) }, at);
+      return iteratorOf(run, reverse, at);
+    }
+    if (!values || !isSequence(values)) return refuse(`reversed() of a ${typeName(values!)} is not supported`, at);
+    const { length } = itemsOf(values, at);
+    return counting(
+      run,
+      values.kind === "list" ? "list_reverseiterator" : "reversed",
+      (index, node) => itemsOf(values, node)[length - 1 - index],
+      undefined,
+      values,
+      length,
+    );
   }),
   enumerate: takes(
     [1, 2],
@@ -488,14 +508,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     deleteAttribute(run, object!, name(attribute, at), at);
     return NONE;
   }),
-  callable: takes(1, (_, [value]) =>
-    bool(
-      descriptorOf(value)?.role === "staticmethod" ||
-        (value?.kind === "instance"
-          ? value.type.find("__call__") !== undefined
-          : ["function", "method", "builtin", "class", "generic"].includes(value!.kind)),
-    ),
-  ),
+  callable: takes(1, (_, [value]) => bool(isCallable(value!))),
   compile: compileBuiltin,
   locals: takes(0, (_, __, at) => refuse("locals requires the calling scope", at)),
   globals: takes(0, (_, __, at) => refuse("globals requires the calling scope", at)),

@@ -226,6 +226,8 @@ export interface FunctionDefinition extends Node, DefinitionName {
   readonly isAsync?: boolean;
   /** Python writes it, for whoever uses it. Its code can need more than the types have. */
   readonly isWritten?: boolean;
+  /** An `__eq__` that returns None where the program returns `NotImplemented` (`own-equality.ts`). */
+  readonly canPass?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {

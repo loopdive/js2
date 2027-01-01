@@ -23,6 +23,8 @@ export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMetho
 function isAnswered(method: ArrayMethod, array: ts.Expression, args: Arguments, known: KnownTypes): boolean {
   if (isVisiting(method)) return args.length <= mostArguments(method) && isOwnCallback(args, known);
   if (isSearching(method)) return args.length > 0 && areBounds(args.slice(1), 1, known);
+  if (method === "sort")
+    return args.length > 0 ? args.length === 1 && isOwnCallback(args, known) : holdsTexts(array, known);
   if (method === "slice") return areBounds(args, 2, known);
   if (method === "join") return args.length <= 1 && areOnly(args, isSeparator, known) && holdsTexts(array, known);
   // An array gives its elements, and any other object might do so too (`Symbol.isConcatSpreadable`).
