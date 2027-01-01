@@ -2,13 +2,22 @@
 /** #10899: a field that only a constructor fills has one value, and small functions over lists are copied into loops. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { functionContents } from "../src/ir/analysis/function-contents.js";
+import { isLoop } from "../src/ir/core/node-questions.js";
+import { forEachInstrDeep } from "../src/ir/core/nodes.js";
+import * as hoisting from "../src/ir/passes/hoist-invariants.js";
 import * as steady from "../src/ir/passes/steady-fields.js";
 import { engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 const TIMEOUT = { timeout: 120_000 };
 
 /** The fields whose reads are marked, and the functions that each function calls once small ones are copied. */
-const found = { steady: new Set<string>(), other: new Set<string>(), calls: new Map<string, readonly string[]>() };
+const found = {
+  steady: new Set<string>(),
+  other: new Set<string>(),
+  calls: new Map<string, readonly string[]>(),
+  /** The fields that loops still read, when what stays the same has left them. */
+  inLoops: new Set<string>(),
+};
 const { steadyFields } = steady;
 vi.spyOn(steady, "steadyFields").mockImplementation((functions) => {
   const marked = steadyFields(functions);
@@ -22,6 +31,18 @@ vi.spyOn(steady, "steadyFields").mockImplementation((functions) => {
     );
   }
   return marked;
+});
+
+const { hoistInvariants } = hoisting;
+vi.spyOn(hoisting, "hoistInvariants").mockImplementation((...args) => {
+  const fn = hoistInvariants(...args);
+  for (const { instrs } of fn.blocks)
+    for (const root of instrs)
+      forEachInstrDeep(root, (loop) => {
+        if (!isLoop(loop)) return;
+        forEachInstrDeep(loop, (each) => void (each.kind === "class.get" && found.inLoops.add(each.fieldName)));
+      });
+  return fn;
 });
 
 beforeEach(() => {
@@ -150,6 +171,49 @@ describe("#10899 small functions over lists", TIMEOUT, () => {
     // What is left are the two `run`, of which one runs for each class. Without the rule there are six.
     expect(methods.at(-1)![1].filter((name) => name === "<anonymous-function>")).toHaveLength(2);
     expect([...found.steady]).toContain(".items");
+  });
+
+  const SUM = `
+    List.prototype.total = function () {
+      var s = 0;
+      for (var i = 0; i < this.size(); i++) s = s * 31 + this.at(i).v | 0;
+      return s;
+    };
+    var lists = [];`;
+
+  it("find the list once in front of the loop", async () => {
+    await answersAsEngine(`${LISTS}${SUM}
+      function test() {
+        lists.push(new List(), new List());
+        for (var i = 0; i < 20; i++) lists[i % 2].add(new Item(i));
+        return lists[0].total() + ";" + lists[1].total();
+      }`);
+    expect([...found.inLoops]).not.toContain(".items");
+  });
+
+  it("find it in each round if it may be another one", async () => {
+    await answersAsEngine(`${LISTS}${SUM}
+      List.prototype.move = function () {
+        var s = "";
+        for (var i = 0; i < this.size(); i++) { s += this.at(i).v; if (i === 3) this.items = [new Item(7), new Item(8)]; }
+        return s;
+      };
+      function test() {
+        lists.push(new List(), new List());
+        for (var i = 0; i < 20; i++) lists[i % 2].add(new Item(i));
+        return lists[0].move() + ";" + lists[0].total() + ";" + lists[1].move();
+      }`);
+    expect([...found.inLoops]).toContain(".items");
+  });
+
+  it("fail where the program does", async () => {
+    await answersAsEngine(`${LISTS}${SUM}
+      function total(list) { try { return list.total(); } catch (e) { return e instanceof TypeError; } }
+      function test() {
+        lists.push(new List(), null, undefined, new List());
+        lists[3].items.push(new Item(1), null, new Item(2));
+        return lists.map(total).join();
+      }`);
   });
 
   it("see a list that grows while the loop runs", async () => {

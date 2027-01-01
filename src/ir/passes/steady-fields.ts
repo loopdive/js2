@@ -55,7 +55,7 @@ function openingsIn(buffer: Buffer, types: ReadonlyMap<IrValueId, IrType>): read
   };
   for (const instr of buffer) {
     const filled = filledBy(instr);
-    for (const value of collectUses(instr, { deep: true })) {
+    for (const value of open.size > 0 ? collectUses(instr, { deep: true }) : []) {
       const opening = open.get(value);
       if (!opening || opening === filled) continue;
       if (isViewOf(opening.creation.shape, instr)) {

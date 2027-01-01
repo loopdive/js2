@@ -5,11 +5,11 @@
  *     for (; i < size; ) sum += Math.sin(k + 1) * i;
  *     →   n = size; r = 0 < n ? Math.sin(k + 1) : 0; for (; i < n; ) sum += r * i;
  *
- * The first thing a loop does runs in any case, so a read that could fail may move from there. From elsewhere only a read
- * moves that cannot fail, because the loop may end before it, and costly calls move together with the question
- * whether the loop runs at all (the native number formatter has no observable effects). What only one arm
- * of a branch needs stays there. Cheap arithmetic is copied for what moves, and stays otherwise: engines move it on their
- * own, and in front of the loop each result would need a local.
+ * The first thing a loop does runs in any case, so a read or a cast that could fail may move from there. From elsewhere
+ * only a read moves that cannot fail, because the loop may end before it, and costly calls move together with the
+ * question whether the loop runs at all (the native number formatter has no observable effects). What only one arm of a
+ * branch needs stays there. Cheap arithmetic is copied for what moves, and stays otherwise: engines move it on their own,
+ * and in front of the loop each result would need a local.
  */
 import { writesMemory, type IrEffects } from "../analysis/effects.js";
 import { isRemainderCall } from "../analysis/integer-divisions.js";
@@ -18,7 +18,7 @@ import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { neverFails, receiverOf, type Definitions } from "../analysis/speculation.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
-import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
+import { calledIntrinsic, isView, suspendsFunction } from "../core/node-questions.js";
 import { asValueId, type IrConst, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { asVal, type IrType } from "../core/types.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
@@ -70,6 +70,12 @@ export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFuncti
 /** It only moves together with the question whether the loop runs: it is slow, or the address may be none. */
 const needsFirstPass = ({ kind }: IrInstr): boolean =>
   kind === "intrinsic" || kind === "memory.load" || kind === "call" || kind === "if" || kind === "string.concat";
+
+/** Whether it only turns a value into a reference of some type, which runs no code of the program. */
+const isReferenceView = (instr: IrInstr): boolean =>
+  isView(instr) &&
+  (instr.resultType?.kind === "class" ||
+    ["externref", "ref", "ref_null"].includes(asVal(instr.resultType!)?.kind ?? ""));
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
@@ -197,6 +203,8 @@ class LoopInvariants {
 
   private mayRunEarly(instr: IrInstr): boolean {
     if (instr.kind === "memory.load" || neverFails(instr, this.definitions)) return true;
+    // (#10899) The cast to a class traps for other objects.
+    if (isReferenceView(instr)) return this.certain;
     const receiver = receiverOf(instr);
     return receiver !== undefined && (this.certain || this.present.has(receiver));
   }
