@@ -47,7 +47,9 @@ it("returns the global itself and reads its own intrinsics in a fresh context", 
     const a=vm.createContext(vm.constants.DONT_CONTEXTIFY);
     const b=vm.createContext(vm.constants.DONT_CONTEXTIFY);
     if(!vm.isContext(a) || !vm.isContext(b) || vm.isContext({}))return 1;
-    if(vm.runInContext("this",a)!==a||a===b)return 2;
+    if(vm.runInContext("this",a)!==a||vm.runInContext("globalThis",a)!==a||a===b)return 2;
+    const shadow=vm.createContext({globalThis:42});
+    if(vm.runInContext("globalThis",shadow)!==42)return 6;
     const name="Object";
     const other=vm.runInContext(name,a);
     if(other===Object||other===vm.runInContext(name,b)||other!==a.Object)return 3;
@@ -55,6 +57,112 @@ it("returns the global itself and reads its own intrinsics in a fresh context", 
     return vm.runInContext(name,a)===21&&b.Object!==21?4:5;
   `);
   expect(run()).toBe(4);
+});
+
+it("contextifies objects in place without touching their descriptors or prototype", async () => {
+  const run = await program(`
+    const box = Object.freeze({ n: 1 });
+    const child = Object.create(box);
+    if (vm.createContext(box) !== box || vm.createContext(box) !== box) return 1;
+    if (!vm.isContext(box) || vm.isContext(child) || Object.keys(box).join() !== "n") return 2;
+    const a=vm.createContext(), b=vm.createContext(undefined), list=[];
+    if(a===b || !vm.isContext(a) || !vm.isContext(b) || vm.createContext(list)!==list) return 3;
+    try { vm.createContext("bad"); } catch (e) {
+      return e instanceof TypeError && e.code === "ERR_INVALID_ARG_TYPE" ? 4 : 5;
+    }
+    return 6;
+  `);
+  expect(run()).toBe(4);
+});
+
+it("validates the object supplied to isContext and visits nested context creation", async () => {
+  const run = await program(`
+    if(!vm.isContext(vm.createContext([])) || vm.isContext([]))return 1;
+    let caught=0;
+    for(const value of [3,null,undefined,true,"string",Symbol("s")]){
+      try { vm.isContext(value); }
+      catch(e){ if (e instanceof TypeError && e.code==="ERR_INVALID_ARG_TYPE") caught++; }
+    }
+    return caught;
+  `);
+  expect(run()).toBe(6);
+});
+
+it("resolves strict stores against the live global and throws in the script realm", async () => {
+  const run = await program(`
+    const box={x:1}, ctx=vm.createContext(box);
+    if(vm.runInContext('"use strict"; x = 5',ctx)!==5 || box.x!==5)return 1;
+    try{vm.runInContext('"first"; "use strict"; missing = 7',ctx); return 2;}
+    catch(e){if(e.name!=="ReferenceError" || e instanceof ReferenceError || "missing" in box)return 3;}
+    if(vm.runInContext('x = 2; "use strict"; other = 1',ctx)!==1 || box.other!==1)return 8;
+    box.x=5;
+    Object.freeze(box);
+    if (vm.runInContext('"use strict"; x = 8',ctx)!==8 || box.x!==5 || vm.runInContext('x',ctx)!==5) return 4;
+    const locked=vm.createContext(Object.freeze({x:1}));
+    try{vm.runInContext('"use strict"; x = 5',locked); return 5;}
+    catch(e){return e.name==="TypeError" && !(e instanceof TypeError) ? 6 : 7;}
+  `);
+  expect(run()).toBe(6);
+});
+
+it("uses the same realm across vm methods and reads the current sandbox", async () => {
+  const run = await program(`
+    const obj = {x: 1}, ctx = vm.createContext(obj);
+    if (vm.runInContext("x;", ctx)!==1) return 1;
+    obj.x = 2;
+    if(vm.runInContext("x",ctx)!==2 || vm.runInContext("y = 3",ctx)!==3 || obj.y!==3) return 2;
+    delete obj.y;
+    if (vm.runInContext("y",ctx)!==3 || vm.runInNewContext("y",obj)!==3 || "y" in obj) return 9;
+    vm.runInNewContext("z = 14",obj);
+    delete obj.z;
+    if (vm.runInContext("z",ctx)!==14) return 10;
+    const a=vm.runInContext("({})",ctx);
+    if (vm.createContext(ctx)!==obj) return 3;
+    const b=vm.runInNewContext("({})",obj);
+    const other=vm.createContext({});
+    const c=vm.runInContext("({})",other);
+    if (Object.getPrototypeOf(a)!==Object.getPrototypeOf(b)) return 4;
+    if (Object.getPrototypeOf(a)===Object.getPrototypeOf(c) || a instanceof Object) return 5;
+    try { vm.runInContext("x", {x: 42}); } catch (e) {
+      return e.code === "ERR_INVALID_ARG_TYPE" ? 6 : 7;
+    }
+    return 8;
+  `);
+  expect(run()).toBe(6);
+});
+
+it("observes accessors in order, preserves exceptions and builds the result in the receiving realm", async () => {
+  const run = await program(`
+    let reads=0, writes=0, last="";
+    const marker = {};
+    const obj = {
+      set x(value){ writes++; last=value; },
+      get x(){ reads++; return last; },
+      set bad(value){ throw marker; }
+    };
+    const ctx = vm.createContext(obj);
+    const values=vm.runInContext('x = "first"; [x, x = "second", x]',ctx);
+    if (values instanceof Array || values.join()!=="first,second,second") return 1;
+    if (writes!==2 || reads!==2) return 2;
+    try { vm.runInContext("bad = 12",ctx); } catch(e) { return e===marker ? 3 : 4; }
+    return 5;
+  `);
+  expect(run()).toBe(3);
+});
+
+it.each(["this", "globalThis"])("does not expose the private realm through %s", async (name) => {
+  const run = await program(`const ctx=vm.createContext({}); return vm.runInContext("${name}",ctx);`);
+  expect(run).toThrow(WebAssembly.RuntimeError);
+});
+
+it.each(["secret", "x = 1; [secret]"])("cannot resolve a caller binding in %s", async (code) => {
+  const run = await program(`
+    const secret=42, ctx=vm.createContext({});
+    try { vm.runInContext(${JSON.stringify(code)},ctx); }
+    catch (e) { return e.name==="ReferenceError" && !(e instanceof ReferenceError) ? 1 : 2; }
+    return 3;
+  `);
+  expect(run()).toBe(1);
 });
 
 it("does not evaluate arbitrary dynamic scripts against the caller's global", async () => {
@@ -111,9 +219,9 @@ it.each([
 it.each([
   "vm.runInContext('this', box, {timeout: 1})",
   "vm.constants.DONT_CONTEXTIFY",
-  "vm.createContext({})",
+  "vm.createContext({}, {name: 'x'})",
   "vm.runInContext('this', box)",
-])("refuses calls outside the supported fresh-global form %s", async (use) => {
+])("refuses unsupported options or contexts %s", async (use) => {
   const source = `import vm from "vm"; vm.isContext({}); ${use}`;
   await expect(withNodeModules({ files: { "user.js": source } })).rejects.toThrow("vm");
 });
