@@ -17,6 +17,8 @@ export function beginFile(name: string): void {
   for (const hooks of [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll] as any[])
     hooks.length = 0;
 }
+/** What returns.js saw, by the name of the function. */
+export const returned = new Map<string, any>();
 export const fileName = (): string => currentFile;
 export function register(name: string, body: any): void {
   __upstreamRegister(currentFile + ${JSON.stringify(FILE_END)} + currentGroups.concat(String(name)).join(" > "), body);

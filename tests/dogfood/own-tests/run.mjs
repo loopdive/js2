@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // Runs a package's own unit tests, from its repository at the measured release, in Node and compiled by js2. Node says
-// which tests count: one that fails there fails for a reason of this setup.
+// which tests count: one that fails there fails for a reason of this setup. `--types` also checks what the package's
+// functions return against its type definitions (`types.mjs`), in a report of its own: it changes the test files' imports.
 //
-//   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--json]
+//   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--types] [--json]
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,6 +15,7 @@ import { parseArgs } from "node:util";
 import { compileProjectInWorker, summarizeUpstreamRuns, writeUpstreamReport } from "../upstream-suite-runner.mjs";
 import { announcementOf, setupOwnTests } from "./checkout.mjs";
 import { FILE_END, REGISTRY_EXPORTS, REGISTRY_IN_NODE_SOURCE, REGISTRY_SOURCE } from "./registry.mjs";
+import { RETURNS, checkReturns, definitionsOf } from "./types.mjs";
 
 const PINS = JSON.parse(readFileSync(join(import.meta.dirname, "packages.json"), "utf8"));
 export const hasOwnTests = (name) => Object.hasOwn(PINS, name);
@@ -46,7 +48,8 @@ for (const name of Object.keys(all)) if (name.startsWith("test")) register(name,
 
 /** The last test of each program has to fail. Where it passes, the results of the program say nothing. */
 const CANARY = "a test that has to fail";
-const canary = (previous) => `${previous ? `import ${JSON.stringify(`../${previous}`)};\n` : ""}
+const canary = (previous, typed) => `${previous ? `import ${JSON.stringify(`../${previous}`)};\n` : ""}
+${typed ? `import { registerReturns } from "./returns.js";\nregisterReturns(${JSON.stringify(RETURNS)});` : ""}
 import { beginFile, register } from "./registry.ts";
 import { check, same } from "./checks.js";
 beginFile(${JSON.stringify(CANARY)});
@@ -54,7 +57,7 @@ register("", () => check(same({ a: [1] }, { a: [2] }), undefined, "as it has to"
 `;
 
 /** One program of all these test files. */
-export function writeProgram(root, files, { name, framework, registry }) {
+export function writeProgram(root, files, { name, framework, registry, typed = false }) {
   const frameworks = join(root, ".own-tests");
   const directory = join(frameworks, name);
   mkdirSync(directory, { recursive: true });
@@ -65,7 +68,7 @@ export function writeProgram(root, files, { name, framework, registry }) {
     writeFileSync(join(frameworks, announcementOf(file)), announcement(file, files[index - 1], framework));
     return `import "../${announcementOf(file)}";${registersItself ? `\nimport ${JSON.stringify(`../../${file}`)};` : ""}`;
   });
-  writeFileSync(join(frameworks, "canary.js"), canary(registersItself ? files.at(-1) : undefined));
+  writeFileSync(join(frameworks, "canary.js"), canary(registersItself ? files.at(-1) : undefined, typed));
   const source = `${lines.join("\n")}\nimport "../canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "../registry.ts";\n`;
   writeFileSync(join(directory, "entry.ts"), source);
   return { directory, source };
@@ -119,7 +122,7 @@ function failureOf({ compile, wasm }) {
 }
 
 /**
- * Runs the files as one program in the lane \`run\`. Where that gives no result, each half runs on its own, so a file
+ * Runs the files as one program in the lane `run`. Where that gives no result, each half runs on its own, so a file
  * that stops a whole program costs only itself.
  */
 async function runInHalves(files, run) {
@@ -130,10 +133,11 @@ async function runInHalves(files, run) {
   return [...(await runInHalves(files.slice(0, middle), run)), ...(await runInHalves(files.slice(middle), run))];
 }
 
-export async function runOwnTests(name, { quiet = false, only = "", nativeOnly = false } = {}) {
+export async function runOwnTests(name, { quiet = false, only = "", nativeOnly = false, typed = false } = {}) {
   const log = quiet ? () => {} : (line) => process.stderr.write(`[own tests] ${line}\n`);
   const pin = PINS[name];
-  const { root, version, testFiles, deferred } = setupOwnTests(name, pin);
+  const { root, base, version, testFiles, deferred } = setupOwnTests(name, pin);
+  const types = typed ? checkReturns({ root, base, name, testFiles }, definitionsOf(name)) : undefined;
   const selected = testFiles.filter((file) => !deferred.has(file) && file.includes(only));
   log(`${name}@${version}: ${selected.length} of ${testFiles.length} test files`);
 
@@ -144,6 +148,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
         name: `node-${programCount++}`,
         framework: pin.framework,
         registry: REGISTRY_IN_NODE_SOURCE,
+        typed,
       }).directory,
     );
     if (result.fatal) log(`Node, ${files.length} files: ${result.fatal.slice(0, 400)}`);
@@ -169,6 +174,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
             name: `js2-${programCount++}`,
             framework: pin.framework,
             registry: REGISTRY_SOURCE,
+            typed,
           });
           const result = await compileProjectInWorker({
             generatedRoot: directory,
@@ -199,7 +205,18 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
     programs: [...programs].map((result) => ({ result: { native: {}, ...result } })),
   });
   report.extraction.deferredFiles = Object.fromEntries(deferred);
-  const path = join(dirname(import.meta.dirname), "report", `own-tests-${name.replace("/", "__")}.json`);
+  if (types) {
+    const checks = report.results.tests.filter((test) => test.name.startsWith(RETURNS));
+    const count = (...statuses) => checks.filter((test) => statuses.includes(test.status)).length;
+    report.types = { ...types, passed: count("passed"), total: checks.length - count("harness-incompatible") };
+    const passed = nativeOnly ? "" : `${report.types.passed} of `;
+    log(`return values as ${types.from} declares them: ${passed}${report.types.total} functions that count`);
+  }
+  const path = join(
+    dirname(import.meta.dirname),
+    "report",
+    `own-tests-${name.replace("/", "__")}${typed ? ".types" : ""}.json`,
+  );
   writeUpstreamReport(path, report);
   log(`${report.summary.headline}\n  ${path}`);
   return report;
@@ -212,11 +229,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       package: { type: "string", multiple: true },
       only: { type: "string" },
       native: { type: "boolean" },
+      types: { type: "boolean" },
       json: { type: "boolean" },
     },
   });
   for (const name of values.package ?? ownTestNames) {
-    const report = await runOwnTests(name, { only: values.only, nativeOnly: values.native });
+    const report = await runOwnTests(name, { only: values.only, nativeOnly: values.native, typed: values.types });
     if (values.json) console.log(JSON.stringify(report));
   }
 }
