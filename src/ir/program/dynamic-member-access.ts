@@ -13,6 +13,7 @@
  */
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { literalStringText } from "../core/node-questions.js";
+import { whereDenseLength } from "./dense-lengths.js";
 import { probeElement, probeRead, probeStringKey, type ReadProbe } from "./dynamic-read-probes.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -414,13 +415,34 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   const site = readSite(b, member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, result);
+  const read: Arm = (r) => constantKeyRead(b, member, constant, r);
+  return (constant.name === "length" ? arrayLengthOr(b, member, read) : read)(result);
+}
+
+/** (#10877) The read of `length`: an array's is a data property of its own, which a dense one holds as a number. */
+function arrayLengthOr(b: MemberAccessBuilders, member: MemberGet, other: Arm): Arm {
+  if (!b.objects.realmFamilies.has("array") || !b.kindsOf(member.recv).includes("object") || forcesMiss()) return other;
+  const boxed =
+    (length: Arm): Arm =>
+    (r) => {
+      const number = b.fresh();
+      return [...length(number), b.intrinsic(member, "js.number.box", [number], r)];
+    };
+  return whereDenseLength(b, member.recv, boxed, other, b.carrier);
+}
+
+/** The read of a constant key, whose rarer receivers a shared function may take. */
+function constantKeyRead(
+  b: MemberAccessBuilders,
+  member: MemberGet,
+  constant: ConstantKey,
+  result: IrValueId,
+): IrInstr[] {
   const { name, prelude, key } = constant;
-  if (sharesNamed(b, member.recv, name)) {
-    const ordinary: Arm = (r) => [...prelude, ...constantRead(b, { ...member, key }, name, r, ["object"])];
-    const shared: Arm = (r) => [sharedNamedCall(member, { access: "read", name }, [member.recv], r)];
-    return ordinaryOr(b, member, ordinary, shared, result);
-  }
-  return namedRead(b, member, constant, result);
+  if (!sharesNamed(b, member.recv, name)) return namedRead(b, member, constant, result);
+  const ordinary: Arm = (r) => [...prelude, ...constantRead(b, { ...member, key }, name, r, ["object"])];
+  const shared: Arm = (r) => [sharedNamedCall(member, { access: "read", name }, [member.recv], r)];
+  return ordinaryOr(b, member, ordinary, shared, result);
 }
 
 /** The quick read that most likely finds the property `name` of `recv`, where one is worth a try. */
