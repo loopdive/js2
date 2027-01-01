@@ -63,9 +63,11 @@ test.
 
 ## Result
 
-24 processes of each, interleaved, 2027-01-01 against main fa140b988e: EarleyBoyer 5 to 6 % faster (-5.0 ±2.3 % and -6.1 ±1.8 % in two
-builds of the same code), its module 340,316 to 338,344 bytes. Richards, DeltaBlue, Crypto, RayTrace, Splay, NavierStokes and Box2D: the
+30 processes of each, interleaved, 2027-01-01 against main fa140b988e: EarleyBoyer 5.6 ±1.5 % faster, its module 340,316 to
+338,006 bytes. Richards, DeltaBlue, Crypto, RayTrace, Splay, NavierStokes and Box2D: the
 same bytes.
+
+Loops over `arguments[i]` that turn a list or an object into a text trapped on main, and now answer as node does.
 
 Tried without gain: answering a missing position without asking the prototype where none can have elements (same module).
 
