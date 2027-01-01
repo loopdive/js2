@@ -167,7 +167,10 @@ ${FLAG_NEXT}
 
 def _simple_enum(etype, *, boundary=KEEP):
     def convert(cls):
-        return EnumType(cls.__name__, (etype,), cls.__dict__)
+        body = dict(cls.__dict__)
+        body.pop("__dict__", None)
+        body.pop("__weakref__", None)
+        return EnumType(cls.__name__, (etype,), body)
     return convert
 
 def _global_repr(self):

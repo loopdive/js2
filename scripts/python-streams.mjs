@@ -316,6 +316,13 @@ export function pythonStreams(archive, linesOf) {
         checked(files, "contextvars.py", "cf0d77b49a9cde369bb6fc3e5c3e51658e8878cb9dab64a883b70caa86119007"),
       ),
     ),
+    dispatch: generated(
+      source("SINGLE_DISPATCH", extract(functools, "def _c3_merge(", "# Descriptor version")),
+      source(
+        "UNWRAP",
+        extract(inspect, "def unwrap(", "# -------------------------------------------------- source code extraction"),
+      ),
+    ),
     dataclasses: generated(
       source(
         "DATACLASSES",

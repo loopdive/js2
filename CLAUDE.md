@@ -249,7 +249,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 - **One issue per PR.** Every code PR has its own issue file with the plan and
   the result. A larger effort keeps one parent issue that only lists children.
 - **Docs-only changes go in ONE open docs PR.** Docs-only means no `src/`,
-  `tests/`, `scripts/`, `.github/` or `benchmarks/` change. If a docs PR is
+  `packages/`, `tests/`, `scripts/`, `.github/` or `benchmarks/` change. If a docs PR is
   open (`gh pr list --state open --label docs`), push onto its branch. A code
   PR still carries its own issue-file edits.
 - **PR bodies link issues to the website, never bare `#NNNN`** (which
@@ -396,6 +396,21 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 **test262 conformance**: 39,379 / 48,232 (81.6 %)
 
 <!-- AUTO:conformance-end -->
+
+## Packages
+
+The compiler is moving from `src/` into packages of this repository, one each
+for the IR, every front end and every backend (project-lead decision,
+2027-01-01, #10820). [packages/README.md](packages/README.md) says how a
+package is declared and how a folder moves into one.
+
+- A file below `packages/` imports another package by its name
+  (`@loopdive/js2-core/ir/builder.js`). A file in `src/`, a test or a script
+  imports a package's file by its path.
+- `pnpm run check:package-imports` holds every import between packages to the
+  packages' manifests: `dependencies` and `exports`.
+- Move a folder with `node scripts/move-to-package.mjs`, never by hand. A
+  branch that was open during a move merges `main` and runs the same command.
 
 ## Codegen patterns
 

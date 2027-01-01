@@ -12,6 +12,7 @@
  * Outside of every `try` the level is 0 and nothing is counted: there an overflow ends the program either way.
  */
 import { guardedCycles } from "../../shared/contracts/guarded-cycles.js";
+import { STACK_DEEPER } from "../../shared/contracts/stack-depth-abi.js";
 import {
   atPosition,
   type BlockType,
@@ -82,7 +83,7 @@ export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(
     return new CountedFunction(fn, parameters, depth).withDepth(entries.get(index));
   });
   const deeper: WasmFunction<NeutralInstr> = {
-    name: "__stack_deeper",
+    name: STACK_DEEPER,
     typeIdx: indexPhysicalTypes(program.types).entries.length,
     locals: [{ name: "$own", type: I32 }],
     body: deeperBody(level, overflow, own ? LIMIT_ON_LIBRARY : LIMIT),

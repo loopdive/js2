@@ -56,7 +56,7 @@ jobs:
         run: |
           base=$(cat "$REFERENCE/commit" 2>/dev/null || true)
           if [ "$EVENT" = schedule ] && [ -n "$base" ] && git fetch -q --depth=1 origin "$base" \
-            && git diff --quiet "$base" HEAD -- src scripts/npm-corpus scripts/ir-census package.json pnpm-lock.yaml; then
+            && git diff --quiet "$base" HEAD -- src packages scripts/npm-corpus scripts/ir-census package.json pnpm-lock.yaml; then
             echo "Nothing changed since $base." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "measure=true" >> "$GITHUB_OUTPUT"
