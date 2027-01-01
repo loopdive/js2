@@ -8,23 +8,23 @@ import {
   objectIs,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD as O, OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { NeutralInstr, RecordFactory } from "../../../wasm/model/neutral-instructions.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { deferArrayTable } from "./array-reads.js";
 import { closedFieldInterface } from "./closed-projection.js";
 import { ordinaryAllocation } from "./record-allocation.js";
 import {
   type Block,
+  type RecordModule,
   exposeMap,
   functionRewriter,
   leaveRecord,
   mapReaders,
+  recordParent,
   profileProbe,
   type RewriteChildren,
 } from "./record-table-reads.js";
@@ -48,9 +48,7 @@ import type { NativeNumberSlots } from "./number-projection.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 /** Only the closed GC projection reaches this pass. Sites predict cost. All accesses still check the actual object. */
-export function compactRecords<
-  M extends PhysicalModuleStorage<NeutralInstr> & { readonly privateRecordReaders?: ReadonlySet<string> },
->(
+export function compactRecords<M extends RecordModule>(
   mod: M,
   slots: NativeReceiverSlots,
   access: PredicateAccess,
@@ -75,16 +73,8 @@ export function compactRecords<
   const guarded = profileProbe(fast, slots.object);
   if (!guarded) return old;
   const table = indexPhysicalTypes(mod.types).entries;
-  const parent = table[slots.object]?.definition;
-  if (
-    parent?.kind !== "struct" ||
-    parent.final ||
-    parent.superTypeIdx !== -1 ||
-    parent.fields.length < OBJECT_FIELD_COUNT
-  )
-    return old;
-  const props = parent.fields[O.props]?.type;
-  if (props?.kind !== "ref_null" || props.typeIdx !== slots.propMap) return old;
+  const parent = recordParent(table, slots);
+  if (!parent) return old;
   const string = table[slots.hashedString]?.definition;
   if (string?.kind !== "struct") return old;
   const tail = table.length,
@@ -116,13 +106,8 @@ export function compactRecords<
   const factory: RecordFactory = { state, initialize, object, record, createWithPrototype };
   const allocate = (prototype: number): NeutralInstr[] =>
     ordinary.choose(prototype, allocateRecord(d, prototype, undefined, factory));
-  const array = d.arrays && table[d.arrays.type]?.definition;
-  const deferredArray =
-    retireBeforeFlags && array?.kind === "struct" && array.final && array.superTypeIdx === d.object
-      ? d.arrays?.type
-      : undefined;
-  const readers = mapReaders(mod, d, deferredArray);
-  if (!readers || ![slots.findOwn, getter, fused, ...slots.initializers].every((i) => readers.has(i))) return old;
+  const maps = mapReaders(mod, d, retireBeforeFlags ? table : undefined);
+  if (!maps || ![slots.findOwn, getter, fused, ...slots.initializers].every((i) => maps.readers.has(i))) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const functions = [...mod.functions];
   const expand = functions.length,
@@ -145,12 +130,9 @@ export function compactRecords<
     string.fields.length,
   );
   if (d.shadows !== undefined) functions.push(shadowsData(d, record + 2));
-  const arrayExpand =
-    deferredArray !== undefined && distinctTypes(types, [deferredArray])
-      ? deferArrayTable(d, types, functions)
-      : undefined;
+  const arrayExpand = maps.deferArrays(types, functions);
   const rewrite = functionRewriter(functions, table);
-  for (const i of readers)
+  for (const i of maps.readers)
     rewrite(i, (fn, { params }) => exposeMap(fn, params.length, d, expand, children, arrayExpand));
   // objectHeader starts every compact object with flags = 0. Materialize
   // before an effective structural change can invalidate this fact. The

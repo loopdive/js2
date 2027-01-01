@@ -4,6 +4,9 @@
 // the record into an ordinary object, and an operation on two tables declines.
 import {
   i32Const as n,
+  globalGet,
+  miss,
+  eqz,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -14,7 +17,7 @@ import {
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD as O, OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -22,15 +25,18 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { codeRows, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
+import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
+import { deferArrayTable } from "./array-reads.js";
 
 const FIELD_READ = opNumber("record.get");
 const FIELD_READS = seek(["record.get"]);
 const FIELD_ACCESSES = seek(["record.get", "record.set"]);
 
 type Fn = WasmFunction<NeutralInstr>;
-
-const eqz = { op: "i32.eqz" } as const;
-const miss = { op: "br_if", depth: 0 } as const;
+export type RecordModule = PhysicalModuleStorage<NeutralInstr> & {
+  readonly privateRecordReaders?: ReadonlySet<string>;
+};
 
 export type RewriteChildren = (op: NeutralInstr, rewrite: (a: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
@@ -46,14 +52,8 @@ export type LiveRecord = Pick<NativeReceiverSlots, "object" | "state"> & {
 
 /** A miss exits the innermost block before publishing a value or invoking user code. */
 export function guardRecord(d: LiveRecord, receiver: number, owner: number, checkMap: boolean): NeutralInstr[] {
-  const receiverGuard: NeutralInstr[] = [
-    get(receiver),
-    objectIs(d.record),
-    eqz,
-    miss,
-    get(receiver),
-    objectAs(d.record),
-  ];
+  const ref = get(receiver);
+  const receiverGuard = [ref, objectIs(d.record), eqz, miss, ref, objectAs(d.record)];
   // Without a map test, the caller must prove a nonempty live shape. An
   // effective flags store first retires that shape. A type test alone is
   // insufficient since the object keeps its identity after materialization.
@@ -71,7 +71,7 @@ export function guardRecord(d: LiveRecord, receiver: number, owner: number, chec
 const extensible = (d: LiveRecord): NeutralInstr[] => [recordGet(d.object, O.flags), miss, ...realmReady(d)];
 
 const realmReady = (d: LiveRecord): NeutralInstr[] => [
-  { op: "global.get", index: d.state },
+  globalGet(d.state),
   n(BUILTIN_REALM_INITIALIZED),
   { op: "i32.ne" },
   miss,
@@ -92,52 +92,60 @@ export const functionRewriter =
     functions[index] = change(fn, types[fn.typeIdx]!.definition as FuncTypeDef);
   };
 
+/** Both projections start records with a null ordinary property table. */
+export function recordParent(table: readonly PhysicalTypeEntry[], slots: NativeReceiverSlots) {
+  const parent = table[slots.object]?.definition;
+  if (parent?.kind !== "struct" || parent.final || parent.superTypeIdx !== -1) return;
+  if (parent.fields.length < OBJECT_FIELD_COUNT) return;
+  const props = parent.fields[O.props];
+  return props?.mutable && props.type.kind === "ref_null" && props.type.typeIdx === slots.propMap ? parent : undefined;
+}
+
 /** Only reads of the actual property table need an escape. Count, prototype, flags and
  * nextSeq remain up to date, including during reentrant calls from user code. */
 export function mapReaders(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  d: Pick<NativeReceiverSlots, "object" | "grow" | "copyOwn">,
-  deferredArray?: number,
-): Set<number> | undefined {
+  d: NativeReceiverSlots,
+  closed?: readonly PhysicalTypeEntry[],
+) {
+  const array = d.arrays && closed?.[d.arrays.type]?.definition;
+  let eligible = array?.kind === "struct" && array.final && array.superTypeIdx === d.object;
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     for (const row of rowsOf(fn.body, FIELD_ACCESSES)) {
       const { op, operand, detail } = codeRows();
       if (detail[row] !== O.props) continue;
-      // Array is final. A typed access through the subtype would bypass the
-      // ordinary map barrier, so reject this plan if such an access appears.
-      if (operand[row] === deferredArray) return;
+      // Direct subtype access bypasses the ordinary barrier. Only arrays must stay eager.
+      if (operand[row] === d.arrays?.type) eligible = false;
       if (operand[row] !== d.object) continue;
       if (op[row] === FIELD_READ) readers.add(i);
       else if (!mayReplaceTable(d, i)) return;
     }
   }
-  return readers;
+  return {
+    readers,
+    deferArrays: (types: TypeDef[], functions: Fn[]) =>
+      eligible && d.arrays && distinctTypes(types, [d.arrays.type]) ? deferArrayTable(d, types, functions) : undefined,
+  };
 }
 
 /** Retain the ordinary non-null load in place. The slow edge sees the original operand
  * once even if the caller got it via an effectful expression. */
 function mapRead(d: TableOwner, expand: number, base: number, table: number, arrayExpand?: number): NeutralInstr[] {
+  const select = (yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr => ({
+    op: "if",
+    blockType: { kind: "val", type: nullableRef(d.propMap) },
+    then: yes,
+    else: no,
+  });
+  const record = [get(base), objectAs(d.record), { op: "call", funcIdx: expand } as const];
+  const other = arrayExpand === undefined ? [get(table)] : [get(base), { op: "call", funcIdx: arrayExpand } as const];
   return [
     tee(base),
     recordGet(d.object, O.props),
     tee(table),
     { op: "object.is_null" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: nullableRef(d.propMap) },
-      then: [
-        get(base),
-        { op: "object.is", type: d.record },
-        {
-          op: "if",
-          blockType: { kind: "val", type: nullableRef(d.propMap) },
-          then: [get(base), { op: "object.as", type: d.record }, { op: "call", funcIdx: expand }],
-          else: arrayExpand === undefined ? [get(table)] : [get(base), { op: "call", funcIdx: arrayExpand }],
-        },
-      ],
-      else: [get(table)],
-    },
+    select([get(base), objectIs(d.record), select(record, other)], [get(table)]),
   ];
 }
 
