@@ -3,12 +3,14 @@
 // (#9115) Runs a program and compares its arrays with what `proven-arrays.ts` states: an expression that is said to
 // give such an array gives one, no other expression does, an array of numbers holds nothing else, and none is shorter
 // than stated. (#9480) One that is said to be fixed has at the end what it had at first, and one of int32 has that and no
-// hole.
+// hole. (#10777) What an array has at the end that its kind does not say is asked of `differsAtEnd`
+// (`scripts/lib/run-values.mts`), as the census of values asks it.
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import { type ArrayKind, isSameArrayKind } from "../../src/ir/analysis/object-flow/array-forms.ts";
 import { provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
+import { differsAtEnd } from "../../scripts/lib/run-values.mts";
 import { ts } from "../../src/ts-api.ts";
 import { insert, type Mark } from "./sealed-claims.ts";
 
@@ -126,20 +128,9 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   } catch (error) {
     thrown = error;
   }
-  for (const [array, kind] of made)
-    for (const key of Reflect.ownKeys(array as object))
-      if (
-        kind &&
-        kind.elements !== "value" &&
-        typeof (array as Record<PropertyKey, unknown>)[key] !== "number" &&
-        (array as [])[key as never] !== undefined
-      )
-        wrong.add(`${String(key)} holds ${typeof (array as [])[key as never]}`);
-  for (const [array, before] of contents) {
-    const isInt32 = (value: unknown): boolean => Object.is((value as number) | 0, value);
-    if (array.length !== before.length || !before.every((value, index) => Object.is(array[index], value)))
-      wrong.add(`a fixed array changed: ${before}`);
-    if (made.get(array)!.elements === "int32" && !before.every(isInt32)) wrong.add(`no int32: ${before}`);
+  for (const [array, kind] of made) {
+    const difference = kind && differsAtEnd(kind, array, contents.get(array as unknown[]));
+    if (difference) wrong.add(`an array ${difference}`);
   }
   return { makers, ofNumbers, fixed, ofInt32, ofWords, accesses, made: made.size, met, wrong: [...wrong], thrown };
 }

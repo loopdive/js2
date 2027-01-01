@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10777) What a run of the program hands to the check of the analysis: a value at a place, and the run around it.
+import type { Known } from "../../../src/ir/analysis/object-flow/known.ts";
 import type { ts } from "../../../src/ts-api.ts";
 
 /**
- * Where the run hands a value over: that of the expression `at`, or of the name `read` where the statement `at` begins
- * or (`isAfter`) ends. `first`: an expression that the run evaluates just before `at`, whose value comes with it.
+ * Where the run hands a value over: that of the expression `at`, or of the name `read`. The run reads the name where
+ * the statement `at` begins or ends, or just `before` it evaluates the expression `at`, which can store into the name.
+ * `first`: an expression that the run evaluates just before `at`, whose value comes with it.
  */
 export interface Where {
   readonly at: ts.Node;
-  readonly read?: { readonly name: string; readonly isAfter: boolean };
+  readonly read?: { readonly name: string; readonly when: "start" | "end" | "before" };
   readonly first?: ts.Expression;
 }
 
@@ -23,11 +25,22 @@ export const UNTOLD: unique symbol = Symbol("untold");
 /** What a value says of a claim; a text says what is wrong. */
 export type Seen = typeof HOLDS | typeof UNTOLD | string;
 
+/** What a value says where the analysis has none that gets there. */
+export const RUNS = "runs, and the analysis has no value that gets there";
+export const reaches = (...values: readonly Known[]): boolean => values.every(({ types }) => types.size > 0);
+
 /** A value that a claim of the analysis is checked with. `about`: what a line of the result names, where not `at`. */
 export interface Probe extends Where {
   readonly about?: ts.Node;
   see(value: unknown, first?: unknown): Seen;
 }
+
+/**
+ * What the claims to a question are held against: probes, or nothing where the run cannot hold a value against them.
+ * The text has no place for a call around the value then, or the claims are of code that the run does not have.
+ */
+export const UNSEEN = "unseen";
+export type Held = readonly Probe[] | typeof UNSEEN;
 
 /** A value that the run only notes, for what a claim needs later. */
 export interface Recorder extends Where {
@@ -60,9 +73,13 @@ export interface Realm {
   textOf(node: ts.Node): string;
 }
 
-/** The function that the run hands each value to, and the one for a value that comes with a later one. */
+/**
+ * The function that the run hands each value to, the one for a value that comes with a later one, and the one for the
+ * value of a name that an expression reads and then stores into.
+ */
 export const SEE = "__census";
 export const SEE_FIRST = `${SEE}First`;
+export const SEE_BEFORE = `${SEE}Before`;
 
 export const isNullish = (value: unknown): value is null | undefined => value === undefined || value === null;
 export const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;

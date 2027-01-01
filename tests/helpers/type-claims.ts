@@ -7,7 +7,7 @@ import typescript from "typescript";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import { type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
-import { differsFromAll, spelledText } from "../../scripts/lib/run-values.mts";
+import { differsFromAll } from "../../scripts/lib/run-values.mts";
 import { canWrap, wrappedSource } from "../../scripts/lib/wrapped-source.mts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
@@ -45,8 +45,8 @@ function holds({ types }: Known, value: unknown): boolean {
   });
 }
 
-/** The calls that this check puts around the expressions of a program. */
-const CHECKS = [/__check\(\d+,/g];
+/** The text without what `instrument` puts in, and without parentheses. */
+const bare = (text: string): string => text.replace(/__check\(\d+,/g, "").replace(/[()]/g, "");
 
 /** The function that `value` stands for in a call: itself, or its method. */
 function calledWith(node: ts.Expression, value: unknown): { call: ts.CallExpression; fn: unknown } | undefined {
@@ -95,7 +95,7 @@ export async function checkClaims(source: string): Promise<Checked> {
     if (
       target &&
       typeof called.fn === "function" &&
-      spelledText(String(called.fn), CHECKS) !== spelledText(target.getText(), CHECKS)
+      bare(String(called.fn)) !== bare(target.getText()).replace(/^static /, "")
     )
       wrong.add(`${called.call.getText()} runs another function`);
     const type = sealed.typeOf(node);

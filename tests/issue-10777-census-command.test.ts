@@ -4,16 +4,17 @@
 // writes for a program, and the status that it ends with. A program of the benchmarks is only named here: their texts
 // are fetched, so the census of one is a measurement of the issue, and no test.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Profiler } from "node:inspector";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { doorOf } from "../scripts/lib/value-census/front-door.mts";
+import { doorOf, leftBy } from "../scripts/lib/value-census/front-door.mts";
 import { Misuse, optionsOf } from "../scripts/lib/value-census/options.mts";
 import { timesOf } from "../scripts/lib/value-census/time-command.mts";
 import { timesLine } from "../scripts/lib/value-census/times.mts";
 import { SLOW } from "./helpers/value-census.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 
 const COMMAND = resolve(import.meta.dirname, "../scripts/value-census.mts");
 const folder = mkdtempSync(join(tmpdir(), "value-census-test-"));
@@ -144,23 +145,46 @@ describe("#10777 where a command spent its time", () => {
   });
 });
 
-describe("#10777 the command of the census", () => {
-  const census = (...args: string[]) =>
-    spawnSync(process.execPath, ["--import", "tsx", COMMAND, ...args], { encoding: "utf8" });
+describe("#10777 what a compile leaves for the census", () => {
+  /** The folders of a compile with the census and the report that it wrote, where it wrote them. */
+  const left = (census: string | undefined, report: object | undefined) => {
+    const scratch = mkdtempSync(join(folder, "left-"));
+    const [out, written] = [join(scratch, "census.json"), join(scratch, "written")];
+    mkdirSync(written);
+    if (census !== undefined) writeFileSync(out, census);
+    if (report) writeFileSync(join(written, "program.performance.json"), JSON.stringify(report));
+    return () => leftBy(out, written);
+  };
 
-  it("ends with status 2 for arguments that it does not take, and says what it takes when it is asked", () => {
-    const misused = census(good, "--most", "3");
+  it("is read with the compiler's own report, and refused without a census, with one that failed, or without a report", () => {
+    const types = { proven: 3, guessed: 1, dynamic: 2 };
+    expect(left("{}", { types })()).toEqual({ observed: {}, reported: types });
+    expect(left(undefined, { types })).toThrow("the compile ended without a census");
+    expect(left('{"failure":"Error: at the end"}', { types })).toThrow("the census failed: Error: at the end");
+    expect(left("{}", undefined)).toThrow("the compile wrote no report of its own, which the census is held against");
+  });
+});
+
+describe("#10777 the command of the census", () => {
+  /** A run of the command holds the worker for seconds, and the runs of this file together for more than a minute. */
+  const census = async (...args: string[]) => {
+    await yieldToRpc();
+    return spawnSync(process.execPath, ["--import", "tsx", COMMAND, ...args], { encoding: "utf8" });
+  };
+
+  it("ends with status 2 for arguments that it does not take, and says what it takes when it is asked", async () => {
+    const misused = await census(good, "--most", "3");
     expect([misused.status, misused.stdout]).toEqual([2, ""]);
     expect(misused.stderr).toContain("--most is for --run\nusage: pnpm run census:values -- <program>...");
-    const asked = census("--help");
+    const asked = await census("--help");
     expect([asked.status, asked.stdout.startsWith("usage: pnpm run census:values")]).toEqual([0, true]);
   });
 
   it(
     "ends with status 0 for a program whose checks hold, and prints and writes what it found",
-    () => {
+    async () => {
       const json = join(folder, "census.json");
-      const { status, stdout } = census(good, "--run", "--most", "1000", "--times", "--why", "--json", json);
+      const { status, stdout } = await census(good, "--run", "--most", "1000", "--times", "--why", "--json", json);
       expect(status).toBe(0);
       expect(stdout).toMatch(/^program +places +code/);
       expect(stdout).toContain(COUNTED);
@@ -185,15 +209,24 @@ describe("#10777 the command of the census", () => {
 
   it(
     "ends with status 1 for each program that fails, says why, and still counts the others",
-    () => {
+    async () => {
       const broken = fileWith("broken.js", "function (");
       const throwing = fileWith("throwing.js", `${POINTS}throw new Error("at the end");`);
       const endless = fileWith("endless.js", `${POINTS}for (;;) total++;`);
       const plain = fileWith("plain.js", "var total = 1 + 2;\nconsole.log(total);");
-      const { status, stdout, stderr } = census(broken, throwing, endless, plain, good, "--run", "--seconds", "2");
+      const { status, stdout, stderr } = await census(
+        broken,
+        throwing,
+        endless,
+        plain,
+        good,
+        "--run",
+        "--seconds",
+        "2",
+      );
       expect(status).toBe(1);
       expect(stderr).toContain(`${broken}: Error: the compile failed (status 1)`);
-      expect(stderr).toContain(`${throwing}: Error: at the end`);
+      expect(stderr).toContain(`${throwing}: the program threw Error: at the end`);
       expect(stderr).toContain(`${endless}: the run was stopped at its time limit`);
       expect(stderr).toContain(`${plain}: the compile ran no analysis of its objects`);
       expect(stderr).not.toContain(`${good}: `);
@@ -204,13 +237,14 @@ describe("#10777 the command of the census", () => {
 
   it(
     "holds the other programs against the first as its spellings, and fails for one with no place in common",
-    () => {
+    async () => {
       const expressed = fileWith("expressed.js", POINTS.replace("function Point(", "var Point = function ("));
       const apart = fileWith("apart.js", "function Q(v) { this.v = v; }\nvar q = new Q(3);\nconsole.log(q.v);");
-      const { status, stdout, stderr } = census(good, expressed, apart, "--spellings");
+      const { status, stdout, stderr } = await census(good, expressed, apart, "--spellings");
       expect(stdout).toMatch(
         new RegExp(
-          `\\n${expressed} against ${good}: \\d+ places paired by their text, \\d+ without a pair; 0 with another answer`,
+          `\\n${expressed} against ${good}: \\d+ places paired by their text, ` +
+            `\\d+ of ${good} and \\d+ of ${expressed} without a pair; 0 with another answer`,
         ),
       );
       expect(stdout).toContain(`\n${apart} against ${good}: 0 places paired by their text`);
@@ -223,9 +257,9 @@ describe("#10777 the command of the census", () => {
 
   it(
     "hands what stands after --flags to the compiler",
-    () => {
+    async () => {
       // The compiler refuses a target of the JavaScript host.
-      const { status, stderr } = census(good, "--flags", "--target", "gc");
+      const { status, stderr } = await census(good, "--flags", "--target", "gc");
       expect(stderr).toContain(`${good}: Error: the compile failed (status`);
       expect(stderr).toContain("js-host-mode");
       expect(status).toBe(1);

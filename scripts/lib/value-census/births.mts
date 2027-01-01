@@ -5,9 +5,11 @@
 // it runs once is the first claim to check. Every other object is told by the code that made it, as its layout is.
 import { HEIR } from "../../../src/ir/analysis/object-flow/functions.ts";
 import type { KnownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
-import { only } from "../../../src/ir/analysis/object-flow/known.ts";
+import { isArray, only } from "../../../src/ir/analysis/object-flow/known.ts";
 import type { AbstractObject } from "../../../src/ir/analysis/object-flow/objects.ts";
 import { onlyBuiltIn } from "../../../src/ir/analysis/object-flow/only-built-in.ts";
+import { spelledName } from "../../../src/ir/analysis/object-flow/pattern-parts.ts";
+import { isStaticElement } from "../../../src/shared/class-syntax.ts";
 import { ts } from "../../../src/ts-api.ts";
 import type { Realm, Recorder, Where, Wrong } from "./probes.mts";
 
@@ -19,9 +21,9 @@ export interface Births {
    */
   of(object: AbstractObject): unknown;
   /**
-   * The code that made an object of the run, as the origin of its object in the analysis names it: the function or the
-   * literal itself, and for what a `new` gives, the code of its constructor. Undefined where the run did not see the
-   * object made: a method, which no expression gives, an object whose constructor still runs, or one of other code.
+   * The code that made an object of the run, as the origin of its object in the analysis names it: the function, the
+   * member or the literal itself, and for what a `new` gives, the code of its constructor or, for an array, the `new`.
+   * Undefined where the run did not see the object made: its constructor still runs, or it is of other code.
    */
   makerOf(value: object): ts.Node | undefined;
   /** The places that made more objects than the analysis has for them. */
@@ -32,6 +34,9 @@ export interface Births {
 const VALUE_ROLES: readonly string[] = ["function", "literal", HEIR, "created", "new"];
 /** The role of the object that a function has as its `prototype` from the start. */
 const PROTOTYPE = "prototype";
+/** An array is what its literal gives, or its `new`: a call or a rest parameter gives others with it. */
+const isMadeArray = (object: AbstractObject, at: ts.Node): boolean =>
+  (isArray(object) || object.isTypedArray) && (ts.isArrayLiteralExpression(at) || ts.isNewExpression(at));
 
 /** What a place has made: only the first of it is kept, so that a loop of the program does not fill the memory. */
 interface Born {
@@ -54,20 +59,51 @@ function whereDeclared(node: ts.FunctionDeclaration): Where | undefined {
   if (!name || !node.body || !isScope(parent)) return undefined;
   const sameName = parent.statements.filter((each) => ts.isFunctionDeclaration(each) && each.name?.text === name.text);
   const first = parent.statements.find((statement) => !isDirective(statement));
-  return sameName.length === 1 && first ? { at: first, read: { name: name.text, isAfter: false } } : undefined;
+  return sameName.length === 1 && first ? { at: first, read: { name: name.text, when: "start" } } : undefined;
 }
 
-/** Where the run can see what the code at `node` makes; undefined for a method, which no expression gives. */
+/** Where the run can see what the code at `node` makes; undefined for a member, which no expression gives. */
 function whereMade(node: ts.Node, realm: Realm): Where | undefined {
   const real = realm.original(node);
   if (real && ts.isFunctionDeclaration(real)) return whereDeclared(real);
   if (real && ts.isClassDeclaration(real))
-    return real.name && { at: real, read: { name: real.name.text, isAfter: true } };
+    return real.name && { at: real, read: { name: real.name.text, when: "end" } };
   return ts.isExpression(node) && realm.sees(node) ? { at: node } : undefined;
 }
 
 const ownPrototype = (value: unknown): unknown =>
   typeof value === "function" ? Object.getOwnPropertyDescriptor(value, PROTOTYPE)?.value : undefined;
+
+/** The part of its property that a member of a class or of a literal puts its function in. */
+const partOf = (member: ts.Node): "get" | "set" | "value" | undefined =>
+  ts.isGetAccessor(member)
+    ? "get"
+    : ts.isSetAccessor(member)
+      ? "set"
+      : ts.isMethodDeclaration(member)
+        ? "value"
+        : undefined;
+
+/**
+ * The functions that a class or a literal makes with it, each with the member that spells it: no expression gives
+ * them. Of two members with one name the property has the later, so the last is asked first, and a function keeps the
+ * first code that it is found for.
+ */
+function membersMade(node: ts.Node, value: object): [fn: unknown, member: ts.Node][] {
+  const made = (member: ts.ClassElement | ts.ObjectLiteralElementLike, holder: unknown): [unknown, ts.Node][] => {
+    const part = partOf(member);
+    const name = part && member.name && spelledName(member.name);
+    const has = name !== undefined && isMade(holder) ? Object.getOwnPropertyDescriptor(holder, name) : undefined;
+    return part && has ? [[has[part], member]] : [];
+  };
+  if (ts.isClassLike(node))
+    return [...node.members]
+      .reverse()
+      .flatMap((member) => made(member, isStaticElement(member) ? value : ownPrototype(value)));
+  return ts.isObjectLiteralExpression(node)
+    ? [...node.properties].reverse().flatMap((member) => made(member, value))
+    : [];
+}
 
 /** `constructions`: every `new` of the file that runs. */
 export function birthsOf(known: KnownTypes, realm: Realm, constructions: readonly ts.NewExpression[]): Births {
@@ -78,8 +114,9 @@ export function birthsOf(known: KnownTypes, realm: Realm, constructions: readonl
   const madeAt = new Map<ts.Node, { values: AbstractObject[]; prototypes: AbstractObject[] }>();
   for (const object of flow.objects()) {
     const { at } = object.origin;
-    const role = roleOf(object);
-    if (typeof at === "string" || !role || !realm.runs(at)) continue;
+    if (typeof at === "string" || !realm.runs(at)) continue;
+    const role = roleOf(object) ?? (isMadeArray(object, at) ? "array" : undefined);
+    if (!role) continue;
     if (!madeAt.has(at)) madeAt.set(at, { values: [], prototypes: [] });
     madeAt.get(at)![role === PROTOTYPE ? "prototypes" : "values"].push(object);
   }
@@ -97,6 +134,7 @@ export function birthsOf(known: KnownTypes, realm: Realm, constructions: readonl
     const note = (value: unknown): void => {
       if (here.times++ === 0) Object.assign(here, { value, prototype: ownPrototype(value) });
       madeBy(value, node);
+      if (isMade(value)) for (const [fn, member] of membersMade(node, value)) madeBy(fn, member);
     };
     return [{ ...where, note }];
   });

@@ -14,7 +14,7 @@ import {
 import type { AbstractObject } from "../../../src/ir/analysis/object-flow/objects.ts";
 import { onlyBuiltIn } from "../../../src/ir/analysis/object-flow/only-built-in.ts";
 import { provenArrays } from "../../../src/ir/analysis/object-flow/proven-arrays.ts";
-import { fieldNames, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
+import { fieldNames, type SealedLayout, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import type { ts } from "../../../src/ts-api.ts";
 import type { Answers, ObjectForm } from "./answers.mts";
 
@@ -37,11 +37,27 @@ const kindsOf = ({ types }: Known): string[] => {
   return [...new Set(present.map((type) => (isPrimitive(type) ? PROTOTYPE_OWNERS[type]! : OBJECT_KIND)))];
 };
 
-/** `isVector`: as `sealedFacts` takes it. */
-export function objectForms(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): ObjectForms {
+/** Whether an array holds an object with the layout as a reference to it. */
+export type IsReference = (object: AbstractObject, layout: SealedLayout) => unknown;
+
+/**
+ * `isVector`: as `sealedFacts` takes it. `isReference`: for every object with a layout, as nothing here decides how it
+ * is held; the comparison with today's facts asks with their structs.
+ */
+export function objectForms(
+  known: KnownTypes,
+  isVector: (allocation: ts.NewExpression) => boolean,
+  isReference: IsReference = () => true,
+): ObjectForms {
   const { flow } = known;
-  const arrays = provenArrays(known, isVector);
-  const layouts = sealedLayouts(known, arrays);
+  const values = provenArrays(known, isVector);
+  const ofValues = sealedLayouts(known, values);
+  // As in `sealedFacts` (#10837): which arrays hold references shows once the layouts are there, and leaves them as they are.
+  const lists = provenArrays(known, isVector, (object) => {
+    const layout = ofValues.ofInstance.get(object);
+    return layout !== undefined && "fields" in layout && Boolean(isReference(object, layout));
+  });
+  const [arrays, layouts] = lists.haveReferences ? [lists, sealedLayouts(known, lists)] : [values, ofValues];
 
   const namesOfOne = (object: AbstractObject): readonly string[] | undefined =>
     object.origin.isOnlyOne() && !object.isHandedOut && !object.prototypes.open ? fieldNames(object) : undefined;
@@ -52,7 +68,7 @@ export function objectForms(known: KnownTypes, isVector: (allocation: ts.NewExpr
     const layout = layouts.ofInstance.get(object);
     if (layout && "fields" in layout) return { form: "fields", layout };
     const kind = arrays.kindOf(only(object));
-    if (kind) return { form: "array", kind };
+    if (kind) return { form: "array", kind, object };
     return namesOfOne(object) && { form: "one", object };
   };
 
@@ -67,7 +83,8 @@ export function objectForms(known: KnownTypes, isVector: (allocation: ts.NewExpr
     const layout = layouts.ofInstance.get(object);
     if (layout && "refused" in layout) return `refused: ${layout.refused}`;
     if (object.isHandedOut) return "code outside the file gets it";
-    return `${roleOf(object)} ${object.origin.isOnlyOne() ? "with unnamed properties" : "made more than once"}`;
+    if (!object.origin.isOnlyOne()) return `${roleOf(object)} made more than once`;
+    return `${roleOf(object)} with ${object.prototypes.open ? "a prototype from outside the file" : "unnamed properties"}`;
   };
 
   return {

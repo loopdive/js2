@@ -5,7 +5,8 @@
 //
 // Two things are not asked, and so not counted. A pattern takes its value apart by accesses that no node spells: the
 // census asks for the value and for nothing of its parts. And `a == b` converts an object where the other side is a
-// primitive value: here both sides are taken as they are.
+// primitive value: here both sides are taken as they are. So is the key of `o[k]`: where it is an object, which its
+// own methods turn into a name, the access has no key that is spelled, and that is its answer.
 import { EQUALITIES, LOGICAL } from "../../../src/compiler/typed-operations.ts";
 import { runsReceiver } from "../../../src/ir/analysis/object-flow/functions.ts";
 import type { KnownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
@@ -90,9 +91,9 @@ function accessIn(node: ts.Node): Access | undefined {
  */
 export function calleeOf(call: ts.CallExpression | ts.NewExpression, known: KnownTypes): ts.Expression {
   const callee = skipOuterExpressions(call.expression);
-  const isPassedOn =
-    ts.isCallExpression(call) && isAccess(callee) && runsReceiver(onlyBuiltIn(known.expression(callee)));
-  return isPassedOn ? skipOuterExpressions(callee.expression) : callee;
+  if (!ts.isCallExpression(call) || !isAccess(callee)) return callee;
+  const builtIn = onlyBuiltIn(known.expression(callee));
+  return builtIn !== undefined && runsReceiver(builtIn) ? skipOuterExpressions(callee.expression) : callee;
 }
 
 /** `operands`: those of the operation, as `typedOperations` gives them. */
@@ -107,13 +108,9 @@ export function questionsOf(known: KnownTypes, node: ts.Node, operands: readonly
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.InstanceOfKeyword)
     return [{ ask: "instance", test: node }];
   const access = accessIn(node);
-  // The key of the access becomes a name.
-  const key = access && ts.isElementAccessExpression(access) ? access.argumentExpression : undefined;
   const values = operands.filter((operand) => operand !== access?.expression);
   return [
     ...(access ? [{ ask: "access", access } as const] : []),
-    ...values.map(
-      (operand): Question => ({ ask: "value", operand, use: operand === key ? "converted" : useOf(node, operand) }),
-    ),
+    ...values.map((operand): Question => ({ ask: "value", operand, use: useOf(node, operand) })),
   ];
 }

@@ -55,20 +55,25 @@ budgeted layers, until the answers carry. One concern per module, all under
 | files | concern |
 | --- | --- |
 | `scripts/value-census.mts`, `options.mts` | the command: programs in; the table, the checks, the spellings and JSON out; the status; what its command line asks for and refuses |
-| `front-door.mts`, `benchmark-door.mts` | one program through its own front door, in a process of its own: the compiler's command line for a file, the harness of the benchmarks for Acorn of the speed guard and for Octane |
+| `front-door.mts`, `benchmark-door.mts` | one program through its own front door, in a process of its own: the compiler's command line for a file, the harness of the benchmarks for Acorn of the speed guard and for Octane; and what such a compile left for the census |
 | `hook.mts`, `asked.mts`, `observe.mts` | loaded into that process: the census of the program that the command compiled, written when the command ends; what the command and the hook say to each other; each compile as the census sees it (the analysis that it lowered with, the IR that it handed to its backend) |
 | `answers.mts`, `object-forms.mts`, `property-places.mts`, `property-holders.mts`, `call-targets.mts` | the prototype: `typeOf`, `layoutOf`, `accessOf`, `targetsOf`, with `keysOf` and `instanceTest`. What is known of the objects that one place makes, where an access finds its property and in which object a lookup ends, which functions a call can run |
 | `questions.mts`, `place-answers.mts` | which questions each typed operation asks, and whether the answers name one form for all that reaches it, with the reason where they do not |
-| `places.mts`, `code-proofs.mts`, `stated-facts.mts`, `census.mts` | the places of a program's own files; what the finished code does at each, read by the report's own `provenOperations`; where today's facts state something; one row for each place |
-| `table.mts`, `spellings.mts` | rows to sums, to the table and to the reasons behind its differences; the census of one spelling of a program against another |
-| `todays-facts.mts`, `todays-accesses.mts`, `todays-calls.mts`, `todays-structs.mts` | whether today's facts follow from the answers: each part of the facts held against them, or named as only counted |
+| `places.mts`, `code-proofs.mts`, `census.mts` | the places of a program's own files and their texts; what the finished code does at each, read by the report's own `provenOperations`; one row for each place |
+| `table.mts`, `spellings.mts` | rows to sums, to the table and to the reasons behind its differences; the census of one spelling of a program against another, paired by the whole text of a place |
+| `stated-facts.mts`, `both-ways.mts` | every part of today's facts and every field of their statements, named as compared or as not compared with the reason, in tables that do not typecheck when the facts gain one; where the facts state something; how what the facts state and what the answers imply are held against each other, at every node and field by field |
+| `todays-facts.mts`, `todays-structs.mts`, `todays-accesses.mts`, `todays-calls.mts`, `todays-constructions.mts`, `todays-arrays.mts`, `todays-bodies.mts` | whether today's facts follow from the answers under today's decision, each part derived anew and compared both ways: the structs with their objects, layouts and what they keep above; the accesses, choices, definitions and kept reads; the calls, with `super(…)`; the constructions, literals and instance tests; the accesses of proven arrays; the bodies that the statements run |
 | `run-check.mts`, `run-source.mts`, `run-realm.mts`, `run-watch.mts`, `probes.mts` | the check on a real run: the program as Node runs it, the realm that it runs in, and how a value of the run reaches the check |
-| `claims.mts`, `value-claims.mts`, `access-claims.mts`, `call-claims.mts`, `run-members.mts` | what each answer claims of a run: of a value, of a member access, of a call, and what the run has at an access |
+| `claims.mts`, `checking.mts`, `value-claims.mts`, `access-claims.mts`, `call-claims.mts` | what each answer claims of a run, and what a claim is held against a run with: of a value, of a member access, of a call |
+| `run-members.mts`, `run-operands.mts`, `arrays.mts` | what a run has at a member access; the value of an operand, also of one that is the target of a store; the arrays of a run that the answers give a kind, when a claim meets them and when the run is over |
 | `births.mts`, `instances.mts` | which object of a run stands for one of the analysis, which code made an object, and the objects that a claim took for those of a layout |
 | `time-command.mts`, `times.mts` | where a compile spends its time |
-| `checks.mts` | what each check says of a program, and which of them fail the command |
-| `scripts/lib/run-values.mts`, `scripts/lib/wrapped-source.mts`, `scripts/lib/erased-types.mts` | shared with the tests and the type view: whether a value of a run is what the analysis states of it; a text with calls around its expressions; a text without its type annotations |
-| `tests/issue-10777-value-census.test.ts`, `-census-run`, `-census-run-limits`, `-census-facts`, `-census-spellings`, `-census-command`, `tests/helpers/value-census.ts` | the criteria below on small programs: the census and the seam, the run against true and false answers, a run that shows less than all, the facts against true and false statements, the spellings, the command and its statuses |
+| `checks.mts` | what each check says of a program (its run, today's facts, the compiler's report, another spelling), which of them fail the command, and what of today's facts no answer is held against |
+| `scripts/lib/run-values.mts`, `scripts/lib/run-lookup.mts`, `scripts/lib/wrapped-source.mts`, `scripts/lib/erased-types.mts` | shared with the tests and the type view: whether a value of a run is what the analysis states of it; what an object of a run has under a key, found without running code of the program a second time; a text with calls around its expressions; a text without its type annotations |
+| `tests/issue-10777-value-census.test.ts`, `-census-answers`, `-census-command`, `-census-spellings` | the criteria below on small programs: the census and the seam; the answers themselves; the command, its statuses and what a compile leaves; the spellings |
+| `tests/issue-10777-census-run.test.ts`, `-census-run-members`, `-census-run-arrays`, `-census-run-limits` | the run against true answers and against each false one: values, calls and instance tests; member accesses; arrays; a run that shows less than all |
+| `tests/issue-10777-census-facts.test.ts`, `-census-facts-structs`, `-census-facts-answers` | today's facts against the answers: each field of each statement falsified, and each statement removed; the structs, the bodies and `super(…)`; each of the six answers falsified |
+| `tests/helpers/value-census.ts`, `census-claims.ts`, `census-programs.ts` | a compile as the harness of the benchmarks makes it, with its census, run and comparison; answers changed by hand into a false claim; the programs that several tests analyse |
 
 Under `src/`:
 
@@ -83,8 +88,10 @@ Under `src/`:
 Outside `src/`, in files of other lanes: `benchmarks/speed-guard/programs.mjs`
 gets `benchmarkNamed` (a benchmark of Octane by its name),
 `scripts/lib/type-view/spots.mts` reads its texts through `erased-types.mts`,
-and `tests/helpers/type-claims.ts` and `tests/helpers/sealed-claims.ts` ask
-`run-values.mts` and `wrapped-source.mts` instead of holding these helpers.
+and `tests/helpers/type-claims.ts`, `tests/helpers/sealed-claims.ts` and
+`tests/helpers/array-claims.ts` ask `run-values.mts` and `wrapped-source.mts`
+instead of holding these helpers (the last one its check of an array at the
+end of a run, `differsAtEnd`).
 
 The answers move into `src/ir/analysis/object-flow/` in the next child, in the
 change that makes `sealed-facts.ts` ask them and deletes its closures.
@@ -186,4 +193,63 @@ wrong.
 
 ## Result
 
-Open.
+Not finished. The work is paused since 2027-01-01 (project lead: land what is
+finished, then pause). This branch holds the state; it has no pull request.
+
+### State on 2027-01-01
+
+Built: the seam, the front doors, the answers, the census, the check on a real
+run, the comparison with today's facts and the comparison of spellings (steps
+1 to 4). The tool, its tests and their helpers are 5,575 code lines in 65
+files by the repo's counter (`scripts/lib/line-counts.mjs`); no module that
+this issue adds is over 230.
+
+Checked on this state, against main `5f209a9944`: the TypeScript 7 typecheck of
+the repository and of the tool, lint, format, the source gates (layer budget:
+middle -5 code lines) and the eleven test files of this issue.
+
+Not checked on this state, so no acceptance criterion is claimed yet:
+
+- the runs on Octane, the bundles and Acorn behind criteria 1 to 4 and 6. Runs
+  on an earlier state of the same day ended with status 1 for earley-boyer and
+  for the spelling runs of deltablue, json, storage, cd and havlak. Their
+  output is not read: a fault of the prototype, of the check, or a true
+  difference;
+- the test files of other lanes that use the helpers changed here
+  (`tests/helpers/type-claims.ts`, `array-claims.ts`, `sealed-claims.ts`);
+- that the emitted Wasm is byte-identical with the changes under `src/`;
+- the TypeScript 5 typecheck;
+- main, which has moved on since `5f209a9944`.
+
+### Adversarial review
+
+Three reviews so far. The third (head `71e63e9a4d`) said the quality goal is
+not met and named ten findings; size, layering and the seam under `src/` were
+in order. On this state:
+
+- findings 2 to 6 and 8 to 10 are fixed or rebutted in the code and the tests;
+- of finding 1 one assertion is missing: the command test does not yet show
+  that `--why` prints what of today's facts no answer is held against, and the
+  rows of a spelling that have no partner;
+- finding 7 is open: the tests notice too few faults that are put into the tool
+  by hand. 464 such faults are written, one changed line or condition each. Of
+  the first 109, run against the test files of their module, the tests noticed
+  85 and missed 23, and one ended a test worker for lack of memory instead of
+  failing an assertion. The missed ones are in the claims of a member access
+  (private names, a field that starts on the prototype, accessors of the
+  language, elements of a long array), of an instance test and of a call with
+  unnamed targets, and in the targets of a class called without `new` and of an
+  open callee. The other 355 are not run.
+
+Two suspicions of the review are neither confirmed nor refuted: that the check
+against the compiler's report passes equal counts at different places, and that
+three tests of "a call through `call` or `apply`" can disagree.
+
+### What is left, in this order
+
+1. Run the missed faults against all eleven files and the other 355 faults;
+   add a test for each fault that stays unnoticed and is not equivalent.
+2. Merge main; the runs for the criteria, the gates, the byte comparison and
+   the helpers' users on that state.
+3. The fourth review, which also asks whether a special case here can be one
+   general rule; its findings; the figures here and in the parent; the PR.

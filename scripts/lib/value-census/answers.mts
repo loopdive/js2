@@ -14,7 +14,7 @@ import { spelledKey } from "../../../src/ir/classes/general-uses.ts";
 import { type SealedInstanceTest, sealedInstanceTests } from "../../../src/ir/classes/sealed-instance-tests.ts";
 import { ts } from "../../../src/ts-api.ts";
 import { callTargets } from "./call-targets.mts";
-import { objectForms } from "./object-forms.mts";
+import { type IsReference, objectForms } from "./object-forms.mts";
 import { propertyPlaces } from "./property-places.mts";
 
 /** What is known of every object that one place of the program makes. */
@@ -22,13 +22,16 @@ export type ObjectForm =
   | { readonly form: "fields"; readonly layout: SealedLayout }
   /** The place runs once, and the file names every property that its object can have. */
   | { readonly form: "one"; readonly object: AbstractObject }
-  | { readonly form: "array"; readonly kind: ArrayKind }
+  /** `object`: the one of the analysis that stands for the arrays of the place. */
+  | { readonly form: "array"; readonly kind: ArrayKind; readonly object: AbstractObject }
   | { readonly form: "built-in"; readonly path: string };
 
 /**
  * Where an access finds its property, for one kind of value that reaches it. `at` tells two such places apart: the
  * layout with the field, the one object with the property or with its accessors, the prototype that every such value
  * finds it on for good (or none that has it), the kind of array or text, and the path of a member of the language.
+ * A `slot` is the place of the object's own plain property, for the object and for every value that looks in it: a
+ * read finds the property there, or nothing while the object does not have it.
  */
 export type Found =
   | { readonly in: "field"; readonly at: SealedLayout }
@@ -43,7 +46,10 @@ export interface AccessAnswer {
   /** Why the property has no known place, for each kind of value that reaches the access without one. */
   readonly unknown: readonly string[];
   readonly mayBeNullish: boolean;
-  /** Whether the access can run an accessor of the program, so that it is more than a look at a place. */
+  /**
+   * Whether the access can run code, so that it is more than a look at a place: an accessor of the file, or whatever
+   * code outside the file has put on an object that it gets, or above one whose prototype comes from it.
+   */
   readonly canRunCode: boolean;
 }
 
@@ -56,6 +62,13 @@ export interface Targets {
   readonly mayThrow: boolean;
 }
 
+/**
+ * What is known at an `instanceof`, as the facts of today know it (`sealedInstanceTests`), with every object that has a
+ * form in place of the instances of a struct. Which test tells those that pass from the rest is for whoever lowers it
+ * to decide, and no part of the answer.
+ */
+export type InstanceAnswer = Omit<SealedInstanceTest<ObjectForm>, "areAllStructs">;
+
 /** `kinds`: the prototypes that own what a value of the type has, with `Object` for every object; none for null and undefined. */
 export type ValueType = FieldType & { readonly kinds: readonly string[] };
 
@@ -67,8 +80,7 @@ export interface Answers {
   /** `isRead`: not only a store. */
   accessOf(receiver: Known, key: string, isRead: boolean): AccessAnswer;
   targetsOf(callee: Known, isNew: boolean): Targets;
-  /** As the facts of today answer it, with every object that has a form in place of the instances of a struct. */
-  instanceTest(test: ts.BinaryExpression): SealedInstanceTest<ObjectForm> | undefined;
+  instanceTest(test: ts.BinaryExpression): InstanceAnswer | undefined;
 }
 
 /** The name that stands for the index of any element. */
@@ -88,9 +100,13 @@ const keysOf =
     return names.every((name) => typeof name === "string") ? [...new Set(names)] : undefined;
   };
 
-/** `isVector`: as `sealedFacts` takes it. */
-export function answersOf(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): Answers {
-  const forms = objectForms(known, isVector);
+/** `isVector`, `isReference`: as `objectForms` takes them. */
+export function answersOf(
+  known: KnownTypes,
+  isVector: (allocation: ts.NewExpression) => boolean,
+  isReference?: IsReference,
+): Answers {
+  const forms = objectForms(known, isVector, isReference);
   return {
     keysOf: keysOf(known),
     typeOf: forms.typeOf,

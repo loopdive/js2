@@ -13,8 +13,15 @@ import type { ObjectForms } from "./object-forms.mts";
 export interface PropertyHolders {
   /** The language's own member of a built-in object, where no code of the program can have changed it. */
   ownMember(object: AbstractObject, key: string): Found | undefined;
-  /** The property of the one object itself, where it is a plain one. */
+  /** The property of the one object itself, where it is a plain one: also one that the file removes and stores again. */
   slot(object: AbstractObject, key: string, isRead: boolean): Found | undefined;
+  /** The accessors of the one object itself, where they are all that it has under the key, from the start and for good. */
+  accessors(object: AbstractObject, key: string): Found | undefined;
+  /**
+   * Whether a lookup ends in the object, which can have the property itself. As for `fieldNames`, a store gives it none
+   * where it always finds an accessor above.
+   */
+  hasItself(object: AbstractObject, key: string): boolean;
   /** Whether a read can come before the object has the property itself, and then finds what is above. */
   canLack(object: AbstractObject, key: string): boolean;
   /** The place of a property in the object that a lookup finds it in. */
@@ -41,9 +48,17 @@ export function propertyHolders(known: KnownTypes, forms: ObjectForms): Property
   const slot = (object: AbstractObject, key: string, isRead: boolean): Found | undefined => {
     // A class has its `prototype` from the start and for good: a read finds it there, and a store changes nothing.
     const isKept = !object.isFixed(key) || object.isDefinedOnce(key) || (isRead && object.isAlways(key));
-    const isPlain = isKept && !object.runsCode(key) && !object.isRemoved(key);
+    const isPlain = isKept && !object.runsCode(key);
     return forms.namesOfOne(object)?.includes(key) && isPlain ? { in: "slot", at: object } : undefined;
   };
+
+  const accessors = (object: AbstractObject, key: string): Found | undefined =>
+    forms.namesOfOne(object)?.includes(key) && object.onlyAccessors(key) && object.isAlways(key)
+      ? { in: "accessor", at: object }
+      : undefined;
+
+  const hasItself = (object: AbstractObject, key: string): boolean =>
+    object.offers(key) && (object.isDefined(key) || object.isFixed(key) || !accessorsAbove(object, key));
 
   const canLack = (object: AbstractObject, key: string): boolean => {
     const [, ...parents] = object.chain();
@@ -61,5 +76,5 @@ export function propertyHolders(known: KnownTypes, forms: ObjectForms): Property
     return holder ? { in: "prototype", at: holder } : ABSENT;
   };
 
-  return { ownMember, slot, canLack, heldIn, above };
+  return { ownMember, slot, accessors, hasItself, canLack, heldIn, above };
 }

@@ -8,8 +8,10 @@ import { type CensusRow, censusOf } from "../../scripts/lib/value-census/census.
 import { type ObservedCompile, observeCompiles } from "../../scripts/lib/value-census/observe.mts";
 import { checkAnswers, type RunOptions } from "../../scripts/lib/value-census/run-check.mts";
 import { todaysFacts } from "../../scripts/lib/value-census/todays-facts.mts";
+import { todaysStruct } from "../../scripts/lib/value-census/todays-structs.mts";
 import type { SealedFacts } from "../../src/ir/classes/sealed-facts.js";
 import { compile, requiredPreparedPerformanceReport } from "../../src/test262/test262-prepared-entry.js";
+import { ts } from "../../src/ts-api.js";
 
 /** `performanceReport` keeps the places of the operations in the code. */
 export const OPTIONS = {
@@ -38,24 +40,55 @@ export async function observed(sources: readonly string[]): Promise<Compiled[]> 
   return compiles.map((compiled, at) => ({ ...compiled, result: results[at]! }));
 }
 
+/**
+ * The facts with the parts that a test changes by hand. As `sealedFacts` makes them, a body without a context has the
+ * parts of the whole program: without that, the comparison would report any change as a body that differs from it.
+ */
+export function restated(facts: SealedFacts, stated: Partial<SealedFacts>): SealedFacts {
+  const bodies = new Map(
+    [...(stated.bodies ?? facts.bodies)].map(([callable, view]) => {
+      const changed = Object.entries(stated).filter(([part]) => part in view);
+      return [callable, callable.context ? view : { ...view, ...Object.fromEntries(changed) }] as const;
+    }),
+  );
+  return { ...facts, ...stated, bodies };
+}
+
 /** `run` and `compare` take the answers, and the facts, that a test changes by hand. A program is driven by `run(2)`. */
 export function analysisOf({ analysis, program, result }: Compiled) {
   const { known, isVector, facts } = analysis!;
   const answers = answersOf(known, isVector);
+  /** As the census asks them for the comparison with today's facts (`hook.mts`). */
+  const underToday = answersOf(known, isVector, todaysStruct(known, facts));
   return {
     known,
+    isVector,
     facts,
     answers,
+    underToday,
     rows: censusOf(analysis!, program, answers),
     reported: requiredPreparedPerformanceReport(result)!.types,
     run: (changed: Partial<Answers> = {}, options: Partial<RunOptions> = {}) =>
       checkAnswers(known, { ...answers, ...changed }, { drive: "run(2);", ...options }),
     compare: (changed: Partial<Answers> = {}, stated: Partial<SealedFacts> = {}) =>
-      todaysFacts(known, { ...facts, ...stated }, { ...answers, ...changed }),
+      todaysFacts(known, restated(facts, stated), { ...underToday, ...changed }),
   };
 }
 
 export type Analysis = ReturnType<typeof analysisOf>;
+
+/** The first node of the program with the text that is of the kind. */
+export function nodeOf<Node extends ts.Node>(
+  { known }: Analysis,
+  text: string,
+  is: (node: ts.Node) => node is Node,
+): Node {
+  const find = (node: ts.Node): Node | undefined =>
+    is(node) && node.getText() === text ? node : ts.forEachChild(node, find);
+  const found = find([...known.sources].find(({ fileName }) => fileName === OPTIONS.fileName)!);
+  if (!found) throw new Error(`the program has no ${text}`);
+  return found;
+}
 
 export const analysed = async (source: string): Promise<Analysis> => analysisOf((await observed([source]))[0]!);
 
@@ -75,16 +108,18 @@ export const moved =
     },
   });
 
-/** A row of a census by hand. */
+/** A row of a census by hand. `whole`: what stands for the whole text, where `text` is only the start of it. */
 export const rowAt = (
   place: string,
   text: string,
   answer: CensusRow["answer"],
   code: CensusRow["code"],
+  whole = text,
 ): CensusRow => ({
   file: "program.ts",
   place,
   text,
+  whole,
   code,
   answer,
   asks: "access",
@@ -92,21 +127,6 @@ export const rowAt = (
   facts: "none",
 });
 
-export const CONSTRUCTORS = `
-function Point(x, y) { this.x = x; this.y = y; }
-Point.prototype.norm = function () { return this.x * this.x + this.y * this.y; };
-function Circle(center, radius) { this.center = center; this.radius = radius; }
-Circle.prototype.area = function () { return 3 * this.radius * this.radius; };
-function sum(points) {
-  var total = 0;
-  for (var i = 0; i < points.length; i++) total += points[i].norm();
-  return total;
-}
-export function run(reps: number): number {
-  var points = [new Point(1, 2), new Point(3, 4)];
-  var circle = new Circle(points[0], 2);
-  var total = 0;
-  for (var r = 0; r < reps; r++) total += sum(points) + circle.area() + (circle instanceof Circle ? 1 : 0);
-  return total;
-}
-`;
+/** The lines of a check without the places that they name. */
+export const unplaced = (lines: readonly string[]): string[] =>
+  lines.map((line) => line.replace(/^program\.ts:[\d:]+: /, ""));

@@ -71,7 +71,7 @@ export const HEIR = "heir";
 const CALL_OR_APPLY: ReadonlySet<ts.Node | string> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
 
 /** Whether a call of the built-in runs its receiver: `m.call(self)` and `m.apply(self, list)` are calls of `m`. */
-export const runsReceiver = (at: ts.Node | string | undefined): boolean => at !== undefined && CALL_OR_APPLY.has(at);
+export const runsReceiver = (at: ts.Node | string): boolean => CALL_OR_APPLY.has(at);
 
 /** Runs to its end when it is called, with a `this` of its own. */
 const isPlainFunction = (node: ts.Node): boolean => isFunction(node) && !api.isArrowFunction(node) && !suspends(node);

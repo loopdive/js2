@@ -25,7 +25,7 @@ function isSamePlace(one: Found, other: Found): boolean {
 
 export function propertyPlaces(known: KnownTypes, forms: ObjectForms): Answers["accessOf"] {
   const { builtIns } = known.flow;
-  const { ownMember, slot, canLack, heldIn, above } = propertyHolders(known, forms);
+  const { ownMember, slot, accessors, hasItself, canLack, heldIn, above } = propertyHolders(known, forms);
 
   /** Undefined where the property has no known place. A read of one object's property can also find what is above. */
   const inObject = (object: AbstractObject, key: string, isRead: boolean): readonly Found[] | undefined => {
@@ -34,8 +34,9 @@ export function propertyPlaces(known: KnownTypes, forms: ObjectForms): Answers["
     if (form.form === "array" && (isIndexName(key) || key === LENGTH)) return [{ in: "element", at: form.kind }];
     if (form.form === "fields" && form.layout.fields.some(({ name }) => name === key))
       return [{ in: "field", at: form.layout }];
-    const own = ownMember(object, key) ?? slot(object, key, isRead);
-    if (!own) return asList(above(object, key, isRead));
+    const own = ownMember(object, key) ?? slot(object, key, isRead) ?? accessors(object, key);
+    // A lookup ends in the first object that has the property, also where its place there is not known.
+    if (!own) return hasItself(object, key) ? undefined : asList(above(object, key, isRead));
     if (own.in === "built-in" || !isRead || !canLack(object, key)) return [own];
     const inherited = above(object, key, isRead);
     return inherited && [own, inherited];
@@ -65,8 +66,14 @@ export function propertyPlaces(known: KnownTypes, forms: ObjectForms): Answers["
   const whyUnknown = (type: Type, key: string): string =>
     typeof type === "string" ? `${type} without a place for ${key}` : forms.whyNoPlace(type);
 
-  const runsCode = (type: Type, key: string): boolean =>
-    (typeof type === "string" ? prototypeOf(type) : type)?.runsCode(key) === true;
+  /** Whether code outside the file can have put what the file does not see on the object, or on one that it looks in. */
+  const isBeyondFile = (object: AbstractObject): boolean =>
+    [...object.chain()].some((each) => each.isHandedOut || each.prototypes.open !== undefined);
+
+  const runsCode = (type: Type, key: string): boolean => {
+    const first = typeof type === "string" ? prototypeOf(type) : type;
+    return first !== undefined && (first.runsCode(key) || isBeyondFile(first));
+  };
 
   return ({ types, open }, key, isRead) => {
     const present = [...types].filter((type) => !isNullish(type));
@@ -81,7 +88,7 @@ export function propertyPlaces(known: KnownTypes, forms: ObjectForms): Answers["
       found,
       unknown,
       mayBeNullish: open !== undefined || present.length < types.size,
-      canRunCode: present.some((type) => runsCode(type, key)),
+      canRunCode: open !== undefined || present.some((type) => runsCode(type, key)),
     };
   };
 }

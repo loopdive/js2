@@ -2,12 +2,14 @@
 //
 // (#10777) The census of values on small programs: the answers of the analysis name one form wherever the finished
 // code proves one, a place gets the worst answer to what it asks, and every compile is told the analysis of its own
-// program. The run of a program, today's facts, the spellings and the command have files of their own.
+// program. The answers themselves, the run of a program, today's facts, the spellings and the command have files of
+// their own.
 import { describe, expect, it } from "vitest";
 import { reportSaid } from "../scripts/lib/value-census/checks.mts";
 import { sumsOf, tableOf } from "../scripts/lib/value-census/table.mts";
 import { type ObjectAnalysis, subscribeObjectAnalysis } from "../src/ir/classes/sealed-program.js";
-import { analysed, CONSTRUCTORS, moved, OPTIONS, observed, rowAt, SLOW, said } from "./helpers/value-census.js";
+import { BY_CALL, CONSTRUCTORS, PARTS, RAY } from "./helpers/census-programs.js";
+import { analysed, OPTIONS, observed, rowAt, SLOW, said } from "./helpers/value-census.js";
 
 /** Each use of an object that is more than a look at one property, and a key that the file does not spell. */
 const USES = `
@@ -28,40 +30,26 @@ export function run(reps: number): number {
 }
 `;
 
-/** One read that two kinds of receiver get to: the prototype has the property itself, and an instance finds it there. */
-const TWO_PLACES = `
-function A() { this.v = 1; }
-A.prototype.tag = 5;
-function read(o) { return o.tag; }
-export function run(reps: number): number {
-  var t = read(A.prototype);
-  var a = new A();
-  return t + read(a) + reps;
-}
-`;
-
-/** A read that comes before the class has the property itself finds the one of its parent. */
-const BEFORE_ITS_STORE = `
+/** Calls and accesses that ask more than for the targets of a named function or the place of a spelled property. */
+const ASKS = `
 function Point(x) { this.x = x; }
-class Base {}
-Base.tag = 1;
-class Sub extends Base {}
-function tagOf() { return Sub.tag; }
+function make() { return function () { return 1; }; }
+var a = make(), b = make();
+var table = { one: function () { return 1; }, two: function () { return 2; } };
+var first = { get fn() { return a; } }, second = { get fn() { return a; } };
+var set = new Set([1, 2]);
+function sum(x, y) { return x + y; }
+function fail(): string { throw new Error("no"); }
 export function run(reps: number): number {
-  var before = tagOf();
-  Sub.tag = 2;
-  return before + tagOf() + reps + new Point(1).x;
-}
-`;
-
-const BY_CALL = `
-function Shape(name) { this.name = name; }
-function Square(name, side) { Shape.call(this, name); this.side = side; }
-Square.prototype.area = function () { return this.side * this.side; };
-export function run(reps: number): number {
-  var shapes = [new Square("a", 2), new Square("b", 3)];
-  var total = 0;
-  for (var r = 0; r < reps; r++) for (var i = 0; i < shapes.length; i++) total += shapes[i].area() + shapes[i].name.length;
+  var p = new Point(1), total = 0;
+  for (var r = 0; r < reps; r++) {
+    total += (r % 2 ? a : b)();
+    total += (r % 2 ? first : second).fn();
+    total += table[String(r)]();
+    total += sum(...set);
+    for (var v of set) total += v;
+    try { total += p[fail()]; } catch (e) {}
+  }
   return total;
 }
 `;
@@ -109,29 +97,45 @@ describe("#10777 the census of values", () => {
   );
 
   it(
-    "names every place that an access finds its property in",
+    "asks a call for the read of its callee and for what it spreads, and counts two functions of one text as one",
     async () => {
-      const two = await analysed(TWO_PLACES);
-      expect(said(two.rows)).toContain("o.tag: several 2 places");
-      const checked = two.run();
-      expect(checked).toMatchObject({ reached: checked.probes, wrong: [], errors: [] });
-      // The prototype has the property itself: it does not find it above, as its instances do.
-      const aboveOnly = moved((found) => found.filter((place) => place.in !== "slot"));
-      expect(two.run(aboveOnly(two)).wrong.join("\n")).toContain("o is object with tag in none of: prototype");
-      const before = await analysed(BEFORE_ITS_STORE);
-      expect(said(before.rows)).toContain("Sub.tag: several 2 slots");
-      expect(before.run()).toMatchObject({ wrong: [], errors: [] });
+      const answers = said((await analysed(ASKS)).rows);
+      for (const line of [
+        "(r % 2 ? a : b)(): direct target",
+        // One function, which the read gets from one of two getters.
+        "(r % 2 ? first : second).fn(): several 2 accessors",
+        "table[String(r)](): closed key that is not spelled",
+        "sum(...set): closed dynamic that is iterated",
+        "for (var v of set) total += v;: closed dynamic that is iterated",
+        // No key gets to the access, so it never runs.
+        "p[fail()]: unreached",
+      ])
+        expect(answers).toContain(line);
     },
     SLOW,
   );
 
   it(
-    "asks a call through `call` for the function that runs",
+    "says at each place whether today's facts state something there: for all its runs, in a body for some calls, or not",
     async () => {
-      const { rows, run, compare } = await analysed(BY_CALL);
-      expect(said(rows)).toContain("Shape.call(this, name): direct target");
-      expect(run().wrong).toEqual([]);
-      expect(compare().different).toEqual([]);
+      const statedAt = async (program: string, texts: readonly string[]) => {
+        const { rows } = await analysed(program);
+        return texts.map((text) => [...new Set(rows.filter((row) => row.text === text).map(({ facts }) => facts))]);
+      };
+      // An access, an access of an array, a construction, an `instanceof`; no key that is spelled, and a value.
+      const parts = [
+        "this.x",
+        "values[r % 2]",
+        "new Point(1, 2)",
+        "p instanceof Point",
+        "v[n]",
+        "name.length",
+        "r % 3",
+      ];
+      expect(await statedAt(PARTS, parts)).toEqual([["all"], ["all"], ["all"], ["all"], ["all"], ["none"], ["none"]]);
+      // The constructor of both classes is one function: what it calls is stated for each call of the helper.
+      const ray = ["p.dot(r.to)", "this.initialize.apply(this, arguments)"];
+      expect(await statedAt(RAY, ray)).toEqual([["all"], ["body"]]);
     },
     SLOW,
   );

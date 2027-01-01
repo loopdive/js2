@@ -11,6 +11,7 @@ import { type ObservedCompile, observeCompiles } from "./observe.mts";
 import { checkAnswers, type RunOptions } from "./run-check.mts";
 import { timeCommand } from "./time-command.mts";
 import { todaysFacts } from "./todays-facts.mts";
+import { todaysStruct } from "./todays-structs.mts";
 
 function checked({ analysis, program }: ObservedCompile, run: RunOptions | undefined): CheckedCensus | undefined {
   if (!analysis) return undefined;
@@ -19,7 +20,7 @@ function checked({ analysis, program }: ObservedCompile, run: RunOptions | undef
   return {
     rows: censusOf(analysis, program, answers),
     run: run && checkAnswers(known, answers, run),
-    facts: todaysFacts(known, facts, answers),
+    facts: todaysFacts(known, facts, answersOf(known, isVector, todaysStruct(known, facts))),
   };
 }
 

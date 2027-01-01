@@ -17,7 +17,8 @@
 // (`lib/value-census/run-check.mts`), at most `--most` values at each place and for at most `--seconds`. `--times`
 // adds where each compile spent its time (`lib/value-census/time-command.mts`). `--spellings` takes the programs as
 // spellings of the first one and lists the places with another answer (`lib/value-census/spellings.mts`). `--why`
-// lists the reasons behind the differences of the table. `--json` writes all of it to a file.
+// lists the reasons behind the differences of the table, the places of a spelling that the other does not have, and
+// what of today's facts no answer is held against. `--json` writes all of it to a file.
 //
 // The status is 1 where a program does not compile or gets no analysis of its objects, where the census itself fails,
 // where a run breaks a claim, throws, is stopped, makes the check throw or looks at no value that could break a claim,
@@ -25,11 +26,19 @@
 // has another answer or no place in common with the first. It is 2 for arguments that the command does not take.
 import { writeFileSync } from "node:fs";
 import type { CensusRow } from "./lib/value-census/census.mts";
-import { factsSaid, reportSaid, runSaid } from "./lib/value-census/checks.mts";
+import {
+  factsSaid,
+  listed,
+  NOT_HELD,
+  reportSaid,
+  runSaid,
+  spellingSaid,
+  unpairedLines,
+} from "./lib/value-census/checks.mts";
 import { type Compiled, compileThrough, type DoorOptions } from "./lib/value-census/front-door.mts";
 import { Misuse, type Options, optionsOf, USAGE } from "./lib/value-census/options.mts";
-import { sameAnswers, type Spelling, spellingSaid } from "./lib/value-census/spellings.mts";
-import { DIFFERENCES, listed, reasonsOf, type Sums, sumsOf, tableOf } from "./lib/value-census/table.mts";
+import { sameAnswers, type Spelling } from "./lib/value-census/spellings.mts";
+import { DIFFERENCES, reasonsOf, type Sums, sumsOf, tableOf } from "./lib/value-census/table.mts";
 import { timesLine } from "./lib/value-census/times.mts";
 
 /** One program: what its compile left, what its checks say, and why the command fails with it. */
@@ -83,12 +92,14 @@ function main({ programs, door, why, spellings, json }: Options): void {
     if (lines.length > 0) console.log(`\n${listed(program, lines).join("\n")}`);
   const spellingOf = spellings ? spellingsOf(checked) : new Map<string, Spelling>();
   for (const [program, spelling] of spellingOf) {
-    const { head, failure } = spellingSaid(spelling, [programs[0]!, program]);
-    console.log(`\n${listed(head, spelling.different).join("\n")}`);
+    const names = [programs[0]!, program] as const;
+    const { lines, failure } = spellingSaid(spelling, names);
+    console.log(`\n${[...lines, ...(why ? unpairedLines(spelling, names) : [])].join("\n")}`);
     if (failure) failures.push(failure);
   }
   const rows = [...checked.values()].flatMap((each) => each.rows);
   if (why) for (const [title, pick] of Object.entries(DIFFERENCES)) console.log(`\n${title}\n${reasonsOf(rows, pick)}`);
+  if (why) console.log(`\n${NOT_HELD}`);
   const written = [...checked].map(([program, { compiled }]) => [
     program,
     { ...compiled, spelling: spellingOf.get(program) },

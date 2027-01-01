@@ -26,11 +26,14 @@ import { prototypeSlot } from "./sealed-members.js";
 import { BOOLEAN, type SealedShapes } from "./sealed-shapes.js";
 import { isInstance } from "./sealed-values.js";
 
-/** What the facts say about an `instanceof` whose right side is one known function. */
+/**
+ * What is known about an `instanceof` whose right side is one known function. (#10777) `Struct`: what the caller has
+ * for an object that a test of its class tells from the rest. For the facts that is the constructor of a struct.
+ */
 export interface SealedInstanceTest<Struct = SealedConstructor> {
-  /** The constructors whose instances all pass. */
+  /** Those whose objects all pass. */
   readonly passing: readonly Struct[];
-  /** Whether no other struct gets there. */
+  /** Whether no other of them gets there, nor an object that the language iterates by itself. */
   readonly areAllStructs: boolean;
   /** Whether another value gets there, and passes: `maybe` needs the walk. */
   readonly others: "none" | "fail" | "maybe";

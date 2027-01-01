@@ -2,7 +2,8 @@
 //
 // (#10777) One program through its own front door, in a process of its own with the hook loaded (`hook.mts`): the
 // command line of the compiler for a file, the harness of the benchmarks for a program of the speed guard or of Octane
-// (`benchmark-door.mts`). Both write the compiler's own report of the compile, which the census is held against.
+// (`benchmark-door.mts`). Both write the compiler's own report of the compile, which the census is held against: what
+// such a compile left is read here too.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,7 +43,21 @@ export interface Compiled {
   readonly reported: PerformanceReport["types"];
 }
 
-/** Throws where the front door fails, with the end of what it wrote, where the census fails, and where no report is left. */
+/**
+ * What a compile that ended well left: its census in the file `out`, and the compiler's own report in the folder
+ * `written`. Throws where the census is missing or has failed, and where no report is left.
+ */
+export function leftBy(out: string, written: string): Compiled {
+  if (!existsSync(out)) throw new Error("the compile ended without a census");
+  const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
+  const observed = read(out) as Observed;
+  if (observed.failure) throw new Error(`the census failed: ${observed.failure}`);
+  const report = readdirSync(written).find((name) => name.endsWith(REPORT));
+  if (!report) throw new Error("the compile wrote no report of its own, which the census is held against");
+  return { observed, reported: (read(join(written, report)) as PerformanceReport).types };
+}
+
+/** Throws where the front door fails, with the end of what it wrote, and where `leftBy` does. */
 export function compileThrough(program: string, { flags, run, times }: DoorOptions): Compiled {
   const scratch = mkdtempSync(join(tmpdir(), "value-census-"));
   try {
@@ -66,13 +81,7 @@ export function compileThrough(program: string, { flags, run, times }: DoorOptio
     );
     const ended = signal ? `was killed (${signal})` : `failed (status ${status})`;
     if (status !== 0) throw new Error(`the compile ${ended}\n${stderr.slice(-2000)}`);
-    if (!existsSync(out)) throw new Error("the compile ended without a census");
-    const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
-    const observed = read(out) as Observed;
-    if (observed.failure) throw new Error(`the census failed: ${observed.failure}`);
-    const report = readdirSync(written).find((name) => name.endsWith(REPORT));
-    if (!report) throw new Error("the compile wrote no report of its own, which the census is held against");
-    return { observed, reported: (read(join(written, report)) as PerformanceReport).types };
+    return leftBy(out, written);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

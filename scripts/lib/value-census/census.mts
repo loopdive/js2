@@ -10,7 +10,7 @@ import type { ts } from "../../../src/ts-api.ts";
 import type { Answers } from "./answers.mts";
 import { type CodeProof, codeProofs } from "./code-proofs.mts";
 import { placeAnswers, type Verdict, worst } from "./place-answers.mts";
-import { ownFiles, placeOf, shortText } from "./places.mts";
+import { ownFiles, placeOf, shortText, textDigest } from "./places.mts";
 import { answering, type Question, questionsOf } from "./questions.mts";
 import { statesAt } from "./stated-facts.mts";
 
@@ -19,6 +19,8 @@ export interface CensusRow {
   /** The file, and in it line, column from 0, and end. */
   readonly place: string;
   readonly text: string;
+  /** Of the whole text, of which `text` is the start: another spelling of the program has the same operation under it. */
+  readonly whole: string;
   readonly code: CodeProof;
   /** The worst answer to the questions that the operations at the place ask, and the kind of question that got it. */
   readonly answer: Verdict;
@@ -46,10 +48,15 @@ function factsAt(facts: SealedFacts, questions: readonly Question[]): CensusRow[
   return [...facts.bodies.values()].some(states) ? "body" : "none";
 }
 
-interface Asked {
-  readonly file: string;
-  readonly text: string;
+/** One place: its file and the text of its first operation, and the questions of all of them. */
+interface Asked extends Pick<CensusRow, "file" | "text" | "whole"> {
   readonly questions: readonly Question[];
+}
+
+/** A place at its first operation. */
+function unasked(file: ts.SourceFile, node: ts.Node): Asked {
+  const text = node.getText(file);
+  return { file: file.fileName, text: shortText(text), whole: textDigest(text), questions: [] };
 }
 
 /** `answers`: those of the analysis of the compile. One row for each place. */
@@ -62,14 +69,21 @@ export function censusOf(
   for (const file of ownFiles(known.sources))
     for (const { node, operands } of typedOperations(file)) {
       const place = placeOf(node, file);
-      const { text = shortText(node.getText(file)), questions = [] } = asked.get(place) ?? {};
-      asked.set(place, { file: file.fileName, text, questions: [...questions, ...questionsOf(known, node, operands)] });
+      const first = asked.get(place) ?? unasked(file, node);
+      asked.set(place, { ...first, questions: [...first.questions, ...questionsOf(known, node, operands)] });
     }
   const proofAt = codeProofs(program, (place) => asked.has(place));
   const answerTo = placeAnswers(known, answers);
-  return [...asked].map(([place, { file, text, questions }]): CensusRow => {
+  return [...asked].map(([place, { questions, ...spelled }]): CensusRow => {
     const { ask, verdict, why } = worst(questions.map((question) => ({ ask: question.ask, ...answerTo(question) })));
-    const code = proofAt(place);
-    return { file, place, text, code, answer: verdict, asks: ask, why, facts: factsAt(facts, questions) };
+    return {
+      ...spelled,
+      place,
+      code: proofAt(place),
+      answer: verdict,
+      asks: ask,
+      why,
+      facts: factsAt(facts, questions),
+    };
   });
 }

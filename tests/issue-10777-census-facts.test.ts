@@ -1,153 +1,237 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10777) Today's facts held against the answers (`scripts/lib/value-census/todays-facts.mts`): on a program that
-// makes the facts state each of their parts, the two agree, and the comparison reports a statement of any part, and an
-// answer, that is changed by hand.
+// (#10777) Today's facts held against the answers (`scripts/lib/value-census/todays-facts.mts`), statement by
+// statement. On programs that make the facts state every compared part, the two agree. A statement that the facts lack
+// shows, and so does each field of a statement that is changed by hand: but for the fields that `stated-facts.mts`
+// lists with the reason why no answer is held against them.
 import { beforeAll, describe, expect, it } from "vitest";
-import { factsSaid } from "../scripts/lib/value-census/checks.mts";
-import { STATING, type StatingPart } from "../scripts/lib/value-census/stated-facts.mts";
-import type { SealedAccess, SealedFacts } from "../src/ir/classes/sealed-facts.js";
-import { type Analysis, analysed, moved, SLOW } from "./helpers/value-census.js";
+import { factsSaid, NOT_HELD } from "../scripts/lib/value-census/checks.mts";
+import { COMPARED, FIELDS, NOT_COMPARED, STATED_ALONE } from "../scripts/lib/value-census/stated-facts.mts";
+import type { FieldType } from "../src/ir/analysis/object-flow/sealed-layouts.js";
+import type { SealedArray, SealedFacts } from "../src/ir/classes/sealed-facts.js";
+import type { ts } from "../src/ts-api.js";
+import { CLASSES, PARTS } from "./helpers/census-programs.js";
+import { type Analysis, analysed, SLOW } from "./helpers/value-census.js";
 
-/**
- * A struct, an object that stays general (the loop over its names), a global with a kept property, a key that is one
- * of two names, a key that is any name, a call that a text answers too, and a test of instances.
- */
-const PARTS = `
-function Point(x, y) { this.x = x; this.y = y; }
-Point.prototype.toString = function () { return "p" + this.x; };
-function Loose(v) { this.v = v; }
-var Settings = {};
-Settings.slop = 0.5;
-function get(o, k) { return o[k]; }
-function any(v, n) { return v[n]; }
+/** The prototype gets a number after the first instance: no value that every instance finds there for good. */
+const LATER = `
+function Point(x) { this.x = x; }
+Point.prototype.norm = function () { return this.x; };
 export function run(reps: number): number {
-  var p = new Point(1, 2), list = [1, 2, 3], loose = new Loose(4);
-  var values = [p, "text"];
-  var total = 0;
-  for (var name in loose) total += name.length;
-  for (var r = 0; r < reps; r++) {
-    total += get(p, "x") + get(p, "y") + any(list, r % 3) + any(p, r % 2 ? "x" : "y");
-    total += values[r % 2].toString().length + Settings.slop + (p instanceof Point ? 1 : 0);
-  }
+  var p = new Point(2), total = 0;
+  Point.prototype.scale = 3;
+  for (var r = 0; r < reps; r++) total += p.x * p.scale + p.norm();
   return total;
 }
 `;
 
-const each = <Node, Stated>(stated: ReadonlyMap<Node, Stated>, change: (stated: Stated) => Stated): Map<Node, Stated> =>
-  new Map([...stated].map(([node, statement]) => [node, change(statement)]));
+/** The compared parts that state something at nodes of the program, but for the bodies. */
+const STATING = [
+  "accesses",
+  "choices",
+  "indexed",
+  "constructions",
+  "generalConstructions",
+  "literals",
+  "calls",
+  "instanceTests",
+  "definitions",
+  "keptReads",
+  "arrays.accesses",
+] as const;
+type Stating = (typeof STATING)[number];
+type Statements = ReadonlyMap<ts.Node, unknown>;
 
-const nullish = (access: SealedAccess): SealedAccess => ({ ...access, mayBeNullish: !access.mayBeNullish });
-const NULLISH = "the answer and the facts do not agree on whether null or undefined gets there";
+const statedOf = (facts: SealedFacts, part: Stating): Statements =>
+  part === "arrays.accesses" ? facts.arrays.accesses : facts[part];
 
-type Compared = Exclude<StatingPart, "mixedCalls">;
+/** The part of the facts with other statements. */
+const withPart = (facts: SealedFacts, part: Stating, stated: Statements): Partial<SealedFacts> =>
+  (part === "arrays.accesses" ? { arrays: { ...facts.arrays, accesses: stated } } : { [part]: stated }) as never;
 
-/** The statements of one part changed by hand into what does not hold in `PARTS`, and what the comparison says. */
-const FALSE_FACTS: Record<Compared, { change(facts: SealedFacts): Partial<SealedFacts>; readonly says: string }> = {
-  accesses: { change: ({ accesses }) => ({ accesses: each(accesses, nullish) }), says: NULLISH },
-  choices: { change: ({ choices }) => ({ choices: each(choices, (names) => each(names, nullish)) }), says: NULLISH },
+type Change = (stated: never, node: ts.Node, facts: SealedFacts) => unknown;
+
+const each = (facts: SealedFacts, part: Stating, change: Change): Partial<SealedFacts> =>
+  withPart(
+    facts,
+    part,
+    new Map([...statedOf(facts, part)].map(([node, stated]) => [node, change(stated as never, node, facts)])),
+  );
+
+type Part = Exclude<keyof typeof FIELDS, "constructors">;
+type StatedAt<Name extends Stating> = Name extends "arrays.accesses"
+  ? SealedArray
+  : SealedFacts[Exclude<Name, "arrays.accesses">] extends ReadonlyMap<ts.Node, infer Stated>
+    ? Stated
+    : never;
+
+const TEXT: FieldType = { kind: "string", nullable: "never" };
+
+/** For each field of what a part states: a statement with another value there, which does not hold in the program. */
+const FALSE: {
+  readonly [Name in Part]: {
+    readonly [Field in keyof (typeof FIELDS)[Name]]: (stated: StatedAt<Name>, node: ts.Node) => StatedAt<Name>;
+  };
+} = {
+  accesses: {
+    key: (access) => ({ ...access, key: "other" }),
+    receivers: (access) => ({ ...access, receivers: [] }),
+    hasOtherReceivers: (access) => ({ ...access, hasOtherReceivers: !access.hasOtherReceivers }),
+    mayBeNullish: (access) => ({ ...access, mayBeNullish: !access.mayBeNullish }),
+    getters: (access) => ({ ...access, getters: new Map() }),
+    setters: (access) => ({ ...access, setters: new Map() }),
+  },
   indexed: {
-    change: ({ indexed }) => ({
-      indexed: each(indexed, (access) => ({ ...access, named: access.named.map(nullish) })),
-    }),
-    says: NULLISH,
+    named: (access) => ({ ...access, named: [] }),
+    isAny: (access) => ({ ...access, isAny: !access.isAny }),
   },
   keptReads: {
-    change: ({ keptReads }) => ({ keptReads: each(keptReads, (kept) => ({ ...kept, key: "other" })) }),
-    says: "other is kept in a global, and the answer is in: ",
+    key: (kept) => ({ ...kept, key: "other" }),
+    stores: (kept) => ({ ...kept, stores: [] }),
   },
   calls: {
-    change: ({ calls }) => ({ calls: each(calls, (call) => ({ ...call, targets: [] })) }),
-    says: "the answers name a function that the facts do not call",
+    targets: (call) => ({ ...call, targets: [] }),
+    lacksMethod: (call) => ({ ...call, lacksMethod: "on others" }),
+    access: (call) => ({ ...call, access: undefined }),
+    place: (call, node) => ({ ...call, place: node as ts.Expression }),
+    mayBeNullish: (call) => ({ ...call, mayBeNullish: !call.mayBeNullish }),
+    self: (call) => ({ ...call, self: "own" }),
+    args: (call) => ({ ...call, args: "own" }),
+    after: (call) => ({ ...call, after: call.targets[0]!.callable }),
   },
   constructions: {
-    change: ({ constructions, constructors }) => ({
-      constructions: each(constructions, (made) => ({
-        ...made,
-        maker: constructors.find((maker) => maker !== made.maker)!,
-      })),
-    }),
-    says: "makes no instance of the struct",
-  },
-  generalConstructions: {
-    change: ({ generalConstructions, constructions }) => ({
-      generalConstructions: each(generalConstructions, () => [...constructions.values()][0]!.callable!),
-    }),
-    says: "the facts run one constructor directly, and the answers name another or several",
+    maker: (made) => ({ ...made, maker: { ...made.maker } }),
+    callable: (made) => ({ ...made, callable: undefined }),
+    isSteady: (made) => ({ ...made, isSteady: !made.isSteady }),
+    mayReturnInstance: (made) => ({ ...made, mayReturnInstance: !made.mayReturnInstance }),
+    isTemporary: (made) => ({ ...made, isTemporary: !made.isTemporary }),
   },
   instanceTests: {
-    change: ({ instanceTests }) => ({
-      instanceTests: each(instanceTests, (test) => ({ ...test, others: test.others === "none" ? "fail" : "none" })),
-    }),
-    says: "other values: ",
+    passing: (test) => ({ ...test, passing: [] }),
+    areAllStructs: (test) => ({ ...test, areAllStructs: !test.areAllStructs }),
+    others: (test) => ({ ...test, others: "maybe" }),
+  },
+  "arrays.accesses": {
+    form: (array) => ({ ...array, form: array.form === "growing" ? "fixed" : "growing" }) as SealedArray,
+    elements: (array) => ({ ...array, elements: array.elements === "value" ? "float64" : "value" }) as SealedArray,
+    element: (array) => ({ ...array, element: TEXT }),
+    leastLength: (array) => ({ ...array, leastLength: array.leastLength + 1 }),
+    mayBeNullish: (array) => ({ ...array, mayBeNullish: !array.mayBeNullish }),
+  },
+  definitions: {
+    method: (defined) => ({ ...defined, method: "defineProperties" }),
+    self: (defined, node) => ({ ...defined, self: node as ts.Expression }),
+    args: (defined) => ({ ...defined, args: [] }),
+    each: (defined) => ({ ...defined, each: [] }),
+    receivers: (defined) => ({ ...defined, receivers: [] }),
+    hasOtherReceivers: (defined) => ({ ...defined, hasOtherReceivers: !defined.hasOtherReceivers }),
   },
 };
 
-/** Answers changed by hand into what the facts do not say of `PARTS`. */
-const FALSE_ANSWERS: Record<string, { change(analysis: Analysis): Parameters<Analysis["compare"]>[0]; says: string }> =
-  {
-    "where a property is": {
-      change: moved(() => [{ in: "element", at: "String" }]),
-      says: "x is in field, not element",
-    },
-    // The global has a layout of its own.
-    "the layout with a field": {
-      change: moved((found, _key, { facts }) =>
-        found.map((place) => {
-          if (place.in !== "field" || place.at.name !== "Point") return place;
-          const other = facts.constructors.find(({ layout }) => layout.declaration !== place.at.declaration)!;
-          return { in: "field", at: other.layout };
-        }),
-      ),
-      says: "x is a field of Record<string, any>, which is another layout than the struct's",
-    },
-    "the functions of a call": {
-      change: () => ({ targetsOf: () => ({ functions: [], hasUnnamed: false, mayThrow: false }) }),
-      says: "the facts call a function that the answers do not name",
-    },
-    "what passes a test of instances": {
-      change: () => ({ instanceTest: () => ({ passing: [], areAllStructs: true, others: "fail" }) }),
-      says: "a struct passes, which is none of the objects that pass in the answers",
-    },
-  };
+/** The parts whose statement is one thing: another one of the program in its place. */
+const OTHER: {
+  readonly [Name in Exclude<Stating, Part>]: (stated: StatedAt<Name>, node: ts.Node, facts: SealedFacts) => unknown;
+} = {
+  choices: (names) => new Map([...names].slice(1)),
+  generalConstructions: (_callable, _node, { constructions }) => [...constructions.values()][0]!.callable,
+  literals: (maker, _node, { constructors }) => constructors.find((other) => other !== maker),
+};
 
-describe("#10777 today's facts against the answers", () => {
-  let parts: Analysis;
+/** What the comparison says of a body that no statement of the facts runs. */
+const UNRUN = "bodies: the facts have a body that none of their statements runs";
+
+const FIELD_CASES = (Object.keys(FALSE) as Part[]).flatMap((part) =>
+  Object.keys(FALSE[part]).map((field) => ({
+    part,
+    field,
+    change: (FALSE[part] as Record<string, Change>)[field]!,
+    reason: (FIELDS[part] as Record<string, string>)[field]!,
+  })),
+);
+
+describe("#10777 today's facts against the answers, statement by statement", () => {
+  let programs: readonly Analysis[];
+  /** The first of the programs that states the part, with how many statements. */
+  const stating = (part: string): { program: Analysis; count: number } => {
+    const [found] = programs.flatMap((program) => {
+      const count = program.compare().stated[part] ?? 0;
+      return count > 0 ? [{ program, count }] : [];
+    });
+    return found!;
+  };
   beforeAll(async () => {
-    parts = await analysed(PARTS);
+    programs = [await analysed(CLASSES), await analysed(PARTS)];
   }, SLOW);
 
-  it("agree on a program that states every part, and say which part is only counted", () => {
-    const compared = parts.compare();
-    expect(compared).toMatchObject({ different: [], withoutReceiver: 0 });
-    expect(Object.keys(compared.stated)).toEqual([...STATING]);
-    expect(Object.values(compared.stated).every((count) => count > 0)).toBe(true);
-    expect(compared.notCompared).toEqual({ mixedCalls: expect.stringContaining("not how each of them is called") });
-    const { accesses, calls } = compared.stated;
-    expect(factsSaid(compared)).toEqual({
+  it("agree on programs that between them state every compared part", () => {
+    const compared = programs.map((program) => program.compare());
+    expect(compared.map(({ different, more }) => [different, more])).toEqual(programs.map(() => [[], []]));
+    const parts = new Set(compared.flatMap(({ stated }) => Object.keys(stated)));
+    expect([...parts].filter((part) => !NOT_COMPARED.has(part)).sort()).toEqual([...STATING, "bodies"].sort());
+    expect(STATING.filter((part) => !stating(part))).toEqual([]);
+  });
+
+  it.each(STATING)("show each statement of the %s that the facts lack, where the answers imply them", (part) => {
+    const { program, count } = stating(part);
+    const { different } = program.compare({}, withPart(program.facts, part, new Map()));
+    const lacking = `${part}: the answers imply a statement, and the facts have none`;
+    expect(different.filter((line) => line.endsWith(lacking))).toHaveLength(part in STATED_ALONE ? 0 : count);
+  });
+
+  it.each(FIELD_CASES.filter(({ reason }) => reason === COMPARED))("report a false $field of the $part", (at) => {
+    const { program } = stating(at.part);
+    const { different } = program.compare({}, each(program.facts, at.part, at.change));
+    expect(different.filter((line) => line.includes(`${at.part}: ${at.field} is `))).not.toEqual([]);
+  });
+
+  // What a call runs after it (`after`) is such a field: with another one, nothing runs the fields of the class.
+  it.each(FIELD_CASES.filter(({ reason }) => reason !== COMPARED))(
+    "hold no answer against the $field of the $part, and list it with the reason",
+    ({ part, field, change, reason }) => {
+      const { program } = stating(part);
+      const { different } = program.compare({}, each(program.facts, part, change));
+      expect(different.filter((line) => !line.endsWith(UNRUN))).toEqual([]);
+      expect(NOT_HELD.split("\n")).toContain(`  ${part}.${field}: ${reason}`);
+    },
+  );
+
+  it.each(Object.keys(OTHER) as (keyof typeof OTHER)[])("report other %s than the answers imply", (part) => {
+    const { program } = stating(part);
+    const { different } = program.compare({}, each(program.facts, part, OTHER[part] as Change));
+    expect(different.filter((line) => line.includes(`${part}: `))).not.toEqual([]);
+  });
+
+  it("say what the facts state and which of it is only counted, and fail where the answers differ", () => {
+    const [classes] = programs;
+    expect(factsSaid(classes!.compare())).toEqual({
       lines: [
-        `today's facts state ${accesses} accesses, 2 choices, 2 indexed, 1 keptReads, ${calls} calls, ` +
-          "1 mixedCalls (not compared), 1 constructions, 1 generalConstructions, 1 instanceTests; " +
-          `0 accesses have no receiver to ask the flow for; the answers differ at 0 and say more at ${compared.more.length}`,
+        expect.stringMatching(
+          /^today's facts state \d+ accesses, 1 definitions, .*, 1 addends \(not compared\), \d+ bodies, 1 arrays\.accesses; the answers differ at 0 and say more at 0$/,
+        ),
       ],
       failure: undefined,
     });
+    const changed = classes!.compare({}, { definitions: new Map() });
+    expect(factsSaid(changed)).toEqual({
+      lines: [expect.stringMatching(/; the answers differ at 1 and say more at 0$/), `  ${changed.different[0]}`],
+      failure: "the answers differ from today's facts at 1 places",
+    });
+    expect(NOT_HELD.split("\n")).toContain(`  keptReads: ${STATED_ALONE.keptReads}`);
   });
 
-  it.each(Object.keys(FALSE_FACTS) as Compared[])("report a false statement among the %s", (part) => {
-    const { change, says } = FALSE_FACTS[part];
-    const compared = parts.compare({}, change(parts.facts));
-    expect(compared.different.join("\n")).toContain(says);
-    expect(compared.stated).toEqual(parts.compare().stated);
-    expect(factsSaid(compared).failure).toBe(
-      `the answers differ from today's facts at ${compared.different.length} places`,
-    );
-  });
-
-  it.each(Object.keys(FALSE_ANSWERS))("report a false answer to %s", (name) => {
-    const { change, says } = FALSE_ANSWERS[name]!;
-    const compared = parts.compare(change(parts));
-    expect(compared.different.join("\n")).toContain(says);
-    expect(factsSaid(compared).lines.length).toBeGreaterThan(1);
-  });
+  it(
+    "count what the answers say more of a struct than the facts do, and do not fail for it",
+    async () => {
+      const compared = (await analysed(LATER)).compare();
+      expect(compared).toMatchObject({
+        different: [],
+        more: [expect.stringMatching(/: scale of Point is in a slot$/)],
+      });
+      expect(factsSaid(compared)).toEqual({
+        lines: [expect.stringMatching(/; the answers differ at 0 and say more at 1$/)],
+        failure: undefined,
+      });
+    },
+    SLOW,
+  );
 });
