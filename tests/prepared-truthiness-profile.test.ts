@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, expect, it, vi } from "vitest";
+import { watFunction } from "./helpers/wat-functions.js";
 import {
   applyTruthinessProfile,
   recordTruthinessCarrier,
@@ -66,7 +67,8 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   }
   expect(baseline.wat).not.toContain("__truth_pgo_");
   const functions = mapped.wat!.split(/^ {2}\(func /m).slice(1);
-  const inspect = functions.find((fn) => fn.startsWith("$inspect "))!;
+  const inspectBody = (result: typeof mapped) => watFunction(result.wat!, "inspect");
+  const inspect = inspectBody(mapped);
   const siteIndex = functions.findIndex(
     (fn, i) => fn.startsWith("$__truth_pgo_") && new RegExp(`call ${i}\\s*$`, "m").test(inspect),
   );
@@ -112,7 +114,7 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   expect(hot.errors.map((error) => error.message)).toEqual([]);
   expect(requiredPreparedAbortBodies(hot)).toEqual([]);
   const hotFunctions = hot.wat!.split(/^ {2}\(func /m).slice(1);
-  const fast = hotFunctions.find((fn) => fn.startsWith("$inspect "));
+  const fast = inspectBody(hot);
   const fallback = hotFunctions.findIndex((fn) => fn.startsWith("$__is_truthy "));
   expect(fallback).toBeGreaterThanOrEqual(0);
   expect(fast).toContain("ref.test");
@@ -124,8 +126,6 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   expect(hotFunctions).toHaveLength(baseline.wat!.split(/^ {2}\(func /m).length - 1);
   expect(hot.binary.length - baseline.binary.length).toBeLessThan(64);
   expect(stale.binary).toEqual(baseline.binary);
-  const inspectBody = (result: typeof hot) =>
-    result.wat!.split(/^ {2}\(func /m).find((fn) => fn.startsWith("$inspect "))!;
   const counts = { samples: 100, booleanSamples: 0, ordinarySamples: 35, anyValueSamples: 65 };
   const mixed = await use(sourceSha256, counts);
   expect((await use("0".repeat(64), counts)).binary).toEqual(baseline.binary);

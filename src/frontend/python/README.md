@@ -817,6 +817,18 @@ runtime branches remain outside this support. The typed translation still
 rejects async functions. The staged library uses CPython's `copy.py`, selected
 context managers and the state and locals helpers in `inspect.py`.
 
+### Sockets in evaluated programs
+
+The compiler uses CPython 3.14.6's original `socket.py`. Each evaluation owns a
+private IPv4 namespace and a shared descriptor table for sockets, pipes and
+files. TCP streams use the same bounded buffers as pipes. UDP preserves
+packet boundaries. The guest's C resolver handles numeric IPv4 addresses,
+`localhost` and its local services without consulting the host.
+`select` and `poll` inspect the queues, including EOF and half-closed
+connections. A positive socket timeout on an empty queue raises
+`TimeoutError` without waiting for wall time. There is no concurrent
+blocking I/O, host networking, IPv6 or TLS on this path.
+
 ### F-string fields
 
 The lexer and expression parser share the same scanner for replacement
