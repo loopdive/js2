@@ -10,6 +10,35 @@ describe.each(["linear", "wasmgc"] as const)("Live Python builtins on %s", (back
   async function check(text: string, output: string) {
     expect(await runPython(compile(text))).toMatchObject({ output, error: undefined });
   }
+  it("uses CPython factory lookup order for live cursors and snapshots", async () => {
+    await check(
+      `import builtins
+ns = vars(builtins)
+def check(name, it):
+    saved = ns.pop(name)
+    class Key:
+        def __hash__(self): return hash(name)
+        def __eq__(self, other):
+            list(it)
+            return name == other
+    ns[Key()] = saved
+    try:
+        reduced = it.__reduce__()
+        print(reduced[0] is saved, reduced[1:], next(it, None))
+    finally:
+        del ns[name]
+        ns[name] = saved
+check("iter", iter("abc"))
+check("iter", iter(tuple[str]))
+check("reversed", reversed([1, 2]))
+check("iter", iter(range(3)))
+check("iter", iter(range(10**22,10**22 + 3)))
+check("iter", iter({"first": 1, "second": 2}))
+check("iter", iter({3}))
+`,
+      "True (('',),) None\nTrue (((),),) None\nTrue (([],),) None\nTrue ((range(0, 3),), None) None\nTrue ((range(10000000000000000000000, 10000000000000000000003),), None) None\nTrue ((['first', 'second'],),) None\nTrue (([3],),) None\n",
+    );
+  });
   it("shares module, function and global lookup through deletion and restoration", async () => {
     await check(
       `import builtins

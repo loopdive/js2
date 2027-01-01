@@ -3,8 +3,9 @@
  * keeps its original intrinsic identities even when these entries change. */
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
+import { lookupName } from "./dicts.js";
 import { raise } from "./errors.js";
-import { bool, NONE, DictObject, str, type Value } from "./values.js";
+import { bool, NONE, type DictObject, str, type Value } from "./values.js";
 
 /** Bootstrap classes against the intrinsic table before publishing the
  * mutable namespace. The prompt writes its own bindings into these cells. */
@@ -20,14 +21,11 @@ export function installBuiltins(run: Evaluator, names: Map<string, Value>, at: N
   return module.cells;
 }
 
-const missing = new DictObject();
 export function namespaceValue(run: Evaluator, dict: DictObject, name: string, at: Node): Value | undefined {
   const direct = dict.cells.get(name);
   if (direct || !dict.keys.size) return direct;
-  // An equal key need not be a string. Use dict.get so comparison errors
-  // propagate and an absent key stays distinct from a Python None value.
-  const value = run.callMethod(dict, "get", [str(name), missing], at);
-  return value === missing ? undefined : value;
+  // A non-string key may compare equal to the requested name.
+  return dict.cells.get(lookupName(run, dict, str(name), at));
 }
 
 export function builtinValue(run: Evaluator, name: string, at: Node, custom?: DictObject): Value | undefined {

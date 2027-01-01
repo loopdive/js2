@@ -853,9 +853,10 @@ Python name lookup uses the frame's live builtin dictionary. Rebinding or
 deleting a name through `builtins.__dict__` affects subsequent lookups.
 `__main__.__builtins__` exposes the module, and a function's
 `__builtins__` exposes its dictionary. An explicit `__builtins__` dictionary
-in `eval` or `exec` globals belongs to that execution. Iterator reduction
-resolves the reconstruction callable before reading the cursor because
-dictionary lookup can run Python code and exhaust the iterator.
+in `eval` or `exec` globals belongs to that execution. Reducing a sequence iterator
+resolves the reconstruction callable before reading its cursor because
+dictionary lookup can run Python code and exhaust the iterator. Range,
+dictionary and set iterators take a snapshot before that lookup.
 
 The staged evaluator supports `iter(callable, sentinel)`. It compares the
 sentinel before returning a value, propagates other exceptions and remembers
