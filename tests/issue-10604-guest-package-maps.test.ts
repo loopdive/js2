@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { evaluation } from "../scripts/node-tests/eval-command.mts";
-import { withGuestMap } from "../scripts/node-tests/guest-package-map.mts";
-import { evalFlags } from "../src/shared/contracts/eval-command.js";
+import { evaluation } from "../scripts/node/tests/eval-command.mts";
+import { withGuestMap } from "../scripts/node/tests/guest-package-map.mts";
+import { evalFlags } from "../src/node/contracts/eval-command.js";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
 import { frames, launch as launchRequest } from "./helpers/command-frames.js";
 

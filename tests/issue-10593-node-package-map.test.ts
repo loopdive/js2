@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { withPackageMap } from "../scripts/node-tests/package-map.mts";
-import { nodeCommands } from "../scripts/node-tests/wasi-command.mts";
+import { withPackageMap } from "../scripts/node/tests/package-map.mts";
+import { nodeCommands } from "../scripts/wasi/node-command.mts";
 import { resolveProject } from "../src/project-resolution.js";
 import { ModuleResolver } from "../src/resolve.js";
 import { runCommand } from "../src/threads.js";

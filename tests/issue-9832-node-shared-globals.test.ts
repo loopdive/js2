@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { nodePartOf } from "../src/checker/node-library.js";
+import { nodePartOf } from "../src/node/checker/node-library.js";
 import { compile } from "../src/index.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 

@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterAll, expect, it } from "vitest";
-import { nodeCommands } from "../scripts/node-tests/wasi-command.mts";
-import { withNodeLoader } from "../scripts/node-tests/package-map.mts";
+import { nodeCommands } from "../scripts/wasi/node-command.mts";
+import { withNodeLoader } from "../scripts/node/tests/package-map.mts";
 import { resolveProject } from "../src/project-resolution.js";
 import { ModuleResolver } from "../src/resolve.js";
 import { runCommand } from "../src/threads.js";
-import { evalFlags, loaderFlags } from "../src/shared/contracts/eval-command.js";
+import { evalFlags, loaderFlags } from "../src/node/contracts/eval-command.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-links-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { startupOptions } from "../scripts/node-lib/startup-options.mts";
-import { loadTestGraph } from "../scripts/node-tests/graph.mts";
-import { writtenModules } from "../scripts/node-tests/written-modules.mts";
+import { startupOptions } from "../scripts/node/lib/startup-options.mts";
+import { loadTestGraph } from "../scripts/node/tests/graph.mts";
+import { writtenModules } from "../scripts/node/tests/written-modules.mts";
 import { GuestLibrary, runGuest } from "./helpers/node-guest.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-written-")));

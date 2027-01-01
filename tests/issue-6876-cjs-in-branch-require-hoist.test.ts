@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { rewriteCjsRequire } from "../src/cjs-rewrite.js";
+import { rewriteCjsRequire } from "../src/node/commonjs/cjs-rewrite.js";
 import { compileProject } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 

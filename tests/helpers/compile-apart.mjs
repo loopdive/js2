@@ -12,7 +12,7 @@ const input = await text(process.stdin);
 const settings = JSON.parse(options);
 async function build() {
   if (mode === "--commands") {
-    const { nodeCommands } = await import("../../scripts/node-tests/wasi-command.mts");
+    const { nodeCommands } = await import("../../scripts/wasi/node-command.mts");
     // JSON encodes an omitted map before startup options as null.
     const [root, entry, children, map, startup] = JSON.parse(input);
     return nodeCommands(root, entry, children, map ?? undefined, startup);

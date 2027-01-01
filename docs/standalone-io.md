@@ -427,7 +427,7 @@ A program that needs an unsupported call, such as `fd_readdir` or `sock_accept`,
 fails at build time with the name of the import.
 
 To convert an existing Preview 1 module in a source checkout, run
-`node scripts/wasi-p3-component.mjs program.wasm -o program.p3.wasm`.
+`node scripts/component-model/wasi-p3-component.mjs program.wasm -o program.p3.wasm`.
 For benchmarks see [native messaging](../examples/native-messaging/README.md#wasi-03).
 
 Without a WASI runtime behind it, `--target wasi` also covers programs that use `readSync` and `writeSync` from

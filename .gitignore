@@ -69,7 +69,7 @@ website/public/benchmarks/results/loadtime/binaryen.js
 .test-src/
 # (#874) pinned Octane sources, fetched by benchmarks/octane/fetch.mjs — never committed (mixed licenses incl. GPL-2)
 .octane-cache/
-# (#8549) Node's own tests at a pinned commit, fetched by scripts/node-tests/fetch.mjs
+# (#8549) Node's own tests at a pinned commit, fetched by scripts/node/tests/fetch.mjs
 .node-tests-cache/
 output/
 examples/native-messaging/out/

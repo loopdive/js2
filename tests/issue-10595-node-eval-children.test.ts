@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { evaluation } from "../scripts/node-tests/eval-command.mts";
+import { evaluation } from "../scripts/node/tests/eval-command.mts";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
 import { runCommand } from "../src/threads.js";
 import { resolveProject } from "../src/project-resolution.js";

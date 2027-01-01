@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { deserialize } from "node:v8";
-import type { nodeCommands } from "../../scripts/node-tests/wasi-command.mts";
+import type { nodeCommands } from "../../scripts/wasi/node-command.mts";
 import type { AgentCommands } from "./compile-with-agents.js";
 import type { CompileOptions, CompileResult } from "../../src/index.js";
 

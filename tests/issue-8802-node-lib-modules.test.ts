@@ -13,12 +13,12 @@ import vm from "node:vm";
 import { types as nodeTypes } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
-import { commonJsProgram, END, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
-import { checkMembers } from "../scripts/node-lib/program.mts";
-import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { libraryFiles, libraryText, missingParts, wholeModules } from "../src/node-library/library-text.js";
-import { primordialsText } from "../src/node-library/primordials.js";
-import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
+import { commonJsProgram, END, type RequireTarget } from "../scripts/node/lib/commonjs.mts";
+import { checkMembers } from "../scripts/node/lib/program.mts";
+import { libraryFacts, NodeLibrary } from "../scripts/node/lib/lib-source.mts";
+import { libraryFiles, libraryText, missingParts, wholeModules } from "../src/node/library/library-text.js";
+import { primordialsText } from "../src/node/library/primordials.js";
+import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node/lib/variants.mts";
 
 const roots: string[] = [];
 afterEach(() => {

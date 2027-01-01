@@ -6,7 +6,7 @@
 import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { serialize } from "node:v8";
-import { threadedProgram, withPrograms } from "../../src/compiler/worker-programs.js";
+import { threadedProgram, withPrograms } from "../../src/node/worker-programs.js";
 import { compile, linearResult } from "../../src/test262/test262-prepared-entry.js";
 
 export interface AgentCommands {

@@ -22,6 +22,9 @@ export const LAYERS = [
     what: "the standard library: hand-built bodies, their tables, and the library written in JavaScript",
     prefixes: [
       "src/stdlib/",
+      "src/node/stdlib/",
+      "src/wasi/stdlib/",
+      "src/wasi/wasmgc/",
       "src/ir/program/dynamic-",
       "src/ir/realm/",
       "src/ir/realm-library/",
@@ -32,7 +35,18 @@ export const LAYERS = [
   {
     id: "output",
     what: "the backends, the emitters and the core of the runtime",
-    prefixes: ["src/backend/", "src/runtime/", "src/wasm/", "src/emit/", "src/native/", "src/link/"],
+    prefixes: [
+      "src/backend/",
+      "src/runtime/",
+      "src/wasm/",
+      "src/emit/",
+      "src/native/",
+      "src/link/",
+      "src/wasi/platform/",
+      "src/wasi/native/",
+      "src/wasi/runtime/",
+      "src/component-model/runtime/",
+    ],
   },
 ];
 

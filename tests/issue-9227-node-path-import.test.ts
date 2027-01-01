@@ -6,14 +6,15 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { NodeLibrary, standInsHash } from "../scripts/node-lib/lib-source.mts";
-import { CHECKOUT, PIN } from "../scripts/node-tests/fetch.mjs";
-import { cutFiles } from "../src/node-library/cut-files.js";
-import { RUNTIME } from "../src/node-library/generated/node-files.js";
-import { libraryFacts } from "../src/node-library/library-file.js";
-import { wholeModules } from "../src/node-library/library-text.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { mayImportNodeModule } from "../src/node-library/shipped-modules.js";
+import { NodeLibrary, standInsHash } from "../scripts/node/lib/lib-source.mts";
+import { CHECKOUT, PIN } from "../scripts/node/tests/fetch.mjs";
+import { cutFiles } from "../src/node/library/cut-files.js";
+import { RUNTIME } from "../src/node/library/generated/node-files.js";
+import { libraryFacts } from "../src/node/library/library-file.js";
+import { wholeModules } from "../src/node/library/library-text.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { mayImportNodeModule } from "../src/node/library/shipped-modules.js";
+import { WASI_PARTS } from "../src/wasi/node-library.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9227 what is left of a file of lib/", () => {
@@ -136,6 +137,16 @@ describe("#9227 the files that join a program", () => {
   const rootsName = "bindings/tls/bundled-roots";
   const { [rootsName]: roots, ...local } = RUNTIME;
 
+  it("keeps the WASI overrides addressable by their original Node loader names", () => {
+    const names = library.partsIn(WASI_PARTS);
+    expect(names).toContain("wasi/process/output");
+    expect(names).toEqual(
+      Object.keys(RUNTIME)
+        .filter((id) => id.startsWith(WASI_PARTS))
+        .sort(),
+    );
+  });
+
   it("ships the complete roots binding from the pinned Node release", () => {
     // Generated from src/node_root_certs.h, the one runtime input absent in an offline checkout.
     expect([PIN.commit, createHash("sha256").update(roots!).digest("hex")]).toEqual([
@@ -147,9 +158,9 @@ describe("#9227 the files that join a program", () => {
 
   it("ships the current runtime scripts and bindings built from the standard library", () => {
     for (const [name, text] of Object.entries(local)) expect(text, name).toBe(library.runtime(name));
-    const file = new URL("../src/node-library/generated/node-files.ts", import.meta.url);
-    expect(readFileSync(file, "utf8"), "npx tsx scripts/build-node-library.mts").toContain(
-      `// scripts/node-lib/runtime/lib SHA-256: ${standInsHash()}`,
+    const file = new URL("../src/node/library/generated/node-files.ts", import.meta.url);
+    expect(readFileSync(file, "utf8"), "npx tsx scripts/node/build-library.mts").toContain(
+      `// scripts/node/lib/runtime/lib SHA-256: ${standInsHash()}`,
     );
   });
 

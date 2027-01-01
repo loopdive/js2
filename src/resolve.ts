@@ -2,13 +2,13 @@
 import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
-import { rewriteCjsRequire } from "./cjs-rewrite.js";
+import { rewriteCjsRequire } from "./node/commonjs/cjs-rewrite.js";
 import {
   foldStandaloneProcessEnv,
   foldStandaloneProcessEnvBranches,
   type OtherNames,
-} from "./cjs-standalone-env-fold.js";
-import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
+} from "./node/commonjs/cjs-standalone-env-fold.js";
+import { hoistStandaloneNestedRequires } from "./node/commonjs/cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
 import { isRequireMiss } from "./shared/cjs-request-error.js";
 import {
@@ -19,7 +19,7 @@ import {
   exportTarget,
   invalidManifest,
   matchSubpathImports,
-} from "./resolve/package-conditions.js";
+} from "./node/resolve/package-conditions.js";
 import { BrowserFiles, type BrowserManifest } from "./resolve/browser-files.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
 import {
@@ -30,7 +30,7 @@ import {
 } from "./resolve/module-specifiers.js";
 import { ProjectFiles } from "./resolve/project-files.js";
 import { isStaticFile, StaticFiles } from "./resolve/static-files.js";
-import { requirePackageFailure, StaticPackageImports, type PackageErrors } from "./resolve/package-errors.js";
+import { requirePackageFailure, StaticPackageImports, type PackageErrors } from "./node/resolve/package-errors.js";
 import { projectGuestFilename } from "./resolve/keyed-project-graph.js";
 import { isWasiCommand, requestedCompileTarget } from "./target-profile.js";
 

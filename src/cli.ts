@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
-import { isWasiVersion, wasiFormat, type WasiVersion } from "./shared/contracts/wasi-version.js";
+import { isWasiVersion, wasiFormat, type WasiVersion } from "./wasi/contracts/wasi-version.js";
 import { requestsModule, wasmCommand } from "./cli/output.js";
 import { nativeSetting, type NativeSettings } from "./cli/native-options.js";
 import { profileConflict } from "./native/execution-profile.js";

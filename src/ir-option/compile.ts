@@ -18,7 +18,7 @@ import { llvmObjects } from "./build-store.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { isWasiVersion, wasiFormat } from "../shared/contracts/wasi-version.js";
+import { isWasiVersion, wasiFormat } from "../wasi/contracts/wasi-version.js";
 import { isWasiCommand, linearMemoryOf, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
@@ -27,10 +27,10 @@ import {
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile } from "../node/contracts/node-library-files.js";
 import { nodeLocation, virtualFilename } from "../shared/contracts/virtual-filename.js";
-import { privateFileError } from "../node-library/private-files.js";
-import { withNodeModules } from "../node-library/with-node-modules.js";
+import { privateFileError } from "../node/library/private-files.js";
+import { withNodeModules } from "../node/library/with-node-modules.js";
 import { withReactor, type WasiReactor } from "../compiler/joined-reactor.js";
 import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
 import { runTimeCode } from "../compiler/run-time-code-library.js";
@@ -56,10 +56,10 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts, generateImportsHelper } from "../compiler/output.js";
-import { commandSource } from "../resolve/cjs-command.js";
+import { commandSource } from "../node/commonjs/cjs-command.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
-import { startsWithMain } from "./command-main.js";
+import { startsWithMain } from "../wasi/command-main.js";
 import { exportTypes } from "./export-types.js";
 import { type CommandLibraries, isMetInNode, programNeeds } from "./program-needs.js";
 import {
@@ -72,7 +72,7 @@ import {
 } from "./options.js";
 import { declaredFlow, foundTypes } from "../ir/functions/found-types.js";
 import { requestedOptimization } from "../optimize.js";
-import { NODE_COMMAND_LIBRARY } from "../compiler/node-image.js";
+import { NODE_COMMAND_LIBRARY } from "../node/node-image.js";
 import { getApproxSourceLocation } from "../compiler/validation.js";
 import { optimizedLibrary, storedLibrary } from "./compiled-library-store.js";
 import {
@@ -85,10 +85,10 @@ import {
 import { compileLinked, partsBaseFor } from "./linked-packages.js";
 import type { ProgramFiles } from "./module-graph.js";
 import { answerOf, type ThreadAnswer } from "./part-compile.js";
-import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
+import { joinSystem, missesSystem, providedModule, systemUse } from "../wasi/system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
-import type { ThreadedSource } from "../compiler/worker-programs.js";
-import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
+import type { ThreadedSource } from "../node/worker-programs.js";
+import { compileWithThreads, type ThreadPart } from "../node/threaded-program.js";
 import { watchedPreparation } from "./watched-command.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
@@ -339,7 +339,7 @@ function addBridge(
   queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
-  component?: import("../compiler/component/wrap.js").ComponentPlan["bridge"],
+  component?: import("../component-model/wrap.js").ComponentPlan["bridge"],
 ): { entry: string; scalarSignatures: CompileResult["exportSignatures"] } {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const linear = requestedCompileTarget(options) === "linear";
@@ -594,10 +594,10 @@ async function prepareForIr(
   // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
   const isPython = isPythonFile(given.entry);
   const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
-  let component: import("../compiler/component/wrap.js").ComponentPlan | undefined;
+  let component: import("../component-model/wrap.js").ComponentPlan | undefined;
   if (options.component || options.wit) {
     try {
-      const { planComponent } = await import("../compiler/component/wrap.js");
+      const { planComponent } = await import("../component-model/wrap.js");
       component = planComponent(ast, targets, lost, options);
     } catch (error) {
       return componentFailure(given.entry, error);

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { commandChildren } from "../src/run/command-children.js";
+import { commandChildren } from "../src/wasi/host/command-children.js";
 import { runCommand } from "../src/threads.js";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
 import { frames, launch as launchRequest, program } from "./helpers/command-frames.js";

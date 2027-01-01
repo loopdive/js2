@@ -39,7 +39,7 @@ export async function buildResolvedProject(
 ): Promise<CompileResult> {
   if (project.failures.length > 0) return failResult(project.failures.map((failure) => ({ ...failure })));
   const program = isWasiCommand(options)
-    ? (await import("./project-workers.js")).withWorkerFiles(project, options)
+    ? (await import("../node/project-workers.js")).withWorkerFiles(project, options)
     : project.program;
   return buildProgram(program, project.options, beforeCompile);
 }

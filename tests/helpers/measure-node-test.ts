@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Measures the tests its parent names, one after the other: a program with Node's `process` needs more memory than a worker of vitest has. */
 import { loadToolchain } from "../../scripts/ir-census/prepared-toolchain.mts";
-import { NodeLibrary } from "../../scripts/node-lib/lib-source.mts";
-import { measureFile } from "../../scripts/node-tests/measure.mts";
-import { compileNodeLibrary } from "../../scripts/node-tests/stored-library.mts";
+import { NodeLibrary } from "../../scripts/node/lib/lib-source.mts";
+import { measureFile } from "../../scripts/node/tests/measure.mts";
+import { compileNodeLibrary } from "../../scripts/node/tests/stored-library.mts";
 import { decodeLibrary } from "../../src/compiler/program-library.js";
 import { REPO_ROOT } from "./repo-paths.js";
 

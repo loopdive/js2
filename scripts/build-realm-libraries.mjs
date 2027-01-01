@@ -8,7 +8,8 @@ import ts from "typescript";
 import { writeGenerated } from "./lib/generated-library.mjs";
 import { linkedModule, SHARED_MODULES, TEMPORAL_MODULES } from "./lib/temporal-library.mjs";
 
-const STDLIB = fileURLToPath(new URL("../src/stdlib/", import.meta.url));
+const SRC = fileURLToPath(new URL("../src/", import.meta.url));
+const OWNERS = { system: "wasi/stdlib", "worker-threads": "node/stdlib" };
 
 const declaredNames = (statement) =>
   ts.isVariableStatement(statement)
@@ -30,7 +31,12 @@ function usedBy(own, shared) {
 /** The text of `modules`, of which those of `shared/` come first. */
 function linkedPart(library, modules) {
   const isShared = (module) => module.startsWith("../shared/");
-  const textOf = (names) => names.map((module) => linkedModule(`${library}/${module}`)).join("");
+  const source = (module) => {
+    if (module.startsWith("../")) return module.slice(3);
+    const owner = OWNERS[library];
+    return owner ? `../${owner}/${library}/${module}` : `${library}/${module}`;
+  };
+  const textOf = (names) => names.map((module) => linkedModule(source(module))).join("");
   const own = textOf(modules.filter((module) => !isShared(module)));
   return usedBy(own, textOf(modules.filter(isShared))) + own;
 }
@@ -108,9 +114,9 @@ const LIBRARIES = {
     ],
     WEB_MESSAGES: ["body", "request", "response"],
     WEB_FETCH: ["fetch"],
-    WEB_NODE_BLOBS: ["node-blob"],
-    WEB_BLOB_FETCH: ["blob-fetch"],
-    WEB_HTTP_FETCH: ["http-fetch"],
+    WEB_NODE_BLOBS: ["../../node/stdlib/web/node-blob"],
+    WEB_BLOB_FETCH: ["../../node/stdlib/web/blob-fetch"],
+    WEB_HTTP_FETCH: ["../../node/stdlib/web/http-fetch"],
   },
   "worker-threads": {
     WORKER_THREADS: [
@@ -145,14 +151,15 @@ const checkable = (text) =>
   text.replace(/= \[\]/g, "= Array()").replace(/(: |return )undefined(?=[,;])/g, "$1Array()[0]");
 
 function generatedFile(library, parts) {
+  const root = OWNERS[library] ?? "stdlib";
   const constants = Object.entries(parts).map(([name, modules]) => {
     const linked = linkedPart(library, modules);
     return `export const ${name} = ${JSON.stringify(name.startsWith("ORDINARY_") ? checkable(linked) : linked)};\n`;
   });
   const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// Generated from src/stdlib/${library} by scripts/build-realm-libraries.mjs. Do not edit.
+// Generated from src/${root}/${library} by scripts/build-realm-libraries.mjs. Do not edit.
 ${constants.join("")}`;
-  return { path: join(STDLIB, "generated", `${library}-library.ts`), text };
+  return { path: join(SRC, root, "generated", `${library}-library.ts`), text };
 }
 
 const files = Object.entries(LIBRARIES).map((entry) => generatedFile(...entry));

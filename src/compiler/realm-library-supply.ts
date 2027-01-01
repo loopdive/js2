@@ -18,7 +18,7 @@ import type { EveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 import { fnv1a64 } from "../shared/contracts/text-digest.js";
 import { LEAVES_BUILT_INS } from "../stdlib/generated/library-facts.js";
-import { filesOfProgram, isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { filesOfProgram, isNodeLibraryFile } from "../node/contracts/node-library-files.js";
 import type { CompiledLibrary } from "./program-library.js";
 
 export interface SourceSupply {

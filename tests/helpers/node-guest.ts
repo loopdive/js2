@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, createContext, runInContext } from "node:vm";
 import { expect } from "vitest";
-import { END } from "../../scripts/node-lib/commonjs.mts";
-import { NodeLibrary } from "../../scripts/node-lib/lib-source.mts";
-import { FILES, MODULE_IDS, STAND_INS } from "../../src/node-library/generated/node-files.js";
+import { END } from "../../scripts/node/lib/commonjs.mts";
+import { NodeLibrary } from "../../scripts/node/lib/lib-source.mts";
+import { FILES, MODULE_IDS, STAND_INS } from "../../src/node/library/generated/node-files.js";
 
 // Use the checked-in library sources with the CommonJS loader from scripts/.
 export class GuestLibrary extends NodeLibrary {

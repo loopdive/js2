@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, expect, it } from "vitest";
-import { evaluation } from "../scripts/node-tests/eval-command.mts";
-import { nodeCommands } from "../scripts/node-tests/wasi-command.mts";
+import { evaluation } from "../scripts/node/tests/eval-command.mts";
+import { nodeCommands } from "../scripts/wasi/node-command.mts";
 import { resolveProject } from "../src/project-resolution.js";
-import { evalFlags } from "../src/shared/contracts/eval-command.js";
+import { evalFlags } from "../src/node/contracts/eval-command.js";
 import { frames, launch as launchRequest } from "./helpers/command-frames.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-eval-esm-")));

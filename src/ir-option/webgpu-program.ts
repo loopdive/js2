@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9529) Finds what a program uses of WebGPU, and joins the library of `src/stdlib/webgpu` to it. */
 import type { MultiTypedAST } from "../checker/index.js";
-import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
+import { HOST_AREA } from "../wasi/platform/host-area.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { WEBGPU_FEATURES, WEBGPU_LIMITS, WEBGPU_OPERATIONS } from "../shared/contracts/webgpu-abi.js";
-import { MEMORY, TEXT } from "../stdlib/generated/system-library.js";
+import { MEMORY, TEXT } from "../wasi/stdlib/generated/system-library.js";
 import { WEBGPU } from "../stdlib/generated/webgpu-library.js";
 import { ts } from "../ts-api.js";
 import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import type { ProgramNeed } from "./program-needs.js";
-import { isBareName, isGlobalName, membersRead } from "./system-program.js";
+import { isBareName, isGlobalName, membersRead } from "../wasi/system-program.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}webgpu.js`;
 const NAVIGATOR = "navigator";

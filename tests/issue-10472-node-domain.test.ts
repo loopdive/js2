@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { shippedModule } from "../src/node-library/shipped-modules.js";
+import { shippedModule } from "../src/node/library/shipped-modules.js";
 import { commands } from "./helpers/commands-with-threads.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 

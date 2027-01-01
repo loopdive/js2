@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { evaluation } from "../scripts/node-tests/eval-command.mts";
+import { evaluation } from "../scripts/node/tests/eval-command.mts";
 import { resolveProject } from "../src/project-resolution.js";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
 import { frames, launch as launchRequest } from "./helpers/command-frames.js";

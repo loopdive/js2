@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import assert from "node:assert/strict";
 import { WASI } from "node:wasi";
-import { pollWithStreams } from "../../src/run/child-poll.js";
-import type { SystemCall } from "../../src/run/child-streams.js";
+import { pollWithStreams } from "../../src/wasi/host/child-poll.js";
+import type { SystemCall } from "../../src/wasi/host/child-streams.js";
 
 /** Returns the indices of readable descriptors, or the clock index on timeout. */
 export function waitForReads(view: DataView, poll: SystemCall, ms: number, ...descriptors: number[]): number[] {

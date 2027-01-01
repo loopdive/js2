@@ -28,7 +28,7 @@
  */
 
 import type { RuntimeGroupFingerprint } from "./emit/canonical-recgroup.js";
-import type { WasiVersion } from "./shared/contracts/wasi-version.js";
+import type { WasiVersion } from "./wasi/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
@@ -53,7 +53,7 @@ export interface ImportDescriptor {
   intent: ImportIntent;
 }
 
-export type { WasiVersion } from "./shared/contracts/wasi-version.js";
+export type { WasiVersion } from "./wasi/contracts/wasi-version.js";
 export type { ExportBoundaryKind, ExportSignature } from "./ir/types.js";
 export type {
   HostImportInventoryEntry,
@@ -789,9 +789,9 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
-export { bindComponentJspi } from "./runtime/component-jspi.js";
-export { generateWit } from "./wit-generator.js";
-export type { WitGeneratorOptions } from "./wit-generator.js";
+export { bindComponentJspi } from "./component-model/runtime/component-jspi.js";
+export { generateWit } from "./component-model/wit-generator.js";
+export type { WitGeneratorOptions } from "./component-model/wit-generator.js";
 // (#4420) The single engine-validation primitive. Exported so scoreboards
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.

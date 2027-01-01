@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { packagePerfEntry } from "../scripts/lib/npm-compat-driver-program.mjs";
-import { privateFileError, privateFileSetup } from "../src/node-library/private-files.js";
+import { privateFileError, privateFileSetup } from "../src/node/library/private-files.js";
 import { projectGuestFilename } from "../src/resolve/keyed-project-graph.js";
 import { runHarness as jsdomWorkload } from "./dogfood/jsdom-harness.mjs";
 import { runNpmCompatCatalogHarness } from "./dogfood/npm-compat-catalog-harness.mjs";

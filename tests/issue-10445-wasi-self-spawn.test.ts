@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FIRST, frames, program } from "./helpers/command-frames.js";
 import { describe, expect, it } from "vitest";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runCommand } from "../src/threads.js";
 import { assemble } from "./native-helpers.js";
 

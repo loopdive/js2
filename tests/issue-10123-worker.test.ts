@@ -2,7 +2,7 @@
 // #10123: `Worker` of `node:worker_threads`. The programs print what they print in Node.
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { threadedProgram, threadedSource } from "../src/compiler/worker-programs.js";
+import { threadedProgram, threadedSource } from "../src/node/worker-programs.js";
 import { commands, printed, printedNatively } from "./helpers/commands-with-threads.js";
 
 const SLOW = 600_000;

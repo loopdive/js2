@@ -3,7 +3,7 @@ import { createContext, runInContext } from "node:vm";
 import { expect, it } from "vitest";
 
 import { programScript, SCRIPT_GLOBAL } from "../benchmarks/cold/script.mjs";
-import { Aborts, evaluatedCommonJs, loadedCommonJs } from "../src/cjs-module-loader.ts";
+import { Aborts, evaluatedCommonJs, loadedCommonJs } from "../src/node/commonjs/cjs-module-loader.ts";
 import { UNSUPPORTED_PREFIX } from "../src/ir/control-flow/unsupported-throws.ts";
 import { unsupportedCall } from "../src/shared/contracts/unsupported-call.ts";
 import { ts } from "../src/ts-api.ts";

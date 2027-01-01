@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { embeddedModules } from "../src/resolve/guest-data.ts";
-import { guestImportEdits } from "../src/resolve/guest-imports.ts";
+import { embeddedModules } from "../src/node/resolve/guest-data.ts";
+import { guestImportEdits } from "../src/node/resolve/guest-imports.ts";
 import { parseModule } from "../src/resolve/module-specifiers.ts";
 
 function requests(code: string) {

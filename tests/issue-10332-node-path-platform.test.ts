@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { END } from "../scripts/node-lib/commonjs.mts";
-import { endingOf } from "../scripts/node-tests/measure.mts";
-import { verdictOf } from "../scripts/node-tests/verdict.mts";
-import { summarize } from "../scripts/node-tests/summary.mts";
+import { END } from "../scripts/node/lib/commonjs.mts";
+import { endingOf } from "../scripts/node/tests/measure.mts";
+import { verdictOf } from "../scripts/node/tests/verdict.mts";
+import { summarize } from "../scripts/node/tests/summary.mts";
 
 const observed = { missingModules: [], conditionalModules: [], unverified: [] };
 it.each(["Windows only", "this test is Windows-specific."])(

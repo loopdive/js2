@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10012) A development build puts a WASI command that needs Node's own library on a compiled one, too. */
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { NODE_COMMAND_LIBRARY, NODE_IMAGE } from "../src/compiler/node-image.js";
-import { nodeCommandImageText } from "../src/compiler/node-image-text.js";
+import { NODE_COMMAND_LIBRARY, NODE_IMAGE } from "../src/node/node-image.js";
+import { nodeCommandImageText } from "../src/node/node-image-text.js";
 import { type CompiledLibrary, decodeLibrary, encodeLibrary } from "../src/compiler/program-library.js";
 import { type CompileOptions, compile, compileMulti } from "../src/index.js";
 import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { wholeModules } from "../src/node-library/library-text.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { wholeModules } from "../src/node/library/library-text.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";

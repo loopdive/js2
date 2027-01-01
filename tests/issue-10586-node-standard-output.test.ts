@@ -4,10 +4,10 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { END } from "../scripts/node-lib/commonjs.mts";
-import { outputOf } from "../scripts/node-lib/output.mts";
-import { loadTestGraph } from "../scripts/node-tests/graph.mts";
-import { endingOf } from "../scripts/node-tests/measure.mts";
+import { END } from "../scripts/node/lib/commonjs.mts";
+import { outputOf } from "../scripts/node/lib/output.mts";
+import { loadTestGraph } from "../scripts/node/tests/graph.mts";
+import { endingOf } from "../scripts/node/tests/measure.mts";
 import { GuestLibrary, runGuest } from "./helpers/node-guest.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-output-")));

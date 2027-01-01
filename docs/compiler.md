@@ -107,6 +107,21 @@ For strings, arrays and objects, use the generated `.imports.js` loader's
 shows how the bridge copies data. Keep each loader with its own binary. The
 linear and WasmGC bridges handle strings differently.
 
+### Runtime sources and tools
+
+| Area | Compiler and runtime | Tools |
+| --- | --- | --- |
+| Node.js | [Node](../src/node/) contains CommonJS, guest imports, library images, type checks and workers. | [Node tools](../scripts/node/) build the library and run the pinned upstream tests. |
+| WASI | [WASI](../src/wasi/) contains the command entry point, host calls, native adapters and command host. | [WASI tools](../scripts/wasi/) run the compatibility suite and provide the Node bindings for WASI commands. |
+| Component Model | [Component Model](../src/component-model/) contains WIT generation, component encoding, Preview 3 and the JSPI bridge. | [Component tools](../scripts/component-model/) locate jco and adapt Preview 1 commands for Preview 2 or 3. |
+
+To verify the Node library from the repository root, run
+`node scripts/node/tests/fetch.mjs` followed by
+`node --import tsx scripts/node/build-library.mts --check`.
+The loader still uses virtual names such as `wasi/process/output`.
+[Library source lookup](../scripts/node/lib/lib-source.mts) resolves these
+to the corresponding files in [scripts/wasi/node](../scripts/wasi/node/).
+
 ## Follow one compile
 
 1. **Check the request and source.** [compileOnIrPath](../src/ir-option/compile.ts)
@@ -138,7 +153,7 @@ linear and WasmGC bridges handle strings differently.
    and fix the producer or boundary that caused it.
 5. **Choose the storage representation.** [lowerPreparedProgram](../src/compiler/prepared-lowering.ts)
    runs whole-program transformations on neutral operations and applies the
-   selected backend. A command receives its [WASI entry point](../src/runtime/platform/wasi/command-module.ts).
+   selected backend. A command receives its [WASI entry point](../src/wasi/platform/command-module.ts).
 6. **Encode and check.** The [binary emitter](../src/emit/binary.ts) writes
    WebAssembly. [Optimization](../src/optimize.ts) can change the final bytes
    after WAT generation. The CLI requests `-O3` by default, while the API leaves

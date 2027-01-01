@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WASI } from "node:wasi";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import type { SystemCall } from "../src/run/child-streams.js";
+import type { SystemCall } from "../src/wasi/host/child-streams.js";
 import { type CommandSurroundings, runCommand } from "../src/threads.js";
 import { waitForReads } from "./helpers/wait-for-reads.js";
 import { assemble } from "./native-helpers.js";

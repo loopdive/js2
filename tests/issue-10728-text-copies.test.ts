@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { defineFunction } from "../src/runtime/platform/host-functions.js";
-import { textCopies } from "../src/runtime/platform/wasi/text-copies.js";
+import { textCopies } from "../src/wasi/platform/text-copies.js";
 import { i32Const, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { JS_STRING } from "../src/shared/contracts/quickjs-layout.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
@@ -39,8 +39,8 @@ const PROBE = `
   lines.push("part " + __js2b_load_text(text, 2, BYTES, 100) + " " + escape(text));
   globalThis.probed = lines.join("\\n");
 `;
-vi.mock("../src/stdlib/generated/system-library.js", async (original) => {
-  const library = await original<typeof import("../src/stdlib/generated/system-library.js")>();
+vi.mock("../src/wasi/stdlib/generated/system-library.js", async (original) => {
+  const library = await original<typeof import("../src/wasi/stdlib/generated/system-library.js")>();
   return { ...library, MEMORY: library.MEMORY + PROBE };
 });
 

@@ -17,7 +17,7 @@
     {
       "id": "foundation",
       "status": "active",
-      "roots": ["src/shared/contracts"],
+      "roots": ["src/shared/contracts", "src/node/contracts", "src/wasi/contracts"],
       "required": true,
       "entries": [
         "src/shared/contracts/source-origin.ts",
@@ -33,7 +33,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/value-bridge-abi.ts",
-        "src/shared/contracts/node-library-files.ts",
+        "src/node/contracts/node-library-files.ts",
         "src/shared/contracts/web-stream-names.ts",
         "src/shared/contracts/performance-names.ts",
         "src/shared/contracts/text-copy-abi.ts",
@@ -443,7 +443,7 @@
     {
       "id": "backend-wasmgc",
       "status": "active",
-      "roots": ["src/backend/wasmgc"],
+      "roots": ["src/backend/wasmgc", "src/wasi/wasmgc"],
       "required": true,
       "entries": [
         "src/backend/wasmgc/resources/native-vectors.ts",
@@ -764,9 +764,9 @@
     {
       "id": "standalone-platform",
       "status": "active",
-      "roots": ["src/runtime/platform"],
+      "roots": ["src/runtime/platform", "src/wasi/platform"],
       "required": true,
-      "entries": ["src/runtime/platform/wasi/command-module.ts"],
+      "entries": ["src/wasi/platform/command-module.ts"],
       "minModules": 4
     },
     {
@@ -2182,7 +2182,7 @@
     },
     {
       "layer": "standalone-platform",
-      "entries": ["src/runtime/platform/wasi/command-module.ts"],
+      "entries": ["src/wasi/platform/command-module.ts"],
       "minModules": 4
     }
   ],
@@ -2599,6 +2599,14 @@
     {
       "from": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
       "to": "src/runtime/wasmgc/values/string-normalize-body.ts"
+    },
+    {
+      "from": "src/shared/contracts/node-library-files.ts",
+      "to": "src/node/contracts/node-library-files.ts"
+    },
+    {
+      "from": "src/runtime/platform/wasi/command-module.ts",
+      "to": "src/wasi/platform/command-module.ts"
     }
   ],
   "evidence": [
@@ -2654,7 +2662,7 @@
   ],
   "folders": [
     {
-      "path": "src/runtime/platform/wasi",
+      "path": "src/wasi/platform",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -2667,7 +2675,7 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
-      "path": "src/node-library",
+      "path": "src/node/library",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -2842,7 +2850,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
       "path": "src/run",
@@ -2939,6 +2947,90 @@
       "path": "src/wasm/physical",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/node",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/node/commonjs",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
+      "path": "src/node/resolve",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
+      "path": "src/node/stdlib",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/wasi/stdlib",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/wasi/host",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
+    },
+    {
+      "path": "src/wasi/runtime",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/wasi/native",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/component-model",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/node/contracts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/wasi/contracts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/component-model/runtime",
+      "state": "unmigrated",
+      "layer": "legacy-host"
     }
   ],
   "files": [
@@ -3681,7 +3773,7 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/web/http-fetch.ts",
+      "path": "src/node/stdlib/web/http-fetch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -4031,12 +4123,12 @@
       "nextBoundary": "New #9192 leaf of src/checker/parse-user-source.ts (letters newer than TypeScript's tables); it depends only on the TS wrapper and moves with its parent."
     },
     {
-      "path": "src/checker/node-capability-map.ts",
+      "path": "src/node/checker/node-capability-map.ts",
       "state": "unmigrated",
       "layer": "frontend-ts"
     },
     {
-      "path": "src/checker/node-library.ts",
+      "path": "src/node/checker/node-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -4132,7 +4224,7 @@
       "nextBoundary": "New #9018 leaf of src/checker/index.ts (takes the type annotations out of a parsed TypeScript file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
-      "path": "src/cjs-rewrite.ts",
+      "path": "src/node/commonjs/cjs-rewrite.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -6635,7 +6727,7 @@
       "layer": "wasm-physical"
     },
     {
-      "path": "src/wit-generator.ts",
+      "path": "src/component-model/wit-generator.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -6803,52 +6895,52 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/cjs-standalone-env-fold.ts",
+      "path": "src/node/commonjs/cjs-standalone-env-fold.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time source fold (#6663); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time source fold (#6663); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
-      "path": "src/cjs-standalone-nested-require.ts",
+      "path": "src/node/commonjs/cjs-standalone-nested-require.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time source fold (#6725); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time source fold (#6725); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
-      "path": "src/cjs-created-require.ts",
+      "path": "src/node/commonjs/cjs-created-require.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time module graph (#9551); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time module graph (#9551); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
-      "path": "src/cjs-export-names.ts",
+      "path": "src/node/commonjs/cjs-export-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
-      "path": "src/cjs-module-loader.ts",
+      "path": "src/node/commonjs/cjs-module-loader.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
-      "path": "src/cjs-wrapper-names.ts",
+      "path": "src/node/commonjs/cjs-wrapper-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
       "path": "src/project-resolution.ts",
@@ -6864,15 +6956,15 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Moves with src/resolve/cjs-loader-graph.ts, which asks it."
+      "nextBoundary": "Moves with src/node/commonjs/cjs-loader-graph.ts, which asks it."
     },
     {
-      "path": "src/resolve/cjs-loader-graph.ts",
+      "path": "src/node/commonjs/cjs-loader-graph.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+      "nextBoundary": "Resolver-time module graph (#8815); moves with src/node/commonjs/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
       "path": "src/runtime/page-drawing.ts",
@@ -7062,7 +7154,7 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
-      "path": "src/ir-option/system-library.ts",
+      "path": "src/wasi/system-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7070,7 +7162,7 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
-      "path": "src/ir-option/system-program.ts",
+      "path": "src/wasi/system-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7102,7 +7194,7 @@
       "nextBoundary": "Edits of a JavaScript source's text; it moves with javascript-program.ts."
     },
     {
-      "path": "src/node-library/library-file.ts",
+      "path": "src/node/library/library-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7110,7 +7202,7 @@
       "nextBoundary": "What one file of Node's library needs (#9227); pure text analysis, moves with library-text.ts."
     },
     {
-      "path": "src/node-library/module-statements.ts",
+      "path": "src/node/library/module-statements.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7118,7 +7210,7 @@
       "nextBoundary": "What an import takes of a module (#9439); pure syntax, moves with outline.ts."
     },
     {
-      "path": "src/node-library/module-names.ts",
+      "path": "src/node/library/module-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7126,7 +7218,7 @@
       "nextBoundary": "Which names of a file are a module (#9439); pure syntax, moves with outline.ts."
     },
     {
-      "path": "src/node-library/with-node-modules.ts",
+      "path": "src/node/library/with-node-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7134,7 +7226,7 @@
       "nextBoundary": "Loads module-files.ts for a program that imports a module of Node (#9439); moves with it."
     },
     {
-      "path": "src/node-library/needed-globals.ts",
+      "path": "src/node/library/needed-globals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7142,7 +7234,7 @@
       "nextBoundary": "The frame of node-console.ts and node-web-streams.ts (#10798); moves with them."
     },
     {
-      "path": "src/node-library/node-console.ts",
+      "path": "src/node/library/node-console.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7150,7 +7242,7 @@
       "nextBoundary": "Says for module-files.ts whether a program needs Node's console (#10768); moves with it."
     },
     {
-      "path": "src/node-library/node-performance.ts",
+      "path": "src/node/library/node-performance.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7158,7 +7250,7 @@
       "nextBoundary": "Says for module-files.ts whether a program needs Node's performance (#10856); moves with it."
     },
     {
-      "path": "src/node-library/node-web-streams.ts",
+      "path": "src/node/library/node-web-streams.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7166,7 +7258,7 @@
       "nextBoundary": "Says for module-files.ts whether a program needs Node's web streams (#10798); moves with it."
     },
     {
-      "path": "src/node-library/outline.ts",
+      "path": "src/node/library/outline.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7174,7 +7266,7 @@
       "nextBoundary": "The pieces of a file of Node's library that can be left out (#9227); moves with cut-files.ts."
     },
     {
-      "path": "src/node-library/cut-files.ts",
+      "path": "src/node/library/cut-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7182,7 +7274,7 @@
       "nextBoundary": "Cuts Node's library to what a program reaches (#9227); moves with library-text.ts."
     },
     {
-      "path": "src/node-library/primordials.ts",
+      "path": "src/node/library/primordials.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7190,7 +7282,7 @@
       "nextBoundary": "Node's primordials as generated text (#9227); moves with library-text.ts."
     },
     {
-      "path": "src/node-library/command-process.ts",
+      "path": "src/node/library/command-process.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7198,7 +7290,7 @@
       "nextBoundary": "What Node's process has in a WASI command (#9626); program text, moves with module-files.ts."
     },
     {
-      "path": "src/node-library/global-object.ts",
+      "path": "src/node/library/global-object.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7206,7 +7298,7 @@
       "nextBoundary": "What a file reads of the global object by name (#9899); pure syntax, moves with module-names.ts."
     },
     {
-      "path": "src/node-library/global-reads.ts",
+      "path": "src/node/library/global-reads.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7214,7 +7306,7 @@
       "nextBoundary": "Whether a file reads the global process (#9626); pure syntax, moves with module-names.ts."
     },
     {
-      "path": "src/node-library/provided-modules.ts",
+      "path": "src/node/library/provided-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7222,7 +7314,7 @@
       "nextBoundary": "Whether a small module of js2's own is enough (#9626); pure syntax, moves with module-names.ts."
     },
     {
-      "path": "src/node-library/library-text.ts",
+      "path": "src/node/library/library-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7230,7 +7322,7 @@
       "nextBoundary": "Node's modules as program text (#9227); a source join like compiler/realm-library-supply.ts."
     },
     {
-      "path": "src/node-library/wasi-library.ts",
+      "path": "src/wasi/node-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7238,7 +7330,7 @@
       "nextBoundary": "The parts of js2 below Node's library for a WASI command (#9511); moves with shipped-library.ts."
     },
     {
-      "path": "src/node-library/shipped-library.ts",
+      "path": "src/node/library/shipped-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7246,7 +7338,7 @@
       "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
     },
     {
-      "path": "src/node-library/private-files.ts",
+      "path": "src/node/library/private-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7254,7 +7346,7 @@
       "nextBoundary": "Keep guest file validation and UTF-8 staging with the standalone Node module loader when module-files.ts moves."
     },
     {
-      "path": "src/node-library/shipped-modules.ts",
+      "path": "src/node/library/shipped-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7262,7 +7354,7 @@
       "nextBoundary": "Which of Node's modules a program can import (#9227); moves with module-files.ts."
     },
     {
-      "path": "src/node-library/module-types.ts",
+      "path": "src/node/library/module-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7270,7 +7362,7 @@
       "nextBoundary": "JSDoc types of Node's modules (#9227); moves with module-files.ts."
     },
     {
-      "path": "src/node-library/vm-context.ts",
+      "path": "src/node/library/vm-context.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7278,7 +7370,7 @@
       "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
     },
     {
-      "path": "src/node-library/vm-module.ts",
+      "path": "src/node/library/vm-module.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7286,7 +7378,7 @@
       "nextBoundary": "Separate the literal Script import analysis from realm construction when module-files.ts moves into the frontend."
     },
     {
-      "path": "src/node-library/vm-script.ts",
+      "path": "src/node/library/vm-script.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7294,7 +7386,7 @@
       "nextBoundary": "Move literal Script and sandbox analysis with vm-module.ts and separate the generated realm calls from the frontend."
     },
     {
-      "path": "src/node-library/module-files.ts",
+      "path": "src/node/library/module-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7302,15 +7394,15 @@
       "nextBoundary": "Joins Node's modules to a program's files (#9227); moves with ir-option/compile.ts."
     },
     {
-      "path": "src/node-library/generated/data-url.ts",
+      "path": "src/node/library/generated/data-url.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9227",
-      "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
+      "nextBoundary": "Generated text of Node's lib and scripts/node/lib/runtime (#9227), written by scripts/node/build-library.mts."
     },
     {
-      "path": "src/node-library/generated/commonjs.ts",
+      "path": "src/node/library/generated/commonjs.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7318,12 +7410,12 @@
       "nextBoundary": "Move the generated CommonJS loader text with the guest module resolver into the frontend."
     },
     {
-      "path": "src/node-library/generated/node-files.ts",
+      "path": "src/node/library/generated/node-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9227",
-      "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
+      "nextBoundary": "Generated text of Node's lib and scripts/node/lib/runtime (#9227), written by scripts/node/build-library.mts."
     },
     {
       "path": "src/ir-option/javascript-program.ts",
@@ -7358,7 +7450,7 @@
       "nextBoundary": "Moves with the package option's compile entry; it depends on the public option type only."
     },
     {
-      "path": "src/ir-option/command-main.ts",
+      "path": "src/wasi/command-main.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -7427,7 +7519,7 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/node-library-files.ts",
+      "path": "src/node/contracts/node-library-files.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -8669,7 +8761,7 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/system-calls.ts",
+      "path": "src/wasi/contracts/system-calls.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -8694,7 +8786,7 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/thread-host.ts",
+      "path": "src/wasi/contracts/thread-host.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -9355,7 +9447,7 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-system-calls.ts",
+      "path": "src/wasi/wasmgc/native-system-calls.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -9611,7 +9703,7 @@
       "nextBoundary": "The libraries compiled as one for quick builds (#9482); moves with realm-library-supply.ts."
     },
     {
-      "path": "src/compiler/node-image.ts",
+      "path": "src/node/node-image.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9619,7 +9711,7 @@
       "nextBoundary": "Node's modules compiled as one for quick builds (#9294); moves with library-image.ts."
     },
     {
-      "path": "src/compiler/node-image-text.ts",
+      "path": "src/node/node-image-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9763,12 +9855,12 @@
       "nextBoundary": "Generated text of src/stdlib/encoding (#9339), written by scripts/build-realm-libraries.mjs; a source join of compiler/global-libraries.ts."
     },
     {
-      "path": "src/stdlib/generated/system-library.ts",
+      "path": "src/wasi/stdlib/generated/system-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9287",
-      "nextBoundary": "Generated text of src/stdlib/system (#9287), written by scripts/build-realm-libraries.mjs; a source join of ir-option/system-library.ts."
+      "nextBoundary": "Generated text of src/wasi/stdlib/system (#9287), written by scripts/build-realm-libraries.mjs; a source join of ir-option/system-library.ts."
     },
     {
       "path": "src/stdlib/timers/index.ts",
@@ -9803,7 +9895,7 @@
       "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/ending.ts",
+      "path": "src/wasi/stdlib/system/ending.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9811,7 +9903,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/environment.ts",
+      "path": "src/wasi/stdlib/system/environment.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9819,7 +9911,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/files.ts",
+      "path": "src/wasi/stdlib/system/files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9827,7 +9919,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/input.ts",
+      "path": "src/wasi/stdlib/system/input.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9835,7 +9927,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/memory.ts",
+      "path": "src/wasi/stdlib/system/memory.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9843,7 +9935,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/output.ts",
+      "path": "src/wasi/stdlib/system/output.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9851,7 +9943,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/streams.ts",
+      "path": "src/wasi/stdlib/system/streams.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9859,7 +9951,7 @@
       "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/stdlib/system/text-coding.ts",
+      "path": "src/wasi/stdlib/system/text-coding.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9911,7 +10003,7 @@
       "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
     },
     {
-      "path": "src/run/thread-cluster.ts",
+      "path": "src/wasi/host/thread-cluster.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9919,52 +10011,52 @@
       "nextBoundary": "Moves with src/run/run-program.ts; it is the host of that program's threads."
     },
     {
-      "path": "src/run/command-children.ts",
+      "path": "src/wasi/host/command-children.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/command-port.ts as the supervisor for asynchronous children."
+      "nextBoundary": "Moves with src/wasi/host/command-port.ts as the supervisor for asynchronous children."
     },
     {
-      "path": "src/run/command-launch.ts",
+      "path": "src/wasi/host/command-launch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/command-port.ts as the registry of permitted WASI child invocations."
+      "nextBoundary": "Moves with src/wasi/host/command-port.ts as the registry of permitted WASI child invocations."
     },
     {
-      "path": "src/run/command-mailbox.ts",
+      "path": "src/wasi/host/command-mailbox.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/command-children.ts as the private link between the two WASI commands."
+      "nextBoundary": "Moves with src/wasi/host/command-children.ts as the private link between the two WASI commands."
     },
     {
-      "path": "src/run/command-port.ts",
+      "path": "src/wasi/host/command-port.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/wasi-command.ts as the Node host of its optional child process descriptor."
+      "nextBoundary": "Moves with src/wasi/host/wasi-command.ts as the Node host of its optional child process descriptor."
     },
     {
-      "path": "src/run/command-stdio.ts",
+      "path": "src/wasi/host/command-stdio.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/command-children.ts as the bridge to native child standard streams."
+      "nextBoundary": "Moves with src/wasi/host/command-children.ts as the bridge to native child standard streams."
     },
     {
-      "path": "src/run/wasi-command.ts",
+      "path": "src/wasi/host/wasi-command.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/thread-cluster.ts, whose threads are such commands."
+      "nextBoundary": "Moves with src/wasi/host/thread-cluster.ts, whose threads are such commands."
     },
     {
       "path": "src/shared/contracts/native-output.ts",
@@ -10020,7 +10112,7 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
-      "path": "src/ir-option/project-workers.ts",
+      "path": "src/node/project-workers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -10116,7 +10208,7 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls."
     },
     {
-      "path": "src/ir-option/threaded-program.ts",
+      "path": "src/node/threaded-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

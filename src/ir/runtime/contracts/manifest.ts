@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ARRAY_LITERALS } from "../../../shared/contracts/array-literals.js";
-import { SYSTEM_CONTRACTS, type SystemContract } from "../../../shared/contracts/system-calls.js";
+import { SYSTEM_CONTRACTS, type SystemContract } from "../../../wasi/contracts/system-calls.js";
 import type {
   RuntimeBackend,
   RuntimeTarget,

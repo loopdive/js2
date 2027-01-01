@@ -4,7 +4,7 @@
  * put in a function, on the line it was on, and `require` of a file of the same package becomes a call of its loader.
  * What comes from another package is a global name that nothing defines, so the analysis takes it for unknown.
  */
-import { type WrapperNames, wrapperNames } from "../cjs-wrapper-names.js";
+import { type WrapperNames, wrapperNames } from "../node/commonjs/cjs-wrapper-names.js";
 import { ownChecker } from "../checker/own-checker.js";
 import { type NamedFiles, syntaxErrors } from "../checker/source-program.js";
 import { editText, type TextEdit } from "../ir-option/edited-text.js";

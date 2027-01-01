@@ -10,10 +10,10 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
-import { cjsExportNames } from "../src/cjs-export-names.ts";
+import { cjsExportNames } from "../src/node/commonjs/cjs-export-names.ts";
 import { ModuleResolver } from "../src/index.ts";
-import { withNodeModules } from "../src/node-library/with-node-modules.ts";
-import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
+import { withNodeModules } from "../src/node/library/with-node-modules.ts";
+import { resolveCjsLoaderGraph } from "../src/node/commonjs/cjs-loader-graph.ts";
 import type { KeyedProjectGraph } from "../src/resolve.ts";
 import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
 import { ts } from "../src/ts-api.ts";

@@ -3,8 +3,8 @@
  * (#9351) The library of `src/stdlib/web`: the classes of the web platform that need no page and no network. A program
  * gets the parts whose globals it names, with those they are built from, as one module.
  */
-import { LIBRARY_FILE, moduleFile, OBJECT_URL_FILE } from "../shared/contracts/node-library-files.js";
-import { NODE_DATA_URL } from "../node-library/generated/data-url.js";
+import { LIBRARY_FILE, moduleFile, OBJECT_URL_FILE } from "../node/contracts/node-library-files.js";
+import { NODE_DATA_URL } from "../node/library/generated/data-url.js";
 import {
   WEB_ABORT,
   WEB_BASE64,

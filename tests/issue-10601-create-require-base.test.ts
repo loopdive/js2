@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { nodeCommandsApart } from "./helpers/child-compile.js";
 import { yieldToRpc } from "./helpers/yield-to-rpc.js";
-import { nodeCommands } from "../scripts/node-tests/wasi-command.mts";
+import { nodeCommands } from "../scripts/wasi/node-command.mts";
 import { runCommand } from "../src/threads.js";
 import { resolveProject } from "../src/project-resolution.js";
 

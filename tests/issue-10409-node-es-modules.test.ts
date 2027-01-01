@@ -5,8 +5,8 @@ import { tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { loadTestGraph } from "../scripts/node-tests/graph.mts";
+import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
+import { loadTestGraph } from "../scripts/node/tests/graph.mts";
 import { ES_LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2 node modules ")));

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { moduleFile, VM_FILE } from "../src/shared/contracts/node-library-files.js";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { moduleFile, VM_FILE } from "../src/node/contracts/node-library-files.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

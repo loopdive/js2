@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { applyEdits, freshName, ownThisEdits, replacement } from "../cjs-module-loader.js";
-import { wrapperNames, memberName, requireCall } from "../cjs-wrapper-names.js";
+import { applyEdits, freshName, ownThisEdits, replacement } from "../node/commonjs/cjs-module-loader.js";
+import { wrapperNames, memberName, requireCall } from "../node/commonjs/cjs-wrapper-names.js";
 import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
 import { namesVariable } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";

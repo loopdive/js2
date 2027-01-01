@@ -3,11 +3,11 @@
 import { it, expect } from "vitest";
 import { runInNewContext } from "node:vm";
 import * as path from "node:path";
-import { loadForInspection } from "../scripts/node-lib/program.mts";
-import { sourceFacts } from "../scripts/node-tests/source-facts.mts";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { loadForInspection } from "../scripts/node/lib/program.mts";
+import { sourceFacts } from "../scripts/node/tests/source-facts.mts";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { isRequireMiss } from "../src/shared/cjs-request-error.js";
-import { searchFunction } from "../src/resolve/cjs-search.js";
+import { searchFunction } from "../src/node/commonjs/cjs-search.js";
 
 it("loads Node's own module.js and publishes a frozen registry for the target release", () => {
   expect(WASI_LIBRARY.file("module")?.standIn).toBe(false);

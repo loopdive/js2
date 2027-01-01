@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { nodeCommands } from "../scripts/node-tests/wasi-command.mts";
+import { nodeCommands } from "../scripts/wasi/node-command.mts";
 import { resolveProject } from "../src/project-resolution.js";
 import { runCommand } from "../src/threads.js";
 
