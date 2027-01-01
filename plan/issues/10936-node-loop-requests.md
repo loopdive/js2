@@ -45,8 +45,9 @@ under native Node v24.24.0 and in prepared standalone Wasm with no
 missing modules or unverified operations. Nine other selected ES module
 tests had unchanged program inputs and diagnostics versus the runner
 parent. All 32 unrelated controls retained their linked source and
-diagnostics. The five new regressions share the require-and-ES-module
-test library to avoid compiling it twice.
+diagnostics. The five new regressions in
+[the require and ES module suite](../../tests/issue-10915-node-require-esm.test.ts)
+share its test library to avoid compiling it twice.
 
 The unchanged implicit extension case passes. The two dynamic import
 ordering cases still fail at compile time on the data URL re-export in
