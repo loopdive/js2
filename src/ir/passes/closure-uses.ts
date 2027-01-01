@@ -116,15 +116,18 @@ export interface LocalFunction extends Declaration {
   readonly metadata: ReadonlySet<IrInstr>;
 }
 
+/** Answers the unit that `unit` is a version of. */
+export type OriginOf = (unit: IrUnitId) => IrUnitId | undefined;
+
 export class ClosureUses {
   readonly #bodies = new Map<IrUnitId, IrFunction>();
   readonly #calls = new Map<IrUnitId, number>();
   readonly #creations = new Map<IrUnitId, IrInstrClosureNew | null>();
-  /** (#10748) The environments of bodies that no closure names, as they are versions of one that a closure does. */
-  readonly #ofVersions: readonly NonNullable<IrFunction["closureSubtype"]>[];
+  /** (#10748) The bodies with versions that read the same environment. */
+  readonly #versioned = new Set<IrUnitId>();
   readonly #uses = new Map<IrFunction, ReturnType<typeof bodyUses>>();
 
-  constructor(functions: readonly IrFunction[]) {
+  constructor(functions: readonly IrFunction[], originOf: OriginOf) {
     for (const fn of functions) {
       this.#bodies.set(fn.unitId, fn);
       forEachBodyInstruction(fn, (i) => {
@@ -136,9 +139,10 @@ export class ClosureUses {
         else this.#calls.set(id, i.kind === "call" ? (this.#calls.get(id) ?? 0) + 1 : Infinity);
       });
     }
-    this.#ofVersions = functions.flatMap(({ closureSubtype, unitId }) =>
-      closureSubtype && !this.#creations.has(unitId) ? [closureSubtype] : [],
-    );
+    for (const { closureSubtype, unitId } of functions) {
+      if (!closureSubtype || this.#creations.has(unitId) || !this.#calls.has(unitId)) continue;
+      for (let origin = originOf(unitId); origin !== undefined; origin = originOf(origin)) this.#versioned.add(origin);
+    }
   }
 
   #of(fn: IrFunction) {
@@ -151,6 +155,8 @@ export class ClosureUses {
   #body(make: IrInstrClosureNew): IrFunction | undefined {
     const ref = make.liftedFunc.binding;
     if (ref.kind !== "unit" || this.#creations.get(ref.unitId) !== make) return undefined;
+    // A new layout would have to reach the versions as well.
+    if (this.#versioned.has(ref.unitId)) return undefined;
     const body = this.#bodies.get(ref.unitId);
     if (!body?.closureSubtype || body.exported || suspendsFunction(body) || body.asyncRuntime) return undefined;
     if (
@@ -159,10 +165,6 @@ export class ClosureUses {
       make.hostOneShot ||
       make.domCallbackAuthority
     )
-      return undefined;
-    // A new layout would have to reach the versions as well.
-    const { closureSubtype } = body;
-    if (this.#ofVersions.some((layout) => preparedIrDataMismatch(layout, closureSubtype) === undefined))
       return undefined;
     return matchesLiftedSignature(body, make.signature) ? body : undefined;
   }

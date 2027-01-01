@@ -60,6 +60,21 @@ export function annotationAttribute(
       if (name === "__bound__") return object.constraints ? NONE : (object.bound?.() ?? NONE);
       return object.constraints ? object.bound!() : tuple([]);
     }
+    if (name === "__typing_prepare_subst__" && object.variable === "TypeVar")
+      return {
+        kind: "builtin",
+        name,
+        call: ({ values: [alias, args, ...extra], keywords }, site) => {
+          if (!alias || args?.kind !== "tuple" || extra.length || keywords.size)
+            return raise("TypeError", "__typing_prepare_subst__ requires an alias and a tuple", site);
+          return run.callMethod(
+            run.importModule("typing", site),
+            "_typevar_prepare_subst",
+            [object, alias, args],
+            site,
+          );
+        },
+      };
     if (name === "__default__") return object.defaultType?.() ?? run.importModule("typing", at).cells.get("NoDefault")!;
     if (name === "has_default") return { kind: "builtin", name, call: () => bool(!!object.defaultType) };
     if (name === "__covariant__") return object.covariant ?? bool(false);

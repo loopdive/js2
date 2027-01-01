@@ -134,11 +134,12 @@ describe("#10790 versions for callbacks", { timeout: 240_000 }, () => {
     return watFunctionNames(wat).filter((name) => name.endsWith("$caller"));
   };
 
-  it("each literal has a version of its own", async () => {
+  // (#10847) A function that gets one literal only calls its code directly in any case.
+  it("each of several literals has a version of its own", async () => {
     const body =
-      "let s = 0; each(N, (x) => { s += x; }); each(N, (x) => { s -= x * 2; }); return reduce(N, (a, b) => a + b, s);";
+      "let s = 0; each(N, (x) => { s += x; }); each(N, (x) => { s -= x * 2; }); return reduce(N, (a, b) => a + b, s) - reduce(N, (a, b) => a * b, 1);";
     const versions = await versionsIn(body);
-    expect(versions.map((name) => name.replace(/__.*/, "")).sort()).toEqual(["each", "each", "reduce"]);
+    expect(versions.map((name) => name.replace(/__.*/, "")).sort()).toEqual(["each", "each", "reduce", "reduce"]);
   });
 
   it.each(["big", "wrap"])("few versions of a big function (%s)", async (called) => {

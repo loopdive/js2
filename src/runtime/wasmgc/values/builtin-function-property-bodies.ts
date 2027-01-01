@@ -13,7 +13,6 @@ import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildBuiltinVectorCall,
-  type BuiltinCallArguments,
   builtinFailure,
   builtinUndefined,
   hasSourceClosureLayout,
@@ -481,24 +480,22 @@ export function buildBuiltinFunctionGetOwn(d: BuiltinFunctionPropertyOperands): 
   };
 }
 /**
- * (#7354 O2) Call(`callee`, `receiver`, the locals `args`) of an accessor half, which ToPropertyDescriptor's IsCallable
+ * (#7354 O2) Call(`callee`, `receiver`, `values`) of an accessor half, which ToPropertyDescriptor's IsCallable
  * left a built-in, a source closure or (#8602) a proxy, leaving the result: a built-in through the kernel's own call
  * (`buildBuiltinVectorCall`); any other through the program's dispatcher of that arity, or, without
- * `accessorCalls` (no source closure can be stored as a half: `realmAccessors`), the trap. `args`: the arguments and a
- * free externref local for their vector. The callee is program code: a caller must not use anything it computed about an
- * object before the call.
+ * `accessorCalls` (no source closure can be stored as a half: `realmAccessors`), the trap. The callee can run program code
+ * and invalidate facts about the object.
  */
 export type AccessorCallOperands = Pick<
   BuiltinFunctionPropertyOperands,
-  "match" | "entries" | "accessorCalls" | "proxyTypeIdx" | "newVector" | "push" | "vectorTypeIdx" | "callVector"
+  "match" | "entries" | "accessorCalls" | "proxyTypeIdx" | "vectorArrayTypeIdx" | "vectorTypeIdx" | "callVector"
 >;
 export function buildAccessorCall(
   d: AccessorCallOperands,
   callee: number,
   receiver: number,
-  args?: BuiltinCallArguments,
+  values: readonly (readonly NeutralInstr[])[] = [],
 ): NeutralInstr[] {
-  const values = args?.values ?? [];
   const source = d.accessorCalls?.[values.length];
   return [
     get(callee),
@@ -508,7 +505,7 @@ export function buildAccessorCall(
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
       then: source ? [get(receiver), get(callee), ...values.flat(), call(source)] : [{ op: "unreachable" }],
-      else: buildBuiltinVectorCall(d, [get(callee)], [get(receiver)], args),
+      else: buildBuiltinVectorCall(d, callee, receiver, values),
     },
   ];
 }

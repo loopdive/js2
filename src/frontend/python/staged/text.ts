@@ -4,7 +4,7 @@ import { typeText } from "./generics.js";
 import { machineOf } from "./suspension.js";
 import { escapedCode } from "../escapes.js";
 import { refuse } from "../diagnostics.js";
-import { aligned, complexText, floatText, fixed, integerText, numericText } from "./numeric-text.js";
+import { aligned, complexText, decimalDigits, floatText, fixed, integerText, numericText } from "./numeric-text.js";
 import { FORMATS_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
@@ -103,6 +103,18 @@ export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string)
       str(close),
     ]);
   switch (value.kind) {
+    case "module": {
+      if (value.origin === "absent") return refuse("unknown module " + value.name, at);
+      const name = value.cells.get("__name__");
+      const file = value.cells.get("__file__");
+      const origin =
+        file?.kind === "str"
+          ? " from " + quoted(file.value)
+          : value.origin === "library" && (value.fileName === "unknown location" || value.fileName === "sys")
+            ? " (built-in)"
+            : "";
+      return str("<module " + quoted(name?.kind === "str" ? name.value : value.name) + origin + ">");
+    }
     case "generic":
     case "annotation":
       return typeText(run, value, at);
@@ -125,6 +137,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string)
         ]),
       );
     case "wide":
+      return str(decimalDigits(value.value, run.digitLimit, at));
     case "int":
       return str(String(value.value));
     case "float":
@@ -281,7 +294,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (!spec) return textOf(run, value, at);
   if (value.kind === "instance" && value.scalarValue) value = value.scalarValue;
   if (value.kind === "wide" || value.kind === "int" || value.kind === "bool") {
-    const rendered = integerText(BigInt(value.value), spec, at);
+    const rendered = integerText(BigInt(value.value), spec, at, run.digitLimit);
     if (rendered !== undefined) return str(rendered);
   }
   if (value.kind === "later complex") return complexLater(run, value, spec);

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { counterLoopInstrs, i32Const, i32Local, localGet as L, localSet } from "./emit-idioms.js";
 import type { NativeNumberFormatBody } from "./number-format-bodies.js";
 
 export interface NumberFormatStringTypes {
@@ -8,7 +9,6 @@ export interface NumberFormatStringTypes {
   readonly nativeStringTypeIdx: number;
   readonly anyStringTypeIdx: number;
 }
-const L = (i: number): PlainInstr => ({ op: "local.get", index: i });
 const TRUNC: NeutralInstr = { op: "i32.trunc_sat_f64_s" };
 
 export function buildNumberFormatNewBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
@@ -23,64 +23,41 @@ export function buildNumberFormatGetBody(types: NumberFormatStringTypes): Native
 export function buildNumberFormatSetBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
   return { locals: [], body: [L(0), L(1), TRUNC, L(2), TRUNC, { op: "sequence.set", type: types.dataTypeIdx }] };
 }
+/** `[] -> [string]`: the first `length` units of `buffer` as a flat string. The locals are {@link firstUnitsLocals} from `first` on. */
+export function firstUnits(
+  { dataTypeIdx: type, nativeStringTypeIdx }: NumberFormatStringTypes,
+  buffer: number,
+  length: number,
+  first: number,
+): NeutralInstr[] {
+  const [out, i] = [first, first + 1];
+  return [
+    L(length),
+    { op: "sequence.new_default", type },
+    localSet(out),
+    i32Const(0),
+    localSet(i),
+    ...counterLoopInstrs<NeutralInstr>({
+      i,
+      bound: [L(length)],
+      body: [L(out), L(i), L(buffer), L(i), { op: "sequence.get_unsigned", type }, { op: "sequence.set", type }],
+    }),
+    L(length),
+    i32Const(0),
+    L(out),
+    { op: "record.new", type: nativeStringTypeIdx },
+  ];
+}
+export const firstUnitsLocals = (types: NumberFormatStringTypes): LocalDef[] => [
+  { name: "out", type: { kind: "ref", typeIdx: types.dataTypeIdx } },
+  i32Local("i"),
+];
+
 export function buildNumberFormatFinBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
-  const strTypeIdx = types.nativeStringTypeIdx;
-  const strDataTypeIdx = types.dataTypeIdx;
-  const i32: ValType = { kind: "i32" };
-  const L_BUF = 0;
-  const L_LENF = 1;
-  const L_LEN = 2;
-  const L_OUT = 3;
-  const L_I = 4;
+  const [buffer, lengthF64, length] = [0, 1, 2];
   return {
-    locals: [
-      { name: "len", type: i32 },
-      { name: "out", type: { kind: "ref_null", typeIdx: strDataTypeIdx } },
-      { name: "i", type: i32 },
-    ],
-    body: [
-      L(L_LENF),
-      TRUNC,
-      { op: "local.set", index: L_LEN },
-      L(L_LEN),
-      { op: "sequence.new_default", type: strDataTypeIdx },
-      { op: "local.set", index: L_OUT },
-      { op: "i32.const", value: 0 },
-      { op: "local.set", index: L_I },
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          {
-            op: "loop",
-            blockType: { kind: "empty" },
-            body: [
-              L(L_I),
-              L(L_LEN),
-              { op: "i32.ge_s" },
-              { op: "br_if", depth: 1 },
-              L(L_OUT),
-              { op: "object.non_null" },
-              L(L_I),
-              L(L_BUF),
-              L(L_I),
-              { op: "sequence.get_unsigned", type: strDataTypeIdx },
-              { op: "sequence.set", type: strDataTypeIdx },
-              L(L_I),
-              { op: "i32.const", value: 1 },
-              { op: "i32.add" },
-              { op: "local.set", index: L_I },
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
-      L(L_LEN),
-      { op: "i32.const", value: 0 },
-      L(L_OUT),
-      { op: "object.non_null" },
-      { op: "record.new", type: strTypeIdx },
-    ],
+    locals: [i32Local("len"), ...firstUnitsLocals(types)],
+    body: [L(lengthF64), TRUNC, localSet(length), ...firstUnits(types, buffer, length, length + 1)],
   };
 }
 export function buildNumberFormatRadixThunkBody(radixBody: FuncHandle): NativeNumberFormatBody {

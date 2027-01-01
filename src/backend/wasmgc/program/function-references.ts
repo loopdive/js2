@@ -8,13 +8,10 @@ import type { ReferenceAnalysis } from "./reference-analysis.js";
 import type { Site } from "./reference-calls.js";
 import type { Operands } from "./reference-operands.js";
 import {
-  type Argument,
   common,
   empty,
   fact,
   type Field,
-  forgetMutable,
-  fork,
   nullableReference,
   type Proof,
   reference,
@@ -48,7 +45,7 @@ export function functionFacts(
   sig: FuncTypeDef,
   emit: boolean,
 ) {
-  const { graph, exitFloors, pending, strengthenArgument, localsWritten } = analysis;
+  const { graph, exitFloors, pending, strengthenArgument } = analysis;
   const floor = exitFloors[id];
   const collectResult = !emit && floor !== undefined && !!graph.callers[id]?.size;
   let returned: Proof | undefined;
@@ -62,10 +59,9 @@ export function functionFacts(
     const old = s.locals.get(i);
     if (old) return old;
     const value = reference(localType(i));
-    if (value) {
-      value.local = i;
-      s.locals.set(i, value);
-    }
+    if (!value) return;
+    value.local = i;
+    s.locals.set(i, value);
     return value;
   }
   function argumentsAt(site: Site | undefined, operands: readonly (Value | undefined)[], state: State) {
@@ -73,33 +69,22 @@ export function functionFacts(
     const params = graph.argumentTypes[site.target]!;
     // Do not seed an incoming call from its target's inferred entry.
     // Fields are read from the current state after evaluating all arguments.
-    const proved: Argument[] = site.arguments?.slice() ?? params.map((type) => reference(type)?.initial ?? empty);
-    let changed = false;
     const start = params.length - operands.length;
     for (let position = Math.max(0, start); position < params.length; position++) {
       const operand = operands[position - start];
-      if (!operand || !reference(params[position])) continue;
-      const old = proved[position]!;
+      const floor = operand && reference(params[position]);
+      if (!operand || !floor) continue;
+      const old = site.arguments?.[position] ?? floor.initial;
       const row = state.fields.get(operand);
       const fields = row && new Map<number, Field<Proof>>();
       if (row && fields)
         for (const [index, cell] of row) fields.set(index, { value: fact(state, cell.value), mutable: cell.mutable });
       const next = strengthenArgument(old, fact(state, operand), fields);
-      if (next !== old) {
-        proved[position] = next;
-        changed = true;
-      }
-    }
-    if (changed) {
-      site.arguments = proved;
+      if (next === old) continue;
+      site.arguments ??= params.map((type) => reference(type)?.initial ?? empty);
+      site.arguments[position] = next;
       pending.add(site.target);
     }
-  }
-  function weakened(s: State, list: number) {
-    const out = fork(s);
-    forgetMutable(out);
-    for (const index of localsWritten(list)) out.locals.delete(index);
-    return out;
   }
   const producers = new WeakMap<Value, FieldRead>();
   const scratch: PackedFunction["locals"] = [];
@@ -133,7 +118,6 @@ export function functionFacts(
     localType,
     local,
     argumentsAt,
-    weakened,
     producers,
     scratch,
     savedField,

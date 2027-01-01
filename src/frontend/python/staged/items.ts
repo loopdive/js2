@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `object[index]`, and what an assignment can name. */
 import { subscriptType } from "./generics.js";
-import { indexIn, placesOf, position } from "./indices.js";
+import { indexIn, lettersOf, placesOf, position } from "./indices.js";
 import { bufferItem, writeBuffer } from "./buffers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, Node } from "../syntax.js";
@@ -52,8 +52,14 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     case "memoryview":
       return bufferItem(run, object, index, at);
     case "str": {
-      const letters = [...object.value];
-      if (index.kind === "slice") return str(sliced(letters, index, at).join(""));
+      const letters = lettersOf(object);
+      if (index.kind === "slice") {
+        const bounds = placesOf(index, letters.length, at);
+        // Only a full forward slice can reuse the original text object.
+        if (bounds[0] === 0 && bounds[1] === letters.length && bounds[2] === 1) return object;
+        const part = sliced(letters, bounds);
+        return str(typeof part === "string" ? part : part.join(""));
+      }
       return index.kind === "dynamic"
         ? itemLater(run, run.residual.of(object), "str", index)
         : str(letters[position(index, letters.length, "string", at)]!);
@@ -87,7 +93,7 @@ function itemOfSequence(run: Evaluator, object: Sequence, index: Value, at: Node
   const items = knownItems(object);
   if (index.kind === "slice") {
     if (items && ![index.start, index.stop, index.step].some(({ kind }) => kind === "dynamic")) {
-      const part = sliced(items, index, at);
+      const part = sliced(items, placesOf(index, items.length, at));
       return object.kind === "tuple" ? { ...object, items: part } : new ListObject(part);
     }
     if (object.kind === "tuple") return refuse("a slice of a tuple with a bound known only at run time", at);
@@ -214,10 +220,15 @@ export function changeSlice(run: Evaluator, list: ListObject, index: Slice, at: 
 
 export { indexOf, position } from "./indices.js";
 
-function sliced<T>(items: readonly T[], slice: Slice, at: Node): readonly T[] {
-  const [start, stop, by] = placesOf(slice, items.length, at);
+type Bounds = ReturnType<typeof placesOf>;
+function sliced(items: readonly Value[], bounds: Bounds): readonly Value[];
+function sliced(items: string | readonly string[], bounds: Bounds): string | readonly string[];
+function sliced(
+  items: string | readonly (string | Value)[],
+  [start, stop, by]: Bounds,
+): string | readonly (string | Value)[] {
   if (by === 1) return items.slice(start, Math.max(start, stop));
-  const taken: T[] = [];
+  const taken: (string | Value)[] = [];
   for (let index = start; by > 0 ? index < stop : index > stop; index += by) taken.push(items[index]!);
   return taken;
 }

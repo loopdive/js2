@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Small modules of Python's library, each with the part that libraries ask for. */
 import { COPY_MODULE } from "../../../../stdlib/generated/python-collections.js";
+import { GROUPBY_API } from "./groupby.js";
 import { WEAKREF } from "./weakref.js";
 import { SINGLE_DISPATCH } from "../../../../stdlib/generated/python-dispatch.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
-import { CACHED_PROPERTY, ORDERING, WRAPPERS } from "../../../../stdlib/generated/python-functools.js";
+import { CACHED_PROPERTY, ORDERING, PARTIAL, WRAPPERS } from "../../../../stdlib/generated/python-functools.js";
 const FUNCTOOLS = `
 from types import GenericAlias
 ${CACHED_PROPERTY}
@@ -38,9 +39,9 @@ def lru_cache(maxsize=128, typed=False):
 def cache(fn):
     return lru_cache(None)(fn)
 
-def partial(func, *given, **named):
-    return lambda *args, **keywords: func(*given, *args, **{**named, **keywords})
-
+from reprlib import recursive_repr
+from types import MethodType
+${PARTIAL}
 
 def reduce(function, iterable, *initial):
     values = iter(iterable)
@@ -56,6 +57,7 @@ ${SINGLE_DISPATCH}
 
 const ITERTOOLS = `
 from _staged import islice, zip_longest
+${GROUPBY_API}
 
 def count(start=0, step=1):
     while True:
@@ -185,16 +187,9 @@ def accumulate(iterable):
 def repeat(value, times):
     return iter([value] * times)
 
-
-def product(*iterables, repeat=1):
-    found = [()]
-    for values in [tuple(values) for values in iterables] * repeat:
-        found = [(*one, value) for one in found for value in values]
-    return iter(found)
-
 `;
 
-const NUMBERS = `
+export const NUMBERS = `
 class _Question(type):
     def __instancecheck__(self, value):
         return isinstance(value, self._types)
@@ -296,6 +291,5 @@ class SimpleNamespace:
   ["inspect", INSPECT],
   ["copy", COPY_MODULE],
   ["itertools", ITERTOOLS],
-  ["numbers", NUMBERS],
   ["weakref", WEAKREF],
 ];

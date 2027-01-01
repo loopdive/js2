@@ -13,7 +13,13 @@ import { INDEX, isIndexName, type Key } from "../../src/ir/analysis/object-flow/
 import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
 import { partKey } from "../../src/ir/analysis/object-flow/pattern-parts.ts";
-import { type SealedAccess, type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
+import { calleesOf } from "../../src/ir/classes/constructed-instances.ts";
+import {
+  type SealedAccess,
+  type SealedConstruction,
+  type SealedView,
+  sealedFacts,
+} from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
@@ -134,6 +140,9 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const running: ts.Node[] = [];
   let [met, called] = [0, 0];
 
+  /** What the facts say of a `new` with each of its callees. */
+  const sitesOf = (node: ts.Node): (SealedConstruction | undefined)[] =>
+    calleesOf(node as ts.NewExpression).map((callee) => facts.constructions.get(callee));
   const place = (node: ts.Node): string =>
     `${entryFile.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${node.getText().slice(0, 60)}`;
   const holds = ({ kind, nullable, ...type }: FieldType, value: unknown): boolean => {
@@ -268,7 +277,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (facts.receivesObject(node) && Object(self) !== self) wrong.add(`${place(node)}: this`);
       // Behind `super(…)` it runs on the object of another class, and one that is made to be a prototype has no struct.
       const maker = constructorAt((target && classes.get(target)) ?? node, context);
-      const isHeir = running.length > 0 && !facts.constructions.has(running.at(-1)!);
+      const isHeir = running.length > 0 && !sitesOf(running.at(-1)!).some(Boolean);
       if (target && maker && !isHeir && (classes.has(target) || !/^class\b/.test(String(target)))) {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
@@ -326,7 +335,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       const node = nodes[index]!;
       // Those that threw are still there.
       while (running.pop() !== node);
-      if (made.get(value) !== facts.constructions.get(node)?.maker) wrong.add(`${place(node)}: makes something else`);
+      if (!sitesOf(node).some((site) => site?.maker === made.get(value)))
+        wrong.add(`${place(node)}: makes something else`);
       const maker = made.get(value);
       if (maker) {
         isDone.add(value);
