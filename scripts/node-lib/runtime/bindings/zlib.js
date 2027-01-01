@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-/** Node's C++ over zlib (`ZlibStream` in `src/node_zlib.cc`) on js2's own deflate; without Brotli and Zstandard. */
+/** Node's C++ over zlib (`ZlibStream` in `src/node_zlib.cc`) over deflate, Brotli and Zstandard. */
 const { library } = requireBuiltin;
 const { crc32 } = library.internalBinding("compression/checksums");
 const { BitReader } = library.internalBinding("compression/bit-reader");
@@ -122,27 +122,19 @@ function viewOf(bytes, from = 0, length = bytes.byteLength) {
   return new Uint8Array(isView ? bytes.buffer : bytes, (isView ? bytes.byteOffset : 0) + from, length);
 }
 
-class Zlib {
-  #mode;
+const copyOf = (dictionary) => (dictionary?.byteLength > 0 ? viewOf(dictionary).slice() : undefined);
+
+class Stream {
   #direction;
   /** How much room was left behind the output, and how much input. */
   #state;
   #callback;
   #isBusy = false;
 
-  constructor(mode) {
-    this.#mode = mode;
-  }
-
-  init(windowBits, level, memLevel, strategy, state, callback, dictionary, rejectsMore) {
+  start(direction, state, callback) {
+    this.#direction = direction;
     this.#state = state;
     this.#callback = callback;
-    // Its owner may change it later.
-    const known = dictionary?.byteLength > 0 ? viewOf(dictionary).slice() : undefined;
-    const container = WRITTEN[this.#mode];
-    this.#direction = container
-      ? new Packing(container, { windowBits, level, memLevel, strategy }, known)
-      : new Unpacking(READ[this.#mode], windowBits, known, rejectsMore === true);
   }
 
   /** Whether it went well. */
@@ -192,13 +184,57 @@ class Zlib {
   /** Lets go of what it holds; a write under way still ends, and asks for nothing more. */
   close() {
     if (this.#isBusy) library.internalBinding("timers").complete(() => this.close());
-    else this.#direction = undefined;
+    else {
+      this.#direction?.close?.();
+      this.#direction = undefined;
+    }
   }
 }
 
+class Zlib extends Stream {
+  #mode;
+  constructor(mode) {
+    super();
+    this.#mode = mode;
+  }
+  init(windowBits, level, memLevel, strategy, state, callback, dictionary, rejectsMore) {
+    const known = copyOf(dictionary);
+    const container = WRITTEN[this.#mode];
+    const direction = container
+      ? new Packing(container, { windowBits, level, memLevel, strategy }, known)
+      : new Unpacking(READ[this.#mode], windowBits, known, rejectsMore === true);
+    this.start(direction, state, callback);
+  }
+}
+
+class Brotli extends Stream {
+  #mode;
+  constructor(mode) {
+    super();
+    this.#mode = mode;
+  }
+  init(params, state, callback, dictionary) {
+    const { Codec } = library.internalBinding("zlib/codecs");
+    this.start(new Codec(this.#mode, params, copyOf(dictionary)), state, callback);
+  }
+}
+
+class Zstd extends Stream {
+  init(params, pledged, state, callback, dictionary, strict) {
+    const { Codec } = library.internalBinding("zlib/codecs");
+    const mode = this instanceof ZstdCompress ? constants.ZSTD_COMPRESS : constants.ZSTD_DECOMPRESS;
+    this.start(new Codec(mode, params, copyOf(dictionary), pledged, strict), state, callback);
+  }
+}
+class ZstdCompress extends Zstd {}
+class ZstdDecompress extends Zstd {}
+
 module.exports = {
   Zlib,
+  BrotliDecoder: class BrotliDecoder extends Brotli {},
+  BrotliEncoder: class BrotliEncoder extends Brotli {},
+  ZstdCompress,
+  ZstdDecompress,
   crc32: (data, value) =>
     crc32(value, typeof data === "string" ? requireBuiltin("buffer").Buffer.from(data) : viewOf(data)),
 };
-absent(module.exports, ["BrotliDecoder", "BrotliEncoder", "ZstdCompress", "ZstdDecompress"]);

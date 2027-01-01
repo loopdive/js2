@@ -327,6 +327,19 @@ const ownPart = (
   bindingNames: library.bindingNames(),
   binding(name) {
     // Keep optional binding code only with its Node caller, a name that calls it or direct binding access.
+    if (name === "zlib/codecs") {
+      // A named gzip/deflate import can leave the C engines out. Other
+      // callers (including zlib/iter) can use any member of zlib.
+      const members = modules.get("zlib");
+      if (
+        members &&
+        members !== "all" &&
+        ![...members].some((member) => /^(create)?(brotli|zstd)/i.test(member)) &&
+        !files.some(({ id }) => id === BINDINGS_MODULE || id === "zlib/iter") &&
+        !isAskedByOther(library, "zlib", modules)
+      )
+        return undefined;
+    }
     const callers = OPTIONAL_BINDINGS.get(name);
     const isCalled = ({ id }: LibraryFile): boolean =>
       id === BINDINGS_MODULE || (callers!.includes(id) && (!LOADED_BY_NAME.has(id) || modules.has(id)));

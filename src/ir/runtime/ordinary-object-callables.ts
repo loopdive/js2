@@ -796,6 +796,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#10218) What it exchanges with the QuickJS in it (`engine-abi.ts`).
   "js.object.engine": declaration("js.object.engine", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.codec": declaration("js.object.codec", [FLAGS, FLAGS], [FLAGS]),
   "js.object.component-invoke": declaration("js.object.component-invoke", [FLAGS, FLAGS], [FLAGS]),
   /** (#9387) `() -> bits`: 32 random bits of the host. */
   "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),

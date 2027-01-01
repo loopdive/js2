@@ -24,19 +24,35 @@ export function withEngine<M extends PhysicalModuleStorage>(program: M, bytes: U
   const imports = engine.imports.map((entry) =>
     addCoreFunction(module, engine, entry.typeIdx!, entry.name, answerFor(module, entry)),
   );
+  return joinNumericEngine(module, engine, imports, stub, ENGINE_FILE.export, "quickjs:", privateMemory).module;
+}
+
+/** Install a numeric (f64, f64) -> f64 entry and relocate its table, memory and active segments together. */
+export function joinNumericEngine<M extends PhysicalModuleStorage>(
+  module: M,
+  engine: ParsedObject,
+  imports: number[],
+  stub: number | undefined,
+  entry: string,
+  prefix: string,
+  privateMemory: boolean,
+) {
+  const target = engine.exports.find(({ name, kind }) => name === entry && kind === 0);
+  if (!target || engine.tables.length !== 1 || engine.memories.length !== 1 || engine.imports.length !== imports.length)
+    throw new Error(`Invalid embedded engine for ${entry}`);
   const memory = takeMemory(module, engine, privateMemory);
-  const map = appendCore(module, engine, imports, memory, "quickjs:");
+  const map = appendCore(module, engine, imports, memory, prefix);
   addTableAndData(module, engine, map);
-  const { index } = engine.exports.find(({ name }) => name === ENGINE_FILE.export)!;
+  const entryIndex = map("function", target.index);
   replaceBody(module, stub, {
     locals: [],
     body: [
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
-      { op: "call", funcIdx: map("function", index) },
+      { op: "call", funcIdx: entryIndex },
     ],
   });
-  return module;
+  return { module, entryIndex };
 }
 
 /** The program answers the engine's requests. C's library also writes to files, which the engine never does. */

@@ -16,7 +16,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
-import { ENGINE, ENGINE_CALL } from "../../shared/contracts/engine-abi.js";
+import { CODEC, CODEC_CALL, ENGINE, ENGINE_CALL } from "../../shared/contracts/engine-abi.js";
 import { INTL_CALL, INTL_EXCHANGE } from "../../shared/contracts/direct-intl.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
@@ -123,6 +123,7 @@ const jobsCall = (helper: string): CompilerCall => ({
 const HOST_CALLS = {
   [EXCHANGE_CALL]: PAGE_EXCHANGE,
   [INTL_CALL]: INTL_EXCHANGE,
+  [CODEC_CALL]: CODEC,
   [ENGINE_CALL]: ENGINE,
   [COMPONENT_CALL]: COMPONENT_INVOKE,
   [RANDOM_CALL]: HOST_RANDOM,

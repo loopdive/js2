@@ -2,6 +2,7 @@
 //
 // (#9862) A program beside its compiled library: two modules, of which one serves every program.
 
+import { codecsBehindLibrary } from "./joined-codecs.js";
 import { appendModule } from "../emit/append-module.js";
 import { emitBinary } from "../emit/binary.js";
 import { SECTION } from "../emit/opcodes.js";
@@ -73,7 +74,11 @@ function exportingLibrary({ module: program, library }: ProgramOnLibrary, export
     globals: program.globals.slice(0, start.globals),
     exports,
   };
-  return appendModule(library.module, emitBinary(itself, { ...start, functions }), { imported: imports.length });
+  const { module, replacement } = codecsBehindLibrary(itself, library, start.functions);
+  return appendModule(library.module, emitBinary(module, { ...start, functions }), {
+    imported: imports.length,
+    replacement,
+  });
 }
 
 /** The index of each entry in a module that imports only `imported` of the `count` that the library has. */

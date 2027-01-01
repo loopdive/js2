@@ -50,6 +50,7 @@ import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
 import { unpacked } from "./emit/finished-module.js";
 import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
+import { finishCodecs } from "./compiler/joined-codecs.js";
 import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import type { LibraryModule } from "./shared/contracts/library-link.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
@@ -875,6 +876,7 @@ function finalizePipelineModule(
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
     const completed = input.completeModule?.(gcProgram(unpacked(encodingModule)));
     if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
+    if (!emitLinked) encodingModule = finishCodecs(encodingModule);
   } catch (e) {
     return emitFailed(e);
   }
