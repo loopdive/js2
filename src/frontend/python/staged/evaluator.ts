@@ -11,6 +11,7 @@ import { exceptionOf, isException } from "./exceptions.js";
 import { intrinsicType } from "./function-attributes.js";
 import { forCall } from "./closures.js";
 import { bindArguments } from "./functions.js";
+import { allocated } from "./finalizers.js";
 import { generatorOf } from "./generators.js";
 import { memberType } from "./slots.js";
 import { Heap } from "./heap.js";
@@ -110,7 +111,8 @@ export class Evaluator {
   weakCallbacks?: Cells;
   monitorLine?: (scope: Scope, at: Node) => void;
   inCallback = false;
-  /** Temporaries of unfinished expressions. Only needed after the first writable buffer export. */
+  finalizers?: Cells;
+  /** Retain unfinished expressions while buffer exports or object lifetimes are observable. */
   operands?: Value[];
   readonly residual = new Residual();
   private readonly intrinsicTypes = new Map<string, Value>();
@@ -272,10 +274,10 @@ export class Evaluator {
       ? this.call(maker, { ...args, values: [type, ...args.values] }, at)
       : type === this.object
         ? refuse("object() is not supported", at)
-        : newObject(type, at);
+        : newObject(this, type, at);
     if (!hasClass(made, type)) return made;
     if (made.kind === "instance") {
-      if (maker && made.type.find("__del__")) return refuse("instances with __del__ are not supported", at);
+      if (maker) allocated(this, made);
       if (isException(type) && !made.cells.has("args")) made.cells.set("args", tuple(args.values));
     } else if (made.kind !== "class") return made;
     const initializer = type.find("__init__");
