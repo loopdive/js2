@@ -18,6 +18,7 @@ function write(name: string, text: string) {
   return file;
 }
 for (const [file, text] of Object.entries(ES_LIBRARY)) write(file, text);
+write("test/node_modules/blocked/package.json", '{"exports":{".":"./index.js"}}');
 write("test/dir/index.js", "'use strict'; require('never-linked'); throw Error('evaluated');");
 write("test/value.js", "'use strict'; module.exports = 1;");
 write("test/broken.js", "'use strict'; module.loaded = true; throw Error('failed load');");
@@ -91,9 +92,11 @@ it("keeps search results separate from loadable targets and unverified lookups",
 });
 
 it("does not turn unsupported requests or broken packages into ordinary misses", () => {
-  write("test/node_modules/blocked/package.json", '{"exports":{".":"./index.js"}}');
   write("test/node_modules/broken-package/package.json", '{"main":"./no-such-entry.js"}');
-  for (const name of ["blocked/private", "broken-package", "internal/unavailable", "#unknown", "../../outside"]) {
+  const denied = graph('require.resolve("blocked/private")');
+  expect(denied.unverified).toEqual([]);
+  expect(denied.script?.onLibrary()).toContain("ERR_PACKAGE_PATH_NOT_EXPORTED");
+  for (const name of ["broken-package", "internal/unavailable", "#unknown", "../../outside"]) {
     expect(graph("require.resolve(" + JSON.stringify(name) + ")").unverified, name).not.toEqual([]);
   }
   expect(graph("require.resolve('./absent')").unverified).toEqual([]);
@@ -309,6 +312,9 @@ check(() => require("node:internal/test/binding"), "ERR_UNKNOWN_BUILTIN_MODULE",
 check(() => require(""), "ERR_INVALID_ARG_VALUE", "The argument 'id' must be a non-empty string. Received ''");
 check(() => require.resolve("node:no-such-js2-builtin"), "MODULE_NOT_FOUND", "Cannot find module 'node:no-such-js2-builtin'\nRequire stack:\n- " + __filename);
 check(() => require.resolve(""), "MODULE_NOT_FOUND", "Cannot find module ''\nRequire stack:\n- " + __filename);
+const manifest = __dirname + '/node_modules/blocked/package.json';
+for (const load of [() => require('blocked/private'), () => require.resolve('blocked/private')])
+  check(load, 'ERR_PACKAGE_PATH_NOT_EXPORTED', 'Package subpath \'./private\' is not defined by "exports" in ' + manifest);
 check(() => require("a\u0000b"), "MODULE_NOT_FOUND", "Cannot find module 'a\u0000b'\nRequire stack:\n- " + __filename);
 check(() => require.resolve("\u0000ab"), "MODULE_NOT_FOUND", "Cannot find module '\u0000ab'\nRequire stack:\n- " + __filename);
 if (false) require("node:unused");
