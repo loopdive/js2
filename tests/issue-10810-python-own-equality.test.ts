@@ -21,13 +21,19 @@ it.each([
   [
     "NotImplemented beside no answer",
     withMethods(equality("if isinstance(other, A):\n    return NotImplemented")),
-    /has to return a value everywhere/,
+    /can end without returning/,
   ],
   [
     "None beside NotImplemented",
     withMethods(equality("if self.x:\n    return None\nreturn NotImplemented")),
-    /everywhere/,
+    /has to be of type bool|None needs a type here/,
   ],
+  [
+    "a computed None beside NotImplemented",
+    withMethods(equality("if not isinstance(other, A):\n    return NotImplemented\nok: bool | None = None\nreturn ok")),
+    /has to be of type bool/,
+  ],
+  ["NotImplemented inside of a value", withMethods(equality("return not NotImplemented")), /NotImplemented/],
   ["a key without a hash", withMethods(equality("return True"), "{A(1): 2}"), /A as the type of a key/],
   ["hash in other code", "print(hash(1))", /only supported in a __hash__/],
   [

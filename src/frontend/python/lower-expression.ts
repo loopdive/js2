@@ -185,8 +185,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const next = (left: PythonValue, index: number): PythonValue => {
       const operand = at.operands[index + 1]!;
       const operator = at.operators[index]!;
-      const missing = comparedToNothing(body, operator, left, operand);
-      if (missing && index + 1 === at.operators.length) return missing;
+      const missing = index + 1 === at.operators.length && comparedToNothing(body, operator, left, operand);
+      if (missing) return missing;
       // Only a literal gets its type from the other side: a comparison converts nothing.
       const right = lowerExpression(body, operand, isLiteral(body, operand) ? left.type : undefined);
       const result = comparison(body, operator, left, right, at);

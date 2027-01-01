@@ -198,7 +198,7 @@ def _equal(left, right) -> bool:
         return False
     for key, value in left.items():
         place = _find(right, key, _hash(key))
-        if place < 0 or _parts(right)[1][place] != value:
+        if place < 0 or value != _parts(right)[1][place]:
             return False
     return True
 

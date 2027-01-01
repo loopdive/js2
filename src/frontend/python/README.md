@@ -82,11 +82,12 @@ needs before `__init__` of another gave it a type has to be declared.
 The parameter of `__lt__` and its siblings is another instance of the class or None. That of `__eq__` can be `object` too
 ([#10810](../../../plan/issues/10810-python-own-equality.md)): the method is translated once for instances of the class and
 once for everything else, where `isinstance(other, C)` is false (`own-equality.ts`). If that second one still uses `other`,
-or `__eq__` only takes the class, a comparison with a value of another type is refused. `NotImplemented` is supported in an
-`__eq__` that is declared `-> bool` and returns a value everywhere; Python then asks the other one.
+or `__eq__` only takes the class, a comparison with a value of another type is refused. In an `__eq__` that is
+declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
+other one; in any other place the name is refused.
 
 With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
-a `__hash__`, which the program cannot call itself. For whole numbers, booleans and None it is CPython's. For
+a `__hash__`, which the program cannot call itself. For whole numbers, booleans and a variable that is None it is CPython's. For
 a text, a tuple or a number with a fraction it is another number, so a set of such instances has an order of its own, and
 `__hash__` and `__eq__` can run more or less often than in CPython. A class with `__eq__` and without `__hash__` has no
 hash, as in Python; one with neither is refused as a key, where Python takes its identity. `d[key]` needs a `__repr__`

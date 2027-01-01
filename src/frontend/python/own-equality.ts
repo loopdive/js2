@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * `def __eq__(self, other: object)`: one method for an instance of the class and one for everything else. In the second
- * one each `isinstance(other, C)` is false, and what is left must not use `other`. Both return None for `NotImplemented`.
+ * one each `isinstance(other, C)` is false, and what is left must not use `other`. Both give None for `NotImplemented`.
  */
 import { derived } from "./derived.js";
-import { refuse } from "./diagnostics.js";
-import { eachStatement } from "./names.js";
-import type { Annotation, ClassDefinition, Expression, FunctionDefinition, Node, Statement } from "./syntax.js";
+import type { Annotation, ClassDefinition, Expression, FunctionDefinition, Statement } from "./syntax.js";
 
 /** No program can write this name. */
 export const EQUALS_OTHERS = "_<equals others>";
@@ -14,25 +12,30 @@ export const EQUALS_OTHERS = "_<equals others>";
 /** `definition` with these methods in place of its own `__eq__`. */
 export function withEquality(definition: ClassDefinition): ClassDefinition {
   const own = definition.methods.find(({ name, isWritten }) => name === "__eq__" && !isWritten);
-  const isBool = own?.returns?.kind === "name" && own.returns.name === "bool";
-  if (!isBool || own.parameters.length !== 2) return definition;
+  if (!own || own.parameters.length !== 2 || !isNamed(own.returns, "bool")) return definition;
   return derived(definition, () => ({
     ...definition,
     methods: definition.methods.flatMap((each) => (each === own ? methodsOf(definition.name, own) : each)),
   }));
 }
 
+const withoutQuotes = (type: Annotation | undefined): Annotation | undefined =>
+  type?.kind === "quoted" ? type.type : type;
+
+function isNamed(given: Annotation | undefined, name: string): boolean {
+  const type = withoutQuotes(given);
+  return type?.kind === "name" && type.name === name;
+}
+
 function methodsOf(className: string, own: FunctionDefinition): readonly FunctionDefinition[] {
   const [self, other] = own.parameters as [FunctionDefinition["parameters"][0], FunctionDefinition["parameters"][0]];
-  const isForAll = other.annotation?.kind === "name" && other.annotation.name === "object";
+  const isForAll = isNamed(other.annotation, "object");
   const canPass = uses(own.body, "NotImplemented");
   if (!isForAll && !canPass) return [own];
-  if (canPass) requireAnswer(own);
-  const returns: Annotation = { kind: "optional", type: own.returns!, position: own.position };
+  const returns: Annotation = { kind: "optional", type: withoutQuotes(own.returns)!, position: own.position };
   const method: FunctionDefinition = {
     ...own,
     ...(canPass && { canPass, returns }),
-    body: canPass ? (withNone(own.body) as readonly Statement[]) : own.body,
   };
   if (!isForAll) return [method];
   const type: Annotation = { kind: "name", name: className, position: other.position };
@@ -43,34 +46,12 @@ function methodsOf(className: string, own: FunctionDefinition): readonly Functio
   return [ofClass, { ...method, name: EQUALS_OTHERS, parameters: [self], body: structuredClone(body) }];
 }
 
-const isNode = (part: unknown): part is Record<string, unknown> => typeof part === "object" && part !== null;
-
+/** Whether `name` stands anywhere in `part`, also where a statement or a `lambda` gives it a value. */
 function uses(part: unknown, name: string): boolean {
-  if (!isNode(part)) return false;
-  return (part.kind === "name" && part.name === name) || Object.values(part).some((each) => uses(each, name));
-}
-
-function withNone(part: unknown): unknown {
-  if (Array.isArray(part)) return part.map(withNone);
-  if (!isNode(part)) return part;
-  if (part.kind === "name" && part.name === "NotImplemented") return { kind: "none", position: part.position };
-  return Object.fromEntries(Object.entries(part).map(([key, value]) => [key, withNone(value)]));
-}
-
-/** None means `NotImplemented` from here on, so the program itself cannot return it. */
-function requireAnswer({ body, position }: FunctionDefinition): void {
-  const refuseNone = (at: Node): never => refuse("an __eq__ with NotImplemented has to return a value everywhere", at);
-  eachStatement(body, (statement) => {
-    if (statement.kind === "return" && (!statement.value || statement.value.kind === "none")) refuseNone(statement);
-  });
-  if (canEnd(body)) refuseNone({ position });
-}
-
-/** Whether the run can get behind `statements`, by their text. */
-function canEnd(statements: readonly Statement[]): boolean {
-  const last = statements.at(-1);
-  if (last?.kind === "if") return canEnd(last.then) || canEnd(last.otherwise);
-  return last?.kind !== "return" && last?.kind !== "raise";
+  if (typeof part !== "object" || part === null) return part === name;
+  const { kind, object } = part as { readonly kind?: string; readonly object?: unknown };
+  if (kind === "str") return false;
+  return kind === "attribute" ? uses(object, name) : Object.values(part).some((each) => uses(each, name));
 }
 
 /** The code for a value that is no instance of the class. */

@@ -36,6 +36,7 @@ Acceptance: the same output as CPython 3.13 on both backends and with CPython's 
 ## Result
 
 - `tests/fixtures/python/equality.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-10810-python-own-equality.test.ts` for the refusals, and 240 random programs. What is left of differences is how often `__hash__` and `__eq__` run in a dictionary or set, and sets of instances whose `__eq__` and `__hash__` contradict each other.
+- An independent review compared about 145 more programs. Fixed from it: a computed None was taken for `NotImplemented`, `a != None != 3` asked `__eq__` twice, and `==` of two dictionaries asked the right value first.
 - Found on the way: the hash of a tuple was the same for `(x, x)` with any `x`, and for `(x, y)` and `(y, x)`. A dictionary with 2,000 keys `(x, x)`, read 50 times, took 758 ms and now takes 4 ms; with other keys the time is unchanged (4 ms, WasmGC, 2027-01-01).
 - Other fixture programs keep their size up to 6 bytes.
 - A union or an optional value on the right side of `==` is no longer asked before the left side.
