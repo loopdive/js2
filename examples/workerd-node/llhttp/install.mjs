@@ -1,6 +1,6 @@
 // Replace only the MessageParser binding for this compiler process.
 import { readFileSync } from "node:fs";
-import { RUNTIME } from "../../../src/node-library/generated/node-files.ts";
+import { RUNTIME } from "../../../src/node/library/generated/node-files.ts";
 
 export function install(transport) {
   const key = "bindings/http/messages";

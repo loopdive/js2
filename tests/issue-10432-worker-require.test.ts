@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { threadedSource } from "../src/compiler/worker-programs.js";
+import { threadedSource } from "../src/node/worker-programs.js";
 import { compileProject } from "../src/index.js";
 import { resolveProject } from "../src/project-resolution.js";
 import { printed } from "./helpers/commands-with-threads.js";

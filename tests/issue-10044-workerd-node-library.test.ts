@@ -2,9 +2,9 @@
 // Keep the two WASI builds distinct even when the criteria for lean HTTP change.
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { providedModule } from "../src/ir-option/system-program.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { LIBRARY_FILE, moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { providedModule } from "../src/wasi/system-program.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { LIBRARY_FILE, moduleFile } from "../src/node/contracts/node-library-files.js";
 
 const source = (name: string) => readFileSync(new URL(`../examples/workerd-node/${name}.js`, import.meta.url), "utf8");
 

@@ -3,9 +3,9 @@
 // #9648 — a server in a WASI command: js2's lean `http` where the program asks no more of it, else Node's.
 
 import { describe, expect, it } from "vitest";
-import { providedModule } from "../src/ir-option/system-program.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { providedModule } from "../src/wasi/system-program.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { moduleFile } from "../src/node/contracts/node-library-files.js";
 import type { ClientStep } from "./helpers/scripted-sockets.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 

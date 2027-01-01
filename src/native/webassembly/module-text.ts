@@ -2,13 +2,13 @@
 //
 // The functions of a finished module as LLVM's text, for an object file that holds nothing but them.
 
-import { hostModule } from "../../shared/contracts/system-calls.js";
+import { hostModule } from "../../wasi/contracts/system-calls.js";
 import { type NativeModule, NativeUnsupportedError } from "../decode-module.js";
 import { functionToLlvm, type ModuleNames } from "../function-to-llvm.js";
 import { defineFunction, type LlvmFunction } from "../llvm-definitions.js";
 import { branchWeights, libraryFor } from "../llvm-library.js";
 import { declaration, resultType } from "../signature-text.js";
-import { WASI_FUNCTIONS } from "../wasi-c.js";
+import { WASI_FUNCTIONS } from "../../wasi/native/wasi-c.js";
 import { exceptionCells } from "./border.js";
 import type { TailCalls } from "./tail-calls.js";
 import { ATTRIBUTES, type NamedCell, namedCell, numeric } from "./wasm-machine.js";

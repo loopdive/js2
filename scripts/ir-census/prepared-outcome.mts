@@ -2,7 +2,7 @@
 /**
  * How a program stopped on the Prepared path, as row fields: the refusal of a failed compile and the abort behind a
  * run-time trap. Shared by the Prepared census (`prepared-census.mts`) and the runner of Node's own tests
- * (`scripts/node-tests/run.mts`).
+ * (`scripts/node/tests/run.mts`).
  */
 import { abortSiteOf, isWasmTrap, wasmErrorSite } from "../lib/wasm-exn-render.mjs";
 import type { Entry } from "./prepared-toolchain.mts";

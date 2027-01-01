@@ -33,14 +33,14 @@ import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
 import { numberedGlobalNames, StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { analyzeFunctions, type LinkedCode } from "./throwing-functions.js";
-import { hostModule } from "../shared/contracts/system-calls.js";
+import { hostModule } from "../wasi/contracts/system-calls.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-bytes.js";
-import { THREAD_HOST_IMPORT } from "../shared/contracts/thread-host.js";
+import { THREAD_HOST_IMPORT } from "../wasi/contracts/thread-host.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
-import { WASI_FUNCTIONS } from "./wasi-c.js";
-import { isWasiSpawn, wasiWorkerEntries, type WasiWorkers } from "./wasi-threads-c.js";
+import { WASI_FUNCTIONS } from "../wasi/native/wasi-c.js";
+import { isWasiSpawn, wasiWorkerEntries, type WasiWorkers } from "../wasi/native/wasi-threads-c.js";
 
 const MOST_PAGES = 65536;
 

@@ -7,7 +7,7 @@ import { DECORATORS, DOM, ECMASCRIPT, LEGACY_DECORATORS } from "../frontend/type
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { lazily } from "../shared/lazily.js";
 import type { ts } from "../ts-api.js";
-import { nodePartOf } from "./node-library.js";
+import { nodePartOf } from "../node/checker/node-library.js";
 
 /** The library of a web page. */
 export const DOM_LIB_NAME = "lib.d.ts";

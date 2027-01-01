@@ -16,7 +16,7 @@ and compiled to Wasm with either compact HTTP or Node’s own modules.
 | `joined` (optional) | Same linked command with SIMD for 16-byte WASI copies | Same reuse as `scalar` |
 
 All WASI modes explicitly turn off `nodejs_compat`. The builds share
-js2's existing [WASI socket bindings](../../scripts/node-lib/runtime/wasi/bindings/net/).
+js2's existing [WASI socket bindings](../../scripts/wasi/node/bindings/net/).
 [original.js](original.js) asks for Node's `Server` class. That selects
 Node's `lib/http.js`, `_http_server`, `net`, `buffer` and internal modules
 from the library shipped with js2. The [module selection test](../../tests/issue-10044-workerd-node-library.test.ts)
@@ -69,7 +69,7 @@ npx --yes --package=workerd@1.20261223.1 -- node tests/dogfood/workerd-node-test
 npx --yes workerd@1.20261223.1 serve examples/workerd-node/llhttp.capnp
 ```
 
-[build.mjs](llhttp/build.mjs) fetches four files from the [pinned Node revision](../../scripts/node-tests/pin.json)
+[build.mjs](llhttp/build.mjs) fetches four files from the [pinned Node revision](../../scripts/node/tests/pin.json)
 or reads them from a Node source directory supplied as a positional argument.
 It checks SHA-256 digests and compiles llhttp 9.5.0 unchanged with js2.
 The optional `--check` requires Clang and compares the events and error codes

@@ -2,10 +2,10 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as compiler from "../src/compiler.js";
-import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../src/compiler/node-image.js";
+import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../src/node/node-image.js";
 import { failResult } from "../src/compiler/output.js";
 import * as store from "../src/ir-option/compiled-library-store.js";
-import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { LIBRARY_FILE } from "../src/node/contracts/node-library-files.js";
 import { JOBS_EXPORTS } from "../src/value-bridge-handles.js";
 import { compile } from "../src/index.js";
 import * as images from "../src/ir-option/on-stored-image.js";

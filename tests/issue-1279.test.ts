@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { compileProject } from "../src/index.js";
-import { rewriteCjsRequire } from "../src/cjs-rewrite.js";
+import { rewriteCjsRequire } from "../src/node/commonjs/cjs-rewrite.js";
 import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 import { projectExports } from "./helpers/on-disk.js";
 

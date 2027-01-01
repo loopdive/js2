@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10122) What the shared memory begins with, and how a thread takes a part of it that nobody else has. */
-import { THREAD_PLACES } from "../../../shared/contracts/thread-host.js";
+import { THREAD_PLACES } from "../../../wasi/contracts/thread-host.js";
 import { get, i32, op, set, when } from "../../../wasm/model/instruction-builders.js";
 import type { AtomicOp, Instr, ValType } from "../../../wasm/model/instructions.js";
 

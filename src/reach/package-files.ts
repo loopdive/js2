@@ -3,7 +3,7 @@
 import { getDefaultEnvironment } from "../env.js";
 import type { ResolvedProject } from "../project-resolution.js";
 import { APP, packageOf } from "../isolate/packages.js";
-import { MADE_FOR } from "../resolve/cjs-loader-graph.js";
+import { MADE_FOR } from "../node/commonjs/cjs-loader-graph.js";
 
 export interface PackageFile {
   /** Its path in the package. */

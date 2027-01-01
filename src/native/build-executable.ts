@@ -45,8 +45,8 @@ import { nativeObjects } from "./object-store.js";
 import { WITHOUT_UNUSED } from "./shared-functions.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { TRAINING_END_C } from "./training-end-c.js";
-import { WASI_RUNTIME_C } from "./wasi-c.js";
-import { WASI_THREADS_C } from "./wasi-threads-c.js";
+import { WASI_RUNTIME_C } from "../wasi/native/wasi-c.js";
+import { WASI_THREADS_C } from "../wasi/native/wasi-threads-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
 const WINDOWS_LIBRARIES = ["-lbcrypt", "-lshell32"];
