@@ -47,5 +47,5 @@ of a quarter, because the removed loop of #3898 measured 1.56 ns. The guard itse
 
 ## Result
 
-Done as planned. Accepted cost: a loop that only partly collapses, by less than about 4 times, is no longer refused in
+Done as planned, tested in `tests/issue-3898.test.ts`. Accepted cost: a loop that only partly collapses, by less than about 4 times, is no longer refused in
 these rows.
