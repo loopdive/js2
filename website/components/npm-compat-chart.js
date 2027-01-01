@@ -1,21 +1,20 @@
 // <npm-compat-chart src="npm-compat.json" history-src="npm-compat-history.json" parents-src="npm-package-parents.json">
 // <npm-compat-chart … view="summary" limit="8">
 //
-// The tested npm packages in the form of the benchmark page: a package per row with its tests, its cold and its warm speed
+// The tested npm packages in the form of the benchmark page: a package per row, and a line for each build with its tests, its cold and its warm speed
 // relative to Node. A package opens to show the results behind the figures. The visitor chooses the order
-// (`?sort=warm|cold`) and the latest ECMAScript edition that a package may need. <benchmark-targets> chooses the lanes.
+// (`?sort=warm|cold`) and the latest ECMAScript edition that a package may need.
 // The view "summary" is for the homepage: the totals, and the most popular packages that are tested with their own tests.
 import { element } from "./benchmark-bar.js";
+import { whenChosen } from "./benchmark-engine.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
-import { whenChosen } from "./benchmark-targets.js";
+import { ALL, lanesFor } from "./benchmark-speed-data.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
 import {
   EDITIONS,
-  forChoice,
   hasScore,
   loadReport,
   measuredSummary,
-  missingChoice,
   ordered,
   suiteOf,
   totals,
@@ -38,7 +37,7 @@ const STYLE = `
 
 const SORTS = { popular: "Popularity", warm: "Warm speed", cold: "Cold speed" };
 
-const NOTES = { tests: "passed", cold: "first run in a new process", warm: "after many calls" };
+const NOTES = { tests: "passed, built for WasmGC", cold: "first run in a new process", warm: "after many calls" };
 
 function sortIn(href) {
   const sort = new URL(href).searchParams.get("sort");
@@ -95,12 +94,6 @@ function editionFilter(filter, changed) {
   return element("div", "edition", label, slider, chosen, element("label", "", unknown, " or unknown"));
 }
 
-/** A line for a choice without figures. */
-const choiceMessage = (programs, choice) => {
-  const text = missingChoice(programs, choice);
-  return text ? [element("p", "message", text)] : [];
-};
-
 /** Resolves when `node` comes near the visible part of the page. */
 const near = (node) =>
   new Promise((resolve) => {
@@ -127,18 +120,23 @@ class NpmCompatChart extends HTMLElement {
       const { report, programs } = await loadReport(sources);
       const measured = document.getElementById("npm-compat-measured");
       if (measured) measured.textContent = measuredSummary(report);
-      content.replaceChildren(...(sources.view === "summary" ? this._summary(programs) : this._page(programs)));
+      const view = sources.view === "summary" ? this._summary(programs) : this._page(programs);
+      content.replaceChildren(...view.parts);
+      whenChosen(({ target }) =>
+        view.show(programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) }))),
+      );
     } catch (error) {
       content.replaceChildren(element("p", "message", `The results failed to load: ${error.message}`));
     }
   }
 
+  /** The parts of the page, and `show` to fill them with the programs. */
   _page(programs) {
     const filter = { limit: EDITIONS.length, withUnknown: true };
     const results = element("div", "results");
-    const show = (choice) => {
+    const show = () => {
       const shown = withinEdition(programs, filter.limit, filter.withUnknown);
-      const groups = ordered(sortIn(location.href), forChoice(shown, choice));
+      const groups = ordered(sortIn(location.href), shown);
       const tables = groups.map(({ title, programs: group }) =>
         speedTable(
           { title: title && `${title} (${group.length})`, programs: group.map(rowOf) },
@@ -146,48 +144,41 @@ class NpmCompatChart extends HTMLElement {
         ),
       );
       const nothing = element("p", "message", "No tested package runs with this edition.");
-      results.replaceChildren(
-        totalsList(shown),
-        ...choiceMessage(shown, choice),
-        ...(tables.length > 0 ? tables : [nothing]),
-      );
+      results.replaceChildren(totalsList(shown), ...(tables.length > 0 ? tables : [nothing]));
     };
-    let chosen;
     const sort = choiceButtons({ name: "Sort by", labels: SORTS }, (value) => {
       history.replaceState(history.state, "", withSort(location.href, value));
       sort.show(value);
-      show(chosen);
+      show();
     });
     sort.show(sortIn(location.href));
-    whenChosen((choice) => show((chosen = choice)));
-    return [
-      element(
-        "div",
-        "controls",
-        sort.group,
-        editionFilter(filter, () => show(chosen)),
-      ),
-      results,
-    ];
+    return {
+      parts: [element("div", "controls", sort.group, editionFilter(filter, show)), results],
+      show(chosen) {
+        programs = chosen;
+        show();
+      },
+    };
   }
 
-  _summary(programs) {
+  _summary() {
+    const results = element("div");
+    return { parts: [results], show: (programs) => results.replaceChildren(...this._popular(programs)) };
+  }
+
+  _popular(programs) {
     const popular = ordered("popular", programs)[0]?.programs ?? [];
     const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && !suiteOf(pkg).startsWith("sample"));
     const shown = own.slice(0, Number(this.getAttribute("limit")));
-    const table = element("div");
-    whenChosen((choice) => {
-      const rows = forChoice(shown, choice).map(({ name, pkg, lanes }) => ({
-        name,
-        tests: testResult(pkg),
-        lanes: lanes.map(withoutTrend),
-      }));
-      table.replaceChildren(
-        ...choiceMessage(shown, choice),
-        speedTable({ programs: rows }, { columns: ["cold", "warm"], notes: NOTES, baseline: "Node" }),
-      );
-    });
-    return [totalsList(programs), table];
+    const rows = shown.map(({ name, pkg, lanes }) => ({
+      name,
+      tests: testResult(pkg),
+      lanes: lanes.map(withoutTrend),
+    }));
+    return [
+      totalsList(programs),
+      speedTable({ programs: rows }, { columns: ["cold", "warm"], notes: NOTES, baseline: "Node" }),
+    ];
   }
 }
 

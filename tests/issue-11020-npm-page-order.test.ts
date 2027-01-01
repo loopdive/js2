@@ -43,7 +43,7 @@ it("sorts by warm and by cold speed, and keeps the choice in the address", async
   expect(location.search).toBe("");
 });
 
-it("sorts by the chosen WebAssembly, whatever the native program reaches", async () => {
+it("sorts by the best WebAssembly build, whatever the native program reaches", async () => {
   const both = (linear: number, native: number) => ({
     perf: { lanes: { linearDynamic: lane(linear, 1), nativeDynamic: lane(native, 1) } },
   });
@@ -54,16 +54,21 @@ it("sorts by the chosen WebAssembly, whatever the native program reaches", async
   expect(page.names()).toEqual(["pkg-1", "pkg-0", "pkg-2"]);
 });
 
-it("names the builds that fail while another one runs, and says what Wasmtime lacks", async () => {
+it("shows every build of a package, or the one of the website's target (#11021)", async () => {
   const error = { status: "compile-error", diagnostic: "" };
-  const lanes = { standaloneDynamic: lane(1, 1), linearDynamic: error, nativeDynamic: error };
-  const page = await npmPage({ packages: [{ perf: { lanes } }] });
-  expect(page.row()).toMatch(/Linear memoryBenchmark did not compile.*NativeBenchmark did not compile/);
-  expect(page.root.textContent).not.toContain("Not measured for");
-  history.replaceState(null, "", "?engine=wasmtime");
-  const wasmtime = await npmPage({ packages: [{ perf: { lanes } }] });
-  expect(wasmtime.root.textContent).toContain("Not measured for Linear memory in Wasmtime.");
-  expect(wasmtime.row()).not.toContain("Linear memory");
+  const lanes = { standaloneDynamic: error, linearDynamic: lane(0.5, 1), nativeDynamic: lane(2, 1) };
+  for (const view of ["page", "summary"]) {
+    const packages = [{ tests: own, perf: { lanes } }];
+    const { root } = await npmPage({ packages }, { attributes: { view, limit: "8" } });
+    const builds = () => [...root.querySelectorAll("tbody .build")].map((build) => build.textContent);
+    expect(builds()).toEqual(["WasmGC", "Linear memory", "Native"]);
+    expect(root.querySelector(".problem")?.textContent).toBe("Benchmark did not compile");
+    const { chooseTarget } = (globalThis as any).t262ViewState;
+    chooseTarget("linear");
+    expect(builds()).toEqual(["Linear memory"]);
+    chooseTarget("all");
+    expect(builds()).toHaveLength(3);
+  }
 });
 
 it("shows the packages without their parents and their history", async () => {

@@ -44,8 +44,12 @@ section + section::before {
 section:first-of-type {
   padding-top: 48px;
 }
+/* A page without a choice of targets starts right below the navigation. */
+site-nav + section:first-of-type {
+  padding-top: 144px;
+}
 /* Below the navigation while the sections scroll by. */
-benchmark-targets {
+benchmark-engine {
   position: sticky;
   top: 76px;
   z-index: 10;

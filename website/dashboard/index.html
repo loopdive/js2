@@ -799,6 +799,7 @@
     </div>
 
     <script type="module" src="../components/site-nav.js"></script>
+    <script src="../components/t262-view-state.js"></script>
     <script src="data.js" onerror=""></script>
     <script>
       // ── Data loading ──────────────────────────────────────────────
@@ -1038,20 +1039,25 @@
       }
 
       // ── Metrics ──────────────────────────────────────────────────
-      // The daily measurement the homepage shows (WasmGC, IR compiler path). There is no fallback:
-      // an older lane's figure under the same label would look current.
-      const MEASUREMENT_URL = "../benchmarks/results/test262-standalone-ir-report.json";
+      // The daily measurements the homepage shows, of every target or the chosen one (#11021). There is no
+      // fallback: an older lane's figure under the same label would look current.
+      const MEASUREMENT_URL = "../benchmarks/results/test262-standalone-report.json";
 
       function formatAge(hours) {
         if (hours < 1) return Math.round(hours * 60) + "m";
         return hours < 48 ? hours.toFixed(1) + "h" : (hours / 24).toFixed(1) + "d";
       }
 
-      function showMeasurement(report) {
-        const { pass, total } = report?.summary ?? {};
-        if (!(total > 0)) return;
+      /** Of several targets, the lowest pass rate and the oldest run. */
+      async function showMeasurement() {
+        const { fetchShown, lowestOf } = window.t262ViewState;
+        const results = await fetchShown(MEASUREMENT_URL);
+        if (results.length === 0) return;
+        const { pass, total, countText } = lowestOf(results.map(({ label, data }) => ({ label, ...data.summary })));
+        const measuredAt = Math.min(...results.map(({ data }) => Date.parse(data.timestamp)));
+        document.getElementById("m-passrate").title = countText;
         document.getElementById("m-passrate").textContent = ((pass / total) * 100).toFixed(1) + "%";
-        const hours = (Date.now() - new Date(report.timestamp).getTime()) / 3_600_000;
+        const hours = (Date.now() - measuredAt) / 3_600_000;
         if (!Number.isFinite(hours)) return;
         const ageEl = document.getElementById("m-baseline-age");
         ageEl.textContent = formatAge(hours);
@@ -1094,8 +1100,8 @@
         if (updEl) updEl.textContent = "Updated: " + new Date().toLocaleString();
 
         // ── Metrics ──
-        const measurement = await loadJSON(MEASUREMENT_URL);
-        showMeasurement(measurement);
+        await showMeasurement();
+        window.t262ViewState.onTargetChange(showMeasurement);
         updateBuildMeta(measurement);
 
         // Issue counts

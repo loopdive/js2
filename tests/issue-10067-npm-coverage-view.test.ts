@@ -19,16 +19,17 @@ it("takes the measured speed, not the quotient of the median times", async () =>
     standalone: { ...measured, ratio: 3 },
   };
   const { row, open } = await page({ perf: { lanes } });
-  expect(row()).toMatch(/Linear memory–0\.25×Native–1\.95×/);
-  expect(row()).not.toContain("WasmGC");
+  expect(row()).toMatch(/WasmGC–0\.40×Linear memory–0\.25×Native–1\.95×/);
   const { details } = open();
-  expect(details.Times).toBe("Linear memory: warm 8 µs, Node 2 µsNative: warm 1 µs, Node 2 µs");
+  expect(details.Times).toBe(
+    "WasmGC: warm 5 µs, Node 2 µsLinear memory: warm 8 µs, Node 2 µsNative: warm 1 µs, Node 2 µs",
+  );
   expect(details["Input known to the compiler"]).toBe("3.00× of Node's speed, WasmGC");
 });
 
 it("gives the reason for a build without a speed, and never an old or a false one", async () => {
   const { row } = await page({ perf: { lanes: { linearDynamic: { ...failed, ratio: 5 }, nativeDynamic: measured } } });
-  expect(row()).toContain("Linear memoryUnresolved dynamic importNative–0.40×");
+  expect(row()).toContain("WasmGCNot measuredLinear memoryUnresolved dynamic importNative–0.40×");
   expect(row()).not.toContain("5.00×");
 });
 
