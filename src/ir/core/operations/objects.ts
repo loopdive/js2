@@ -38,7 +38,7 @@ export const OBJECT_OPERATIONS: Operations<ObjectKind> = {
   "class.new": { operands: { args: OPAQUE }, runsCode: true, backends: [] },
   "class.super_init": { operands: { args: OPAQUE, self: OPAQUE }, result: "none", runsCode: true, backends: [] },
   "class.super_call": { operands: { receiver: OPAQUE, args: OPAQUE }, runsCode: true, backends: [] },
-  "class.get": { operands: { value: READ }, reads: { field: "fieldName" }, backends: [] },
+  "class.get": { operands: { value: READ }, reads: { field: "fieldName", unless: "isSteady" }, backends: [] },
   "class.set": {
     operands: { value: WRITE, newValue: STORED },
     result: "none",

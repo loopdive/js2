@@ -31,6 +31,7 @@ import type {
 import { appendDefinedFunc, commitDefinedFuncOrdinal, mintDefinedFunc, STABLE_FUNC_BASE } from "./function-handles.js";
 import { assertNeutralInstructions, neutralBody } from "./neutral-program.js";
 import { neutralToGc } from "./neutral-to-gc.js";
+import { StoredBodies } from "./stored-bodies.js";
 import { appendPhysicalType, indexPhysicalTypes, runtimeTypeKeys, type PhysicalTypeEntry } from "./type-layout.js";
 import {
   assertDeclaredFunctionReferences,
@@ -216,6 +217,19 @@ type PhysicalData =
   | Instr[]
   | LocalDef[];
 
+type FilledFunction = Pick<WasmFunction, "locals" | "body">;
+
+const EXPORT_KINDS: { readonly [Kind in PhysicalReservation["kind"]]?: WasmExport["desc"]["kind"] } = {
+  function: "func",
+  "function-import": "func",
+  global: "global",
+  "global-import": "global",
+  tag: "tag",
+  "tag-import": "tag",
+  table: "table",
+  memory: "memory",
+};
+
 /**
  * Completion ledger around the existing module allocator. Start on empty
  * physical storage; reserve the complete ordered demand set, freeze, fill,
@@ -246,12 +260,15 @@ export class PhysicalModuleReservations {
   readonly #typeRecords = new Map<TypeDef, { text: string; members: readonly TypeDef[] }>();
   readonly #arrays: { [K in PopulationKey]: PhysicalModuleStorage[K] };
   readonly #expected: { [K in PopulationKey]: PhysicalModuleStorage[K] };
+  /** What was filled, for the audit. Without one there is nothing behind the token. */
   readonly #filledFunctions = new Map<
     FunctionReservation,
-    { locals: LocalDef[]; body: Instr[]; snapshot: PhysicalDataSnapshot }
+    (FilledFunction & { snapshot: PhysicalDataSnapshot }) | undefined
   >();
   /** The functions each body named as a value at its fill. A library's own bodies were checked when it was made. */
   readonly #functionValues: (readonly [name: string, targets: ReadonlySet<number>])[] = [];
+  /** The audit compares a body with the one that was filled, so it needs the objects. */
+  readonly #storedBodies = this.#audited ? undefined : new StoredBodies();
   readonly #ownedFunctions = createOwnedFunctionSnapshotStore<FunctionReservation, PhysicalDataSnapshot>();
   readonly #filledGlobals = new Map<GlobalReservation, { init: Instr[]; text: string }>();
   readonly #publications = new Map<Element | WasmExport, string>();
@@ -397,29 +414,15 @@ export class PhysicalModuleReservations {
   }
 
   #snapshot(data: PhysicalData): string {
-    if (!this.#audited) return "";
-    try {
-      return dataText(data);
-    } catch (error) {
-      return this.#fail(error instanceof Error ? error.message : String(error));
-    }
+    return this.#audited ? this.#check(() => dataText(data)) : "";
   }
 
   #captureFunction(data: PhysicalData): PhysicalDataSnapshot {
-    if (!this.#audited) return undefined;
-    try {
-      return capturePhysicalDataSnapshot(data);
-    } catch (error) {
-      return this.#fail(error instanceof Error ? error.message : String(error));
-    }
+    return this.#audited ? this.#check(() => capturePhysicalDataSnapshot(data)) : undefined;
   }
 
   #matchesFunction(data: PhysicalData, expected: PhysicalDataSnapshot): boolean {
-    try {
-      return matchesPhysicalDataSnapshot(data, expected);
-    } catch (error) {
-      return this.#fail(error instanceof Error ? error.message : String(error));
-    }
+    return this.#check(() => matchesPhysicalDataSnapshot(data, expected));
   }
 
   #require(phase: "reserving" | "filling"): void {
@@ -623,26 +626,19 @@ export class PhysicalModuleReservations {
     }
   }
 
-  /** Plain final struct only; the ledger, not its caller, chooses the self coordinate. */
-  reserveSelfReferentialStructType(
-    key: PhysicalResourceKey,
-    definition: SelfReferentialStructDefinition,
-  ): TypeReservation {
-    return this.#reserveSelfReferentialStructType(key, definition, false);
-  }
-
   /** Explicit extensible root; callers still cannot supply a parent or self coordinate. */
   reserveExtensibleSelfReferentialStructType(
     key: PhysicalResourceKey,
     definition: SelfReferentialStructDefinition,
   ): TypeReservation {
-    return this.#reserveSelfReferentialStructType(key, definition, true);
+    return this.reserveSelfReferentialStructType(key, definition, true);
   }
 
-  #reserveSelfReferentialStructType(
+  /** Plain final struct unless `extensible`; the ledger, not its caller, chooses the self coordinate. */
+  reserveSelfReferentialStructType(
     key: PhysicalResourceKey,
     definition: SelfReferentialStructDefinition,
-    extensible: boolean,
+    extensible = false,
   ): TypeReservation {
     this.#require("reserving");
     if (typeof key !== "string" || !key || this.#keys.has(key)) this.#fail("empty or duplicate self-type key");
@@ -983,9 +979,7 @@ export class PhysicalModuleReservations {
   }
 
   #filledCount(kind: "function" | "global"): number {
-    let count = 0;
-    for (const token of this.#tokens) if (token.kind === kind && this.#isFilled(token)) count++;
-    return count;
+    return [...this.#tokens].filter((token) => token.kind === kind && this.#isFilled(token)).length;
   }
 
   /** Every function of the library this module started with, whether or not the program reserved it as well. */
@@ -1058,6 +1052,10 @@ export class PhysicalModuleReservations {
     return this.#held?.settlesUnmade(token) ?? false;
   }
 
+  #noteFill(token: FunctionReservation, { locals, body }: FilledFunction, snapshot: PhysicalDataSnapshot): void {
+    this.#filledFunctions.set(token, this.#audited ? { locals, body, snapshot } : undefined);
+  }
+
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     if (this.#check(() => this.#settledByLibrary(token, definition))) return;
@@ -1067,7 +1065,8 @@ export class PhysicalModuleReservations {
     token.object.body = body;
     if (definition.ofProgram) token.object.ofProgram = true;
     if (definition.runsLoopPasses) token.object.runsLoopPasses = true;
-    this.#filledFunctions.set(token, { locals, body, snapshot: this.#captureFunction(token.object) });
+    this.#noteFill(token, { locals, body }, this.#captureFunction(token.object));
+    if (definition.ofProgram && this.#keepsNeutral) this.#storedBodies?.add(token.object);
   }
 
   /**
@@ -1094,7 +1093,7 @@ export class PhysicalModuleReservations {
       const snapshot = shell ?? this.#captureFunction(token.object);
       if (this.#state !== "filling") this.#fail("owned publication changed ledger phase");
       if (this.#filledFunctions.has(token)) this.#fail("reentrant owned publication");
-      this.#filledFunctions.set(token, { locals: data.locals, body: data.body, snapshot });
+      this.#noteFill(token, data, snapshot);
       if (shell !== undefined) this.#ownedFunctions.set(token, shell);
     } catch (error) {
       if (this.#state === "failed") throw error; // Already prefixed by #fail.
@@ -1165,29 +1164,7 @@ export class PhysicalModuleReservations {
     this.#key(key);
     this.#owned(target);
     this.#check(() => claimExportName(this.#exportNames, externalName));
-    let kind: WasmExport["desc"]["kind"];
-    switch (target.kind) {
-      case "function":
-      case "function-import":
-        kind = "func";
-        break;
-      case "global":
-      case "global-import":
-        kind = "global";
-        break;
-      case "tag":
-      case "tag-import":
-        kind = "tag";
-        break;
-      case "table":
-        kind = "table";
-        break;
-      case "memory":
-        kind = "memory";
-        break;
-      default:
-        return this.#fail("resource kind cannot be exported");
-    }
+    const kind = EXPORT_KINDS[target.kind] ?? this.#fail("resource kind cannot be exported");
     const exported: WasmExport = { name: externalName, desc: { kind, index: this.physicalIndex(target) } };
     this.#module.exports.push(exported);
     this.#expected.exports.push(exported);

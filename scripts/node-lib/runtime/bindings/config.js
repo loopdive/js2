@@ -3,6 +3,8 @@
 // A Node built without ICU, inspector, tracing and OpenSSL: js2 has none of them.
 module.exports = {
   bits: 64,
+  // None is set: Node then takes `en-US`.
+  getDefaultLocale: () => undefined,
   hasInspector: false,
   hasIntl: false,
   hasNodeOptions: false,
@@ -13,4 +15,4 @@ module.exports = {
   noBrowserGlobals: false,
   openSSLIsBoringSSL: false,
 };
-absentValues(module.exports, ["getDefaultLocale", "hasSmallICU"]);
+absentValues(module.exports, ["hasSmallICU"]);

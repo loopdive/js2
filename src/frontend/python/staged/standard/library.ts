@@ -33,8 +33,9 @@ import { MEMORY_IO, QUOPRI, STRUCT, OPERATOR } from "../../../../stdlib/generate
 import { pythonFiles, pythonLibrary } from "../../../../stdlib/generated/python-library.js";
 import type { SourceFile } from "../program.js";
 import type { StagedLibrary } from "../libraries.js";
+import { IMP } from "./imp.js";
 import { ARRAY, ENUM } from "./pattern-types.js";
-import { COLLECTIONS } from "./collections.js";
+import { COLLECTIONS, PUBLIC_ABC } from "./collections.js";
 import { IMPORTLIB, SYSCONFIG, WASI_BUILD } from "../../../../stdlib/generated/python-platform.js";
 import {
   LOGGING,
@@ -92,9 +93,11 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_winapi",
   "fcntl",
   "_posixsubprocess",
+  "_asyncio",
   "_bisect",
   "_heapq",
   "_pickle",
+  "_testcapi",
   "_stat",
   "posix._path_normpath",
   "posix._path_splitroot_ex",
@@ -107,7 +110,7 @@ class _Output:
     def write(self, text, /):
         if not isinstance(text, str):
             raise TypeError("write() argument must be str")
-        print(text, end="")
+        print(text, end="", file=self)
         return len(text)
     def isatty(self):
         return False
@@ -130,6 +133,7 @@ __excepthook__ = excepthook
 ${UNRAISABLE}
 byteorder = "little"
 platform = "wasi"
+def getrecursionlimit(): return 1000
 def getfilesystemencoding(): return "utf-8"
 def getfilesystemencodeerrors(): return "surrogateescape"
 # CPython language and ABI targeted by the standalone frontend.
@@ -150,6 +154,8 @@ version = "3.14.6 (js2, wasm32-wasi)"
 hexversion = 51250928
 api_version = 1013
 class _Implementation:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
     name = "js2"
     _multiarch = "wasm32-wasi"
     version = version_info
@@ -257,10 +263,7 @@ export const STANDARD: StagedLibrary = {
     ["collections", COLLECTIONS],
     ["enum", ENUM],
     ["colorsys", pythonLibrary("colorsys")!],
-    [
-      "collections.abc",
-      "from _collections_abc import Iterable, Iterator, Callable, Mapping, MutableMapping, Sequence, MutableSequence\n",
-    ],
+    ["collections.abc", PUBLIC_ABC],
     ["errno", ERRNO],
     ["_signal", SIGNAL],
     ["time", TIME],
@@ -297,26 +300,7 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
   ["ast", { name: "ast.py", text: AST }],
   ["sysconfig", { name: "sysconfig/__init__.py", text: SYSCONFIG }],
   ["_sysconfigdata__wasi_wasm32-wasi", { name: "_sysconfigdata__wasi_wasm32-wasi.py", text: WASI_BUILD }],
-  [
-    "_imp",
-    {
-      name: "_imp.py",
-      text: `
-pyc_magic_number_token = 168627755
-check_hash_based_pycs = "default"
-def extension_suffixes(): return [".cpython-314-wasm32-wasi.so",".abi3.so",".so"]
-_lock_count = 0
-def lock_held(): return _lock_count > 0
-def acquire_lock():
-    global _lock_count
-    _lock_count += 1
-def release_lock():
-    global _lock_count
-    if not _lock_count: raise RuntimeError("not holding the import lock")
-    _lock_count -= 1
-`,
-    },
-  ],
+  ["_imp", { name: "_imp.py", text: IMP }],
   ["importlib.machinery", { name: "importlib/machinery.py", text: MACHINERY }],
   ["importlib.util", { name: "importlib/util.py", text: IMPORT_UTIL }],
   ["importlib._abc", { name: "importlib/_abc.py", text: IMPORT_ABC }],

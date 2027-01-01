@@ -6,6 +6,19 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { int, type Slice, typeName, type Value } from "./values.js";
 
+type Text = Extract<Value, { kind: "str" }>;
+const indexed = new WeakMap<Text, string | readonly string[]>();
+
+/** UTF-16 indices already count Python characters unless the text contains
+ * a surrogate pair. Amortize repeated indexing over the immutable value. */
+export function lettersOf(text: Text): string | readonly string[] {
+  const prior = text.value.length >= 64 ? indexed.get(text) : undefined;
+  if (prior !== undefined) return prior;
+  const letters = /[\u{10000}-\u{10ffff}]/u.test(text.value) ? [...text.value] : text.value;
+  if (text.value.length >= 64) indexed.set(text, letters);
+  return letters;
+}
+
 /** Py_ssize_t on the 32-bit Python target. Slice endpoints are clipped separately. */
 export const MAX_SSIZE = 0x7fff_ffff;
 export function ssize(n: number, at: Node, message = "Python int too large to convert to C ssize_t"): number {
@@ -14,7 +27,10 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 
 /** What stands for an integer as an index or a bound. */
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
-  run.special(value, "__index__", [], at) ?? value;
+  // CPython reads the integer payload before consulting an overridden __index__.
+  value.kind === "instance" && value.scalarValue?.kind === "int"
+    ? value.scalarValue
+    : (run.special(value, "__index__", [], at) ?? value);
 
 /** operator.index, range and integer base conversion require an integer result. */
 export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {
@@ -28,7 +44,7 @@ export function requireIndex(run: Evaluator, value: Value, at: Node, error?: str
 }
 
 /** CPython converts both C int and long to signed 32-bit values on WASI. */
-export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
+export function numericIndex(run: Evaluator, value: Value, at: Node, error?: string, what = "an index"): number {
   const x = requireIndex(run, value, at, error);
   if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
   return Number(x.value);

@@ -10,7 +10,7 @@ import { refuse } from "./diagnostics.js";
 import { callInstance } from "./generic.js";
 import { isLambda, isUsedNow, LambdaType } from "./lambda-type.js";
 import { namesIn } from "./names.js";
-import { codeForCall } from "./partials.js";
+import { codeForCall, holding } from "./partials.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Parameter, Statement } from "./syntax.js";
 import { elementsOf, newTuple, type TupleValue } from "./tuples.js";
 
@@ -31,10 +31,7 @@ export function newLambda(body: PythonBody, at: ExpressionOf<"lambda">): LambdaV
       `a lambda that uses the variable '${changing}', which changes, is only supported where it runs at once, such as a key`,
       at,
     );
-  const held = newTuple(
-    body,
-    names.map((name) => body.read(name, at)),
-  ) as TupleValue;
+  const held = names.map((name) => body.read(name, at));
   const definition: FunctionDefinition = {
     kind: "function",
     name: `<lambda ${position.line}:${position.column}>`,
@@ -49,7 +46,7 @@ export function newLambda(body: PythonBody, at: ExpressionOf<"lambda">): LambdaV
     body: codeOf(at),
     position,
   };
-  return { type: body.module.lambda(new LambdaType(held.type, { module: body.module, definition })), id: held.id };
+  return holding(body, held, definition);
 }
 
 /** Undefined: it returns None. */

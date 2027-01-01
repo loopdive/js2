@@ -1,5 +1,5 @@
 {
-  "timestamp": "2027-01-01T08:48:31.763Z",
+  "timestamp": "2027-01-01T13:47:19.070Z",
   "howItWorks": {
     "fib": {
       "name": "fib",
@@ -30,7 +30,7 @@
       "jsParseMs": 0.0008,
       "jsParseBatchSize": 4096,
       "wasmCompileMs": 0.0014,
-      "wasmCompileBatchSize": 3654,
+      "wasmCompileBatchSize": 3220,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
       "wasmTotalMs": 0.0014
@@ -47,13 +47,13 @@
       "wasmSizeGzip": 95,
       "hostJsGzip": 0,
       "wasmTotalGzip": 95,
-      "jsParseMs": 0.0008,
-      "jsParseBatchSize": 3626,
-      "wasmCompileMs": 0.0012,
+      "jsParseMs": 0.0009,
+      "jsParseBatchSize": 4096,
+      "wasmCompileMs": 0.0011,
       "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0012
+      "wasmTotalMs": 0.0011
     },
     {
       "name": "string",
@@ -69,11 +69,11 @@
       "wasmTotalGzip": 702,
       "jsParseMs": 0.0008,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0034,
-      "wasmCompileBatchSize": 1467,
+      "wasmCompileMs": 0.0035,
+      "wasmCompileBatchSize": 1453,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0034
+      "wasmTotalMs": 0.0035
     },
     {
       "name": "array",
@@ -90,7 +90,7 @@
       "jsParseMs": 0.0008,
       "jsParseBatchSize": 4096,
       "wasmCompileMs": 0.0013,
-      "wasmCompileBatchSize": 3807,
+      "wasmCompileBatchSize": 3764,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
       "wasmTotalMs": 0.0013
