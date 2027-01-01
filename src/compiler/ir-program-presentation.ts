@@ -60,6 +60,7 @@ import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { lookAtBody } from "../wasm/physical/stored-bodies.js";
 import { defersTopLevelInit } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
@@ -397,7 +398,9 @@ function referenceDemand(mod: WasmModule, setup: NativeSetupSlots | undefined): 
     ? (value) => value.kind === "ref" && !setup.types.has(value.typeIdx)
     : nondefaultable;
   return (
-    mod.functions.some((fn) => fn.locals.some((local) => demand(local.type)) || bodyNeedsWidening(fn.body, demand)) ||
+    mod.functions.some(
+      (fn) => fn.locals.some((local) => demand(local.type)) || bodyNeedsWidening(lookAtBody(fn), demand),
+    ) ||
     mod.types.some(
       (type, index) =>
         !setup?.types.has(index) && typeNeedsWidening(type, type.kind === "func" ? demand : nondefaultable),

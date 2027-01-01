@@ -323,7 +323,11 @@ export class PackedCode {
       for (let row = this.start(list); row < end; row++) for (const inner of this.nestedIn(row)) waiting.push(inner);
     }
     for (let list = 0; list < this.lists; list++) if (!isKept[list]) this.#end[list] = this.start(list);
-    // Another body that is packed later starts from its own instructions.
+    this.forgetBodies();
+  }
+
+  /** Another body that is packed later starts from its own instructions. */
+  forgetBodies(): void {
     this.#listOf.clear();
     this.#listOfBefore = undefined;
   }
