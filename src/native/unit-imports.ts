@@ -14,7 +14,7 @@ const NESTED_BYTES = 64 * 1024;
  */
 const TINY_BODY = 1536;
 
-/** `tiny` is 0 for the unit that measured call weights are tried on: they choose the sites of such bodies themselves. */
+/** Set `tiny` to zero to find which bodies fit even when charged for every copy. */
 export function importedBodies(
   small: ReadonlyMap<string, LlvmFunction>,
   uses: ReadonlyMap<string, number>,

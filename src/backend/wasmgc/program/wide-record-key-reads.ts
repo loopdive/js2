@@ -14,6 +14,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { arrayMethodNames } from "./realm-feature-groups.js";
 import { SIZED_COLLECTIONS, nativeCollectionMembers } from "../../../shared/contracts/keyed-collections.js";
 import { guardLiveRecord } from "./record-table-reads.js";
+import { absentReads, readLocals } from "./wide-record-absence.js";
 import { hashedKey, readBody } from "./wide-record-access.js";
 import { type WideLayout } from "./wide-record-layout.js";
 import {
@@ -40,6 +41,14 @@ const collectionMethods = new Set<string>(
   SIZED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
 );
 
+/** What the place of the key knows about records without it, with the locals from `first` on. */
+function recordAbsence(d: WideLayout, first: number, { owner, shape }: { owner: number; shape: number }) {
+  const undefinedGlobal = d.records?.undefinedGlobal;
+  if (undefinedGlobal === undefined) return;
+  const { at, locals } = localSlotTable(first, readLocals(d));
+  return { locals, reads: absentReads(d, { owner, shape, key: KEY, place: KEY_PLACE, at }, undefinedGlobal) };
+}
+
 /** (object, key, place): Get of a literal key. */
 function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = false): WasmFunction<NeutralInstr> {
   const table = firstTableRead(d, KEY_PLACE, method);
@@ -49,16 +58,18 @@ function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = fa
     shape: { name: "shape", type: nullableRef(d.shape) },
   });
   const rows = cachedRows(d, KEY_PLACE, first + locals.length, at);
+  const absence = recordAbsence(d, first + locals.length + rows.locals.length, at);
   return {
     name: method ? "__read_collection_method" : "__read_wide_key",
     typeIdx,
     exported: false,
-    locals: [...table.locals, ...locals, ...rows.locals],
+    locals: [...table.locals, ...locals, ...rows.locals, ...(absence?.locals ?? [])],
     body: [
       table.body,
       block([
         ...loadWideRecord(d, at.owner, at.shape),
         ...rows.access([...trainOwnRead(d, KEY_PLACE, OBJECT), { op: "return" }]),
+        ...(absence ? [absence.reads.known] : []),
       ]),
       get(OBJECT),
       get(KEY),
@@ -85,12 +96,13 @@ export function wideKeyFallback(
           mark: [general.kind === "fused" ? n(0) : get(OBJECT)],
           table: tableKeyRead(d, 3 + locals.length),
         };
+  const absence = recordAbsence(d, 3 + locals.length + (table?.locals.length ?? 0), at);
   const ask = (funcIdx: number): NeutralInstr[] => [get(OBJECT), get(KEY), ...mark, { op: "call", funcIdx }];
   return {
     name: "__module_cold_chunk_wide_key",
     typeIdx,
     exported: false,
-    locals: [...locals, ...(table?.locals ?? [])],
+    locals: [...locals, ...(table?.locals ?? []), ...(absence?.locals ?? [])],
     body: body(
       [
         block([
@@ -100,6 +112,7 @@ export function wideKeyFallback(
             found: remember,
             loaded: trainOwnRead(d, KEY_PLACE, OBJECT),
             inherited: table?.inherited,
+            answered: absence?.reads.learn,
           }),
         ]),
       ],

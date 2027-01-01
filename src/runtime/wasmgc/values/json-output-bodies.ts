@@ -34,9 +34,12 @@ type Definition = JsonWriterDefinition;
 const I32: ValType = { kind: "i32" };
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 
-/** The writer's state: the text so far, and a stack on which each open object keeps the order of its entries. */
-const OUTPUT_FIELD = Object.freeze({ data: 0, length: 1, order: 2, top: 3 } as const);
-export const createJsonOutputType = (data: TypeHandle, order: TypeHandle): TypeDef => ({
+/**
+ * The writer's state: the text so far, a stack on which each open object keeps the order of its entries, and the last
+ * prototype that turned out to give its objects no `toJSON`. No code of the program runs before the text is finished.
+ */
+const OUTPUT_FIELD = Object.freeze({ data: 0, length: 1, order: 2, top: 3, prototype: 4 } as const);
+export const createJsonOutputType = (data: TypeHandle, order: TypeHandle, object: TypeHandle): TypeDef => ({
   kind: "struct",
   name: "$JsonOutput",
   fields: [
@@ -44,6 +47,7 @@ export const createJsonOutputType = (data: TypeHandle, order: TypeHandle): TypeD
     { name: "length", type: I32, mutable: true },
     { name: "order", type: { kind: "ref", typeIdx: order }, mutable: true },
     { name: "top", type: I32, mutable: true },
+    { name: "prototype", type: { kind: "ref", typeIdx: object }, mutable: true },
   ],
 });
 
