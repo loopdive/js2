@@ -247,7 +247,6 @@ const ROWS: readonly (readonly [string, string])[] = [
   ),
   ["number-format", "index-texts-type"],
   ["number-format", "index-texts"],
-  ["number-format", "buffer"],
   ["number-format", "native-to-string"],
   ...(["mul-shift", "table-type", "inverse", "powers", "digits", "to-buffer"] as const).map(
     (role) => ["number-ryu", role] as const,
@@ -453,7 +452,6 @@ const SPACES: Readonly<Record<string, Declaration["space"]>> = {
   powers: "global",
   "index-texts-type": "type",
   "index-texts": "global",
-  buffer: "global",
 };
 const spaceOf = (row: readonly string[]) => SPACES[row[1]!] ?? "function";
 /** A declaration without its identity: a function's signature, a global's type and mutability, a type's layout. */

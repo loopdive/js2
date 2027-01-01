@@ -59,6 +59,8 @@ function actual() {
       policy,
       promiseDelayProjection: "standalone-native",
       asyncFamilyProjection: "standalone-native",
+      // These tests are about the formatter: no proof of the arrays, which only an optimizing build looks for.
+      prefer: "quick-build",
     }),
   );
   assertPreparedIrProgram(program);
