@@ -94,11 +94,35 @@ function power(base: number, exponent: number, at: Node): number {
   if (base === 0 || !Number.isFinite(base) || !Number.isFinite(exponent)) return base ** exponent;
   if (base < 0 && !Number.isInteger(exponent)) return refuse("a complex number is not supported", at);
   if (exponent === 0.5) return Math.sqrt(base);
-  if (!Number.isInteger(exponent) || Math.abs(exponent) > MAX_EXPONENT)
+  if (!Number.isInteger(2 * exponent) || Math.abs(exponent) > MAX_EXPONENT)
     return refuse("a power with this exponent is not supported", at);
-  const result = wholePower(base, exponent);
+  const result = Number.isInteger(exponent) ? wholePower(base, exponent) : halfPower(base, 2 * exponent);
   if (!Number.isFinite(result)) return raise("OverflowError", "(34, 'Numerical result out of range')", at);
   return Math.abs(result) < 2 ** -1022 ? refuse("a power so close to zero is not supported", at) : result;
+}
+
+/** Newton iteration from above stops at the largest integer whose square is at most n. */
+export function integerRoot(n: bigint): bigint {
+  if (n < 2n) return n;
+  let x = 1n << BigInt(Math.ceil(n.toString(2).length / 2));
+  for (;;) {
+    const next = (x + n / x) >> 1n;
+    if (next >= x) return x;
+    x = next;
+  }
+}
+
+/** Keep extra bits through the square root to avoid rounding the integer power first. */
+function halfPower(base: number, twice: number): number {
+  const [digits, shift] = binary64(base);
+  const size = digits ** BigInt(Math.abs(twice));
+  const exponent = shift * twice;
+  // Make the remaining power of two even and keep at least 64 root bits.
+  const pad = 128 + (twice < 0 ? 2 * Math.ceil(size.toString(2).length / 2) : 0) + Math.abs(exponent % 2);
+  const numerator = (twice < 0 ? 1n : size) << BigInt(pad);
+  const denominator = twice < 0 ? size : 1n;
+  const root = integerRoot(numerator / denominator);
+  return scaled(root * root * denominator === numerator ? root : root | 1n, (exponent - pad) / 2);
 }
 
 function wholePower(base: number, exponent: number): number {
