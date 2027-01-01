@@ -900,9 +900,12 @@ function physicalSignatureConverter(
         out.push(nativeStringCarrier(type, context));
         continue;
       }
-      if (type.kind === "vec" && vectors.layouts.some((element) => element === vectorElementOf(type))) {
-        out.push(type);
-        continue;
+      if (type.kind === "vec") {
+        const element = vectorElementOf(type);
+        if (element && vectors.layouts.includes(element)) {
+          out.push(type);
+          continue;
+        }
       }
       if (!value)
         gaps.add(

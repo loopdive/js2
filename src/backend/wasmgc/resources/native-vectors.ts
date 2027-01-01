@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { isAnyInstance, SEALED_HEADER } from "../../../ir/core/sealed-header.js";
-import { type IrType, PROTOTYPE_SLOT } from "../../../ir/core/types.js";
+import { asVal, type IrType } from "../../../ir/core/types.js";
 import type { NativeVectorHelperPlan, NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import {
   VECTOR_CALLABLE_DECLARATIONS,
@@ -93,7 +93,7 @@ const createSealedHeaderType = (): StructTypeDef => ({
   kind: "struct",
   name: SEALED_HEADER.className,
   superTypeIdx: -1,
-  fields: [{ name: PROTOTYPE_SLOT, type: { kind: "externref" }, mutable: true }],
+  fields: SEALED_HEADER.fields.map(({ name, type }) => ({ name, type: asVal(type)!, mutable: true })),
 });
 
 /** What the backing array holds. The header is there where a vector holds instances. */

@@ -74,7 +74,6 @@ export function sealedArraysAt(
   };
   return {
     exist: arrays.exist,
-    holdInstances: arrays.holdInstances,
     memoryOf: here(memoryAt),
     madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
     iterated: here(arrayAt),

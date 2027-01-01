@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
+import { holdsInstances } from "../../src/ir/analysis/object-flow/array-forms.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
@@ -52,7 +53,6 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.names = functions!.map(({ layout }) => layout.name).sort();
   structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();
   structs.hasArrays = real.arrays.exist;
-  structs.holdsInstances = real.arrays.holdInstances;
   if (structs.claims === "no-calls") {
     const [ofClasses, ofFunctions] = [true, false].map((isClass) =>
       [...real.constructions].filter(([, { maker }]) => ts.isClassLike(maker.layout.declaration) === isClass),
@@ -73,6 +73,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
     return { ...real, ...others, constructions, bodies };
   }
   const views = [real, ...real.bodies.values()];
+  structs.holdsInstances = views
+    .flatMap(({ arrays: { accesses, calls } }) => [...accesses.values(), ...calls.values()])
+    .some(({ elements }) => holdsInstances(elements));
   const calls = views.flatMap((view) => [...view.calls.keys()]);
   const [named, others] = [true, false].map((ofNames) =>
     calls.flatMap(({ expression }) => (ts.isIdentifier(expression) === ofNames ? [expression.getText()] : [])),

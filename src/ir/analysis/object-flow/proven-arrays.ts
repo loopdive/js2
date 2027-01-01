@@ -34,8 +34,8 @@ import {
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
-  /** Whether some of them hold instances alone. */
-  readonly holdInstances: boolean;
+  /** Whether the vectors of some hold references to instances. */
+  readonly haveReferences: boolean;
   /** Whether `value` is a proven typed array of which the program asks for nothing but its memory; undefined where none is. */
   readonly isOnlyMemory?: (value: Known) => boolean;
   /** Fixed arrays have their own carriers instead of the common struct header. */
@@ -183,7 +183,7 @@ export function provenArrays(
       for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
       return fixed;
     },
-    holdInstances: [...accepted.values()].some((kind) => holdsInstances(kind.elements)),
+    haveReferences: [...accepted.values()].some((kind) => holdsInstances(kind.elements)),
     isOnlyMemory: onlyMemory(),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),

@@ -5,11 +5,13 @@
  * - An array of numbers holds an f64, and `HOLE_F64_BITS` for undefined and for a hole. (#9480) A fixed one of int32 has
  *   neither, and (#10720) a growing one holds `NO_WORD` for what is no int32 (`proven-array-words.ts`). Outside the array,
  *   all these elements are the same.
+ * - (#10837) An array of instances holds references to them (`instances`).
  * - Every other array holds the dynamic value, and null for undefined and for a hole, because that is what a vector
  *   starts with. The value null itself is the dynamic undefined there. So the reference to an instance goes in and out
  *   as it is.
  */
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { holdsInstances } from "../analysis/object-flow/array-forms.js";
 import { NO_WORD } from "../../shared/contracts/f64-value-markers.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
@@ -190,7 +192,7 @@ export function arrayElements(
 ): ArrayElements {
   const type = ELEMENT_TYPES[elements];
   if (elements === "value") return { type, ...values(builder, element, shapes) };
-  if (elements === "instance" || elements === "instance-or-null")
+  if (holdsInstances(elements))
     return { type, ...instances(builder, element, shapes, elements === "instance-or-null") };
   if (elements === "number") return optionalNumbers(builder);
   return { type, ...(form === "fixed" ? int32s : mostlyInt32s)(builder) };

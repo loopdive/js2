@@ -45,7 +45,8 @@ Target structure:
   asks for the arrays a second time once the constructors are known. That second run changes no other fact.
 - **The type of the element** is a reference to the header that all structs start with. The header's class was derived from the
   first unit of each program. It is now one constant (`core/sealed-header.ts`), so that the vector helpers can name it and nobody
-  has to hand it on. This removes `headerShape` and `convertedStructs`.
+  has to hand it on. This removes `headerShape` and `convertedStructs`. Every kind of array keeps a class of its own, also where
+  the structs look the same, because a printed array is known by its class.
 - **The helpers on vectors** (`elem-set`, `slice`, `fill`) get a third element beside f64, i32 and externref. The tests which
   element a layout has were written out five times in `runtime/vector-callables.ts` and its users; `vectorElementOf` replaces them.
 - **Values of elements** stay in `classes/proven-array-elements.ts`. An array without null stores undefined as the null
