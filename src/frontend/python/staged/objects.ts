@@ -17,6 +17,7 @@ import { classFromNamespace } from "./classes.js";
 import {
   type Arguments,
   bool,
+  isType,
   Cells,
   ClassObject,
   DictObject,
@@ -197,6 +198,31 @@ export function classWith(
   return type;
 }
 
+export function booleanClass(run: Evaluator, integer: ClassObject): ClassObject {
+  const base = classWith(
+    run,
+    "bool",
+    {
+      __new__: takes(
+        [0, Infinity],
+        (run, [type, ...values], at, keywords) => {
+          if (!type) return raise("TypeError", "bool.__new__(): not enough arguments", at);
+          if (type !== base.builtin) {
+            if (!isType(type) || (type.kind !== "class" && type.kind !== "builtin"))
+              return raise("TypeError", "bool.__new__(X): X is not a type object (" + typeName(type) + ")", at);
+            return raise("TypeError", `bool.__new__(${type.name}): ${type.name} is not a subtype of bool`, at);
+          }
+          return run.call(type, { values, keywords }, at);
+        },
+        "**",
+      ),
+    },
+    [integer],
+  );
+  base.builtin = run.builtins.get("bool");
+  return base;
+}
+
 const INTEGER_METHODS: Methods = {
   __index__: takes(1, (_, [self], at) =>
     self?.kind === "instance" && self.scalarValue?.kind === "int"
@@ -214,6 +240,8 @@ export function scalarClass(run: Evaluator, name: "int" | "str" | "bytes"): Clas
       __new__: takes(
         [1, name === "int" ? 3 : 4],
         (run, [type, ...values], at, keywords) => {
+          if (name === "int" && type === run.builtins.get("bool"))
+            return raise("TypeError", "int.__new__(bool) is not safe, use bool.__new__()", at);
           const result = run.call(base.builtin!, { values, keywords }, at);
           if (type === base.builtin) return result;
           if (type?.kind !== "class" || !type.order.includes(base))

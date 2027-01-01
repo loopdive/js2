@@ -163,6 +163,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "annotation":
       return annotationAttribute(run, object, name, at);
     case "module":
+      if (name === "__warningregistry__" && object.origin !== "program") return object.cells.get(name);
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
       if (name === "__dict__" && (object.origin === "program" || object.name === "errno")) return object.dict;
       return object.cells.get(name) ?? moduleAttribute(run, object, name, at);
@@ -487,7 +488,7 @@ const isInPython = (object: Value, name: string): boolean => {
 function surelyLacks(object: Value, name: string): boolean {
   switch (object.kind) {
     case "module":
-      return object.origin === "program";
+      return object.origin === "program" || name === "__warningregistry__";
     case "instance":
       return object.type.hasSlot(name) || !object.type.isFromLibrary;
     case "class":
