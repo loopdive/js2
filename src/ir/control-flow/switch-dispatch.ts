@@ -19,14 +19,16 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { unmatchedI32 } from "../core/switch-table.js";
-import { numericCaseTestValue, stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
+import { numericCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
+import { clauseMatch } from "./switch-clause-match.js";
+import { dispatchText } from "./switch-on-texts.js";
 
 const I32 = irVal({ kind: "i32" });
 
-/** The value the ladder dispatches on, and whether its tests are clause indexes rather than the literals. */
+/** The value the ladder dispatches on, and its test per clause (null for `default`): the literals or the clause indexes. */
 export interface SwitchDiscriminant {
   readonly disc: IrValueId;
-  readonly byIndex: boolean;
+  readonly tests: readonly (number | null)[];
 }
 
 /** The case tests of a lowered `switch`, and the hint they imply for its discriminant. */
@@ -46,9 +48,10 @@ export function switchTests(stmt: ts.SwitchStatement, host: FunctionObjectLoweri
 
 /**
  * What the ladder dispatches on for the discriminant's value `disc` (§14.12.9 step 1). Numeric literal tests compare an
- * i32/f64 discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared
- * lane any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
- * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
+ * i32/f64 discriminant directly; string literal tests ask `switch-on-texts.ts`. (#7354 L0b) On the Prepared lane any
+ * other discriminant is a dynamic value: tests that are all numbers or all texts ask what it holds first, and mixed or
+ * non-literal tests take the carrier dispatch. An `i32` discriminant is dynamic there too: it may be a Boolean, which
+ * strict equality never equates with a number (`switch (true) { case 1: }`).
  * `caseBlock` lowers the tests, which read the block's own bindings; the discriminant reads those of `host`.
  */
 export function switchDiscriminant(
@@ -61,18 +64,24 @@ export function switchDiscriminant(
   const lane = onPreparedDynamicLane(host);
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
+  const indexes = stmt.caseBlock.clauses.map((clause, k) => (ts.isCaseClause(clause) ? k : null));
   if (kind === "string" && discKind === "string")
-    return { disc: stringDispatch(disc, stmt, host.builder), byIndex: true };
-  const miss = lane && kind === "numeric" ? unmatchedI32(numericTests(stmt)) : null;
+    return { disc: dispatchText(disc, stmt, host.builder), tests: indexes };
+  const literals = numericTests(stmt);
+  const miss = lane && kind === "numeric" ? unmatchedI32(literals) : null;
   if (kind === "numeric" && discKind === "f64") {
     const keyed = miss !== null && stmt.caseBlock.clauses.length >= WORTH_A_KEY;
-    return { disc: keyed ? exactKey(disc, miss, host.builder) : disc, byIndex: false };
+    return { disc: keyed ? exactKey(disc, miss, host.builder) : disc, tests: literals };
   }
-  if (kind === "numeric" && discKind === "i32" && !lane) return { disc, byIndex: false };
+  if (kind === "numeric" && discKind === "i32" && !lane) return { disc, tests: literals };
   const carrier = lane ? carrierOperand(disc, stmt.expression, host) : null;
   if (carrier !== null && miss !== null)
-    return { disc: numericCarrierKey(carrier, miss, host.builder), byIndex: false };
-  if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, caseBlock), byIndex: true };
+    return { disc: numericCarrierKey(carrier, miss, host.builder), tests: literals };
+  if (carrier !== null) {
+    const clause =
+      kind === "string" ? dispatchText(carrier, stmt, host.builder) : carrierDispatch(carrier, stmt, caseBlock);
+    return { disc: clause, tests: indexes };
+  }
   if (kind === "string")
     // Selector mirror (`switch-disc-not-string`): a named Unsupported reason demotes cleanly under IR-first (#2138).
     throw new IrUnsupportedError(
@@ -98,49 +107,17 @@ function exactKey(value: IrValueId, miss: number, builder: IrFunctionBuilder): I
 }
 
 // Strict equality against numeric literals never converts an object or a string.
-function numericCarrierKey(carrier: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
-  const carrierSlot = builder.declareSlot("__switch_number_value", { kind: "externref" });
+function numericCarrierKey(disc: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
+  const carrier = builder.emitCoerceToExternref(disc);
   const keySlot = builder.declareSlot("__switch_number_key", { kind: "i32" });
-  builder.emitSlotWrite(carrierSlot, carrier);
   builder.emitSlotWrite(keySlot, builder.emitConst({ kind: "i32", value: miss }, I32));
-  const isNumber = builder.emitIntrinsic("js.value.is_number", [builder.emitSlotRead(carrierSlot)]);
+  const isNumber = builder.emitIntrinsic("js.value.is_number", [carrier]);
   const then = builder.collectBodyInstrs(() => {
-    const value = builder.emitIntrinsic("js.number.unbox", [builder.emitSlotRead(carrierSlot)]);
+    const value = builder.emitIntrinsic("js.number.unbox", [carrier]);
     builder.emitSlotWrite(keySlot, exactKey(value, miss, builder));
   });
   builder.emitIfStmt({ cond: isNumber, then, else: [] });
   return builder.emitSlotRead(keySlot);
-}
-
-/**
- * #2952 slice 6b — the clause index of a string-tested switch, emitted into the CURRENT buffer (nested buffers cannot
- * reference its SSA values):
- *
- * ```
- *   match := -1
- *   if (string.eq(disc, lit[n-1])) match := n-1     ;; REVERSE source order
- *   …
- *   if (string.eq(disc, lit[0]))   match := 0
- * ```
- *
- * Flat comparisons with the first clause in source order writing LAST are observationally identical to a short
- * circuit: both operands are strings, so `string.eq` is total, pure and cannot throw, and the first clause still wins
- * on duplicate literals. A short circuit would need a string-typed slot, whose ValType depends on the mode.
- */
-function stringDispatch(disc: IrValueId, stmt: ts.SwitchStatement, builder: IrFunctionBuilder): IrValueId {
-  const matchSlot = builder.declareSlot("__switch_str_match", { kind: "i32" });
-  builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: -1 }, I32));
-  const clauses = stmt.caseBlock.clauses;
-  for (let k = clauses.length - 1; k >= 0; k--) {
-    const clause = clauses[k]!;
-    if (!ts.isCaseClause(clause)) continue;
-    const matched = builder.emitStringEq(disc, builder.emitStringConst(stringCaseTestValue(clause.expression)!), false);
-    const then = builder.collectBodyInstrs(() => {
-      builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: k }, I32));
-    });
-    builder.emitIfStmt({ cond: matched, then, else: [] });
-  }
-  return builder.emitSlotRead(matchSlot);
 }
 
 /**
@@ -152,8 +129,7 @@ function stringDispatch(disc: IrValueId, stmt: ts.SwitchStatement, builder: IrFu
 function carrierDispatch(disc: IrValueId, stmt: ts.SwitchStatement, host: FunctionObjectLoweringHost): IrValueId {
   const { builder } = host;
   const kept = keepDynamic(builder, "__switch_carrier", disc);
-  const matchSlot = builder.declareSlot("__switch_match", { kind: "i32" });
-  builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: -1 }, I32));
+  const match = clauseMatch(builder);
   const clauses = stmt.caseBlock.clauses;
   const test = (from: number): void => {
     const k = clauses.findIndex((clause, index) => index >= from && ts.isCaseClause(clause));
@@ -169,11 +145,8 @@ function carrierDispatch(disc: IrValueId, stmt: ts.SwitchStatement, host: Functi
     const tested = kept();
     const matched =
       sameKnown(builder, tested, value, false) ?? builder.emitDynEq(tested, value, { loose: false, negate: false });
-    const then = builder.collectBodyInstrs(() => {
-      builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: k }, I32));
-    });
-    builder.emitIfStmt({ cond: matched, then, else: builder.collectBodyInstrs(() => test(k + 1)) });
+    match.when(matched, k, () => test(k + 1));
   };
   test(0);
-  return builder.emitSlotRead(matchSlot);
+  return match.read();
 }
