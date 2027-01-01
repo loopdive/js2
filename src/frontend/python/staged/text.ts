@@ -22,6 +22,7 @@ import {
   type LaterList,
   ListObject,
   type Scalar,
+  sliceParts,
   str,
   typeName,
   type Value,
@@ -176,6 +177,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       return value.cells.size ? several(elementsOf(value, at), "frozenset({", "})") : str("frozenset()");
     case "view":
       return several([new ListObject(elementsOfView(value))], `${value.name}(`, ")");
+    case "slice":
+      return several(sliceParts(value), "slice(", ")");
     case "range": {
       const { start, stop, step } = value;
       return several(step.kind === "int" && step.value === 1 ? [start, stop] : [start, stop, step], "range(", ")");

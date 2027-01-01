@@ -8,7 +8,7 @@ import { isKnownTrue, isItem } from "./operators.js";
 import type { Evaluator } from "./evaluator.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
 import { reprOf } from "./text.js";
-import { float, DictObject, isNumber, isSet, NONE, str, typeName, type Value } from "./values.js";
+import { float, DictObject, isNumber, isSet, NONE, sliceParts, str, typeName, type Value } from "./values.js";
 
 /** In front of the names that are no texts of the program. */
 const MARK = "\0";
@@ -32,6 +32,7 @@ const frozenName = (key: DictObject): string => "frozenset " + packed([...key.ce
 const customKeys = new WeakMap<DictObject, "only" | "mixed">();
 const HASH = MARK + "hash ";
 function custom(key: Value): boolean {
+  if (key.kind === "slice") return sliceParts(key).some(custom);
   if (key.kind === "tuple") return key.items.some(custom);
   if (key.kind !== "instance") return false;
   const method = key.type.find("__hash__");
@@ -119,6 +120,8 @@ function markedName(key: Value, at: Node): string {
       return "None";
     case "tuple":
       return `(${packed(key.items.map((item) => keyName(item, at)))})`;
+    case "slice":
+      return "slice " + packed(sliceParts(key).map((item) => keyName(item, at)));
     case "frozenset":
       return frozenName(key);
     case "instance":

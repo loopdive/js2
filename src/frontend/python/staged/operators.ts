@@ -35,6 +35,7 @@ import {
   type Builtin,
   type Range,
   type Scalar,
+  sliceParts,
   tuple,
   typeName,
   type Value,
@@ -241,13 +242,7 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
   if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
   if (left.kind === "slice" && right.kind === "slice")
-    return comparison(
-      run,
-      operator,
-      tuple([left.start, left.stop, left.step]),
-      tuple([right.start, right.stop, right.step]),
-      at,
-    );
+    return comparison(run, operator, tuple(sliceParts(left)), tuple(sliceParts(right)), at);
   if (left.kind === "cell" && right.kind === "cell") {
     const seen = new Set<Value>();
     while (left.kind === "cell" && right.kind === "cell") {
