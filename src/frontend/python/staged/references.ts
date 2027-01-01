@@ -21,7 +21,11 @@ export function rootsOf(run: Evaluator): References {
 /** Ordinary statements have tracked operands. Between statements only a bare
  * yield retains just locals. Loops and managers can own additional operands. */
 function localsOnly(body: readonly Statement[], point: Node): boolean {
-  return body.some((stmt) => stmt === point || (stmt.kind === "try" && localsOnly(stmt.body, point)));
+  // A with body keeps the exit methods tracked by its machine. A loop
+  // iterator or a pending expression still requires a conservative answer.
+  return body.some(
+    (stmt) => stmt === point || ((stmt.kind === "try" || stmt.kind === "with") && localsOnly(stmt.body, point)),
+  );
 }
 
 /** Trace the roots iteratively so cycles and deeply nested tuples are safe. */
@@ -134,7 +138,7 @@ export class References {
       case "function":
         this.cells(value.cells);
         this.cells(value.properties);
-        this.keep(value.owner);
+        // Method ownership is evaluator metadata. Python retains __class__ only through an actual closure cell.
         for (const v of value.defaultsFor().values()) this.pending.push(v);
         this.cells(value.scope.module.cells);
         if (value.scope.outer) this.keep(closureTuple(value));
@@ -151,7 +155,7 @@ export class References {
           )
             this.uncertain = true;
           else {
-            this.keep(machine.fn);
+            this.keep(machine.fn, ...machine.exits);
             this.cells(machine.scope.cells);
           }
         }

@@ -9,6 +9,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 | --- | --- |
 | `resolver.c` | IPv4 address and service conversion using the guest [resolver](../cpython-interpreter/resolver.c), rebuilt with `node scripts/cpython-objects/build-resolver.mjs <wasi-sdk-29>` (append `--check` to verify) |
 | `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
+| [build-frozen.mjs](build-frozen.mjs) | Derive the frozen module registry and alias sources from the pinned CPython tree with `node scripts/cpython-objects/build-frozen.mjs <cpython-3.14.6> [--check]`. |
 | `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
 | `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
 | `alone.c` | what `integers.c` needs of CPython in `integers.wasm`: memory, exceptions and the text of digits |
@@ -20,6 +21,15 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
 A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.
+
+## File modes
+
+Run `node scripts/cpython-objects/build-stat.mjs <cpython-3.14.6> <wasi-sdk-29>`
+from the repository root. Append `--check` to verify the generated kernel.
+The build pins `Modules/_stat.c` and compiles its method table, permission
+formatting and `stat_exec` against WASI's `sys/stat.h`. The bridge in `stat.c`
+accepts an unsigned 32-bit mode after Python index conversion. The evaluator
+loads the constants as signed C longs, including `SF_SETTABLE`.
 
 ## Instruction metadata
 

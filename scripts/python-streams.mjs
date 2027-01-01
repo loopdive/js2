@@ -151,6 +151,26 @@ export function pythonStreams(archive, linesOf) {
   const split = pickle.indexOf("# Unpickling machinery");
   if (split < 0) throw new Error("Missing unpickler section");
   return {
+    asyncAbc: generated(source("ASYNC_ABC", extract(abc, "class Awaitable(metaclass=ABCMeta):", "class Iterable("))),
+    enum: generated(
+      source(
+        "ENUM_NAMESPACE",
+        extract(enumSource, "class nonmember(object):", "def _make_class_unpicklable(") +
+          extract(enumSource, "class _auto_null:", "class property(") +
+          extract(enumSource, "class EnumDict(dict):", "class EnumType(type):") +
+          extract(enumSource, "def _high_bit(value):", "def _dataclass_repr("),
+      ),
+      source("ENUM_LOOKUP", extract(enumSource, "    def __getitem__(cls, name):", "    @bltns.property")),
+      source("ENUM_NEXT", extract(enumClass, "    @staticmethod\n    def _generate_next_value_", "    @classmethod")),
+      source(
+        "FLAG_NEXT",
+        extract(
+          enumSource.slice(enumSource.indexOf("class Flag(Enum,")),
+          "    @staticmethod\n    def _generate_next_value_",
+          "    @classmethod",
+        ),
+      ),
+    ),
     re: generated(
       source(
         "RE",
@@ -294,6 +314,13 @@ export function pythonStreams(archive, linesOf) {
       source(
         "CONTEXTVARS",
         checked(files, "contextvars.py", "cf0d77b49a9cde369bb6fc3e5c3e51658e8878cb9dab64a883b70caa86119007"),
+      ),
+    ),
+    dispatch: generated(
+      source("SINGLE_DISPATCH", extract(functools, "def _c3_merge(", "# Descriptor version")),
+      source(
+        "UNWRAP",
+        extract(inspect, "def unwrap(", "# -------------------------------------------------- source code extraction"),
       ),
     ),
     dataclasses: generated(
