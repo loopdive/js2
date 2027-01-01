@@ -60,6 +60,12 @@ export interface PythonValue {
 
 export type ListValue = PythonValue & { readonly type: ListType };
 
+export interface Block {
+  readonly label: IrLabelId;
+  /** What was bound at each `leave`. */
+  readonly leaves: Bound[];
+}
+
 export interface Loop {
   readonly continueLabel: IrLabelId;
   readonly breakLabel: IrLabelId;
@@ -102,6 +108,8 @@ export interface Lowering {
 export class PythonBody {
   bound: Bound = Known.NOTHING;
   readonly loops: Loop[] = [];
+  /** The blocks around the code here, by their names. */
+  readonly blocks = new Map<string, Block>();
   readonly moduleCalls: ModuleCall[] = [];
   /** The slot with the exception of each `except` around this place; undefined for a `finally`. */
   readonly handled: (number | undefined)[] = [];
@@ -420,7 +428,15 @@ export class PythonBody {
   /** From here on, `facts` about variables hold (`narrowing.ts`). Control does not get to where no type is left. */
   learn(facts: readonly Fact[]): void {
     this.bound = this.bound?.learning(facts);
-    if (facts.some(({ name }) => !this.possibleTypes(name).length && !this.canBeNone(name))) this.bound = undefined;
+    if (facts.some(({ name }) => this.isExhausted(name) && !this.canBeNone(name))) this.bound = undefined;
+  }
+
+  /** Whether the variable `name` can have none of its types here, or be no member of its enum. */
+  private isExhausted(name: string): boolean {
+    const [type, ...others] = this.possibleTypes(name);
+    if (!type || others.length) return !type;
+    const { members } = (isInstance(type) && type.definition.enumeration) || {};
+    return !!members?.length && members.every((each) => this.bound?.excludes(name, each));
   }
 
   /** Forget what the code has found out about variables that it can change before it comes back here. */

@@ -253,13 +253,15 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
     return canSkip && decided(body, condition.right) === !isAnd ? !isAnd : left;
   }
   if (condition.kind === "call") return decidedByType(body, condition) ?? decidedTest(body, condition);
-  if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
+  if (condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
-  if (operator === "==" && right!.kind === "int") {
+  if ((operator === "==" || operator === ">=") && right!.kind === "int") {
     const length = lengthOfTuple(body, left!);
-    return length === undefined ? undefined : length === right!.value;
+    if (length === undefined) return undefined;
+    return operator === "==" ? length === right!.value : length >= right!.value;
   }
+  if (!body.owner?.constants) return undefined;
   if ((operator !== "is" && operator !== "is not") || left!.kind !== "name") return undefined;
   const isNone = right!.kind === "ellipsis" ? hasDefault(body, left!.name) : body.isNone(left!.name);
   if (right!.kind !== "ellipsis" && right!.kind !== "none") return undefined;

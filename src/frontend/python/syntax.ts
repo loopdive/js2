@@ -256,8 +256,15 @@ export interface ClassDefinition extends Node, DefinitionName {
     /** The fields to which the class assigns something: inside of it, that is what their names mean. */
     readonly assigned: readonly string[];
   };
+  /** The fields that the arguments of a pattern `C(a, b)` stand for. */
+  readonly matched?: readonly string[];
   /** Present for an `Enum` (`enums.ts`). `mixed`: its members are values of this type, too. */
-  readonly enumeration?: { readonly mixed: "int" | "str" | undefined; readonly showsValue: boolean };
+  readonly enumeration?: {
+    readonly mixed: "int" | "str" | undefined;
+    readonly showsValue: boolean;
+    /** The variables that hold its members (`enum-uses.ts`). */
+    readonly members: readonly string[];
+  };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;
@@ -303,6 +310,8 @@ export type Pattern = Node &
       }
   );
 
+export type PatternOf<F extends Pattern["form"]> = Extract<Pattern, { readonly form: F }>;
+
 export interface MatchCase extends Node {
   readonly pattern: Pattern;
   readonly names: readonly string[];
@@ -317,6 +326,9 @@ export type Statement =
       (
         | ({ readonly kind: "typeAlias"; readonly value: Expression } & DefinitionName)
         | { readonly kind: "match"; readonly subject: Expression; readonly cases: readonly MatchCase[] }
+        /** Code that `leave` with its name gets out of. No program can write the two. */
+        | { readonly kind: "block"; readonly name: string; readonly body: readonly Statement[] }
+        | { readonly kind: "leave"; readonly name: string }
         | { readonly kind: "expression"; readonly value: Expression }
         | {
             readonly kind: "assign";

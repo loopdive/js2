@@ -7,13 +7,15 @@ import type { Fact } from "./known.js";
 import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import { isDict } from "./dictionaries.js";
+import { isDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
+import { MAPPING, SEQUENCE } from "./matches.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isAnyTuple } from "./long-tuples.js";
 import { callOf } from "./loops.js";
 import { isOptional, isOptionalValue, mapped, NONE, nothingOf, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
-import type { Expression, ExpressionOf } from "./syntax.js";
+import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isInt, isList, isScalar, keyOf, OBJECT, type ValueType } from "./types.js";
 import { eachArm, isUnion, isUnionValue } from "./unions.js";
 
@@ -35,6 +37,8 @@ export function factsWhere(body: PythonBody, condition: Expression, outcome: boo
       const [operator] = condition.operators;
       const isEqual = operator === "is" || operator === "==";
       if (more.length || (!isEqual && operator !== "is not" && operator !== "!=") || isEqual === outcome) return [];
+      if (right!.kind === "name" && isMemberOf(typeOfName(body, left!), right!.name))
+        return [{ name: (left as ExpressionOf<"name">).name, isNot: right!.name }];
       const missing = nothingOf(body, right!);
       return missing === undefined ? [] : notNone(body, left!, missing);
     }
@@ -48,6 +52,9 @@ export function factsWhere(body: PythonBody, condition: Expression, outcome: boo
 /** The type of the variable that `expression` names, if no other code changes it. */
 const typeOfName = (body: PythonBody, expression: Expression): ValueType | undefined =>
   expression.kind === "name" && body.changesOnlyHere(expression.name) ? body.typeOf(expression.name) : undefined;
+
+const isMemberOf = (type: ValueType | undefined, name: string): boolean =>
+  type !== undefined && isInstance(type) && (type.definition.enumeration?.members.includes(name) ?? false);
 
 /** `missing`: what the variable is not; absent for any nothing. */
 function notNone(body: PythonBody, expression: Expression, missing?: string): readonly Fact[] {
@@ -90,6 +97,7 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     body.useOfModule(name, asked);
     return (other) => other === type;
   }
+  if (name === SEQUENCE || name === MAPPING) return fitting(name, asked);
   if (!body.isOwnName(name)) {
     if (name === "int") return (other) => isInt(other) || other === "bool" || mixedType(other) === "int";
     if (isScalar(name)) return (other) => other === name || mixedType(other) === name;
@@ -100,6 +108,14 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
   }
   return refuse(`isinstance with '${name}' is not supported`, asked);
 }
+
+/** What a pattern with brackets or braces fits. */
+const fitting =
+  (kind: typeof SEQUENCE | typeof MAPPING, at: Node): TypeTest["matches"] =>
+  (type) => {
+    if (isDeque(type)) return refuse("a pattern for a deque is not supported", at);
+    return kind === MAPPING ? isDict(type) : isList(type) || isAnyTuple(type);
+  };
 
 /** Whether `value` is of a type that `matches`. */
 export function isOfType(body: PythonBody, value: PythonValue, matches: TypeTest["matches"]): IrValueId {

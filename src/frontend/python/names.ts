@@ -36,7 +36,12 @@ export function eachStatement(statements: readonly Statement[], visit: (statemen
     visit(statement);
     if (statement.kind === "match") for (const arm of statement.cases) eachStatement(arm.body, visit);
     else if (statement.kind === "if") eachStatement(statement.then, visit);
-    else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
+    else if (
+      statement.kind === "for" ||
+      statement.kind === "while" ||
+      statement.kind === "with" ||
+      statement.kind === "block"
+    )
       eachStatement(statement.body, visit);
     else if (statement.kind === "try") {
       eachStatement(statement.body, visit);
@@ -183,13 +188,14 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
   return new Set(locals.filter((name) => !outer.includes(name)));
 }
 
-/** Whether `name` stands anywhere in `part`, also where a statement or a `lambda` gives it a value. */
-export function mentions(part: unknown, name: string): boolean {
+/** Whether `name` stands anywhere in `part` but in `without`, also where a statement or a `lambda` gives it a value. */
+export function mentions(part: unknown, name: string, without?: ReadonlySet<unknown>): boolean {
   if (typeof part !== "object" || part === null) return part === name;
+  if (without?.has(part)) return false;
   const { kind, object, ...inside } = part as { readonly kind?: string; readonly object?: unknown };
   if (kind === "str") return false;
-  if (mentions(object, name)) return true;
-  return kind !== "attribute" && Object.values(inside).some((each) => mentions(each, name));
+  if (mentions(object, name, without)) return true;
+  return kind !== "attribute" && Object.values(inside).some((each) => mentions(each, name, without));
 }
 
 /** `part` with other names for the variables in `names`; those of `lambda` parameters and behind `as` stay. */
