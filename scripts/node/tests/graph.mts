@@ -16,8 +16,10 @@ import { VM_FILE } from "../../../src/node/contracts/node-library-files.ts";
 import { libraryFacts } from "../../../src/node/library/library-file.ts";
 import { parseModule } from "../../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-search.ts";
+import { specifierOf, type ModuleStatement } from "../../../src/node/library/module-statements.ts";
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
-import { dynamicTarget, embeddedTarget } from "./import-target.mts";
+import { HOOK_MODULES, canLinkHooks, textCandidate } from "../lib/module-hooks.mts";
+import { dynamicTarget, embeddedTarget, staticFormat } from "./import-target.mts";
 import { type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { requestedType } from "../../../src/shared/requested-module.ts";
 import type { PackageFailure } from "../../../src/node/resolve/package-errors.ts";
@@ -38,6 +40,7 @@ import {
   type LinkedModule,
   type DynamicLinks,
   modulesOnNodeLibrary,
+  staticClosure,
 } from "../lib/es-modules.mts";
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../lib/lib-source.mts";
 import { OUTPUT_MODULE } from "../lib/output.mts";
@@ -51,13 +54,6 @@ import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedIn
 
 /** Node's module that counts what a program still has to do, and hears of its rejections. */
 const TASK_QUEUES = "internal/process/task_queues";
-
-/** Static requests must link before evaluation. A mismatched dynamic
- * request instead rejects at the call site, without reading the file. */
-function matchesFormat(file: string, request: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
-  if (!file.endsWith(".json")) return !request.attributes;
-  return request.attributes?.token === ts.SyntaxKind.WithKeyword && requestedType(request.moduleSpecifier!) === "json";
-}
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
 export interface TestProgram {
@@ -152,6 +148,9 @@ function collectRequests(
   const modules = new Map<string, LinkedModule>();
   const dynamic: DynamicLinks = new Map();
   let requiresES = false;
+  let hooks = false;
+  let metaResolve = false;
+  const alternate = new Set<ModuleStatement>();
   const withoutLoader = new Set<string>();
   const sloppy: FileOptions[] = [];
   const imports = new Set<string>();
@@ -232,7 +231,7 @@ function collectRequests(
     if (declaration || dynamic) {
       // Relative ES requests are exact URLs. Bare names use the importing
       // file's package scope and the command's import conditions.
-      if (!specifier || /^[./]|[:%?\\\0]/.test(specifier)) return importedFile(file, specifier);
+      if (!specifier || /^[./]|[:%?\\\0]/.test(specifier)) return importedFile(file, specifier, hooks && !!dynamic);
       if (specifier === COMPUTED_SPECIFIER || isBuiltin(specifier) || specifier.slice(1).includes("#")) return;
       const path = resolver.resolve(specifier, file, "esm-import");
       return path && /\.(?:[cm]?js|json)$/.test(path) ? path : undefined;
@@ -283,6 +282,12 @@ function collectRequests(
       return;
     }
     if (ref.dynamic && target?.startsWith(root + sep) && provides(library, "process")) {
+      if (hooks && textCandidate(target)) {
+        if (["javascript", "text"].includes(requestedType(ref.dynamic.arguments[0]!)))
+          addDynamic(ref.dynamic, specifier, { file: target });
+        else unverified.add(`unverified ES request: ${specifier}`);
+        return;
+      }
       const resolved = dynamicTarget(target, ref.dynamic);
       if (resolved) {
         if ("file" in resolved) visit(resolved.file, absent);
@@ -293,8 +298,10 @@ function collectRequests(
     if (!declaration && !required) unverified.add(`dynamic import: ${specifier}`);
     if (target?.startsWith(root + sep)) {
       if (declaration) {
-        if (!matchesFormat(target, declaration)) unverified.add(`unverified ES request: ${specifier}`);
-        else if (target.endsWith(".json")) usesNode = true;
+        const format = staticFormat(target, declaration, hooks);
+        if (!format) unverified.add(`unverified ES request: ${specifier}`);
+        else if (format === "json") usesNode = true;
+        else if (format === "hook") alternate.add(declaration);
       }
       if (required && options["--require-module"] === false) {
         const denied = deniedModule(target);
@@ -358,6 +365,11 @@ function collectRequests(
     files.set(file, resolved);
     if (embedded === undefined && file.endsWith(".json")) return;
     const facts = sourceFacts(file, embedded ?? readFileSync(file, "utf8"), requests, fixturesOf(root));
+    metaResolve ||= facts.metaResolve;
+    if (!hooks && (facts.metaResolve || facts.registerHooks) && canLinkHooks(library)) {
+      hooks = true;
+      usesNode = true;
+    }
     if (readsWrittenModule(facts) && provides(library, "fs")) {
       const written = writtenModules(library, facts.writes);
       if (written) {
@@ -428,9 +440,18 @@ function collectRequests(
   if (context) checkScripts(context.scripts, unverified);
   const nodeEntry =
     (requiresES || ((modules.has(start) || dynamic.size > 0) && usesNode)) && provides(library, "process");
+  // Only dependencies linked on a dynamic import go through the guest hooks.
+  if (alternate.size) {
+    const eager = staticClosure(modules, start);
+    for (const statement of alternate)
+      if (!nodeEntry || requiresES || eager.has(statement.getSourceFile().fileName))
+        unverified.add(`unverified ES request: ${specifierOf(statement)}`);
+  }
+  if (metaResolve && !(nodeEntry && hooks)) unverified.add(lacksName("import.meta"));
   if (requiresES && !nodeEntry) unverified.add("require of an ES module");
   if (nodeEntry) {
     imports.add("process");
+    if (hooks) for (const id of HOOK_MODULES) imports.add(id);
     // ES evaluation can reject even if the source never reads a global. As for Node globals,
     // the timers module selects Node's own task queues and installs its rejection listener.
     if (provides(library, "timers") && library.file(TASK_QUEUES, true)) imports.add("timers");
@@ -456,7 +477,20 @@ function collectRequests(
     sources: [...texts.keys()],
   };
   if (plain) for (const reason of withoutLoader) unverified.add(reason);
-  return { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm, texts };
+  return {
+    files,
+    modules,
+    dynamic,
+    imports,
+    known,
+    unverified,
+    plain,
+    nodeEntry,
+    reads,
+    vm,
+    texts,
+    hookLinks: hooks ? alternate : undefined,
+  };
 }
 
 /** Leave plain ES programs on their existing compiler path. Node entries share the library and entry lifecycle. */
@@ -473,13 +507,8 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
     externals,
   });
   const { startup, unsupported } = startupOptions(flagsOf(readFileSync(start, "utf8"))?.split(/\s+/) ?? []);
-  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm, texts } = collectRequests(
-    start,
-    root,
-    library,
-    resolver,
-    startup.values,
-  );
+  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm, texts, hookLinks } =
+    collectRequests(start, root, library, resolver, startup.values);
   if (plain) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
   for (const flag of unsupported) unverified.add(`unsupported Node argument: ${flag}`);
   const parts = {
@@ -493,7 +522,10 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   if (nodeEntry)
     return {
       ...known,
-      modules: { parts, onLibrary: () => modulesOnNodeLibrary(library, files, start, parts, given, modules, dynamic) },
+      modules: {
+        parts,
+        onLibrary: () => modulesOnNodeLibrary(library, files, start, parts, given, modules, dynamic, hookLinks),
+      },
       unverified: doubts,
     };
   return {

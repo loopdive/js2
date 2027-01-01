@@ -82,7 +82,7 @@ function makeRequire(program, module, file) {
     };
   require.main = program.main;
   require.cache = program.cache;
-  return require;
+  return program.guardRequire ? program.guardRequire(require) : require;
 }
 
 // With --pending-deprecation the public getter and setter warn. Internal lookups stay silent.

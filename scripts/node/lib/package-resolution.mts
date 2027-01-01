@@ -8,7 +8,7 @@ import { withoutComments } from "./without-comments.mts";
 
 // Take declarations and error message factories from the same pinned Node checkout
 // as the rest of the library. A moved or split declaration needs review on a pin bump.
-function declarations(library: NodeLibrary, id: string, names: string[], needed: Set<string>) {
+export function declarations(library: NodeLibrary, id: string, names: string[], needed: Set<string>) {
   const file = library.file(id, true);
   if (!file) throw new Error("Missing Node library file " + id);
   const { units: statements, byWord, byName } = outlineOf(id, file.text);

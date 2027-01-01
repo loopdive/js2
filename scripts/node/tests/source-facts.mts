@@ -53,6 +53,8 @@ export interface SourceFacts {
   readonly source: ts.SourceFile;
   readonly esModule: boolean;
   readonly strict: boolean;
+  readonly metaResolve: boolean;
+  readonly registerHooks: boolean;
   /** Doubts about the static links and names for which the Node module loader takes responsibility. */
   readonly withoutLoader: ReadonlySet<string>;
 }
@@ -173,8 +175,11 @@ export function sourceFacts(
     changes: string[] = [];
   const unverified = new Set<string>();
   if (created?.escapes) unverified.add("unresolved use of a created require");
+  let metaResolve = false;
+  let registerHooks = false;
   const withoutLoader = new Set<string>();
   const visit = (node: ts.Node, conditional: boolean): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "registerHooks") registerHooks = true;
     if (requests && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.arguments[0]) {
       const { expression: receiver, name } = node.expression;
       const values = () => requestValues(node.arguments[0]!, requests) ?? [];
@@ -238,6 +243,8 @@ export function sourceFacts(
     if (guestLookup) computedLookup = true;
     const reason = unverifiedInProgram(node, inModule);
     if (reason) {
+      const meta = isImportMeta(node) && ts.isPropertyAccessExpression(node.parent) && node.parent.name.text;
+      metaResolve ||= meta === "resolve";
       const provided =
         guestLookup ||
         query ||
@@ -245,9 +252,7 @@ export function sourceFacts(
         lookup !== undefined ||
         declaration ||
         created?.bound(node) ||
-        (isImportMeta(node) &&
-          ts.isPropertyAccessExpression(node.parent) &&
-          ["url", "filename", "dirname", "main"].includes(node.parent.name.text));
+        (meta && ["url", "filename", "dirname", "main", "resolve"].includes(meta));
       (provided ? withoutLoader : unverified).add(reason);
     }
     ts.forEachChild(node, (child) => visit(child, conditional || runsConditionally(node)));
@@ -267,6 +272,8 @@ export function sourceFacts(
     source,
     esModule: inModule,
     strict: inModule || hasUseStrictPrologue(source.statements),
+    metaResolve,
+    registerHooks,
     withoutLoader,
   };
 }

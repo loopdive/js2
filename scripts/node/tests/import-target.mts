@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ts } from "../../../src/ts-api.ts";
 import { dataModule } from "../../../src/node/resolve/data-url.ts";
 import { fileTarget, type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
-import { requestedAttributes } from "../../../src/shared/requested-module.ts";
+import { requestedAttributes, requestedType } from "../../../src/shared/requested-module.ts";
 import { sourceError } from "./unverified.mts";
 
 type Failure = Exclude<LocalTarget, { file: string }>;
@@ -32,6 +33,15 @@ function attributes(arg: ts.Expression, href: string, format: "javascript" | "js
   for (const [name, value] of values) if (name !== "type") return unsupported(name, value);
   if (!format || type === undefined) return "javascript";
   return type === "json" ? type : unsupported("type", type);
+}
+
+/** A hook may load valid JavaScript from a JSON URL. Only a guest resolution
+ * on a lazy edge can confirm this choice before the module executes. */
+export function staticFormat(file: string, request: ts.ImportDeclaration | ts.ExportDeclaration, hooks: boolean) {
+  if (!file.endsWith(".json")) return request.attributes ? undefined : "module";
+  if (request.attributes?.token === ts.SyntaxKind.WithKeyword && requestedType(request.moduleSpecifier!) === "json")
+    return "json";
+  if (hooks && !request.attributes && !sourceError(file, readFileSync(file, "utf8"))) return "hook";
 }
 
 export function dynamicTarget(file: string, call: ts.CallExpression): LocalTarget | undefined {

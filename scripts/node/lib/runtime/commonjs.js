@@ -8,6 +8,10 @@ function modulesOf(program, { load, moduleRecord, makeRequire }) {
   return {
     missing: (name) => library.missing("dynamic import " + name),
     builtin: (id) => requireBuiltin(id),
+    installHooks: (registerHooks, guardRequire) => {
+      program.guardRequire = guardRequire;
+      requireBuiltin("module").registerHooks = registerHooks;
+    },
     link: (names) => {
       for (const name of names) {
         const file = files[name];

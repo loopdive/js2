@@ -3,6 +3,7 @@
 const SWITCHES = new Set([
   "--warnings",
   "--require-module",
+  "--experimental-import-meta-resolve",
   "--deprecation",
   "--trace-warnings",
   "--trace-deprecation",
