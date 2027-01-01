@@ -1,32 +1,45 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#10926) Text files that an installed package reads beside its own code: jsdom its style sheet, with
- * `fs.readFileSync(path.resolve(__dirname, "../default-stylesheet.css"))`. They are as much a part of the package as
+ * (#10926) Text files of an installed package that its code names by a constant path from its own folder: jsdom its style
+ * sheet, with `fs.readFileSync(path.resolve(__dirname, "../default-stylesheet.css"))`. They are as much a part of the package as
  * the modules it loads. A program with a private filesystem has no other way to them. Files of the program itself and
  * hidden ones stay out: one of those can hold what its author does not want in the output (`.env`).
  */
 import { readFileSync } from "fs";
 import * as path from "path";
 import { memberName } from "../cjs-wrapper-names.js";
+import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
 import { installation } from "./dependency-filenames.js";
 
-const isCallOf = (node: ts.Node, names: readonly string[], first: ts.Node): node is ts.CallExpression =>
-  ts.isCallExpression(node) &&
-  node.arguments[0] === first &&
-  names.includes(ts.isIdentifier(node.expression) ? node.expression.text : (memberName(node.expression) ?? ""));
+const PATHS: ReadonlyMap<string | undefined, (...parts: string[]) => string> = new Map([
+  ["join", path.join],
+  ["resolve", path.resolve],
+  ["normalize", path.normalize],
+]);
 
-/** The constant path from the folder `dirname`, a use of `__dirname`, to a file that is read there. */
-export function pathReadBeside(dirname: ts.Node): string | undefined {
-  const joined = dirname.parent;
-  const isJoin = isCallOf(joined, ["join"], dirname);
-  if (!isJoin && !isCallOf(joined, ["resolve"], dirname)) return undefined;
-  if (!isCallOf(joined.parent, ["readFileSync", "readFile"], joined)) return undefined;
-  const parts = joined.arguments.slice(1);
-  if (!parts.length || !parts.every(ts.isStringLiteralLike)) return undefined;
-  // `join` takes a leading slash for a separator, `resolve` leaves the folder there.
-  const texts = parts.map(({ text }) => text);
-  return isJoin || !texts.some(path.posix.isAbsolute) ? path.posix.join(".", ...texts) : undefined;
+/** The path that the code makes of `folder`, which `dirname` (a use of `__dirname`) stands for, as far as it is constant. */
+export function pathMadeOf(dirname: ts.Node, folder: string): string {
+  const fold = (node: ts.Node): string | undefined => constantStringValue(node as ts.Expression, known);
+  const known = (node: ts.Node): string | undefined => {
+    if (node === dirname) return folder;
+    if (ts.isTemplateExpression(node)) {
+      const parts = node.templateSpans.map(({ expression }) => fold(expression));
+      return parts.includes(undefined)
+        ? undefined
+        : node.head.text + node.templateSpans.map(({ literal }, at) => parts[at] + literal.text).join("");
+    }
+    if (!ts.isCallExpression(node)) return undefined;
+    const { expression: callee, arguments: given } = node;
+    const make = PATHS.get(ts.isIdentifier(callee) ? callee.text : memberName(callee));
+    const parts = given.map(fold);
+    return parts.includes(undefined) ? undefined : make?.(...(parts as string[]));
+  };
+  const around = ({ parent }: ts.Node): ts.Node => (ts.isTemplateSpan(parent) ? parent.parent : parent);
+  let made = folder;
+  for (let node = dirname, value = fold(node); value !== undefined; node = around(node), value = fold(node))
+    made = value;
+  return path.normalize(made);
 }
 
 /** The name that the program, which knows `file` as `filename`, has for `target` if both are of one installed package. */

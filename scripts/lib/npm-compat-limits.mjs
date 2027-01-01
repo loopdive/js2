@@ -33,8 +33,10 @@ export function packagePerfLimits(name) {
   if (name === "mime-db") return { timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] };
   // With Node's https and all that it rests on, one driver took 11 minutes on four cores (#10778).
   if (name === "ws") return packageEntryLimits({ timeoutMs: 1_800_000 });
-  // Its entry and its workload take an hour each (#10926). Three more compiles do not fit into the job's 350 minutes.
-  if (name === "jsdom") return PACKAGE_ENTRY_LIMITS;
+  const entry = NPM_COMPAT_CATALOG.find((item) => item.name === name);
+  // What asks for a quick build takes an hour for its entry and its workload each (#10926). Three more compiles do not fit
+  // into the job's 350 minutes.
+  if (entry?.prefer) return PACKAGE_ENTRY_LIMITS;
   if (!largeGraphs.has(name)) return { timeoutMs: 120_000, nodeArgs: [] };
-  return packageEntryLimits(NPM_COMPAT_CATALOG.find((item) => item.name === name));
+  return packageEntryLimits(entry);
 }

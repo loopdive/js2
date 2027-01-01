@@ -248,16 +248,16 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
   const makers = new Set<ts.Symbol | string>();
   const makerExpressions = new Set<ts.Node>();
   // By scope: where a function and a `var` share a name, the checker gives the `var`'s own node another symbol.
-  const bindingOf = (name: ts.Identifier): ts.Symbol | string =>
-    checker.resolveName(name.text, name, ts.SymbolFlags.Value, false) ?? name.text;
+  const bindingOf = (name: string, at: ts.Node): ts.Symbol | string =>
+    checker.resolveName(name, at, ts.SymbolFlags.Value, false) ?? name;
   const discovered: [role: Bindings, symbol: ts.Symbol][] = [];
   const add = (role: Bindings, name: ts.Identifier) => {
-    const symbol = bindingOf(name);
+    const symbol = bindingOf(name.text, name);
     if (!role.has(symbol) && typeof symbol !== "string") discovered.push([role, symbol]);
     role.add(name.text).add(symbol);
   };
   const isNamed = (names: ReadonlySet<ts.Symbol | string>, node: ts.Node): boolean =>
-    ts.isIdentifier(node) && names.has(node.text) && names.has(bindingOf(node));
+    ts.isIdentifier(node) && names.has(node.text) && names.has(bindingOf(node.text, node));
   const isGlobalMember = (node: ObjectSource): boolean => hasOneRealm && takesGlobalThis(node);
   const mayCallMaker = (call: ts.CallExpression): boolean =>
     isNamed(makers, skipOuterExpressions(call.expression)) ||
@@ -289,13 +289,13 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
     if (!ts.isFunctionDeclaration(maker)) makerExpressions.add(maker);
     else if (maker.name) add(makers, maker.name);
   };
-  /** (#10926) `globalThis.global = globalThis`, which Node's library runs first: the bare name is the object everywhere. */
-  const addGlobalName = (statement: ts.Statement): void => {
-    const target =
-      ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression) && statement.expression.left;
-    if (!target || !ts.isPropertyAccessExpression(target) || !ts.isIdentifier(target.name)) return;
-    const value = spellsGlobalObject(target.expression) && storedValue(target);
-    if (value && mayBeGlobalObject(value)) add(holders, target.name);
+  /** (#10926) `globalThis.global = globalThis`, as Node's library does first: the bare name is the object everywhere. */
+  const addGlobalName = (node: ts.Node): void => {
+    ts.forEachChild(node, addGlobalName);
+    const target = ts.isBinaryExpression(node) ? node.left : undefined;
+    const key = target && memberKey(target);
+    const value = key && mayBeGlobalObject(key.objects[0]!) && storedValue(target);
+    if (value && mayBeGlobalObject(value)) key.keys.forEach((name) => holders.add(name).add(bindingOf(name, node)));
   };
   const visit = (node: ts.Node): void => {
     if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && isGlobalMember(node)) add(holders, node.name);
@@ -312,7 +312,7 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
   };
   // Discover the bindings before resolving any imports, regardless of source order.
   const sources = new Set(sourceFiles.filter((source) => /this|global|\\/.test(source.text)));
-  for (const { statements } of sources) statements.forEach(addGlobalName);
+  sources.forEach(addGlobalName);
   sources.forEach(visit);
   if (discovered.length) {
     const imports = importsByTarget(checker, sourceFiles);

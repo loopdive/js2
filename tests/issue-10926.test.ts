@@ -52,7 +52,9 @@ it("puts the text files that a package reads beside its code into the private fi
     read("../.env"),
     read("../std:odd.txt"),
     read("../../node_modules/dep/dep.txt"),
-    `path.join(__dirname, "../unread.txt");\n`,
+    `const named = path.normalize(__dirname + "/../" + "named.txt");\n`,
+    "const spelled = `${__dirname}/../spelled.txt`;\n",
+    `path.join(__dirname, process.argv[2], "../unknown.txt");\n`,
     `((__dirname) => ${read("../shadowed.txt").replace(";\n", "")})("/");\n`,
   ];
   add("node_modules/pk/package.json", '{ "name": "pk", "main": "lib/deep/index.js" }');
@@ -60,7 +62,9 @@ it("puts the text files that a package reads beside its code into the private fi
   for (const name of [
     "style.css",
     "data/x.txt",
-    "unread.txt",
+    "named.txt",
+    "spelled.txt",
+    "unknown.txt",
     "shadowed.txt",
     ".env",
     "std:odd.txt",
@@ -80,6 +84,8 @@ it("puts the text files that a package reads beside its code into the private fi
     [`${lib}/style.css`]: "text of style.css",
     [`${lib}/data/x.txt`]: "text of data/x.txt",
     [`${lib}/deep/beside.txt`]: "text of deep/beside.txt",
+    [`${lib}/named.txt`]: "text of named.txt",
+    [`${lib}/spelled.txt`]: "text of spelled.txt",
     [`${lib}/replacement.txt`]: "\uFFFD",
   };
   expect(filesFor(true)).toEqual(held);
@@ -92,10 +98,11 @@ it("reads built-ins off Node's `global` by names that only the running program k
   writeFileSync(join(root, "names.json"), '{ "Map": 1, "parseInt": 2, "globalThis": 3, "Missing": 4 }');
   writeFileSync(
     join(root, "global.cjs"),
-    `const names = Object.keys(require("./names.json"));
+    `if (typeof other === "undefined") globalThis["other"] = globalThis.another = globalThis;
+const names = Object.keys(require("./names.json"));
 module.exports = (at) => {
   const value = global[names[at]];
-  return value === Map ? 1 : value === parseInt ? 2 : value === globalThis ? 3 : names[at] in global ? 5 : 4;
+  return value === Map ? 1 : value === parseInt ? 2 : value === globalThis ? 3 : names[at] in global ? 5 : value === other[names[at]] && value === another[names[at]] ? 4 : 6;
 };`,
   );
   const entry = join(root, "global.ts");

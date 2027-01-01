@@ -41,6 +41,40 @@ const isDeclaration = (node: ts.Node): node is ts.Declaration =>
   ts.isNamespaceImport(node) ||
   ts.isImportSpecifier(node);
 
+const scopesByName = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly ts.Node[]>>();
+
+/** Where each name that `source` declares is known. */
+function declaredScopes(source: ts.SourceFile): ReadonlyMap<string, readonly ts.Node[]> {
+  const known = scopesByName.get(source);
+  if (known) return known;
+  const scopes = new Map<string, ts.Node[]>();
+  const visit = (node: ts.Node): void => {
+    const name = isDeclaration(node) ? ts.getNameOfDeclaration(node) : undefined;
+    if (name && ts.isIdentifier(name)) {
+      const same = scopes.get(name.text);
+      const scope = scopeOf(node as ts.Declaration);
+      if (same) same.push(scope);
+      else scopes.set(name.text, [scope]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  scopesByName.set(source, scopes);
+  return scopes;
+}
+
+/** Where the variable that `name` stands for is known. */
+export function scopeOfVariable(name: ts.Identifier): ts.Node {
+  const source = name.getSourceFile();
+  const around = (declaredScopes(source).get(name.text) ?? []).filter(
+    (scope) => scope.pos <= name.pos && name.end <= scope.end,
+  );
+  return around.reduce(
+    (inner, scope) => (scope.pos >= inner.pos && scope.end <= inner.end ? scope : inner),
+    source as ts.Node,
+  );
+}
+
 /** Where `source` reads the global `name`. */
 function globalReads(source: ts.SourceFile, name: string): readonly ts.Identifier[] {
   const scopes: ts.Node[] = [];
