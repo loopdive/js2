@@ -35,6 +35,7 @@
         "src/shared/contracts/value-bridge-abi.ts",
         "src/shared/contracts/node-library-files.ts",
         "src/shared/contracts/web-stream-names.ts",
+        "src/shared/contracts/performance-names.ts",
         "src/shared/contracts/text-copy-abi.ts",
         "src/shared/contracts/thrown-value-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
@@ -7149,6 +7150,14 @@
       "nextBoundary": "Says for module-files.ts whether a program needs Node's console (#10768); moves with it."
     },
     {
+      "path": "src/node-library/node-performance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10856",
+      "nextBoundary": "Says for module-files.ts whether a program needs Node's performance (#10856); moves with it."
+    },
+    {
       "path": "src/node-library/node-web-streams.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7419,6 +7428,11 @@
     },
     {
       "path": "src/shared/contracts/node-library-files.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/performance-names.ts",
       "state": "clean",
       "layer": "foundation"
     },
