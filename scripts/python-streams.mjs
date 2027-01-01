@@ -343,6 +343,13 @@ export function pythonStreams(archive, linesOf) {
       source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
     functools: generated(
+      source(
+        "PARTIAL",
+        extract(functools, "class _PlaceholderType:", "try:\n    from _functools import partial").replace(
+          "    merger = itemgetter(",
+          "    if phcount:\n        from operator import itemgetter\n    merger = itemgetter(",
+        ) + extract(functools, "class partialmethod:", "# Helper functions"),
+      ),
       source("WRAPPERS", extract(functools, "WRAPPER_ASSIGNMENTS = ", "########################")),
       source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
       source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
@@ -364,7 +371,7 @@ export function pythonStreams(archive, linesOf) {
       source(
         "SIGNATURES",
         extract(inspect, "def formatannotation(", "def formatannotationrelativeto(") +
-          extract(inspect, "def _signature_bound_method(", "def _signature_is_builtin(") +
+          extract(inspect, "def _signature_get_partial(", "def _signature_is_builtin(") +
           extract(inspect, "def _signature_from_function(", "def _descriptor_get(") +
           extract(inspect, "class _void:", "class BufferFlags("),
       ),

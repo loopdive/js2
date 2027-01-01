@@ -5,7 +5,7 @@ import { WEAKREF } from "./weakref.js";
 import { SINGLE_DISPATCH } from "../../../../stdlib/generated/python-dispatch.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
-import { CACHED_PROPERTY, ORDERING, WRAPPERS } from "../../../../stdlib/generated/python-functools.js";
+import { CACHED_PROPERTY, ORDERING, PARTIAL, WRAPPERS } from "../../../../stdlib/generated/python-functools.js";
 const FUNCTOOLS = `
 from types import GenericAlias
 ${CACHED_PROPERTY}
@@ -38,9 +38,9 @@ def lru_cache(maxsize=128, typed=False):
 def cache(fn):
     return lru_cache(None)(fn)
 
-def partial(func, *given, **named):
-    return lambda *args, **keywords: func(*given, *args, **{**named, **keywords})
-
+from reprlib import recursive_repr
+from types import MethodType
+${PARTIAL}
 
 def reduce(function, iterable, *initial):
     values = iter(iterable)

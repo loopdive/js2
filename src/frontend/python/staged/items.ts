@@ -39,10 +39,20 @@ import {
   type Value,
 } from "./values.js";
 
+/** A full forward slice returns the same immutable str, even for explicit bounds. */
+function isFullSlice(slice: Slice, value: string, at: Node): boolean {
+  if (slice.start.kind === "none" && slice.stop.kind === "none" && slice.step.kind === "none") return true;
+  if (slice.start.kind === "int" && slice.start.value > 0) return false;
+  const length = /[\ud800-\udbff]/.test(value) ? [...value].length : value.length;
+  const [start, stop, step] = placesOf(slice, length, at);
+  return start === 0 && stop === length && step === 1;
+}
+
 export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): Value {
   if (object.kind === "generic" || isType(object)) return subscriptType(run, object, given, at);
   if (object.kind === "range") return itemOfRange(run, object, given, at);
   const index = object.kind === "instance" || object.kind === "dict" ? given : indexIn(run, given, at);
+  if (object.kind === "str" && index.kind === "slice" && isFullSlice(index, object.value, at)) return object;
   switch (object.kind) {
     case "tuple":
     case "list":

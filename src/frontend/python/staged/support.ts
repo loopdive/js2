@@ -9,6 +9,7 @@ import { opcodeTest, opcodeEffect, opcodeExecutor } from "./standard/opcode.js";
 import { suspensionType, machineOf } from "./suspension.js";
 import { dereference, refsTo, weakReference } from "./weak-references.js";
 import { requireIndex } from "./indices.js";
+import { instanceCall } from "./attributes.js";
 import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { raise } from "./errors.js";
@@ -159,6 +160,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     islice: (args, at) => islice(run(), args, at),
     zip_longest: (args, at) => zipLongest(run(), args, at),
     suspension_type: ({ values: [name] }, at) => suspensionType(run(), nameIn(name, at)),
+    instance_call: ({ values: [obj] }, at) => instanceCall(run(), obj!, at) ?? NONE,
     is_async: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && !fn.facts.isGenerator),
     is_async_gen: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && fn.facts.isGenerator),
     iterable_coroutine: ({ values: [fn] }, at) => {
