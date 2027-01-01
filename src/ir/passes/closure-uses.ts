@@ -116,7 +116,7 @@ export interface LocalFunction extends Declaration {
   readonly metadata: ReadonlySet<IrInstr>;
 }
 
-/** The unit that one is a version of. */
+/** Answers the unit that `unit` is a version of. */
 export type OriginOf = (unit: IrUnitId) => IrUnitId | undefined;
 
 export class ClosureUses {
@@ -125,8 +125,6 @@ export class ClosureUses {
   readonly #creations = new Map<IrUnitId, IrInstrClosureNew | null>();
   /** (#10748) The bodies with versions that read the same environment. */
   readonly #versioned = new Set<IrUnitId>();
-  /** The environments of called bodies that no closure names, and that are no versions. Any of that layout can be one. */
-  readonly #unnamed: NonNullable<IrFunction["closureSubtype"]>[] = [];
   readonly #uses = new Map<IrFunction, ReturnType<typeof bodyUses>>();
 
   constructor(functions: readonly IrFunction[], originOf: OriginOf) {
@@ -143,9 +141,7 @@ export class ClosureUses {
     }
     for (const { closureSubtype, unitId } of functions) {
       if (!closureSubtype || this.#creations.has(unitId) || !this.#calls.has(unitId)) continue;
-      let origin = originOf(unitId);
-      if (origin === undefined) this.#unnamed.push(closureSubtype);
-      for (; origin !== undefined; origin = originOf(origin)) this.#versioned.add(origin);
+      for (let origin = originOf(unitId); origin !== undefined; origin = originOf(origin)) this.#versioned.add(origin);
     }
   }
 
@@ -170,8 +166,6 @@ export class ClosureUses {
       make.domCallbackAuthority
     )
       return undefined;
-    const { closureSubtype } = body;
-    if (this.#unnamed.some((layout) => preparedIrDataMismatch(layout, closureSubtype) === undefined)) return undefined;
     return matchesLiftedSignature(body, make.signature) ? body : undefined;
   }
 

@@ -10,6 +10,24 @@ import {
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const programs: Readonly<Record<string, NumberProgram>> = {
+  "a version beside a function with the same captures": [
+    `function counted(l, n) {
+       let calls = 0;
+       function sum(k, n) {
+         let s = 0;
+         calls++;
+         for (let i = 0; i < l.length; i++) s = (s + l[i]) * k;
+         return n === 0 ? s : s + sum(1, n - 1);
+       }
+       return sum(2, n) * 10 + calls;
+     }
+     function chain(l, n) {
+       let calls = 0;
+       function down(k, n) { calls++; return n === 0 ? l.length * k : 1 + down(k + l[0], n - 1); }
+       return down(3, n) * 10 + calls;
+     }`,
+    `return counted([1, 2, 3], 3) * 1000 + chain([4, 5], 3) + chain([4, 7], 2);`,
+  ],
   "different orders of mutable captures and two live activations": [
     `function factory(a,b) {
     function left(n) { a++; return n ? right(n-1) : a - b; }
@@ -131,25 +149,8 @@ it("shares an identical capture list even without a cycle", async () => {
   expect(calls).toContain("pair__closure_1");
 });
 
-it("a function is no object because of a version of another one with the same captures", async () => {
-  const wat = await checkedWat([
-    `function counted(l, n) {
-       let calls = 0;
-       function sum(k, n) {
-         let s = 0;
-         calls++;
-         for (let i = 0; i < l.length; i++) s = (s + l[i]) * k;
-         return n === 0 ? s : s + sum(1, n - 1);
-       }
-       return sum(2, n) * 10 + calls;
-     }
-     function chain(l, n) {
-       let calls = 0;
-       function down(k, n) { calls++; return n === 0 ? l.length * k : 1 + down(k + l[0], n - 1); }
-       return down(3, n) * 10 + calls;
-     }`,
-    `return counted([1, 2, 3], 3) * 1000 + chain([4, 5], 3) + chain([4, 7], 2);`,
-  ]);
+it("a version of another function with the same captures does not make a function an object", async () => {
+  const wat = await checkedWat(programs["a version beside a function with the same captures"]!);
   expect(watFunctionNames(wat)).toContain("counted__closure_0$constant");
   // The environment of `down` and the cell of `calls`, but no cell for `down` itself.
   expect(watFunction(wat, "chain").match(/\bstruct\.new\b/g)).toHaveLength(2);
