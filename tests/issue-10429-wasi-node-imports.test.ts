@@ -6,10 +6,10 @@ import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { compileProject } from "../src/index.js";
 import { javaScriptProgram } from "../src/ir-option/javascript-program.js";
-import { systemFile } from "../src/ir-option/system-library.js";
-import { joinSystem, providedModule, systemUse } from "../src/ir-option/system-program.js";
-import { joinNodeModules, type ProgramFiles } from "../src/node-library/module-files.js";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { systemFile } from "../src/wasi/system-library.js";
+import { joinSystem, providedModule, systemUse } from "../src/wasi/system-program.js";
+import { joinNodeModules, type ProgramFiles } from "../src/node/library/module-files.js";
+import { moduleFile } from "../src/node/contracts/node-library-files.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 
 const entry = "./main.js";

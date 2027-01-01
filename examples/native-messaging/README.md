@@ -230,14 +230,14 @@ binary format, and a host runs other work while a program waits. `wasi-p3-compon
 makes any of the hosts above a component of it, without compiling it again:
 
 ```bash
-node scripts/wasi-p3-component.mjs out/nm_js2wasm_node_fs.wasm -o out/nm_js2wasm_node_fs.p3.wasm
+node scripts/component-model/wasi-p3-component.mjs out/nm_js2wasm_node_fs.wasm -o out/nm_js2wasm_node_fs.p3.wasm
 printf '\x0d\x00\x00\x00{"ping":true}' |
   wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y out/nm_js2wasm_node_fs.p3.wasm
 ```
 
 The component asks its host for `wasi:cli` 0.3.0 only: no WASI 0.1, no JavaScript engine
 inside. Any host with a 0.3.x release takes it; Wasmtime has had one since version 46. The
-layer between, [`calls.ts`](../../src/compiler/component/preview3/calls.ts), adds 11 KB and turns each
+layer between, [`calls.ts`](../../src/component-model/preview3/calls.ts), adds 11 KB and turns each
 read and write into one on a stream of the host.
 
 Measured on 2026-12-25 with [`bench-wasi.mjs`](./bench-wasi.mjs) (main at `756cc85d98`,

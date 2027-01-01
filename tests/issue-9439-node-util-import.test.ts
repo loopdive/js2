@@ -3,10 +3,10 @@
 // #9439 — `util` and `process` of Node in a program and in its CommonJS packages, and what comes with them.
 
 import { describe, expect, it } from "vitest";
-import { shippedFiles, wholeModules } from "../src/node-library/library-text.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { moduleUsesOf } from "../src/node-library/outline.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles, wholeModules } from "../src/node/library/library-text.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { moduleUsesOf } from "../src/node/library/outline.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9439 what a file takes of a module", () => {

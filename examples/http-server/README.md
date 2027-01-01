@@ -48,7 +48,7 @@ The rest of this page is about the build with Node's original files.
 It needs Node 24. The build takes about 6 minutes and 9 GB of memory.
 
 ```bash
-node scripts/node-tests/fetch.mjs                  # Node's files at the pinned commit
+node scripts/node/tests/fetch.mjs                  # Node's files at the pinned commit
 npx tsx examples/http-server/build.mts
 node examples/http-server/out/host.mjs 8080
 ```

@@ -14,7 +14,7 @@ import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
-import { VM_FILE } from "../../shared/contracts/node-library-files.js";
+import { VM_FILE } from "../../node/contracts/node-library-files.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { FUNCTION_REALM_MASK } from "../../shared/contracts/realm-brands.js";

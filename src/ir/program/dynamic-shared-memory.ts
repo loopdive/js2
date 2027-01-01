@@ -5,7 +5,7 @@
  * nobody came between. All waiters of all programs are in one list there. A promise's waiter is in the program's own list
  * too (`dynamic-waiter-list.ts`), and is looked at while the program has nothing to run.
  */
-import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
+import { THREAD_HOST_CONTRACT } from "../../wasi/contracts/thread-host.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { agentHead } from "./dynamic-agent-head.js";
 import { carriedText, type AtomicContent } from "./dynamic-atomic-content.js";

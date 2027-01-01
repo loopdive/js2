@@ -12,9 +12,9 @@ import { ripemd160 } from "../src/stdlib/cryptography/ripemd160.js";
 import { sha1 } from "../src/stdlib/cryptography/sha1.js";
 import { sha224, sha256 } from "../src/stdlib/cryptography/sha256.js";
 import { sha384, sha512, sha512Cut224, sha512Cut256 } from "../src/stdlib/cryptography/sha512.js";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { outlineOf } from "../src/node-library/outline.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { outlineOf } from "../src/node/library/outline.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");

@@ -7,7 +7,7 @@ import { ts } from "../../ts-api.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/nodes.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
-import { VM_FILE } from "../../shared/contracts/node-library-files.js";
+import { VM_FILE } from "../../node/contracts/node-library-files.js";
 import { isLibrarySource, isRealmCodeFile } from "../realm-library/program-parts.js";
 import { REALM_CODE } from "../../shared/contracts/realm-code-file.js";
 

@@ -4,8 +4,8 @@
 // of `process` that it uses there.
 
 import { describe, expect, it } from "vitest";
-import { moduleUsesOf } from "../src/node-library/outline.js";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { moduleUsesOf } from "../src/node/library/outline.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
 import { buildCompiledImports } from "../src/runtime.js";
 import { compileApart } from "./helpers/child-compile.js";
 

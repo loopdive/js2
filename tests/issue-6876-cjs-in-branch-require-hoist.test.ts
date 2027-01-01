@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { rewriteCjsRequire } from "../src/cjs-rewrite.js";
+import { rewriteCjsRequire } from "../src/node/commonjs/cjs-rewrite.js";
 import { compileProject } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
@@ -23,6 +23,14 @@ function project(): string {
 }
 
 describe("#6876 in-branch require hoist", () => {
+  it.each([
+    'const require = make(import.meta.url); const item = require("./value.cjs");',
+    'import { read as require } from "./helpers.mjs"; if (flag) require("node:fs");',
+    'if (flag) { const require = trace; require("./local.js"); }',
+  ])("leaves a locally bound require in place in %s", (source) => {
+    expect(rewriteCjsRequire(source)).toBe(source);
+  });
+
   it("rewrites the idiom to hoisted imports", () => {
     const out = rewriteCjsRequire(
       `if (flag) { module.exports = require("./a.js"); } else { module.exports = require("./b.js"); }\n`,
