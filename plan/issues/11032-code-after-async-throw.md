@@ -1,6 +1,6 @@
 ---
 id: 11032
-title: "The compiler stops on an async function with code behind a statement that always throws"
+title: "The compiler stops on an async function with code behind a statement that always throws or returns"
 status: done
 created: 2027-01-01
 updated: 2027-01-01
@@ -16,7 +16,7 @@ sprint: Backlog
 related: [11027]
 ---
 
-# #11032 — Code behind a statement that always throws
+# #11032 — Code behind a statement that always throws or returns
 
 ## Problem
 
@@ -30,7 +30,7 @@ async function f(a, b) {
 }
 ```
 
-Found in the own tests of chalk ([#11027](11027-npm-own-tests.md)): four of its six test files import execa, whose code has this shape, so
+Found in the own tests of chalk (issue 11027): four of its six test files import execa, whose code has this shape, so
 none of them compiled.
 
 ## Implementation Plan
@@ -47,5 +47,6 @@ and `end` ends the state in place of two statements of its own.
 
 ## Result
 
-Done as planned. Every other program compiles to the same bytes, because only programs on which the compiler stopped
-take another path.
+Done as planned. A block whose terminator is reached goes the same way as before. The test's programs answer as in Node
+on the WasmGC target, and each of them stopped the compiler before. Ten more programs were run in the review (a
+labelled `continue`, `switch`, classes, async generators, `yield` and `await` in unreached code): all as in Node.
