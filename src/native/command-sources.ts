@@ -8,6 +8,8 @@ import {
   defineFunction,
   defineVariable,
   type LlvmFunction,
+  SYMBOLS,
+  symbolOf,
 } from "./llvm-definitions.js";
 import type { TranslatedModule } from "./module-to-llvm.js";
 
@@ -75,16 +77,13 @@ function partition({ functions, commandStart }: TranslatedModule, { has }: Divis
   return parts;
 }
 
-/** The emitter only makes simple LLVM identifiers, as in libraryFor. */
-const nameOf = (fn: LlvmFunction) => /@[\w.]+/.exec(fn.head)![0];
-
 /**
  * Give clang the bodies of short callees too. Follow their dependencies through cycles, keeping
  * one definition of each symbol for the linker, including functions whose address a table holds.
  */
 function references(program: TranslatedModule, parts: readonly Part[], division: Division) {
   const shared = new Set<string>();
-  const names = parts.length > 1 || division !== UNDIVIDED ? program.functions.map(nameOf) : [];
+  const names = parts.length > 1 || division !== UNDIVIDED ? program.functions.map(symbolOf) : [];
   if (!names.length) return { shared, names };
   // Copying the entry into its wrapper would invalidate both objects on every edit.
   const entry = program.commandStart === undefined ? undefined : program.functions[program.commandStart];
@@ -92,7 +91,7 @@ function references(program: TranslatedModule, parts: readonly Part[], division:
   for (const current of parts) {
     const { uses, own } = current;
     const visit = (text: string) => {
-      for (const [name] of text.matchAll(/@[\w.]+/g)) {
+      for (const [name] of text.matchAll(SYMBOLS)) {
         const fn = named.get(name);
         if (uses.has(name) || (fn && own.has(fn))) continue;
         const copy = fn && fn !== entry ? division.copyOf(fn) : undefined;
