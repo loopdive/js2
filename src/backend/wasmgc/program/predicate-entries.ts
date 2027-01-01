@@ -10,6 +10,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { STABLE_FUNC_BASE } from "../../../wasm/physical/function-handles.js";
 import type { TypedStorage } from "./closed-projection.js";
+import { freeName } from "./function-names.js";
 
 type Helpers = NonNullable<InvocationContextSlots["booleanDemand"]>;
 const bit: ValType = { kind: "i32" };
@@ -33,14 +34,10 @@ function undefinedSource(
     if (previous !== undefined) return previous;
     const fn = mod.functions[target];
     const type = fn && types[fn.typeIdx]?.definition;
-    const [only, ...others] = type?.kind === "func" ? bodyOf(target) : [];
-    const matches =
-      type?.kind === "func" &&
-      type.params.length === 0 &&
-      type.results.length === 1 &&
-      type.results[0]?.kind === "anyref" &&
-      others.length === 0 &&
-      constant(only);
+    if (type?.kind !== "func" || type.params.length || type.results.length !== 1 || type.results[0]?.kind !== "anyref")
+      return false;
+    const body = bodyOf(target);
+    const matches = body.length === 1 && constant(body[0]);
     known.set(target, matches);
     return matches;
   };
@@ -70,16 +67,18 @@ function fitsTruthProjection(body: NeutralInstr[]): boolean {
 }
 
 /** A lifted method has self in slot zero, followed by its source parameters
- * and then its live invocation context. Only inspect the source parameters.
+ * and then its live invocation context. A direct call supplies its own range.
  * A branch to the implicit function label can bypass an explicit return. */
 export function predicateShape(
   mod: PhysicalModuleStorage<NeutralInstr>,
   body: NeutralInstr[],
-  arity: number,
+  range: number | readonly [number, number],
   helpers: Helpers,
   isUndefined: (op: NeutralInstr | undefined) => boolean = () => false,
   forwards: (op: NeutralInstr | undefined) => boolean = () => false,
 ) {
+  const direct = typeof range !== "number";
+  const [first, last] = direct ? range : [1, range];
   const check = physicalFunctionIndex(mod, helpers.check);
   const box = physicalFunctionIndex(mod, helpers.box);
   const calls = directCallMatcher(mod);
@@ -91,8 +90,9 @@ export function predicateShape(
     boxedReturns = 0,
     forwardedReturns = 0,
     maybeUndefined = false,
+    properTail = false,
     tail = false;
-  let boxed = body.at(-1)?.op === "return" || body.at(-1)?.op === "unreachable";
+  let boxed = !direct && (body.at(-1)?.op === "return" || body.at(-1)?.op === "unreachable");
   const depths = new WeakMap<NeutralInstr[], number>();
   function visit(ops: NeutralInstr[], depth: number) {
     // Shared arms can reach the function label at different depths.
@@ -100,7 +100,7 @@ export function predicateShape(
     depths.set(ops, depth);
     for (let j = 0; j < ops.length; j++) {
       const op = ops[j]!;
-      if (isLocalAccess(op) && op.index > 0 && op.index <= arity) {
+      if (isLocalAccess(op) && op.index >= first && op.index <= last) {
         if (op.op === "local.get" && calls(ops[j + 1], check)) {
           if (parameters.has(op.index)) repeated.add(op.index);
           parameters.add(op.index);
@@ -110,7 +110,8 @@ export function predicateShape(
           if (use !== "if" && use !== "br_if" && use !== "i32.eqz") needsBit.add(op.index);
         } else invalid.add(op.index);
       }
-      if (op.op === "return") {
+      if (direct && op.op === "return") properTail ||= !!op.properTail;
+      else if (op.op === "return") {
         returns++;
         if (calls(ops[j - 1], box)) boxedReturns++;
         else if (isUndefined(ops[j - 1])) maybeUndefined = true;
@@ -133,6 +134,8 @@ export function predicateShape(
     boxed && (forwardedReturns > 0 || (boxedReturns > 0 && maybeUndefined)) && fitsTruthProjection(body);
   if (!result && !truthOnly && !parameters.size) return;
   return {
+    direct,
+    properTail,
     parameters,
     needsBit,
     repeated: [...parameters].some((i) => repeated.has(i)),
@@ -225,6 +228,7 @@ export function movePredicate(
   sig: FuncTypeDef,
   shape: PredicateShape,
   index: number,
+  names: Set<string>,
   truthOnly = false,
   forward: (op: NeutralInstr) => NeutralInstr | undefined = () => undefined,
 ) {
@@ -257,12 +261,19 @@ export function movePredicate(
     adapter.push({ op: "local.get", index: i });
     if (parameters.has(i)) adapter.push({ op: "call", funcIdx: check });
   }
-  adapter.push({ op: "call", funcIdx: index });
+  // Forward without keeping the adapter frame. Only propagate a marked
+  // source's tail demand to unmarked callers in replaceTailFrames.
+  adapter.push({ op: shape.direct && !shape.properTail ? "return_call" : "call", funcIdx: index });
+  if (shape.properTail) adapter.push({ op: "return", properTail: true });
   if (result) adapter.push({ op: "call", funcIdx: box });
   const type: FuncTypeDef = {
     kind: "func",
     params: sig.params.map((p, i) => (parameters.has(i) ? bit : p)),
     results: result || truthOnly ? [bit] : sig.results,
   };
-  return { adapter: { ...fn, body: adapter, locals: [] }, type, body: project(fn.body) };
+  // Projecting a forwarded return may itself reserve types before this entry.
+  const body = project(fn.body);
+  const name = freeName(names, fn.name + (truthOnly ? "__truth_bits" : "__bits"));
+  const entry = (typeIdx: number) => ({ ...fn, name, exported: false, typeIdx, body });
+  return { adapter: { ...fn, body: adapter, locals: [] }, type, entry };
 }

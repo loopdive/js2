@@ -446,29 +446,29 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** The vector callables of each element carrier; not a prefix registry or async frame intent. */
-export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
-  "js.vector.append.f64",
-  "js.vector.elem-set.externref",
-  "js.vector.elem-set.f64",
-  "js.vector.elem-set.i32",
-  "js.vector.elem-set.instance",
-  "js.vector.fill.externref",
-  "js.vector.fill.f64",
-  "js.vector.fill.i32",
-  "js.vector.fill.instance",
-  "js.vector.new-typed.f32",
-  "js.vector.new-typed.f64",
-  "js.vector.new-typed.i16",
-  "js.vector.new-typed.i32",
-  "js.vector.new-typed.i8",
-  "js.vector.reverse.f64",
-  "js.vector.slice.externref",
-  "js.vector.slice.f64",
-  "js.vector.slice.i32",
-  "js.vector.slice.instance",
-] as const);
-export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
+/** What the program's own arrays can hold. */
+const ARRAY_ELEMENTS = ["f64", "externref", "i32", "instance"] as const;
+
+/** The vector helpers, each with the carriers of the elements that it takes; not a general vector or allocation catalog. */
+export const VECTOR_HELPERS = Object.freeze({
+  "elem-set": ARRAY_ELEMENTS,
+  append: ["f64"],
+  slice: ARRAY_ELEMENTS,
+  fill: ARRAY_ELEMENTS,
+  reverse: ["f64"],
+  "new-filled": ARRAY_ELEMENTS,
+  // (#9091) How the elements of a typed array lie in a vector.
+  "new-typed": ["i8", "i16", "i32", "f32", "f64"],
+} as const);
+export type VectorHelper = keyof typeof VECTOR_HELPERS;
+export type VectorHelperElement<Helper extends VectorHelper> = (typeof VECTOR_HELPERS)[Helper][number];
+export type VectorCallable = { [Helper in VectorHelper]: `${Helper}.${VectorHelperElement<Helper>}` }[VectorHelper];
+export type VectorCallableRuntimeFeature = `js.vector.${VectorCallable}`;
+export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze(
+  Object.entries(VECTOR_HELPERS)
+    .flatMap(([helper, elements]) => elements.map((element) => `js.vector.${helper}.${element}`))
+    .sort() as VectorCallableRuntimeFeature[],
+);
 export type VectorCallableRuntimeProviderId = `native.${VectorCallableRuntimeFeature}`;
 export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS: readonly VectorCallableRuntimeProviderId[] = Object.freeze(
   VECTOR_CALLABLE_RUNTIME_FEATURES.map((feature) => `native.${feature}` as const),

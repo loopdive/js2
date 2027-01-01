@@ -15,14 +15,13 @@ import {
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
   type IrVectorCallableDemand,
-  type VectorCallable,
   type VectorCallableElement,
 } from "../runtime/vector-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
-import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import type { RuntimeProviderDefinition, VectorCallable } from "../runtime/contracts/manifest.js";
 
 export interface NativeVectorHelperPlan {
   readonly callable: VectorCallable;

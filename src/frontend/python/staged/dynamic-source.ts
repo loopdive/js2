@@ -197,9 +197,7 @@ export function executeSource(
         ? file.namespace
         : localNamespace(caller);
   if (local.kind !== "dict") return refuse("a custom locals mapping is not supported", at);
-  if (run.evaluating) return refuse("nested evaluation of Python source is not supported", at);
-  run.evaluating = true;
-  try {
+  return run.within(expression ? "eval" : "exec", at, () => {
     const program =
       source.kind === "code"
         ? source
@@ -235,7 +233,5 @@ export function executeSource(
     }
     if (runStatements(run, frame, body)) return refuse("unexpected control flow at module scope", at);
     return NONE;
-  } finally {
-    run.evaluating = false;
-  }
+  });
 }

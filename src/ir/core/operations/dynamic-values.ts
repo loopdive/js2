@@ -16,9 +16,10 @@ export const DYNAMIC_OPERATIONS: Operations<DynamicKind> = {
   "dyn.truthy": { operands: { value: LOOKED_AT }, result: "i32", backends: [] },
   "dyn.undefined": { operands: {}, result: "dynamic", backends: [] },
   "dyn.typeof": { operands: { value: LOOKED_AT }, result: "string", backends: [] },
-  "dyn.to_string": { operands: { value: PASSED }, result: "string", backends: [] },
-  "dyn.json_stringify": { operands: { value: PASSED }, backends: [] },
-  "dyn.object_tag": { operands: { value: PASSED }, result: "string", backends: [] },
+  // Conversion methods, toJSON and a Symbol.toStringTag getter can run user code.
+  "dyn.to_string": { operands: { value: PASSED }, result: "string", runsCode: true, backends: [] },
+  "dyn.json_stringify": { operands: { value: PASSED }, runsCode: true, backends: [] },
+  "dyn.object_tag": { operands: { value: PASSED }, result: "string", runsCode: true, backends: [] },
   "dyn.construct": { operands: { callee: PASSED, args: PASSED }, result: "dynamic", runsCode: true, backends: [] },
   "dyn.string_carrier": { operands: { value: { ...CONVERTED, type: "dynamic" } }, result: "string", backends: [] },
   // The count of arguments travels in a global that the entry of the callee reads and clears.

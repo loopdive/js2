@@ -8,6 +8,7 @@ export {
   irVectorRuntimeElementKind,
   irVecElemSetSymbol,
   irTypedArrayNewSymbol,
+  irVecNewFilledSymbol,
   irVecNewSizedSymbol,
   irVecOperationSymbol,
 } from "./core/vector-runtime.js";
