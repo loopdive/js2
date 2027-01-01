@@ -4,6 +4,7 @@ import type { PrivateFiles } from "./private-files.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
+import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
@@ -139,7 +140,7 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** A global that only Node has, or `console` other than for a method that js2's own has. */
 const GLOBAL_OF_NODE = new RegExp(
-  `\\b(?:Buffer|process|global|URLPattern|createObjectURL|revokeObjectURL|console(?!\\s*\\.\\s*(?:${CONSOLE_OBJECT.identityOnly.join("|")})\\b))\\b`,
+  `\\b(?:Buffer|process|global|URLPattern|createObjectURL|revokeObjectURL|${WEB_STREAM_CLASSES.lacking.join("|")}|console(?!\\s*\\.\\s*(?:${CONSOLE_OBJECT.identityOnly.join("|")})\\b))\\b`,
 );
 
 /** Whether a text of `files` may read a global that only Node has. */

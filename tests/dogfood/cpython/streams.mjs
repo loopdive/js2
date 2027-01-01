@@ -18,7 +18,7 @@ const program = await programSnapshot(guest, new Map(), new URL("./streams.py", 
 const timeout = 30000;
 
 function check(platform, text) {
-  assert.equal(text.trim(), "11");
+  assert.equal(text.trim(), "15");
   console.log(platform, "passed", text.trim(), "guest stream tests");
 }
 

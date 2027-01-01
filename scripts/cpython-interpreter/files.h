@@ -21,8 +21,10 @@ void js2_add_folders(void);
 
 /** Metadata the guest can set, including on /tmp itself. Return an errno on failure. */
 struct inode;
+int js2_make_fifo(int fd, const char *path, uint16_t mode);
 int js2_path_metadata(int fd, const char *path, bool follow, struct inode **inode);
 int js2_fd_metadata(int fd, struct inode **inode);
+int js2_metadata_at(int fd, const char *path, bool follow, struct inode **inode);
 
 /** Borrowed until the descriptor lock is released. Duplicates share the file position. */
 struct js2_range {

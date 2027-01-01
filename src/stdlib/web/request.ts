@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `Request` (Fetch Standard §5.4), without a page and without a network. */
 import { AbortController, AbortSignal } from "./abort.js";
-import { Body, takeContent } from "./body.js";
+import { Body, isStreamed, takeContent } from "./body.js";
 import { Headers } from "./headers.js";
-import { ReadableStream } from "./streams.js";
 import { normalUrl, URL } from "./url.js";
 import { argumentCount, globalClass, isObject, isToken, text } from "./values.js";
 
@@ -104,7 +103,7 @@ export class Request extends Body {
     const hasBody = init.body !== undefined && init.body !== null;
     if ((hasBody || (from?.body && init.body === undefined)) && (method === "GET" || method === "HEAD"))
       throw new TypeError("Request with GET/HEAD method cannot have body.");
-    if (init.body instanceof ReadableStream && init.duplex !== "half")
+    if (isStreamed(init.body) && init.duplex !== "half")
       throw new TypeError("RequestInit: duplex option is required when sending a body.");
     // Last, because it uses up the body of `from`.
     super(!hasBody && from ? takeContent(from, false) : init.body, headers);

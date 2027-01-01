@@ -6,7 +6,7 @@
  */
 import { WasmEncoder } from "../emit/encoder.js";
 import { OP, TYPE } from "../emit/opcodes.js";
-import { readCustomSections } from "../emit/wasm-sections.js";
+import { MODULE_HEADER, readCustomSections } from "../emit/wasm-sections.js";
 import { ByteReader } from "./byte-reader.js";
 import { emitLinked, linkedExports } from "./emit.js";
 import { IMPORT_SPACES, layoutModules } from "./layout.js";
@@ -21,7 +21,8 @@ export interface LibraryHost {
   allocate(size: number): number;
 }
 
-type SelectFunction = (name: string, type: TypeSection) => boolean;
+/** The type is absent for an address in linear memory. */
+type SelectSymbol = (name: string, type?: TypeSection) => boolean;
 
 interface LoadedLibrary {
   readonly object: ParsedObject;
@@ -38,7 +39,7 @@ const HOST = "env";
 const DATA_ADDRESS = "GOT.mem";
 const FUNCTION_ADDRESS = "GOT.func";
 
-const EMPTY_MODULE = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+const EMPTY_MODULE = new Uint8Array(MODULE_HEADER);
 
 export class SharedLibraries {
   private readonly loaded: LoadedLibrary[] = [];
@@ -51,8 +52,8 @@ export class SharedLibraries {
     for (let place = 1; place < host.table.length; place++) this.places.set(host.table.get(place), place);
   }
 
-  /** Keep a table address for each selected function, including after the snapshot is restored. */
-  load(name: string, bytes: Uint8Array, select: SelectFunction): ReadonlyMap<string, number> {
+  /** Resolve exported data offsets and keep function addresses stable across snapshots. */
+  load(name: string, bytes: Uint8Array, select: SelectSymbol): ReadonlyMap<string, number> {
     const { memory, table } = this.host;
     const object = this.withOwnFunctions(parseObject(name, bytes));
     const size = sizeOf(bytes, name);
@@ -82,13 +83,24 @@ export class SharedLibraries {
       (exports[step] as (() => void) | undefined)?.();
     const variables = object.globals.map((_, index) => exports[variableName(index)] as WebAssembly.Global);
     this.loaded.push({ object, constants, variables });
-    return this.placeExports(object, exports, select);
+    return this.placeExports(object, exports, select, memoryBase, size.memory);
   }
 
-  private placeExports(object: ParsedObject, exports: WebAssembly.Exports, select: SelectFunction) {
+  private placeExports(
+    object: ParsedObject,
+    exports: WebAssembly.Exports,
+    select: SelectSymbol,
+    memoryBase: number,
+    size: number,
+  ) {
     const entries = new Map<string, number>();
     const first = object.imports.filter(({ kind }) => kind === FUNCTION).length;
+    const globals = object.imports.filter(({ kind }) => kind === GLOBAL).length;
     for (const { name: symbol, kind, index } of object.exports) {
+      if (kind === GLOBAL && index >= globals && !object.globals[index - globals]!.mutable && select(symbol)) {
+        const offset = (exports[symbol] as WebAssembly.Global).value >>> 0;
+        if (offset < size) entries.set(symbol, memoryBase + offset);
+      }
       if (kind !== FUNCTION || index < first) continue;
       const type = object.types[object.functions[index - first]!.typeIdx]!;
       if (select(symbol, type)) entries.set(symbol, this.place(exports[symbol] as () => void, symbol, object));
