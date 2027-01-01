@@ -3555,9 +3555,9 @@ document.querySelector("#account"); // null
               </summary>
               <div class="approach-faq-answer">
                 <p>
-                  No. The compiler emits pure WebAssembly with no JavaScript runtime, so a module runs in any runtime
-                  that supports WebAssembly GC: browsers, Node.js or Wasmtime. Files, the network and the DOM are
-                  reached through imports that the host provides; with
+                  No. The compiler emits pure WebAssembly with no JavaScript runtime, so a module runs in any
+                  WebAssembly 3.0 runtime, for example a current browser, Node.js or Wasmtime. Files, the network and
+                  the DOM are reached through imports that the host provides; with
                   <code>--target wasi</code>
                   the module reads and writes through WASI.
                 </p>

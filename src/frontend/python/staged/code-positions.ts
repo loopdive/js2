@@ -30,7 +30,8 @@ function positions(code: CodeObject) {
     const node = part as Node & { kind?: string };
     if (node.kind !== "class" && node.kind !== "function" && node.kind !== "lambda")
       for (const [key, child] of Object.entries(part)) if (key !== "position" && key !== "annotation") visit(child);
-    if (node.position && node.kind && !entries.has(node)) entries.set(node, entries.size * 2);
+    // An except clause is a line event even when it has no type expression.
+    if (node.position && (node.kind || "body" in node) && !entries.has(node)) entries.set(node, entries.size * 2);
   }
   visit(code.body);
   tables.set(code, entries);
@@ -41,22 +42,24 @@ export function instructionOffset(code: CodeObject, at: Node): number {
   return positions(code).get(at) ?? -1;
 }
 
-export function codePositions(run: Evaluator, code: CodeObject): Builtin {
+export function codePositions(run: Evaluator, code: CodeObject, name: "co_lines" | "co_positions"): Builtin {
   return {
     kind: "builtin",
-    name: "co_positions",
+    name,
     call: ({ values, keywords }, at) => {
-      if (values.length || keywords.size) return raise("TypeError", "code.co_positions() takes no arguments", at);
+      if (values.length || keywords.size) return raise("TypeError", "code." + name + "() takes no arguments", at);
       const nodes = Array.from(positions(code).keys());
-      const offset = code.sourceText === undefined ? undefined : byteOffset(code.sourceText);
+      const lines = name === "co_lines";
+      const offset = lines || code.sourceText === undefined ? undefined : byteOffset(code.sourceText);
       return counting(
         run,
-        "positions_iterator",
+        lines ? "line_iterator" : "positions_iterator",
         (index) => {
           const node = nodes[index];
           if (!node) return;
-          const end = endOf(node);
           const line = int(node.position.line);
+          if (lines) return tuple([int(index * 2), int((index + 1) * 2), line]);
+          const end = endOf(node);
           return tuple([
             line,
             end ? int(end.line) : line,

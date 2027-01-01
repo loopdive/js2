@@ -11,14 +11,14 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
 import { tableOf } from "../dynamic/number-memory-allocations.js";
-import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
+import { ARRAY_APPEND_HELPER, ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
 import { when } from "./proven-array-forms.js";
 import { growingArray } from "./proven-array-views.js";
 import { asLength, lengthInVector, numberKey, VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { MadeArray, SealedArray } from "./sealed-facts.js";
-import { CARRIER, FAR_NUMBERS, I32, type SealedShapes } from "./sealed-shapes.js";
+import { CARRIER, F64, FAR_NUMBERS, I32, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, emptyContent, newArrayStruct, numberOf } from "./sealed-values.js";
 
 /** What the lowering of the code around it supplies. */
@@ -43,7 +43,7 @@ export function arrayToFill(
   if (!array) {
     const value = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [length], irDynamic())!;
     const store = (index: IrValueId, element: IrValueId) =>
-      void builder.emitDynMemberSet(value, boxed(builder, index), boxed(builder, element), false);
+      void builder.emitCall(irRuntimeFuncRef(ARRAY_APPEND_HELPER), [value, index, boxed(builder, element)], F64);
     return { value, store };
   }
   const elements = arrayElements(builder, array, shapes);
