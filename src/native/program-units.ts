@@ -8,6 +8,7 @@ import { NativeBuildError } from "./clang.js";
 import { commandSources } from "./command-sources.js";
 import {
   type LlvmFunction,
+  canImportBody,
   declareFunction,
   declareVariable,
   defineFunction,
@@ -26,7 +27,7 @@ function imports({ functions, variables }: TranslatedModule, maxBody: number) {
   const names = functions.map((fn) => {
     const name = fn.head.slice(fn.head.indexOf("@"), fn.head.indexOf("("));
     declarations.set(name, declareFunction(fn));
-    if (fn.body.length <= Math.min(2048, maxBody) && !fn.head.includes("@fn__module_cold_chunk_")) small.set(name, fn);
+    if (canImportBody(fn, Math.min(2048, maxBody))) small.set(name, fn);
     return name;
   });
   for (const v of variables) declarations.set(v.name, declareVariable(v));
