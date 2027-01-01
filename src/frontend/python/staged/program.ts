@@ -23,6 +23,7 @@ import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
 import { marshalModule } from "./standard/marshal.js";
+import { statModule } from "./standard/stat.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
 import { structOps } from "./standard/struct-ops.js";
@@ -87,6 +88,13 @@ interface Setting {
   readonly firstPassAhead?: ReadonlySet<Node>;
   readonly parse?: (text: string) => readonly Statement[];
 }
+
+const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
+  ["gc", gcModule],
+  ["unicodedata", () => unicodeModule()],
+  ["marshal", marshalModule],
+  ["_stat", statModule],
+]);
 
 export function evaluation({
   find,
@@ -171,14 +179,7 @@ export function evaluation({
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
     if (!own && !definitionOf) {
-      const intrinsic =
-        name === "gc"
-          ? gcModule(run)
-          : name === "unicodedata"
-            ? unicodeModule()
-            : name === "marshal"
-              ? marshalModule(run)
-              : undefined;
+      const intrinsic = intrinsicModules.get(name)?.(run);
       if (intrinsic) {
         run.heap.set(run.modules, name, intrinsic);
         return intrinsic;

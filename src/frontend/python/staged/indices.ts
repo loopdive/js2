@@ -28,7 +28,7 @@ export function requireIndex(run: Evaluator, value: Value, at: Node, error?: str
 }
 
 /** CPython converts both C int and long to signed 32-bit values on WASI. */
-export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
+export function numericIndex(run: Evaluator, value: Value, at: Node, error?: string, what = "an index"): number {
   const x = requireIndex(run, value, at, error);
   if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
   return Number(x.value);

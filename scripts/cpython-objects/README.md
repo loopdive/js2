@@ -21,6 +21,15 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
 A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.
 
+## File modes
+
+Run `node scripts/cpython-objects/build-stat.mjs <cpython-3.14.6> <wasi-sdk-29>`
+from the repository root. Append `--check` to verify the generated kernel.
+The build pins `Modules/_stat.c` and compiles its method table, permission
+formatting and `stat_exec` against WASI's `sys/stat.h`. The bridge in `stat.c`
+accepts an unsigned 32-bit mode after Python index conversion. The evaluator
+loads the constants as signed C longs, including `SF_SETTABLE`.
+
 ## Instruction metadata
 
 Run `node scripts/cpython-objects/build-opcode.mjs <cpython-3.14.6> <wasi-sdk-29>`
