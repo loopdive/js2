@@ -56,7 +56,9 @@ committed; the table is on the coordination PR #8775):
 cut. None of them is in the C or the Rust front end: the two import `src/ir`,
 `src/frontend` and `src/shared/contracts`, and only the driver
 (`src/compiler/c-program.ts`, `src/compiler/rust-program.ts`) and Python's
-kernels (`src/frontend/python/staged/kernels.ts`) import them.
+kernels (`src/frontend/python/staged/kernels.ts`) import them. Since #10826
+Python's kernels are a file of the driver too (`src/compiler/python-kernels.ts`),
+so no front end imports another one.
 
 What a move costs elsewhere, same head: 103 of 293 scripts name `src/` paths,
 `scripts/compiler-boundaries.json` has 1,652 of them, and 4,480 of 7,264 test
@@ -141,7 +143,7 @@ were tried and dropped:
 
 ## Result
 
-Main `ff657ff22f` with the fix of #10849, plus this branch, 2027-01-01. The
+Main `c264bca38c` with the fix of #10849, plus this branch, 2027-01-01. The
 branch is based on the branch of #10849: the pre-push hook and the merge queue
 run each changed root test file, and `tests/issue-9561-rust-frontend.test.ts`,
 whose import lines change here, had a red case on main.
@@ -162,16 +164,20 @@ of the test262 runs as before (`scripts/manifest-version-only.mjs`).
 **Checks.**
 
 - Typecheck with TypeScript 5 and 7: no error.
-- Published package, `pnpm run build` on the base (main `ff657ff22f` with
-  #10849) and on the branch, sha256 of all 670 files of `dist/`: the 106 files
-  that are not declarations are identical. The six declarations of C that the
-  public API reaches (through Python's kernels) stand at
-  `dist/packages/frontend-c/`; three declarations differ, in four module names
-  that follow the new places. All 2,324 module names in the 564 published
-  declarations lead to a file of `dist/`, besides `typescript` and
+- Published package, `pnpm run build` on the base (main `c264bca38c` with
+  #10849) and on the branch, sha256 of every file of `dist/`: all 666 files
+  are identical, the 560 declarations among them. All 2,319 module names in
+  the declarations lead to a file of `dist/`, besides `typescript` and
   `node:worker_threads`, and no file names a private package.
-- Boundary inventory: valid. The 9 imports from `src/` into the two packages
-  are edges to an external package.
+- The same comparison one main earlier (`ff657ff22f`), when the public API
+  still reached the C front end through Python's kernels: of 670 files the 106
+  that are not declarations were identical, the six declarations of C stood at
+  `dist/packages/frontend-c/`, and three declarations differed, in four module
+  names that follow the new places. Since #10826 no declaration of a package
+  is published, so that half of `declaration-places.mjs` is held by its test
+  on a scratch root until the next package with public types moves.
+- Boundary inventory: valid. The 9 imports from `src/` into the two packages,
+  all in the driver (`src/compiler/`), are edges to an external package.
 - Tests, 20 files: 407 passed, 7 skipped, none failed. Among them the four C
   files, the Rust file, two Python files with C kernels,
   `tests/issue-10820-packages.test.ts` (14 cases, new),
@@ -186,6 +192,12 @@ agent ran. Own review of the whole diff against the plan's code-quality
 criterion: two local names in the move tool hid an import and a result field
 and were renamed; the guide gained the CI paths and the list of gates that
 still measure `src/` only. No finding left open.
+
+**Merges of main.** One conflict in a source file, when #10826 moved Python's
+kernels into the driver: main's file was taken as it is and the move tool,
+run again, wrote its five imports of the C front end from the new place. That
+is the second run that the guide describes for a branch that was open during
+a move.
 
 **Red on main, not touched here** (measured on `c8fd64c1f8`): two cases of
 `tests/issue-3518-identity-foundation-boundary`, five of
