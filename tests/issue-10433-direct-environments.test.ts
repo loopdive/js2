@@ -151,7 +151,7 @@ it("shares an identical capture list even without a cycle", async () => {
 
 it("a version of another function with the same captures does not make a function an object", async () => {
   const wat = await checkedWat(programs["a version beside a function with the same captures"]!);
-  expect(watFunctionNames(wat)).toContain("counted__closure_0$constant");
+  expect(watFunctionNames(wat)).toContain("counted__body_0__closure_0$constant");
   // The environment of `down` and the cell of `calls`, but no cell for `down` itself.
-  expect(watFunction(wat, "chain").match(/\bstruct\.new\b/g)).toHaveLength(2);
+  expect(watFunction(wat, "chain__body_0").match(/\bstruct\.new\b/g)).toHaveLength(2);
 });
