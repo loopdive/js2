@@ -11,7 +11,15 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { Activation } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
-import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
+import {
+  isNullish,
+  type Known,
+  mayBeNullish,
+  objectsOf,
+  only,
+  ownObjects,
+  type Type,
+} from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
 import type { ArrayTest } from "./proven-array-tests.js";
@@ -174,6 +182,8 @@ export interface SealedView {
   readonly callees: KnownCallees;
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
+  /** (#10771) Whether `name` is one of `oneRun` that only ever holds numbers. */
+  holdsOnlyNumbers(name: ts.Identifier): boolean;
 }
 
 export interface SealedFacts extends SealedView {
@@ -252,6 +262,11 @@ function factsWith(
 ): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
+
+  const inNumberGlobals = new Set<ts.Node | undefined>(
+    oneRun.filter(({ holdsNumber }) => holdsNumber).flatMap(({ declarations }) => declarations),
+  );
+  const holdsOnlyNumbers = (name: ts.Identifier): boolean => inNumberGlobals.has(known.declarationOf(name));
 
   const spreads = (node: ts.NewExpression): boolean => node.arguments?.some(api.isSpreadElement) === true;
 
@@ -334,7 +349,7 @@ function factsWith(
       getters: isRead ? running("get") : NONE_RUNS,
       setters: isStored ? running("set") : NONE_RUNS,
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
-      mayBeNullish: open !== undefined || [...types].some(isNullish),
+      mayBeNullish: open !== undefined || mayBeNullish({ types }),
     };
   };
   const accessUnder = (node: Access, key: string | undefined) => {
@@ -408,7 +423,7 @@ function factsWith(
     return {
       maker,
       callable,
-      mayBeNullish: [...known.expression(node.expression).types].some(isNullish),
+      mayBeNullish: mayBeNullish(known.expression(node.expression)),
       isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
       isTemporary: temporary.has(instance),
@@ -476,6 +491,7 @@ function factsWith(
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
+      holdsOnlyNumbers,
       callees: knownCallees(known, here),
     };
   };

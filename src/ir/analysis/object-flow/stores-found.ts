@@ -13,7 +13,7 @@ import { SHORT_CIRCUIT } from "../../../shared/short-circuit-operators.js";
 import { ts as api } from "../../../ts-api.js";
 import { isAssignmentPattern, isAssignmentPatternPart, isPlainAssignment } from "../../bindings/assignment-patterns.js";
 import { isInside } from "../loop-shape.js";
-import { type Parts, partsOf } from "./first-calls.js";
+import { type Phases, phasesOf } from "./first-calls.js";
 import type { Local } from "./locals.js";
 import { runsApart } from "./start-up.js";
 
@@ -148,10 +148,10 @@ class Walk {
   code({ parameters, body }: ts.FunctionLikeDeclaration): void {
     const start = this.#parameters(parameters, AT_FIRST);
     if (!body || !api.isBlock(body)) this.#after(body, start);
-    else this.#statements(partsOf(body), start);
+    else this.#statements(phasesOf(body), start);
   }
 
-  #statements({ functions, quiet, others }: Parts, start: Stores): void {
+  #statements({ functions, quiet, others }: Phases, start: Stores): void {
     const kept: Run[] = [];
     this.#kept = kept;
     this.#each(functions, AT_FIRST);
@@ -337,7 +337,7 @@ const runsLater = (node: ts.Node): node is LaterCode =>
 
 const isForEach = (node: Loop): node is ForEach => api.isForInStatement(node) || api.isForOfStatement(node);
 
-/** What runs in part or at another time: the rest of an optional chain, the fields of a class. */
+/** What runs in part or at another time: the rest of an optional chain, the static blocks and fields of a class. */
 const mayNotRun = (node: ts.Node): boolean => runsApart(node) || api.isOptionalChain(node);
 
 /** The labels of `statement` itself: those of a loop stand right around it. */

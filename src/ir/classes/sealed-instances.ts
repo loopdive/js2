@@ -186,6 +186,7 @@ export interface SealedSites {
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
   isInitialized: SealedView["isInitialized"];
+  holdsOnlyNumbers: SealedView["holdsOnlyNumbers"];
   readonly callees: SealedView["callees"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
@@ -304,6 +305,7 @@ export function sealedSites(
     },
     constantOf: facts.constantOf,
     isInitialized: facts.isInitialized,
+    holdsOnlyNumbers: facts.holdsOnlyNumbers,
     callees: facts.callees,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);

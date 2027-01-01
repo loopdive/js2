@@ -32,7 +32,7 @@ export function namesOfOneRun(known: KnownTypes, layouts: Pick<SealedLayouts, "t
   const sources = [...known.sources];
   return [
     ...sources
-      .flatMap((source) => nodesOf(source, isFunctionOfOneRun(known)))
+      .flatMap((source) => nodesOf(source, (node) => isFunctionOfOneRun(node, known)))
       .flatMap((fn) => namesIn(fn, known, layouts)),
     ...sources.flatMap((source) => nodesOf(source, api.isClassExpression)).flatMap((node) => ownName(node, known)),
   ];
@@ -58,7 +58,7 @@ function namesIn(
 /** The name of the class expression where its code uses it, but not before the class is there. */
 function ownName(node: ts.ClassExpression, known: KnownTypes): readonly NameOfOneRun[] {
   const { name } = node;
-  if (!name || hasDecorators(node) || !runsOneTime(node, known)) return [];
+  if (!name || hasDecorators(node) || !isInOneRun(node, known)) return [];
   const uses = nodesOf(node, (each) => api.isIdentifier(each) && each !== name && known.declarationOf(each) === node);
   const isEarly = (use: ts.Node): boolean => classDefinitionParts(node).some((part) => isInside(use, part));
   return uses.length > 0 && !uses.some(isEarly)
@@ -68,21 +68,19 @@ function ownName(node: ts.ClassExpression, known: KnownTypes): readonly NameOfOn
 
 /** Whether there is one binding of each function that is a statement of `node`. */
 export const isScopeOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
-  api.isSourceFile(node) || isFunctionOfOneRun(known)(node.parent);
+  api.isSourceFile(node) || isFunctionOfOneRun(node.parent, known);
 
 /** (#10754) Whether there is one class of the text. */
 export const isClassOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
-  isTopLevelClass(node) || (api.isClassExpression(node) && runsOneTime(node, known));
+  isTopLevelClass(node) || (api.isClassExpression(node) && isInOneRun(node, known));
 
 type FunctionOfOneRun = (ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration) & { readonly body: ts.Block };
 
-/** (#10771) `isSingle`: also the code of a module that a bundler puts into a function. */
-const isFunctionOfOneRun =
-  (known: KnownTypes) =>
-  (node: ts.Node): node is FunctionOfOneRun =>
-    isOnlyCalledInPlace(node)
-      ? runsOneTime(callInPlace(node)!, known)
-      : isFunctionValue(node) && !!node.body && api.isBlock(node.body) && known.flow.isSingle(node);
+/** (#10771) `isCodeRunOnce`: also the code of a module that a bundler puts into a function. */
+function isFunctionOfOneRun(node: ts.Node, known: KnownTypes): node is FunctionOfOneRun {
+  if (isOnlyCalledInPlace(node)) return isInOneRun(callInPlace(node)!, known);
+  return isFunctionValue(node) && !!node.body && api.isBlock(node.body) && known.flow.isCodeRunOnce(node);
+}
 
 const isFunctionValue = (node: ts.Node): node is ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration =>
   api.isFunctionExpression(node) ||
@@ -90,12 +88,12 @@ const isFunctionValue = (node: ts.Node): node is ts.FunctionExpression | ts.Arro
   (api.isMethodDeclaration(node) && api.isObjectLiteralExpression(node.parent));
 
 /** Whether the code at `node` runs once at most: in no loop, and in no function or class but such functions. */
-function runsOneTime(node: ts.Node, known: KnownTypes): boolean {
+function isInOneRun(node: ts.Node, known: KnownTypes): boolean {
   const around = api.findAncestor(
     node.parent,
     (at) => api.isFunctionLike(at) || api.isClassLike(at) || api.isIterationStatement(at, false),
   );
-  return around === undefined || isFunctionOfOneRun(known)(around);
+  return around === undefined || isFunctionOfOneRun(around, known);
 }
 
 /** (#10771) Also a name of a pattern, as in `var { A } = load();`. */

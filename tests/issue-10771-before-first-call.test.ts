@@ -46,6 +46,18 @@ const EARLY: readonly (readonly [what: string, body: string])[] = [
     `var First = class { static is() { return typeof Late; } static { hold.push(this.is()); } }; ${LATE} return hold[0] + First.is();`,
   ],
   [
+    "a static field that makes one by the class's own name",
+    "var First = class _First { constructor() { this.v = late; } static one = new _First(); }; var late = n; return First.one.v + `,${new First().v}`;",
+  ],
+  [
+    "a static field that makes one of a declared class",
+    "class First { constructor() { this.v = late; } static one = new First(); } var late = n; return First.one.v + `,${new First().v}`;",
+  ],
+  [
+    "a static block with the class's own name",
+    `var First = class _First { static is() { return typeof Late; } static { hold.push(_First.is()); } }; ${LATE} return hold[0] + First.is();`,
+  ],
+  [
     "a computed name",
     `var First = class { static is() { return typeof Late; } }; var Other = class { [First.is()]() { return 1; } }; ${LATE} return Object.getOwnPropertyNames(Other.prototype).join();`,
   ],

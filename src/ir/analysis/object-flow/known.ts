@@ -128,6 +128,7 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
   ...LEADING_TEXTS.keys(),
 ]);
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
+export const mayBeNullish = ({ types }: Pick<Known, "types">): boolean => [...types].some(isNullish);
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
 export const isNumber = (type: Type): boolean => type === "number" || isWhole(type);
 export const isWhole = (type: Type): boolean => type === "int32" || type === "whole";

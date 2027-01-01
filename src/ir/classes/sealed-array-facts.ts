@@ -4,7 +4,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, type Known } from "../analysis/object-flow/known.js";
+import { type Known, mayBeNullish } from "../analysis/object-flow/known.js";
 import { takenApart } from "../analysis/object-flow/pattern-parts.js";
 import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
@@ -18,7 +18,6 @@ export function sealedArraysAt(
   { accesses, parts, calls }: Places,
   here: <A extends unknown[], V>(ask: (...of: A) => V) => (...of: A) => V,
 ): SealedArrays {
-  const mayBeNullish = ({ types }: Known): boolean => [...types].some(isNullish);
   const arrayOf = (value: Known): SealedArray | undefined => {
     const kind = arrays.kindOf(value);
     if (!kind || kind.form === "typed") return undefined;

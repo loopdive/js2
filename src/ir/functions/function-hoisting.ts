@@ -91,7 +91,7 @@ export function bodyVarBinding(
 
 type HomeResolver = Pick<IrFromAstResolver, "createsFunctionObjects" | "oneRunHome">;
 
-/** (#9658) Whether the `var` is one of a function that runs once, whose entry has set the global that holds it. */
+/** (#9658) Whether the `var` is one of a function that runs once, with a global that holds it. */
 function livesInGlobal(declaration: ts.VariableDeclaration | BindingLeaf, resolver: HomeResolver | undefined): boolean {
   const { name } = declaration;
   const list = bindingDeclarationList(declaration);

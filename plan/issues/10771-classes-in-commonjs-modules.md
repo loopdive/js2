@@ -48,9 +48,11 @@ One question per module, each asked by several older rules:
   `stores-found.ts` used to say that a function reads what is there when it is made, so a class that another one above it
   uses counted as possibly undefined. It now reads what is there when the first function can run.
 - `start-up.ts`: `(() => { … })()` is start-up code as `(function () { … })()` is. esbuild's format `iife` writes that.
-- `names-of-one-run.ts`: also the names of a pattern (`var { Vec } = require_vec()`), and numbers, in a typed global.
+- `names-of-one-run.ts`: also the names of a pattern (`var { Vec } = require_vec()`), and numbers, in a typed global. The
+  facts count values, and the lowering can have the number as a dynamic value: `stores-into-proven.ts` converts it.
 - `sealed-facts.ts`: `new` of a class that may be missing is a direct call behind a test (`mayBeNullish`), as method calls are.
 - `sealed-callables.ts`: a class with neither fields nor a constructor runs that of its parent. `new` of it was dynamic.
+  A property name that a class uses is no name from around it (`isFromAround`).
 - `conversions.ts`, `listed-names.ts`: `Object.getPrototypeOf` and `getOwnPropertyDescriptor` hand out nothing that an object
   holds, and a number has no names. esbuild's `__toESM` and `__esm` need both.
 - Done when bundles of esbuild (plain, minified, as an ECMAScript module) have the structs of the same program without a
@@ -71,9 +73,25 @@ Time in ms on the unchanged bundles of runtimes.js.org, best of two runs, 2027-0
 | deltablue  |    369 | 121 |          101 |
 | mandelbrot |    138 | 134 |          141 |
 
-The geometric mean against V8 falls from 10.7 to 2.1 times. What is left is no longer the proof of classes: havlak, json
-and richards spend their time in arrays of objects and in `Map`-like containers that the programs write themselves.
+The geometric mean against V8 falls from 10.7 to 2.1 times.
 
-Tests: `tests/issue-10771-commonjs-modules.test.ts` (bundles of esbuild, 16 programs that try to run a module twice, both
-helpers that esbuild has had, heirs without code) and `tests/issue-10771-before-first-call.test.ts` (27 ways to get to a
-function before the class it uses is there, each in a plain function and in a module).
+Tests: `tests/issue-10771-commonjs-modules.test.ts` (bundles of esbuild, 24 programs that try to run a module twice, both
+helpers that esbuild has had, heirs without code), `tests/issue-10771-before-first-call.test.ts` (30 ways to get to a
+function before the class it uses is there, each in a plain function and in a module) and
+`tests/issue-10771-numbers-in-globals.test.ts` (25 ways to store a number, or something else, each in both settings).
+
+## Review
+
+A reviewer without the author's context ran about 190 programs, 2027-01-01. Four faults, all fixed and in the tests:
+
+1. A number in a typed global did not compile where the lowering had it as a dynamic value (`list.length`,
+   `"…".split(" ").length`, a pattern, a `for … of`). Every store into such a name now converts.
+2. A class's own name was not counted as a way to its code: `var A = class _A { static one = new _A() }` runs the
+   constructor before the statements below.
+3. A helper that runs other code between its test and its store (`mod || (before(), run(…))`) let a module run twice. The
+   call must now be the first thing that is evaluated behind the operator.
+4. `throw mod = 0, report(e)` runs code after the module may run again. Only names of the caught exception pass now.
+
+Quality: two stores into globals became one (`storeIdentifierWrite`), `mayBeNullish` replaces four copies, a name of a list
+is found by `nameInList` alone, a cast and stale comments are gone, and names that said the same in several ways are one.
+Kept: the state `#kept` in `stores-found.ts`, because classes and functions nest in the statements that the walk visits.

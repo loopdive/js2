@@ -54,12 +54,12 @@ export interface TurnContext extends Run {
 
 export type Context = CallContext | TurnContext;
 
-/** What runs once. */
+/** What runs once at most. */
 export interface Runs {
-  /** Whether the call of the context runs its function once. */
+  /** Whether the call of the context does so with its function. */
   isRunOnce(context: CallContext): boolean;
-  /** (#10771) Whether `code` runs once at most, whatever calls it. */
-  isSingle(code: ts.Node): boolean;
+  /** (#10771) Whether `code` does, whatever calls it. */
+  isCodeRunOnce(code: ts.Node): boolean;
 }
 
 /** Of how many turns of one loop, over all calls around it, the analysis keeps apart what they do. */
@@ -201,7 +201,7 @@ export class Contexts {
         }
         return runs.isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, runs));
       }
-      if (runsApart(at) && !(isOnlyCalledInPlace(at) && runsInOrder(at.body))) return runs.isSingle(at);
+      if (runsApart(at) && !(isOnlyCalledInPlace(at) && runsInOrder(at.body))) return runs.isCodeRunOnce(at);
     }
     return true;
   }

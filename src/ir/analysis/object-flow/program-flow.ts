@@ -123,7 +123,7 @@ export class ProgramFlow implements Machine {
     keysAt: BuiltIns["keysAt"],
     refine: (node: ts.Node, value: Known) => Known,
     /** (#10771) Whether the code runs once at most. */
-    readonly isSingle: (code: ts.Node) => boolean,
+    readonly isCodeRunOnce: (code: ts.Node) => boolean,
     private readonly isScript: boolean,
     /** (#9591) An access in the program's own code finds no built-in under a key that it does not spell (#9190). An audit asks itself. */
     private readonly guardsKeys: boolean,
@@ -187,7 +187,7 @@ export class ProgramFlow implements Machine {
 
   /** Whether `node` gets here once in the program: what it creates or binds is one. */
   isOnlyOne(node: ts.Node): boolean {
-    return this.contexts.isOnlyOne(node, { isRunOnce: this.functions.isRunOnce, isSingle: this.isSingle });
+    return this.contexts.isOnlyOne(node, { isRunOnce: this.functions.isRunOnce, isCodeRunOnce: this.isCodeRunOnce });
   }
 
   #site(at: ts.Node | string): object | string {

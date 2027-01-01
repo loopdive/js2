@@ -34,12 +34,11 @@ export function callInPlace(fn: ts.Expression): ts.CallExpression | undefined {
 type CalledInPlace = (ts.FunctionExpression | ts.ArrowFunction) & { readonly body: ts.Block };
 
 /** Whether that call runs the statements of `node` at once, and nothing else can call the function. */
-export const isOnlyCalledInPlace = (node: ts.Node): node is CalledInPlace =>
-  (api.isFunctionExpression(node) ? !usesArguments(node) : api.isArrowFunction(node) && api.isBlock(node.body)) &&
-  isPlainAndCalled(node as CalledInPlace);
-
-const isPlainAndCalled = (fn: CalledInPlace): boolean =>
-  !fn.name && !fn.asteriskToken && !fn.modifiers?.length && callInPlace(fn) !== undefined;
+export function isOnlyCalledInPlace(node: ts.Node): node is CalledInPlace {
+  if (!(api.isFunctionExpression(node) || api.isArrowFunction(node)) || !api.isBlock(node.body)) return false;
+  const isPlain = !node.name && !node.asteriskToken && !node.modifiers?.length;
+  return isPlain && callInPlace(node) !== undefined && !(api.isFunctionExpression(node) && usesArguments(node));
+}
 
 /** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
 const usesArguments = ({ parameters, body }: ts.FunctionExpression): boolean =>

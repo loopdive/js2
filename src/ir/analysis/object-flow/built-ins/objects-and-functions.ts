@@ -7,7 +7,7 @@ import {
   BOOLEAN,
   From,
   isNothing,
-  isNullish,
+  mayBeNullish,
   join,
   keep,
   type Known,
@@ -99,7 +99,7 @@ function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: 
   const given = ACCESSORS.map((accessor) => machine.read(descriptor, accessor, at));
   // `undefined` takes away the accessor that was there.
   const named = given.filter((_, index) => objectsOf(descriptor).some((each) => offersAbove(each, ACCESSORS[index]!)));
-  const isCertain = named.length > 0 && !named.some(({ types, open }) => open || [...types].some(isNullish));
+  const isCertain = named.length > 0 && !named.some((each) => each.open || mayBeNullish(each));
   for (const object of machine.outside.changed(target, key))
     if (typeof key !== "string") object.freeze();
     else {

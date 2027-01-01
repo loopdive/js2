@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10771: the classes of a module that a bundler puts into a function are known as those at the top of a file are. */
 import { build } from "esbuild";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 import { agrees, engineAnswerOf, programOf, run } from "./helpers/sealed-programs.js";
 
 const TIMEOUT = { timeout: 120_000 };
@@ -135,7 +137,43 @@ const PROGRAMS: readonly (readonly [what: string, code: string])[] = [
     "gets its state from the caller",
     `var load = cjs({ "a"(exports) { ${COUNTED} } }, { exports: { next() { return "given"; } } }); see(load().next());`,
   ],
+  [
+    "counts with what its first run found",
+    `var load = cjs({ "a"(exports) { var words = "a b c".split(" "); var size = words.length, seen = 0; var Item = class { constructor(v) { this.v = v; } };
+       exports.add = function (list) { seen += list.length; return new Item(seen + size).v; }; } });
+     see(load().add([1, 2])); see(load().add("x y".split(" ")));`,
+  ],
   ["is a generator", `var load = cjs({ *"a"(exports) { ${COUNTED} yield 1; } }); see(typeof load().next); see(runs);`],
+];
+
+/** What the program prints until an exception ends it. */
+async function printedBy(source: string): Promise<readonly string[]> {
+  const { success, binary } = await compile(source, {
+    fileName: "module.js",
+    allowJs: true,
+    target: "wasi",
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+  });
+  expect(success).toBe(true);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const { instance } = await instantiateOnWasi(binary as BufferSource);
+    expect(() => (instance.exports._start as () => void)()).toThrow();
+    return log.mock.calls.map(([line]) => String(line));
+  } finally {
+    log.mockRestore();
+  }
+}
+
+const RUN = "run((mod = { exports: {} }).exports, mod)";
+
+/** Helpers that run other code after they have looked at their state, and before they change it. */
+const BETWEEN: readonly (readonly [what: string, helper: string])[] = [
+  ["calls a function first", `mod || (before(), ${RUN})`],
+  ["passes the call on", `mod || two(before(), ${RUN})`],
+  ["puts it into an array", `mod || [before(), ${RUN}]`],
+  ["puts it into a text", `mod || \`\${box}\${${RUN}}\``],
+  ["asks for more", `mod || (box.go && ${RUN})`],
 ];
 
 describe("#10771 the code of a module that", TIMEOUT, () => {
@@ -147,6 +185,25 @@ describe("#10771 the code of a module that", TIMEOUT, () => {
       programOf(`${SHORT} var runs = 0; var load = cjs((exports) => { ${COUNTED} }); see(load().next()); see(load().next()); see(runs);
         var again = (exports) => { ${COUNTED} }; var one = cjs(again), two = cjs(again); see(one().next()); see(two().next()); see(one().next()); see(runs);`),
     );
+  });
+  it.each(BETWEEN)("runs twice, since the helper %s", async (_, helper) => {
+    await agrees(
+      programOf(`var runs = 0, kept, depth = 0; function before() { if (depth++ < 1) kept = load(); return ""; } function two(a, b) { return b; }
+        var box = { get go() { before(); return true; }, toString: before };
+        var cjs = (run, mod) => () => (${helper}, mod.exports);
+        var load = cjs((exports) => { see(typeof n); ${COUNTED} });
+        var last = load(); see(last.next()); see(kept.next()); see(last.next()); see(kept.next()); see(runs);`),
+    );
+  });
+  it("runs again while its exception ends the program", async () => {
+    const MODULE = `{ "a"(exports) { console.log("run " + typeof n); var n = 0; var Item = class { constructor() { this.n = ++n; } };
+      exports.next = function () { return new Item().n; }; if (runs++ < 1) throw new Error("first"); } }`;
+    const REPORTS = AGAIN.replace("throw mod = 0, e", "throw mod = 0, report(e)");
+    for (const ends of [
+      `${AGAIN} var load = cjs(${MODULE}); try { load(); } catch (e) { throw new Error("item " + load().next() + load().next()); }`,
+      `${REPORTS} function report(e) { return new Error(e.message + load().next()); } var load = cjs(${MODULE}); load();`,
+    ])
+      expect(await printedBy(`var runs = 0; ${ends}`)).toEqual(["run undefined", "run undefined"]);
   });
   it("is an ECMAScript module", async () => {
     await agrees(

@@ -10,8 +10,8 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { hasDecorators, isStaticElement } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 
-/** The parts of a body in the order in which they run. */
-export interface Parts {
+/** The statements of a body in the order in which they run. */
+export interface Phases {
   /** Its function declarations, there from the start. */
   readonly functions: readonly ts.FunctionDeclaration[];
   /** What comes before the first statement that can call a function of the body, or lets other code have one. */
@@ -19,23 +19,23 @@ export interface Parts {
   readonly others: readonly ts.Statement[];
 }
 
-const known = new WeakMap<ts.Block, Parts>();
+const phases = new WeakMap<ts.Block, Phases>();
 
-export function partsOf(body: ts.Block): Parts {
-  if (!known.has(body)) known.set(body, split(body.statements));
-  return known.get(body)!;
+export function phasesOf(body: ts.Block): Phases {
+  if (!phases.has(body)) phases.set(body, split(body.statements));
+  return phases.get(body)!;
 }
 
-function split(statements: readonly ts.Statement[]): Parts {
+function split(statements: readonly ts.Statement[]): Phases {
   const functions = statements.filter(api.isFunctionDeclaration);
   const inOrder = statements.filter((statement) => !api.isFunctionDeclaration(statement));
   const holders = new Holders(functions);
-  const first = inOrder.findIndex((statement) => !holders.keep(statement));
-  const end = first < 0 ? inOrder.length : first;
+  let end = 0;
+  while (end < inOrder.length && holders.passBehind(inOrder[end]!)) end += 1;
   return { functions, quiet: inOrder.slice(0, end), others: inOrder.slice(end) };
 }
 
-/** The names of the body that may hold a function of its own, or an object with one. */
+/** The names that may hold a function of the body, or an object with one. */
 class Holders {
   readonly #names = new Set<string>();
 
@@ -43,16 +43,16 @@ class Holders {
     for (const { name } of functions) this.#names.add(name!.text);
   }
 
-  /** Whether the functions of the body stay in its variables while `statement` runs. */
-  keep(statement: ts.Statement): boolean {
-    if (api.isClassDeclaration(statement)) return this.#declares(statement, statement);
+  /** Adds the names that `statement` gives such a value; answers false if it can run or hand out one. */
+  passBehind(statement: ts.Statement): boolean {
+    if (api.isClassDeclaration(statement)) return this.#declare(statement, statement);
     if (!api.isVariableStatement(statement)) return !this.#mentions(statement);
     return statement.declarationList.declarations.every((declaration) =>
-      this.#declares(declaration, declaration.initializer),
+      this.#declare(declaration, declaration.initializer),
     );
   }
 
-  #declares({ name }: ts.NamedDeclaration, value: ts.Node | undefined): boolean {
+  #declare({ name }: ts.NamedDeclaration, value: ts.Node | undefined): boolean {
     if (!value || !this.#mentions(value)) return !this.#mentions(name!);
     if (!api.isIdentifier(name!) || !this.#onlyHolds(value)) return false;
     this.#names.add(name.text);
@@ -66,6 +66,8 @@ class Holders {
     if (api.isObjectLiteralExpression(node)) return node.properties.every((each) => this.#isPlain(each));
     if (!api.isClassLike(node))
       return api.isIdentifier(node) || api.isFunctionExpression(node) || api.isArrowFunction(node);
+    // Its static fields and blocks can use the class by this name.
+    if (node.name) this.#names.add(node.name.text);
     const [heritage] = node.heritageClauses ?? [];
     const isStill = !heritage || heritage.types.every(({ expression }) => this.#onlyHolds(expression));
     return isStill && !hasDecorators(node) && node.members.every((each) => this.#isPlain(each));
