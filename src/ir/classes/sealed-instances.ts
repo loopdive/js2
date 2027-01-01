@@ -48,7 +48,6 @@ import {
   type MemberSite,
   MissingMember,
   NamedMembers,
-  prototypeSlot,
   type SealedHomes,
   SealedMember,
 } from "./sealed-members.js";
@@ -256,7 +255,7 @@ export function sealedSites(
     const indexed = facts.indexed.get(node);
     if (indexed) {
       const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
-      return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
+      return new IndexedInstance(shapes, indexed.receivers, new Map(fields), indexed.isAny);
     }
     const absent = facts.absentReads.get(node);
     if (absent !== undefined) return new AbsentMember(absent);

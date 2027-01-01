@@ -426,7 +426,7 @@ export class ProgramFlow implements Machine {
       const isPrototype =
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.addPrototype(value);
-      if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
+      if (isIndex(key) && object.isTypedArray) this.conversions.addOperands(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
       else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
       // Unknown code that the language calls there can use any name.

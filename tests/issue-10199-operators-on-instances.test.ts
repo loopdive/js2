@@ -109,14 +109,20 @@ describe("#10199 an operator on an instance", () => {
       `out.push("" + p, p < 4);`,
       `P.prototype.join = function () { return "j" + this.x; }; P.prototype.toString = Array.prototype.toString;`,
     ),
-    "`Symbol.toPrimitive`": program(
-      `out.push("" + p, p < 4, \`\${p}\`);`,
-      `P.prototype[Symbol.toPrimitive] = function (hint) { return hint + this.x; };`,
-    ),
     "right of `in`": program(`out.push("x" in p);`, TEXT),
   };
   for (const [name, source] of Object.entries(ordinary))
     it(`${name}: no struct, the same answer`, () => check(source, []));
+
+  // (#10886)
+  it("`Symbol.toPrimitive`: a struct", () =>
+    check(
+      program(
+        `out.push("" + p, p < 4, \`\${p}\`);`,
+        `P.prototype[Symbol.toPrimitive] = function (hint) { return hint + this.x; };`,
+      ),
+      ["P"],
+    ));
 
   /** A method that some of the values have from the language. */
   const calls: Record<string, string> = {
