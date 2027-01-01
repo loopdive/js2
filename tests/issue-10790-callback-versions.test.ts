@@ -141,11 +141,14 @@ describe("#10790 versions for callbacks", { timeout: 240_000 }, () => {
     expect(versions.map((name) => name.replace(/__.*/, "")).sort()).toEqual(["each", "each", "reduce"]);
   });
 
-  it("few versions of a big function", async () => {
+  it.each(["big", "wrap"])("few versions of a big function (%s)", async (called) => {
     const steps = Array.from({ length: 24 }, (_, i) => `t += show(list[k] + ${i});`).join(" ");
     const big = `function big(list, f) { let t = ""; for (let k = 0; k < list.length; k++) { f(list[k]); ${steps} } return t; }`;
-    const calls = Array.from({ length: 40 }, (_, i) => `s += big(N, (x) => { s += x * ${i}; });`).join(" ");
-    const versions = await versionsIn(`let s = ""; ${calls} return s;`, big);
+    const calls = Array.from({ length: 40 }, (_, i) => `s += ${called}(N, (x) => { s += x * ${i}; });`).join(" ");
+    const helpers = `${big} function wrap(list, f) { return big(list, f); }`;
+    const versions = (await versionsIn(`let s = ""; ${calls} return s;`, helpers)).filter((name) =>
+      name.startsWith("big"),
+    );
     expect(versions.length).toBeGreaterThan(0);
     expect(versions.length).toBeLessThan(40);
   });

@@ -24,6 +24,8 @@ function searchKey(list, wanted, key, compare, offset) {
 function sum(list, f) { let s = 0; for (let k = 0; k < list.length; k++) s += f ? f(list[k], k) : list[k]; return s; }
 function asks(list, f) { let s = typeof f === "function" ? "f" : "-"; for (let k = 0; k < list.length; k++) if (f) s += f(list[k]); return s; }
 function down(list, f, n) { let s = sum(list, f); return n > 0 ? s + down(list, f, n - 1) : s; }
+function pair(list, f, g) { let s = 0; for (let k = 0; k < list.length; k++) s += f(list[k]) * g(list[k]); return s; }
+function beside(list, f) { const by = list.length; return pair(list, (x) => x * by, f) + pair(list, f, isOdd); }
 function idOf(x) { return x.id; }
 function compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function isOdd(x) { return x % 2 === 1; }
@@ -41,6 +43,7 @@ const PASSED: readonly (readonly [name: string, body: string])[] = [
     "literals handed on",
     "let n = 0; return search(O, { id: 7 }, (x) => { n++; return x.id; }, (a, b) => a - b) + ':' + n;",
   ],
+  ["handed on beside others", "const by = 2; return beside(L, (x) => x + by) + ':' + beside(L, isOdd);"],
   ["a name and a literal", "const by = L.length; return search(O, { id: 2 }, idOf, (a, b) => (a - b) * by);"],
   [
     "a variable that changes",

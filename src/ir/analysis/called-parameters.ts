@@ -26,7 +26,7 @@ export class CalledParameters {
   readonly #known = new Map<IrFunction, readonly (CalledParameter | undefined)[]>();
 
   constructor(
-    readonly units: ReadonlyMap<IrUnitId, IrFunction>,
+    private readonly units: ReadonlyMap<IrUnitId, IrFunction>,
     private readonly canHaveVersions: (fn: IrFunction) => boolean,
   ) {}
 

@@ -49,7 +49,7 @@ helpers, the dispatcher and the callbacks are about a quarter of its time.
   - `f !== undefined`, `f ? …`, `typeof f === "function"` become constants in it (`answerForFunction`, which `scalar-records.ts` uses too);
   - a declaration without captures needs no argument; one with captures is passed as its closure, and the version calls its function directly;
   - a version calls the versions of what it hands on, and passes functions itself, for which there are versions again;
-  - the limit counts instructions instead of versions: 4,800 per function or 1 % of the program.
+  - the limit counts instructions instead of versions: 4,800 per function or 1 % of the program, counted for a helper that a version hands on to as well.
 - No version: the callback reads how it was called, also where the value of a declaration only calls the function that does; it has more
   parameters than the call has arguments; the helper is a closure itself.
 
@@ -65,5 +65,10 @@ ns per element or step, best of three runs on 2027-01-01, native x64, in a progr
 | --- | --- | --- | --- |
 | `some(list, (t) => t.id === id)` | 18.9 | 12.3 | 8.8 |
 | `binarySearch(list, value, getTypeId, compareValues)` | 31.1 | 23.8 | 18.8 |
+
+In tsc 1,448 functions are made, 209,000 of 4.3 million instructions (5 %); the pass takes 5 s of a compile of about 20 minutes.
+
+An independent review ran about 70 programs on both backends without a wrong answer. Its findings are fixed: the limit could be passed by
+handing on, a callback handed on beside a literal got half a version, and two modules had the same test.
 
 Tests: `tests/issue-10817-named-callbacks.test.ts`, `tests/issue-10790-callback-versions.test.ts`.

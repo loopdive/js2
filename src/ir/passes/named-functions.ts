@@ -2,9 +2,8 @@
 /** (#10817) Which reads of variables answer the function of a declaration, as nothing else is ever stored there. */
 import { functionContents } from "../analysis/function-contents.js";
 import { throughCarriers } from "../analysis/value-calls.js";
-import { initializesFunction } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrClosureNew, IrValueId } from "../core/nodes.js";
-import { ClosureUses, declarationsAtEntry } from "./closure-uses.js";
+import { ClosureUses, declarationsAtEntry, preparesDeclarations } from "./closure-uses.js";
 
 type FunctionsRead = ReadonlyMap<IrValueId, IrInstrClosureNew>;
 
@@ -66,15 +65,8 @@ function functionsInGlobals(
   return new Map([...declared].filter(([id]) => stores.get(id) === 2 && !exported.has(id)));
 }
 
-const DECLARING: ReadonlySet<IrInstr["kind"]> = new Set([
-  "const",
-  "string.const",
-  "global.set",
-  "closure.new",
-  "coerce.to_externref",
-]);
-
 const declares = (instr: IrInstr): boolean =>
-  DECLARING.has(instr.kind) ||
-  initializesFunction(instr) ||
-  (instr.kind === "intrinsic" && instr.id === "js.value.undefined");
+  instr.kind === "global.set" ||
+  instr.kind === "closure.new" ||
+  instr.kind === "coerce.to_externref" ||
+  preparesDeclarations(instr);

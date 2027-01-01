@@ -118,7 +118,7 @@ class CallbackVersions {
       const callee = ofCallee(this.#units, call);
       const passed = callee && this.#argumentsOf(call, callee, names);
       if (!passed || ![...passed.keys()].some((position) => this.#parameters.of(callee)[position]!.inLoop)) continue;
-      if (!this.#versions.has(keyOf(callee, passed)) && !this.#hasRoom(callee)) continue;
+      if (!this.#versions.has(keyOf(callee, passed)) && !this.#hasRoom(callee, [...passed.keys()])) continue;
       this.#versionFor(callee, passed);
       versions.set(call, passed);
     }
@@ -127,22 +127,8 @@ class CallbackVersions {
     const blocks = rewriteBlocks(fn, (instr, out) => {
       const passed = versions.get(instr);
       if (!passed) return void out.push(instr);
-      const typed = [...passed].map(([position, argument]): [number, Passed] => {
-        const { callback, values, isGeneral } = argument;
-        if (callback.called && callback.creation.alloc !== undefined) this.callbacks.add(callback.creation.alloc);
-        if (!isGeneral) return [position, argument];
-        const { type } = callback.params[0]!;
-        const closure = fresh.next();
-        out.push({
-          kind: "coerce.from_externref",
-          value: values[0]!,
-          result: closure,
-          resultType: type,
-          site: instr.site,
-        });
-        return [position, { callback, values: [closure] }];
-      });
-      out.push(this.#ofVersion(instr as IrInstrCall, new Map(typed)));
+      const typed = new Map([...passed].map(([at, argument]) => [at, asClosure(argument, fresh, instr, out)]));
+      out.push(this.#ofVersion(instr as IrInstrCall, typed));
     });
     return { ...fn, blocks, valueCount: fresh.valueCount };
   }
@@ -169,10 +155,9 @@ class CallbackVersions {
     if (!this.#called.has(fn)) this.#called.set(fn, this.#isCallable(fn) ? versionOf(fn, new Map(), true) : undefined);
     const version = this.#called.get(fn);
     if (!version) return undefined;
-    if (version.argumentStart === 0 || (isNamed && version.captures.length > 0)) {
-      if (!isNamed) return undefined;
+    if (isNamed && (version.argumentStart === 0 || version.captures.length > 0))
       return { fn, creation, target: irUnitFuncRef(fn), params: [{ type: fn.params[0]!.type, name: "callee" }] };
-    }
+    if (version.argumentStart === 0) return undefined;
     const hasFields = version.captures.every(({ index, resultType }) =>
       irTypeEquals(creation.captureFieldTypes[index]!, resultType!),
     );
@@ -214,13 +199,23 @@ class CallbackVersions {
     );
   }
 
-  #hasRoom(fn: IrFunction): boolean {
-    return ((this.#count.get(fn) ?? 0) + 1) * functionContents(fn).blockSize <= this.#room;
+  /** Whether there can be one more version of `fn`, and of what it hands the parameters at `positions` on to. */
+  #hasRoom(fn: IrFunction, positions: readonly number[]): boolean {
+    if (((this.#count.get(fn) ?? 0) + 1) * functionContents(fn).blockSize > this.#room) return false;
+    return positions.every((position) => {
+      const { names, handedOn } = this.#parameters.of(fn)[position]!;
+      return handedOn.every((call) => {
+        const taken = call.args.flatMap((value, at) => (names.has(value) ? [at] : []));
+        return this.#hasRoom(ofCallee(this.#units, call)!, taken);
+      });
+    });
   }
 
   /** `call`, which has the arguments `passed`, as one of the version for them. */
   #ofVersion(call: IrInstrCall, passed: Arguments): IrInstrCall {
     const callee = ofCallee(this.#units, call)!;
+    for (const { callback } of passed.values())
+      if (callback.called && callback.creation.alloc !== undefined) this.callbacks.add(callback.creation.alloc);
     const args = call.args.flatMap((value, position) => passed.get(position)?.values ?? [value]);
     return { ...call, target: refTo(callee, this.#versionFor(callee, passed), "caller"), args };
   }
@@ -260,9 +255,11 @@ class CallbackVersions {
       for (const name of this.#parameters.of(fn)[position]!.names) names.set(name, inside);
       return replaced;
     });
+    // What it hands on can stand beside literals of its own.
+    const all = new Map([...this.#functionsIn(copy, new Map()), ...names]);
     const blocks = rewriteBlocks(copy, (instr, out) => {
       if (instr.result !== null && names.has(instr.result)) return;
-      out.push(directUses(instr).some((value) => names.has(value)) ? this.#known(instr, names) : instr);
+      out.push(directUses(instr).some((value) => names.has(value)) ? this.#known(instr, all) : instr);
     });
     return { ...copy, params, blocks, valueCount: fresh.valueCount };
   }
@@ -289,6 +286,15 @@ const keyOf = (fn: IrFunction, passed: Arguments): string =>
     fn.unitId,
     ...[...passed].map(([at, { callback }]) => `${at}:${irCallableBindingKey(callback.target.binding)}`),
   ].join("|");
+
+/** `argument` as a version gets it: the closure itself in place of a general value. */
+function asClosure(argument: Passed, fresh: NewValues, { site }: IrInstr, out: IrInstr[]): Passed {
+  const { callback, values, isGeneral } = argument;
+  if (!isGeneral) return argument;
+  const [result, resultType] = [fresh.next(), callback.params[0]!.type];
+  out.push({ kind: "coerce.from_externref", value: values[0]!, result, resultType, site });
+  return { callback, values: [result] };
+}
 
 /** Whether `fn` reads what the dispatcher left for it. */
 const readsItsCall = (fn: IrFunction): boolean =>
