@@ -173,8 +173,7 @@ export class MemoryRegions {
   }
   /** `[address, address] -> [address]`: the higher one. */
   #newer(): Instr {
-    const [left, right] = [0, 1];
-    const body = (): Instr[] => [get(left), get(right), get(left), get(right), op("i32.gt_u"), op("select")];
+    const body = (): Instr[] => [get(0), get(1), get(0), get(1), op("i32.gt_u"), op("select")];
     return call(this.#sink.helper("__newer", [I32, I32], [I32], [], body));
   }
   /**
@@ -184,38 +183,32 @@ export class MemoryRegions {
   giveBack(): Instr {
     const [region, newest] = [0, 1];
     const start = word(region, "start");
+    const local = [get(newest), ...start, op("i32.ge_u")];
+    const older = [...word(region, "oldest"), ...start, op("i32.lt_u")];
+    const keep = () => when([i32(0), op("return")]);
     const body = (): Instr[] => [
       ...this.closeInner(region),
-      get(newest),
-      ...start,
-      op("i32.ge_u"),
-      ...word(region, "oldest"),
-      ...start,
-      op("i32.lt_u"),
-      op("i32.or"),
       // A caller or an older object already keeps this region alive. No global can change the decision.
-      when([i32(0), op("return")]),
-      ...this.#isInGlobal(start),
-      when([i32(0), op("return")]),
+      ...[...local, ...older, op("i32.or"), keep()],
+      ...[...this.#isInGlobal(start), keep()],
       ...this.#caches.forget(start),
       ...this.#allocator.release(start),
       ...this.#free.clear(),
       // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
-      this.#own.read("newestInGlobal"),
-      ...start,
-      op("i32.gt_u"),
+      ...this.#mayHaveGlobal(start),
       when([...start, this.#own.write("newestInGlobal")]),
       i32(1),
     ];
     return call(this.#sink.helper("__region_give_back", [I32, I32], [I32], [], body));
   }
+  #mayHaveGlobal(start: Instr[]): Instr[] {
+    return [this.#own.read("newestInGlobal"), ...start, op("i32.gt_u")];
+  }
   /** `[] -> [i32]`: whether a global refers to something at or behind the address `start` pushes. */
   #isInGlobal(start: Instr[]): Instr[] {
     const isNew = (root: Root): Instr[] => [...this.#address(root), get(0), op("i32.ge_u")];
     const body = (): Instr[] => [
-      this.#own.read("newestInGlobal"),
-      get(0),
-      op("i32.gt_u"),
+      ...this.#mayHaveGlobal([get(0)]),
       when(this.#globals.roots.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
       i32(0),
     ];
@@ -249,41 +242,40 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       ...[top, get(farthest), op("i32.add"), set(farthest)],
       ...[get(due), get(farthest), get(due), get(farthest), op("i32.lt_u"), op("select")],
-      ...[...this.#afterBatch(), this.#newer(), ...this.#beforeCollection()],
+      ...this.#batchLimit(),
     ];
     return call(this.#sink.helper("__region_first_limit", [I32, I32], [I32], [], body));
   }
   /** `[address] -> [address]`: no later than when the heap has to be collected. */
-  #beforeCollection(): Instr[] {
+  #beforeCollection(): Instr {
     const { loopLimit: limit } = this.#collector;
     const body = (): Instr[] => [
       ...[limit, get(0), limit, get(0), op("i32.lt_u"), limit, this.#allocator.top, op("i32.gt_u")],
       ...[op("i32.and"), op("select")],
     ];
-    return [call(this.#sink.helper("__before_collection", [I32], [I32], [], body))];
+    return call(this.#sink.helper("__before_collection", [I32], [I32], [], body));
   }
-  /** `[] -> [address]`: a batch behind the top of the heap. */
-  #afterBatch(): Instr[] {
-    return [this.#allocator.top, i32(BATCH), op("i32.add")];
+  /** Cap the next check at the collection limit after allowing at least one batch. */
+  #batchLimit(): Instr[] {
+    return [this.#allocator.top, i32(BATCH), op("i32.add"), this.#newer(), this.#beforeCollection()];
   }
   /**
-   * `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. When the heap has
-   * grown enough, everything the loop has allocated is collected, and every region that began since then ends. Otherwise
-   * the loop looks whether its own region can give something back.
+   * At a loop boundary, first give back an open region if no live reference reaches it.
+   * Only the remaining heap counts towards a collection. The caller moves the live variables.
    */
   pass({ region, limit, start, patience, due }: PassVariables, live: readonly CollectedVariable[]): Instr[] {
+    // Both branches install a new limit. Until then its local holds the release flag.
+    const probe = [get(region), ...this.newest(live), get(start), this.#probe(), set(limit)];
     const look = [
-      ...[get(region), ...this.newest(live), readGlobal(patience), this.#look()],
+      ...[get(region), get(limit), readGlobal(patience), this.#look()],
       ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
     ];
     const collect = [
       ...[...this.#endingAll(start, this.#collector.inLoop(start, live)), i32(0), set(region)],
       ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
     ];
-    return [
-      ...[this.#allocator.top, get(limit), op("i32.gt_u")],
-      when([...this.#collector.isDue(start), when(collect, look)]),
-    ];
+    const check = [...probe, when(collect, look)];
+    return [this.#allocator.top, get(limit), op("i32.gt_u"), when(check)];
   }
   /** `[] -> []`: `collect` moves what was allocated since the heap ended at `start`. Every region that began since then ends. */
   #endingAll(start: number, collect: readonly Instr[]): Instr[] {
@@ -327,17 +319,25 @@ export class MemoryRegions {
     const patience = 0;
     const body = (): Instr[] => [
       ...[get(patience), i32(1), op("i32.shr_u"), i32(BATCH), this.#newer(), set(patience)],
-      ...[this.#allocator.top, get(patience), op("i32.add"), ...this.#beforeCollection(), get(patience)],
+      ...[this.#allocator.top, get(patience), op("i32.add"), this.#beforeCollection(), get(patience)],
     ];
     return call(this.#sink.helper("__region_after_collection", [I32], [I32, I32], [], body));
   }
+  /** [region, newest live address, start] -> [collection still due, region released]. */
+  #probe(): Instr {
+    const [region, newest, start, freed] = [0, 1, 2, 3];
+    const body = (): Instr[] => {
+      const release = [get(region), get(newest), this.giveBack(), set(freed)];
+      return [get(region), when(release), ...this.#collector.isDue(start), get(freed)];
+    };
+    return call(this.#sink.helper("__region_probe", [I32, I32, I32], [I32, I32], [I32], body));
+  }
   /**
-   * `[region or 0, newest live address, patience] -> [region or 0, limit, due, patience]`: begins a region or tries to
-   * give it back.
+   * [region, released, patience] -> [region, limit, due, patience].
    */
   #look(): Instr {
     const { top, allocate } = this.#allocator;
-    const [region, newest, patience, due] = [0, 1, 2, 3];
+    const [region, freed, patience, due] = [0, 1, 2, 3];
     const hadToStay = (): Instr[] => [
       ...this.leave(get(region)),
       ...[i32(0), set(region)],
@@ -347,18 +347,13 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       get(region),
       when(
-        [
-          get(region),
-          get(newest),
-          this.giveBack(),
-          when([i32(BATCH), set(patience), this.#collector.lowerLoopLimit()], hadToStay()),
-        ],
+        [get(freed), when([i32(BATCH), set(patience), this.#collector.lowerLoopLimit()], hadToStay())],
         [i32(REGION_SIZE), call(allocate), set(region), ...this.begin(region)],
       ),
       get(region),
       // Until a region has shown whether the memory stays, the next run tries at once: a short one ends before that.
       ...[top, get(region), when([i32(0)], [get(patience)], I32), op("i32.add"), set(due)],
-      ...[get(due), ...this.#afterBatch(), this.#newer(), ...this.#beforeCollection()],
+      ...[get(due), ...this.#batchLimit()],
       get(due),
       get(patience),
     ];
