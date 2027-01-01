@@ -235,10 +235,7 @@ function mayRaise(run: Evaluator, code: unknown, reaches: (exception: string) =>
       callee.name === "int" &&
       node.args.length === 1 &&
       run.residual.isFiniteClock(node.args[0]);
-    if (
-      !("name" in callee) ||
-      (!safeInt && !run.residual.checkedInsertions.has(node) && !HARMLESS_CALLS.test(callee.name))
-    )
+    if (!("name" in callee) || (!safeInt && !run.residual.checkedCalls.has(node) && !HARMLESS_CALLS.test(callee.name)))
       return true;
     // Of a list, which can be empty.
     if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;

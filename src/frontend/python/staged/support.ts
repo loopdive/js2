@@ -16,7 +16,8 @@ import { raise } from "./errors.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { libraryCode } from "../library.js";
+import { checkTwisterCall } from "./standard/random.js";
+import { libraryCode, RANDOM_MODULE } from "../library.js";
 import { elementOf, readExpression } from "./lists.js";
 import { supportsMethod } from "./standard/typing.js";
 import { calculated } from "./scalars.js";
@@ -113,6 +114,7 @@ export function typedModule(name: string, run: () => Evaluator): ModuleObject {
         return isScalar(value) ? residual.of(value) : refuse(`this takes no ${typeName(value)}`, at);
       });
       const result = residual.callIn(name, own, args);
+      if (name === RANDOM_MODULE) checkTwisterCall(residual, own, args, result);
       if (returns?.kind === "list" && returns.element.kind === "name")
         return new ListObject(residual.holdList(returns.element.name as ScalarType, result));
       if (returns?.kind === "name") return residual.hold(returns.name as ScalarType, result);
