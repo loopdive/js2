@@ -10,6 +10,9 @@ import {
   numberProgramSource,
   type NumberProgram,
 } from "./helpers/number-programs.js";
+import type { NativeModule } from "../src/native/decode-module.js";
+import { outlined } from "../src/native/llvm-definitions.js";
+import { stableFunctionNames } from "../src/native/stable-names.js";
 import { watFunction } from "./helpers/wat-functions.js";
 
 /** `mixed` tells every digit of the answers, in their order. */
@@ -105,12 +108,37 @@ it("checks the ends of a search in front of it", async () => {
   expect(await watOf(programs["all ends in one program"]!)).toMatch(/i32\.const 1073741823\b/);
 });
 
+/** Whether the counters of `name`, from `from ?? 2` on, are integers. */
+async function countsInIntegers(program: NumberProgram, name: string): Promise<boolean> {
+  return !watFunction(await watOf(program), name).includes("f64.trunc");
+}
+
 it("knows an argument that no call passes", async () => {
-  const counts = async (second: string) => {
-    const first = `function first(list, from) { let s = 0; for (let i = from ?? 2; i < 9; i++) s += list[i % 3]; return s; }`;
-    const wat = await watOf([first, `return first([1, 2, 3]) + first([4, 5, 6]${second});`]);
-    return watFunction(wat, "first").includes("f64.trunc") ? "numbers" : "integers";
-  };
-  expect(await counts("")).toBe("integers");
-  expect(await counts(", 1")).toBe("numbers");
+  const first = `function first(list, from) { let s = 0; for (let i = from ?? 2; i < 9; i++) s += list[i % 3]; return s; }`;
+  const calls = (last: string): NumberProgram => [first, `return first([1, 2, 3]) + first([4, 5, 6]${last});`];
+  expect(await countsInIntegers(calls(""), "first")).toBe(true);
+  expect(await countsInIntegers(calls(", 1"), "first")).toBe(false);
+});
+
+it("does not ask a function that only its versions for callbacks replace", async () => {
+  const functions = `
+    function helper(list, k, from) {
+      let s = k;
+      for (let i = from ?? 2; i < 9; i++) s += list[i % 3] * k;
+      for (let i = from ?? 1; i < 7; i++) s -= list[i % 2] / (k + 1);
+      return s;
+    }
+    function each(list, f, from) {
+      let s = 0;
+      for (let i = 0; i < list.length; i++) { s += f(list[i]); s += helper(list, i, from); }
+      return s;
+    }`;
+  const body = `let t = 0; return each([1, 2, 3], (x) => { t += x; return t; }) + each([4, 5, 6], (x) => { t -= x; return t * 2; });`;
+  expect(await countsInIntegers([functions, body], "helper$guessed")).toBe(true);
+});
+
+it("keeps the version for all other values out of its entry", () => {
+  const names = ["get_general", "Officer.general", "f$general", `${"long".repeat(20)}$general`];
+  const module = { functionTypes: [0, 0, 0, 0], names: new Map(names.entries()) };
+  expect(stableFunctionNames(module as unknown as NativeModule).map(outlined)).toEqual([false, false, true, true]);
 });

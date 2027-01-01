@@ -60,14 +60,22 @@ export function withChecks(fn: IrFunction, loops: readonly CheckedLoop[], alloca
 
 /** The check, and the copies behind it. The first one keeps the values of the loop. */
 function inTwoCopies(
-  { loop, unproven: { bounds, computations, starts }, variables, labels, check, fill, checked }: CheckedLoop,
+  {
+    loop,
+    unproven: { bounds, computations, counters, isSearch },
+    variables,
+    labels,
+    check,
+    fill,
+    checked,
+  }: CheckedLoop,
   second: SecondCopy,
   slots: IrSlotDef[],
   values: NewValues,
 ): readonly IrInstr[] {
   const kept = withoutInstructions(loop, new Set(computations));
   const out = [...computations];
-  const started = (starts ?? []).map((slot) => [slot, values.next()] as const);
+  const started = (isSearch ? [...counters.keys()] : []).map((slot) => [slot, values.next()] as const);
   for (const [slot, value] of started) out.push({ ...readSlot(slot, value), site: loop.site });
   const { cond, replaced } = check([...bounds, ...started.map(([, value]) => value)], loop, values, out);
   const own = new OwnSlots(slots, "checked", () => values.next(), loop);

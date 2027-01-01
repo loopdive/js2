@@ -125,8 +125,8 @@ class LoopChoice {
    * already is not asked for small sizes as well.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
-    const searches = loops.filter(({ unproven }) => unproven.starts);
-    const counted = searches.length === 0 ? loops : loops.filter(({ unproven }) => !unproven.starts);
+    const searches = loops.filter(({ unproven }) => unproven.isSearch);
+    const counted = loops.filter(({ unproven }) => !unproven.isSearch);
     return [...this.tried(searches, areIndexes), ...this.bestOfCounted(counted)];
   }
 
@@ -171,7 +171,7 @@ class LoopChoice {
       const isWorthIt = checked.length > bounds.length && checked.length <= bounds.length + MAX_PARAMETERS;
       return isWorthIt ? [{ ...loop, unproven: { ...loop.unproven, bounds: checked } }] : [];
     });
-    return extended.length > 0 ? this.tried(extended, check) : [];
+    return this.tried(extended, check);
   }
 
   private isUnlimitedParameter(value: IrValueId): boolean {
@@ -186,6 +186,7 @@ class LoopChoice {
   }
 
   private tried(loops: readonly Candidate[], check: EmitCheck): readonly Trial[] {
+    if (loops.length === 0) return [];
     const ranges = this.rangesOf(
       withChecks(
         this.fn,

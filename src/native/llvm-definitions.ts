@@ -31,7 +31,7 @@ type Linkage = "internal" | "hidden" | "weak hidden";
  * that its guess does not fit (`function-versions.ts`) has one caller, its entry, and in there it would keep the entry from
  * being inlined itself.
  */
-const OUTLINED = /@fn__module_cold_chunk_|@fn_\w+_general\.\d/;
+const OUTLINED = /@fn__module_cold_chunk_|@fn_\w*\$general\.\d/;
 
 export const outlined = (head: string) => OUTLINED.test(head);
 

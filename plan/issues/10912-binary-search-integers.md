@@ -16,11 +16,11 @@ sprint: current
 related: [9569, 9659, 10748, 10790, 10909]
 assignee: "loopdive/claude-tsc"
 layer-budget-allow-middle:
-  count: 188
+  count: 200
   reason: "2027-01-01: two analyses that did not exist (same arguments of all calls, the middle of two numbers). The checks and copies of loops are those of #9659. Contains the 24 lines of #10909 below it."
 layer-budget-allow-output:
-  count: 1
-  reason: "2027-01-01: the pattern of the versions that stay functions of their own"
+  count: 8
+  reason: "2027-01-01: the version for all that a guess does not fit keeps its mark in its name for LLVM, where a long name is cut and no name of a program can look like it"
 ---
 
 # A binary search computes in integers, with the arguments that all calls share

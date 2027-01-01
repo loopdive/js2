@@ -7,6 +7,7 @@
  * All other calls keep the function as it is.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { calledUnit, calls } from "../analysis/parameter-guesses.js";
 import { forEachBodyInstruction, forEachLoop } from "../core/node-questions.js";
 import { asVal } from "../core/types.js";
@@ -22,17 +23,16 @@ import {
 import { retireAllocsOf } from "./alloc-discipline.js";
 import {
   canHaveVersions,
-  redefiningParameters,
   refTo,
   versionBody,
   versionProvenance,
   type VersionedFunctions,
 } from "./function-versions.js";
-import { F64 } from "./new-values.js";
+import { constantOf, withConstants, type Constant } from "./passed-constants.js";
 import { rewriteBlocks } from "./rewriting.js";
 
-/** The constants among the arguments of a call, by their positions. */
-type Constants = ReadonlyMap<number, number>;
+/** The numbers among the arguments of a call that are constants, by their positions. */
+type Constants = ReadonlyMap<number, Constant>;
 
 interface ConstantVersion {
   readonly fn: IrFunction;
@@ -96,16 +96,21 @@ function constantsPassed(
 
 /** Tells the constants among the arguments of a call in `caller`. */
 function constantArguments(caller: IrFunction): (call: IrInstrCall) => Constants {
-  const numbers = new Map<IrValueId, number>();
-  forEachBodyInstruction(caller, (instr) => {
-    if (instr.kind === "const" && instr.value.kind === "f64") numbers.set(instr.result!, instr.value.value);
-  });
+  const definitions = definitionsOf(caller);
+  const isNumber = (value: IrValueId): boolean => {
+    const instr = definitions.get(value);
+    return instr?.kind === "const" && instr.value.kind === "f64";
+  };
   return ({ args }) =>
-    new Map(args.flatMap((value, position) => (numbers.has(value) ? [[position, numbers.get(value)!] as const] : [])));
+    new Map(
+      args.flatMap((value, position) =>
+        isNumber(value) ? [[position, constantOf(value, definitions)!] as const] : [],
+      ),
+    );
 }
 
 const keyOf = (constants: Constants): string =>
-  [...constants].map(([position, value]) => `${position}:${Object.is(value, -0) ? "-0" : value}`).join();
+  [...constants].map(([position, { key }]) => `${position}:${key}`).join();
 
 /** The version of `fn` for `constants`, or undefined where its loops do as much as before. */
 function versionFor(
@@ -116,13 +121,7 @@ function versionFor(
 ): ConstantVersion | undefined {
   const provenance = versionProvenance(fn.unitId, "constant");
   const copy = versionBody(fn, provenance, "constant", registry);
-  // The signature stays, as the environment of a closure names it. Nothing reads these parameters any more.
-  const body = tidy(
-    redefiningParameters(copy, constants, (value, { value: result, type }, _, site) => ({
-      type,
-      made: [{ kind: "const", value: { kind: "f64", value }, result, resultType: F64, site }],
-    })),
-  );
+  const body = tidy(withConstants(copy, constants, registry));
   if (hasShorterLoop(fn, body)) return { fn, constants, provenance, body };
   retireAllocsOf(body, registry);
   return undefined;
@@ -163,4 +162,4 @@ function withVersionsCalled(caller: IrFunction, versions: ReadonlyMap<IrUnitId, 
 }
 
 const includes = (given: Constants, wanted: Constants): boolean =>
-  [...wanted].every(([position, value]) => Object.is(given.get(position), value));
+  [...wanted].every(([position, { key }]) => given.get(position)?.key === key);

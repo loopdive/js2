@@ -24,8 +24,8 @@ export interface UnprovenBounds {
   readonly computations: readonly IrInstr[];
   /** The slots of the counters, each with a read of it at such a comparison. */
   readonly counters: ReadonlyMap<number, IrValueId>;
-  /** The slots of the loop whose numbers in front of it are checked too. */
-  readonly starts?: readonly number[];
+  /** Whether the counters limit each other, and are checked themselves in front of the loop. */
+  readonly isSearch?: true;
 }
 
 /** More would seldom be a bound, and each of them runs also where the loop does not. */
@@ -52,7 +52,11 @@ export function unprovenBoundsOf(contents: LoopContents, ranges: IntegerRanges):
     counters.set(slot, reads[0]!);
   }
   if (bounds.size === 0) return undefined;
-  return { bounds: [...bounds], computations: [...inside].filter((instr) => steps.has(instr)), counters };
+  return {
+    bounds: [...bounds],
+    computations: [...inside].filter((instr) => steps.has(instr)),
+    counters,
+  };
 }
 
 /**
@@ -66,7 +70,7 @@ export function unprovenEndsOf({ inside, written }: LoopContents, ranges: Intege
     const reads = [ends.low, ends.high].map((end) => ranges.defs.get(end));
     if (!reads.every((read) => read?.kind === "slot.read" && written.has(read.slotIndex))) continue;
     const counters = new Map((reads as IrInstrSlotRead[]).map(({ slotIndex, result }) => [slotIndex, result!]));
-    return { bounds: [], computations: [], counters, starts: [...counters.keys()] };
+    return { bounds: [], computations: [], counters, isSearch: true };
   }
   return undefined;
 }

@@ -19,9 +19,15 @@ export function midpointOf(value: IrValueId, defs: Definitions, reaching: SlotSs
   const distance = defs.operandUnder(Op["js.shr_s"], half);
   if (distance === undefined || defs.operationOf(distance) !== Op["f64.sub"]) return undefined;
   const high = defs.operandOf(distance, 0);
+  /** What a slot has at its read. All slots share what stands for an entry or for an unknown value. */
+  const definitionOf = (read: IrValueId): SlotDef | undefined => {
+    const def = reaching.get(read);
+    const source = def && unguarded(def);
+    return source?.kind === "write" || source?.kind === "merge" ? source : undefined;
+  };
   const isSame = (a: IrValueId, b: IrValueId): boolean => {
-    const [first, second] = [reaching.get(a), reaching.get(b)];
-    return a === b || (first !== undefined && second !== undefined && unguarded(first) === unguarded(second));
+    const [first, second] = [definitionOf(a), definitionOf(b)];
+    return a === b || (first !== undefined && first === second);
   };
   /** Whether a test in front of `from` tells that it is not past `to`. */
   const isOrdered = (from: IrValueId, to: IrValueId, relations: ReadonlySet<string>): boolean => {

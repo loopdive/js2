@@ -314,7 +314,8 @@ function withInlinedCalls(
     ? withoutReplacedBodies(
         { ...input, derivedUnits: derived.records },
         exported,
-        spared,
+        // A version has only calls among `spared`, and its original only ones in front of that.
+        spared === functions ? functions : [...functions, ...spared],
         inlined.functions,
         allocations,
       )
