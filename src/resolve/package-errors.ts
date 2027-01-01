@@ -63,6 +63,27 @@ export interface PackageFailure {
 
 export type PackageErrors = { parent: string; id: string; failure: PackageFailure }[];
 
+export type StaticFiles = ReadonlyMap<
+  string,
+  {
+    startsAsCommonJs: boolean;
+    imports: ReadonlyMap<string, string>;
+    requires: ReadonlySet<string>;
+  }
+>;
+
+/** Link the static closure of one root. Dynamic edges are attached later and
+ * CommonJS requires are evaluated by the module body, never by the ES linker. */
+export function staticDependencies(entry: string, files: StaticFiles) {
+  const reachable = new Set([entry]);
+  for (const name of reachable) {
+    const file = files.get(name);
+    if (file && !file.startsAsCommonJs)
+      for (const [id, target] of file.imports) if (!file.requires.has(id)) reachable.add(target);
+  }
+  return reachable;
+}
+
 /** Only static ES dependencies participate in linking before evaluation. A lazy require may never run. */
 export class StaticPackageImports {
   private readonly imports = new Map<string, string | undefined>();
@@ -72,20 +93,9 @@ export class StaticPackageImports {
     if (!this.imports.get(file)) this.imports.set(file, error);
   }
 
-  startup(
-    entry: string,
-    files: ReadonlyMap<
-      string,
-      { startsAsCommonJs: boolean; imports: ReadonlyMap<string, string>; requires: ReadonlySet<string> }
-    >,
-  ) {
+  startup(entry: string, files: StaticFiles) {
     if (!this.imports.size) return;
-    const reachable = new Set([entry]);
-    for (const name of reachable) {
-      const file = files.get(name);
-      if (file && !file.startsAsCommonJs)
-        for (const [id, target] of file.imports) if (!file.requires.has(id)) reachable.add(target);
-    }
+    const reachable = staticDependencies(entry, files);
     let used = false;
     for (const [file, error] of this.imports) {
       if (!reachable.has(file)) continue;

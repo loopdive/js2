@@ -10,8 +10,10 @@ import { importPhase, isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 import { parseModule } from "./module-specifiers.js";
 import type { projectGuestPaths } from "./keyed-project-graph.js";
-import { errorCodeSource } from "./package-errors.js";
+import { errorCodeSource, staticDependencies, type StaticFiles } from "./package-errors.js";
 
+type Rejection = Exclude<LocalTarget, { file: string }>;
+export type LinkFailures = ReadonlyMap<string, Rejection>;
 type Paths = ReturnType<typeof projectGuestPaths>;
 // Keep constructors outside the importing scope. Each call creates its
 // own rejection, after evaluating the options and reading its attributes.
@@ -41,12 +43,14 @@ export class NodeDynamicImports {
   private readonly targets = new Map<string, Map<string, string>>();
   private readonly helpers = new Map<string, { id: string; names: Map<string, string> }>();
   private context?: RequestContext;
+  private readonly unresolved = new Map<string, Rejection>();
   constructor(
     private readonly root: () => string,
     private readonly paths: Paths,
     private readonly requests: () => RequestContext,
     private readonly packageFile: ModuleResolver["dynamicPackage"],
     private readonly evalFile?: string,
+    private readonly failures?: LinkFailures,
   ) {}
 
   private requestContext() {
@@ -77,7 +81,8 @@ export class NodeDynamicImports {
     const name = freshName(source, "__node_import");
     const stop = freshName(source, "__node_unlinked");
     const helpers = new Map<string, string>();
-    const plan = (id: string, target: LocalTarget) => {
+    const plan = (id: string, resolved: LocalTarget) => {
+      const target = ("file" in resolved && this.failures?.get(resolved.file)) || resolved;
       if ("file" in target) {
         const key = name + ":" + id;
         targets.set(key, target.file);
@@ -138,6 +143,42 @@ export class NodeDynamicImports {
     if (helpers.size) this.helpers.set(file, { id: name + ":error", names: helpers });
     if (targets.size) this.targets.set(file, targets);
     return edits.length ? parseModule(file, applyEdits(source.text, edits)) : source;
+  }
+
+  /** A static miss in a lazily linked module rejects the enclosing import().
+   * Reuse the same guest paths, error codes and package rules as a direct miss. */
+  missing(source: ts.SourceFile, id: string) {
+    const file = source.fileName;
+    if (this.unresolved.has(file) || !/\.[cm]?js$/.test(file)) return;
+    const owner = this.paths(file);
+    if (!owner) return;
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+      const arg = statement.moduleSpecifier;
+      if (!arg || !ts.isStringLiteral(arg) || arg.text !== id) continue;
+      const target = importTarget(this.root(), owner, owner.filename, arg, id, this.packageFile, this.paths);
+      if (target && "code" in target) this.unresolved.set(file, target);
+      return;
+    }
+  }
+
+  /** Only revisit the graph for proven failures. The new pass removes
+   * unreachable bodies while retaining dependencies used by other roots. */
+  linkFailures(files: StaticFiles): LinkFailures | undefined {
+    if (!this.unresolved.size) return;
+    let next: Map<string, Rejection> | undefined;
+    const roots = new Set<string>();
+    for (const targets of this.targets.values()) for (const file of targets.values()) roots.add(file);
+    for (const root of roots) {
+      if (this.failures?.has(root)) continue;
+      for (const file of staticDependencies(root, files)) {
+        const error = this.unresolved.get(file);
+        if (!error) continue;
+        (next ??= new Map(this.failures)).set(root, error);
+        break;
+      }
+    }
+    return next;
   }
 
   link(file: string, load: (path: string) => string | undefined) {

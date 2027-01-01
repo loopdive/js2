@@ -17,7 +17,7 @@ import { requireFactory, requireProperties, factorySource, type RequireFactory }
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { cjsExportNames } from "../cjs-export-names.js";
 import { ForwardedRequests, type ImportChoices } from "./node-import-arguments.js";
-import { NodeDynamicImports } from "./node-dynamic-imports.js";
+import { NodeDynamicImports, type LinkFailures } from "./node-dynamic-imports.js";
 import { guestImportEdits } from "./guest-imports.js";
 import { ComputedRequests, computedCalls } from "./cjs-computed-require.js";
 import { cacheSource, CACHE_SPECIFIER, ModuleCache } from "./cjs-module-cache.js";
@@ -121,6 +121,7 @@ interface LoadedFile extends LoadedModule, ModuleImports {
 
 interface ProgramKind extends CommandKind {
   readonly importChoices?: ImportChoices;
+  readonly linkFailures?: LinkFailures;
   readonly guestLoader?: (dynamic: boolean, data: ReadonlySet<string>) => string;
   readonly evalEntry?: { file: string; text: string };
   readonly previous?: PreviousImports;
@@ -169,6 +170,7 @@ class CjsLoaderGraph {
           () => this.linker().context,
           (id, file) => (supplies(id, this.kind) ? undefined : resolver.dynamicPackage(id, file)),
           kind.evalEntry?.file,
+          kind.linkFailures,
         );
       }
     }
@@ -205,8 +207,9 @@ class CjsLoaderGraph {
     const importChoices = this.forwarded?.collect(() =>
       consumers?.size === this.visited.size ? consumers : new ModuleConsumers(this.visited),
     );
-    if (!importChoices && !this.observesCache && !this.relinkEntry && this.visited.has(entry))
-      this.emitCommonJs(entry, withPaths);
+    const linkFailures = this.dynamicImports?.linkFailures(this.visited);
+    const relink = importChoices || linkFailures || this.relinkEntry;
+    if (!relink && !this.observesCache && this.visited.has(entry)) this.emitCommonJs(entry, withPaths);
     // Options such as { paths } can expose the first map failure during
     // wrapper emission. Reuse the memoized answers to link all wrappers consistently.
     const lateFailure = this.cacheFile && !hadErrors && this.resolver.packageErrors?.length;
@@ -221,7 +224,7 @@ class CjsLoaderGraph {
     const warning = startup ? (startup.quiet ? "quiet" : "warn") : undefined;
     // A mapped require must remain lazy even if the program never reads require.cache.
     if (!this.cacheFile && (this.resolver.packageRequests?.size || warning === "warn")) this.observesCache = true;
-    if (importChoices || this.observesCache || this.relinkEntry || lateFailure) {
+    if (relink || this.observesCache || lateFailure) {
       // A cache observer needs a loader for the entry too. Hoisted imports cannot see cache changes before a require.
       let cache = this.cacheFile;
       if (this.observesCache) {
@@ -235,7 +238,11 @@ class CjsLoaderGraph {
       return new CjsLoaderGraph(
         resolver,
         exportingEntry,
-        importChoices ? { ...kind, importChoices } : kind,
+        {
+          ...kind,
+          importChoices: importChoices ?? kind.importChoices,
+          linkFailures: linkFailures ?? kind.linkFailures,
+        },
         rootDir,
         otherNames,
         false,
@@ -495,7 +502,8 @@ class CjsLoaderGraph {
     return this.resolve(specifier, filePath, (from) => this.resolver.resolveRequire(from, filePath));
   }
 
-  private linkImports(filePath: string, { specifiers, imports, loads, requires, startsAsCommonJs }: LoadedFile): void {
+  private linkImports(filePath: string, file: LoadedFile): void {
+    const { specifiers, imports, loads, requires, startsAsCommonJs } = file;
     for (const specifier of specifiers) {
       // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
       // A web project resolves its packages and browser replacements first.
@@ -510,6 +518,8 @@ class CjsLoaderGraph {
       const module = target === null ? undefined : this.importTarget(target, specifier);
       if (target === null || module === undefined) {
         if (startsAsCommonJs && requires.has(specifier)) this.observeMiss(filePath, specifier);
+        if (target === null && !startsAsCommonJs && !requires.has(specifier))
+          this.dynamicImports?.missing(file.source, specifier);
         continue;
       }
       imports.set(specifier, module);
