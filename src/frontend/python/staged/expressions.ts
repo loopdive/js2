@@ -9,14 +9,15 @@ import { parameterScope } from "./type-parameters.js";
 import { integer } from "./wide-integers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
-import { attributeIfAny, attributeOf } from "./attributes.js";
+import { attributeOf } from "./attributes.js";
 import { builtinValue } from "./builtin-namespace.js";
 import { exact } from "./arithmetic.js";
 import { chosen } from "./branches.js";
 import { comprehended } from "./comprehensions.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, keyName } from "./dicts.js";
+import { dictOf, enter } from "./dicts.js";
+import { ExpandedKeywords, mergeKeywords, unpackMapping, expandStar } from "./unpacking.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { lettersOf } from "./indices.js";
 import { itemOf } from "./items.js";
@@ -101,7 +102,12 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   list: (run, scope, { elements }) => new ListObject(valuesOf(run, scope, elements)),
   set: (run, scope, at) => {
     const set = new DictObject("set");
-    for (const value of valuesOf(run, scope, at.elements)) enter(set, value, NONE, at, run);
+    for (const element of at.elements) {
+      if (element.kind === "starred") {
+        const source = evaluate(run, scope, element.value);
+        for (const value of run.iterate(source, element)) enter(set, value, NONE, at, run);
+      } else enter(set, evaluate(run, scope, element), NONE, at, run);
+    }
     literalOrder(run, set, at.elements, at);
     return set;
   },
@@ -111,7 +117,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
       if (name) enter(dict, name, given, key!, run);
-      else for (const [name, one] of mappingEntries(run, given, value)) enter(dict, name, one, at, run);
+      else
+        unpackMapping(run, given, value, (key, one) =>
+          enter(dict, key, one ?? itemOf(run, given, key, value), at, run),
+        );
     }
     return dict;
   },
@@ -361,61 +370,34 @@ export function argumentsOf(
   named: ExpressionOf<"call">["keywords"],
   callee?: Value,
 ) {
-  const values = valuesOf(run, scope, args);
-  const keywords = new Map<string, Value>();
-  // The merge precedes the call's string-key check, even for repeated non-string keys.
-  let other: Set<string> | undefined;
-  for (const { name, value } of named) {
-    const given = evaluate(run, scope, value);
-    const add = (key: string, one: Value) => {
-      if (keywords.has(key)) duplicate(run, callee, key, value);
-      keywords.set(key, one);
-    };
-    if (name !== undefined) add(name, given);
-    else
-      for (const [key, one] of mappingEntries(run, given, value)) {
-        if (key.kind === "str") add(key.value, one);
-        else {
-          const id = keyName(key, value);
-          other ??= new Set();
-          if (other.has(id)) {
-            const text = textOf(run, key, value);
-            if (text.kind !== "str") refuse("a repeated keyword must be known", value);
-            duplicate(run, callee, text.value, value);
-          }
-          other.add(id);
-        }
-      }
+  const sole = callee && args.length === 1 && args[0]?.kind === "starred" ? args[0] : undefined;
+  const pending = sole && evaluate(run, scope, sole.value);
+  const early = sole ? undefined : valuesOf(run, scope, args);
+  let merged: Map<string, Value> | DictObject = new Map();
+  for (let i = 0; i < named.length; ) {
+    const { name, value } = named[i]!;
+    if (name === undefined) {
+      merged = mergeKeywords(run, callee, value, merged, evaluate(run, scope, value));
+      i++;
+      continue;
+    }
+    // A group following ** is evaluated in full before DICT_MERGE checks duplicates.
+    const group: Map<string, Value> = i === 0 && !(merged instanceof DictObject) ? merged : new Map<string, Value>();
+    do {
+      const arg = named[i++]!;
+      group.set(arg.name!, evaluate(run, scope, arg.value));
+    } while (named[i]?.name !== undefined);
+    if (group !== merged) merged = mergeKeywords(run, callee, value, merged, dictOf(group));
   }
-  if (other) return raise("TypeError", "keywords must be strings", named.at(-1)!.value);
+  const values = early ?? expandStar(run, pending!, sole!, callee);
+  const keywords = merged instanceof DictObject ? new ExpandedKeywords(run, merged, named.at(-1)!.value) : merged;
   return { values, keywords };
-}
-
-function duplicate(run: Evaluator, callee: Value | undefined, key: string, at: Node): never {
-  const owner = callee?.kind === "method" ? callee.callee : callee;
-  let prefix = "";
-  if (owner?.kind === "function") {
-    const module = attributeOf(run, owner, "__module__", at);
-    prefix = (module.kind === "str" ? module.value + "." : "") + owner.qualifiedName + "() ";
-  } else if (owner?.kind === "builtin" || owner?.kind === "class") prefix = owner.name + "() ";
-  return raise("TypeError", prefix + `got multiple values for keyword argument '${key}'`, at);
-}
-
-function* mappingEntries(run: Evaluator, given: Value, at: Node): Generator<readonly [Value, Value]> {
-  if (given.kind === "dict") {
-    yield* given.entries();
-    return;
-  }
-  const keys = given.kind === "instance" && attributeIfAny(run, given, "keys", at);
-  if (!keys) return raise("TypeError", `'${typeName(given)}' object is not a mapping`, at);
-  const names = run.call(keys, { values: [], keywords: new Map() }, at);
-  for (const name of run.iterate(names, at)) yield [name, itemOf(run, given, name, at)];
 }
 
 function valuesOf(run: Evaluator, scope: Scope, elements: readonly Expression[]): readonly Value[] {
   return elements.flatMap((element) =>
     element.kind === "starred"
-      ? run.iterate(evaluate(run, scope, element.value), element)
+      ? expandStar(run, evaluate(run, scope, element.value), element)
       : [evaluate(run, scope, element)],
   );
 }
