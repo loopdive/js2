@@ -46,14 +46,21 @@ calls it directly. Two large groups of closures had none:
 
 ## Result
 
-Milliseconds on V8 (Node 25, best of six, 2027-01-01, base #10847):
+Milliseconds on V8 (Node 25, 2027-01-01, base #10847), the first row best of six, the second the median of six runs in turn on
+a busy machine:
 
 | program | before | after | the JavaScript in V8 |
 | --- | --- | --- | --- |
 | a method that sums 1,000 numbers with `this.each((x) => { this.sum += x; })` and a loop over `(x) => x * by + this.sum` | 214 | 131 | 90 |
-| two files, `pipe(area, grow)` and two imported arrow functions in a loop | 1,081 | 579 | 117 |
+| two files, `pipe(area, grow)` and two imported arrow functions in a loop, and a class | 1,190 | 680 | 158 |
 
-The second program gains only with a class in it: without one the whole-program flow does not run over several files. In one
-file the same code takes 519 ms.
+The second program gains only with a class in it: without one the whole-program flow does not run over several files.
 
 `tests/issue-10942-arrow-functions-of-methods.test.ts` (28 rows), `tests/issue-10942-closures-over-several-files.test.ts`.
+
+## Review
+
+A review with fresh context ran about 120 cases in one file and five programs of several files in Node and here (arrows that
+read `this`, `arguments`, `super` and `new.target` in every kind of method, exported closures that are replaced, import
+cycles, modules that change built-ins, 300,000 tail calls across modules) and found no difference. Its findings on quality are
+fixed: the proofs and the types ask one shared question over all files instead of two, and the files of a flow are a set.

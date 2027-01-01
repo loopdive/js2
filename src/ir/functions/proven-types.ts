@@ -5,10 +5,10 @@
  *
  * Two proofs answer for the primitives. `number-parameters.ts` knows where a missing element may pass for NaN, and
  * follows calls from module to module. The object flow (`object-flow/known-types.ts`) follows values through properties,
- * closures and results of one file, or (#10942) of all files where they are analyzed as one program. Each answer is declared as if the source said it (`checker/declared-types.ts`), so
- * the lowering has no special case. Only functions all of whose calls are in sight count: another caller would hand over
- * a dynamic value. (#9173) So do closures (`known-closures.ts`), whose form `shared/known-closures.ts` keeps for
- * the lowering of their calls.
+ * closures and results of one file, or (#10942) of all files where they are analyzed as one program. Each answer is
+ * declared as if the source said it (`checker/declared-types.ts`), so the lowering has no special case. Only functions all
+ * of whose calls are in sight count: another caller would hand over a dynamic value. (#9173) So do closures
+ * (`known-closures.ts`), whose form `shared/known-closures.ts` keeps for the lowering of their calls.
  */
 import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -90,7 +90,7 @@ export interface ProgramGoal {
 /** What the object flow shows, and the files of which it knows all there is to know. */
 export interface ProofFlow {
   readonly types: KnownTypes;
-  readonly files: readonly ts.SourceFile[];
+  readonly files: ReadonlySet<ts.SourceFile>;
 }
 
 /** Who analyses for the proofs. The flow holds for the files with the proven types declared as well. */
@@ -121,7 +121,7 @@ export function provenTypes(
   const overFile = (file: ts.SourceFile): ProofFlow | undefined => {
     const hasLibrary = runsWithLibrary(sources);
     const types = flows.ofFile(file, checker, { proven: numberOf, isScript, hasLibrary });
-    return types && { types, files: [file] };
+    return types && { types, files: new Set([file]) };
   };
   // The flow over a file takes it for the whole program: another module could change the objects and built-ins it reads.
   // Where no module does more than pass values, the entry, whose results the host gets.
@@ -129,7 +129,7 @@ export function provenTypes(
   const flow = others.length > 0 ? flows.ofProgram(checker, sources, entry) : overFile(file);
   if (!flow) return proven;
   for (const fn of calls.keys() as Iterable<NamedFunction>)
-    if (flow.files.includes(fn.getSourceFile()))
+    if (flow.files.has(fn.getSourceFile()))
       proven.push(...typesInFunction(fn, flow.types, calls).filter(({ declaration }) => !declared.has(declaration)));
   return withTailCalls(flow, proven);
 }
@@ -143,7 +143,7 @@ function withTailCalls(
   const mixed = mixedTailCalls(
     [
       ...proven
-        .filter(({ declaration }) => !ts.isParameter(declaration) && files.includes(declaration.getSourceFile()))
+        .filter(({ declaration }) => !ts.isParameter(declaration) && files.has(declaration.getSourceFile()))
         .map(({ declaration, type }) => ({ functions: new Set([declaration]), type })),
       ...groups.map(({ closures, form }) => ({ functions: closures, type: form.result })),
     ],

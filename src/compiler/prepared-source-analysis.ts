@@ -24,7 +24,8 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
   const goal = { ...program, isScript: program.isScript || undefined };
   // One analysis of a program asks for the proven types first.
   let analyzed: readonly ts.SourceFile[] = [];
-  let forProgram = programFlow(analyzed, goal, givenUp);
+  let wholeProgram = wholeProgramFlow(goal, givenUp);
+  let forProgram = programFlow(analyzed, goal, givenUp, wholeProgram);
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
   const flowsForProofs: ProofFlows = {
     ofFile: (source, checker, assumptions) => {
@@ -35,16 +36,17 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
       return types;
     },
     ofProgram: (checker, sourceFiles, entry) => {
-      const whole = wholeProgramFlow({ sourceFiles, entry }, goal, checker, givenUp);
+      const whole = wholeProgram(sourceFiles, checker, entry);
       if (!whole) return undefined;
-      const files = ownSources(sourceFiles).filter((source) => !whole.knowsLessOf(source));
+      const files = new Set(ownSources(sourceFiles).filter((source) => !whole.knowsLessOf(source)));
       files.forEach((source) => flows.set(source, whole.types));
       return { types: whole.types, files };
     },
   };
   const startOver = (): void => {
     flows.clear();
-    forProgram = programFlow(analyzed, goal, givenUp);
+    wholeProgram = wholeProgramFlow(goal, givenUp);
+    forProgram = programFlow(analyzed, goal, givenUp, wholeProgram);
   };
   return {
     // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
@@ -86,33 +88,38 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
   };
 }
 
-const wholeProgramFlow = (
-  { sourceFiles, entry }: { readonly sourceFiles: readonly ts.SourceFile[]; readonly entry: ts.SourceFile },
-  { isScript = !ts.isExternalModule(entry), guardsKeys }: ProgramGoal,
+type WholeProgramFlow = (
+  sourceFiles: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
-  givenUp: GivenUp,
-): ReturnType<typeof programTypes> =>
-  programTypes(
-    { sourceFiles, entry, isScript, guardsKeys },
-    checker,
-    createModuleExports(checker, sourceFiles),
-    givenUp,
-  );
+  entry: ts.SourceFile,
+) => ReturnType<typeof programTypes>;
 
-/** (#9782, #10233) Even deciding against whole-program flow visits all modules. Ask once per checker
- * and entry, including a negative answer. A module which the flow knows less about still gets its own run. */
-function programFlow(sourceFiles: readonly ts.SourceFile[], goal: ProgramGoal, givenUp: GivenUp) {
+/** (#9782, #10233) Even deciding against the flow visits all modules. Asked once per entry, including a negative answer. */
+function wholeProgramFlow({ isScript, guardsKeys }: ProgramGoal, givenUp: GivenUp): WholeProgramFlow {
+  let last: { entry: ts.SourceFile; whole: ReturnType<WholeProgramFlow> } | undefined;
+  return (sourceFiles, checker, entry) => {
+    if (last?.entry !== entry) {
+      const program = { sourceFiles, entry, isScript: isScript ?? !ts.isExternalModule(entry), guardsKeys };
+      last = { entry, whole: programTypes(program, checker, createModuleExports(checker, sourceFiles), givenUp) };
+    }
+    return last.whole;
+  };
+}
+
+/** A module which the flow of the whole program knows less about still gets its own run. */
+function programFlow(
+  sourceFiles: readonly ts.SourceFile[],
+  goal: ProgramGoal,
+  givenUp: GivenUp,
+  wholeProgram: WholeProgramFlow,
+) {
   const { sharesRealm, guardsKeys } = goal;
   const together = !sharesRealm && ownSources(sourceFiles).length > 1;
   const libraries = new Set(sourceFiles.filter(isLibrarySource));
-  let last: { checker: ts.TypeChecker; entry: ts.SourceFile; whole: ReturnType<typeof programTypes> } | undefined;
   return (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile) => {
     const inProgram = together && !libraries.has(source);
     if (inProgram) {
-      if (last?.checker !== checker || last.entry !== entry) {
-        last = { checker, entry, whole: wholeProgramFlow({ sourceFiles, entry }, goal, checker, givenUp) };
-      }
-      const { whole } = last;
+      const whole = wholeProgram(sourceFiles, checker, entry);
       if (whole && !whole.knowsLessOf(source)) return foundTypes(whole.types, checker);
     }
     const isScript = source === entry ? goal.isScript : undefined;
