@@ -6,8 +6,18 @@ import {
   MAPPING_EQUAL,
   MAPPING_UPDATE,
 } from "../../../../stdlib/generated/python-collections.js";
+import { ASYNC_ABC } from "../../../../stdlib/generated/python-async-abc.js";
 import { DEQUE } from "./deque.js";
 import { NAMED_TUPLE, COUNTER, CHAIN_MAP, USER_STRING } from "../../../../stdlib/generated/python-containers.js";
+/** The public ABCs can import abc and types after the private protocols bootstrap. */
+export const PUBLIC_ABC = `
+from _collections_abc import Iterable, Iterator, Callable, Mapping, MutableMapping, Sequence, MutableSequence, _check_methods
+from abc import ABCMeta, abstractmethod
+from types import GenericAlias, CoroutineType as coroutine, AsyncGeneratorType as async_generator
+
+${ASYNC_ABC}
+`;
+
 /** `collections` */
 export const COLLECTIONS = `
 import _staged

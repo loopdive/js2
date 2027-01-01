@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions at compile time. */
+import { deprecate } from "./standard/warnings.js";
 import { localNamespace } from "./closures.js";
 import { executeSource } from "./dynamic-source.js";
 import { parameterScope } from "./type-parameters.js";
@@ -7,6 +8,7 @@ import { integer } from "./wide-integers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeIfAny, attributeOf } from "./attributes.js";
+import { builtinValue } from "./builtin-namespace.js";
 import { exact } from "./arithmetic.js";
 import { chosen } from "./branches.js";
 import { comprehended } from "./comprehensions.js";
@@ -76,7 +78,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   str: (_, __, { value }) => str(value),
   name: (run, scope, at) => {
     if (at instanceof Captured) return at.value;
-    if (at.name === "super" && scope.method && !scope.find("super", at))
+    const local = scope.find(at.name, at);
+    if (local) return local;
+    const value = builtinValue(run, at.name, at, scope.module.builtinDict);
+    if (at.name === "super" && scope.method && value === run.builtins.get("super"))
       return {
         kind: "builtin",
         name: "super",
@@ -85,14 +90,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
             ? run.call(run.builtins.get("super")!, args, site)
             : superOf(scope, site),
       };
-    return (
-      scope.find(at.name, at) ??
-      (scope.module.builtinDict?.cells ?? run.builtins).get(at.name) ??
-      (!scope.module.builtinDict && isPythonBuiltin(at.name)
-        ? refuse(`'${at.name}' is not supported here`, at)
-        : undefined) ??
-      raise("NameError", `name '${at.name}' is not defined`, at)
-    );
+    if (value) return value;
+    if (!scope.module.builtinDict && isPythonBuiltin(at.name) && !run.builtins.has(at.name))
+      return refuse(`'${at.name}' is not supported here`, at);
+    return raise("NameError", `name '${at.name}' is not defined`, at);
   },
   tuple: (run, scope, { elements }) => tuple(valuesOf(run, scope, elements)),
   list: (run, scope, { elements }) => new ListObject(valuesOf(run, scope, elements)),
@@ -262,6 +263,14 @@ function signed(
   at: Node,
   ofNumber: (value: Scalar) => Value | undefined,
 ): Value {
+  if (sign === "~" && value.kind === "bool")
+    deprecate(
+      run,
+      "Bitwise inversion '~' on bool is deprecated and will be removed in Python 3.16. " +
+        "This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating " +
+        "a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int.",
+      at,
+    );
   if (value.kind === "instance" && value.complexValue && !value.type.find(special)) value = value.complexValue;
   if (
     ["none", "str", "bytes", "list", "tuple", "dict", "bytearray", "range"].includes(value.kind) ||
@@ -322,7 +331,11 @@ export function evaluate(run: Evaluator, scope: Scope, expression: Expression, d
   const value = (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression, discard);
   if (
     run.candidates &&
-    (value.kind === "list" || value.kind === "dict" || value.kind === "instance" || value.kind === "set")
+    (value.kind === "list" ||
+      value.kind === "dict" ||
+      value.kind === "instance" ||
+      value.kind === "set" ||
+      value.kind === "slice")
   )
     run.candidates.add(value);
   if (run.operands) {

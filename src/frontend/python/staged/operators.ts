@@ -14,7 +14,8 @@ import { asFloat, wideOperation } from "./wide-integers.js";
 import { chosen } from "./branches.js";
 import { complexComparison, complexOperation } from "./complex-arithmetic.js";
 import { raise } from "./errors.js";
-import type { Evaluator } from "./evaluator.js";
+import { recursionError } from "./exceptions.js";
+import { type Evaluator, isStackOverflow } from "./evaluator.js";
 import { allKeysIn, namesIn, enter, lookupName, memberName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength, iteratorOf, MAX_PASSES } from "./iteration.js";
@@ -36,6 +37,7 @@ import {
   type Builtin,
   type Range,
   type Scalar,
+  sliceParts,
   tuple,
   typeName,
   type Value,
@@ -243,17 +245,11 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
   if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
   if (left.kind === "slice" && right.kind === "slice")
-    return comparison(
-      run,
-      operator,
-      tuple([left.start, left.stop, left.step]),
-      tuple([right.start, right.stop, right.step]),
-      at,
-    );
+    return comparison(run, operator, tuple(sliceParts(left)), tuple(sliceParts(right)), at);
   if (left.kind === "cell" && right.kind === "cell") {
     const seen = new Set<Value>();
     while (left.kind === "cell" && right.kind === "cell") {
-      if (seen.has(left)) return raise("RecursionError", "maximum recursion depth exceeded in comparison", at);
+      if (seen.has(left)) return recursionError(run, at, "maximum recursion depth exceeded in comparison");
       seen.add(left);
       const a: Value | undefined = left.bindings.get(left.key),
         b: Value | undefined = right.bindings.get(right.key);
@@ -370,7 +366,7 @@ function itemsCompared(
     return !other || !isKnownTrue(run, isItem(run, item, other, at), at);
   };
   const index = left.findIndex(differs);
-  if (index >= 0 && index < right.length) return comparison(run, operator, left[index]!, right[index]!, at);
+  if (index >= 0 && index < right.length) return compareItems(run, operator, left[index]!, right[index]!, at);
   return comparison(run, operator, int(left.length), int(right.length), at);
 }
 
@@ -449,9 +445,21 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
 
+/** Nested builtin containers recurse without entering a Python function.
+ * Do not assume a repeated pair is a cycle: __eq__ may mutate either side. */
+function compareItems(run: Evaluator, op: ComparisonOperator, left: Value, right: Value, at: Node): Value {
+  try {
+    return comparison(run, op, left, right, at);
+  } catch (error) {
+    if (isStackOverflow(error) && (left.kind === "dict" || isSequence(left)))
+      return recursionError(run, at, "maximum recursion depth exceeded in comparison");
+    throw error;
+  }
+}
+
 /** Whether `value` is this item: the same object is, also a NaN. */
 export const isItem = (run: Evaluator, item: Value, value: Value, at: Node): Value =>
-  item === value ? bool(true) : comparison(run, "==", item, value, at);
+  item === value ? bool(true) : compareItems(run, "==", item, value, at);
 
 const allEqual = (run: Evaluator, left: readonly Value[], right: readonly Value[], at: Node): Scalar =>
   left.reduce<Scalar>((all, item, index) => {

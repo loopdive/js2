@@ -356,7 +356,15 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return operated(run, "**", a!, b!, at);
   }),
   float: conversion("float"),
-  bool: takes([0, 1], (run, [value = NONE], at) => truth(run, value, at)),
+  bool: takes(
+    [0, Infinity],
+    (run, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "bool() takes no keyword arguments", at);
+      if (args.length > 1) return raise("TypeError", "bool expected at most 1 argument, got " + args.length, at);
+      return truth(run, args[0] ?? NONE, at);
+    },
+    "**",
+  ),
   abs: takes(
     1,
     orMethod("abs", (run, [value], at) => {
@@ -465,12 +473,17 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   ),
   set: setConstructor("set"),
   frozenset: setConstructor("frozenset"),
-  slice: takes([0, Infinity], (_, args, at) => {
-    if (!args.length) return raise("TypeError", "slice expected at least 1 argument, got 0", at);
-    if (args.length > 3) return raise("TypeError", `slice expected at most 3 arguments, got ${args.length}`, at);
-    const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
-    return { kind: "slice", start, stop, step };
-  }),
+  slice: takes(
+    [0, Infinity],
+    (_, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "slice() takes no keyword arguments", at);
+      if (!args.length) return raise("TypeError", "slice expected at least 1 argument, got 0", at);
+      if (args.length > 3) return raise("TypeError", `slice expected at most 3 arguments, got ${args.length}`, at);
+      const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
+      return { kind: "slice", start, stop, step };
+    },
+    "**",
+  ),
   isinstance: takes(2, (run, [value, type], at) => bool(isInstanceOf(run, value!, type!, at))),
   hasattr: takes(2, (run, [object, attribute], at) =>
     bool(attributeOrNone(run, object!, name(attribute, at), at) !== undefined),

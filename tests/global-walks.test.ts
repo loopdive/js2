@@ -97,7 +97,7 @@ it("leaves interrupted runs, mismatched destinations, floating values and throwi
 it("keeps global addresses out of linked programs and native libraries", async () => {
   const bytes = await assemble(`(module ${root} ${step} (func (export "_start") ${update(0).repeat(16)}))`);
   expect(wholeModule(translateModule(bytes, start))).toContain("@walk.0.list");
-  expect(wholeModule(translateModule(bytes, { ...start, isLinked: true }))).not.toContain("@walk.");
+  expect(wholeModule(translateModule(bytes, { ...start, linked: { throws: () => true } }))).not.toContain("@walk.");
   expect(wholeModule(translateModule(bytes, start, "", "library"))).not.toContain("@walk.");
 });
 

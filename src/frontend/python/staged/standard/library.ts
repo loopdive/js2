@@ -34,7 +34,7 @@ import { pythonFiles, pythonLibrary } from "../../../../stdlib/generated/python-
 import type { SourceFile } from "../program.js";
 import type { StagedLibrary } from "../libraries.js";
 import { ARRAY, ENUM } from "./pattern-types.js";
-import { COLLECTIONS } from "./collections.js";
+import { COLLECTIONS, PUBLIC_ABC } from "./collections.js";
 import { IMPORTLIB, SYSCONFIG, WASI_BUILD } from "../../../../stdlib/generated/python-platform.js";
 import {
   LOGGING,
@@ -76,18 +76,21 @@ import { RANDOM } from "./random.js";
 import { CLOCKS, TIME } from "./time.js";
 import { STRUCT_TYPES } from "./struct.js";
 import { LINECACHE, WARNINGS } from "./warnings.js";
+import { CONTEXT_MANAGERS } from "../../../../stdlib/generated/python-contextlib.js";
 import { FUTURE_FEATURES } from "../../../../stdlib/generated/python-collections.js";
 import { BINASCII } from "./binascii.js";
 import { TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
 
-/** Raise ImportError for absent accelerators so Python libraries can choose their own implementation. */
-export const OPTIONAL_ACCELERATORS: ReadonlySet<string> = new Set([
+/** These extensions may be absent from the guest. Explicit sources and native bindings take precedence. */
+export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
+  "_testinternalcapi",
   "_abc",
   "msvcrt",
   "_winapi",
   "fcntl",
   "_posixsubprocess",
+  "_asyncio",
   "_bisect",
   "_heapq",
   "_pickle",
@@ -253,10 +256,7 @@ export const STANDARD: StagedLibrary = {
     ["collections", COLLECTIONS],
     ["enum", ENUM],
     ["colorsys", pythonLibrary("colorsys")!],
-    [
-      "collections.abc",
-      "from _collections_abc import Iterable, Iterator, Callable, Mapping, MutableMapping, Sequence, MutableSequence\n",
-    ],
+    ["collections.abc", PUBLIC_ABC],
     ["errno", ERRNO],
     ["_signal", SIGNAL],
     ["time", TIME],
@@ -274,6 +274,7 @@ export const STANDARD: StagedLibrary = {
 /** The remaining bundled sources run as user Python so their exceptions reach their callers. */
 export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, SourceFile>([
   ["__future__", { name: "__future__.py", text: FUTURE_FEATURES }],
+  ["contextlib", { name: "contextlib.py", text: CONTEXT_MANAGERS }],
   ["re", { name: "re/__init__.py", text: RE }],
   ["re._casefix", { name: "re/_casefix.py", text: RE_CASEFIX }],
   ["re._parser", { name: "re/_parser.py", text: RE_PARSER }],
