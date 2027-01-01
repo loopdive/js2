@@ -2,7 +2,7 @@
 //
 // (#10777) What the finished code of a compile does at each operation that needs a type. The reading is that of the
 // performance report (`provenOperations`, #9513), with two adjustments that go when the report makes them itself
-// (#10772): a body that the compiler derived from a function of the program is a function of the program, and an arm
+// (#10784): a body that the compiler derived from a function of the program is a function of the program, and an arm
 // that only throws or fills a cache is no general code of an operation that has other code.
 import { fillsCache, forEachBodyInstruction } from "../../../src/ir/core/node-questions.ts";
 import { type IrFunction, type IrInstr, mapNestedBuffers } from "../../../src/ir/core/nodes.ts";
