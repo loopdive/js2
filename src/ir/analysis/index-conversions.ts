@@ -3,13 +3,13 @@
  * Which conversions of a number to an i32 only make an index (#8964): each user either tests that the i32 is below a
  * length, or runs only where such a test holds. What the conversion answers for a number outside is never seen.
  */
-import { directUses, type IrFunction, type IrInstrBinary, type IrValueId } from "../core/nodes.js";
+import { directUses, type IrFunction, type IrInstr, type IrInstrBinary, type IrValueId } from "../core/nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import { type DefinitionOf, type Definitions, definitionsIn } from "../packed/definitions.js";
 import { readingOf } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { testedConversion } from "./index-variables.js";
-import { decidedComparisons } from "./slot-tests.js";
+import { decidedComparisons, isLength } from "./slot-tests.js";
 
 /** An i32 that is never negative, or a constant of either size. */
 export interface TestedLength {
@@ -20,8 +20,7 @@ export interface TestedLength {
 /** `length` of the test `index < length`, which reads the index without its sign. */
 export function testedLength({ op, rhs }: IrInstrBinary, defs: DefinitionOf): TestedLength | undefined {
   const bound = defs.get(rhs);
-  // (#10028) What a vector has is below 2^31.
-  if (op === "i32.lt_u" && bound?.kind === "vec.len") return { value: rhs };
+  if (op === "i32.lt_u" && isLength(rhs, defs)) return { value: rhs };
   if ((op !== "i32.lt_u" && op !== "i64.lt_u") || bound?.kind !== "const" || !("value" in bound.value))
     return undefined;
   const constant = Number(bound.value.value);
