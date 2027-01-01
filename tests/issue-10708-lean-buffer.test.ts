@@ -4,6 +4,7 @@ import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { providedModule } from "../src/ir-option/system-program.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
+import type { NodeImportOptions } from "../src/node-library/shipped-modules.js";
 import { LIBRARY_FILE, moduleFile } from "../src/shared/contracts/node-library-files.js";
 import { LeanBuffer } from "./helpers/lean-http.js";
 
@@ -225,4 +226,20 @@ describe("#10708 which `Buffer` a server gets", () => {
     'import url from "node:url"; url.fileURLToPathBuffer("file:///a");',
     "part.utf8Slice(0);",
   ])("Node's for %s", (text) => expect(filesOf(`${server} ${text}`)).not.toContain(moduleFile("lean/buffer")));
+});
+
+describe("#10805 a program with `http`", () => {
+  const filesWith = (options: NodeImportOptions, others: Record<string, string> = {}) =>
+    Object.keys(joinNodeModules({ files: { "./a.ts": server, ...others } }, options).files);
+
+  it("may have data beside it", () => {
+    const loader = 'let value; export const __cjs_load = () => (value ??= JSON.parse("[1]"));';
+    expect(filesWith({ provided: providedModule }, { "./data.json": loader })).toContain(moduleFile("lean/http"));
+  });
+
+  it("has Node's server where it has no system", () => {
+    const files = filesWith({ isForNode: true });
+    expect(files).toContain(LIBRARY_FILE);
+    expect(files).not.toContain(moduleFile("lean/http"));
+  });
 });
