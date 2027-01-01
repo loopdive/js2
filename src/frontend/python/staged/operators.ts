@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Truth, comparisons and operators between any two values. */
+import { exactRange } from "./ranges.js";
+import { MAX_SSIZE } from "./indices.js";
 import { SPECIAL } from "./special-names.js";
 import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js";
@@ -12,7 +14,7 @@ import { chosen } from "./branches.js";
 import { complexComparison, complexOperation } from "./complex-arithmetic.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, keyName, memberName } from "./dicts.js";
+import { allKeysIn, namesIn, enter, lookupName, memberName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength, iteratorOf, MAX_PASSES } from "./iteration.js";
 import { comparedLater, elementOf, isSequence, itemsOf, knownItems } from "./lists.js";
@@ -30,6 +32,7 @@ import {
   isSet,
   isType,
   ListObject,
+  type Builtin,
   type Range,
   type Scalar,
   tuple,
@@ -120,14 +123,15 @@ export function operated(
   if (isSet(left) && isSet(right) && (operator === "-" || operator === "&" || operator === "^")) {
     const result = new DictObject(left.kind);
     for (const key of left.inOrder())
-      if (right.cells.has(keyName(key, at)) === (operator === "&")) enter(result, key, NONE, at);
+      if (right.cells.has(lookupName(run, right, key, at)) === (operator === "&")) enter(result, key, NONE, at, run);
     if (operator === "^")
-      for (const key of right.inOrder()) if (!left.cells.has(keyName(key, at))) enter(result, key, NONE, at);
+      for (const key of right.inOrder())
+        if (!left.cells.has(lookupName(run, left, key, at))) enter(result, key, NONE, at, run);
     return result;
   }
   if (operator === "|" && ((left.kind === "dict" && right.kind === "dict") || (isSet(left) && isSet(right)))) {
     const result = new DictObject(left.kind);
-    for (const group of [left, right]) for (const [key, value] of group.entries()) enter(result, key, value, at);
+    for (const group of [left, right]) for (const [key, value] of group.entries()) enter(result, key, value, at, run);
     return result;
   }
   if (operator === "|" && (left.kind === "generic" || right.kind === "generic" || isType(left) || isType(right)))
@@ -200,6 +204,15 @@ const COMPLETE: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
 ]);
 const areComplete = (left: Value, right: Value): boolean =>
   COMPLETE.has(left.kind) && COMPLETE.has(right.kind) && !(isSet(left) && isSet(right));
+
+/** Once both rich comparisons decline, ordinary Python classes have no further ordering slot. */
+function knownOrdering(value: Value): boolean {
+  return (
+    COMPLETE.has(value.kind) ||
+    value.kind === "wide" ||
+    (value.kind === "instance" && !value.type.isFromLibrary && !value.type.order.some((base) => base.builtin))
+  );
+}
 
 function withoutOperator(operator: ArithmeticOperator, sign: string, left: Value, right: Value, at: Node): never {
   const [one, other] = [typeName(left), typeName(right)];
@@ -305,16 +318,14 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   if (operator !== "==" && operator !== "!=") {
     if (isSet(left) && isSet(right)) {
       const [a, b] = operator.startsWith("<") ? [left, right] : [right, left];
-      return bool(
-        (operator.length === 2 || a.cells.size < b.cells.size) && [...a.cells.keys()].every((key) => b.cells.has(key)),
-      );
+      return bool((operator.length === 2 || a.cells.size < b.cells.size) && allKeysIn(run, a, b, at));
     }
     if (isSequence(left) && isSequence(right) && right.kind === left.kind) {
       const [one, two] = [knownItems(left), knownItems(right)];
       return one && two ? itemsCompared(run, operator, one, two, at) : comparedLater(run, operator, left, right, at);
     }
     const names = [typeName(left), typeName(right)];
-    if (areComplete(left, right))
+    if (knownOrdering(left) && knownOrdering(right))
       return raise("TypeError", `'${operator}' not supported between instances of '${names.join("' and '")}'`, at);
     return refuse(`'${operator}' between ${names.join(" and ")} is not supported`, at);
   }
@@ -324,7 +335,24 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
 /** Without a method for `!=`, Python negates the one for `==`. */
 function unequal(run: Evaluator, left: Value, right: Value, at: Node): Value | undefined {
   const isEqual = run.special(left, "__eq__", [right], at);
-  return isEqual?.kind === "NotImplementedType" ? undefined : isEqual && negation(run, truth(run, isEqual, at));
+  return isEqual?.kind === "NotImplementedType" ? isEqual : isEqual && negation(run, truth(run, isEqual, at));
+}
+
+/** Explicit calls use the left operand alone. The comparison operator can also try the reflected method. */
+export function objectComparison(run: Evaluator, name: "__eq__" | "__ne__"): Builtin {
+  return {
+    kind: "builtin",
+    name,
+    call: ({ values, keywords }, at) => {
+      if (values.length !== 2 || keywords.size) return raise("TypeError", name + "() takes two arguments", at);
+      const [left, right] = values;
+      if (name === "__ne__") {
+        const result = unequal(run, left!, right!, at);
+        if (result) return result;
+      }
+      return isSame(left!, right!) ? bool(name === "__eq__") : run.builtins.get("NotImplemented")!;
+    },
+  };
 }
 
 /** The first items that differ decide, or else the lengths. */
@@ -405,8 +433,13 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   }
   if ((left.kind === "dict" && right.kind === "dict") || (isSet(left) && isSet(right))) {
     const { cells } = right;
-    if (left.cells.size !== cells.size || ![...left.cells.keys()].every((key) => cells.has(key))) return bool(false);
-    const others = [...left.cells.keys()].map((key) => cells.get(key)!);
+    if (left.cells.size !== cells.size) return bool(false);
+    const others: Value[] = [];
+    for (const key of namesIn(run, left, right, at)) {
+      const value = cells.get(key);
+      if (!value) return bool(false);
+      others.push(value);
+    }
     return allEqual(run, [...left.cells.values()], others, at);
   }
   if (left.kind === "method" && right.kind === "method")
@@ -454,7 +487,11 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
   }
   if (container.kind === "dict" || isSet(container)) {
     if (value.kind === "dynamic") return hasKey(run, container, value, at);
-    return bool(container.cells.has(container.kind === "dict" ? keyName(value, at) : memberName(value, at)));
+    return bool(
+      container.cells.has(
+        container.kind === "dict" ? lookupName(run, container, value, at) : memberName(run, container, value, at),
+      ),
+    );
   }
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
   if (container.kind === "str" && value.kind !== "dynamic")
@@ -486,6 +523,14 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     }
     return refuse("membership scan exceeds the iteration limit", at);
   }
+  if (container.kind === "range" && (value.kind === "int" || value.kind === "wide" || value.kind === "bool")) {
+    const r = exactRange(container);
+    if (r) {
+      const offset = BigInt(value.value) - r.first;
+      const i = offset / r.by;
+      return bool(offset % r.by === 0n && i >= 0n && i < r.count);
+    }
+  }
   if (!["tuple", "list", "view", "range"].includes(container.kind))
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, isItem(run, item, value, at), at)));
@@ -497,6 +542,10 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
     return raise("TypeError", "NotImplemented should not be used in a boolean context", at);
   if (isScalar(value) && typeName(value) === "bool") return value;
   if (isComplex(value)) return complexComparison(run, value, int(0), true, at)!;
+  if (value.kind === "range") {
+    const n = knownLength(value);
+    if (n !== undefined) return bool(n > 0);
+  }
   if (value.kind === "memoryview") return bool(value.size(at) !== 0);
   if (value.kind === "split integer") return splitComparison(run.residual, "!=", value, int(0), at);
   if (value.kind === "wide" || isConstant(value) || value.kind === "bytes" || value.kind === "bytearray")
@@ -554,8 +603,12 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
 
 function rangeLength(run: Evaluator, range: Range, at: Node): Scalar {
   const length = knownLength(range);
-  if (length !== undefined) return int(length);
+  if (length !== undefined)
+    return typeof length === "bigint" || length > MAX_SSIZE
+      ? raise("OverflowError", "Python int too large to convert to C ssize_t", at)
+      : int(length);
   const { start, stop, step } = range;
+  if (start.kind === "wide" || stop.kind === "wide") return refuse("a residual range requires scalar bounds", at);
   if (step.kind !== "int" || step.value !== 1) return refuse("the length of this range is not supported", at);
   const difference = calculated(run.residual, "-", stop, start, at)!;
   return difference.kind === "int"

@@ -7,22 +7,32 @@
 import { ts as api, type ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isInside } from "../analysis/loop-shape.js";
+import { functionAround } from "./general-uses.js";
+import type { CodeFacts } from "./sealed-callables.js";
 import type { SealedFacts, SealedView } from "./sealed-facts.js";
 
 /** What runs code of the program directly. */
 type Running = Pick<SealedView, "calls" | "constructions">;
 
-/** Tells whether nothing runs the function object of a function; `all` is what holds over all runs of the code. */
+/**
+ * Tells whether nothing runs the function object of a function; `all` is what holds over all runs of the code. (#9504) The
+ * calls in a body that `replacesBody` stand for others, which another source language has in its place and no analysis sees.
+ */
 export function idleObjects(
   { flow }: KnownTypes,
   all: Running,
   bodies: SealedFacts["bodies"],
+  replacesBody: CodeFacts["replacesBody"],
 ): SealedFacts["hasIdleObject"] {
   const ofContexts = [...bodies].filter(([{ context }]) => context !== undefined);
   const viewsOf = (at: ts.Node): Running[] => [
     all,
     ...ofContexts.flatMap(([{ fn }, view]) => (isInside(at, fn) ? [view] : [])),
   ];
+  const isSeen = (at: ts.Node): boolean => {
+    const around = functionAround(at);
+    return !around || !replacesBody(around);
+  };
   return (fn) => {
     const isKept = (): boolean => {
       const object = flow.madeAt(fn, "function");
@@ -38,7 +48,7 @@ export function idleObjects(
     return (
       callers.length > 0 &&
       flow.contexts.each(fn, isKept).every(Boolean) &&
-      callers.every((at) => viewsOf(at).every((view) => isDirect(at, view)))
+      callers.every((at) => isSeen(at) && viewsOf(at).every((view) => isDirect(at, view)))
     );
   };
 }

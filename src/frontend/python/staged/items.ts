@@ -8,8 +8,8 @@ import type { Expression, Node } from "../syntax.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, keyName, missingKey } from "./dicts.js";
-import { knownLength } from "./iteration.js";
+import { enter, lookupName, missingKey } from "./dicts.js";
+import { itemOfRange } from "./ranges.js";
 import {
   asItem,
   commonType,
@@ -30,7 +30,6 @@ import {
   int,
   isType,
   ListObject,
-  type Range,
   type Scalar,
   type ScalarType,
   type Slice,
@@ -62,7 +61,7 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     }
     case "dict":
       if (index.kind === "dynamic") return fromDict(run, object, index, at);
-      return object.cells.get(keyName(index, at)) ?? missingItem(run, object, index, at);
+      return object.cells.get(lookupName(run, object, index, at)) ?? missingItem(run, object, index, at);
     case "instance": {
       const own = run.special(object, "__getitem__", [index], at);
       if (own) return own;
@@ -77,9 +76,9 @@ export function missingItem(run: Evaluator, dict: DictObject, key: Value, at: No
   if (!factory || factory.kind === "none") return missingKey(run, key, at);
   const item = run.call(factory, { values: [], keywords: new Map() }, at);
   // Recursive factories can install a value while resolving the same key.
-  const current = dict.cells.get(keyName(key, at));
+  const current = dict.cells.get(lookupName(run, dict, key, at));
   if (current) return current;
-  enter(dict, key, item, at, run.heap);
+  enter(dict, key, item, at, run, true);
   return item;
 }
 
@@ -164,7 +163,7 @@ export function setItem(run: Evaluator, object: Value, given: Value, value: Valu
     run.heap.change(object, (items) => (items[place] = value));
   } else if (object.kind === "dict") {
     if (index.kind === "dynamic") setInDict(run, object, index, value, at);
-    else enter(object, index, value, at, run.heap);
+    else enter(object, index, value, at, run, true);
   } else if (!run.special(object, "__setitem__", [index, value], at)) {
     if (object.kind === "instance" && !object.type.isFromLibrary)
       raise("TypeError", `'${object.type.name}' object does not support item assignment`, at);
@@ -214,16 +213,6 @@ function sliced<T>(items: readonly T[], slice: Slice, at: Node): readonly T[] {
   return taken;
 }
 
-function itemOfRange(range: Range, index: Value, at: Node): Value {
-  const length = knownLength(range);
-  if (length === undefined || range.start.kind !== "int" || range.step.kind !== "int" || index.kind === "dynamic")
-    return refuse("an item of a range known only at run time is not supported", at);
-  const [first, by] = [range.start.value, range.step.value];
-  if (index.kind !== "slice") return int(first + position(index, length, "range object", at) * by);
-  const [start, stop, step] = placesOf(index, length, at);
-  return { kind: "range", start: int(first + start * by), stop: int(first + stop * by), step: int(by * step) };
-}
-
 const itemAt = ({ residual }: Evaluator, object: Expression, index: Scalar): Expression =>
   residual.make({ kind: "index", object, index: residual.of(index) });
 
@@ -265,7 +254,7 @@ function setInDict(run: Evaluator, dict: DictObject, key: Dynamic, value: Value,
   if (isThere.kind === "bool") refuse(detail, at);
   run.assert(isThere, "NotImplementedError", str(detail), at);
   for (const each of dict.inOrder()) {
-    const name = keyName(each, at);
+    const name = lookupName(run, dict, each, at);
     const isIt = compared(run.residual, "==", key, each)!;
     const next = chosen(
       run,

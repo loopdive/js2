@@ -6,7 +6,7 @@ import { attributeOf, deleteAttribute, setAttribute } from "./attributes.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
-import { keyName, missingKey } from "./dicts.js";
+import { lookupName, missingKey } from "./dicts.js";
 import { iteratorOf } from "./iteration.js";
 import { indexIn } from "./indices.js";
 import { writeBuffer } from "./buffers.js";
@@ -145,7 +145,7 @@ export function remove(run: Evaluator, scope: Scope, target: Expression): void {
     if (!run.special(object, "__delitem__", [index], target)) refuse("'del' of this is not supported", target);
     return;
   }
-  const key = keyName(index, target);
+  const key = lookupName(run, object, index, target);
   if (!object.cells.has(key)) missingKey(run, index, target);
   run.heap.delete(object.cells, key);
 }

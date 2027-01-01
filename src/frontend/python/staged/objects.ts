@@ -12,7 +12,7 @@ import { checkArguments, type Signature, takes } from "./signatures.js";
 import { annotationsOf } from "./deferred.js";
 import { writeSlot } from "./slots.js";
 import { Slot } from "./values.js";
-import { descriptorOf } from "./descriptors.js";
+import { changeDescriptor, descriptorOf } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import {
   type Arguments,
@@ -116,6 +116,7 @@ const OF_OBJECT: Methods = {
     if (changeSpecial(run, self!, name, value, at)) return NONE;
     const found = self!.kind === "instance" ? self.type.find(name) : undefined;
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
+    if (changeDescriptor(run, found, self!, value, at)) return NONE;
     const inherited = descriptorOf(found);
     if (inherited?.role !== "property") {
       const cells = cellsOf(self!, name, at);
@@ -132,6 +133,7 @@ const OF_OBJECT: Methods = {
     if (changeSpecial(run, self!, name, undefined, at)) return NONE;
     const found = self!.kind === "instance" ? self.type.find(name) : undefined;
     if (found instanceof Slot) return writeSlot(run, found, self!, undefined, at);
+    if (changeDescriptor(run, found, self!, undefined, at)) return NONE;
     const inherited = descriptorOf(found);
     if (inherited?.role === "property") {
       if (!inherited.deleter || inherited.deleter.kind === "none")
