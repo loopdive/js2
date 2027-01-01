@@ -3,15 +3,21 @@
  * (#9351) The library of `src/stdlib/web`: the classes of the web platform that need no page and no network. A program
  * gets the parts whose globals it names, with those they are built from, as one module.
  */
+import { LIBRARY_FILE, moduleFile, OBJECT_URL_FILE } from "../node/contracts/node-library-files.js";
+import { NODE_DATA_URL } from "../node/library/generated/data-url.js";
 import {
   WEB_ABORT,
   WEB_BASE64,
   WEB_BLOBS,
+  WEB_NODE_BLOBS,
+  WEB_BLOB_FETCH,
   WEB_CLONE,
   WEB_CRYPTO,
   WEB_EVENT_HANDLERS,
   WEB_EVENTS,
   WEB_EXCEPTION,
+  WEB_FETCH,
+  WEB_HTTP_FETCH,
   WEB_FORMS,
   WEB_HEADERS,
   WEB_MESSAGES,
@@ -23,7 +29,7 @@ import {
   WEB_VALUES,
   WEB_WRITABLE_STREAMS,
 } from "../stdlib/generated/web-library.js";
-import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
+import { librarySupply, type SourceSupply, withUses } from "./realm-library-supply.js";
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 
 const part = (name: string, text: string, globals: readonly string[], uses: readonly SourceSupply[]) =>
@@ -71,6 +77,7 @@ const WRITABLE_STREAMS = part(
 const BLOBS = part("blobs", WEB_BLOBS, ["Blob", "File"], [UTF8, STREAMS]);
 const FORMS = part("forms", WEB_FORMS, ["FormData"], [BLOBS]);
 const MESSAGES = part("messages", WEB_MESSAGES, ["Request", "Response"], [URLS, HEADERS, ABORT, FORMS]);
+const FETCH = part("fetch", NODE_DATA_URL + WEB_FETCH, ["fetch"], [MESSAGES, BASE64]);
 
 /** Its random bits come from the host. */
 export const CRYPTO_LIBRARY = part(
@@ -99,14 +106,54 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   BLOBS,
   FORMS,
   MESSAGES,
+  FETCH,
   CRYPTO_LIBRARY,
 ];
 
+/** Connect the private ESM binding before user code, without adding a global or a host import. */
+function linkFetch(
+  files: Record<string, string>,
+  web: string,
+  sources: ReadonlyMap<string, string>,
+  fetch: boolean,
+): void {
+  const http = fetch && (files[moduleFile("http")] || files[moduleFile("net")]);
+  if (!files[LIBRARY_FILE] || !(http || files[OBJECT_URL_FILE])) return;
+  // The explicit import from Node can start the web module before the ordinary realm startup loop.
+  const dependencies = new Set(withUses(FETCH).map(({ library }) => library.name));
+  for (const [part, name] of sources) if (dependencies.has(part)) files[web] += `import ${JSON.stringify(name)};\n`;
+  if (files[OBJECT_URL_FILE]) {
+    files[web] += "\nexport { installObjectURLs };\n";
+    files[LIBRARY_FILE] += `import { installObjectURLs } from ${JSON.stringify(web)};\ninstallObjectURLs(load);\n`;
+  }
+  if (http) {
+    files[web] += WEB_HTTP_FETCH + "\nexport { installHttpFetch };\n";
+    files[LIBRARY_FILE] +=
+      `import { installHttpFetch } from ${JSON.stringify(web)};\ninstallHttpFetch(() => load("http"));\n`;
+  }
+}
+
 /** `supplies` with the parts of the web library among them joined to one, whose parts share their functions. */
-export function joinWebLibrary(supplies: readonly SourceSupply[]): readonly SourceSupply[] {
+export function joinWebLibrary(
+  supplies: readonly SourceSupply[],
+  files?: Readonly<Record<string, string>>,
+): readonly SourceSupply[] {
   const parts = supplies.filter((supply) => WEB_LIBRARY_PARTS.includes(supply));
   if (parts.length === 0) return supplies;
   const globals = parts.flatMap(({ library }) => library.globals);
-  const web = librarySupply("web", parts.map(({ text }) => text).join(""), globals);
-  return [...supplies.filter((supply) => !parts.includes(supply)), { ...web, parts }];
+  const objects = !!files?.[OBJECT_URL_FILE] && (parts.includes(URLS) || parts.includes(BLOBS));
+  const fetch = parts.includes(FETCH);
+  const text = parts
+    .filter((part) => !objects || (part !== BLOBS && part !== URLS))
+    .map((part) => part.text)
+    .join("");
+  const web = librarySupply("web", text + (objects ? WEB_NODE_BLOBS + (fetch ? WEB_BLOB_FETCH : "") : ""), globals);
+  return [
+    ...supplies.filter((supply) => !parts.includes(supply)),
+    {
+      ...web,
+      parts,
+      ...(fetch || objects ? { link: (files, name, sources) => linkFetch(files, name, sources, fetch) } : {}),
+    },
+  ];
 }

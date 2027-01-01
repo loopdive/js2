@@ -4,7 +4,7 @@ import { perArrayLiteral } from "../../shared/contracts/array-literals.js";
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { perSystemContract, systemContract } from "../../shared/contracts/system-calls.js";
+import { perSystemContract, systemContract } from "../../wasi/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,

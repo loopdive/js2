@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { COMPUTED_SPECIFIER, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { givenFiles } from "../scripts/node-tests/given-files.mts";
-import { sourceFacts } from "../scripts/node-tests/source-facts.mts";
+import { COMPUTED_SPECIFIER, NodeLibrary } from "../scripts/node/lib/lib-source.mts";
+import { givenFiles } from "../scripts/node/tests/given-files.mts";
+import { sourceFacts } from "../scripts/node/tests/source-facts.mts";
 
 describe("#10706 the outputs of a program without a system", () => {
   function outputs() {

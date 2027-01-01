@@ -6,7 +6,7 @@ import { runTimeCode } from "../src/compiler/run-time-code-library.js";
 import { compile } from "../src/index.js";
 import { holdsTextRunner } from "../src/ir/eval/run-time-text.js";
 import { parseModule } from "../src/resolve/module-specifiers.js";
-import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { LIBRARY_FILE } from "../src/node/contracts/node-library-files.js";
 import { compiledExports } from "./helpers/answers-as-node.js";
 
 const ASYNC = "const A = Object.getPrototypeOf(async function () {}).constructor;";

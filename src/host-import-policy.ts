@@ -9,7 +9,7 @@ import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./share
 import { EMBEDDER_PAGE, EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
 import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
-import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
+import { THREAD_HOST_IMPORT } from "./wasi/contracts/thread-host.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import type { ImportIntent } from "./index.js";
 import type { ModuleHeader, WasmModule } from "./ir/types.js";

@@ -11,7 +11,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "../src/cjs-rewrite.js";
+import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "../src/node/commonjs/cjs-rewrite.js";
 
 /** Every CommonJS shape `rewriteCjsRequireWithMap`'s visitor can act on. */
 const CJS_POSITIVES: Record<string, string> = {

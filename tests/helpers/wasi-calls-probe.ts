@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9442) A program that makes every call of `src/compiler/component/preview3/calls.ts` and prints what it answered: `$told` prints an
+ * (#9442) A program that makes every call of `src/component-model/preview3/calls.ts` and prints what it answered: `$told` prints an
  * errno as one byte, `$print` a piece of memory. What differs from run to run (times, random bytes) becomes a yes or no.
  */
 const CALLS: Readonly<Record<string, string>> = {

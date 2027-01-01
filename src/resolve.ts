@@ -2,14 +2,24 @@
 import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
-import { rewriteCjsRequire } from "./cjs-rewrite.js";
+import { rewriteCjsRequire } from "./node/commonjs/cjs-rewrite.js";
 import {
   foldStandaloneProcessEnv,
   foldStandaloneProcessEnvBranches,
   type OtherNames,
-} from "./cjs-standalone-env-fold.js";
-import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
+} from "./node/commonjs/cjs-standalone-env-fold.js";
+import { hoistStandaloneNestedRequires } from "./node/commonjs/cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
+import { isRequireMiss } from "./node/commonjs/cjs-request-error.js";
+import {
+  type ExportConditions,
+  COMMAND_CONDITIONS,
+  NODE_CONDITIONS,
+  PAGE_CONDITIONS,
+  exportTarget,
+  invalidManifest,
+  matchSubpathImports,
+} from "./node/resolve/package-conditions.js";
 import { BrowserFiles, type BrowserManifest } from "./resolve/browser-files.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
 import {
@@ -20,12 +30,15 @@ import {
 } from "./resolve/module-specifiers.js";
 import { ProjectFiles } from "./resolve/project-files.js";
 import { isStaticFile, StaticFiles } from "./resolve/static-files.js";
-import { requestedCompileTarget } from "./target-profile.js";
+import { requirePackageFailure, StaticPackageImports, type PackageErrors } from "./node/resolve/package-errors.js";
+import { projectGuestFilename } from "./resolve/keyed-project-graph.js";
+import { isWasiCommand, requestedCompileTarget } from "./target-profile.js";
 
 export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-project-graph.js";
 
 interface PackageScope {
   readonly directory: string;
+  readonly invalid?: boolean;
   /** What the manifest's JSON holds: null, or a value whose members may have any type. */
   readonly manifest: (BrowserManifest & { readonly imports?: unknown; readonly type?: unknown }) | null;
 }
@@ -79,6 +92,14 @@ export class ModuleResolver {
   /** Every `process.env` read folded, for the graph that links `require` calls itself (`cjs-loader-graph.ts`). */
   readonly foldEnvironment: (source: string, others: OtherNames) => string;
   private readonly conditions: ExportConditions;
+  private readonly packageScopes = new Map<string, PackageScope | null>();
+  readonly packageErrors?: PackageErrors;
+  /** Only IDs that went through the package map can trigger a runtime warning. */
+  readonly packageRequests?: Set<string>;
+  readonly packageImports?: StaticPackageImports;
+  private readonly logicalLookup: NonNullable<CompileOptions["resolve"]>["preserveSymlinks"];
+  private preserved?: Set<string>;
+  private readonly packageMap: NonNullable<CompileOptions["resolve"]>["packageMap"];
   /** What packages name for a page, for a program that runs on one. */
   readonly browserFiles: BrowserFiles | undefined;
   /**
@@ -92,12 +113,23 @@ export class ModuleResolver {
     options?: CompileOptions,
   ) {
     this.externals = new Set(options?.externals ?? []);
+    this.packageMap = options?.resolve?.packageMap;
+    this.logicalLookup = options?.resolve?.preserveSymlinks;
     this.extensions = options?.resolve?.extensions ?? [".ts", ".tsx", ".d.ts"];
     this.consumerDrivenBarrels = options?.resolve?.consumerDrivenBarrels === true;
+    const command = options?.platform === "node" && isWasiCommand(options);
+    if ((!this.packageMap || options?.resolve?.projectRoot) && command && !this.consumerDrivenBarrels) {
+      this.packageErrors = [];
+      if (this.packageMap && options?.resolve?.experimentalPackageMap) {
+        this.packageRequests = new Set();
+        if (options.resolve.moduleEval !== undefined)
+          this.packageImports = new StaticPackageImports(options.resolve.experimentalPackageMap === "quiet");
+      }
+    }
     const define = options?.define;
     const target = requestedCompileTarget(options);
     const isForPage = options?.platform === "web";
-    this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
+    this.conditions = isForPage ? PAGE_CONDITIONS : command ? COMMAND_CONDITIONS : NODE_CONDITIONS;
     this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
     this.foldEnvironment = (source, others) => foldStandaloneProcessEnv(source, define, others);
     this.foldSource =
@@ -163,6 +195,18 @@ export class ModuleResolver {
     return { ...(paths && { paths }), ...(baseUrl && { baseUrl }) };
   }
 
+  /** A dynamic import can name a JSON file that will only exist in the
+   * guest. Probing that case must not diagnose a missing static require. */
+  hasImportTarget(id: string, owner: string): boolean {
+    if (
+      isStaticFile(id) &&
+      id.endsWith(".json") &&
+      !this.projectFiles.isFile(path.resolve(path.dirname(this.identity(owner)), id))
+    )
+      return false;
+    return this.resolve(id, owner, "esm-import") !== null;
+  }
+
   /**
    * Resolve a module specifier to a file path.
    *
@@ -180,39 +224,65 @@ export class ModuleResolver {
       return null;
     }
 
-    // Resolve from the importer's physical location. Package managers such as
-    // pnpm expose packages through symlinks, but a dependency's private
-    // node_modules tree lives beside the physical package in the store. Node
-    // resolves from that physical context; using the logical symlink path makes
-    // sibling dependencies such as eslint-scope disappear (#3654).
-    const resolutionContainingFile = this.host.realpath?.(containingFile) ?? containingFile;
+    // pnpm dependencies normally resolve from their physical location (#3654).
+    // Only explicit logical identities change the importer base.
+    const resolutionContainingFile = this.identity(containingFile);
 
     // Build a cache key from the canonical importer identity.
     const esmExports = edge === "esm-import" && pkgName !== null;
-    const cacheKey = `${resolutionContainingFile}::${specifier}${esmExports ? "::esm" : ""}`;
+    const cacheKey = `${esmExports ? "i" : "r"}${resolutionContainingFile}\0${specifier}`;
     if (this.resolveCache.has(cacheKey)) {
       return this.resolveCache.get(cacheKey)!;
     }
 
-    if (esmExports) {
-      const viaExports = this.resolvePackageExports(pkgName, specifier, resolutionContainingFile);
-      if (viaExports !== null) {
-        this.resolveCache.set(cacheKey, viaExports);
-        this.recordResolvedImport(resolutionContainingFile, specifier, viaExports);
-        return viaExports;
+    const remember = (file: string | null) => {
+      this.resolveCache.set(cacheKey, file);
+      if (file !== null) this.recordResolvedImport(resolutionContainingFile, specifier, file);
+      return file;
+    };
+    if (this.packageMap && this.isMappedRequest(specifier)) {
+      try {
+        if (!esmExports) this.packageRequests?.add(specifier);
+        const file = this.packageMap(specifier, resolutionContainingFile, esmExports ? "import" : "require");
+        if (esmExports) this.packageImports?.record(containingFile);
+        if (file === null) return remember(null);
+        if (typeof file !== "string") {
+          if ("importError" in file) {
+            if (!esmExports || !this.packageImports) throw Error(file.importError);
+            this.packageImports.record(containingFile, file.importError);
+            return remember(null);
+          }
+          const parent = projectGuestFilename(this.canonicalize(this.rootDir), resolutionContainingFile);
+          if (!this.packageErrors || !parent || esmExports) throw Error(file.code + ": " + file.message);
+          this.packageErrors.push({ parent, id: specifier, failure: file });
+          return remember(null);
+        }
+        if (!path.isAbsolute(file) || !this.projectFiles.isFile(file) || file.endsWith(".node"))
+          throw Error(`Invalid package map target for ${specifier}: ${file}`);
+        return remember(this.logicalLookup ? this.preserve(file) : this.canonicalize(file));
+      } catch (error) {
+        this.diagnostics.push({ file: containingFile, line: 1, column: 1, severity: "error", message: String(error) });
+        return remember(null);
       }
     }
 
-    // Package `imports` ("#" subpath imports) are invisible to the Node10
-    // resolver this class pins, so `#universal/assert` resolved to null and the
-    // graph walker silently dropped the whole edge. Resolve them here; on a miss
-    // fall through so a tsconfig `paths` entry spelled `#*` still wins.
-    if (specifier.startsWith("#") && !specifier.startsWith("#/") && specifier !== "#") {
-      const resolvedSubpath = this.resolveSubpathImport(specifier, resolutionContainingFile);
-      if (resolvedSubpath !== null) {
-        this.resolveCache.set(cacheKey, resolvedSubpath);
-        this.recordResolvedImport(resolutionContainingFile, specifier, resolvedSubpath);
-        return resolvedSubpath;
+    if (esmExports && !specifier.startsWith("#")) {
+      const selection = this.packageExport(pkgName, specifier, resolutionContainingFile);
+      if (selection) {
+        const { file } = selection;
+        if (file && this.projectFiles.isFile(file)) return remember(this.host.realpath?.(file) ?? file);
+        if (this.conditions === COMMAND_CONDITIONS) return remember(null);
+      }
+    }
+
+    // Commands use exact package imports. Bundlers may still use a tsconfig
+    // paths alias if the package does not declare this name.
+    if (specifier.startsWith("#")) {
+      const command = this.conditions === COMMAND_CONDITIONS;
+      if (command && (specifier === "#" || specifier.endsWith("/"))) return remember(null);
+      if (command || (!specifier.startsWith("#/") && specifier !== "#")) {
+        const resolved = this.resolveSubpathImport(specifier, resolutionContainingFile, edge);
+        if (resolved !== null || (esmExports && command)) return remember(resolved);
       }
     }
 
@@ -220,10 +290,7 @@ export class ModuleResolver {
     // capabilities exposed to Wasm. Handle them before TypeScript's script
     // resolver, which intentionally ignores JSON without resolveJsonModule. (#9504) Nor does it know Python.
     if (isStaticFile(specifier)) {
-      const resolvedFile = this.staticFiles.resolve(specifier, resolutionContainingFile);
-      this.resolveCache.set(cacheKey, resolvedFile);
-      if (resolvedFile !== null) this.recordResolvedImport(resolutionContainingFile, specifier, resolvedFile);
-      return resolvedFile;
+      return remember(this.staticFiles.resolve(specifier, resolutionContainingFile));
     }
 
     // Use TypeScript's module resolution
@@ -268,27 +335,58 @@ export class ModuleResolver {
       }
     }
 
-    this.resolveCache.set(cacheKey, resolved);
-    if (resolved !== null) {
-      this.recordResolvedImport(resolutionContainingFile, specifier, resolved);
-    }
-    return resolved;
+    return remember(resolved);
+  }
+
+  private isMappedRequest(id: string): boolean {
+    return (
+      !!getBarePackageName(id) &&
+      !id.startsWith("#") &&
+      !id.startsWith("node:") &&
+      !path.isAbsolute(id) &&
+      !getDefaultEnvironment().module?.isBuiltin(id)
+    );
   }
 
   /** The file Node's own `require(specifier)` loads in `containingFile`; null for a built-in, an addon, an external or a miss. */
   resolveRequire(specifier: string, containingFile: string): string | null {
+    return this.lookupRequire(specifier, containingFile) ?? null;
+  }
+
+  /** Only a real MODULE_NOT_FOUND is a miss. Keep external names, addons and other errors distinct. */
+  lookupRequire(specifier: string, containingFile: string, paths?: string[]): string | null | undefined {
     const requireFrom = getDefaultEnvironment().module?.createRequire;
-    if (!requireFrom || this.isExternal(specifier)) return null;
+    if (this.isExternal(specifier)) return;
+    if (this.packageMap && this.isMappedRequest(specifier)) return this.resolve(specifier, containingFile);
+    if (this.logicalLookup) {
+      const target = this.logicalLookup(specifier, containingFile, paths);
+      if (target === null) return null;
+      if (path.isAbsolute(target) && !target.endsWith(".node")) return this.preserve(target);
+      return;
+    }
+    if (!requireFrom) return;
     try {
-      const target = requireFrom(containingFile).resolve(specifier);
-      return path.isAbsolute(target) && !target.endsWith(".node") ? this.canonicalize(target) : null;
-    } catch {
-      return null;
+      const target = requireFrom(containingFile).resolve(specifier, paths ? { paths } : undefined);
+      if (path.isAbsolute(target) && !target.endsWith(".node")) return this.canonicalize(target);
+    } catch (error) {
+      if (isRequireMiss(error, specifier, containingFile)) return null;
+      if (this.packageErrors && !paths && getBarePackageName(specifier)) {
+        const root = this.canonicalize(this.rootDir);
+        const parent = projectGuestFilename(root, containingFile);
+        const failure = parent && requirePackageFailure(error, root, specifier);
+        if (parent && failure) {
+          if (!this.packageErrors.some((item) => item.parent === parent && item.id === specifier))
+            this.packageErrors.push({ parent, id: specifier, failure });
+          return null;
+        }
+      }
     }
   }
 
   /** What a `require` in an ES module or a TypeScript file loads; only for a package do conditions tell it from an import. */
   resolveRequireInModule(specifier: string, containingFile: string): string | null {
+    // A rewritten require still needs the Node loader for relative aliases under --preserve-symlinks.
+    if (this.logicalLookup) return this.resolveRequire(specifier, containingFile);
     const inPackage = getBarePackageName(specifier) && this.resolveRequire(specifier, containingFile);
     return inPackage || this.resolve(specifier, containingFile);
   }
@@ -308,10 +406,19 @@ export class ModuleResolver {
     imports.set(specifier, resolved);
   }
 
-  /** Return the physical identity used for package-resolution and graph de-duplication. */
+  /** Only paths selected by the Node loader or a preserved main keep their logical spelling. */
+  preserve(file: string): string {
+    (this.preserved ??= new Set()).add(file);
+    return file;
+  }
+
+  private identity(file: string): string {
+    return this.preserved?.has(file) ? file : (this.host.realpath?.(file) ?? file);
+  }
+
+  /** Identity shared by the graph, cache and require.resolve. */
   canonicalize(filePath: string): string {
-    const absolute = path.resolve(filePath);
-    return this.host.realpath?.(absolute) ?? absolute;
+    return this.identity(path.resolve(filePath));
   }
 
   /**
@@ -389,41 +496,83 @@ export class ModuleResolver {
     return null;
   }
 
-  /**
-   * (#6855) Node's PACKAGE_EXPORTS_RESOLVE for an ESM `import` of a bare
-   * specifier: the package's `exports` map under the platform's conditions. TypeScript's Node10 resolver ignores `exports` and answers
-   * `main`, which for a dual package is often a UMD/CJS build — stylis's
-   * `dist/umd/stylis.js` populates no ESM namespace, so every named import of
-   * it read `undefined` (styled-components module init threw "called value is
-   * not a function"). Returns null when the package has no `exports`, the
-   * subpath does not match, or the target is not a file, so the caller falls
-   * back to the unchanged Node10 resolution.
-   */
-  private resolvePackageExports(pkgName: string, specifier: string, containingFile: string): string | null {
-    const pkgRoot = this.findPackageRoot(pkgName, containingFile);
-    if (pkgRoot === null) return null;
-    let exportsField: unknown;
-    try {
-      const manifest = JSON.parse(getFs()!.readFileSync(path.join(pkgRoot, "package.json"), "utf-8"));
-      exportsField = (manifest as { exports?: unknown } | null)?.exports;
-    } catch {
-      return null;
-    }
-    if (exportsField === undefined || exportsField === null) return null;
-    const subpath = `.${specifier.slice(pkgName.length)}`;
-    const isSubpathMap =
-      typeof exportsField === "object" &&
-      !Array.isArray(exportsField) &&
-      Object.keys(exportsField).some((key) => key.startsWith("."));
-    const target = isSubpathMap
-      ? matchSubpathImports(exportsField as Record<string, unknown>, subpath, this.conditions.exports)
-      : subpath === "."
-        ? resolveImportConditions(exportsField, "", this.conditions.exports)
+  /** A package with its own exports map decides which files are public.
+   * Undefined leaves the ordinary package lookup in charge. */
+  private packageExport(pkgName: string, specifier: string, containingFile: string) {
+    const self = this.conditions === COMMAND_CONDITIONS ? this.packageScope(containingFile) : null;
+    const own = self?.manifest?.name === pkgName && self.manifest.exports != null;
+    const root = own ? self.directory : this.findPackageRoot(pkgName, containingFile);
+    if (!root) return;
+    const manifest = path.join(root, "package.json");
+    // findPackageRoot already verified that the manifest exists. Share it
+    // with the package type lookup and all other subpaths of this package.
+    const scope = own ? self : this.packageScope(manifest);
+    const field = scope?.directory === root ? scope.manifest?.exports : undefined;
+    const subpath = "." + specifier.slice(pkgName.length);
+    if (!scope?.invalid && field == null) return;
+    const target = scope?.invalid ? invalidManifest(specifier) : exportTarget(field, subpath, this.conditions.exports);
+    const file =
+      typeof target === "string" && target.startsWith("./") && !/(?:^|\/)\.\.(?:\/|$)/.test(target)
+        ? path.resolve(root, target)
         : null;
-    if (target === null || !target.startsWith("./")) return null;
-    const targetPath = path.resolve(pkgRoot, target);
-    if (!this.projectFiles.isFile(targetPath)) return null;
-    return this.host.realpath?.(targetPath) ?? targetPath;
+    return { file, manifest, subpath, target };
+  }
+
+  /** A dynamic import reports an export-map rejection at the call site.
+   * Preserve the same resolution and cache key as a static ES import. */
+  dynamicPackage(
+    id: string,
+    owner: string,
+    importer?: string,
+  ): string | { missing: string } | { code: string; message: string } | undefined {
+    const name = getBarePackageName(id);
+    if (!name || this.isExternal(id) || this.packageImports) return;
+    const target = this.resolve(id, owner, "esm-import");
+    if (target) return target;
+    if (this.packageMap) return;
+    const guest = (file: string) => projectGuestFilename(this.canonicalize(this.rootDir), file);
+    const parent = guest(owner);
+    if (!parent) return;
+    const suffix = " imported from " + parent;
+    if (id.startsWith("#")) {
+      if (id === "#" || id.endsWith("/"))
+        return {
+          code: "ERR_INVALID_MODULE_SPECIFIER",
+          message: `Invalid module "${id}" is not a valid internal imports specifier name` + suffix,
+        };
+      const scope = this.packageScope(owner);
+      const file = scope && path.join(scope.directory, "package.json");
+      const manifest = file && guest(file);
+      if (scope && file && manifest) {
+        const selected = this.packageImport(scope, id);
+        if (selected && typeof selected === "object")
+          return { code: selected.code, message: selected.message(manifest, parent) };
+        if (selected?.startsWith("./")) return { missing: scope.directory + path.sep + selected.slice(2) };
+        if (selected && !selected.startsWith("#")) return this.dynamicPackage(selected, file, parent);
+      }
+      const where = manifest ? " in package " + manifest : "";
+      return {
+        code: "ERR_PACKAGE_IMPORT_NOT_DEFINED",
+        message: "Package import specifier " + JSON.stringify(id) + " is not defined" + where + suffix,
+      };
+    }
+    const selection = this.packageExport(name, id, owner);
+    if (selection) {
+      const manifest = guest(selection.manifest);
+      if (!manifest) return;
+      const chosen = selection.target;
+      if (chosen && typeof chosen === "object")
+        return { code: chosen.code, message: chosen.message(manifest, parent, importer) };
+      if (selection.file && typeof chosen === "string")
+        return { missing: path.dirname(selection.manifest) + path.sep + chosen.slice(2) };
+      const reason =
+        selection.subpath === "."
+          ? 'No "exports" main defined in '
+          : `Package subpath '${selection.subpath}' is not defined by "exports" in `;
+      return { code: "ERR_PACKAGE_PATH_NOT_EXPORTED", message: reason + manifest + suffix };
+    }
+    if (!this.findPackageRoot(name, owner))
+      return { code: "ERR_MODULE_NOT_FOUND", message: "Cannot find package '" + name + "'" + suffix };
   }
 
   /** Node's package lookup: the nearest `node_modules/<pkgName>` above the importer. */
@@ -494,27 +643,27 @@ export class ModuleResolver {
     return null;
   }
 
-  /**
-   * Resolve a Node package-`imports` specifier (`#universal/assert`) against the
-   * nearest enclosing `package.json`.
-   *
-   * Node only honours these inside the package scope that declares them, so the
-   * walk stops at the first `package.json` found above the importer — exactly
-   * Node's LOOKUP_PACKAGE_SCOPE. Returns null when there is no scope, no
-   * `imports` field, no matching key, or the target names no file on disk; the
-   * caller then falls through to ordinary resolution.
-   */
-  private resolveSubpathImport(specifier: string, containingFile: string): string | null {
-    const scope = this.packageScope(containingFile);
-    if (scope === null) return null;
+  private packageImport(scope: PackageScope, specifier: string) {
     const imports = scope.manifest?.imports;
-    if (typeof imports !== "object" || imports === null || Array.isArray(imports)) return null;
-    const target = matchSubpathImports(imports as Record<string, unknown>, specifier, this.conditions.imports);
-    if (target === null) return null;
-    // A relative target names a file inside the declaring package; anything else
-    // is an ordinary specifier (`"#deps": "lodash-es"`) and re-enters resolution.
-    if (!target.startsWith("./") && !target.startsWith("../")) {
-      return target.startsWith("#") ? null : this.resolve(target, containingFile);
+    if (!imports || typeof imports !== "object" || Array.isArray(imports)) return null;
+    return matchSubpathImports(imports as Record<string, unknown>, specifier, this.conditions.imports);
+  }
+
+  /** A command resolves relative import targets exactly. A bare redirect
+   * starts at the declaring manifest, even for an importer in a subfolder. */
+  private resolveSubpathImport(specifier: string, containingFile: string, edge?: "esm-import"): string | null {
+    const scope = this.packageScope(containingFile);
+    if (!scope) return null;
+    const target = this.packageImport(scope, specifier);
+    if (typeof target !== "string" || !target || target.startsWith("#")) return null;
+    const command = this.conditions === COMMAND_CONDITIONS;
+    if (!target.startsWith("./") && !target.startsWith("../"))
+      return command
+        ? this.resolve(target, path.join(scope.directory, "package.json"), edge)
+        : this.resolve(target, containingFile);
+    if (command && edge) {
+      const file = path.resolve(scope.directory, target);
+      return this.projectFiles.isFile(file) ? (this.host.realpath?.(file) ?? file) : null;
     }
     return this.probeImplementationPath(scope.directory, target.replace(/^\.\//, ""), [
       "",
@@ -527,19 +676,29 @@ export class ModuleResolver {
 
   /** The nearest `package.json` at or above `containingFile`, if there is one that can be parsed. */
   private packageScope(containingFile: string): PackageScope | null {
-    let dir = path.dirname(containingFile);
-    const root = path.parse(dir).root;
+    const base = path.dirname(containingFile);
+    const cached = this.packageScopes.get(base);
+    if (cached !== undefined) return cached;
+    const scope = this.findScope(base);
+    this.packageScopes.set(base, scope);
+    return scope;
+  }
+
+  private findScope(dir: string): PackageScope | null {
     for (;;) {
+      if (this.conditions === COMMAND_CONDITIONS && path.basename(dir) === "node_modules") return null;
       const file = path.join(dir, "package.json");
       if (this.projectFiles.isFile(file)) {
         try {
           return { directory: dir, manifest: JSON.parse(getFs()!.readFileSync(file, "utf-8")) };
-        } catch {
+        } catch (error) {
+          if (error instanceof SyntaxError && this.conditions === COMMAND_CONDITIONS)
+            return { directory: dir, manifest: null, invalid: true };
           return null;
         }
       }
       const parent = path.dirname(dir);
-      if (dir === root || parent === dir) return null;
+      if (parent === dir) return null;
       dir = parent;
     }
   }
@@ -551,83 +710,6 @@ export class ModuleResolver {
     const pkgName = getBarePackageName(specifier);
     return pkgName !== null && this.externals.has(pkgName);
   }
-}
-
-/** Which branch of a package's conditional `exports` and `imports` an ESM `import` takes. */
-interface ExportConditions {
-  readonly exports: ReadonlySet<string>;
-  readonly imports: ReadonlySet<string>;
-}
-
-/**
- * (#6855) Node's ESM set, so that a program picks the branch Node picks: the dogfood lane compares the two. For
- * `exports` it adds the bundlers' `module`, which names the package's own ESM build. js2wasm links the whole graph into
- * one module the way a bundler does; without it, `@emotion/is-prop-valid` would move from its ESM build to Node's
- * `cjs.mjs` → `cjs.js` CommonJS wrapper. Key order inside the package's conditions object decides, as in Node.
- */
-const conditionsOf = (platform: "node" | "browser"): ExportConditions => ({
-  exports: new Set(["module", platform, "import", "default"]),
-  imports: new Set([platform, "import", "default"]),
-});
-const NODE_CONDITIONS = conditionsOf("node");
-/** Bundlers' set for a page: lit's build for Node has a `document` of its own. */
-const PAGE_CONDITIONS = conditionsOf("browser");
-
-/** Resolve a conditions value (string | array | conditions object) to a target. */
-function resolveImportConditions(
-  value: unknown,
-  substitution: string,
-  conditions: ReadonlySet<string>,
-  depth = 0,
-): string | null {
-  if (depth > 8) return null;
-  if (typeof value === "string") return value.replaceAll("*", substitution);
-  if (Array.isArray(value)) {
-    for (const candidate of value) {
-      const resolved = resolveImportConditions(candidate, substitution, conditions, depth + 1);
-      if (resolved !== null) return resolved;
-    }
-    return null;
-  }
-  if (typeof value !== "object" || value === null) return null;
-  for (const [condition, branch] of Object.entries(value)) {
-    if (!conditions.has(condition)) continue;
-    const resolved = resolveImportConditions(branch, substitution, conditions, depth + 1);
-    if (resolved !== null) return resolved;
-  }
-  return null;
-}
-
-/**
- * Match `specifier` against a package.json `imports` map (Node's
- * PACKAGE_IMPORTS_EXPORTS_RESOLVE): exact key first, then the single-`*`
- * pattern key with the longest matching prefix.
- */
-function matchSubpathImports(
-  imports: Record<string, unknown>,
-  specifier: string,
-  conditions: ReadonlySet<string>,
-): string | null {
-  if (Object.hasOwn(imports, specifier)) {
-    const exact = resolveImportConditions(imports[specifier], "", conditions);
-    if (exact !== null) return exact;
-  }
-  let bestPrefix = "";
-  let bestSubstitution = "";
-  let bestValue: unknown;
-  for (const key of Object.keys(imports)) {
-    const star = key.indexOf("*");
-    if (star < 0 || key.indexOf("*", star + 1) >= 0) continue;
-    const prefix = key.slice(0, star);
-    const suffix = key.slice(star + 1);
-    if (!specifier.startsWith(prefix) || !specifier.endsWith(suffix)) continue;
-    if (specifier.length < prefix.length + suffix.length) continue;
-    if (bestValue !== undefined && prefix.length <= bestPrefix.length) continue;
-    bestPrefix = prefix;
-    bestSubstitution = specifier.slice(prefix.length, specifier.length - suffix.length);
-    bestValue = imports[key];
-  }
-  return bestValue === undefined ? null : resolveImportConditions(bestValue, bestSubstitution, conditions);
 }
 
 /**
