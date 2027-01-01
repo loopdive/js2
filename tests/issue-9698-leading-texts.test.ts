@@ -161,6 +161,8 @@ const FOUND: readonly string[] = [
   `«"con%s".replace("%s","structor")»`,
   `«"con-structor".replace("-","")»`,
   `«"c0nstruct0r".replaceAll("0","o")»`,
+  `var x="CONSTRUCTOR".toLowerCase();«x»`,
+  `«"con".concat("struct","or")»`,
 ];
 
 /** Known only where the program also has the whole text, wherever that goes. This holds for (#9943), too. */
@@ -170,7 +172,6 @@ const BESIDE: readonly string[] = [
   `var e=Object.entries({constructor:1});«e[0][0]»`,
   `var s=JSON.stringify({constructor:1});«s.slice(2,-4)»`,
   `"x,constructor".split(",").forEach(function(m){if(m.length>2)«m»})`,
-  `var x="CONSTRUCTOR".toLowerCase();«x»`,
   `var p=new Proxy({},{get(t,k){«k»}});p.constructor`,
   `«"con%s".replaceAll("%s",()=>"structor")»`,
   `«"con".padEnd(11,"structor")»`,
