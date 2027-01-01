@@ -253,7 +253,7 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
       "a computed name",
       'var n = 0; var C = class C { constructor() { this.n = n; } [(n++, "read")]() { return this.n; } };',
       "new C().read()",
-      [],
+      ["C"],
     ],
     [
       "an accessor",
