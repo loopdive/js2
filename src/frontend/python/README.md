@@ -61,8 +61,8 @@ classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__hash__`, `__lt__` a
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
-Not supported: inheritance, other special methods, class variables, properties,
-other decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
+Not supported: inheritance, other special methods, class variables, other decorators,
+an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
 
 An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
@@ -85,6 +85,15 @@ once for everything else, where `isinstance(other, C)` is false (`own-equality.t
 or `__eq__` only takes the class, a comparison with a value of another type is refused. In an `__eq__` that is
 declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
 other one; in any other place the name is refused.
+
+`@property` with `@x.setter`, `@staticmethod` and `@classmethod` work as in Python. `cls` is the class itself, as no class
+has another one below it, so nothing else can have its name or that of the class in such a method. A property gives a value,
+its setter takes one of the same type, and without a setter an assignment is refused. For `self.x = value` in `__init__`, also
+in an `if`, the code of the setter becomes a part of `__init__` and can give fields their first value. It stays a call, for which
+all fields need a value, if the setter has a `return`, a `try`, a `with`, a `match`, a `del` or a `global`, or uses a name that
+`__init__` has too. `A.parse` can be an argument; `a.parse`, the property itself (`A.x`) and `cls.__name__` cannot. In TypeScript
+a property is one of the class, and a static or class method a static one; in a file that TypeScript imports, these methods
+need their annotations.
 
 With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
 a `__hash__`, which the program cannot call itself. For whole numbers, booleans and a variable that is None it is CPython's. For
