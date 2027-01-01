@@ -34,7 +34,7 @@ import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
 import { withScriptsVm } from "./vm-module.js";
-import { WEB_STREAM_CLASSES, WEB_STREAMS } from "./web-stream-names.js";
+import { WEB_STREAM_CLASSES, WEB_STREAMS } from "../shared/contracts/web-stream-names.js";
 import { LIBRARY_FILE, moduleFile, SCRIPTS_VM } from "../shared/contracts/node-library-files.js";
 import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 

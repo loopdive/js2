@@ -29,7 +29,7 @@ those of Node's `stream/web`, so `Readable.toWeb(…) instanceof ReadableStream`
 
 ## Implementation Plan
 
-- `src/node-library/web-stream-names.ts`: the names, apart into those that js2 has and those it lacks.
+- `src/shared/contracts/web-stream-names.ts`: the names, apart into those that js2 has and those it lacks.
 - `src/node-library/node-web-streams.ts`: the choice, in the same shape as `node-console.ts` (#10768). All global streams
   of a program come from Node's `stream/web` if one file uses a class that js2 lacks, imports `stream/web`, or hands
   streams to Node's modules (`toWeb`, `fromWeb`, `finished` and others). To ask `typeof TransformStream` alone does not count: packages do so, and

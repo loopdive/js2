@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9832) The part of the web's type library that is true in Node too. */
-import { WEB_STREAM_CLASSES } from "../node-library/web-stream-names.js";
+import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 import { ts } from "../ts-api.js";
 
 /** The globals of a web page that Node 24 has as well, and js2 for it. */

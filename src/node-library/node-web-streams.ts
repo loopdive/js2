@@ -5,7 +5,7 @@ import { allGlobalReads } from "./global-reads.js";
 import type { NodeImport } from "./module-files.js";
 import { isAssignment } from "./module-names.js";
 import { globalsAsNeeded } from "./needed-globals.js";
-import { WEB_STREAM_CLASSES, WEB_STREAMS } from "./web-stream-names.js";
+import { WEB_STREAM_CLASSES, WEB_STREAMS } from "../shared/contracts/web-stream-names.js";
 
 /** Modules of Node that take or give web streams, and the words of a program that lets them. */
 const TAKES_STREAMS = /^(?:stream(?!\/web)|fs)\b/;

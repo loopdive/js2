@@ -34,6 +34,7 @@
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/value-bridge-abi.ts",
         "src/shared/contracts/node-library-files.ts",
+        "src/shared/contracts/web-stream-names.ts",
         "src/shared/contracts/text-copy-abi.ts",
         "src/shared/contracts/thrown-value-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
@@ -7273,14 +7274,6 @@
       "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
     },
     {
-      "path": "src/node-library/web-stream-names.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10798",
-      "nextBoundary": "Names of the web streams for shipped-modules.ts (#10798); moves with it."
-    },
-    {
       "path": "src/ir-option/javascript-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7383,6 +7376,11 @@
     },
     {
       "path": "src/shared/contracts/node-library-files.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/web-stream-names.ts",
       "state": "clean",
       "layer": "foundation"
     },

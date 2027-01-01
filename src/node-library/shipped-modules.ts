@@ -4,7 +4,7 @@ import type { PrivateFiles } from "./private-files.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
-import { WEB_STREAM_CLASSES } from "./web-stream-names.js";
+import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
