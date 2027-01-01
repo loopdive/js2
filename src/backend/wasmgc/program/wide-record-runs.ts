@@ -2,7 +2,13 @@
 //
 // (#9597) Finds the assignments of literal keys that a constructor starts with, `this.a = a; this.b = 0;`, and tries them
 // as one step (`wide-record-fills.ts`). Their values must be free of effects, so that all can be computed first.
-import { globalGet, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  globalGet,
+  i32Const as n,
+  i32If,
+  ifEmpty,
+  localGet as get,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { FRESH_RECORD_OPERANDS } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { GlobalDef, InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -11,9 +17,9 @@ import {
   type CodeEntry,
   type Packed,
   type PackedCode,
-  type PackedFunction,
   type PackedStorage,
   packFunction,
+  withReplacedRows,
 } from "../../../wasm/physical/packed-code.js";
 import { rowsBetween, writtenLocal } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -28,16 +34,19 @@ const MIN_WRITES = 3;
 /** A run ends at the first group or assignment that brings it here: new records get room for up to 23 keys. */
 const FULL = 19;
 
-/** The operations of an assignment: the writer of a literal key, the tries of three and five keys, a type test. */
+/** The operations of an assignment: the writer of a literal key, the tries of three and five keys, type tests. */
 export interface AssignmentCalls {
   readonly write: number;
   readonly initializers: ReadonlySet<number>;
   readonly isOrdinary: number | undefined;
+  readonly isProxy: number | undefined;
   readonly undefinedGlobal: number;
 }
 
 /** `start` and `end` are the first row and the row behind the last one. */
 export interface Run {
+  /** The lists around these rows, from the function's body to their own. */
+  readonly lists: readonly number[];
   readonly start: number;
   readonly end: number;
   readonly receiver: number;
@@ -46,6 +55,10 @@ export interface Run {
   readonly values: readonly (readonly number[])[];
   /** The definitions of locals between the assignments, which also run when the assignments do not. */
   readonly definitions: readonly number[];
+  /** The test that the assignments begin with where the receiver may be a proxy or linked to one. */
+  readonly proxyTest: number | undefined;
+  /** The locals that the assignments write. */
+  readonly scratch: ReadonlySet<number>;
 }
 
 const OPERANDS = new Set(["local.get", "global.get", "i32.const", "f64.const", "object.null", "value.null"]);
@@ -79,6 +92,7 @@ class RunReader {
   readonly keys: number[] = [];
   readonly values: (readonly number[])[] = [];
   receiver: number | undefined;
+  proxyTest: number | undefined;
   readonly definitions: number[] = [];
   /** What a local has, in terms of the locals at the start. */
   private readonly known = new Map<number, readonly number[]>();
@@ -151,15 +165,33 @@ class RunReader {
     return at + 2;
   }
 
-  /** `receiver[key] = value`: a type test, the call of the writer or an error, and a result that nobody takes. */
+  /** `row` begins `local.get`, a type test and a branch: the branch for an ordinary object, which may follow one for proxies. */
+  private ordinaryArm(row: number, end: number): number | undefined {
+    const { code, calls, calleeOf } = this.facts;
+    const [test, branch] = [row + 1, row + 2];
+    if (branch >= end || !code.is(row, "local.get") || !code.is(branch, "if")) return;
+    const [then, otherwise] = code.nestedIn(branch) as Iterable<number>;
+    const tested = calleeOf(test);
+    if (tested === undefined) return;
+    if (tested === calls.isOrdinary) return then;
+    if (tested !== calls.isProxy || otherwise === undefined) return;
+    const [first, , , ...rest] = code.rowsOf(otherwise);
+    if (first === undefined || !code.is(first, "local.get", code.word(row, 0))) return;
+    if (calleeOf(first + 1) !== calls.isOrdinary || !rest.every((one) => code.isLocalAccess(one))) return;
+    this.proxyTest = tested;
+    return this.ordinaryArm(first, code.end(otherwise));
+  }
+
+  /** `receiver[key] = value`: type tests, the call of the writer or an error, and a result that nobody takes. */
   private assignment(start: number, end: number): number | undefined {
     const { code, calls, calleeOf, isKey } = this.facts;
-    const [test, write, drop] = [start + 1, start + 2, start + 3];
-    if (drop >= end || !code.is(start, "local.get") || calleeOf(test) !== calls.isOrdinary) return;
+    const [write, drop] = [start + 2, start + 3];
+    const arm = this.ordinaryArm(start, end);
+    if (arm === undefined || drop >= end || !code.is(drop, "drop")) return;
     const receiver = code.word(start, 0);
-    if (!code.is(write, "if") || !code.is(drop, "drop") || receiver !== (this.receiver ?? receiver)) return;
+    if (receiver !== (this.receiver ?? receiver)) return;
     if (this.known.has(receiver) || this.scratch.has(receiver)) return;
-    const rows = code.rowsOf(code.nestedIn(write)[0]!);
+    const rows = code.rowsOf(arm);
     const call = rows.findIndex((row) => calleeOf(row) === calls.write);
     if (call < 4 || !code.is(rows[0]!, "local.get", receiver)) return;
     const [literal] = this.atStart([rows[1]!]) ?? [];
@@ -190,11 +222,19 @@ class RunReader {
   }
 }
 
-/** The first run of a function that is worth a step of its own. */
-function findRun(facts: RunFacts, { list }: PackedFunction): Run | undefined {
+/**
+ * The first run in `list` that is worth a step of its own. A function that may collect when it ends has its body in a block
+ * (`linear/collector.ts`), so a block counts as part of the list around it.
+ */
+function findRun(facts: RunFacts, list: number, around: readonly number[] = []): Run | undefined {
   const { code } = facts;
+  const lists = [...around, list];
   const last = code.end(list);
   for (let start = code.start(list); start < last; start++) {
+    if (code.is(start, "block")) {
+      const inner = findRun(facts, code.nestedIn(start)[0]!, lists);
+      if (inner) return mayRead(code, start + 1, last, inner.scratch) ? undefined : inner;
+    }
     const run = new RunReader(facts);
     let end = start;
     while (end < last && run.keys.length < FULL) {
@@ -203,9 +243,9 @@ function findRun(facts: RunFacts, { list }: PackedFunction): Run | undefined {
       end = next;
     }
     if (run.receiver === undefined) continue;
-    const { keys, values, receiver, definitions } = run;
-    if (keys.length < MIN_WRITES || mayRead(code, end, last, run.scratch)) return;
-    return { start, end, receiver, keys, values, definitions };
+    const { keys, values, receiver, definitions, proxyTest, scratch } = run;
+    if (keys.length < MIN_WRITES || mayRead(code, end, last, scratch)) return;
+    return { lists, start, end, receiver, keys, values, definitions, proxyTest, scratch };
   }
   return;
 }
@@ -226,7 +266,7 @@ export function assignmentRuns(
     isOperand: (row) => OPERANDS.has(code.name(row)) || isUndefined(row),
     booleanBox: boolean && physicalFunctionIndex(mod, boolean.box),
   };
-  return mod.functions.map((fn) => findRun(facts, fn));
+  return mod.functions.map(({ list }) => findRun(facts, list));
 }
 
 /** Tries the run of every function as one step. `fixed` has the slots of the fixed keys. */
@@ -274,7 +314,7 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const functions = mod.functions.map((fn, index) => {
     const run = runs[index];
     if (!run) return fn;
-    const { start, end, receiver, keys, values, definitions } = run;
+    const { lists, start, end, receiver, keys, values, definitions, proxyTest } = run;
     const fill = globalGet(globals.push(fillGlobal(d, keys)) - 1);
     const filler = fillers.get(slotsOf(run).join())!;
     // Match ref.i31 followed by i31.get_s, including truncated literal payloads.
@@ -282,12 +322,26 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
       filler.integers[i] ? [{ op: "i32.const", value: (code.word(rows[0]!, 0) << 1) >> 1 }] : [...rows],
     );
     const general = code.add([...rowsBetween(start, end), get(receiver), fill, call(learner)]);
-    const list = code.add([
-      ...rowsBetween(code.start(fn.list), start),
-      ...[get(receiver), ...args, fill, call(filler.index)],
-      { of: ifEmpty<NeutralInstr>([], []), nested: [code.add(definitions), general] } satisfies CodeEntry,
-      ...rowsBetween(end, code.end(fn.list)),
-    ]);
+    const fills: CodeEntry[] = [get(receiver), ...args, fill, call(filler.index)];
+    const replaced: readonly CodeEntry[] = [
+      ...(proxyTest === undefined
+        ? fills
+        : [
+            get(receiver),
+            { op: "call", funcIdx: proxyTest } as const,
+            { of: i32If([], []), nested: [code.add([n(0)]), code.add(fills)] } satisfies CodeEntry,
+          ]),
+      { of: ifEmpty<NeutralInstr>([], []), nested: [code.add(definitions), general] },
+    ];
+    const list = withReplacedRows(
+      code,
+      fn.list,
+      (one) => lists.includes(one),
+      (row, out) => {
+        if (row === start) out.push(...replaced);
+        return start <= row && row < end;
+      },
+    );
     return { ...fn, list };
   });
   return {
