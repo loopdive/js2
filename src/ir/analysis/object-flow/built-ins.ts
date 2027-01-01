@@ -65,7 +65,7 @@ import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
-import { accessedBy, convertedBy, joinedBy } from "./conversions.js";
+import { convertedBy, joinedBy, readBy, writtenBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import { textOfNames } from "./listed-names.js";
@@ -618,8 +618,9 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     const { outside } = this.machine;
-    outside.touch(accessedBy(path, self, args));
-    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
+    outside.touch(readBy(path, self, args), writtenBy(path, self, args));
+    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine, this))
+      this.machine.print(argumentsFrom(args, 0));
     else {
       // The console can be the library's, which runs methods and accessors of all that it prints.
       if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
@@ -662,7 +663,7 @@ export class BuiltIns {
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
     this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at, path);
-    this.machine.conversions.addOperands(joinedBy(path, self));
+    this.machine.conversions.addOperands(joinedBy(path, self, args));
   }
 
   /** A typed array does what an array does, where no table has another row for it. */

@@ -28,17 +28,23 @@ export class LambdaCompileError extends PythonCompileError {}
 
 /** A grammar error is catchable by Python's compile(), unlike a missing compiler feature. */
 export class PythonSyntaxError extends PythonCompileError {
+  readonly end: PythonPosition;
   constructor(
     detail: string,
     position: PythonPosition,
-    readonly width = 1,
-    readonly declarationEnd?: PythonPosition,
+    span: number | PythonPosition = 1,
+    readonly declaration = false,
   ) {
     super(detail, position);
+    this.end = typeof span === "number" ? { line: position.line, column: position.column + span } : span;
   }
 }
-export function invalid(message: string, at: { readonly position: PythonPosition }, width = 1): never {
-  throw new PythonSyntaxError(message, at.position, width);
+export function invalid(
+  message: string,
+  at: { readonly position: PythonPosition },
+  span: number | PythonPosition = 1,
+): never {
+  throw new PythonSyntaxError(message, at.position, span);
 }
 
 /** Compile-time checks have a range, but no parser line in SyntaxError.args. */
@@ -47,7 +53,7 @@ export function invalidDeclaration(
   at: { readonly position: PythonPosition },
   end: PythonPosition,
 ): never {
-  throw new PythonSyntaxError(message, at.position, 0, end);
+  throw new PythonSyntaxError(message, at.position, end, true);
 }
 
 export function refuse(detail: string, at: { readonly position: PythonPosition }): never {

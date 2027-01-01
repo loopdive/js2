@@ -15,7 +15,7 @@ area: ir
 goal: performance
 related: [9658, 10754]
 layer-budget-allow-middle:
-  count: 260
+  count: 268
   reason: "2027-01-01: two new facts that no older code had in part: which function a helper runs once (single-runs.ts) and what a body does before any function of it can run (first-calls.ts). Four older rules now ask them instead of having cases of their own."
 ---
 

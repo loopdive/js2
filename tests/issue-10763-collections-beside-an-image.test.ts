@@ -29,8 +29,8 @@ it("collects when as much is new as it has to read", { timeout: 60_000 }, async 
   const megabytes = () => memory.buffer.byteLength / 2 ** 20;
   const image = megabytes();
   expect(run!(200_000)).toBe(303_000);
-  // To collect would read all objects of the image, and take room for copies.
-  expect(megabytes()).toBeLessThan(2 * image);
+  // To collect would read all objects of the image, and take room for copies. Memory ends at a multiple of 2 MB (#10797).
+  expect(megabytes()).toBeLessThan(2 * image + 2);
   for (let i = 0; i < 30; i++) run!(200_000);
   expect(megabytes()).toBeLessThan(5 * image);
 });

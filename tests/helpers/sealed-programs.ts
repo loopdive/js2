@@ -30,6 +30,8 @@ const structs = {
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
+  /** (#10795) The functions whose function object never runs, by what they are assigned to or their names. */
+  idle: [] as string[],
 };
 const { sealedFacts } = facts;
 type SealedAccess = ReturnType<facts.SealedView["accesses"]["get"]> & {};
@@ -65,7 +67,8 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       ...ofClasses!.map(([, { callable }]) => callable!),
     ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
-    return { ...real, calls: new Map(), constructions, generalConstructions: new Map(), bodies };
+    const others = { calls: new Map(), generalConstructions: new Map(), hasIdleObject: () => false };
+    return { ...real, ...others, constructions, bodies };
   }
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);
@@ -86,6 +89,10 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
     }
   structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
+  const idle = [...real.bodies.keys()].flatMap(({ fn, isApart }) =>
+    !isApart && real.hasIdleObject(fn) ? [nameOf(fn)] : [],
+  );
+  structs.idle = [...new Set(idle)].sort();
   if (structs.claims === "real") return real;
   const wrong = (access: SealedAccess): SealedAccess => ({ ...access, hasOtherReceivers: false });
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, wrong(access)]));
@@ -94,6 +101,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   );
   return { ...real, accesses, choices };
 });
+
+const nameOf = ({ name, parent }: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration): string =>
+  (ts.isBinaryExpression(parent) ? parent.left : (name ?? parent)).getText();
 
 const OPTIONS = {
   fileName: "sealed.ts",
@@ -128,6 +138,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.accessors = [];
   structs.tests = {};
   structs.hasArrays = false;
+  structs.idle = [];
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
   return result;
@@ -178,6 +189,8 @@ export async function answerIn(binary: Uint8Array): Promise<string> {
   return answer;
 }
 
+/** (#10795) The functions of the last program whose function object never runs. */
+export const idleObjects = (): readonly string[] => structs.idle;
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
 /** (#9395) The callees of the last program's direct calls that are no names, in order and each once. */

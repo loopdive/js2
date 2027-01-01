@@ -8,7 +8,13 @@
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { i32Const, ifEmpty, increment, localGet, localSet, recordGet, whileLoopInstrs } from "./emit-idioms.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  type NativeStringLayout,
+} from "./string-layouts.js";
 import { castFlatReads, flattenLocals } from "./string-flat-params.js";
 
 export type StringCompareLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
@@ -34,135 +40,53 @@ export function buildStringCompareDefinition(layout: StringCompareLayout, flatte
 }
 
 /** The compare over two flat strings. */
-function flatCompare(layout: StringCompareLayout): NeutralInstr[] {
+function flatCompare({ nativeStrTypeIdx: flat, nativeStrDataTypeIdx: data }: StringCompareLayout): NeutralInstr[] {
+  const field = (text: number, name: number, into: number) => [localGet(text), recordGet(flat, name), localSet(into)];
+  const unit = (units: number, start: number, into: number): NeutralInstr[] => [
+    localGet(units),
+    localGet(start),
+    localGet(L.i),
+    { op: "i32.add" },
+    { op: "sequence.get_unsigned", type: data },
+    localSet(into),
+  ];
+  /** Returns the order of two numbers, unless they are equal. */
+  const decide = (a: number, b: number): NeutralInstr[] =>
+    (
+      [
+        ["i32.lt_u", -1],
+        ["i32.gt_u", 1],
+      ] as const
+    ).flatMap(([op, sign]) => [
+      localGet(a),
+      localGet(b),
+      { op },
+      ifEmpty<NeutralInstr>([i32Const(sign), { op: "return" }]),
+    ]);
   return [
-    // lenA = a.len
-    { op: "local.get", index: L.a },
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: 0 },
-    { op: "local.set", index: L.lenA },
-
-    // lenB = b.len
-    { op: "local.get", index: L.b },
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: 0 },
-    { op: "local.set", index: L.lenB },
-
-    // minLen = min(lenA, lenB)
-    { op: "local.get", index: L.lenA },
-    { op: "local.get", index: L.lenB },
-    { op: "local.get", index: L.lenA },
-    { op: "local.get", index: L.lenB },
+    ...field(L.a, NATIVE_STR_FIELD_LEN, L.lenA),
+    ...field(L.b, NATIVE_STR_FIELD_LEN, L.lenB),
+    ...[L.lenA, L.lenB, L.lenA, L.lenB].map(localGet),
     { op: "i32.lt_u" },
     { op: "select" },
-    { op: "local.set", index: L.minLen },
-
-    // aOff = a.off
-    { op: "local.get", index: L.a },
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: 1 },
-    { op: "local.set", index: L.aOff },
-
-    // bOff = b.off
-    { op: "local.get", index: L.b },
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: 1 },
-    { op: "local.set", index: L.bOff },
-
-    // aData = a.data
-    { op: "local.get", index: L.a },
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: 2 },
-    { op: "local.set", index: L.aData },
-
-    // bData = b.data
-    { op: "local.get", index: L.b },
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: 2 },
-    { op: "local.set", index: L.bData },
-
-    // i = 0
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: L.i },
-
-    // loop: compare element by element
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            // if i >= minLen, break (common prefix is equal)
-            { op: "local.get", index: L.i },
-            { op: "local.get", index: L.minLen },
-            { op: "i32.ge_u" },
-            { op: "br_if", depth: 1 },
-
-            // ca = aData[aOff + i]
-            { op: "local.get", index: L.aData },
-            { op: "local.get", index: L.aOff },
-            { op: "local.get", index: L.i },
-            { op: "i32.add" },
-            { op: "sequence.get_unsigned", type: layout.nativeStrDataTypeIdx },
-            { op: "local.set", index: L.ca },
-
-            // cb = bData[bOff + i]
-            { op: "local.get", index: L.bData },
-            { op: "local.get", index: L.bOff },
-            { op: "local.get", index: L.i },
-            { op: "i32.add" },
-            { op: "sequence.get_unsigned", type: layout.nativeStrDataTypeIdx },
-            { op: "local.set", index: L.cb },
-
-            // if ca < cb return -1
-            { op: "local.get", index: L.ca },
-            { op: "local.get", index: L.cb },
-            { op: "i32.lt_u" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [{ op: "i32.const", value: -1 }, { op: "return" }],
-            },
-
-            // if ca > cb return 1
-            { op: "local.get", index: L.ca },
-            { op: "local.get", index: L.cb },
-            { op: "i32.gt_u" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [{ op: "i32.const", value: 1 }, { op: "return" }],
-            },
-
-            // i++
-            { op: "local.get", index: L.i },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: L.i },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-
-    // Common prefix is equal; compare by length
-    // if lenA < lenB return -1
-    { op: "local.get", index: L.lenA },
-    { op: "local.get", index: L.lenB },
-    { op: "i32.lt_u" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "i32.const", value: -1 }, { op: "return" }],
-    },
-
-    // if lenA > lenB return 1
-    { op: "local.get", index: L.lenA },
-    { op: "local.get", index: L.lenB },
-    { op: "i32.gt_u" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "i32.const", value: 1 }, { op: "return" }],
-    },
-
-    // return 0 (equal)
-    { op: "i32.const", value: 0 },
+    localSet(L.minLen),
+    ...field(L.a, NATIVE_STR_FIELD_OFF, L.aOff),
+    ...field(L.b, NATIVE_STR_FIELD_OFF, L.bOff),
+    ...field(L.a, NATIVE_STR_FIELD_DATA, L.aData),
+    ...field(L.b, NATIVE_STR_FIELD_DATA, L.bData),
+    i32Const(0),
+    localSet(L.i),
+    ...whileLoopInstrs<NeutralInstr>([
+      localGet(L.i),
+      localGet(L.minLen),
+      { op: "i32.ge_u" },
+      { op: "br_if", depth: 1 },
+      ...unit(L.aData, L.aOff, L.ca),
+      ...unit(L.bData, L.bOff, L.cb),
+      ...decide(L.ca, L.cb),
+      ...increment(L.i),
+    ]),
+    ...decide(L.lenA, L.lenB),
+    i32Const(0),
   ];
 }

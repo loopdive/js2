@@ -7,13 +7,13 @@ import { WasmEncoder } from "../emit/encoder.js";
 import { OP, SECTION } from "../emit/opcodes.js";
 import { readSections } from "../emit/wasm-sections.js";
 import { CodeReader } from "./code-reader.js";
-import { type NativeModule, readDataSegments } from "./decode-module.js";
+import { readDataSegments, readImports } from "./decode-module.js";
 
 /** Less than that is copied sooner than mapped. */
 const LEAST = 1 << 20;
 const PAGE = 1 << 16;
-/** The pages of Linux on most machines. Where they are larger, the program copies. Windows allows no more than 8 KB. */
-export const IMAGE_ALIGNMENT = 1 << 12;
+/** Apple Silicon uses 16 KiB pages. Windows caps alignment at 8 KiB. Check the actual page size at startup. */
+export const imageAlignment = (system: string) => (system.includes("apple") ? 16384 : 4096);
 
 /** Whether the data with so many bytes is such an image. */
 export const isMemoryImage = (length: number): boolean => length >= LEAST && length % PAGE === 0;
@@ -24,12 +24,13 @@ export function withMemoryImage(binary: Uint8Array): Uint8Array {
   const data = sections.find(({ id }) => id === SECTION.data);
   // The count is there for code that reads segments itself.
   if (!data || data.content.length < LEAST || sections.some(({ id }) => id === SECTION.dataCount)) return binary;
+  // Another instance can have written into the gaps of an imported memory.
+  if (sections.some((s) => s.id === SECTION.import && readImports(new CodeReader(s.content)).length)) return binary;
   const segments: { at: number; bytes: Uint8Array }[] = [];
   let isPlain = true;
-  readDataSegments(new CodeReader(data.content, 0), ({ memory, offset, bytes }: NativeModule["data"][number]) => {
-    if (memory === 0 && offset?.kind === "number")
-      segments.push({ at: Number(BigInt.asUintN(32, offset.bits)), bytes });
-    else isPlain = false;
+  readDataSegments(new CodeReader(data.content, 0), ({ memory, offset, bytes }) => {
+    if (memory !== 0 || offset?.kind !== "number" || offset.type !== "i32") isPlain = false;
+    else segments.push({ at: Number(offset.bits), bytes });
   });
   if (!isPlain) return binary;
   const first = segments.reduce((least, { at }) => Math.min(least, at), Number.POSITIVE_INFINITY);
@@ -40,9 +41,7 @@ export function withMemoryImage(binary: Uint8Array): Uint8Array {
   for (const { at, bytes } of segments) image.set(bytes, at - start);
   const joined = new WasmEncoder();
   joined.section(SECTION.data, (out) => {
-    out.u32(1);
-    out.u32(0);
-    out.byte(OP.i32_const);
+    out.bytes([1, 0, OP.i32_const]); // One active segment in memory 0 with a constant offset.
     out.i32(start | 0);
     out.byte(OP.end);
     out.u32(image.length);

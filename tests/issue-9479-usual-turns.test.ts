@@ -27,10 +27,12 @@ interface Turn {
   readonly stores: Place;
   /** The element is stored too, so more than its low bits count, and the copy does not test it. */
   readonly keepsElement?: boolean;
+  /** The answer of the condition is read behind the loop. */
+  readonly readsCondition?: boolean;
 }
 
 /** `while (n > 0) { s = (n < 9 ? a[0] : NaN) + c; c = (s >> 2) * 5; n = n - 1; } return c;` with a store. */
-function carrying({ stores, keepsElement }: Turn): IrFunction {
+function carrying({ stores, keepsElement, readsCondition }: Turn): IrFunction {
   const b = new IrFunctionBuilder(ids.next("f"), [F64]);
   const start = b.addParam("start", F64);
   b.openBlock();
@@ -64,7 +66,9 @@ function carrying({ stores, keepsElement }: Turn): IrFunction {
     if (keepsElement) store(b, element);
   });
   b.emitWhileLoop({ cond, condValue, body, loopLabel: asLabelId(0) });
-  b.terminate({ kind: "return", values: [b.emitSlotRead(c)] });
+  const last = b.emitSlotRead(c);
+  const answer = readsCondition ? b.emitUnary("f64.convert_i32_s", condValue, F64) : last;
+  b.terminate({ kind: "return", values: [answer] });
   return b.finish();
 }
 
@@ -93,4 +97,12 @@ it("gives the copy labels of its own", () => {
       });
   expect(labels.length).toBeGreaterThan(3);
   expect(new Set(labels).size).toBe(labels.length);
+});
+
+it.each<[string, boolean, Turn]>([
+  ["goes past the loop where the copy ends", true, { stores: "nowhere" }],
+  ["runs the loop where code behind it reads its condition", false, { stores: "nowhere", readsCondition: true }],
+])("%s", (_name, isPassed, turn) => {
+  const { instrs } = copied(carrying(turn))!.blocks[0]!;
+  expect(instrs.some(({ kind }) => kind === "while.loop")).toBe(!isPassed);
 });

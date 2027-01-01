@@ -19,6 +19,7 @@ import {
   Cells,
   type ClosureCell,
   type CodeObject,
+  moduleCode,
   type DictObject,
   FunctionObject,
   int,
@@ -96,6 +97,15 @@ function executeCode(
   return expression ? result : NONE;
 }
 
+/** For a multi-line parser error CPython converts both UTF-8 offsets
+ * against the first source line, including its terminating NUL. */
+function multilineEnd(first: string, last: string, column: number): number {
+  const encoder = new TextEncoder();
+  const limit = encoder.encode(last.slice(0, column - 1)).length + 1;
+  const bytes = encoder.encode(first + "\0");
+  return Array.from(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, limit))).length;
+}
+
 /** Python offsets count code points. The lexer indexes UTF-16 code units. */
 export function sourceError(
   run: Evaluator,
@@ -108,19 +118,20 @@ export function sourceError(
   const { line, column } = error.position;
   const lines = text.split(/\r\n?|\n/);
   const raw = lines[line - 1] ?? "";
-  const content = raw + (mode === "exec" || line < lines.length ? "\n" : "");
+  const { end } = error;
+  const multiline = !error.declaration && end.line !== line;
+  const content = raw + (!multiline && (mode === "exec" || line < lines.length) ? "\n" : "");
   const offset = (row: number, index: number) => int(1 + Array.from((lines[row - 1] ?? "").slice(0, index - 1)).length);
-  const end = error.declarationEnd ?? { line, column: column + error.width };
   const details = tuple([
     str(filename),
     int(line),
     offset(line, column),
-    error.declarationEnd ? NONE : str(content),
+    error.declaration ? NONE : str(content),
     int(end.line),
-    offset(end.line, end.column),
+    multiline ? int(multilineEnd(raw, lines[end.line - 1] ?? "", end.column)) : offset(end.line, end.column),
   ]);
   const failure = new Raised("SyntaxError", error.detail, at, undefined, [str(error.detail), details]);
-  if (!error.declarationEnd) throw failure;
+  if (!error.declaration) throw failure;
   const instance = exceptionOf(run, failure);
   instance.cells.set("args", tuple([str(error.detail)]));
   throw new Raised("SyntaxError", error.detail, at, instance);
@@ -159,18 +170,7 @@ export function compileSource(
     if (error instanceof PythonSyntaxError) sourceError(run, error, text, fileName, mode, at);
     throw error;
   }
-  return {
-    kind: "code",
-    futureFlags: flags | importedFlags(body),
-    name: "<module>",
-    qualifiedName: "<module>",
-    definition: at,
-    parameters: [],
-    free: [],
-    body,
-    sourceMode: mode,
-    fileName,
-  };
+  return moduleCode(fileName, flags | importedFlags(body), mode, body, text);
 }
 
 export function executeSource(
@@ -211,6 +211,7 @@ export function executeSource(
             caller.module.futureFlags,
           );
     const frame = new SourceScope(local, file.withFlags(program.futureFlags));
+    frame.code = program;
     const { body } = program;
     if (program.sourceMode === "eval" && body[0]?.kind === "expression") {
       run.frames.push(frame);

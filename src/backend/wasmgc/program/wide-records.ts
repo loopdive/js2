@@ -16,7 +16,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Packed } from "../../../wasm/physical/packed-code.js";
@@ -27,7 +27,14 @@ import { compactRecords } from "./compact-records.js";
 import { hasWideReceiver } from "./compact-record-sites.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
-import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
+import {
+  type Block,
+  exposeMap,
+  functionRewriter,
+  leaveRecord,
+  mapReaders,
+  profileProbe,
+} from "./record-table-reads.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import { expectedFields } from "./wide-record-expected.js";
 import { wideAccess, type WideAccess, type WideCalls } from "./wide-record-access.js";
@@ -35,7 +42,8 @@ import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyFallback } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
-import { wideMembers, wideJson, writeRecords } from "./wide-record-json.js";
+import { writeRecords } from "./record-json.js";
+import { wideJson, wideMembers } from "./wide-record-json.js";
 import { type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
 import { type PlacedAccess, usePlaces } from "./wide-record-places.js";
@@ -208,11 +216,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   }
 
   const signatures = indexPhysicalTypes(types).entries;
-  const rewrite = (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn) => {
-    if (index === undefined) return;
-    const fn = functions[index]!;
-    functions[index] = change(fn, signatures[fn.typeIdx]!.definition as FuncTypeDef);
-  };
+  const rewrite = functionRewriter(functions, signatures);
   // `absent` reads the tables of prototypes, which can be records too.
   for (const index of [...readers, absent])
     rewrite(index, (fn, { params }) => exposeMap(fn, params.length, d, expand, rewriteChildren));
@@ -233,7 +237,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const members = add((type) => wideMembers(d, type, writer), [shape], nullableRef(d.shapes));
     rewrite(writer.object, (fn, { params, results }) => {
       const write = add((type) => wideJson(d, type, writer, members), params, ...results);
-      return writeRecords(fn, params.length, d, write);
+      return writeRecords(fn, d, write);
     });
   }
   for (const index of [source.replace, source.copy, source.copyFour, ...slots.initializers])
@@ -251,13 +255,14 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     fast: guarded,
     placeKeys: (complete, projection) => {
       const { module, keys, allAccesses } = usePlaces(complete, d, placed, numbers?.boxNumber);
+      const tests = { isOrdinary: source.construction?.isOrdinary, isProxy: source.construction?.isProxy };
       const runs =
         write === undefined
           ? []
           : assignmentRuns(module, d, {
               write,
               initializers: new Set(slots.initializers),
-              isOrdinary: source.construction?.isOrdinary,
+              ...tests,
               undefinedGlobal: source.undefinedGlobal,
             });
       const fixed = chooseFixedKeys(
@@ -277,6 +282,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
         keys,
         fixed,
         shapeGlobals.fixedKeys,
+        tests,
         projection,
       );
       return d.countReads ? exportFieldCounts(result, selected.layout, keys, shapeGlobals.fixedKeys) : result;

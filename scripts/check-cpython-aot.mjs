@@ -12,22 +12,27 @@ import { readLibrary, VERSION } from "../tests/dogfood/cpython/snapshot.mjs";
 import { compareTests, referenceRows } from "../tests/dogfood/cpython/direct.mjs";
 
 const {
-  values: { backend },
+  values: { backend, "include-cpython-only": includeCPythonOnly },
   positionals: [root, report, ...selected],
 } = parseArgs({
   allowPositionals: true,
-  options: { backend: { type: "string", default: "wasmgc" } },
+  options: {
+    "include-cpython-only": { type: "boolean", default: false },
+    backend: { type: "string", default: "wasmgc" },
+  },
 });
 if (!root || !report || !["wasmgc", "linear"].includes(backend))
   throw new Error(
-    "Usage: node --import tsx scripts/check-cpython-aot.mjs <Lib> <reference.json> [--backend wasmgc|linear] [test.test_keyword ...]",
+    "Usage: node --import tsx scripts/check-cpython-aot.mjs <Lib> <reference.json> [--backend wasmgc|linear] [--include-cpython-only] [test.test_keyword ...]",
   );
 const rows = referenceRows(JSON.parse(readFileSync(report, "utf8")), VERSION, selected);
 const raw = readLibrary(root);
 const files = new Map();
 for (const [path, data] of raw) if (path.endsWith(".py")) files.set(path, data.toString("latin1"));
 const find = finderFor(files);
-const driver = readFileSync(new URL("../tests/dogfood/cpython/direct.py", import.meta.url), "utf8");
+const readDriver = (name) => readFileSync(new URL("../tests/dogfood/cpython/" + name + ".py", import.meta.url), "utf8");
+const subject = "import MODULE as subject";
+const driver = readDriver("direct").replace(subject, includeCPythonOnly ? readDriver("include-details") : subject);
 
 async function execute(row) {
   const source = find(row.module);
@@ -41,7 +46,7 @@ async function execute(row) {
   };
   const main = {
     name: "<unittest>",
-    text: driver.replace("import MODULE as subject", "import " + row.module + " as subject"),
+    text: driver.replace(subject, "import " + row.module + " as subject"),
   };
   const sourceSHA256 = createHash("sha256").update(raw.get(source.name)).digest("hex");
   try {
@@ -74,6 +79,7 @@ for (const row of rows) {
       version: VERSION,
       engine: "direct-python",
       backend,
+      ...(includeCPythonOnly ? { includeCPythonOnly } : {}),
       module: row.module,
       referenceTests: row.ran,
       ...result,

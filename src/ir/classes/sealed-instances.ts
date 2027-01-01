@@ -24,6 +24,7 @@ import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayTest } from "./proven-array-tests.js";
 import { lowerArrayCall, ProvenArrayMember, readStringChoice } from "./proven-array-sites.js";
 import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
+import { listReader, listTypedArray } from "./typed-array-lists.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { IndexedInstance } from "./indexed-instances.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
@@ -264,10 +265,11 @@ export function sealedSites(
       lowerDefinitions(facts.definitions.get(call), builder, shapes, member, source) ??
       lowerCall(call, builder, source) ??
       lowerArrayCall(call, builder, arrays, shapes, source) ??
-      lowerArrayTest(call, builder, arrays, source),
+      lowerArrayTest(call, builder, arrays, source) ??
+      listTypedArray(call, builder, arrays, shapes, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
-    typedArrays: typedArrayStructs(shapes),
+    typedArrays: typedArrayStructs(shapes, listReader(arrays, shapes)),
     member,
     forget(access, builder) {
       const home = homes.stored(access);

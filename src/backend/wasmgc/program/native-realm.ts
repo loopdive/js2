@@ -512,7 +512,7 @@ function reserveKernelValues(
   { number, valuePlan }: KernelInputs,
 ) {
   const { key } = pack.requirements.description;
-  const equality = reserveNativeStringEqualityResources(tx, key + ":equality", number.flatten, true);
+  const equality = reserveNativeStringEqualityResources(tx, key + ":equality", number.flatten);
   const booleans =
     number.booleans ??
     reserveNativeBooleanResources(tx, key + ":booleans", number.values, valuePlan, number.dependencies);
@@ -893,7 +893,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   const buffers = k.buffers && nativeRealmBufferInventory(k.buffers);
   const functions: FunctionReservation[] = [
     ...substrate.functions,
-    nativeStringEqualityReservationInventory(tx, k.equality).equals,
+    ...nativeStringEqualityReservationInventory(tx, k.equality).functions,
     ...(k.ownsBooleans ? [k.booleans.isBoolean, k.booleans.unboxBoolean] : []),
     ...bigints.functions,
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "function" ? [row.reservation] : [])),

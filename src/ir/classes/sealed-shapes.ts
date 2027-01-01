@@ -185,12 +185,22 @@ function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClas
   };
 }
 
+/** (#10800) Beside the memory of a typed array that can be one of several: the place of its own in `NUMBER_BUFFER_ELEMENTS`. */
+export const KIND_SLOT = "kind";
+
 /** (#10028) A typed array: its memory, whose length never changes. */
-function typedArrayShape(classId: IrClassId, element: NumberBufferElement, header: IrClassShape): StructShape {
-  const type = typedArrayType({ element });
+function typedArrayShape(
+  classId: IrClassId,
+  element: NumberBufferElement | "mixed",
+  header: IrClassShape,
+): StructShape {
+  const type = typedArrayType({ element: element === "mixed" ? "float64" : element });
+  const storages: [name: string, storage: SlotStorage | HiddenStorage][] = [[ELEMENTS_SLOT, { kind: "object", type }]];
+  if (element === "mixed") storages.push([KIND_SLOT, { kind: "int32", type: I32 }]);
+  const fields = storages.map(([name, storage]) => ({ name, type: storage.type }));
   return {
-    shape: shapeOf(classId, "ProvenTypedArray", [HEADER, { name: ELEMENTS_SLOT, type }], header),
-    slots: new Map([[ELEMENTS_SLOT, { storage: { kind: "object", type } as const }]]),
+    shape: shapeOf(classId, "ProvenTypedArray", [HEADER, ...fields], header),
+    slots: new Map(storages.map(([name, storage]) => [name, { storage }])),
   };
 }
 
@@ -224,9 +234,12 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
     },
     dense: growing(5 + NUMBER_BUFFER_ELEMENTS.length),
   };
-  const typed = new Map(
-    NUMBER_BUFFER_ELEMENTS.map((element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)]),
-  );
+  const typed = new Map<NumberBufferElement | "mixed", StructShape>([
+    ...NUMBER_BUFFER_ELEMENTS.map(
+      (element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)] as const,
+    ),
+    ["mixed", typedArrayShape(arrayId(8 + NUMBER_BUFFER_ELEMENTS.length), "mixed", header)],
+  ]);
   const arrayOf = (kind: ArrayKind): StructShape => {
     if (kind.form === "typed") return typed.get(kind.elements)!;
     return kind.form === "dense" ? arrays.dense[kind.elements] : arrays[kind.form][kind.elements];

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What Python's `object` and `type` do, behind the methods of the program's own classes. */
 import { refuse } from "../diagnostics.js";
+import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
 import { reprOf } from "./text.js";
@@ -12,7 +13,7 @@ import { checkArguments, type Signature, takes } from "./signatures.js";
 import { annotationsOf } from "./deferred.js";
 import { writeSlot } from "./slots.js";
 import { Slot } from "./values.js";
-import { descriptorOf } from "./descriptors.js";
+import { changeDescriptor, descriptorOf } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import {
   type Arguments,
@@ -67,9 +68,7 @@ function cellsOf(object: Value, name: string, at: Node): Cells {
 }
 
 /** Python checks abstractness at allocation, including explicit object.__new__ calls. */
-export function newObject(type: ClassObject, at: Node): Instance {
-  // Defining a finalizer has no side effects until there is an object to finalize.
-  if (type.find("__del__")) return refuse("instances with __del__ are not supported", at);
+export function newObject(run: Evaluator, type: ClassObject, at: Node): Instance {
   const missing = type.cells.get("__abstractmethods__");
   if (missing && !isSet(missing)) return refuse("expected a set of abstract methods", at);
   if (missing?.cells.size) {
@@ -84,7 +83,7 @@ export function newObject(type: ClassObject, at: Node): Instance {
       at,
     );
   }
-  return new Instance(type);
+  return allocated(run, new Instance(type));
 }
 
 const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplemented")!);
@@ -97,7 +96,7 @@ const OF_OBJECT: Methods = {
   __reduce_ex__: takes(2, reduceObject),
   __new__: takes(1, (run, [type], at) =>
     type?.kind === "class" && !type.order.some((base) => base.builtin)
-      ? newObject(type, at)
+      ? newObject(run, type, at)
       : refuse("object.__new__() needs a plain class", at),
   ),
   __init__: takes([1, Infinity], () => NONE, "**"),
@@ -116,6 +115,7 @@ const OF_OBJECT: Methods = {
     if (changeSpecial(run, self!, name, value, at)) return NONE;
     const found = self!.kind === "instance" ? self.type.find(name) : undefined;
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
+    if (changeDescriptor(run, found, self!, value, at)) return NONE;
     const inherited = descriptorOf(found);
     if (inherited?.role !== "property") {
       const cells = cellsOf(self!, name, at);
@@ -132,6 +132,7 @@ const OF_OBJECT: Methods = {
     if (changeSpecial(run, self!, name, undefined, at)) return NONE;
     const found = self!.kind === "instance" ? self.type.find(name) : undefined;
     if (found instanceof Slot) return writeSlot(run, found, self!, undefined, at);
+    if (changeDescriptor(run, found, self!, undefined, at)) return NONE;
     const inherited = descriptorOf(found);
     if (inherited?.role === "property") {
       if (!inherited.deleter || inherited.deleter.kind === "none")

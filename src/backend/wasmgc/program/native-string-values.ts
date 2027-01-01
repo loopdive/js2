@@ -247,7 +247,7 @@ function demandTuple(demands: NativeStringValueDemands, index: number) {
   const demand = demands.literals[index]!;
   if (demand.kind !== "string.const") fail("regex is not a literal binding");
   const occurrence = occurrenceAt(demands, demand.occurrence)!;
-  const owner = demands.buffers[occurrence.bufferIndex]!.ownerUnitId;
+  const owner = demands.buffers.at(occurrence.bufferIndex)!.ownerUnitId;
   const i = demand.instruction;
   return tuple(owner, i.value, i.alloc, i.storage, i.materializer);
 }
@@ -572,7 +572,7 @@ export function reserveNativeStringValueResources(
       : undefined;
   const equality =
     input.plan.equality && flatten
-      ? reserveNativeStringEqualityResources(tx, input.plan.key + ":equality", flatten, true)
+      ? reserveNativeStringEqualityResources(tx, input.plan.key + ":equality", flatten)
       : undefined;
   let number: NativeStringValueReservations["number"];
   if (input.plan.mode !== "literals") {
@@ -664,7 +664,7 @@ export function reserveNativeStringValueResources(
     fn(flatten.flatten);
     fn(flatten.nonFlat);
   }
-  if (equality) fn(equality.equals);
+  if (equality) [equality.equals, equality.rest].forEach(fn);
   if (number) {
     fn(number.scanner.toNumber);
     const { types, powers, functions } = number.scanner.decimal;

@@ -16,7 +16,7 @@ import { type IrClosureSignature, irDynamic, type IrType } from "../core/types.j
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import { abortBody } from "../control-flow/abort-bodies.js";
-import { type LiftedFunctionHost, liftFunction } from "../functions/lifted-helper-function.js";
+import { type LiftedFunctionHost, liftSourceBody } from "../functions/lifted-helper-function.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
@@ -60,6 +60,11 @@ export interface SealedBody {
   readonly callable: SealedCallable;
   readonly signature: SealedSignature;
   readonly identity: IrFunctionIdentity;
+}
+
+/** (#10795) `hasIdleObject`: nothing runs the function object, which then needs no way to the body. */
+export interface SharedBody extends SealedBody {
+  readonly hasIdleObject: boolean;
 }
 
 export type SealedBodies = ReadonlyMap<SealedCallable, SealedBody>;
@@ -244,20 +249,26 @@ const callBody = (
 ): IrValueId | null => builder.emitCall(target, args, result ? result.type : null);
 
 /**
- * The entry of the function object: `this` is a dynamic value, and so are the result and the arguments, except where the
- * contract of a declaration names the type of one.
+ * The code of the function object, which ends with it: `this` is a dynamic value, and so are the result and the arguments,
+ * except where the contract of a declaration names the type of one.
  */
-export function callFromEntry(
+export function runFromEntry(
   builder: IrFunctionBuilder,
   body: IrFuncRef,
-  signature: SealedSignature,
+  { signature, hasIdleObject }: SharedBody,
   args: readonly IrValueId[],
+  resultType: IrType | null,
   readThis: () => IrValueId,
-): IrValueId {
+): void {
+  if (hasIdleObject) {
+    builder.terminate({ kind: "unreachable" });
+    return;
+  }
   const values = signature.self ? [readThis(), ...args] : args;
   const contents = inputsOf(signature).map((storage, index) => intoContent(builder, values[index]!, storage));
   const value = givenBy(builder, signature, callBody(builder, body, contents, signature));
-  return signature.result?.kind === "numbers" ? value : intoContent(builder, value, DYNAMIC);
+  const given = signature.result?.kind === "numbers" ? value : intoContent(builder, value, DYNAMIC);
+  builder.terminate({ kind: "return", values: resultType ? [unboxed(builder, given, resultType)] : [] });
 }
 
 /** What a closure's entry takes from the code around the closure. */
@@ -266,25 +277,21 @@ interface SealedEntryOptions {
   readonly isOnlyCalledDirectly: boolean | undefined;
 }
 
-/** The entry (`callFromEntry`) of a closure: a function of its own with the closure's contract. */
+/** The entry (`runFromEntry`) of a closure: a function of its own with the closure's contract. */
 export function liftSealedEntry(
   body: IrFuncRef,
   closure: IrClosureSignature,
-  signature: SealedSignature,
+  sealed: SharedBody,
   host: LiftedFunctionHost,
   { readThis, isOnlyCalledDirectly }: SealedEntryOptions,
 ): IrFuncRef {
   const parameters = closure.params.map((type, index) => [`__argument_${index}`, type] as const);
   // (#9173) A closure whose every call is known can give a number as it is.
   const result = closure.returnType ?? irDynamic();
-  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]): readonly IrValueId[] => [
-    unboxed(
-      builder,
-      callFromEntry(builder, body, signature, args, () => readThis(builder)),
-      result,
-    ),
-  ];
-  return liftFunction(host, `${body.name}__entry`, parameters, [result], fill, closure, [], isOnlyCalledDirectly);
+  const lower = (builder: IrFunctionBuilder, args: readonly IrValueId[]): void =>
+    runFromEntry(builder, body, sealed, args, result, () => readThis(builder));
+  const name = `${body.name}__entry`;
+  return irUnitFuncRef(liftSourceBody(host, name, parameters, [result], lower, closure, [], isOnlyCalledDirectly));
 }
 
 /**

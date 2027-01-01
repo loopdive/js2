@@ -39,6 +39,23 @@ CPython's source loader compiles the corresponding installed sources without
 executing them again. As in a compiled program, only the cached files enter
 the snapshot. The test sources and the guest's import state are unchanged.
 
+## Bytecode writes
+
+The JSON field `writeBytecode` records the interpreter's actual startup
+policy during test discovery. Compare runs with the same setting. To
+exercise CPython's normal file cache in the writable guest directory,
+use a separate work folder and the unmodified test modules.
+
+```sh
+work=$(mktemp -d)
+JS2_PYTHON_WRITE_BYTECODE=1 bash scripts/cpython-interpreter/build.sh "$work" --test-modules
+pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" test.test_import test.test_importlib
+```
+
+Omit the environment variable when rebuilding for the default policy.
+The [build instructions](../../../scripts/cpython-interpreter/README.md#caching-modules-created-at-run-time)
+describe which files can be cached.
+
 ## Direct Python compilation
 
 Generate a single-target reference report using the verified Lib tree. Run
@@ -49,6 +66,10 @@ pnpm -s run test:cpython "$lib" --target wasm test.test_abc test.test_keyword te
 pnpm -s run test:cpython:aot "$lib" .tmp/reference.json --backend wasmgc
 pnpm -s run test:cpython:aot "$lib" .tmp/reference.json --backend linear
 ```
+
+Both drivers change to a private writable `/tmp` before importing the test
+module. Each direct compilation starts with a fresh filesystem. Supplied
+source files stay read-only and no files are created on the host.
 
 Append module names to select a subset of the report. Each selected reference
 module must have discovered and passed at least one test with no skips or other
@@ -61,6 +82,16 @@ runner error. A pass requires the same test IDs with the same multiplicities
 and matching discovery, execution and success counts. This preserves repeated
 IDs produced by class factories in test_abc. The direct target uses _py_abc
 for both factories because the optional C accelerator is unavailable.
+
+The direct runtime identifies itself as `js2`. For a separate, supplementary
+run, pass `--include-cpython-only` to `test:cpython:aot`. The driver temporarily
+makes `test.support.cpython_only` an identity decorator during the subject
+import, including its transitive imports. It restores the decorator before
+discovery. This enables extra tests without changing `sys.implementation`,
+the source files, other skip conditions or the ID comparison. Rows from
+this run carry `includeCPythonOnly: true`. Report these separately. For
+example, the ordinary `test.test_enumerate` result stays incomplete with
+14 implementation-specific skips even when the supplementary run passes.
 
 Known operations can run during staging. The counter measures successful
 execution through the direct compiler and cannot establish how much work
@@ -91,7 +122,7 @@ guest has no cached download and CPython skips the eight cases.
 
 Use Python 3.14 on the build machine and a work directory without spaces.
 The build uses WASI SDK 29 and Clang's `wasm32-wasip1-threads` target.
-It builds the six [C test modules](../../../scripts/cpython-interpreter/test-modules.txt)
+It builds the [C test modules](../../../scripts/cpython-interpreter/test-modules.txt)
 as separate `.so` files alongside `interpreter.wasm` and its matching
 `interpreter-library.json.br` under `threaded/`. It caches CPython's threaded
 objects separately in `interpreter-threads/` and leaves the bundled
@@ -101,7 +132,7 @@ interpreter unchanged.
 work=$(mktemp -d)
 bash scripts/cpython-interpreter/build.sh "$work" --threads
 pnpm -s run test:cpython "$work/cpython-3.14.6/Lib" --test-modules "$work/threaded" \
-  --target both --timeout-ms 240000 test.test_ssl test.test_hmac test.test__interpchannels
+  --target both --timeout-ms 240000 test.test_ssl test.test_hmac test.test__interpchannels test.test_ctypes
 node --import tsx tests/dogfood/cpython/streams.mjs "$work/threaded" both
 ```
 
@@ -132,17 +163,17 @@ spaces and pass the resulting test directory to the runner.
 work=$(mktemp -d)
 bash scripts/cpython-interpreter/build.sh "$work" --test-modules
 pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
-  test.test_pkgutil test.test_bytes test.test_traceback
+  test.test_pkgutil test.test_bytes test.test_traceback test.test_descr
 ```
 
 The build and runner share [the test extension list](../../../scripts/cpython-interpreter/test-modules.txt).
-Rebuild the test directory when the list changes. CPython's `Modules/Setup.stdlib.in` supplies the sources,
-including the limited API examples (`xxlimited`, `xxlimited_35`) and the `_xxtestfuzz` regression module.
-The runner links the Wasm libraries before Python starts and installs their original bytes under
-the guest library directory with the `.so` suffix. CPython loads them through the same loader
-as other C extensions. Both targets use the same snapshot. The `testModules` field lists the
-registered extensions and is empty for ordinary runs. An incomplete test build fails before
-discovery. The same skip, failure and timeout rules apply to both modes.
+Rebuild when the list changes. CPython's `Modules/Setup.stdlib.in` supplies the sources for
+`xxsubtype` (C subclasses in `test_descr`), the limited API examples (`xxlimited`, `xxlimited_35`)
+and `_xxtestfuzz`. The build also records the C callback declarations in `_ctypes_test`.
+The runner links each library before startup and installs the original
+`.so` bytes for CPython's extension loader. Both targets share one snapshot and the same
+skip, failure and timeout rules. An incomplete build fails before discovery. The report's
+`testModules` list is empty for ordinary runs.
 
 The `--test-modules` build runs one guest thread on both targets. Rebuild the test modules
 when the interpreter's thread configuration changes. Older builds of

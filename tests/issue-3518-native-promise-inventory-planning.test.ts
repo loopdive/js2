@@ -247,7 +247,8 @@ describe("native Promise inventory on ordinary consumer planning", () => {
           expect(
             censusRows(result.source.demands).filter(
               (row) =>
-                result.source.demands.buffers[row.bufferIndex]!.view === "program" && row.instruction.kind === "call",
+                result.source.demands.buffers.at(row.bufferIndex)!.view === "program" &&
+                row.instruction.kind === "call",
             ),
           ).toHaveLength(33);
           expect(result.observations).toHaveLength(1);

@@ -33,9 +33,10 @@ import {
   NUMBERED,
   PropertyValues,
   spells,
+  SYMBOL,
 } from "./property-values.js";
 
-export { ANY, canNameSlot, INDEX, isIndexName, isPrivate, type Key, NUMBERED };
+export { ANY, canNameSlot, INDEX, isIndexName, isPrivate, type Key, NUMBERED, SYMBOL };
 
 /** An open value can be any object that code outside the file has, so it does not list them. */
 const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut || type.isTracked;
@@ -79,8 +80,6 @@ export const UNSPELLED = {
   read: "property whose name is not spelled",
   store: "store under a name that is not spelled",
 } as const;
-/** Symbols are not told apart. */
-export const SYMBOL = "@@symbol";
 
 /** What code can spell with a key that is any text or any symbol. */
 export const UNKNOWN_KEYS: readonly Key[] = [ANY, SYMBOL];

@@ -89,7 +89,7 @@ export type { JavaScriptAdapterManifestInput, JavaScriptAdapterManifestV1 } from
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { BuildPreference, LaneWidth, ModuleOptimizer } from "./shared/contracts/build-preference.js";
-import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
+import type { LibraryLink, LibraryModule, NativeLibraryModule } from "./shared/contracts/library-link.js";
 import type { PackageLink } from "./shared/contracts/package-link.js";
 
 /**
@@ -101,6 +101,8 @@ export interface CompileResult {
   regExpModule?: Uint8Array;
   /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
   libraryModule?: LibraryModule;
+  /** @internal (#10767) What the linker has to add to the program, where `linksLibrary` allowed that. */
+  nativeLibrary?: NativeLibraryModule;
   /** @internal (#10129) What `linkParts` joins, where the compile was for one part of a program. */
   programPart?: Uint8Array;
   /** Wasm binary with GC proposal */
@@ -531,6 +533,11 @@ export interface CompileOptions extends PreparedProfileOptions {
    * file for all programs. A program that needs no such library, or more than one has, is compiled whole.
    */
   libraryLink?: LibraryLink;
+  /**
+   * @internal (#10767) For a native development build: the functions of a compiled library may be left out of the module,
+   * which is no program without {@link CompileResult.nativeLibrary} then.
+   */
+  linksLibrary?: boolean;
   /**
    * (#10129) How the program gets its npm packages (default: `"whole-program"`, compiled and optimized with it).
    * `"static"` compiles each by itself on js2's compiled libraries and joins the finished parts, so a build after an edit

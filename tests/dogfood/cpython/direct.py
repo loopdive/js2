@@ -1,6 +1,9 @@
 # Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 """Run the original test suite through unittest without modifying the module."""
+import os
 import unittest
+
+os.chdir("/tmp")
 import MODULE as subject
 
 

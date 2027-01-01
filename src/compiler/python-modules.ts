@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9504) The Python files that a program imports, each as a TypeScript module and the code that joins it. */
 import type { ImportedPython, MakeKernels } from "../frontend/python/imported/join.js";
-import type { KernelImage } from "../frontend/python/staged/kernels.js";
+import type { KernelImage } from "../frontend/python/staged/kernel-code.js";
 import type { FindForeign } from "../frontend/python/staged/foreign.js";
 import type { FindModule, ResidualProgram } from "../frontend/python/staged/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
@@ -86,9 +86,9 @@ export async function withPythonModules<Program extends PythonProgram>(
   }
   // (#9886) The evaluation takes programs without types and more of the language, but only if Python starts them.
   if (failures.length > 0 && isPythonFile(program.entry)) {
-    const [{ residualProgram }, { KernelCode }] = await Promise.all([
+    const [{ residualProgram }, { compileKernels }] = await Promise.all([
       import("../frontend/python/staged/program.js"),
-      import("../frontend/python/staged/kernels.js"),
+      import("./python-kernels.js"),
     ]);
     failures.length = 0;
     modules.clear();
@@ -108,7 +108,7 @@ export async function withPythonModules<Program extends PythonProgram>(
       add(
         entry,
         () => residual.statements,
-        residual.callsKernels ? (home) => new KernelCode(home, residual.kernels) : undefined,
+        residual.callsKernels ? (home) => compileKernels(home, residual.kernels) : undefined,
       );
   }
   return { ...withFacades(program, modules), image: modules.get(program.entry)?.image, failures };

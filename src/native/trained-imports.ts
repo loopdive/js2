@@ -2,7 +2,7 @@
 //
 // Prior observations rank existing calls. They never supply definitions, types or values.
 import type { LlvmFunction } from "./llvm-definitions.js";
-import { offerBody } from "./unit-imports.js";
+import { importedBodies, offerBody } from "./unit-imports.js";
 
 export interface NativeCallWeight {
   /** LLVM symbols without @ or a platform prefix, from an earlier optimized object. */
@@ -125,10 +125,13 @@ export function trainedImports(
 
   return (base: Map<string, string>, own: Set<string>, uses: Map<string, number>, definitions: string[]) => {
     const candidates = new Map<string, Candidate>();
+    // Missing edges can mean LLVM already inlined a helper. Keep those imports.
+    // Only reconsider an existing body if charging for every copy would exclude it.
+    const paid = importedBodies(small, uses, own, declarations, 0);
     for (const [name, count] of uses) {
-      // Static imports have already paid for their own budgets.
-      if (count && profiles.has(name) && base.get(name)?.startsWith("declare "))
-        candidates.set(name, { name, fn: small.get(name)!, pairs: new Map(), count: 0, weight: 0 });
+      if (!count || !profiles.has(name) || !base.has(name)) continue;
+      if (paid.has(name) && base.get(name)!.startsWith("define ")) continue;
+      candidates.set(name, { name, fn: small.get(name)!, pairs: new Map(), count: 0, weight: 0 });
     }
     if (!candidates.size) return;
     const callers = [...own];

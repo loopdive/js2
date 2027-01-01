@@ -98,6 +98,7 @@ async function main() {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform,
+      ...(process.env.DOGFOOD_PRIVATE_FS === "1" && { privateFs: true }),
       // The upstream compatibility lane only needs the binary. WAT is a
       // diagnostic artifact and can become quadratic for large generated
       // closed-dispatch functions, turning a valid compile into a watchdog

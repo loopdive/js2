@@ -10,7 +10,7 @@ import { forgetProgramTypes, programTypes } from "../ir/analysis/object-flow/who
 import { declaredFlow, foundTypes, moduleTypes } from "../ir/functions/found-types.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import { type ProgramGoal, provenTypes } from "../ir/functions/proven-types.js";
-import { isLibrarySource, ownSources } from "../ir/realm-library/program-parts.js";
+import { isLibrarySource, isOnCompiledLibrary, ownSources } from "../ir/realm-library/program-parts.js";
 import { watchedProgram } from "../ir/prepared-program/watched-program.js";
 import { previousNumberDeclarations } from "../ir/prepared-program/numeric-program.js";
 import { rememberNumbers } from "../ir/prepared-program/numeric-declarations.js";
@@ -22,14 +22,13 @@ import { declareOnly } from "../shared/script-global-names.js";
  */
 export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = new GivenUp()): AnalyzeOptions {
   const goal = { ...program, isScript: program.isScript || undefined };
-  const { mostCalls } = givenUp;
   // One analysis of a program asks for the proven types first.
   let analyzed: readonly ts.SourceFile[] = [];
   let forProgram = programFlow(analyzed, goal, givenUp);
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
   const flowForProofs: typeof knownTypesInTime = (source, checker, assumptions) => {
     const types = givenUp.unless("file alone", [source], () =>
-      knownTypesInTime(source, checker, { ...assumptions, mostCalls }),
+      knownTypesInTime(source, checker, { ...assumptions, ...givenUp }),
     );
     flows.set(source, types);
     return types;
@@ -98,10 +97,10 @@ function programFlow(sourceFiles: readonly ts.SourceFile[], goal: ProgramGoal, g
       if (whole && !whole.knowsLessOf(source)) return foundTypes(whole.types, checker);
     }
     const isScript = source === entry ? goal.isScript : undefined;
-    const hasLibrary = libraries.size > (libraries.has(source) ? 1 : 0);
+    const hasLibrary = isOnCompiledLibrary(source) || libraries.size > (libraries.has(source) ? 1 : 0);
     const analyze = () =>
       givenUp.unless("file alone", [source], () =>
-        declaredFlow(source, checker, { isScript, guardsKeys, hasLibrary, mostCalls: givenUp.mostCalls }),
+        declaredFlow(source, checker, { isScript, guardsKeys, hasLibrary, ...givenUp }),
       );
     return inProgram && !isScript && ts.isExternalModule(source) && source.flags & ts.NodeFlags.JavaScriptFile
       ? moduleTypes(source, checker, analyze)

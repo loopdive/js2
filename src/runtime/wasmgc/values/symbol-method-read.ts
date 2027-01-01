@@ -4,6 +4,8 @@ import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
+  block,
+  miss,
   i32Const as n,
   i32If,
   i32Local,
@@ -13,8 +15,8 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { hasOnlyArrayLength, objectField } from "./plain-own-entries.js";
-import { searchByIdentity } from "./object-key-bodies.js";
+import { entryField, hasOnlyArrayLength, objectField } from "./plain-own-entries.js";
+import { objectSymbolHash, searchByIdentity } from "./object-key-bodies.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   maskOwnDataEntryFlags,
@@ -26,13 +28,11 @@ import {
  * regular expression its `replace`, without a walk that first asks whether the realm knows all keys on the way.
  */
 export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  const [receiver, key, owner, entry, map, mask, slot, symbol] = [0, 1, 2, 3, 4, 5, 6, 7];
+  const [receiver, key, owner, entry, map, mask, slot, symbol, hash] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
   /** Whether `owner` lacks the key: every symbol is one object. */
   const find: NeutralInstr[] = [
-    get(symbol),
-    { op: "record.get", type: d.propertySymbolType, field: 0 },
-    get(owner),
-    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.props },
+    get(hash),
+    ...objectField(d, owner, OBJECT_FIELD.props),
     tee(map),
     { op: "sequence.length" },
     n(1),
@@ -40,29 +40,23 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
     tee(mask),
     { op: "i32.and" },
     set(slot),
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        searchByIdentity(
-          { map, mask, slot, entry, entryType: d.entryTypeIdx, mapType: d.mapTypeIdx },
-          [get(symbol)],
-          [
-            get(entry),
-            { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
-            n(flags.tombstone),
-            { op: "i32.and" },
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 3 },
-          ],
-        ),
-      ],
-    },
+    block([
+      searchByIdentity(
+        { map, mask, slot, entry, entryType: d.entryTypeIdx, mapType: d.mapTypeIdx },
+        [get(symbol)],
+        [
+          ...entryField(d, { entry }, PROP_ENTRY_FIELD.flags),
+          n(flags.tombstone),
+          { op: "i32.and" },
+          { op: "i32.eqz" },
+          { op: "br_if", depth: 3 },
+        ],
+      ),
+    ]),
     get(entry),
     { op: "object.is_null" },
   ];
   const missInBlock: NeutralInstr = { op: "br_if", depth: 1 };
-  const miss: NeutralInstr = { op: "br_if", depth: 0 };
   return {
     locals: [
       { name: "owner", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
@@ -70,48 +64,46 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
       ...["mask", "slot"].map(i32Local),
       { name: "symbol", type: { kind: "ref_null", typeIdx: d.propertySymbolType } },
+      i32Local("hash"),
     ],
     body: [
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          get(receiver),
-          { op: "value.to_object" },
-          { op: "object.is", type: d.objectTypeIdx },
-          { op: "i32.eqz" },
-          miss,
-          get(receiver),
-          { op: "value.to_object" },
-          { op: "object.as", type: d.objectTypeIdx },
-          set(owner),
-          get(key),
-          { op: "value.to_object" },
-          { op: "object.as", type: d.propertySymbolType },
-          set(symbol),
-          ...hasOnlyArrayLength(d, owner),
-          i32If([n(1)], find),
-          ifEmpty([
-            // Such an object can have the key without the realm's knowledge.
-            ...objectField(d, owner, OBJECT_FIELD.flags),
-            n(BUILTIN_IDENTITY_ONLY_FLAG),
-            { op: "i32.and" },
-            missInBlock,
-            ...objectField(d, owner, OBJECT_FIELD.proto),
-            tee(owner),
-            { op: "object.is_null" },
-            missInBlock,
-            ...find,
-            missInBlock,
-          ]),
-          ...maskOwnDataEntryFlags(d.entryTypeIdx, entry),
-          miss,
-          get(entry),
-          { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
-          { op: "value.from_object" },
-          { op: "return" },
-        ],
-      },
+      block([
+        get(receiver),
+        { op: "value.to_object" },
+        { op: "object.is", type: d.objectTypeIdx },
+        { op: "i32.eqz" },
+        miss,
+        get(receiver),
+        { op: "value.to_object" },
+        { op: "object.as", type: d.objectTypeIdx },
+        set(owner),
+        get(key),
+        { op: "value.to_object" },
+        { op: "object.as", type: d.propertySymbolType },
+        tee(symbol),
+        ...objectSymbolHash(d.propertySymbolType),
+        set(hash),
+        ...hasOnlyArrayLength(d, owner),
+        i32If([n(1)], find),
+        ifEmpty([
+          // Such an object can have the key without the realm's knowledge.
+          ...objectField(d, owner, OBJECT_FIELD.flags),
+          n(BUILTIN_IDENTITY_ONLY_FLAG),
+          { op: "i32.and" },
+          missInBlock,
+          ...objectField(d, owner, OBJECT_FIELD.proto),
+          tee(owner),
+          { op: "object.is_null" },
+          missInBlock,
+          ...find,
+          missInBlock,
+        ]),
+        ...maskOwnDataEntryFlags(d.entryTypeIdx, entry),
+        miss,
+        ...entryField(d, { entry }, PROP_ENTRY_FIELD.value),
+        { op: "value.from_object" },
+        { op: "return" },
+      ]),
       { op: "value.null" },
     ],
   };
