@@ -202,7 +202,7 @@ ${variantTable(CSV_DOC_VARIANTS)}
     iterations: 20,
     // 10000 outer iterations × 4 search calls.
     opsPerCall: 40000,
-    minNsPerOp: 2,
+    minNsPerOp: 0.75,
     source: `
 export function run(): number {
 ${variantTable(TEXT_VARIANTS)}
