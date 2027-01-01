@@ -18,10 +18,13 @@ addFrameworks(root);
 
 /** Runs test files written for a framework as one program in Node: what each test says, "" for a pass. */
 async function outcomes(framework: string, ...sources: string[]): Promise<Record<string, string>[]> {
-  const globalsOf = ["mocha", "jest"].includes(framework) ? framework : undefined;
   const files = sources.map((source, index) => {
     const file = `${framework.replace(":", "-")}-${index}.test.mjs`;
-    const options = { toFrameworks: "./.own-tests", globalsOf, announcement: announcementOf(file) };
+    const options = {
+      toFrameworks: "./.own-tests",
+      givesPlaces: framework === "jest",
+      announcement: announcementOf(file),
+    };
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
@@ -51,8 +54,8 @@ describe("the npm packages' own tests", () => {
     expect(rewriteTest('import test from "ava";', options)).toBe('import test from "../.own-tests/ava.js";');
     expect(rewriteTest('const t = require("tap")', options)).toBe('const t = require("../.own-tests/tap.js").default');
     expect(rewriteTest('import x from "./tap";', options)).toBe('import x from "./tap";');
-    expect(rewriteTest('"use strict";\nit("a", f);', { ...options, globalsOf: "mocha" })).toBe(
-      '"use strict";var { it } = require("../.own-tests/mocha.js");\nit("a", f);',
+    expect(rewriteTest("export const here = __dirname;", { ...options, givesPlaces: true })).toBe(
+      "const __dirname = import.meta.dirname;export const here = __dirname;",
     );
   });
 

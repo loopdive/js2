@@ -286,6 +286,7 @@ function __upstreamExpect(actual) {
     },
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
     toThrowErrorMatchingInlineSnapshot(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toBeTypeOf(expected) { const n = ++__upstreamAssertion; if (typeof actual !== expected) __upstreamFail("assertion " + n + " toBeTypeOf: " + typeof actual + " != " + expected); },
     toSatisfy(expected) { const n = ++__upstreamAssertion; if (!expected(actual)) __upstreamFail("assertion " + n + " expected another value than " + __upstreamValue(actual)); },
     toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
   };
@@ -782,22 +783,14 @@ describe.each = __upstreamDescribeEach;
 // Vitest's expectTypeOf is erased by TypeScript and only performs compile-time
 // checks. Keep the original calls executable without turning type assertions
 // into fake runtime coverage in either the Node or Wasm lane.
-function __upstreamTypeExpectation() {
-  const chain = {
-    toEqualTypeOf() { return chain; },
-    toMatchTypeOf() { return chain; },
-    toBeString() { return chain; },
-    toBeNumber() { return chain; },
-    toBeBoolean() { return chain; },
-    toBeArray() { return chain; },
-    toBeObject() { return chain; },
-    toBeFunction() { return chain; },
-    toBeUndefined() { return chain; },
-    toBeDefined() { return chain; },
-  };
-  return chain;
-}
-function expectTypeOf() { return __upstreamTypeExpectation(); }
+const __upstreamTypeExpectation = () => __upstreamTypeExpectation;
+for (const name of ["toEqualTypeOf", "toMatchTypeOf", "toMatchObjectType", "toExtend", "toBeString", "toBeNumber",
+  "toBeBoolean", "toBeBigInt", "toBeSymbol", "toBeArray", "toBeObject", "toBeFunction", "toBeUndefined", "toBeDefined",
+  "toBeNull", "toBeNullable", "toBeVoid", "toBeAny", "toBeUnknown", "toBeNever", "toBeCallableWith", "toBeConstructibleWith",
+  "toHaveProperty", "not", "returns", "parameter", "parameters", "constructorParameters", "instance", "items", "resolves",
+  "guards", "asserts", "thisParameter", "branded", "extract", "exclude", "pick", "omit"])
+  __upstreamTypeExpectation[name] = __upstreamTypeExpectation;
+const expectTypeOf = __upstreamTypeExpectation;
 const __qunitAssert = {
   expect(_count) {},
   ok(value, message) { const n = ++__upstreamAssertion; if (!value) __upstreamFail("assertion " + n + ": " + (message || "expected truthy value") + "; got " + __upstreamValue(value)); },

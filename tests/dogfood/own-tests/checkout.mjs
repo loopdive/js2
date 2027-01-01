@@ -46,7 +46,7 @@ const FRAMEWORKS = {
 const CALLABLE = new Set(["assert", "assert-strict", "ava", "node-test", "tap"]);
 const HOOKS = ["afterAll", "afterEach", "beforeAll", "beforeEach"];
 /** What these frameworks put into the global scope of a test file. Each file gets an import of what it uses. */
-const GLOBALS = {
+export const GLOBALS = {
   mocha: ["after", "afterEach", "before", "beforeEach", "context", "describe", "it", "specify"],
   jest: [...HOOKS, "describe", "expect", "it", "jest", "test"],
   vitest: [...HOOKS, "assert", "describe", "expect", "expectTypeOf", "it", "test", "vi"],
@@ -152,6 +152,7 @@ const transpiled = (source, file, options) =>
     },
   }).outputText;
 
+/** Jest and Vitest give every module the two names of CommonJS. */
 const PLACES = {
   __dirname: "const __dirname = import.meta.dirname;",
   __filename: "const __filename = import.meta.filename;",
@@ -159,16 +160,11 @@ const PLACES = {
 /** Jest and Vitest exchange whole modules before a test file imports them. This setup does not. */
 const REPLACES_MODULES = /^(?:vi|jest)\.mock\(/m;
 
-/** The names of `all` that a file uses and does not declare itself. */
-const usedGlobals = (source, all) =>
-  all.filter(
-    (name) =>
-      new RegExp(`(?<![.\\w$])${name}\\b`).test(source) &&
-      !new RegExp(`\\bimport\\b[^;"']*\\b${name}\\b[^;"']*\\bfrom\\b`).test(source) &&
-      !new RegExp(`\\b(?:const|let|var|function)\\s+(?:\\{[^}]*\\b)?${name}\\b`).test(source),
-  );
+/** Whether a file uses a name and does not declare it itself. */
+const usesGlobal = (source, name) =>
+  new RegExp(`(?<![.\\w$])${name}\\b`).test(source) && !new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(source);
 
-export function rewriteTest(source, { toFrameworks, globalsOf, announcement, environment = "" }) {
+export function rewriteTest(source, { toFrameworks, givesPlaces, announcement, environment = "" }) {
   const rewritten = source.replace(SPECIFIER_AND_END, (match, head, quote, name, end = "") => {
     if (!Object.hasOwn(FRAMEWORKS, name)) return match;
     const framework = FRAMEWORKS[name];
@@ -178,17 +174,11 @@ export function rewriteTest(source, { toFrameworks, globalsOf, announcement, env
   const isModule = IS_MODULE.test(source);
   // A module waits for what it imports: so for the test file before it, even one that awaits.
   const first = isModule && announcement ? `import "${toFrameworks}/${announcement}";` : "";
-  const names = globalsOf ? usedGlobals(source, GLOBALS[globalsOf]) : [];
-  // Jest and Vitest give every module the two names of CommonJS.
-  const places =
-    isModule && globalsOf ? usedGlobals(source, ["__dirname", "__filename"]).map((name) => PLACES[name]) : [];
-  if (names.length + places.length + environment.length === 0) return first + rewritten;
-  const module = `"${toFrameworks}/${globalsOf}.js"`;
-  const line = isModule
-    ? `import { ${names.join(", ")} } from ${module};${places.join("")}`
-    : `var { ${names.join(", ")} } = require(${module});`;
+  const places = isModule && givesPlaces ? Object.keys(PLACES).filter((name) => usesGlobal(source, name)) : [];
+  const line = places.map((name) => PLACES[name]).join("") + environment;
+  if (line === "") return first + rewritten;
   const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(rewritten)?.[0] ?? "";
-  return `${directive}${first}${line}${environment}${rewritten.slice(directive.length)}`;
+  return `${directive}${first}${line}${rewritten.slice(directive.length)}`;
 }
 
 /** Puts the test frameworks beside the package's files and answers where. */
@@ -241,13 +231,12 @@ export function setupOwnTests(name, pin) {
     const path = join(root, file);
     const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
     const text = readFileSync(path, "utf8");
-    const globalsOf = Object.hasOwn(GLOBALS, pin.framework ?? "") ? pin.framework : undefined;
     writeFileSync(
       path,
       rewriteTest(pin.compilerOptions ? transpiled(text, file, pin.compilerOptions) : text, {
         toFrameworks:
           toFrameworks.startsWith(".") && !toFrameworks.startsWith(".own") ? toFrameworks : `./${toFrameworks}`,
-        globalsOf,
+        givesPlaces: ["jest", "vitest"].includes(pin.framework),
         announcement: pattern.test(file) ? announcementOf(file) : undefined,
         environment: pin.environment,
       }),

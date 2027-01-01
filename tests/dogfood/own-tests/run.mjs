@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 
 import { compileProjectInWorker, summarizeUpstreamRuns, writeUpstreamReport } from "../upstream-suite-runner.mjs";
-import { LINKS, announcementOf, setupOwnTests } from "./checkout.mjs";
+import { GLOBALS, LINKS, announcementOf, setupOwnTests } from "./checkout.mjs";
 import { FILE_END, REGISTRY_EXPORTS, REGISTRY_IN_NODE_SOURCE, REGISTRY_SOURCE } from "./registry.mjs";
 
 const PINS = JSON.parse(readFileSync(join(import.meta.dirname, "packages.json"), "utf8"));
@@ -59,9 +59,15 @@ export function writeProgram(root, files, { name, framework, registry, setup, fi
   writeFileSync(join(frameworks, "registry.ts"), registry);
   const registersItself = framework !== "script" && framework !== "exports";
   for (const other of readdirSync(join(frameworks, "begin"))) writeFileSync(join(frameworks, "begin", other), "");
+  const names = GLOBALS[framework]?.join(", ");
+  const globals = names
+    ? `import { ${names} } from "./${framework}.js";\nObject.assign(globalThis, { ${names} });\n`
+    : "";
+  writeFileSync(join(frameworks, "globals.js"), globals);
+  const ownSetup = setup ? `import ${JSON.stringify(`../${setup}`)};\n` : "";
   writeFileSync(
     join(frameworks, "setup.js"),
-    `${setup ? `import ${JSON.stringify(`../${setup}`)};\n` : ""}import { endSetup } from "./registry.ts";\nendSetup();\n`,
+    `import "./globals.js";\n${ownSetup}import { endSetup } from "./registry.ts";\nendSetup();\n`,
   );
   const lines = files.map((file, index) => {
     writeFileSync(join(frameworks, announcementOf(file)), announcement(file, files[index - 1], framework));
