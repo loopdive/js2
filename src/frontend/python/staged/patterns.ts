@@ -20,18 +20,13 @@ type Form<K extends Pattern["form"]> = Extract<Pattern, { form: K }>;
 type Captures = readonly (readonly [string, Value])[];
 type Part = readonly [Pattern, Value | (() => Value)];
 type Parts = readonly Part[];
-type Success = (captures: Captures) => Completion;
-type Next = () => Completion;
+type Next<T> = () => T;
+type Branch<T> = (condition: Scalar, yes: Next<T>, no: Next<T>, site: Node) => T;
 const add = (bindings: Captures, name: string, value: Value): Captures =>
   name === "_" ? bindings : [...bindings, [name, value]];
 
-export function runMatch(run: Evaluator, scope: Scope, at: StatementOf<"match">): Completion {
-  const subject = evaluate(run, scope, at.subject);
-  const branch = (condition: Scalar, yes: Next, no: Next, site: Node) =>
-    branched<Completion>(run, condition, yes, no, site, (joiner, left, right) =>
-      joinCompletions(joiner, left, right, site),
-    );
-  function attempt(pattern: Pattern, value: Value, bindings: Captures, yes: Success, no: Next): Completion {
+export function matcher<T>(run: Evaluator, scope: Scope, subject: Value, branch: Branch<T>) {
+  function attempt(pattern: Pattern, value: Value, bindings: Captures, yes: (captures: Captures) => T, no: Next<T>): T {
     let parts: Parts | undefined;
     switch (pattern.form) {
       case "capture":
@@ -39,7 +34,7 @@ export function runMatch(run: Evaluator, scope: Scope, at: StatementOf<"match">)
       case "as":
         return attempt(pattern.pattern, value, bindings, (b) => yes(add(b, pattern.name, value)), no);
       case "or": {
-        const option = (i: number): Completion =>
+        const option = (i: number): T =>
           i === pattern.alternatives.length
             ? no()
             : attempt(pattern.alternatives[i]!, value, bindings, yes, () => option(i + 1));
@@ -67,7 +62,7 @@ export function runMatch(run: Evaluator, scope: Scope, at: StatementOf<"match">)
     }
     if (!parts) return no();
     const children = parts;
-    function child(index: number, b: Captures): Completion {
+    function child(index: number, b: Captures): T {
       const pair = children[index];
       return pair
         ? attempt(pair[0], typeof pair[1] === "function" ? pair[1]() : pair[1], b, (more) => child(index + 1, more), no)
@@ -76,21 +71,33 @@ export function runMatch(run: Evaluator, scope: Scope, at: StatementOf<"match">)
     return child(0, bindings);
   }
 
-  function arm(index: number): Completion {
-    const item = at.cases[index];
-    if (!item) return undefined;
-    const next = () => arm(index + 1);
-    return attempt(
-      item.pattern,
+  return (pattern: Pattern, yes: Next<T>, no: Next<T>) =>
+    attempt(
+      pattern,
       subject,
       [],
       (bindings) => {
         for (const [name, value] of bindings) scope.assign(run.heap, name, value);
-        const body = () => runStatements(run, scope, item.body);
-        return item.guard ? branch(truthOf(run, scope, item.guard), body, next, item.guard) : body();
+        return yes();
       },
-      next,
+      no,
     );
+}
+
+export function runMatch(run: Evaluator, scope: Scope, at: StatementOf<"match">): Completion {
+  const subject = evaluate(run, scope, at.subject);
+  const branch: Branch<Completion> = (condition, yes, no, site) =>
+    branched<Completion>(run, condition, yes, no, site, (joiner, left, right) =>
+      joinCompletions(joiner, left, right, site),
+    );
+  const match = matcher(run, scope, subject, branch);
+  function arm(index: number): Completion {
+    const item = at.cases[index];
+    if (!item) return undefined;
+    const next = () => arm(index + 1);
+    const body = () => runStatements(run, scope, item.body);
+    const guard = item.guard;
+    return match(item.pattern, guard ? () => branch(truthOf(run, scope, guard), body, next, guard) : body, next);
   }
   return arm(0);
 }

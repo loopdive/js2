@@ -11,6 +11,7 @@ import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
 import { holdsInstances } from "../../src/ir/analysis/object-flow/array-forms.js";
+import { constructionOf } from "../../src/ir/classes/constructed-instances.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
@@ -34,6 +35,8 @@ const structs = {
   holdsInstances: false,
   /** (#10795) The functions whose function object never runs, by what they are assigned to or their names. */
   idle: [] as string[],
+  /** (#10808) The names of functions that run once that have a global each. */
+  shared: [] as string[],
 };
 const { sealedFacts } = facts;
 type SealedAccess = ReturnType<facts.SealedView["accesses"]["get"]> & {};
@@ -53,6 +56,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.names = functions!.map(({ layout }) => layout.name).sort();
   structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();
   structs.hasArrays = real.arrays.exist;
+  structs.shared = real.oneRun.map(({ name }) => name).sort();
   if (structs.claims === "no-calls") {
     const [ofClasses, ofFunctions] = [true, false].map((isClass) =>
       [...real.constructions].filter(([, { maker }]) => ts.isClassLike(maker.layout.declaration) === isClass),
@@ -93,7 +97,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       tests.set(node.getText(), (tests.get(node.getText()) ?? new Set()).add(known));
     }
   structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
-  structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
+  structs.makers = [...real.constructions]
+    .filter(([, { callable }]) => callable)
+    .map(([node]) => constructionOf(node as ts.Expression).getText());
   const idle = [...real.bodies.keys()].flatMap(({ fn, isApart }) =>
     !isApart && real.hasIdleObject(fn) ? [nameOf(fn)] : [],
   );
@@ -145,6 +151,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.hasArrays = false;
   structs.holdsInstances = false;
   structs.idle = [];
+  structs.shared = [];
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
   return result;
@@ -197,6 +204,8 @@ export async function answerIn(binary: Uint8Array): Promise<string> {
 
 /** (#10795) The functions of the last program whose function object never runs. */
 export const idleObjects = (): readonly string[] => structs.idle;
+/** (#10808) The names of the last program's functions that run once that have a global each. */
+export const namesInGlobals = (): readonly string[] => structs.shared;
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
 /** (#10837) Whether some of them hold references to structs. */

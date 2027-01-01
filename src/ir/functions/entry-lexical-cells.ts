@@ -6,8 +6,9 @@
  */
 import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
+import type { LexicalDeclaration } from "../analysis/object-flow/first-store.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import type { ScopeBinding } from "../from-ast.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { readSealedLocal, writeSealedLocal } from "../classes/sealed-locals.js";
 import { fromContent, intoContent } from "../classes/sealed-values.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -15,8 +16,9 @@ import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
 import { emitBindingReferenceError, emitThrowNativeError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
-import { declaringList, entryLexicals, type LexicalDeclaration, type LexicalList } from "./entry-lexicals.js";
+import { declaringList, entryLexicals, type LexicalList } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
+import { asStoredNumber } from "./stores-into-proven.js";
 
 /** What a cell binding made at a block's entry knows of its declaration. */
 export interface EntryCell {
@@ -45,6 +47,7 @@ export function bindEntryLexicals(list: LexicalList, cx: CaptureCellContext & La
   if (!cx.checker || !onPreparedDynamicLane(cx.resolver)) return;
   for (const [declaration, { checked }] of entryLexicals(list, cx.checker)) {
     const { name } = declaration;
+    if (cx.resolver?.oneRunHome?.(name.text, list)) continue;
     const { entry, ...cell } = bindUninitialized(name.text, checked, cx);
     cx.scope.set(name.text, { ...cell, entry: { declaration, ...entry } });
   }
@@ -85,6 +88,28 @@ export function initializeCell(
 /** Bind the cell that says whether `name`'s binding in `scope`, a cell of an enclosing function, is initialized. */
 export function bindInitializedCell(name: string, initialized: IrValueId, scope: Map<string, ScopeBinding>): void {
   scope.set(name, { ...(scope.get(name) as CellBinding), entry: { initialized } });
+}
+
+/** What stores in a global need. */
+interface GlobalStores extends Pick<LaneContext, "checker"> {
+  readonly resolver?: Pick<IrFromAstResolver, "oneRunHome" | "sealedSites">;
+}
+
+/**
+ * Initialize the variable of `declaration` with `value` where it has a global (#10808), or a binding that its block's entry
+ * made; answers whether it did.
+ */
+export function initializeLexical(
+  declaration: ts.VariableDeclaration | ts.BindingElement,
+  value: () => IrValueId,
+  cx: Pick<CaptureCellContext, "builder" | "scope"> & GlobalStores,
+): boolean {
+  const { name } = declaration as LexicalDeclaration;
+  const list = declaringList(declaration);
+  const home = list && cx.resolver?.oneRunHome?.(name.text, list);
+  if (!home) return initializeEntryLexical(declaration, value, cx);
+  cx.builder.emitGlobalSet(home.globalRef, asStoredNumber(value(), home.type, cx, name));
+  return true;
 }
 
 /** Initialize `declaration`'s binding with `value` where its block's entry made it; answers whether it did. */

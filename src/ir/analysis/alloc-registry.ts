@@ -27,6 +27,7 @@ import { IR_CLASS_SHAPE_CELL, type IrType } from "../core/types.js";
 import { hasCollectionSlot, hasDateSlot } from "../../shared/contracts/native-slots.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import type {
+  AllocProvenanceLookup,
   AllocSite,
   AllocRegistryProvenanceSnapshot,
   AllocRegistryMetadataSnapshot,
@@ -125,12 +126,24 @@ export const ALLOC_NAMESPACES = {
   escape: "escape",
 } as const;
 
-type Provenance =
-  | { state: "live"; site: AllocSite }
-  /** This id was folded into `to` by fusion (e.g. a future CSE pass). */
-  | { state: "aliased"; to: AllocSiteId }
-  /** This allocation was proven dead and removed. */
-  | { state: "retired" };
+/** The index of the entry that the alias chain of `id` ends at, or null for a broken, cyclic or unknown chain. */
+function canonicalIndex(sites: readonly AllocRegistryProvenanceSnapshot[], id: AllocSiteId): number | null {
+  let index: number = id;
+  const seen = new Set<number>();
+  for (let entry = sites[index]; entry?.state === "aliased"; entry = sites[index]) {
+    if (seen.has(index)) return null;
+    seen.add(index);
+    index = entry.to;
+  }
+  return sites[index] ? index : null;
+}
+
+/** The live site that the alias chain of `id` ends at, or null if it ends at none. */
+function resolveAllocationSite(sites: readonly AllocRegistryProvenanceSnapshot[], id: AllocSiteId): AllocSite | null {
+  const index = canonicalIndex(sites, id);
+  const entry = index === null ? undefined : sites[index];
+  return entry?.state === "live" ? entry.site : null;
+}
 
 /** Structural admission only; final analyses still verify metadata meaning. */
 function assertAllocRegistrySnapshot(snapshot: AllocRegistrySnapshot): void {
@@ -215,6 +228,12 @@ function assertAllocRegistrySnapshot(snapshot: AllocRegistrySnapshot): void {
   }
 }
 
+/** (#10882) What a snapshot's sites resolve to, without the maps that a registry holds for changing them. */
+export function allocationSitesOf(snapshot: AllocRegistrySnapshot): Pick<AllocProvenanceLookup, "resolve"> {
+  assertAllocRegistrySnapshot(snapshot);
+  return Object.freeze({ resolve: (id: AllocSiteId) => resolveAllocationSite(snapshot.entries, id) });
+}
+
 /**
  * Module-global allocation-site registry. One per `IrModule` compile, threaded
  * through every pass invocation (see integration.ts). Not a per-function
@@ -222,7 +241,7 @@ function assertAllocRegistrySnapshot(snapshot: AllocRegistrySnapshot): void {
  */
 export class AllocSiteRegistry {
   /** index === AllocSiteId. */
-  private readonly sites: Provenance[] = [];
+  private readonly sites: AllocRegistryProvenanceSnapshot[] = [];
   /** metadata[id] = Map<namespace, value>. Sparse — created lazily. */
   private readonly meta: (Map<string, unknown> | undefined)[] = [];
   /** Restored packets may carry a non-index metadata row order. */
@@ -316,42 +335,9 @@ export class AllocSiteRegistry {
     return idx >= 0 && idx < this.sites.length;
   }
 
-  /**
-   * Resolve through alias chains to the canonical live site, or `null` if the
-   * id is unknown, retired, or its chain terminates in a non-live entry. The
-   * `seen` guard makes a malformed cycle resolve to `null` rather than loop.
-   */
+  /** {@link resolveAllocationSite} in this registry. */
   resolve(id: AllocSiteId): AllocSite | null {
-    let cur = this.sites[id as number];
-    const seen = new Set<number>();
-    seen.add(id as number);
-    while (cur && cur.state === "aliased") {
-      const to = cur.to as number;
-      if (seen.has(to)) return null;
-      seen.add(to);
-      cur = this.sites[to];
-    }
-    return cur && cur.state === "live" ? cur.site : null;
-  }
-
-  /**
-   * Resolve `id` to the index of its canonical entry (following alias chains),
-   * or `null` on a broken/cyclic/unknown chain. Used internally so metadata
-   * writes after fusion land on the canonical site.
-   */
-  private canonicalIndex(id: AllocSiteId): number | null {
-    let idx = id as number;
-    let cur = this.sites[idx];
-    const seen = new Set<number>();
-    seen.add(idx);
-    while (cur && cur.state === "aliased") {
-      const to = cur.to as number;
-      if (seen.has(to)) return null;
-      seen.add(to);
-      idx = to;
-      cur = this.sites[idx];
-    }
-    return cur ? idx : null;
+    return resolveAllocationSite(this.sites, id);
   }
 
   /**
@@ -363,7 +349,7 @@ export class AllocSiteRegistry {
   alias(from: AllocSiteId, to: AllocSiteId): void {
     const fromIdx = from as number;
     if (!this.isKnown(from) || !this.isKnown(to)) return;
-    const toCanon = this.canonicalIndex(to);
+    const toCanon = canonicalIndex(this.sites, to);
     if (toCanon === null) return;
     // Merge metadata from `from` onto the canonical `to` before aliasing.
     const fromMeta = this.meta[fromIdx];
@@ -396,7 +382,7 @@ export class AllocSiteRegistry {
    * id resolves to nothing live (retired/unknown/broken chain).
    */
   annotate<T>(id: AllocSiteId, ns: string, value: T): void {
-    const idx = this.canonicalIndex(id);
+    const idx = canonicalIndex(this.sites, id);
     if (idx === null) return;
     if (this.sites[idx].state !== "live") return;
     let m = this.meta[idx];
@@ -409,7 +395,7 @@ export class AllocSiteRegistry {
 
   /** Read the `ns` annotation on the canonical site behind `id`. */
   read<T>(id: AllocSiteId, ns: string): T | undefined {
-    const idx = this.canonicalIndex(id);
+    const idx = canonicalIndex(this.sites, id);
     if (idx === null) return undefined;
     return this.meta[idx]?.get(ns) as T | undefined;
   }

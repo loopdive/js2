@@ -48,6 +48,7 @@ export function annotationAttribute(
   at: Node,
 ): Value | undefined {
   if (name === "__name__") return str(object.name);
+  if (name === "__module__" && !object.variable && !object.alias && !object.union) return str("typing");
   if (object.alias) {
     if (name === "__module__") return object.alias.module;
     if (name === "__value__") return object.alias.value();
@@ -59,12 +60,28 @@ export function annotationAttribute(
       if (name === "__bound__") return object.constraints ? NONE : (object.bound?.() ?? NONE);
       return object.constraints ? object.bound!() : tuple([]);
     }
+    if (name === "__typing_prepare_subst__" && object.variable === "TypeVar")
+      return {
+        kind: "builtin",
+        name,
+        call: ({ values: [alias, args, ...extra], keywords }, site) => {
+          if (!alias || args?.kind !== "tuple" || extra.length || keywords.size)
+            return raise("TypeError", "__typing_prepare_subst__ requires an alias and a tuple", site);
+          return run.callMethod(
+            run.importModule("typing", site),
+            "_typevar_prepare_subst",
+            [object, alias, args],
+            site,
+          );
+        },
+      };
     if (name === "__default__") return object.defaultType?.() ?? run.importModule("typing", at).cells.get("NoDefault")!;
     if (name === "has_default") return { kind: "builtin", name, call: () => bool(!!object.defaultType) };
     if (name === "__covariant__") return object.covariant ?? bool(false);
     if (name === "__contravariant__") return object.contravariant ?? bool(false);
     if (name === "__infer_variance__") return bool(!!object.declared);
   }
+  if (object.union && name === "__module__") return str("typing");
   if (object.union && name === "__args__") return tuple(object.union);
   if (object.union && name === "__parameters__") return tuple(parametersOf(object.union));
   return undefined;

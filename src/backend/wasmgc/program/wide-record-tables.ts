@@ -177,10 +177,41 @@ function collectionParent(d: WideLayout, at: TableLocals): NeutralInstr[] {
   ];
 }
 
+/** A closure's own data lives in its bag. Keep the closure as receiver on every miss. */
+function tableReceiver(d: WideLayout, first: number, root?: number) {
+  const { at, locals } = localSlotTable(first, tableLocals(d));
+  const test = [get(OBJECT), objectIs(d.object)];
+  const owner = [get(OBJECT), objectAs(d.object), set(at.owner)];
+  if (root === undefined) return { at, locals, select: [...test, eqz, miss, ...owner] };
+  const bag = first + locals.length;
+  locals.push({ name: "bag", type: { kind: "anyref" } });
+  const decline = { op: "br_if", depth: 1 } as const;
+  const closure = [
+    get(OBJECT),
+    objectIs(root),
+    eqz,
+    decline,
+    get(OBJECT),
+    objectAs(root),
+    recordGet(root, CLOSURE_BAG_FIELD_IDX),
+    tee(bag),
+    objectIs(d.object),
+    eqz,
+    decline,
+    get(bag),
+    objectAs(d.object),
+    set(at.owner),
+  ];
+  return { at, locals, select: [...test, ifEmpty<NeutralInstr>(owner, closure)] };
+}
+
+export type TableRead = "get" | "probe" | "collection";
+
 /** A wide record publishes its table only after retiring its shape. A miss can
  * still be a live record, a collision or an accessor, so leave all inputs alone. */
-export function firstTableRead(d: WideLayout, place: number, method = false) {
-  const { at, locals } = localSlotTable(3, tableLocals(d));
+export function firstTableRead(d: WideLayout, place: number, kind: TableRead) {
+  const root = kind === "get" ? d.records?.closure?.root : undefined;
+  const { at, locals, select } = tableReceiver(d, 3, root);
   const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
   const cell = { map: at.map, cell: at.entry };
   const decline = { op: "br_if", depth: 1 } as const;
@@ -195,53 +226,21 @@ export function firstTableRead(d: WideLayout, place: number, method = false) {
     ]),
     ...dataRead(d, at, 0),
   ];
-  const probe: NeutralInstr[] = method
-    ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), inheritedEntry(d, at)]
-    : direct;
-  const body = block([
-    get(OBJECT),
-    objectIs(d.object),
-    eqz,
-    miss,
-    get(OBJECT),
-    objectAs(d.object),
-    set(at.owner),
-    ...probe,
-  ]);
-  return { locals, body };
+  const probe: NeutralInstr[] =
+    kind === "collection"
+      ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), inheritedEntry(d, at)]
+      : direct;
+  return { locals, body: block([...select, ...probe]) };
 }
 
 /** The two alternatives in the literal reader share the same scratch locals. */
 export function tableKeyRead(d: WideLayout, first: number) {
-  const { at, locals } = localSlotTable(first, tableLocals(d));
-  const root = d.records?.closure?.root;
-  const functionTable: NeutralInstr[] =
-    root === undefined
-      ? [{ op: "br", depth: 1 }]
-      : [
-          get(OBJECT),
-          objectIs(root),
-          eqz,
-          { op: "br_if", depth: 1 },
-          get(OBJECT),
-          objectAs(root),
-          recordGet(root, CLOSURE_BAG_FIELD_IDX),
-          objectIs(d.object),
-          eqz,
-          { op: "br_if", depth: 1 },
-          get(OBJECT),
-          objectAs(root),
-          recordGet(root, CLOSURE_BAG_FIELD_IDX),
-          objectAs(d.object),
-          set(at.owner),
-        ];
+  const { at, locals, select } = tableReceiver(d, first, d.records?.closure?.root);
   return {
     locals,
     inherited: inheritedData(d, at),
     body: block([
-      get(OBJECT),
-      objectIs(d.object),
-      ifEmpty<NeutralInstr>([get(OBJECT), objectAs(d.object), set(at.owner)], functionTable),
+      ...select,
       ...loadTable(d, at),
       ...firstSlot(at, [get(KEY), objectAs(d.hashedString), hashOf(d)]),
       set(at.slot),

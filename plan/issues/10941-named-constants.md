@@ -15,7 +15,7 @@ area: ir
 goal: performance
 related: [9508, 10719, 10771, 10808]
 layer-budget-allow-middle:
-  count: 47
+  count: 31
   reason: "2027-01-01: null and booleans are new answers of the same question, and a test against a name has to ask the flow for the name's value"
 ---
 
@@ -35,22 +35,22 @@ null. Richards of "Are We Fast Yet" has four such names in its inner loop.
 - `emitConstant` beside the other constants of the lowering (`src/ir/objects/boxed-constants.ts`) makes the value. The literal
   `null` on the dynamic carrier and the constant members of a namespace use it as well. An arm for `null` in `from-ast.ts` that
   could not be reached goes.
-- `src/ir/analysis/object-flow/tested-values.ts`: a test against a name whose only value is spelled as null or undefined tells
-  about the other side what the literal tells. It asks the flow for the values that it has found for the name, as the name is
-  undefined before its statement. Where the flow finds more than that one value the test tells nothing.
-- `Evaluation.onlyValue` takes the question from `known-types.ts`, which now asks there.
+- `src/ir/analysis/object-flow/tested-values.ts`: a test against anything in which the flow has found nothing but null or
+  undefined tells about the other side what the literal tells. So it asks for the value, not for how the source spells it:
+  the same for the literal, a name, a name for another name, a property and a call. Where the flow finds more, the test
+  tells nothing.
 - Found on the way, same function: a key such as `o[flag]` with `flag` true or false was compared with the texts "true" and
-  "false" and matched none. `namesOf` (`general-uses.ts`) leaves such an access to the general code where there are several
-  keys.
-- Not included: what a test against a property (`Names.NONE`) or against a name for another name tells. Their reads are
-  the constant, but the test tells nothing about the other side.
+  "false" and matched none. `namesOf` (`general-uses.ts`) leaves an access with several keys to the general code unless its
+  key is always a text.
+- Not included: a test against a static field of a class tells nothing, as the flow does not know yet that the field is
+  there before any read. Its reads are the constant.
 - Code quality: one emitter for constants in `from-ast.ts`, and no longer functions there.
 - Done when the named and the spelled value compile to the same number of instructions, and names that only look like
   constants answer as in the JS engine.
 
 ## Result
 
-`tests/issue-10941-constants.test.ts` (34 rows). "Are We Fast Yet", second of two runs in Node 25, best of three, 2027-01-01,
+`tests/issue-10941-constants.test.ts` (39 rows). "Are We Fast Yet", second of two runs in Node 25, best of three, 2027-01-01,
 on #10771 and #10808 (without them the bundles have no structs, and the names count for nothing):
 
 | program | before | after | V8 |
@@ -68,3 +68,7 @@ a property that is always undefined does not compile.
 Its findings on quality are in: the emitter moved out of the analysis, the last second way to emit such a number is gone, a
 test reads the spelled value once and only asks the flow again, and the table of the tests says itself which names are
 expected to be as good as the literal.
+
+A second reviewer read the change for its generality (2027-01-01, the project's rule of that day). Two places asked how the
+source spells something, where the flow already knows the value: a test against a name whose only initializer is spelled as
+null, and a list of four texts that values spell which are no texts. Both ask the flow now.

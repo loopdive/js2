@@ -11,13 +11,13 @@ import { ts } from "../../ts-api.js";
 import { identifierValueSymbol, isTypePosition } from "../../shared/binding-writes.js";
 import { referencesTo } from "../../shared/callee-name-index.js";
 import {
-  classDefinitionParts,
   classHeritage,
   evaluatedKey,
   hasDecorators,
   isClassDefinition,
   isErasedField,
   isTopLevelClass,
+  runsAfterDefinition,
 } from "../../shared/class-syntax.js";
 import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
@@ -70,8 +70,7 @@ export const keepsInnerName = (checker: ts.TypeChecker, node: ts.ClassLikeDeclar
  * later statement of the script and not inside a function declaration, which hoisting may call earlier.
  */
 export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
-  if (isDescendantOf(read, definition))
-    return !classDefinitionParts(definition).some((part) => isDescendantOf(read, part));
+  if (isDescendantOf(read, definition)) return runsAfterDefinition(read, definition);
   const hoisted = ts.findAncestor(
     read,
     (ancestor) => ancestor === definition.parent || ts.isFunctionDeclaration(ancestor),

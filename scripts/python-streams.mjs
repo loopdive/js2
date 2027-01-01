@@ -72,6 +72,8 @@ export function pythonStreams(archive, linesOf) {
       /^        (?=self\._module = sys\.modules|if self\._module is not sys\.modules)/gm,
       "        import sys\n        ",
     ),
+    "import sys\n",
+    section("_DEPRECATED_MSG =", "# Private utility function called by _PyErr_WarnUnawaitedCoroutine"),
     // The staged target is a release build without Py_REF_DEBUG.
     "\ndef _setup_defaults():",
     warnings.slice(warnings.indexOf('\n    _wm.filterwarnings("default", category=DeprecationWarning')),
@@ -134,6 +136,7 @@ export function pythonStreams(archive, linesOf) {
     "collections/__init__.py",
     "dbd563752a57c6633b7566b1e9c95bc8ea81df1a1d213b23f61c5335424e5af5",
   );
+  const typing = checked(files, "typing.py", "f8b25b42a5f33096c7d55ec4d0bb26693393648ebf8937add401934e1983c748");
   const functools = checked(files, "functools.py", "9db56d38172c4c9e689b21cc58c8538008b09d86b682faf4dd193b529cdd79d5");
   const contexts = checked(files, "contextlib.py", "c1e0d67b2007de11ae93cd36cf6faf38d9ab32656a832d592a49325eec579f96");
   const inspect = checked(files, "inspect.py", "9e9793a663928e98cb7b5e300a6fd7a747bb977641eec94c22a6074009aa6c46");
@@ -151,6 +154,26 @@ export function pythonStreams(archive, linesOf) {
   const split = pickle.indexOf("# Unpickling machinery");
   if (split < 0) throw new Error("Missing unpickler section");
   return {
+    asyncAbc: generated(source("ASYNC_ABC", extract(abc, "class Awaitable(metaclass=ABCMeta):", "class Iterable("))),
+    enum: generated(
+      source(
+        "ENUM_NAMESPACE",
+        extract(enumSource, "class nonmember(object):", "def _make_class_unpicklable(") +
+          extract(enumSource, "class _auto_null:", "class property(") +
+          extract(enumSource, "class EnumDict(dict):", "class EnumType(type):") +
+          extract(enumSource, "def _high_bit(value):", "def _dataclass_repr("),
+      ),
+      source("ENUM_LOOKUP", extract(enumSource, "    def __getitem__(cls, name):", "    @bltns.property")),
+      source("ENUM_NEXT", extract(enumClass, "    @staticmethod\n    def _generate_next_value_", "    @classmethod")),
+      source(
+        "FLAG_NEXT",
+        extract(
+          enumSource.slice(enumSource.indexOf("class Flag(Enum,")),
+          "    @staticmethod\n    def _generate_next_value_",
+          "    @classmethod",
+        ),
+      ),
+    ),
     re: generated(
       source(
         "RE",
@@ -197,6 +220,12 @@ export function pythonStreams(archive, linesOf) {
     ),
     platform: generated(
       source("EXPORTS_LIST", extract(os, "def _get_exports_list(", "# Any new dependencies")),
+      source(
+        "ENVIRON",
+        extract(os, "class _Environ(", 'if _exists("_create_environ")') +
+          extract(os, "def getenv(", "def _fscodec(").replace(/^ *__all__\.extend\(.*$/gm, ""),
+      ),
+      source("DIRECTORIES", extract(os, "def makedirs(", "def renames(")),
       source("FS_CODEC", extract(os, "def _fscodec():", "# Supply spawn*()")),
       source(
         "CLASS_HELPERS",
@@ -296,6 +325,13 @@ export function pythonStreams(archive, linesOf) {
         checked(files, "contextvars.py", "cf0d77b49a9cde369bb6fc3e5c3e51658e8878cb9dab64a883b70caa86119007"),
       ),
     ),
+    dispatch: generated(
+      source("SINGLE_DISPATCH", extract(functools, "def _c3_merge(", "# Descriptor version")),
+      source(
+        "UNWRAP",
+        extract(inspect, "def unwrap(", "# -------------------------------------------------- source code extraction"),
+      ),
+    ),
     dataclasses: generated(
       source(
         "DATACLASSES",
@@ -316,6 +352,13 @@ export function pythonStreams(archive, linesOf) {
       source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
     functools: generated(
+      source(
+        "PARTIAL",
+        extract(functools, "class _PlaceholderType:", "try:\n    from _functools import partial").replace(
+          "    merger = itemgetter(",
+          "    if phcount:\n        from operator import itemgetter\n    merger = itemgetter(",
+        ) + extract(functools, "class partialmethod:", "# Helper functions"),
+      ),
       source("WRAPPERS", extract(functools, "WRAPPER_ASSIGNMENTS = ", "########################")),
       source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
       source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
@@ -337,12 +380,22 @@ export function pythonStreams(archive, linesOf) {
       source(
         "SIGNATURES",
         extract(inspect, "def formatannotation(", "def formatannotationrelativeto(") +
-          extract(inspect, "def _signature_bound_method(", "def _signature_is_builtin(") +
+          extract(inspect, "def _signature_get_partial(", "def _signature_is_builtin(") +
           extract(inspect, "def _signature_from_function(", "def _descriptor_get(") +
           extract(inspect, "class _void:", "class BufferFlags("),
       ),
     ),
     containers: generated(
+      source(
+        "TYPED_NAMED_TUPLE",
+        extract(typing, "class _LazyAnnotationLib:", "def _type_check(") +
+          extract(typing, "def _make_forward_ref(", "def evaluate_forward_ref(") +
+          extract(typing, "def _check_generic_specialization(", "def _unpack_args(") +
+          extract(typing, "def _is_unpacked_typevartuple(", "def _typevar_subst(") +
+          extract(typing, "def _generic_class_getitem(", "def _generic_init_subclass(") +
+          extract(typing, "def _caller(", "def _allow_reckless_class_checks(") +
+          extract(typing, "def _make_nmtuple(", "def _get_typeddict_qualifiers("),
+      ),
       source("NAMED_TUPLE", extract(collections, "def namedtuple(", "########")),
       source(
         "COUNTER",
@@ -351,7 +404,15 @@ export function pythonStreams(archive, linesOf) {
       source("CHAIN_MAP", extract(collections, "class ChainMap(", "########")),
       source("USER_STRING", collections.slice(collections.indexOf("class UserString("))),
     ),
+    ntpath: generated(
+      source(
+        "NT_PATH",
+        checked(files, "ntpath.py", "42a8e7d4ca3348c1bf2cb336bfcc620136b7cd5ce3b49e32d840f923dad5577f"),
+      ),
+    ),
     paths: generated(
+      source("FSPATH", extract(os, "def _fspath(", "# If there is no C implementation")),
+      source("PATH_LIKE", extract(os, "class PathLike(", "if name == 'nt':")),
       source(
         "POSIX_PATH",
         checked(files, "posixpath.py", "8a5bc2b6674e76efe0f507b873a41d746beba466a191153ed18a7580ef6e08e1"),
@@ -378,7 +439,8 @@ export function pythonStreams(archive, linesOf) {
           "    __reversed__ = None",
         ),
       ),
-      source("MAPPING_UPDATE", extract(abc, "    def update(self, other=(), /, **kwds):", "    def setdefault(")),
+      source("MAPPING_GET", extract(abc, "    def get(self, key, default=None):", "    def keys(self):")),
+      source("MUTABLE_MAPPING_METHODS", extract(abc, "    def popitem(self):", "MutableMapping.register(dict)")),
       source(
         "ENUM_METHODS",
         extract(enumClass, "    def __repr__(self):", "    def __dir__(self):") +

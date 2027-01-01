@@ -22,5 +22,6 @@ console.log(
     peakKiB: typeof Bun === "undefined" ? process.resourceUsage().maxRSS : undefined,
     endKiB: Math.round(process.memoryUsage().rss / 1024),
     text,
+    verification: process.argv.includes("verify") ? run(true) : undefined,
   }),
 );

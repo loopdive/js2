@@ -51,6 +51,7 @@ import { spelledBuiltIn } from "./only-built-in.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
+import { SingleRuns } from "./single-runs.js";
 import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys, textsOfKey } from "./keys.js";
 import { textOfSum, textOfTemplate } from "./leading-keys.js";
@@ -118,12 +119,14 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys(at && placedArgument(at, index), value);
+    const singleRuns = new SingleRuns(this);
     this.flow = new ProgramFlow(
       entry,
       modules,
       this.valueOf,
       keysAt,
       refine,
+      (code) => singleRuns.has(code),
       isScript,
       guardsKeys && !audit,
       limit,
@@ -133,7 +136,7 @@ export class Evaluation {
     this.tested = new TestedValues(
       this.names.prior,
       (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name),
-      this,
+      this.valueOf,
     );
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -466,15 +469,6 @@ export class Evaluation {
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node), this.names.inherited(node));
     return builtIn ?? this.names.undeclared(symbol, node);
-  }
-
-  /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
-  onlyValue(name: ts.Identifier): ts.Expression | undefined {
-    const symbol = this.imported(symbolNamed(this.checker, name));
-    const declaration = symbol?.valueDeclaration;
-    return declaration && api.isVariableDeclaration(declaration) && this.names.hasOneValue(symbol, name)
-      ? declaration.initializer
-      : undefined;
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */

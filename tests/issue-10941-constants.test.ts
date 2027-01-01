@@ -33,8 +33,9 @@ const DECLARED: readonly (readonly [code: string, name: string, isAsGood: boolea
   ["const NONE = null;", "NONE", true],
   ["let NONE = null;", "NONE", true],
   ["var NONE = null;", "NONE", true],
-  ["var FIRST = null; var NONE = FIRST;", "NONE", false],
-  ["function Names() {} Names.NONE = null;", "Names.NONE", false],
+  ["var FIRST = null; var NONE = FIRST;", "NONE", true],
+  ["function Names() {} Names.NONE = null;", "Names.NONE", true],
+  // The flow does not know yet that a static field is there before any read.
   ["class Names { static NONE = null; }", "Names.NONE", false],
 ];
 
@@ -105,6 +106,26 @@ const OTHERS: readonly (readonly [what: string, code: string])[] = [
   [
     "undefined under a name",
     "var NOTHING = void 0; function value(l) { return l === NOTHING ? 1 : typeof l; } var some = [chain, null, undefined]; for (var i = 0; i < 4; i++) see(value(some[i]));",
+  ],
+  [
+    "a property that only some objects have",
+    "function is(l, o) { return l === o.end ? 1 : typeof l; } var ends = [{ end: null }, {}]; for (var i = 0; i < 4; i++) { see(is(null, ends[i % 2])); see(is(undefined, ends[i % 2])); see(is(chain, ends[i % 2])); }",
+  ],
+  [
+    "a property that is set later",
+    "var Names = {}; function is(l) { return l === Names.NONE ? 1 : typeof l; } see(is(null)); see(is(undefined)); Names.NONE = null; see(is(null)); see(is(undefined)); see(is(chain));",
+  ],
+  [
+    "a value that a function gives",
+    "function none() { return null; } function value(l) { return l === none() ? 1 : l.v; } see(value(null)); see(value(chain)); function late(k) { if (k) return null; } function other(l, k) { return l === late(k) ? 1 : typeof l; } see(other(null, 1)); see(other(undefined, 0)); see(other(null, 0));",
+  ],
+  [
+    "two variables that are compared",
+    "function same(a, b) { return a === b ? 1 : a == b ? 2 : typeof a + typeof b; } see(same(null, null)); see(same(null, undefined)); see(same(chain, null)); function both(a, b) { if (a !== b) return typeof a; return b; } see(both(null, null)); see(both(undefined, null)); see(both(chain, null));",
+  ],
+  [
+    "an element of a list",
+    "var l = chain, ends = [null]; function is(l, i) { return l === ends[i] ? 1 : typeof l; } see(is(null, 0)); see(is(undefined, 1)); see(is(null, 1)); see(is(chain, 0)); ends.push(chain); see(is(chain, 1));",
   ],
   [
     "a property that is replaced",

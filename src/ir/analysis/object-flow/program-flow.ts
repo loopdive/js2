@@ -10,7 +10,7 @@ import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
-import { isAlwaysRunBy, runsInOrder, type StartUpRun, statementOf } from "./start-up.js";
+import { isAlwaysRunBy, isDoneAtTop, type StartUpRun, statementOf } from "./start-up.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
@@ -123,6 +123,8 @@ export class ProgramFlow implements Machine {
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
     refine: (node: ts.Node, value: Known) => Known,
+    /** (#10771) Whether the code runs once at most. */
+    readonly isCodeRunOnce: (code: ts.Node) => boolean,
     private readonly isScript: boolean,
     /** (#9591) An access in the program's own code finds no built-in under a key that it does not spell (#9190). An audit asks itself. */
     private readonly guardsKeys: boolean,
@@ -189,7 +191,12 @@ export class ProgramFlow implements Machine {
     const { contexts, functions } = this;
     const { current } = contexts;
     const isMadeAtOnce = (): boolean => !maker || functions.isOnlyCallee(at, maker);
-    return () => isMadeAtOnce() && contexts.within(current, () => contexts.isOnlyOne(at, functions.isRunOnce));
+    return () => isMadeAtOnce() && contexts.within(current, () => this.isOnlyOne(at));
+  }
+
+  /** Whether `node` gets here once in the program: what it creates or binds is one. */
+  isOnlyOne(node: ts.Node): boolean {
+    return this.contexts.isOnlyOne(node, { isRunOnce: this.functions.isRunOnce, isCodeRunOnce: this.isCodeRunOnce });
   }
 
   #site(at: ts.Node | string): object | string {
@@ -459,9 +466,9 @@ export class ProgramFlow implements Machine {
    * not in such code, or only part of what a statement there does.
    */
   runByStartUp(node: ts.Node): StartUpRun {
+    if (isDoneAtTop(node)) return "certain";
     const statement = statementOf(node);
     if (!statement) return "elsewhere";
-    if (runsInOrder(statement.parent)) return "certain";
     const context = this.contexts.at(node);
     if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return "elsewhere";
     const isCertain =

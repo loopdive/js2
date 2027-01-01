@@ -38,8 +38,8 @@ export interface ProvenArrays {
   readonly haveReferences: boolean;
   /** Whether `value` is a proven typed array of which the program asks for nothing but its memory; undefined where none is. */
   readonly isOnlyMemory?: (value: Known) => boolean;
-  /** Fixed arrays have their own carriers instead of the common struct header. */
-  fixedElements(): ReadonlySet<ElementKind>;
+  /** The kinds of the arrays, as often as an array has one. */
+  kinds(): Iterable<ArrayKind>;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
   kindOf(value: Known): ArrayKind | undefined;
   /** What a read under some index can give. */
@@ -182,11 +182,7 @@ export function provenArrays(
   };
   return {
     exist: accepted.size > 0,
-    fixedElements() {
-      const fixed = new Set<ElementKind>();
-      for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
-      return fixed;
-    },
+    kinds: () => accepted.values(),
     haveReferences: [...accepted.values()].some((kind) => holdsInstances(kind.elements)),
     isOnlyMemory: onlyMemory(),
     kindOf,

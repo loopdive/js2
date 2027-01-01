@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { NumberTextFunctions } from "./native-number-format.js";
 import { STRING_TOO_LONG } from "../../../shared/contracts/longest-string.js";
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
 import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
@@ -1366,7 +1367,7 @@ export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
   lowerLibrary: LowerLibraryFunction,
-  numberToString: FunctionReservation | undefined,
+  numberTexts: NumberTextFunctions | undefined,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1381,7 +1382,7 @@ export function fillNativeSourceObjectResources(
         realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
-  for (const { fill } of owner.parts.requested) fill(numberToString);
+  for (const { fill } of owner.parts.requested) fill(numberTexts);
   for (const [helper, token] of owner.helpers) {
     if (helper.isLibraryText && tx.fillsFromLibrary(token)) continue;
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);

@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The definition of a class at compile time. */
+import { baseClasses, resolveBases } from "./class-bases.js";
+import { classCell } from "./closures.js";
+import { classFields, namespaceAnnotations } from "./deferred.js";
 import { refuse } from "../diagnostics.js";
 import type { ClassDefinition, Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
@@ -14,24 +17,18 @@ import { SPECIAL_NAMES } from "./special-names.js";
 import { runStatements } from "./statements.js";
 import { descriptorOf } from "./descriptors.js";
 import { PreparedScope, classDictionary, preparedMapping, staticAttributes } from "./class-namespace.js";
-import { type Arguments, ClassObject, DictObject, int, NONE, str, tuple, typeName, type Value } from "./values.js";
-
-function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassObject[] {
-  const classes: ClassObject[] = [];
-  for (const value of bases) {
-    if (value.kind === "builtin" && value.name === "TypeAliasType")
-      return raise("TypeError", "type 'typing.TypeAliasType' is not an acceptable base type", at);
-    if (value === run.builtins.get("bool")) return raise("TypeError", "type 'bool' is not an acceptable base type", at);
-    if (value === run.object || value.kind === "annotation") continue;
-    const base = value.kind === "class" ? value : run.builtinBases.get(value);
-    if (!base) return refuse("only a class of the program can be extended", at);
-    if (classes.includes(base)) return raise("TypeError", `duplicate base class ${base.name}`, at);
-    classes.push(base);
-  }
-  const layouts = new Set(classes.flatMap((base) => base.order.filter((part) => part.builtin && part !== run.type)));
-  if (layouts.size > 1) return raise("TypeError", "multiple bases have instance lay-out conflict", at);
-  return classes;
-}
+import {
+  type Arguments,
+  ClassObject,
+  DictObject,
+  docstring,
+  int,
+  NONE,
+  str,
+  tuple,
+  typeName,
+  type Value,
+} from "./values.js";
 
 export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Value {
   const outer = at.typeParameters ? parameterScope(run, scope, at.typeParameters) : scope.inside;
@@ -44,7 +41,20 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   if (at.typeParameters && bases.includes(run.object))
     return raise("TypeError", "Cannot create a consistent method resolution order (MRO) for bases object, Generic", at);
   const { isLibrary } = scope.module;
-  const resolved = bases.map((base) => (base.kind === "generic" ? base.origin : base));
+  const params = at.typeParameters ? tuple([...outer.cells.values()]) : undefined;
+  const parameters = params && tuple(params.items.map((param) => unpackedParameter(run, param, at)));
+  const declared: readonly Value[] = parameters
+    ? [
+        ...bases,
+        {
+          kind: "generic",
+          origin: run.importModule("typing", at).cells.get("Generic")!,
+          args: parameters.items,
+          unpacked: false,
+        },
+      ]
+    : bases;
+  const { resolved, original } = resolveBases(run, declared, at);
   const classes = baseClasses(run, resolved, at);
   const meta = metaclassOf(run, classes, keywords.get("metaclass"), at);
   keywords.delete("metaclass");
@@ -56,15 +66,14 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   const body = (frame: Scope) => {
     const put = (name: string, value: Value) => frame.assign(run.heap, name, value);
     if (at.body) frame.declare(at.body);
-    if (at.typeParameters) {
-      const params = tuple([...outer.cells.values()]);
+    if (params && parameters) {
       put("__type_params__", params);
-      put("__parameters__", tuple(params.items.map((param) => unpackedParameter(run, param, at))));
+      put("__parameters__", parameters);
     }
-    const first = at.body?.[0];
-    if (first?.kind === "expression" && first.value.kind === "str") put("__doc__", str(first.value.value));
+    const doc = docstring(at.body?.[0]);
+    if (doc) put("__doc__", doc);
     runStatements(run, frame, at.body ?? []);
-    if (bases.some((base, i) => base !== resolved[i])) put("__orig_bases__", tuple(bases));
+    if (original) put("__orig_bases__", original);
     return frame;
   };
   const prepare = meta?.find("__prepare__");
@@ -77,8 +86,11 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
     const frame = new PreparedScope(run, namespace, outer.inside, qualified, at);
     frame.assign(run.heap, "__module__", moduleName);
     frame.assign(run.heap, "__qualname__", str(qualified));
-    frame.assign(run.heap, "__firstlineno__", int(at.position.line));
+    frame.assign(run.heap, "__firstlineno__", int(at.decorators?.[0]?.position.line ?? at.position.line));
     body(frame);
+    namespaceAnnotations(run, frame, at.body ?? []);
+    const cell = classCell(frame, at.body ?? []);
+    if (cell) frame.assign(run.heap, "__classcell__", cell);
     frame.assign(run.heap, "__static_attributes__", staticAttributes(at));
     const enclosing = run.buildingClass;
     run.buildingClass = { name, statement: at, isLibrary };
@@ -94,6 +106,7 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   }
   const type = new ClassObject(name, classes, at, isLibrary, qualified, meta);
   if (!isLibrary) type.cells.set("__module__", moduleName);
+  type.cells.set("__firstlineno__", int(at.decorators?.[0]?.position.line ?? at.position.line));
   type.annotationScope = body(new Scope(type.cells, outer.inside, scope.module, "class", qualified));
   type.annotationScope.bindClass(type);
   return finishClass(run, type, at, isLibrary, keywords);
@@ -125,9 +138,16 @@ export function classFromNamespace(
   const qualified = namespace.cells.get("__qualname__") ?? name;
   if (qualified.kind !== "str") return raise("TypeError", "type __qualname__ must be a str", at);
   const type = new ClassObject(name.value, classes, statement, isLibrary, qualified.value, meta);
+  // type(name, bases, namespace) inherits __module__ from the caller's globals.
+  const moduleName = run.frames.at(-1)?.module.cells.get("__name__");
+  if (moduleName && !namespace.cells.has("__module__")) type.cells.set("__module__", moduleName);
   for (const [key, value] of namespace.entries()) {
     if (key.kind !== "str") return refuse("a class attribute needs a name", at);
-    type.cells.set(key.value, value);
+    if (key.value === "__classcell__") {
+      if (value.kind !== "cell")
+        return raise("TypeError", "__classcell__ must be a nonlocal cell, not " + typeName(value), at);
+      run.heap.set(value.bindings, value.key, type);
+    } else type.cells.set(key.value === "__annotate_func__" ? "__annotate__" : key.value, value);
   }
   return finishClass(run, type, statement, isLibrary, keywords);
 }
@@ -144,24 +164,15 @@ function finishClass(
     if ((name === "__class_getitem__" || name === "__init_subclass__") && value.kind === "function")
       type.cells.set(name, { kind: "descriptor", role: "classmethod", callee: value });
     if (name === "__slots__") continue;
-    if (at.typeParameters && (name === "__type_params__" || name === "__parameters__")) continue;
+    if (value.kind === "tuple" && (name === "__type_params__" || name === "__parameters__")) continue;
     if (!isLibrary && /^__\w+__$/.test(name) && !SPECIAL_NAMES.has(name))
       refuse(`${name} in a class is not supported`, at);
   }
   // A class without a docstring masks its base's __doc__ on instances too.
   if (!type.cells.has("__doc__")) type.cells.set("__doc__", NONE);
   if (type.cells.has("__eq__") && !type.cells.has("__hash__")) type.cells.set("__hash__", NONE);
-  const slots = type.cells.get("__slots__");
-  if (slots) installSlots(run, type, slots, at);
-  for (const statement of body)
-    if (
-      (statement.kind === "declaration" || (statement.kind === "assign" && statement.annotation)) &&
-      statement.target.kind === "name"
-    ) {
-      if (/ClassVar|InitVar|KW_ONLY/.test(JSON.stringify(statement.annotation)))
-        refuse("this annotation is not supported", statement);
-      type.annotated.push(statement.target.name);
-    }
+  installSlots(run, type, type.cells.get("__slots__"), at);
+  for (const [name] of classFields(body)) type.annotated.push(name);
   const own = (value: Value | undefined) => {
     if (value?.kind === "function") value.owner ??= type;
   };
@@ -184,7 +195,8 @@ function finishClass(
       throw new Raised(error.exception, error.text, error.at, exc, error.args, error.describe);
     }
   }
-  for (const base of type.bases) run.heap.set(base.subclasses, String(type.cells.born), type);
+  for (const base of type.bases.length ? type.bases : [run.object])
+    run.heap.set(base.subclasses, String(type.cells.born), type);
   const inherited = type.order.slice(1).find(({ cells }) => cells.has("__init_subclass__"));
   if (inherited || keywords.size) {
     const hook = (inherited ?? run.object).cells.get("__init_subclass__")!;

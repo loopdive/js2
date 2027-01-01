@@ -69,18 +69,19 @@ export function vectorAppendBody(types: VectorTypeIndices): NeutralFunction {
   };
 }
 
+/** `(…, length) -> vector`, whose data `data` makes from the parameters. */
+const newVectorBody = (types: VectorTypeIndices, length: number, data: readonly NeutralInstr[]): NeutralFunction => ({
+  locals: [],
+  body: [localGet(length), ...data, { op: "record.new", type: types.carrierTypeIndex }],
+});
+
 /** (#9091) `(length) -> vector`: that many zeros. */
-export function typedVectorBody(types: VectorTypeIndices): NeutralFunction {
-  return {
-    locals: [],
-    body: [
-      localGet(0),
-      localGet(0),
-      { op: "sequence.new_default", type: types.arrayTypeIndex },
-      { op: "record.new", type: types.carrierTypeIndex },
-    ],
-  };
-}
+export const typedVectorBody = (types: VectorTypeIndices): NeutralFunction =>
+  newVectorBody(types, 0, [localGet(0), { op: "sequence.new_default", type: types.arrayTypeIndex }]);
+
+/** (#10959) `(value, length) -> vector`: that many times the value. */
+export const filledVectorBody = (types: VectorTypeIndices): NeutralFunction =>
+  newVectorBody(types, 1, [localGet(0), localGet(1), { op: "sequence.new", type: types.arrayTypeIndex }]);
 
 /** `(vector, start, end) -> vector`: a new one of the elements in `[start, end)`; both lie in `[0, length]`. */
 export function vectorSliceBody(types: VectorTypeIndices): NeutralFunction {

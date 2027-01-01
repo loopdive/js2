@@ -42,6 +42,7 @@ import type { SealedAccess, SealedView } from "./sealed-facts.js";
 import { lowerStructView } from "./sealed-printing.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
+import { AbsentMember } from "./absent-members.js";
 import { KeptMember } from "./kept-members.js";
 import {
   kept,
@@ -74,6 +75,8 @@ export interface SealedConstructionSite extends SealedShape {
   readonly prototypeHome?: IrGlobalRef;
   /** Runs F's code on the instance, where a direct call can. */
   readonly run?: (builder: IrFunctionBuilder, instance: IrValueId, given: readonly IrValueId[]) => IrValueId;
+  /** (#10771) Whether F can be undefined or null, for which `run` is not to be used. */
+  readonly mayBeNullish: boolean;
   /** With `run`: whether F itself is needed only for its `prototype`. */
   readonly isSteady: boolean;
   readonly mayReturnInstance: boolean;
@@ -190,6 +193,7 @@ export interface SealedSites {
   /** Whether `expr` is a constant of the program that holds null. */
   isNull(expr: ts.Expression): boolean;
   isInitialized: SealedView["isInitialized"];
+  holdsOnlyNumbers: SealedView["holdsOnlyNumbers"];
   readonly callees: SealedView["callees"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
@@ -212,8 +216,8 @@ export interface SealedSites {
     place: "cell" | "slot",
     checker: ts.TypeChecker,
   ): SlotStorage | undefined;
-  /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
-  construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
+  /** The constructor's shape where a `new` with this callee makes an instance of a sealed constructor. */
+  construction(callee: ts.Expression): SealedConstructionSite | undefined;
   generalConstruction(expr: ts.NewExpression): GeneralConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
   /** (#10028) */
@@ -258,6 +262,8 @@ export function sealedSites(
       const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
       return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
     }
+    const absent = facts.absentReads.get(node);
+    if (absent !== undefined) return new AbsentMember(absent);
     const property = facts.keptReads.get(node);
     const home = property && homes.property(property);
     return home && new KeptMember(property.key, home);
@@ -317,6 +323,7 @@ export function sealedSites(
     },
     isNull: (expr) => isConstantRead(expr) && facts.constantOf(expr) === null,
     isInitialized: facts.isInitialized,
+    holdsOnlyNumbers: facts.holdsOnlyNumbers,
     callees: facts.callees,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);
@@ -340,8 +347,8 @@ export function sealedSites(
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
-    construction(node) {
-      const known = constructions.get(node);
+    construction(callee) {
+      const known = constructions.get(callee);
       if (!known) return undefined;
       const { maker, callable, ...rest } = known;
       const body = callable && bodies.get(callable)!;

@@ -14,15 +14,12 @@ import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, stripParens } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import type { LexicalDeclaration } from "../analysis/object-flow/first-store.js";
 import { bindingDeclarationList, patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { hasNoAnnotation } from "./effective-type-annotations.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
 import { runsLater } from "./shared-bindings.js";
 
-/** A declaration that binds one lexical name. */
-export type LexicalDeclaration = (ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration) & {
-  readonly name: ts.Identifier;
-};
 export type LexicalList = ts.Block | ts.CaseBlock | ts.ForStatement;
 
 /** How a binding made at entry is read: `checked` where a read or write may come before the initialization. */

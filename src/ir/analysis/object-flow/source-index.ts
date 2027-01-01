@@ -20,11 +20,11 @@ import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
-import { isStoredBeforeRead } from "./first-store.js";
+import { isOnlyUsedBehind, isStoredBeforeRead, type LexicalDeclaration } from "./first-store.js";
 import { Locals } from "./locals.js";
 import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
-import { runsInOrder, statementAtTop } from "./start-up.js";
+import { isAssignment, isDoneAtTop, runsInOrder, statementAtTop } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 import { NO_PARTS, variableParts } from "./variable-parts.js";
 
@@ -174,6 +174,11 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   return at !== undefined && storeWhereMissing(at)?.target === variable.name;
 }
 
+/** (#10930) The first of `writes` that a start-up statement does for certain, as `x = 1;` after `var x;`. */
+export function firstAssignmentAtTop(writes: readonly IdentifierWrite[] = []): ts.Node | undefined {
+  return writes.map(({ target }) => target.parent).find((node) => isAssignment(node) && isDoneAtTop(node));
+}
+
 function indexSource(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
@@ -224,15 +229,20 @@ function indexSource(
       if (!isLocal) return true;
       if (!isHoistedVar(declaration, checker)) return false;
     }
-    const symbol = checker.getSymbolAtLocation(declaration.name);
-    const local = symbol && locals.of(symbol);
+    const local = locals.declaredBy(declaration);
     return !local || !isStoredBeforeRead(declaration, local);
+  };
+
+  /** (#10808) Whether the declaration of the `let`, `const` or class in a function has run wherever code uses it. */
+  const runsFirst = (declaration: LexicalDeclaration): boolean => {
+    const local = isPrivate(declaration) ? locals.declaredBy(declaration) : undefined;
+    return local !== undefined && isOnlyUsedBehind(declaration, local);
   };
 
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, isPrivate, startsUndefined, parts };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, isPrivate, startsUndefined, runsFirst, parts };
 }
 
 /**
@@ -285,6 +295,7 @@ export function indexSources(
           !texts.has(name.text) && (mentions.get(name.text) ?? []).every((each) => each === name),
       ),
     isPrivate: (declaration: ts.Declaration): boolean => indexOf(declaration).isPrivate(declaration),
+    runsFirst: (declaration: LexicalDeclaration): boolean => indexOf(declaration).runsFirst(declaration),
     startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
     /** Code gets it that does not import it by its name. */
     isExported: (declaration: ts.Declaration): boolean =>

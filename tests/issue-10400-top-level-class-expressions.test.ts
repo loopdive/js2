@@ -246,7 +246,7 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
       "a reassigned binding",
       "var C = class C { constructor() { this.n = 1; } }; var Saved = C; C = null;",
       "new Saved().n",
-      [],
+      ["C"],
     ],
     ["a let declaration", "let C = class C { constructor() { this.n = 1; } };", "new C().n", ["C"]],
     [

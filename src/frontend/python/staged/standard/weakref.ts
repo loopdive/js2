@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export const WEAKREF = `
 import _staged
+from _weakrefset import WeakSet
 
 class ReferenceType:
     __slots__ = ()

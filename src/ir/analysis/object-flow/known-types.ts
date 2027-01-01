@@ -13,10 +13,12 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
 import { isNumber, isPrimitive, join, type Known, NONE, only, onlyHolds, withoutLeadingTexts } from "./known.js";
+import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Key } from "./objects.js";
 import { onlyModule, type ProgramModules } from "./program-modules.js";
+import type { LexicalDeclaration } from "./first-store.js";
 import { indexSources, isBinding, isFunction, type Solved } from "./source-index.js";
 
 export interface KnownTypes {
@@ -33,6 +35,8 @@ export interface KnownTypes {
   onlyValue(name: ts.Identifier): ts.Expression | undefined;
   /** (#9178) `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
+  /** (#10808) Whether the declaration of the `let`, `const` or class in a function has run wherever code uses it. */
+  runsFirst(declaration: LexicalDeclaration): boolean;
   /** What the file declares the name with. */
   declarationOf(name: ts.Identifier): ts.Declaration | undefined;
   /** Whether the program declares the name in any scope. */
@@ -260,6 +264,13 @@ function knownTypesOf(
     isAtTop: index.isAtTop,
     isDynamicOnlyElsewhere: index.isDynamicOnlyElsewhere,
     isInitialized: (name) => names.isInitialized(name),
-    onlyValue: (name) => evaluation.onlyValue(name),
+    runsFirst: index.runsFirst,
+    onlyValue(name) {
+      const symbol = evaluation.imported(symbolNamed(checker, name));
+      const declaration = symbol?.valueDeclaration;
+      return declaration && api.isVariableDeclaration(declaration) && names.hasOneValue(symbol, name)
+        ? declaration.initializer
+        : undefined;
+    },
   };
 }

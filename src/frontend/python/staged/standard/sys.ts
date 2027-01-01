@@ -1,14 +1,29 @@
 // Copyright (c) 2027 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The parts of sys that need the current evaluator. */
+import type { Node } from "../../syntax.js";
 import { installTracing } from "./tracing.js";
 import { raise } from "../errors.js";
 import type { Evaluator } from "../evaluator.js";
 import { exceptionOf } from "../exceptions.js";
 import { cInteger } from "../indices.js";
 import { activeFrame } from "../tracebacks.js";
-import { type Builtin, type Cells, int, NONE, tuple } from "../values.js";
+import { type Builtin, type Cells, int, NONE, tuple, type Value } from "../values.js";
+
+// sys.__stdout__ can itself be reassigned. Keep the original output type
+// separate so a saved stream still writes to the original destination.
+const outputs = new WeakSet<Value>();
+
+export function printStream(run: Evaluator, file: Value | undefined, at: Node): Value | undefined {
+  const sys = run.modules.get("sys");
+  if (!file || file.kind === "none") {
+    if (sys?.kind !== "module") return;
+    file = sys.cells.get("stdout") ?? raise("RuntimeError", "lost sys.stdout", at);
+  }
+  return file.kind === "instance" && outputs.has(file.type) ? undefined : file;
+}
 
 export function installSys(run: Evaluator, cells: Cells): void {
+  outputs.add(cells.get("_Output")!);
   const define = (name: string, call: Builtin["call"]) => run.heap.set(cells, name, { kind: "builtin", name, call });
   for (const field of ["exc_info", "exception"])
     define(field, ({ values, keywords }, node) => {
@@ -32,11 +47,27 @@ export function installSys(run: Evaluator, cells: Cells): void {
     return run.identities.intern(values[0]!, node);
   });
   installTracing(run, cells);
-  define("getrecursionlimit", ({ values, keywords }, at) => {
-    if (keywords.size) return raise("TypeError", "sys.getrecursionlimit() takes no keyword arguments", at);
-    if (values.length)
-      return raise("TypeError", `sys.getrecursionlimit() takes no arguments (${values.length} given)`, at);
-    return int(run.recursionLimit);
+  for (const [name, get] of [
+    ["getrecursionlimit", () => run.recursionLimit],
+    ["get_int_max_str_digits", () => run.digitLimit],
+  ] as const) {
+    define(name, ({ values, keywords }, at) => {
+      if (keywords.size) return raise("TypeError", "sys." + name + "() takes no keyword arguments", at);
+      if (values.length)
+        return raise("TypeError", "sys." + name + "() takes no arguments (" + values.length + " given)", at);
+      return int(get());
+    });
+  }
+  define("set_int_max_str_digits", ({ values, keywords }, at) => {
+    const count = values.length + keywords.size;
+    if (count > 1)
+      return raise("TypeError", "set_int_max_str_digits() takes at most 1 argument (" + count + " given)", at);
+    const digits = values[0] ?? keywords.get("maxdigits");
+    if (!digits)
+      return raise("TypeError", "set_int_max_str_digits() missing required argument 'maxdigits' (pos 1)", at);
+    const limit = cInteger(run, digits, at);
+    if (limit !== 0 && limit < 640) return raise("ValueError", "maxdigits must be >= 640 or 0 for unlimited", at);
+    return run.configure("digits", int(limit));
   });
   define("setrecursionlimit", ({ values, keywords }, at) => {
     if (keywords.size) return raise("TypeError", "sys.setrecursionlimit() takes no keyword arguments", at);

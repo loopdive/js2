@@ -539,7 +539,8 @@ export function defineElement(
  * - A top-level statement's binding is its home, where a read of it has one (`declarationsReadAsValues`). (#9735) Its
  *   inner name is another where the program writes the binding (`site-homes.ts`). (#8825) The
  *   home's TDZ slot, which reads outside the class test, ends after the definition (`readsInnerClassName`).
- * - (#8925) A nested statement's is the one its block's entry made for code that names the class earlier; the class's
+ * - (#10808) A nested statement's is a global where its function runs once (`names-of-one-run.ts`).
+ * - (#8925) Else it is the one its block's entry made for code that names the class earlier; the class's
  *   inner name is then a binding of its own.
  * - (#9735) So it is where the program writes the binding (`keepsInnerName`).
  * - (#8329) Any other nested statement's is made here and (#8336) is the class's inner name too, so it is initialized
@@ -547,7 +548,11 @@ export function defineElement(
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
-  if (!ts.isSourceFile(statement.parent)) {
+  const isNested = !ts.isSourceFile(statement.parent);
+  const home = isNested
+    ? cx.resolver!.oneRunHome?.(statement.name!.text, statement.parent)
+    : cx.resolver!.declarationHome?.(statement);
+  if (isNested && !home) {
     const definition = () => defineNamedClass(cx.classScope(), statement);
     if (initializeEntryLexical(statement, definition, cx)) return true;
     const { text } = statement.name!;
@@ -556,7 +561,6 @@ export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassV
     else defineNamedClass(cx, statement);
     return true;
   }
-  const home = cx.resolver!.declarationHome?.(statement);
   const homes = [home?.globalRef, cx.resolver!.siteHome?.(statement)].filter((each) => each !== undefined);
   defineClass(cx, statement, undefined, (value) => homes.forEach((each) => cx.builder.emitGlobalSet(each, value)));
   if (home) endTdz(cx.builder, home);

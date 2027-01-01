@@ -8,5 +8,8 @@ export const isPrivateName = (name: string): boolean => name.startsWith("__js2wa
 /** The parameter of a function it makes, which hides no name of the program. */
 export const WRITTEN_VALUE = `${WRITTEN_NAME_PREFIX}value`;
 
+/** The parameter for the place of a variable in a list. */
+export const WRITTEN_PLACE = `${WRITTEN_NAME_PREFIX}place`;
+
 /** What stands around a function or class without a name to give it `name`. */
 export const namedAs = (name: string): readonly [string, string] => [`({ ${name}: `, ` }).${name}`];
