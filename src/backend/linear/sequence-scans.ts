@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8493) The scans over sequences in steps of 16 bytes. A sequence may end with the last byte of memory, so
-// no step reads behind it: the last one reads the last 16 bytes again, which overlaps the step before.
+// no step reads behind it: the last one reads the last 16 bytes again, which overlaps the step before. Where a
+// comparison has fewer bytes than that, it reads what lies in front of them, too: the header of their sequence.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { call, get, I32, i32, I64, i64, LEAVE, loop, op, set, tee, when } from "./emit.js";
@@ -49,32 +50,27 @@ export class SequenceScans {
   #characterSequence(type: number): SequenceLayout {
     const layout = this.#layouts.sequence(type);
     if (layout.elementSize !== 2) throw new Error(`linear backend: no scan of ${layout.elementSize} bytes`);
+    if (layout.elements.offset < VECTOR_BYTES)
+      throw new Error("linear backend: no scan of a sequence without a header");
     return layout;
   }
 
-  /** `[address, address, bytes] -> [whether the bytes are the same]`: an even number of them, known to lie in memory. */
+  /**
+   * `[address, address, bytes] -> [whether the bytes are the same]`: known to lie in two sequences, whose elements have
+   * at least 16 bytes in front of them.
+   */
   #sameBytes(): number {
     const [a, b, bytes, at, last] = [0, 1, 2, 3, 4];
-    const both = (load: Instr, offset: Instr[] = []): Instr[] =>
-      [a, b].flatMap((address) => [get(address), ...offset, load]);
-    const atLeast = (size: number, then: Instr[]): Instr[] => [
-      get(bytes),
-      i32(size),
-      op("i32.ge_u"),
-      when([get(bytes), i32(size), op("i32.sub"), set(last), ...then]),
-    ];
-    /** From `half` bytes to twice as many: the first and the last `half` bytes, which may overlap. */
-    const inHalves = (half: 4 | 8): Instr[] => {
-      const type = half === 8 ? "i64" : "i32";
-      const load: Instr = { op: `${type}.load`, align: 1, offset: 0 };
-      const differ = (offset?: Instr[]): Instr[] => [...both(load, offset), op(`${type}.xor`)];
-      const inLast = differ([get(last), op("i32.add")]);
-      return atLeast(half, giveBack([...differ(), ...inLast, op(`${type}.or`), op(`${type}.eqz`)]));
-    };
+    const vectors = (offset: Instr[]): Instr[] =>
+      [a, b].flatMap((address) => [get(address), ...offset, op("i32.add"), loadVector]);
+    const lastVector = [get(bytes), i32(VECTOR_BYTES), op("i32.sub")];
     return this.#sink.helper("__same_bytes", [I32, I32, I32], [I32], [I32, I32], () => [
-      ...atLeast(16, [
+      ...[get(bytes), i32(VECTOR_BYTES), op("i32.ge_u")],
+      when([
+        ...lastVector,
+        set(last),
         loop([
-          ...both(loadVector, [get(at), op("i32.add")]),
+          ...vectors([get(at)]),
           op("v128.xor"),
           op("v128.any_true"),
           when(giveBack([i32(0)])),
@@ -82,26 +78,21 @@ export class SequenceScans {
           get(last),
           op("i32.eq"),
           when(giveBack([i32(1)])),
-          ...advance(at, 16, last),
+          ...advance(at, VECTOR_BYTES, last),
         ]),
       ]),
-      ...inHalves(8),
-      ...inHalves(4),
-      get(bytes),
-      op("i32.eqz"),
-      when(giveBack([i32(1)])),
-      ...both(loadCharacter),
-      op("i32.eq"),
+      // One step for each shorter length: what stands in front of the bytes is shifted out.
+      ...vectors(lastVector),
+      ...[op("i8x16.ne"), op("i8x16.bitmask")],
+      ...[i32(VECTOR_BYTES), get(bytes), op("i32.sub"), op("i32.shr_u"), op("i32.eqz")],
     ]);
   }
 
-  /** `[a, aStart, b, bStart, count] -> [whether the elements are the same]`. */
+  /** `[a, aStart, b, bStart, count] -> [whether the elements are the same]`, which all lie in their sequences. */
   equal(type: number): number {
     const layout = this.#characterSequence(type);
     const [a, aStart, b, bStart, count] = [0, 1, 2, 3, 4];
     return this.#sink.helper(`__equal_${type}`, [I32, I32, I32, I32, I32], [I32], [], () => [
-      ...checkRange(a, aStart, count, layout),
-      ...checkRange(b, bStart, count, layout),
       ...elementAddress(a, aStart, layout),
       ...elementAddress(b, bStart, layout),
       ...bytesOf([get(count)]),

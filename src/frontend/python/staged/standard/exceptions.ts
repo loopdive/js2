@@ -4,7 +4,7 @@ import { ERRNO_TYPES } from "./errno.js";
 const CLASSES = `
 GeneratorExit(BaseException) KeyboardInterrupt(BaseException) Exception(BaseException) MemoryError(Exception) ArithmeticError(Exception) FloatingPointError(ArithmeticError)
 OverflowError(ArithmeticError) ZeroDivisionError(ArithmeticError) AssertionError(Exception)
-AttributeError(Exception) ImportError(Exception) ModuleNotFoundError(ImportError)
+ImportError(Exception) ModuleNotFoundError(ImportError)
 OSError(Exception) TimeoutError(OSError) BlockingIOError(OSError) ChildProcessError(OSError)
 ConnectionError(OSError) BrokenPipeError(ConnectionError) ConnectionAbortedError(ConnectionError)
 ConnectionRefusedError(ConnectionError) ConnectionResetError(ConnectionError)
@@ -220,6 +220,13 @@ class BaseExceptionGroup(BaseException):
 
 class ExceptionGroup(BaseExceptionGroup, Exception):
     pass
+
+class AttributeError(Exception):
+    name = obj = None
+    def __init__(self, *args, name=None, obj=None):
+        self.args = args
+        self.name = name
+        self.obj = obj
 
 class StopIteration(Exception):
     def __init__(self, *args):

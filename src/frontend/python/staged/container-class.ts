@@ -24,11 +24,11 @@ export function containerBase(run: Evaluator, name: "list" | "dict"): ClassObjec
     {
       __new__: takes(
         [1, Infinity],
-        (_, [type], at) => {
+        (run, [type], at) => {
           if (type === base.builtin) return name === "dict" ? new DictObject() : new ListObject([]);
           if (type?.kind !== "class" || !type.order.includes(base))
             return refuse(`${name}.__new__ needs a subclass`, at);
-          const made = newObject(type, at);
+          const made = newObject(run, type, at);
           made.container = name === "dict" ? new DictObject() : new ListObject([]);
           return made;
         },

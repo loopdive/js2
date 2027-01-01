@@ -255,14 +255,14 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     fast: guarded,
     placeKeys: (complete, projection) => {
       const { module, keys, allAccesses } = usePlaces(complete, d, placed, numbers?.boxNumber);
+      const tests = { isOrdinary: source.construction?.isOrdinary, isProxy: source.construction?.isProxy };
       const runs =
         write === undefined
           ? []
           : assignmentRuns(module, d, {
               write,
               initializers: new Set(slots.initializers),
-              isOrdinary: source.construction?.isOrdinary,
-              isProxy: source.construction?.isProxy,
+              ...tests,
               undefinedGlobal: source.undefinedGlobal,
             });
       const fixed = chooseFixedKeys(
@@ -282,6 +282,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
         keys,
         fixed,
         shapeGlobals.fixedKeys,
+        tests,
         projection,
       );
       return d.countReads ? exportFieldCounts(result, selected.layout, keys, shapeGlobals.fixedKeys) : result;

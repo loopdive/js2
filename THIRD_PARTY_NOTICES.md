@@ -691,6 +691,10 @@ buffers and precomputed tuple item hashes.
 `Lib/string/templatelib.py`. The Python Software Foundation license
 is in `third_party/cpython/interpreter.LICENSE`.
 
+`src/frontend/python/staged/enumeration.ts` includes the `enumerate`
+docstring from CPython 3.14.6's `Objects/enumobject.c`. See
+`third_party/cpython/interpreter.LICENSE`.
+
 `src/stdlib/generated/python-opcode-tables.ts` and
 `src/stdlib/generated/python-dis.ts` include the original
 `Lib/opcode.py`, `Lib/_opcode_metadata.py` and `Lib/dis.py` from CPython
@@ -706,7 +710,7 @@ copies the populated buffer prefix in `FileIO.readall` without resizing
 the scratch buffer. See `third_party/cpython/interpreter.LICENSE`.
 
 `src/stdlib/generated/python-warnings.ts` includes adapted sections of
-CPython 3.14.6's `Lib/_py_warnings.py` and `Lib/linecache.py`. The staged
+CPython 3.14.6's `Lib/_py_warnings.py` and the full `Lib/linecache.py`. The staged
 compiler supplies frame and source lookup and warning filter patterns.
 The Python Software Foundation license is in `third_party/cpython/interpreter.LICENSE`.
 
