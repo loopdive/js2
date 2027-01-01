@@ -3,6 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise, Raised } from "./errors.js";
+import { rangeKey } from "./ranges.js";
 import { pythonHash } from "./number-hash.js";
 import { isKnownTrue, isItem } from "./operators.js";
 import type { Evaluator } from "./evaluator.js";
@@ -117,6 +118,8 @@ function markedName(key: Value, at: Node): string {
       return `${key.kind} ${key.value}`;
     case "none":
       return "None";
+    case "range":
+      return "range " + markedName(rangeKey(key, at), at);
     case "tuple":
       return `(${packed(key.items.map((item) => keyName(item, at)))})`;
     case "frozenset":
