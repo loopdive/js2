@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Small modules of Python's library, each with the part that libraries ask for. */
-import { CONTEXT_MANAGERS, COPY_MODULE } from "../../../../stdlib/generated/python-collections.js";
+import { COPY_MODULE } from "../../../../stdlib/generated/python-collections.js";
 import { WEAKREF } from "./weakref.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
@@ -316,7 +316,6 @@ class SimpleNamespace:
   ["functools", FUNCTOOLS],
   ["inspect", INSPECT],
   ["copy", COPY_MODULE],
-  ["contextlib", CONTEXT_MANAGERS],
   ["itertools", ITERTOOLS],
   ["numbers", NUMBERS],
   ["weakref", WEAKREF],

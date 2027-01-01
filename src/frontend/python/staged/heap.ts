@@ -26,7 +26,18 @@ const store = (cells: Cells, name: string, value: Stored): void => {
   cells.set(name, value as Value);
 };
 
+/** A suspended host generator cannot rewind with its Python-visible cursor. */
+export class SuspensionCells extends Cells {}
+
 export class Heap {
+  canReplay({ writes, nextObject }: Mark): boolean {
+    for (let i = writes; i < this.writes.length; i++) {
+      const { cells } = this.writes[i]!;
+      if (cells.born < nextObject && cells instanceof SuspensionCells) return false;
+    }
+    return true;
+  }
+
   private writes: Write[] = [];
 
   /** The program cannot use what is under `name`; `at` is what made it so. */

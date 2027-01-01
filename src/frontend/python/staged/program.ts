@@ -125,7 +125,8 @@ export function evaluation({
     const { module, scope } = open(name, file.name, isLibrary);
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
-    if (file === ORIGINALS.get(name)) {
+    const original = file === ORIGINALS.get(name);
+    if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
     }
@@ -135,7 +136,7 @@ export function evaluation({
       run.inFile(scope, at, () => {
         let body: readonly Statement[];
         try {
-          body = (isLibrary ? libraryCode : parse)(text);
+          body = (isLibrary || original ? libraryCode : parse)(text);
         } catch (error) {
           if (!(error instanceof PythonSyntaxError) || isLibrary || name === "__main__") throw error;
           sourceError(run, error, text, file.name, "exec", at);

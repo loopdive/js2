@@ -220,6 +220,7 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
   const value = evaluate(run, scope, context);
   const { exit, enter } = contextMethods(run, value, context);
   const entered = run.call(enter, { values: [], keywords: new Map() }, context);
+  const leave = (values: Value[]) => run.call(exit, { values, keywords: new Map() }, context);
   const body = () => {
     if (target) assign(run, scope, target, entered);
     return guarded(run, scope, at, index + 1);
@@ -237,10 +238,10 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
     const exception = exceptionOf(run, error);
     return whileHandling(run, error, () => {
       const values: Value[] = [exception.type, exception, tracebackOf(run, error, exception, scope)];
-      if (isKnownTrue(run, run.call(exit, { values, keywords: new Map() }, at), at)) return undefined;
+      if (isKnownTrue(run, leave(values), at)) return undefined;
       throw error;
     });
   }
-  run.call(exit, { values: [NONE, NONE, NONE], keywords: new Map() }, at);
+  leave([NONE, NONE, NONE]);
   return end;
 }
