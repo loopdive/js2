@@ -23,7 +23,7 @@ import { isOneOf } from "./sealed-calls.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { prototypeSlot } from "./sealed-members.js";
 import { BOOLEAN, type SealedShapes } from "./sealed-shapes.js";
-import { isInstance } from "./sealed-values.js";
+import { either, isInstance } from "./sealed-values.js";
 
 /** What the facts say about an `instanceof` whose right side is one known function. */
 export interface SealedInstanceTest {
@@ -172,15 +172,8 @@ function walkPrototypes(
   const ofInstance = (): IrValueId => {
     const prototype = prototypeSlot(builder, value, header);
     const inherits = generic(prototype);
-    return builder.emitIfElseValue(
-      inherits,
-      () => inherits,
-      () =>
-        builder.emitDynEq(prototype, readPrototype(), {
-          loose: false,
-          negate: false,
-        }),
-      builder.typeOf(inherits),
+    return either(builder, inherits, () =>
+      builder.emitDynEq(prototype, readPrototype(), { loose: false, negate: false }),
     );
   };
   return builder.emitIfElseValue(builder.emitClassInstanceOf(value, header), ofInstance, () => generic(value), BOOLEAN);

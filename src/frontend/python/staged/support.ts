@@ -18,10 +18,12 @@ import { instanceCall } from "./attributes.js";
 import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { raise } from "./errors.js";
+import { restoreException } from "./exceptions.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { libraryCode } from "../library.js";
+import { checkTwisterCall } from "./standard/random.js";
+import { libraryCode, RANDOM_MODULE } from "../library.js";
 import { elementOf, readExpression } from "./lists.js";
 import { supportsMethod } from "./standard/typing.js";
 import { calculated } from "./scalars.js";
@@ -118,6 +120,7 @@ export function typedModule(name: string, run: () => Evaluator): ModuleObject {
         return isScalar(value) ? residual.of(value) : refuse(`this takes no ${typeName(value)}`, at);
       });
       const result = residual.callIn(name, own, args);
+      if (name === RANDOM_MODULE) checkTwisterCall(residual, own, args, result);
       if (returns?.kind === "list" && returns.element.kind === "name")
         return new ListObject(residual.holdList(returns.element.name as ScalarType, result));
       if (returns?.kind === "name") return residual.hold(returns.name as ScalarType, result);
@@ -189,6 +192,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    restore_exception: ({ values: [self, state] }, at) => restoreException(run(), self!, state!, at),
     defaultdict: ({ values, keywords }, at) => {
       const [factory = NONE, items] = values;
       if (values.length > 2)

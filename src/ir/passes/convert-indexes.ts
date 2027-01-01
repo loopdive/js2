@@ -20,6 +20,7 @@ import {
   type IndexLoops,
   type IndexStep,
 } from "../analysis/index-variables.js";
+import { isLength } from "../analysis/slot-tests.js";
 import type {
   IrFunction,
   IrInstr,
@@ -32,7 +33,7 @@ import type {
 } from "../core/nodes.js";
 import { readSlot, writeSlot } from "../core/statements.js";
 import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
-import { Kind, Op } from "../packed/codes.js";
+import { Op } from "../packed/codes.js";
 import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { replaceInstruction, rewriteInstructions } from "../packed/edits.js";
@@ -165,7 +166,7 @@ class IndexConverting {
     return this.defs.operationOf(test) === Op["f64.eq"] ? testedConversion(test, this.defs) : undefined;
   }
 
-  /** The operands of `f64(i32(key)) == key && i32(key) < length`, where the length is one of a vector. */
+  /** The operands of `f64(i32(key)) == key && i32(key) < length`, where the length is one of a vector or a text. */
   private testBelowLength({ op, lhs, rhs }: IrInstrBinary) {
     const { defs } = this;
     if (op !== "i32.and" || defs.operationOf(rhs) !== Op["i32.lt_u"]) return undefined;
@@ -173,7 +174,7 @@ class IndexConverting {
     if (conversion === undefined || defs.operandOf(rhs, 0) !== conversion) return undefined;
     const index = this.indexes.get(defs.operandOf(conversion, 0));
     const length = defs.operandOf(rhs, 1);
-    return index === undefined || defs.kindOf(length) !== Kind["vec.len"] ? undefined : { index, length };
+    return index === undefined || !isLength(length, defs) ? undefined : { index, length };
   }
 
   /** The i64 of a number that nothing is known of. */

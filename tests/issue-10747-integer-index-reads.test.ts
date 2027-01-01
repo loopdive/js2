@@ -14,16 +14,30 @@ const COUNTING = `
   var out = [sum, next, before, weighed].map((f) => f(lists.a) + ":" + f(lists.b)).join();
 `;
 
-it("counts the index as an i64 beside a length of unknown kind", async () => {
-  const result = await compileAfterRpc(COUNTING, { ...runnerOptions(), emitWat: true });
-  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-  for (const name of ["sum", "next", "before", "weighed"]) {
-    const loop = watFunctionVersions(result.wat!, name);
-    expect(loop, name).toMatch(/i64\.add/);
-    expect(loop, name).not.toMatch(/i32\.trunc_sat_f64/);
-  }
-  await agreesWithNode(COUNTING, true, runnerOptions(), freshRealmOut);
-}, 120_000);
+/** (#10937) Behind such writes any list may be a text, whose characters are read by the same index. */
+const WRITES = `
+  var bag = JSON.parse('{"a":{"b":1}}');
+  for (var k in bag) { var into = globalThis[k]; if (into) for (var j in bag[k]) into[j] = bag[k]; }
+`;
+
+// The length of a text is converted, so there only the test that a number is an integer must be gone.
+it.each([
+  [COUNTING, /i32\.trunc_sat_f64/],
+  [WRITES + COUNTING, /f64\.convert_i32_s\s+local\.get \d+\s+f64\.eq/],
+])(
+  "counts the index as an i64 beside a length of unknown kind",
+  async (source, conversion) => {
+    const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+    for (const name of ["sum", "next", "before", "weighed"]) {
+      const loop = watFunctionVersions(result.wat!, name);
+      expect(loop, name).toMatch(/i64\.add/);
+      expect(loop, name).not.toMatch(conversion);
+    }
+    await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+  },
+  120_000,
+);
 
 const PLACES = `
   var out = "";

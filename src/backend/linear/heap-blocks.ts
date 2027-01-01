@@ -5,7 +5,7 @@
 import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
+import { align, type FieldLayout, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
 export interface HeapObject {
   readonly address: number;
@@ -19,6 +19,7 @@ export interface Slot {
   readonly field?: number;
   readonly type: ValType;
   readonly at: number;
+  readonly storage: FieldLayout["storage"];
 }
 /** The address of the object whose block begins at `start`. */
 export const objectIn = (start: number): number => start + BLOCK_HEADER.size;
@@ -57,13 +58,14 @@ export class HeapBlocks {
     if (definition.kind === "struct") {
       const { fields } = this.#layouts.record(type);
       return definition.fields.flatMap(({ type }, field) =>
-        isOne(type) ? [{ field, type, at: address + fields[field]!.offset }] : [],
+        isOne(type) ? [{ field, type, at: address + fields[field]!.offset, storage: fields[field]!.storage }] : [],
       );
     }
     if (definition.kind !== "array" || !isOne(definition.element)) return [];
     const { elements, elementSize } = this.#layouts.sequence(type);
     const slots: Slot[] = [];
-    for (let at = address + elements.offset; at < end; at += elementSize) slots.push({ type: definition.element, at });
+    for (let at = address + elements.offset; at < end; at += elementSize)
+      slots.push({ type: definition.element, at, storage: elements.storage });
     return slots;
   }
 }

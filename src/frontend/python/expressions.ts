@@ -44,6 +44,9 @@ export function endOf(node: Node): PythonPosition | undefined {
 }
 
 export class AstPositions {
+  /** Execution binds imports one at a time. An AST keeps one statement and
+   * the spelling of each alias, even for an explicit "as" of the same name. */
+  readonly imports = new Map<Node, readonly (Node & { name: string; asname?: string })[]>();
   readonly annotations = new Map<Annotation, Expression>();
 }
 
@@ -152,7 +155,7 @@ export class ExpressionParser {
   }
 
   protected mangle(name: string): string {
-    return privateName(this.privateClass, name);
+    return this.ends ? name : privateName(this.privateClass, name);
   }
 
   protected name(): string {
@@ -173,7 +176,29 @@ export class ExpressionParser {
     }
   }
 
+  /** A bare print or exec followed by an argument list without parentheses.
+   * Subscripts, calls and binary operators are ordinary uses of the name. */
+  private legacyExpression(): void {
+    const next = this.following;
+    if (next.kind === "name") {
+      if (next.text === "not" && this.tokens[this.index + 2]?.text === "in") return;
+      if (KEYWORDS.has(next.text) && !["True", "False", "None", "not", "lambda", "await"].includes(next.text)) return;
+    } else if (next.kind === "operator") {
+      if (next.text !== "{" && next.text !== "..." && next.text !== "~") return;
+    } else if (next.kind === "newline" || next.kind === "end" || next.kind === "dedent" || next.kind === "indent")
+      return;
+    const start = this.take();
+    this.values();
+    invalid(
+      `Missing parentheses in call to '${start.text}'. Did you mean ${start.text}(...)?`,
+      start,
+      behind(this.last.position, this.last.text),
+    );
+  }
+
   expression(): Expression {
+    if (this.token.kind === "name" && (this.token.text === "print" || this.token.text === "exec"))
+      this.legacyExpression();
     const { position } = this.token;
     if (this.accept("lambda")) {
       const parameters = this.parameters(":", () => this.parameter(false));

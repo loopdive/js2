@@ -26,8 +26,20 @@ export class Residual {
   readonly counting = new Map<string, number>();
   /** The items that are surely there. */
   readonly found = new WeakSet<object>();
-  /** List insertions whose Py_ssize_t conversion has already succeeded. */
-  readonly checkedInsertions = new WeakSet<Expression>();
+  /** Specific calls proved free of Python exceptions by their emitter. Arguments are still checked. */
+  readonly checkedCalls = new WeakSet<Expression>();
+  /** A mutable value is still fresh only immediately after its assignment
+   * in this block. A subsequent call could mutate it through an alias. */
+  justAssigned(arg: Expression | undefined): Expression | undefined {
+    const last = this.block.at(-1);
+    return arg?.kind === "name" &&
+      last?.kind === "assign" &&
+      last.target.kind === "name" &&
+      last.target.name === arg.name
+      ? last.value
+      : undefined;
+  }
+
   /** The functions that it imports, by their modules: the name of each there and here. */
   private readonly imports = new Map<string, Map<string, string>>();
   /** The modules that it imports whole. */
