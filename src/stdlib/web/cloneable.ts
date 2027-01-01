@@ -11,6 +11,15 @@ export interface NewerBuffer extends ArrayBuffer {
 }
 type NewerBufferClass = new (length: number, options: { readonly maxByteLength: number }) => ArrayBuffer;
 
+/** (#10867) The method of an object that has no clone, but can move to where a message goes (HTML Standard §2.7.2). */
+export const MOVE = Symbol("move");
+export interface Movable {
+  /** What the other side gets, and what ends this object once the message is complete. */
+  [MOVE](): { readonly moved: object; finish(): void };
+}
+export const isMovable = (value: unknown): value is Movable =>
+  typeof value === "object" && value !== null && MOVE in value;
+
 /** Throws: `value` has no clone. */
 export function refuse(value: unknown): never {
   const what = typeof value === "object" ? `#<${(value as object).constructor.name}>` : String(value);
@@ -33,6 +42,11 @@ const UNCLONABLE = [Promise, WeakMap, WeakSet, WeakRef, Symbol];
 /** The kind of an object, by its class. It throws for one without a clone. */
 export function cloneKindOf(value: object): Kind {
   if (Array.isArray(value)) return "Array";
+  if (isMovable(value))
+    throw new DOMException(
+      "Object that needs transfer was found in message but not listed in transferList",
+      "DataCloneError",
+    );
   const known = CLASSES.find(([, kind]) => value instanceof kind);
   if (known) return known[0];
   if (ArrayBuffer.isView(value)) return "View";
@@ -83,14 +97,34 @@ export function bufferLike(from: Pick<NewerBuffer, "resizable" | "maxByteLength"
   return buffer;
 }
 
+/** ES2025; the project's own library is older. */
+declare const Float16Array: unknown;
+
 type ViewClass = new (buffer: unknown, byteOffset: number, length: number) => object;
+
+/** Each by its name: a name that only the running program knows keeps the code of every built-in. */
+const VIEWS = {
+  Int8Array,
+  Uint8Array,
+  Uint8ClampedArray,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+  Uint32Array,
+  Float16Array,
+  Float32Array,
+  Float64Array,
+  BigInt64Array,
+  BigUint64Array,
+  DataView,
+} as unknown as Record<string, ViewClass>;
 
 /** The name of the class of a view, as {@link viewOn} takes it. */
 export const viewKind = (view: ArrayBufferView): string =>
   view instanceof DataView ? "DataView" : (view as Uint8Array)[Symbol.toStringTag];
 
 export function viewOn(kind: string, buffer: unknown, byteOffset: number, length: number): object {
-  return new (globalThis as unknown as Record<string, ViewClass>)[kind]!(buffer, byteOffset, length);
+  return new VIEWS[kind]!(buffer, byteOffset, length);
 }
 
 /** The items of a `transfer` list, each an ArrayBuffer that the caller gives away. */

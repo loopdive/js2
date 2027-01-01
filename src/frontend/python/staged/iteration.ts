@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
+import { knownOrder } from "./set-order.js";
 import { knownLength, longIterator } from "./ranges.js";
 export { knownLength } from "./ranges.js";
 import { unpackedParameter } from "./type-parameters.js";
@@ -40,7 +41,7 @@ export const MAX_PASSES = 1_000_000;
  * consuming the first item, even when no storage needs preallocation. */
 export function collectionIterator(run: Evaluator, source: Value, at: Node): IteratorObject {
   const iterator = iteratorOf(run, source, at);
-  if (source.kind === "instance") {
+  if (source.kind === "instance" || source.kind === "class") {
     for (const name of ["__len__", "__length_hint__"]) {
       let result: Value | undefined;
       try {
@@ -65,7 +66,9 @@ export function collectionIterator(run: Evaluator, source: Value, at: Node): Ite
 }
 
 export const collect = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
-  value.kind === "instance" ? [...valuesOf(collectionIterator(run, value, at), at)] : run.iterate(value, at);
+  value.kind === "instance" || value.kind === "class"
+    ? [...valuesOf(collectionIterator(run, value, at), at)]
+    : run.iterate(value, at);
 
 /** Both next(it) and a saved it.__next__ advance the very same iterator. */
 export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, otherwise?: Value): Value {
@@ -76,10 +79,11 @@ export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, oth
 
 /** Keep Python's object identity for iter(), adapting it only where a loop consumes it. */
 export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObject | Instance {
-  if (value.kind !== "instance") return iteratorOf(run, value, at);
+  if (value.kind !== "instance" && value.kind !== "class") return iteratorOf(run, value, at);
+  const type = value.kind === "class" ? value.metaclass : value.type;
   const own = run.special(value, "__iter__", [], at);
-  if (!own && value.sequenceValue) return iteratorOf(run, value.sequenceValue, at);
-  if (!own && !value.type.find("__iter__") && value.type.find("__getitem__")) {
+  if (!own && value.kind === "instance" && value.sequenceValue) return iteratorOf(run, value.sequenceValue, at);
+  if (!own && type?.find("__getitem__")) {
     let steps = 0;
     return counting(
       run,
@@ -339,6 +343,7 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         value,
       );
     }
+    case "class":
     case "instance": {
       const own = iterValue(run, value, at);
       if (own.kind === "iterator") return own;
@@ -370,6 +375,8 @@ export function hasLaterCount(value: Value): boolean {
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
   if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  const order = knownOrder(set, elements);
+  if (order) return order;
   if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);
   let size = 8;
   while (elements.length * 5 >= (size - 1) * 3) size *= 2;
