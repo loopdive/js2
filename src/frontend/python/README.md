@@ -88,9 +88,11 @@ other one; in any other place the name is refused.
 
 `match` takes every kind of pattern: literals, names, `_`, `|`, `as`, sequences with a `*rest`, dictionaries with a `**rest` and
 classes, whose arguments come from a dataclass or `__match_args__`. The tests follow the rules of `==`, `isinstance`
-and `in` here; a pattern for a field that the class does not have is refused, and so is one for a `deque`. Where the cases, or an
-`if` chain, name every type or every member of an enum, nothing has to follow them (`True` and `False` together do need a
-`case _` or a `return` behind them). A None that the annotation does not allow then stops the program.
+and `in` here; a pattern for a field that the class does not have is refused, and so is one for a `deque`, and one with brackets or
+braces for a value whose type only the run knows. An AttributeError that a property raises is an error here, while Python goes
+on with the next case. Where the cases, or an `if` chain, name every type or every member of an enum, nothing has to follow them
+(`True` and `False` together do need a `case _` or a `return` behind them). If a variable of a class is None there, the program
+stops, while Python returns None.
 
 `@property` with `@x.setter`, `@staticmethod` and `@classmethod` work as in Python. `cls` is the class itself, as no class
 has another one below it, so nothing else can have its name or that of the class in such a method. A property gives a value,

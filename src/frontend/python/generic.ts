@@ -10,6 +10,7 @@ import { decidedTest, typeTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { staticMethod } from "./instances.js";
+import { callOf } from "./loops.js";
 import { LambdaCompileError, PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
 import { FUNCTOOLS_MODULE, isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
@@ -270,9 +271,8 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
 
 /** What `len(name)` is for a tuple. */
 function lengthOfTuple(body: PythonBody, call: Expression): number | undefined {
-  if (call.kind !== "call" || call.callee.kind !== "name" || call.callee.name !== "len") return undefined;
-  const [of] = call.args;
-  const type = of?.kind === "name" ? body.typeOf(of.name) : undefined;
+  const [of] = callOf(body, call, "len")?.args ?? [];
+  const type = of?.kind === "name" ? body.knownType(of.name) : undefined;
   return type && isTuple(type) ? type.elements.length : undefined;
 }
 

@@ -5,100 +5,24 @@
  * case stands in the program once, and what a failed test tells about a type holds for the next one.
  */
 import { refuse } from "./diagnostics.js";
-import { localNames, mentions, renamed } from "./names.js";
-import type {
-  Expression,
-  ExpressionOf,
-  MatchCase,
-  Node,
-  Pattern,
-  PatternOf,
-  Statement,
-  StatementOf,
-} from "./syntax.js";
-
-/** The types of a pattern with brackets or braces. No program can write these names. */
-export const SEQUENCE = "<sequence>";
-export const MAPPING = "<mapping>";
-
-/** What the class pattern `C(x)` reads for its argument `index` (`ClassDefinition.matched`). */
-export const ARGUMENT = (index: number): string => `<argument ${index}>`;
-export const argumentIndex = (attribute: string): number | undefined => {
-  const index = /^<argument (\d+)>$/.exec(attribute)?.[1];
-  return index === undefined ? undefined : Number(index);
-};
+import { casesIn, isMatch, withOwnCaptures } from "./match-captures.js";
+import { changedParts, declaredNames, expressionsIn, localNames } from "./names.js";
+import { MAPPING, SEQUENCE } from "./syntax.js";
+import type { Expression, ExpressionOf, Node, Pattern, PatternOf, Statement, StatementOf } from "./syntax.js";
 
 /** The classes whose one argument is the value itself. */
 const SELVES: ReadonlySet<string> = new Set("bool bytes dict float frozenset int list set str tuple".split(" "));
 
 /** `statements` without `match`. */
 export function withoutMatches(statements: readonly Statement[]): readonly Statement[] {
-  const own = localNames(statements);
-  // A method stands in the class twice and has to stay one object.
-  const known = new Map<object, unknown>();
-  const changed = (part: unknown): unknown => {
-    if (typeof part !== "object" || part === null) return part;
-    if (Array.isArray(part)) return part.flatMap((each: unknown) => changed(isMatch(each) ? codeOf(each) : each));
-    const found = known.get(part);
-    if (found) return found;
-    const scoped = (part as Statement).kind === "function" ? ownCaptures(part as Statement) : part;
-    const made = Object.fromEntries(Object.entries(scoped).map(([key, value]) => [key, changed(value)]));
-    known.set(part, made);
-    return made;
+  if (!casesIn(statements).length) return statements;
+  const names: OuterNames = {
+    module: localNames(statements),
+    declared: new Set(declaredNames(statements)),
   };
-  const codeOf = (statement: StatementOf<"match">): readonly Statement[] => new MatchCode(statement, own).code();
-  return hasMatch(statements) ? (changed(ownCaptures(statements)) as readonly Statement[]) : statements;
-}
-
-const isMatch = (part: unknown): part is StatementOf<"match"> =>
-  typeof part === "object" && part !== null && (part as Statement).kind === "match";
-
-const hasMatch = (part: unknown): boolean =>
-  typeof part === "object" && part !== null && (isMatch(part) || Object.values(part).some(hasMatch));
-
-/** `scope`, where a name that only cases use that capture it is another variable in each: it can have another type there. */
-function ownCaptures<T extends object>(scope: T): T {
-  const cases = casesIn(scope);
-  const names = new Map<MatchCase, Map<string, string>>();
-  for (const name of new Set(cases.flatMap((each) => each.names))) {
-    const capturing = new Set<unknown>(cases.filter((each) => each.names.includes(name)));
-    const isShared = capturing.size < 2 || mentions(scope, name, capturing);
-    if (isShared) continue;
-    for (const each of cases.filter((one) => capturing.has(one))) {
-      const { line, column } = each.position;
-      const own = names.get(each) ?? new Map<string, string>();
-      names.set(each, own.set(name, `${name} of the case ${line}:${column}`));
-    }
-  }
-  const changed = (part: unknown): unknown => {
-    if (typeof part !== "object" || part === null) return part;
-    if (Array.isArray(part)) return part.map(changed);
-    const inside = Object.fromEntries(Object.entries(part).map(([key, value]) => [key, changed(value)]));
-    const own = names.get(part as MatchCase);
-    return own ? renamedCase(inside as unknown as MatchCase, own) : inside;
-  };
-  return names.size ? (changed(scope) as T) : scope;
-}
-
-function casesIn(part: unknown): readonly MatchCase[] {
-  if (typeof part !== "object" || part === null) return [];
-  return [...(isMatch(part) ? part.cases : []), ...Object.values(part).flatMap(casesIn)];
-}
-
-function renamedCase(given: MatchCase, names: ReadonlyMap<string, string>): MatchCase {
-  const body = renamed(given.body, names);
-  const guard = renamed(given.guard, names);
-  // A `lambda` or an `except` has the name for itself.
-  if ([...names.keys()].some((name) => mentions([body, guard], name))) return given;
-  const captures = (pattern: unknown): unknown => {
-    if (typeof pattern !== "object" || pattern === null) return pattern;
-    if (Array.isArray(pattern)) return pattern.map(captures);
-    const inside = Object.fromEntries(Object.entries(pattern).map(([key, value]) => [key, captures(value)]));
-    const { form, name, rest } = pattern as { form?: Pattern["form"]; name?: string; rest?: string };
-    if (form === "capture" || form === "as") return { ...inside, name: names.get(name!) ?? name };
-    return form === "mapping" && rest ? { ...inside, rest: names.get(rest) ?? rest } : inside;
-  };
-  return { ...given, body, guard, pattern: captures(given.pattern) as Pattern };
+  return changedParts(withOwnCaptures(statements), (part) =>
+    Array.isArray(part) ? part.flatMap((each) => (isMatch(each) ? new MatchCode(each, names).code() : each)) : part,
+  );
 }
 
 /** The code that tests one case or one alternative; where a test fails, it leaves the block `failed`. */
@@ -109,31 +33,68 @@ interface Case {
   readonly captured: Map<string, string>;
 }
 
+interface OuterNames {
+  /** What the module defines. */
+  readonly module: ReadonlySet<string>;
+  /** What a function can change outside of itself. */
+  readonly declared: ReadonlySet<string>;
+}
+
 class MatchCode {
   private count = 0;
 
   constructor(
     private readonly statement: StatementOf<"match">,
-    /** The names that the module defines. */
-    private readonly own: ReadonlySet<string>,
+    private readonly names: OuterNames,
   ) {}
 
   code(): readonly Statement[] {
     const { subject, cases, position } = this.statement;
     const code: Statement[] = [];
-    // What a case tells about the type of a variable holds for its name, unless a case that fails can change it.
-    const isKept = subject.kind === "name" && !cases.some(({ names, guard }) => guard && names.includes(subject.name));
-    const value = isKept ? subject.name : this.assigned(code, subject);
+    // What a case tells about the type of a variable holds for its name, unless other code can change it meanwhile.
+    const value =
+      subject.kind === "name" && !this.canChange(subject.name) ? subject.name : this.assigned(code, subject);
     const done = this.fresh("match");
     const body = cases.flatMap((each) => {
       const own: Case = { failed: this.fresh("case"), code: [], captured: new Map() };
       this.test(each.pattern, value, own);
-      for (const [name, held] of own.captured) own.code.push(assign(name, held, each));
+      // The variable `value` can be one of the names.
+      const captured = [...own.captured].sort(
+        ([, left], [, right]) => Number(right === value) - Number(left === value),
+      );
+      for (const [name, held] of captured) own.code.push(assign(name, held, each));
       if (each.guard) this.require(own, each.guard);
       return block(own.failed, [...own.code, ...each.body, leave(done, each)], each);
     });
     code.push(...block(done, body, { position }));
     return code;
+  }
+
+  /** Whether a test, a guard or a case whose guard fails can give the variable `name` another value. */
+  private canChange(name: string): boolean {
+    if (this.names.declared.has(name)) return true;
+    return this.statement.cases.some(
+      ({ names, guard }) =>
+        guard && (names.includes(name) || expressionsIn(guard, "named").some(({ target }) => target.name === name)),
+    );
+  }
+
+  /** A call of the built-in function `name`. */
+  private call(name: string, args: readonly Expression[], at: Node): Expression {
+    if (this.names.module.has(name))
+      refuse(`a pattern that needs '${name}' is not supported where the program defines that name`, at);
+    return { kind: "call", callee: named(name, at), args, keywords: [], position: at.position };
+  }
+
+  private isInstance(value: Expression, type: Expression): Expression {
+    return this.call("isinstance", [value, type], value);
+  }
+
+  /** None only fits itself, and so do True and False, which equal numbers, too. */
+  private equals(left: Expression, right: Expression): Expression {
+    const test = comparison(left, right.kind === "none" ? "is" : "==", right);
+    if (right.kind !== "bool") return test;
+    return { kind: "and", left: this.isInstance(left, named("bool", right)), right: test, position: right.position };
   }
 
   private fresh(what: string): string {
@@ -167,7 +128,7 @@ class MatchCode {
         own.captured.set(pattern.name, value);
         return;
       case "value":
-        this.require(own, equals(subject, pattern.value));
+        this.require(own, this.equals(subject, pattern.value));
         return;
       case "or":
         this.alternatives(pattern, value, own);
@@ -191,7 +152,7 @@ class MatchCode {
     const { alternatives, position } = pattern;
     const subject = named(value, pattern);
     if (alternatives.every((each) => each.form === "value")) {
-      const tests = alternatives.map((each) => equals(subject, each.value));
+      const tests = alternatives.map((each) => this.equals(subject, each.value));
       this.require(
         own,
         tests.reduce((left, right) => ({ kind: "or", left, right, position })),
@@ -200,7 +161,7 @@ class MatchCode {
     }
     if (alternatives.every((each) => each.form === "class" && !each.args.length && !each.attributes.length)) {
       const elements = alternatives.map((each) => (each as PatternOf<"class">).type);
-      this.require(own, isInstance(subject, { kind: "tuple", elements, position }));
+      this.require(own, this.isInstance(subject, { kind: "tuple", elements, position }));
       return;
     }
     const fits = this.fresh("fits");
@@ -225,12 +186,11 @@ class MatchCode {
       const operand: Expression = { kind: "int", value: Math.abs(value), position };
       return value < 0 ? { kind: "negate", operand, position } : operand;
     };
-    this.require(own, isInstance(subject, named(SEQUENCE, pattern)));
+    this.require(own, this.isInstance(subject, named(SEQUENCE, pattern)));
     const least = star === undefined ? items.length : items.length - 1;
-    const length = call("len", [subject], pattern);
+    const length = this.call("len", [subject], pattern);
     if (star === undefined || least) {
-      const operators = [star === undefined ? "==" : ">="] as const;
-      this.require(own, { kind: "comparison", operators, operands: [length, number(least)], position });
+      this.require(own, comparison(length, star === undefined ? "==" : ">=", number(least)));
     }
     items.forEach((item, index) => {
       if (item.form === "capture" && item.name === "_") return;
@@ -239,19 +199,13 @@ class MatchCode {
       if (index !== star) return this.part(item, { kind: "index", object: subject, index: place, position }, own);
       const stop = index === items.length - 1 ? undefined : number(index + 1 - items.length);
       const slice: Expression = { kind: "slice", start: place, stop, step: undefined, position };
-      this.part(item, call("list", [{ kind: "index", object: subject, index: slice, position }], item), own);
+      this.part(item, this.call("list", [{ kind: "index", object: subject, index: slice, position }], item), own);
     });
   }
 
   private mapping({ entries, rest, position }: PatternOf<"mapping">, subject: Expression, own: Case): void {
-    this.require(own, isInstance(subject, named(MAPPING, { position })));
-    const isIn = (operator: "in" | "not in", key: Expression, all: Expression): Expression => ({
-      kind: "comparison",
-      operators: [operator],
-      operands: [key, all],
-      position,
-    });
-    for (const { key } of entries) this.require(own, isIn("in", key, subject));
+    this.require(own, this.isInstance(subject, named(MAPPING, { position })));
+    for (const { key } of entries) this.require(own, comparison(key, "in", subject));
     for (const { key, pattern } of entries)
       this.part(pattern, { kind: "index", object: subject, index: key, position }, own);
     if (!rest) return;
@@ -266,12 +220,7 @@ class MatchCode {
         {
           target: { kind: "tuple", elements: [key!, value!], position },
           iterable: { kind: "call", callee: items, args: [], keywords: [], position },
-          conditions: entries.map((each) => ({
-            kind: "comparison",
-            operators: ["!="],
-            operands: [key!, each.key],
-            position,
-          })),
+          conditions: entries.map((each) => comparison(key!, "!=", each.key)),
         },
       ],
       position,
@@ -281,13 +230,17 @@ class MatchCode {
 
   private instance({ type, args, attributes, position }: PatternOf<"class">, value: string, own: Case): void {
     const subject = named(value, { position });
-    this.require(own, isInstance(subject, type));
+    this.require(own, this.isInstance(subject, type));
     const [first, ...more] = args;
-    if (first && type.kind === "name" && SELVES.has(type.name) && !this.own.has(type.name)) {
+    const parts: (readonly [Pattern, string])[] = [];
+    if (first && type.kind === "name" && SELVES.has(type.name) && !this.names.module.has(type.name)) {
       if (more.length) refuse(`${type.name}() accepts 1 positional sub-pattern (${args.length} given)`, type);
-      this.test(first, value, own);
-    } else args.forEach((each, index) => this.part(each, attribute(subject, ARGUMENT(index)), own));
-    for (const { name, pattern } of attributes) this.part(pattern, attribute(subject, name), own);
+      parts.push([first, value]);
+    } else args.forEach((each, index) => parts.push([each, this.assigned(own.code, argument(subject, index))]));
+    for (const { name, pattern } of attributes)
+      parts.push([pattern, this.assigned(own.code, attribute(subject, name))]);
+    // Python reads all attributes before it looks at their values.
+    for (const [pattern, part] of parts) this.test(pattern, part, own);
   }
 }
 
@@ -298,23 +251,20 @@ const attribute = (object: Expression, name: string): Expression => ({
   name,
   position: object.position,
 });
-const call = (name: string, args: readonly Expression[], at: Node): Expression => ({
-  kind: "call",
-  callee: named(name, at),
-  args,
-  keywords: [],
-  position: at.position,
+/** The field that the argument `index` of a class pattern stands for. */
+const argument = (object: Expression, index: number): Expression => ({
+  kind: "attribute",
+  object,
+  name: `argument ${index}`,
+  argument: index,
+  position: object.position,
 });
-const isInstance = (value: Expression, type: Expression): Expression => call("isinstance", [value, type], value);
-
-/** None only fits itself, and so do True and False, which equal numbers, too. */
-function equals(left: Expression, right: Expression): Expression {
-  const { position } = right;
-  const operators = [right.kind === "none" ? "is" : "=="] as const;
-  const test: Expression = { kind: "comparison", operators, operands: [left, right], position };
-  if (right.kind !== "bool") return test;
-  return { kind: "and", left: isInstance(left, named("bool", right)), right: test, position };
-}
+const comparison = (left: Expression, operator: "==" | "!=" | ">=" | "is" | "in", right: Expression): Expression => ({
+  kind: "comparison",
+  operators: [operator],
+  operands: [left, right],
+  position: right.position,
+});
 
 const assign = (target: string, value: string, at: Node): Statement => ({
   kind: "assign",

@@ -22,6 +22,11 @@ it.each([
     inMatch("P", "case P(1): return 1\ncase _: return 2", POINT),
     /accepts 0 positional/,
   ],
+  [
+    "a pattern beside a 'len' of the program",
+    inMatch("list[int]", "case [a]: return a\ncase _: return 2", "def len(x: list[int]) -> int: return 1\n"),
+    /needs 'len' is not supported/,
+  ],
   ["two arguments of int", inMatch("int", "case int(1, 2): return 1\ncase _: return 2"), /accepts 1 positional/],
   ["a field that is missing", inMatch("P", "case P(z=1): return 1\ncase _: return 2", POINT), /no field 'z'/],
   [

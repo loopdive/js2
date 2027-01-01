@@ -500,6 +500,8 @@ export class PythonCode implements ModuleStorage {
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
     else if (isOptional(returns) && returns.nothing === "None" && !definition.canPass)
       builder.terminate({ kind: "return", values: [nothing(body, returns).id] });
+    // The annotation of a class does not tell whether None is meant as well.
+    else if (body.isOnlyForNone) builder.terminate({ kind: "unreachable" });
     else refuse(`${name}() can end without returning a value of type ${returns}`, definition);
     return builder.finish();
   }

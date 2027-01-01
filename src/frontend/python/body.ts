@@ -4,7 +4,7 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { adapted, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
+import { adapted, armsOf, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
 import { isOptionalValue, isOptional, NONE, unboxed, withoutNothing } from "./optionals.js";
 import { numberConstant, textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
@@ -431,12 +431,20 @@ export class PythonBody {
     if (facts.some(({ name }) => this.isExhausted(name) && !this.canBeNone(name))) this.bound = undefined;
   }
 
-  /** Whether the variable `name` can have none of its types here, or be no member of its enum. */
+  /** Whether the variable `name` can have no value here but None: none of its types, or no member of its enum. */
   private isExhausted(name: string): boolean {
-    const [type, ...others] = this.possibleTypes(name);
-    if (!type || others.length) return !type;
-    const { members } = (isInstance(type) && type.definition.enumeration) || {};
-    return !!members?.length && members.every((each) => this.bound?.excludes(name, each));
+    const type = this.typeOf(name);
+    if (!type) return false;
+    return armsOf(type).every((arm) => {
+      const { members = [] } = (isInstance(arm) && arm.definition.enumeration) || {};
+      const isNoMember = members.length > 0 && members.every((each) => this.bound?.excludes(name, each));
+      return isNoMember || this.bound?.excludes(name, keyOf(arm));
+    });
+  }
+
+  /** Whether control only gets here if a variable with the type of a class is None. */
+  get isOnlyForNone(): boolean {
+    return this.bound?.names().some((name) => isInstance(this.typeOf(name)!) && this.isExhausted(name)) ?? false;
   }
 
   /** Forget what the code has found out about variables that it can change before it comes back here. */
@@ -501,7 +509,7 @@ export class PythonBody {
 
   private canBeNone(name: string): boolean {
     const type = this.typeOf(name);
-    return type !== undefined && isOptional(type) && !this.bound?.excludes(name, NONE);
+    return type !== undefined && (isOptional(type) || isInstance(type)) && !this.bound?.excludes(name, NONE);
   }
 
   /** The types that the value of the variable `name` can have here if it is not None. */

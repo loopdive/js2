@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
 
 
 @dataclass
@@ -255,3 +255,147 @@ def t21(a: bool, b: bool) -> int:
         case (_, True): return 1
         case _: return 0
 print(t21(True, True), t21(True, False), t21(False, True), t21(False, False))
+
+
+class C30(Enum):
+    R = 1
+    G = 2
+def f30(xs: list[C30 | None]) -> None:
+    for c in xs:
+        if c == C30.R: print("r"); continue
+        if c == C30.G: print("g30"); continue
+        print("none")
+def g30(c: C30 | None) -> str:
+    if c == C30.R: return "r"
+    if c == C30.G: return "g30"
+    return "n"
+def h30(c: C30 | None) -> str:
+    match c:
+        case C30.R: return "r"
+        case C30.G: return "g30"
+        case None: return "n"
+def k30(c: C30) -> str:
+    match c:
+        case C30.R: return "r"
+        case C30.G: return "g30"
+def m30(c: C30 | int) -> int:
+    match c:
+        case C30.R: return -1
+        case C30.G: return -2
+        case int(x): return x
+f30([C30.R, None, C30.G, None])
+for c in [C30.R, C30.G, None]: print(g30(c), h30(c))
+print(k30(C30.G), m30(C30.R), m30(4))
+
+
+def f31(a: int, b: int) -> None:
+    match a:
+        case x:
+            match b:
+                case x: pass
+            print(x)
+f31(1, 2)
+def g31(t: list[str]) -> list[str]:
+    match t:
+        case [head, *rest]:
+            match rest:
+                case [head, *rest]: return ["next " + head, head] + rest
+            return [head]
+        case _: return []
+print(g31(["a", "b", "c"]), g31(["z"]))
+
+
+@dataclass
+class N33:
+    v: int
+    left: "N33 | None"
+def f33(n: N33 | None) -> None:
+    match n:
+        case N33(left=n) as m: print(m.v if m else -1, n.v if n else -1)
+f33(N33(1, N33(2, None)))
+
+
+x34 = 1
+def change34() -> bool:
+    global x34
+    x34 = 2
+    return False
+match x34:
+    case 1 if change34(): print("no")
+    case 2: print("two")
+    case 1: print("one")
+
+
+class A36:
+    def __init__(self) -> None: self.z = 1
+    @property
+    def x(self) -> int: print("x"); return 1
+    @property
+    def y(self) -> int: print("y"); return 2
+def f36(a: A36) -> str:
+    match a:
+        case A36(x=5, y=2): return "a"
+        case A36(z=1): return "b"
+    return "c"
+print(f36(A36()))
+
+
+@dataclass
+class P37:
+    x: int
+def f37(p: P37) -> int:
+    match p:
+        case P37(x=0): return 7
+        case P37(x=x): return x
+def g37(p: P37 | None) -> int:
+    match p:
+        case P37(x): return x
+        case None: return -1
+def g237(p: P37 | None) -> int:
+    match p:
+        case None: return -1
+        case P37(x): return x
+def h37(t: tuple[int, int] | None) -> int:
+    match t:
+        case (a, b): return a + b
+        case None: return -1
+def l37(t: list[int] | None) -> int:
+    match t:
+        case None: return -1
+        case [*a]: return sum(a)
+def o37(p: P37 | None) -> str:
+    if isinstance(p, P37): return "P37"
+    return "none"
+print(f37(P37(0)), f37(P37(3)), g37(P37(4)), g37(None), g237(P37(4)), g237(None), h37((1, 2)), h37(None), l37([1, 2]), l37(None), o37(None), o37(P37(1)))
+
+
+def f39(t: tuple[int, int]) -> int:
+    match t:
+        case (0, y): return y
+        case (x, y): return x * y
+print(f39((0, 3)), f39((2, 3)))
+
+
+class C40(IntEnum):
+    R = 1
+    G = 2
+def f40(c40: C40 | None, n: int) -> str:
+    while n:
+        n -= 1
+        if c40 == C40.R: continue
+        elif c40 == C40.G: return "g40"
+        else: return "none"
+    return "end"
+def g40(c40: C40 | None) -> str:
+    if c40 is None: return "N"
+    if c40 == C40.R: return "r"
+    elif c40 == C40.G: return "g40"
+def h40(c40: C40 | None) -> str:
+    if c40 != C40.G: 
+        if c40 != C40.R: return "other"
+        return "r"
+    return "g40"
+print(f40(C40.R, 2), f40(C40.G, 2), f40(None, 1), g40(None), g40(C40.R), g40(C40.G), h40(None), h40(C40.R), h40(C40.G))
+c40 = C40.R
+if c40 == C40.R: c40 = C40.G
+if c40 == C40.G: print("changed")

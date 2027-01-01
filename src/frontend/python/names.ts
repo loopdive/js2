@@ -188,6 +188,14 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
   return new Set(locals.filter((name) => !outer.includes(name)));
 }
 
+/** What a function anywhere in `part` declares as `global` or `nonlocal`. */
+export function declaredNames(part: unknown): readonly string[] {
+  if (typeof part !== "object" || part === null) return [];
+  const { kind } = part as Statement;
+  if (kind === "global" || kind === "nonlocal") return (part as StatementOf<typeof kind>).names;
+  return Object.values(part).flatMap(declaredNames);
+}
+
 /** Whether `name` stands anywhere in `part` but in `without`, also where a statement or a `lambda` gives it a value. */
 export function mentions(part: unknown, name: string, without?: ReadonlySet<unknown>): boolean {
   if (typeof part !== "object" || part === null) return part === name;
@@ -198,13 +206,29 @@ export function mentions(part: unknown, name: string, without?: ReadonlySet<unkn
   return kind !== "attribute" && Object.values(inside).some((each) => mentions(each, name, without));
 }
 
+/** `part` with what `change` makes of each object in it, whose own parts are changed already. One object stays one. */
+export function changedParts<T>(part: T, change: (part: object) => object): T {
+  const known = new Map<object, object>();
+  const changed = (each: unknown): unknown => {
+    if (typeof each !== "object" || each === null) return each;
+    const found = known.get(each) ?? change(withParts(each, changed));
+    known.set(each, found);
+    return found;
+  };
+  return changed(part) as T;
+}
+
+const withParts = (part: object, change: (part: unknown) => unknown): object =>
+  Array.isArray(part)
+    ? part.map(change)
+    : Object.fromEntries(Object.entries(part).map(([key, value]) => [key, change(value)]));
+
 /** `part` with other names for the variables in `names`; those of `lambda` parameters and behind `as` stay. */
 export function renamed<T>(part: T, names: ReadonlyMap<string, string>): T {
   if (typeof part !== "object" || part === null) return part;
-  if (Array.isArray(part)) return part.map((each) => renamed(each, names)) as T;
   const node = part as T & Expression;
   if (node.kind === "name") return { ...node, name: names.get(node.name) ?? node.name };
-  return Object.fromEntries(Object.entries(part).map(([key, value]) => [key, renamed(value, names)])) as T;
+  return withParts(part, (each) => renamed(each, names)) as T;
 }
 
 /** The names that comprehensions and lambdas in `part` bind for themselves. */

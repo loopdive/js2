@@ -117,6 +117,8 @@ export type Expression = Node &
         readonly kind: "attribute";
         readonly object: Expression;
         readonly name: string;
+        /** Present for the field that this argument of a class pattern stands for (`ClassDefinition.matched`). */
+        readonly argument?: number;
       }
     | {
         readonly kind: "index";
@@ -131,6 +133,10 @@ export type Expression = Node &
         readonly keywords: readonly { readonly name: string | undefined; readonly value: Expression }[];
       }
   );
+
+/** The types of a pattern with brackets or braces. No program can write these names. */
+export const SEQUENCE = "<sequence>";
+export const MAPPING = "<mapping>";
 
 export interface DictEntry {
   readonly key: Expression | undefined;

@@ -58,7 +58,7 @@ function dataclassOf(module: PythonModule, definition: ClassDefinition, options:
     // What the class assigns are the defaults, which `__init__` has.
     body: found.flatMap(({ statement, field }) => (field ? [] : statement)),
     fields,
-    matched: fields.filter((each) => each.init && !each.kw_only).map(({ name }) => name),
+    matched: fields.filter((each) => options.match_args && each.init && !each.kw_only).map(({ name }) => name),
     methods: [...methods.filter((each) => each !== postInit), ...made],
     data: {
       isFrozen: options.frozen,

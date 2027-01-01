@@ -119,7 +119,6 @@ function madeOf({ definition, kind, members }: Enumeration, uses: Uses): readonl
   const others = [...members]
     .filter(([member, { owner }]) => member !== owner)
     .map(([member, { owner }]) => `    if name == ${quoted(member)}: return ${placeholder(memberName(name, owner))}`);
-  const isOwnEqual = methods.some((each) => each.name === "__eq__");
   const shown = kind.showsValue ? "str(self.value)" : `${quoted(`${name}.`)} + self.name`;
   const type = typeOfAll(
     own.map(([, { value }]) => value),
@@ -137,8 +136,7 @@ function madeOf({ definition, kind, members }: Enumeration, uses: Uses): readonl
       fields: statement.fields,
       methods: [...written, ...methods.map((each) => uses.in(each))],
       body: body.filter((each) => each.kind !== "assign"),
-      // With an `__eq__` of its own, a value that equals no member can still be one.
-      enumeration: { ...kind, members: isOwnEqual ? [] : own.map(([member]) => memberName(name, member)) },
+      enumeration: { ...kind, members: own.map(([member]) => memberName(name, member)) },
       data: { isFrozen: true, isOrdered: false, isInitialized: false, hashed: ["name"], assigned: [] },
     };
   });
