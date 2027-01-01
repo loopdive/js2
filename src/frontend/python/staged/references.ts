@@ -18,8 +18,8 @@ export function rootsOf(run: Evaluator): References {
   return refs;
 }
 
-/** A bare yield at top level or in a try body retains just the locals.
- * A loop, with statement or pending expression can also own hidden operands. */
+/** Ordinary statements have tracked operands. Between statements only a bare
+ * yield retains just locals. Loops and managers can own additional operands. */
 function localsOnly(body: readonly Statement[], point: Node): boolean {
   return body.some((stmt) => stmt === point || (stmt.kind === "try" && localsOnly(stmt.body, point)));
 }
@@ -144,10 +144,10 @@ export class References {
         else {
           const machine = machineOf(value);
           if (machine?.finished) break;
+          const point = machine?.running ? machine.scope?.statement : machine?.bareYield;
           if (
             !machine?.scope ||
-            machine.running ||
-            (machine.started && !(machine.bareYield && machine.fn && localsOnly(machine.fn.body, machine.bareYield)))
+            ((machine.running || machine.started) && !(point && machine.fn && localsOnly(machine.fn.body, point)))
           )
             this.uncertain = true;
           else {

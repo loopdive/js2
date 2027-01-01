@@ -605,6 +605,12 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
     return found;
   if (name === "__length_hint__" && (isType(object) || object.kind === "iterator")) return found;
   if (name === "__origin__" && isType(object)) return found;
+  if (
+    object.kind === "builtin" &&
+    isType(object) &&
+    ["__enter__", "__exit__", "__aenter__", "__aexit__"].includes(name)
+  )
+    return found;
   if (object.kind === "function" && ["__func__", "__text_signature__", "__wrapped__"].includes(name)) return found;
   if (name === "__dataclass_fields__" || name === "__dataclass_params__" || name === "__set_name__") return found;
   if (name === "__isabstractmethod__" || name === "__abstractmethods__") return found;

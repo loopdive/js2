@@ -206,7 +206,7 @@ function passesFrom(
     const isAhead = index === 0 && !tried.error && run.firstPassAhead.has(at);
     const canStay =
       rest && !isAhead && copies < MAX_AHEAD && (tried.error !== undefined || isMixed(tried.end) || next(index + 1));
-    if (canStay && (tried.code.length || tried.error instanceof PythonCompileError)) {
+    if (canStay && (tried.code.length || tried.error instanceof PythonCompileError) && heap.canReplay(mark)) {
       heap.undoTo(mark);
       const left = trial(run, () => rest(index));
       if (!(left.error instanceof PythonCompileError)) {
