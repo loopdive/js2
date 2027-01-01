@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8944) When code can run first: while which start-up statement (`start-up.ts`). A `var` there holds undefined only for
-// code that can run before its own statement has.
+// (#8944) When code can run first: while which start-up statement (`start-up.ts`). A name there holds undefined only for
+// code that can run before the statement that first stores in it has.
 //
 // (#9083) A moment is the position of the statement, which is an integer, plus a fraction: a function that the statement
 // calls runs its own statements one after the other between the start of the statement and what the statement stores.
@@ -87,13 +87,13 @@ export class Clock {
     steps.forEach((step, index) => this.at(moment(2 * index + 1), () => run(step), moment(2 * index + 2)));
   }
 
-  /** Whether the code at `read` can run before `declaration`, part of a start-up statement, has stored its value. */
-  isBefore(declaration: ts.Declaration, read: ts.Node): boolean {
+  /** Whether the code at `read` can run before `store`, a declaration or an assignment in a start-up statement, has stored its value. */
+  isBefore(store: ts.Node, read: ts.Node): boolean {
     if (this.isUnordered) return true;
-    const statement = topStatementOf(declaration);
+    const statement = topStatementOf(store);
     const [now, start] = [Math.floor(this.#now), this.#startOf(statement)];
     if (now !== start) return now < start;
-    return !(isInside(read, statement) && read.pos >= declaration.end);
+    return !(isInside(read, statement) && read.pos >= store.end);
   }
 }
 

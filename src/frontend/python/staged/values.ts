@@ -142,7 +142,7 @@ export class DictObject {
     return this.ofInstance !== undefined;
   }
 
-  private keyOf(name: string): Value {
+  keyOf(name: string): Value {
     return this.keys.get(name) ?? str(name);
   }
 
@@ -497,6 +497,7 @@ export interface Builtin {
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
   readonly self?: Value;
+  readonly doc?: string;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
   readonly intrinsicType?: boolean;
@@ -505,6 +506,10 @@ export interface Builtin {
 export class ModuleObject {
   readonly kind = "module";
   private namespace?: DictObject;
+  /** A missing export is known to be absent in these namespaces. */
+  get hasKnownExports(): boolean {
+    return this.origin === "program" || this.name === "_stat";
+  }
   get dict(): DictObject {
     return (this.namespace ??= new DictObject("dict", this.cells));
   }

@@ -721,6 +721,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
+| `operator` | the functions for the operators with the in-place ones, `itemgetter`, `attrgetter`, `methodcaller`, `countOf`, `indexOf` | `concat`, `index`, `length_hint`, `matmul`, `call`, the names with underscores such as `__add__`; a function as a value in a dictionary or a list; an exponent of whole numbers that is no constant |
 
 A `@dataclass` ([#10716](../../../plan/issues/10716-python-dataclasses.md)) becomes the class with the methods that Python writes for it,
 before any type is known (`dataclasses.ts`). Its text, `==` and order are a part of the program only if something uses them, so a field can have a
