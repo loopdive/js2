@@ -21,6 +21,7 @@ export interface NativeNumberSlots {
   };
   readonly isNumber: number;
   readonly boxNumber?: number;
+  readonly toBoolean?: number;
   readonly unboxNumber: number;
   readonly boxedNumber: number;
   /** The code unit of a text at an index, as an f64 that is NaN beyond its ends. */
@@ -86,14 +87,10 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     const type = fn && entries[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
-  const unary = (index: number, result: "i32" | "f64") => {
-    const type = signature(index);
-    return (
-      type?.params.length === 1 &&
-      type.params[0]?.kind === "anyref" &&
-      type.results.length === 1 &&
-      type.results[0]?.kind === result
-    );
+  const sole = (types: readonly ValType[]) => (types.length === 1 ? types[0]?.kind : undefined);
+  const unary = (index: number | undefined, input: ValType["kind"], result: ValType["kind"]) => {
+    const type = index === undefined ? undefined : signature(index);
+    return type && sole(type.params) === input && sole(type.results) === result ? type : undefined;
   };
   const box = entries[slots.boxedNumber]?.definition;
   const primitive = new Set([slots.isNumber, ...slots.primitiveTests]);
@@ -102,8 +99,8 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     box.fields.length !== 1 ||
     box.fields[0]?.type.kind !== "f64" ||
     box.fields[0].mutable ||
-    !unary(slots.unboxNumber, "f64") ||
-    ![...primitive].every((index) => unary(index, "i32"))
+    !unary(slots.unboxNumber, "anyref", "f64") ||
+    ![...primitive].every((index) => unary(index, "anyref", "i32"))
   )
     return;
 
@@ -113,15 +110,12 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     const target = callee(row);
     return target !== undefined && targets.includes(target);
   };
-  const calls = (row: number, end: number, target: number | undefined) => row < end && names(row, target);
-  const boxer = slots.boxNumber === undefined ? undefined : signature(slots.boxNumber);
-  const boxNumber = slots.boxNumber;
-  const canBox =
-    boxNumber !== undefined &&
-    boxer?.params.length === 1 &&
-    boxer.params[0]?.kind === "f64" &&
-    boxer.results.length === 1 &&
-    boxer.results[0]?.kind === "anyref";
+  const calls = (target: number | undefined) => (row: number, end: number) =>
+    target !== undefined && row < end && callee(row) === target;
+  const { boxNumber, toBoolean } = slots;
+  const boxer = unary(boxNumber, "f64", "anyref");
+  const canBox = boxNumber !== undefined && !!boxer;
+  const truth = unary(toBoolean, "anyref", "i32") && toBoolean;
   const helpers: WasmFunction<NeutralInstr>[] = [];
   const types: FuncTypeDef[] = [];
   function helper(name: string, type: FuncTypeDef, body: NeutralInstr[], locals: LocalDef[] = []) {
@@ -132,8 +126,8 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
   }
   let projection: number | undefined;
   let signedBox: number | undefined;
-  const isNumber = (row: number, end: number) => calls(row, end, slots.isNumber);
-  const isUnbox = (row: number, end: number) => calls(row, end, slots.unboxNumber);
+  const isNumber = calls(slots.isNumber);
+  const isUnbox = calls(slots.unboxNumber);
   const isPrimitiveTest = (row: number) => code.is(row, "object.is_null") || names(row, ...primitive);
   const codeUnits = new Map<CodeUnitUse, number>();
   return {
@@ -200,7 +194,8 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
         return;
       return { row, blockType: part.blockType, tests };
     },
-    isBox: (row: number, end: number) => canBox && calls(row, end, boxNumber),
+    isTruth: calls(truth),
+    isBox: calls(boxer && boxNumber),
     boxSignedI32: (): NeutralInstr => {
       if (!canBox) throw new Error("Missing native Number boxer");
       const result = boxer.results[0]!;

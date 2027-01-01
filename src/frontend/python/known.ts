@@ -46,6 +46,10 @@ export class Known {
     }
   }
 
+  names(): readonly string[] {
+    return [...this.variables()].map(([name]) => name);
+  }
+
   has(name: string): boolean {
     return this.variable(name) !== undefined;
   }
