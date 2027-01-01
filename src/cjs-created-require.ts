@@ -7,7 +7,7 @@
 //     const words = require("./words.json");
 //
 // A call of it loads its module through the loaders of `cjs-module-loader.ts`, as a CommonJS file's `require` does.
-// No compiled program has `createRequire` itself: in such a file, a call of it for another place ends the program by name.
+// Commands with other, bounded guest addresses use the same lazy loaders via resolve/cjs-require-factory.ts.
 
 import {
   Aborts,
@@ -17,8 +17,11 @@ import {
   replacement,
   requireFunction,
   type RequireUses,
+  type CommonJsLinks,
+  wrapperEdits,
 } from "./cjs-module-loader.js";
 import {
+  isComputedCall,
   memberName,
   memberUse,
   passedSpecifier,
@@ -27,25 +30,32 @@ import {
   type UnsupportedUse,
 } from "./cjs-wrapper-names.js";
 import { lexicalVariableDeclarationOf, nameBoundBelow } from "./ir/analysis/ast-scope.js";
-import { isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
+import { isNonReferenceName, isTypePosition, isStoreTarget, isDeleteOperand } from "./shared/binding-writes.js";
 import { isImportMeta } from "./shared/new-target-reads.js";
 import { ts } from "./ts-api.js";
 
 /** The local names under which the file imports `createRequire`, and those of the module that has it. */
-function creatorNames(source: ts.SourceFile): { functions: ReadonlySet<string>; modules: ReadonlySet<string> } {
+export function creatorNames(source: ts.SourceFile) {
   const functions = new Set<string>();
-  const modules = new Set<string>();
-  for (const { importClause, moduleSpecifier } of source.statements.filter(ts.isImportDeclaration)) {
+  const modules = new Map<string, ts.ImportDeclaration>();
+  const imports = new Set<ts.ImportDeclaration>();
+  for (const node of source.statements.filter(ts.isImportDeclaration)) {
+    const { importClause, moduleSpecifier } = node;
     if (!importClause || !/^(node:)?module$/.test((moduleSpecifier as ts.StringLiteral).text)) continue;
-    const { name: defaultName, namedBindings } = importClause;
-    if (defaultName) modules.add(defaultName.text);
+    const { name, namedBindings } = importClause;
+    if (name) modules.set(name.text, node);
+    if (name || namedBindings) imports.add(node);
     if (!namedBindings) continue;
-    if (ts.isNamespaceImport(namedBindings)) modules.add(namedBindings.name.text);
-    else
-      for (const { name, propertyName } of namedBindings.elements)
+    if (ts.isNamespaceImport(namedBindings)) modules.set(namedBindings.name.text, node);
+    else {
+      if (!namedBindings.elements.length) imports.delete(node);
+      for (const { name, propertyName } of namedBindings.elements) {
         if ((propertyName ?? name).text === "createRequire") functions.add(name.text);
+        else imports.delete(node);
+      }
+    }
   }
-  return { functions, modules };
+  return { functions, modules, imports };
 }
 
 /** Whether `node` is `import.meta.url` or `import.meta.filename`. */
@@ -66,8 +76,12 @@ export class CreatedRequire implements RequireUses {
   private readonly creations = new Set<ts.Expression>();
   /** The calls, by a literal name, of such a function: of the call that makes it, or of a constant that holds it. */
   readonly requires: RequireCall[] = [];
+  readonly computed: ts.CallExpression[] = [];
   /** Such a function has another use, so it can be called with any name and asked for its members. */
-  passesRequire = false;
+  escapes = false;
+  get passesRequire(): boolean {
+    return this.escapes || this.computed.length > 0;
+  }
   readonly passedSpecifiers = new Set<string>();
   readonly unsupported: UnsupportedUse[] = [];
   private readonly creators: ReturnType<typeof creatorNames>;
@@ -106,6 +120,17 @@ export class CreatedRequire implements RequireUses {
 
   private readNames(node: ts.Node): void {
     if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) return;
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      isImportMeta(node.expression) &&
+      (node.name.text === "filename" || node.name.text === "dirname") &&
+      !this.creations.has(node.parent as ts.Expression) &&
+      !isStoreTarget(node) &&
+      !isDeleteOperand(node)
+    ) {
+      this.unsupported.push({ node, what: "__" + node.name.text, isCallee: false });
+      return;
+    }
     if (ts.isExportSpecifier(node)) {
       this.readNames(node.propertyName ?? node.name);
       return;
@@ -118,6 +143,8 @@ export class CreatedRequire implements RequireUses {
       return;
     }
     if (isName) {
+      const moduleImport = this.creators.modules.get(node.text);
+      if (moduleImport) this.creators.imports.delete(moduleImport);
       const declaration = lexicalVariableDeclarationOf(node);
       const made = declaration?.initializer;
       if (made && this.creations.has(made) && isPrivateConst(declaration)) this.readUse(node);
@@ -134,22 +161,28 @@ export class CreatedRequire implements RequireUses {
     // `require.main` is undefined, as in a program whose entry is an ES module.
     else if (member === "main") return;
     else if (member !== undefined && ts.isIdentifier(use)) this.unsupported.push(memberUse(use, `require.${member}`));
-    else this.passesRequire = true;
+    else {
+      if (ts.isIdentifier(use) && isComputedCall(use)) this.computed.push(use.parent);
+      else this.escapes = true;
+    }
   }
 
   /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
-  link(linked: ReadonlyMap<string, string>): string {
+  link(linked: ReadonlyMap<string, string>, paths?: CommonJsLinks["paths"], cache?: CommonJsLinks["cache"]): string {
     const { source, requires } = this;
     const aborts = new Aborts(source);
     const require = freshName(source, "__cjs_require");
-    const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
+    const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require, cache);
     const called = new Set<ts.Expression>(requires.map(({ call }) => call.expression));
+    // A linked creator needs no runtime import. Mixed imports and other namespace uses remain.
+    if (paths || !this.unsupported.some(({ what }) => what === "createRequire"))
+      for (const statement of this.creators.imports) edits.push(replacement(statement, ""));
     const text = applyEdits(source.text, [
       ...edits,
       ...[...this.creations].filter((made) => !called.has(made)).map((made) => replacement(made, require)),
-      ...this.unsupported.map((use) => aborts.edit(use)),
+      ...wrapperEdits(this, paths, aborts, cache),
     ]);
-    const requireText = requireFunction(require, this, loaders, aborts);
+    const requireText = (cache?.createdOwner() ?? "") + requireFunction(require, this, loaders, aborts, false, cache);
     const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
     // The loaders last: ES modules are evaluated in the order of their imports, and the file's own come first.
     return `${[...aborts.functions.values()].join("")}${requireText}${members}${text}\n${imports.join("")}`;

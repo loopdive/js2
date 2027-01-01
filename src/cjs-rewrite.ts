@@ -18,10 +18,12 @@
 // property read for the loader graph. Its required value may have properties
 // that the ES module facade does not expose.
 
+import { resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
 import { isWrapperName, wrapperNames } from "./cjs-wrapper-names.js";
 import { outermostParenthesized } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
+import { invalidRequire } from "./shared/cjs-request-error.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "./import-resolver.js";
 
 /** The variable that holds `module.exports` of a CommonJS module that became an ES module. */
@@ -67,6 +69,8 @@ function requireImports(sf: ts.SourceFile, linkMembers = false): RequireImport {
     linkMembers &&
     wrapperNames(sf).requires.some(({ call, specifier }) => {
       if (isNodeBuiltin(specifier)) return false;
+      // A catchable error belongs at the call site, even in a top-level try block.
+      if (invalidRequire(specifier)) return true;
       const parent = outermostParenthesized(call).parent;
       return (
         ts.isPropertyAccessExpression(parent) ||
@@ -79,6 +83,14 @@ function requireImports(sf: ts.SourceFile, linkMembers = false): RequireImport {
   return (expression) => {
     const raw = extractRequireSpecifier(expression);
     if (raw === null) return null;
+    // A module may define its own require, including one created by an imported helper.
+    // Turning it into a static import moves the load before preceding statements.
+    if (
+      ts.isCallExpression(expression) &&
+      ts.isIdentifier(expression.expression) &&
+      resolvesToSourceBinding(expression.expression)
+    )
+      return null;
     // Keep typed builtin exports (e.g. events.EventEmitter) on the shared node: surface.
     if (isNodeBuiltin(raw)) return `node:${normalizeNodeBuiltin(raw)}`;
     return useLoader ? null : raw;

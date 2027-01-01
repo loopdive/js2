@@ -69,6 +69,8 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
     if (this.#receivedSize === 0) {
       const outcome = this.#outcome;
       this.#outcome = undefined;
+      // A socket handed over IPC can have reached EOF before the new reader attached.
+      this.readOutcome = outcome;
       this.readStop();
       this.give(outcome);
       return;
@@ -93,8 +95,11 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
     return bytes;
   }
 
+  get receiveCapacity() {
+    return CAPACITY - this.#receivedSize;
+  }
   get hasRoom() {
-    return this.#receivedSize < CAPACITY;
+    return this.receiveCapacity > 0;
   }
   /** Takes of the bytes what it has room for; answers how many, or an error. `flush` of the other end follows for the rest. */
   receive(bytes) {
@@ -225,27 +230,28 @@ module.exports.ListeningHandle = class ListeningHandle extends module.exports.St
     return this.#isListening && !this.isClosing;
   }
   /** Connects to the handle that `findServer` finds; `makeOther` makes the end that this one gives its program. */
-  startConnecting(request, findServer, makeOther) {
+  startConnecting(request, findServer, makeOther, connectOutside) {
     this.#isConnecting = true;
     this.update();
     const complete = completer();
-    completeForSystem(() => {
+    const connected = (status) => {
       this.#isConnecting = false;
-      const server = this.isClosing ? uv.UV_ECANCELED : findServer();
-      let status = server;
-      if (typeof server !== "number") {
-        status = 0;
-        const other = makeOther(server);
-        this.join(other);
-        other.join(this);
-        server.accept(other);
-      }
       if (!this.isClosing) this.update();
       // A server hears of the connection before its client does, which may have closed its end by then.
       complete(() => {
         if (this.isClosing) status = uv.UV_ECANCELED;
         request.oncomplete?.(status, this, request, status === 0, status === 0);
       });
+    };
+    completeForSystem(() => {
+      const server = this.isClosing ? uv.UV_ECANCELED : findServer();
+      if (server === uv.UV_ECONNREFUSED && connectOutside) return connectOutside(connected);
+      if (typeof server === "number") return connected(server);
+      const other = makeOther(server);
+      this.join(other);
+      other.join(this);
+      server.accept(other);
+      connected(0);
     });
     return 0;
   }

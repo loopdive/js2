@@ -6,18 +6,58 @@ const { library } = requireBuiltin;
 const { canonical, describe, isAny, isIPv4, isLocal, unmapped, MAPPED } = library.internalBinding("net/addresses");
 const { Ports } = library.internalBinding("net/ports");
 const { ListeningHandle } = library.internalBinding("net/connection");
-const { listenOutside } = library.internalBinding("net/outside");
+const { listenOutside, family } = library.internalBinding("net/outside");
 const uv = library.internalBinding("uv");
 const constants = { SOCKET: 0, SERVER: 1, UV_TCP_IPV6ONLY: 1, UV_TCP_REUSEPORT: 2 };
 const LARGEST_SERVICE = 255;
 const ports = new Ports();
+const listener = (address, port) => ports.at(address, port).find(({ isListening }) => isListening);
+function valid(place) {
+  return (
+    typeof place?.address === "string" &&
+    canonical(place.address) === place.address &&
+    isLocal(place.address) &&
+    Number.isInteger(place.port) &&
+    place.port > 0 &&
+    place.port <= 65535
+  );
+}
 
 class TCP extends ListeningHandle {
+  constructor(type) {
+    super(type === constants.SERVER ? "TCPServerWrap" : "TCPSocketWrap");
+  }
   #place;
   #remote;
   #bindError = 0;
   #isIPv6 = false;
   #service = 0;
+  #copied = false;
+  #released = false;
+
+  // A connected TCP socket may be passed over an IPC channel. Sending a
+  // listener or a second copy would require sharing the accept/read queue.
+  copyAddresses() {
+    if (!this.#remote || this.#copied || this.isClosing) return;
+    const local = {},
+      remote = {};
+    if (this.getsockname(local) || this.getpeername(remote) || !valid(local) || !valid(remote)) return;
+    return { local, remote };
+  }
+  static fromCopy(places) {
+    if (!valid(places?.local) || !valid(places.remote)) return;
+    const socket = new TCP(constants.SOCKET);
+    socket.#place = places.local;
+    socket.#remote = places.remote;
+    return socket;
+  }
+  retainCopy() {
+    this.#copied = true;
+  }
+  releaseCopy() {
+    this.#copied = false;
+    if (this.#released) this.close();
+  }
 
   #bind(address, port, flags = 0) {
     if (this.#place !== undefined) return uv.UV_EINVAL;
@@ -44,6 +84,8 @@ class TCP extends ListeningHandle {
   listen() {
     if (this.#bindError) return this.#bindError;
     if (this.#place === undefined) this.#bind("0.0.0.0", 0);
+    if (library.familyDescriptor !== undefined && library.spawnDescriptor !== undefined)
+      family().accept = TCP.acceptChild;
     listenOutside(this, () => {
       const socket = new TCP(constants.SOCKET);
       socket.#place = { address: this.#place.address, port: this.#place.port };
@@ -54,6 +96,39 @@ class TCP extends ListeningHandle {
     return this.startListening();
   }
 
+  static acceptChild(places) {
+    if (!valid(places?.server) || !valid(places?.client)) return;
+    const server = listener(places.server.address, places.server.port);
+    if (!server) return;
+    const socket = server.#accepted(places.server, places.client);
+    server.accept(socket);
+    return socket;
+  }
+
+  #accepted(local, remote) {
+    const other = new TCP(constants.SOCKET);
+    const seen = (address, port) => ({
+      address: this.#isIPv6 && isIPv4(address) ? `${MAPPED}${address}` : address,
+      port,
+    });
+    other.#place = seen(local.address, local.port);
+    other.#remote = seen(unmapped(remote.address), remote.port);
+    return other;
+  }
+
+  #prepare(target, port) {
+    if (!this.#place) {
+      this.#place = ports.take(this, target, 0);
+      // The parent and child allocate ephemeral ports independently.
+      if (this.#place.port === port) {
+        ports.give(this.#place);
+        this.#place = ports.take(this, target, 0);
+      }
+    }
+    if (isAny(this.#place.address)) this.#place.address = target;
+    this.#remote = { address: target, port };
+  }
+
   #connect(request, address, port) {
     const text = canonical(address);
     if (text === undefined) return uv.UV_EINVAL;
@@ -61,22 +136,25 @@ class TCP extends ListeningHandle {
     const target = isAny(text) ? (isIPv4(text) ? "127.0.0.1" : "::1") : text;
     const findServer = () => {
       if (!isLocal(target)) return uv.UV_ENETUNREACH;
-      return ports.at(target, port).find(({ isListening }) => isListening) ?? uv.UV_ECONNREFUSED;
+      return listener(target, port) ?? uv.UV_ECONNREFUSED;
     };
-    return this.startConnecting(request, findServer, (server) => {
-      this.#place ??= ports.take(this, target, 0);
-      if (isAny(this.#place.address)) this.#place.address = target;
-      this.#remote = { address: target, port };
-      const other = new TCP(constants.SOCKET);
-      // A server for both kinds of address sees one of IPv4 as IPv6 maps it.
-      const seen = (place) => ({
-        address: server.#isIPv6 && isIPv4(place.address) ? `${MAPPED}${place.address}` : place.address,
-        port: place.port,
-      });
-      other.#place = seen(this.#remote);
-      other.#remote = seen({ address: unmapped(this.#place.address), port: this.#place.port });
-      return other;
-    });
+    const connectOutside =
+      library.familyDescriptor !== undefined && library.spawnDescriptor === undefined
+        ? (done) => {
+            this.#prepare(target, port);
+            const { address, port: localPort } = this.#place;
+            family().connect(this, { server: this.#remote, client: { address, port: localPort } }, done);
+          }
+        : undefined;
+    return this.startConnecting(
+      request,
+      findServer,
+      (server) => {
+        this.#prepare(target, port);
+        return server.#accepted(this.#remote, this.#place);
+      },
+      connectOutside,
+    );
   }
   connect(request, address, port) {
     return this.#connect(request, address, port);
@@ -112,6 +190,11 @@ class TCP extends ListeningHandle {
     return super.reset(callback);
   }
   close(callback) {
+    if (this.#copied) {
+      this.#released = true;
+      if (callback) this.complete(callback);
+      return;
+    }
     ports.give(this.#place);
     super.close(callback);
   }

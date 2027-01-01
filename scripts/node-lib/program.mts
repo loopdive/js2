@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the build asks about Node's modules before it puts one in a program (`src/node-library/library-text.ts`). */
 import { runInNewContext } from "node:vm";
+import { OUTPUT_MODULE } from "./output.mts";
 
 import type { LibraryFile, LibraryFiles } from "../../src/node-library/library-file.ts";
 import {
@@ -58,11 +59,29 @@ function answers(object: object, [name, ...rest]: readonly string[]): boolean {
   return value === undefined || answers(Object(value) as object, rest);
 }
 
+// Inspect Node's actual Writable instance only for reads the initial process object cannot answer.
+const inspectedOutputs = new WeakMap<LibraryFiles, object>();
+function outputMembers(library: LibraryFiles) {
+  let stream = inspectedOutputs.get(library);
+  if (!stream) {
+    const Stream = loadForInspection(library, OUTPUT_MODULE) as new (fd: number, options: object) => object;
+    stream = new Stream(1, { autoClose: false });
+    inspectedOutputs.set(library, stream);
+  }
+  return stream;
+}
+
 /** The members of `process` that `file` reads and js2's neither has nor declares absent. */
-export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, "process">): string[] {
-  const own = membersOf(library, "process");
+export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, "process">, streams = false): string[] {
+  const members = membersOf(library, "process");
   // Any name may be missing from the environment.
-  return file.process.filter((member) => !member.startsWith("env.") && !answers(own, member.split(".")));
+  return file.process.filter((member) => {
+    const path = member.split(".");
+    if (member.startsWith("env.") || answers(members, path)) return false;
+    return (
+      !streams || (path[0] !== "stdout" && path[0] !== "stderr") || !answers(outputMembers(library), path.slice(1))
+    );
+  });
 }
 
 /**

@@ -16,7 +16,7 @@ const { waitAsync, notify, exchange, compareExchange, load } = Atomics as unknow
 };
 
 /** The compiler writes these numbers of `src/shared/contracts/thread-host.ts` in front of this library. */
-declare const THREAD_QUESTION: Readonly<Record<"self" | "start" | "end" | "release" | "number", number>>;
+declare const THREAD_QUESTION: Readonly<Record<"self" | "start" | "startFile" | "end" | "release" | "number", number>>;
 declare const THREAD_PLACES: Readonly<Record<"ended" | "error" | "toThread" | "fromThread" | "left", number>>;
 declare const THREAD_RECORD_SIZE: number;
 
@@ -41,6 +41,20 @@ export const WORD = {
 /** A new block that is given back: with its two words in front, its size is a power of 2, so later ones fit there. */
 export const newBlock = (byteLength: number): SharedArrayBuffer =>
   new SharedArrayBuffer(2 ** Math.ceil(Math.log2(byteLength + 8)) - 8);
+
+/** The host copies this launch before returning. workerData stays on the structured clone channel. */
+export function startFile(record: number, launch: string): number {
+  const block = newBlock(4 + launch.length * 2);
+  new Int32Array(block, 0, 1)[0] = launch.length;
+  const units = new Uint16Array(block, 4);
+  for (let i = 0; i < launch.length; i++) units[i] = launch.charCodeAt(i);
+  const name = __js2wasm_shared_buffer_name(block);
+  try {
+    return __js2wasm_ask_threads(THREAD_QUESTION.startFile, record, name);
+  } finally {
+    ask.release(name);
+  }
+}
 
 /** Sends a clone of `value` by the word `index` of `record`, and takes the buffers of `transfer` from the caller. */
 export function send(record: Int32Array, index: number, value: unknown, transfer?: Iterable<unknown>): void {
@@ -93,6 +107,18 @@ const nobody = new Int32Array(new SharedArrayBuffer(4));
 
 /** Hands on the messages that arrive at one word, while it is open. */
 export class Inbox {
+  get #handles() {
+    return (
+      globalThis as {
+        __js2wasm_worker_threads?: {
+          __js2wasm_handles?: {
+            setHandleActive(handle: object, active: boolean): void;
+            complete(callback: () => void): void;
+          };
+        };
+      }
+    ).__js2wasm_worker_threads?.__js2wasm_handles;
+  }
   readonly #messages: number[] = [];
   #isOpen = false;
   #isAwaited = true;
@@ -117,11 +143,14 @@ export class Inbox {
   open(): void {
     if (this.#isOpen) return;
     this.#isOpen = true;
+    this.#handles?.setHandleActive(this, this.#isAwaited);
     this.#wait();
   }
 
   close(): void {
+    if (!this.#isOpen) return;
     this.#isOpen = false;
+    this.#handles?.setHandleActive(this, false);
     this.#waits++;
     notify(this.record, this.index);
   }
@@ -131,6 +160,7 @@ export class Inbox {
     if (this.#isAwaited === isAwaited) return;
     this.#isAwaited = isAwaited;
     if (!this.#isOpen) return;
+    this.#handles?.setHandleActive(this, isAwaited);
     this.#wait();
     notify(this.record, this.index);
   }
@@ -142,8 +172,12 @@ export class Inbox {
       hasMore || this.#messages.length
         ? waitAsync(nobody, 0, 0, AT_ONCE)
         : waitAsync(this.record, this.index, 0, this.#isAwaited ? LONG : Infinity);
-    Promise.resolve(value).then(() => {
+    const receive = () => {
       if (this.#waits === own) this.#receive();
+    };
+    Promise.resolve(value).then(() => {
+      if (this.#handles) this.#handles.complete(receive);
+      else receive();
     });
   }
 

@@ -83,16 +83,19 @@ function lazyExportsOf(node: ts.Node): LazyExports[] {
   return [{ name: name.text, members: members.elements.filter(ts.isStringLiteralLike).map(({ text }) => text) }];
 }
 
+export const moduleLoader = (standIn: boolean) => (standIn ? "requireBuiltin" : "require");
+
 export function libraryFacts(id: string, text: string, standIn = false): LibraryFile {
   const source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const loader = moduleLoader(standIn);
   const requires = new Map<string, boolean>();
   const bindings = new Map<string, { lazy: boolean; members: Set<string> }>();
   const members = { primordials: new Set<string>(), process: new Set<string>() };
   const options = new Set<string>();
   const lazyExports: LazyExports[] = [];
   const visit = (node: ts.Node, lazy: boolean, inBranch: boolean): void => {
-    if (isCallOf(node, "require")) {
-      const required = literalArgument(node, "require") ?? COMPUTED_SPECIFIER;
+    if (isCallOf(node, loader)) {
+      const required = literalArgument(node, loader) ?? COMPUTED_SPECIFIER;
       requires.set(required, lazy && requires.get(required) !== false);
     }
     const binding = literalArgument(node, "internalBinding");
@@ -158,6 +161,7 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
       "internal/url",
       [
         { asker: "url" },
+        { asker: "module" },
         { asker: "internal/blob", words: ["resolveObjectURL"] },
         // A Node script can use the global URL without importing the public module.
         { asker: "internal/url", words: ["createObjectURL", "revokeObjectURL"] },

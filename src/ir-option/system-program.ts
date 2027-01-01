@@ -36,11 +36,13 @@ export function systemModule(specifier: string): SystemModule | undefined {
 }
 
 /** What a command has of the module `specifier` by itself, undefined for a module of Node that it has not. */
-export function providedModule(specifier: string): ProvidedModule | undefined {
+export function providedModule(specifier: string, evaluation = false): ProvidedModule | undefined {
   const module = systemModule(specifier);
-  return (
-    module && { members: new Set(SYSTEM_MODULES[module]), objects: module === "process" ? STREAM_MEMBERS : undefined }
-  );
+  if (!module) return;
+  const members = new Set<string>(SYSTEM_MODULES[module]);
+  // The Node launcher consumes the private eval record before exposing these values.
+  if (evaluation && module === "process") for (const key of ["argv", "env"]) members.delete(key);
+  return { members, objects: module === "process" ? STREAM_MEMBERS : undefined };
 }
 
 /** The name that `node` takes out of the object it reads, or undefined where it does something else with it. */
@@ -198,7 +200,7 @@ function withoutSchemes(text: string, imports: ReadonlyMap<string, SystemModule>
 }
 
 /** `program` with the library, and its imports of the system's modules resolved to it. */
-export function joinSystem(program: JavaScriptProgram, use: SystemUse): JavaScriptProgram {
+export function joinSystem(program: JavaScriptProgram, use: SystemUse, evaluation = false): JavaScriptProgram {
   const { nameOf } = program;
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
@@ -212,7 +214,7 @@ export function joinSystem(program: JavaScriptProgram, use: SystemUse): JavaScri
     // Behind the program's own text, whose lines stay where they are.
     files[nameOf(file)] += `\nimport { ${PROCESS} as process } from "${systemFile("system")}";\n`;
   }
-  const texts = systemTexts(use.used, use.loaders);
+  const texts = systemTexts(use.used, use.loaders, evaluation);
   const imported = [...use.imports.values()].flatMap((imports) => [...imports.values()]);
   for (const module of new Set(["system", ...imported] as const)) files[systemFile(module)] = texts[module];
   return { ...program, files, resolutions };

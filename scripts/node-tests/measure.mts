@@ -8,6 +8,7 @@ import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { type Entry, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
 import { END, needsRandomHost } from "../node-lib/commonjs.mts";
+import { outputOf, type OutputSink } from "../node-lib/output.mts";
 import { NodeLibrary } from "../node-lib/lib-source.mts";
 import { decodeLibrary } from "../../src/compiler/program-library.ts";
 import { compileModulesOnLibrary, compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
@@ -105,12 +106,28 @@ function runTest(tools: Toolchain, result: CompileResult, lines: string[]): stri
 }
 
 /** Only a clean end can confirm a skip. A missing end or a reported error takes precedence. */
-export function endingOf(lines: readonly string[]): Pick<Observation, "ending" | "skipped"> {
-  const end = lines.findLast((line) => line.startsWith(END));
+export function endingOf(lines: readonly string[], output?: OutputSink): Pick<Observation, "ending" | "skipped"> {
+  const stdout: Buffer[] = [];
+  let end: string | undefined;
+  let skipped: string | undefined;
+  for (const line of lines) {
+    const record = outputOf(line);
+    if (record) {
+      if (record.fd === 1) stdout.push(record.bytes);
+      output?.(record.fd, record.bytes);
+    } else if (line.startsWith(END)) end = line;
+    else if (line.startsWith("1..0 # Skipped")) skipped ??= line;
+  }
   if (end === undefined) return { ending: "the program did not come to its end" };
   const ending = JSON.parse(end.slice(END.length)) as string | null;
   if (ending !== null) return { ending };
-  return { skipped: lines.find((line) => line.startsWith("1..0 # Skipped")) };
+  // A TAP plan can span writes. Only the launcher's own line may certify completion.
+  if (!skipped && stdout.length)
+    skipped = Buffer.concat(stdout)
+      .toString()
+      .split(/\r?\n/)
+      .find((line) => line.startsWith("1..0 # Skipped"));
+  return { skipped };
 }
 
 /**
@@ -123,6 +140,7 @@ export async function measureFile(
   file: string,
   enter: (phase: Phase) => void,
   library?: StoredLibrary,
+  output?: OutputSink,
 ): Promise<object> {
   const path = join(checkout, "test", file);
   const flags = flagsOf(readFileSync(path, "utf8"));
@@ -151,6 +169,6 @@ export async function measureFile(
   const lines: string[] = [];
   const thrown = runTest(tools, compiled, lines);
   if (thrown !== undefined) return { ...row({ thrown, unverified }), compileMs };
-  const ending = launched ? endingOf(lines) : {};
+  const ending = launched ? endingOf(lines, output) : {};
   return { ...row({ ...ending, unverified: [...unverified, ...rejectedSources(sources)] }), compileMs };
 }
