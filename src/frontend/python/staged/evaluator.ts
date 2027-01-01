@@ -440,8 +440,10 @@ export class Evaluator {
     try {
       return run();
     } catch (error) {
-      // Errors from user callbacks must survive a library frame (e.g. a descriptor's getter).
-      if (error instanceof Raised && !error.value) {
+      // A Python exception may carry constructor arguments until its first handler
+      // materializes it (e.g. a codec error inside os.stat). Keep rejecting bare
+      // evaluator diagnostics unless they came from a user callback.
+      if (error instanceof Raised && !error.value && !error.args) {
         if (!file.isLibrary && this.files.at(-2)?.isLibrary) this.callbackErrors.add(error);
         if (file.isLibrary && !this.callbackErrors.has(error)) refuse(error.text, at);
       }
