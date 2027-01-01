@@ -15,16 +15,20 @@ const offer = "define available_externally hidden fastcc i32 @fn_read.0()";
 // A large definition separates the helper and its two callers. The global and
 // fallback must remain unique even when the branch is inlined across units.
 async function fixture() {
+  const reader = (name: string) => `(func $${name} (result i32)
+      (if (result i32) (global.get $n)
+        (then (i32.add (global.get $n) (i32.load8_u (i32.const 0))))
+        (else (call $${name}_fallback))))`;
+  const calls = "(drop (call $read)) (drop (call $peer))";
   const wasm = await assemble(`(module
     (memory 1)
     (global $n (mut i32) (i32.const 5))
-    (func $fallback (result i32) i32.const 3)
-    (func $read (result i32)
-      (if (result i32) (global.get $n)
-        (then (i32.add (global.get $n) (i32.load8_u (i32.const 0))))
-        (else (call $fallback))))
-    (func $huge ${"(drop (call $read))".repeat(220)})
-    (func $cold (result i32) ${"(drop (call $read))".repeat(180)} (call $read))
+    (func $read_fallback (result i32) i32.const 3)
+    (func $peer_fallback (result i32) i32.const 4)
+    ${reader("read")}
+    ${reader("peer")}
+    (func $huge ${calls.repeat(220)})
+    (func $cold (result i32) ${calls.repeat(180)} (call $read))
     (func $main (export "_start")
       (if (i32.ne (call $read) (i32.const 5)) (then unreachable))
       (i32.store8 (i32.const 0) (i32.const 7))
@@ -45,7 +49,10 @@ it("trains and runs a split executable and preserves writes to globals and memor
       const file = join(folder, "training.profraw");
       const source = readFileSync(join(folder, "program-2.ll"), "utf8");
       expect(source).toContain(offer);
-      expect(source).toContain("declare hidden fastcc i32 @fn_fallback.0");
+      // The optimized profile can omit a peer that LLVM already inlined.
+      expect(source).toContain("define available_externally hidden fastcc i32 @fn_peer.0()");
+      expect(source).not.toContain("@fn_peer.0() noinline");
+      expect(source).toContain("declare hidden fastcc i32 @fn_read_fallback.0");
       expect(source.match(/@fn_read\.0\(\) noinline/g)).toHaveLength(181);
       execFileSync(exe, [], {
         env: { ...process.env, LLVM_PROFILE_FILE: file },
@@ -72,6 +79,8 @@ it("does not change quick or data units, stale pairs, untrained builds or small 
   const current = parts([edge]);
   // (#10713) A body this short is offered without weights too, at every site.
   expect(base["program-2.ll"]).toContain(offer);
+  expect(base["program-2.ll"]).toContain("declare hidden fastcc i32 @fn_peer_fallback.0");
+  expect(current["program-2.ll"]!.replaceAll("@fn_read.0() noinline", "@fn_read.0()")).toBe(base["program-2.ll"]);
   expect(base["program-2.ll"]).not.toContain(" noinline");
   expect(current["program-2.ll"]).toContain(offer);
   expect(Object.keys(base).filter((file) => current[file] !== base[file])).toEqual(["program-2.ll"]);
@@ -163,6 +172,8 @@ it("keeps a group indivisible if it would exceed the copy budget", () => {
   };
   const apply = trainedImports([{ caller: "main", callee: "f", weight: 1 }], new Map([["@f", helper]]), new Map());
   const call = "  call fastcc i32 @f()\n";
+  // A local definition is absent from both sets of external imports.
+  expect(apply(new Map(), new Set(["@main", "@f"]), new Map([["@f", 1]]), [call, helper.body])).toBeUndefined();
   const input = new Map([["@f", "declare hidden " + helper.head]]);
   const from = (hot: number) =>
     apply(input, new Set(["@main", "@cold"]), new Map([["@f", 40000]]), [call.repeat(hot), call.repeat(40000 - hot)]);
