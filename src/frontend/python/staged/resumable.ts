@@ -214,7 +214,7 @@ function* collect(machine: Machine, outer: Scope, at: Comp, initial: Value): Ste
       const item = yield* resolving(machine, scope, at.element);
       if (at.result === "generator") yield { kind: "yield", value: item };
       else if (at.result === "list") values.push(item);
-      else enter(mapping, key ?? item, key ? item : NONE, at);
+      else enter(mapping, key ?? item, key ? item : NONE, at, run);
       return;
     }
     const source = index === 0 ? initial : yield* resolving(machine, scope, clause.iterable);

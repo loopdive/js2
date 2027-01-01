@@ -4,7 +4,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   occurrenceAt,
-  occurrenceBuffer,
   type NativeStringValueBuffer,
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
@@ -75,19 +74,22 @@ function definitionsOfOwner(
   const occurrences: number[] = [];
   let highest = -1;
   // Neighbouring instructions share their buffer, so the buffer is asked once per run of them.
-  let buffer: NativeStringValueBuffer | undefined,
+  const { bufferIndices, instructionIndices } = demands.occurrences;
+  let bufferIndex: number | undefined,
+    instructions: readonly IrInstr[] = [],
     selected = false;
   const range = index.ranges.get(unit)!;
   const start = view === "program" ? range.start : range.projection;
   const end = view === "program" ? range.projection : range.end;
   for (let occurrence = start; occurrence < end; occurrence++) {
-    const next = occurrenceBuffer(demands, occurrence);
-    if (next !== buffer) {
-      buffer = next;
+    const next = bufferIndices.at(occurrence)!;
+    if (next !== bufferIndex) {
+      const buffer = demands.buffers.at((bufferIndex = next))!;
+      instructions = buffer.instructions;
       selected = nativeValueBufferSelected(index, buffer, representation);
     }
     if (!selected) continue;
-    const { result } = buffer.instructions[demands.occurrences.instructionIndices[occurrence]!]!;
+    const { result } = instructions[instructionIndices.at(occurrence)!]!;
     if (result === null) continue;
     values.push(result);
     occurrences.push(occurrence);

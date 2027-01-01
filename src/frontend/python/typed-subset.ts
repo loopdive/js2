@@ -37,7 +37,7 @@ export function requireExceptionClass(definition: ClassDefinition): void {
 }
 
 function requireMember(statement: Statement): void {
-  if (statement.kind === "function" && !statement.parameters.length)
+  if (statement.kind === "function" && !statement.isStatic && !statement.parameters.length)
     refuse(`the method '${statement.name}' needs a parameter for the instance`, statement);
   if (statement.kind === "assign") refuse("a value of the class itself is not supported", statement);
   const isMember = ["function", "declaration", "pass"].includes(statement.kind);

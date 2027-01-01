@@ -39,6 +39,11 @@ export interface ObjectFindResources extends ObjectKeyResources {
 const hashBits = (): NeutralInstr[] => [i32Const(~NAME_HASH.computed), { op: "i32.and" }];
 const mixCodeUnit = (): NeutralInstr[] => [{ op: "i32.xor" }, i32Const(NAME_HASH.prime), { op: "i32.mul" }];
 
+/** Hash the Symbol on the stack before masking for the current table capacity. */
+export function objectSymbolHash(type: TypeHandle): NeutralInstr[] {
+  return [{ op: "record.get", type, field: 0 }, { op: "i64.extend_i32_u" }, ...foldWide, ...hashBits()];
+}
+
 /** Preserve both cached-hash mutations and the native-first no-Symbol stack shape. */
 export function buildObjectHashBody(resources: ObjectHashResources): NeutralInstr[] {
   const {
@@ -74,10 +79,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
             then: [
               { op: "local.get", index: 7 },
               { op: "object.as", type: symbolTypeIdx },
-              { op: "record.get", type: symbolTypeIdx, field: 0 }, // $Symbol.id
-              { op: "i64.extend_i32_u" },
-              ...foldWide,
-              ...hashBits(),
+              ...objectSymbolHash(symbolTypeIdx),
               { op: "return" },
             ],
           },

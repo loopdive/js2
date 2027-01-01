@@ -84,7 +84,7 @@ describe("native ref cells through actual source closure lowering", () => {
                 });
         const actualAllocations = issued.refCellAllocations.map((row) => {
           const occurrence = occurrenceAt(issued.demands, row.occurrence)!,
-            region = issued.demands.buffers[occurrence.bufferIndex]!;
+            region = issued.demands.buffers.at(occurrence.bufferIndex)!;
           expect(region.root.kind).toBe("block");
           expect(row.ownerUnitId).toBe(region.ownerUnitId);
           expect(row.rawAllocationId).toBe(occurrence.instruction.alloc);

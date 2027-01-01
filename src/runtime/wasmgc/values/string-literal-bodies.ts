@@ -101,13 +101,13 @@ export function selectNativeStringLiteral(
 
 /**
  * Literal bodies hold one instruction per code unit until the backend can store the text.
- * Share the common byte values, including offsets and lengths, without retaining unbounded
- * hashes or source text. A position, when needed, belongs to a copy (atPosition).
+ * Share those of code units, which offsets and lengths use too, without retaining unbounded hashes or source text.
+ * (#10868) A Unicode table in a program has millions of them. A position, when needed, belongs to a copy (atPosition).
  */
 const immutableI32 = (value: number) => Object.freeze({ op: "i32.const" as const, value });
-const literalBytes = Array.from({ length: 256 }, (_, value) => immutableI32(value));
+const codeUnits = new Array<ReturnType<typeof immutableI32> | undefined>(2 ** 16);
 const literalI32 = (value: number) =>
-  value >= 0 && value < literalBytes.length ? literalBytes[value]! : immutableI32(value);
+  value >= 0 && value < codeUnits.length ? (codeUnits[value] ??= immutableI32(value)) : immutableI32(value);
 
 /** Raw immutable-global initializer for an i16-backed native literal. */
 export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, value: string): NeutralInstr[] {
@@ -165,7 +165,7 @@ export function withPlaceForHash(
 function utf8StringLiteralInstrs(layout: NativeStringLayout, value: string): NeutralInstr[] {
   const bytes = utf8Encode(value);
   const instrs: NeutralInstr[] = [literalI32(value.length), literalI32(bytes.length), literalI32(0)];
-  for (const byte of bytes) instrs.push(literalBytes[byte]!);
+  for (const byte of bytes) instrs.push(literalI32(byte));
   instrs.push(
     { op: "sequence.new_fixed", type: layout.utf8StrDataTypeIdx, length: bytes.length },
     { op: "record.new", type: layout.utf8StrTypeIdx },

@@ -234,7 +234,7 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   for (const { bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const declaration = irNumberConversionCallableDeclaration(call.target);
     if (!declaration) continue;
-    const region = demands.buffers[bufferIndex]!;
+    const region = demands.buffers.at(bufferIndex)!;
     let pair = calls.get(region.ownerUnitId);
     if (!pair) calls.set(region.ownerUnitId, (pair = { program: [], projection: [] }));
     pair[region.view].push({ call, declaration });

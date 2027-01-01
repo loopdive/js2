@@ -55,6 +55,7 @@ export function reserveSourceObjectParts(
     plain && {
       functions: Object.values(plain.functions),
       types: plain.types,
+      globals: Object.values(plain.globals),
       serves: [["js.object.json-plain-text", plain.functions.text]],
       fill: (numberToString) => {
         if (!numberToString) throw new Error("native source objects: the JSON writer requires the number formatter");
