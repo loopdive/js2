@@ -48,7 +48,7 @@ describe("#9151 arrays of instances", () => {
   it.each([
     ["a store under a key that may be null", "var k = null; if (!k) k = 0; var a = [1]; a[k] = 2; a[0];"],
     ["a store of what may be no length", "var a = [1]; a.length = '0'; a[0];"],
-    ["an array spread into one that is used in other ways", "var a = [1]; [...a].reverse(); a[0];"],
+    ["an array spread into one that is used in other ways", "var a = [1]; [...a].toReversed(); a[0];"],
     ["a spread argument of push", "var a = [1]; a.push(...[2]); a[0];"],
     ["a push that is no call", "var a = [1]; var f = a.push; a[0];"],
     ["an array in a literal that is no such array", "var a = [1]; [a].reverse(); a[0];"],

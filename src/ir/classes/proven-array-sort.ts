@@ -11,13 +11,13 @@ import { newSlot } from "../lowering/slots.js";
 import { functionGiven } from "./proven-array-callbacks.js";
 import { type ArrayElements, arrayElements, optionalNumbers, setElement } from "./proven-array-elements.js";
 import { when } from "./proven-array-forms.js";
-import { number, numberKey, word } from "./proven-array-keys.js";
+import { number, placeKey, word } from "./proven-array-keys.js";
 import { growingVector } from "./proven-array-making.js";
 import { textOr } from "./proven-array-texts.js";
 import { growingArray } from "./proven-array-views.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArrayCall } from "./sealed-facts.js";
-import { F64, I32, type SealedShapes } from "./sealed-shapes.js";
+import { I32, type SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
 
 /** `a.sort(…)`. The comparison function can change the array: the elements are stored once it has run for the last time. */
@@ -36,10 +36,9 @@ export function sortArray(
   const elements = known.elements === "int32" ? optionalNumbers(builder) : arrayElements(builder, known, shapes);
   const { type, loaded, stored, from, isHole, hole } = elements;
   const length = builder.emitUnary("i32.trunc_sat_f64_u", array.length(), I32);
-  const keyOf = (place: IrValueId) => numberKey(builder, builder.emitUnary("f64.convert_i32_s", place, F64));
   const eachPresent = (start: IrValueId, then: (place: IrValueId, content: IrValueId) => void) =>
     placeLoop(builder, start, length, (place) => {
-      const content = array.read(keyOf(place));
+      const content = array.read(placeKey(builder, place));
       when(builder, builder.emitUnary("i32.eqz", isHole(content), I32), () => then(place, content));
     });
   const places = () => declarePlace(builder, "__present", word(builder, 0));
@@ -57,9 +56,9 @@ export function sortArray(
     after(from(loaded(left)), from(loaded(right))),
   );
   placeLoop(builder, word(builder, 0), count, (place) =>
-    array.write(keyOf(place), loaded(builder.emitVecGet(sorted, place, type, IN_BOUNDS))),
+    array.write(placeKey(builder, place), loaded(builder.emitVecGet(sorted, place, type, IN_BOUNDS))),
   );
-  eachPresent(count, (place) => array.write(keyOf(place), hole()));
+  eachPresent(count, (place) => array.write(placeKey(builder, place), hole()));
   return receiver;
 }
 

@@ -3,6 +3,7 @@
  * (#9115, #9151) The keys and the lengths of a proven array (`proven-array-forms.ts`): which of them the vector has, and
  * which only the second array can have.
  */
+import { emitRelativePlace } from "../array-methods/relative-index.js";
 import { emitIsExactIndex } from "../arrays/array-element-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -52,6 +53,10 @@ export function numberKey(builder: IrFunctionBuilder, key: IrValueId): ElementKe
   return { number: key, generic };
 }
 
+/** The key of an i32 index. */
+export const placeKey = (builder: IrFunctionBuilder, place: IrValueId): ElementKey =>
+  numberKey(builder, builder.emitUnary("f64.convert_i32_s", place, F64));
+
 export const isNumberAlone = (builder: IrFunctionBuilder, value: IrValueId): boolean =>
   builder.typeOf(builder.boxOperand(value) ?? value).kind !== "dynamic";
 
@@ -67,3 +72,12 @@ export function elementKey(builder: IrFunctionBuilder, value: IrValueId): Elemen
 
 export const lengthKey = (builder: IrFunctionBuilder): IrValueId =>
   builder.emitBox(builder.emitStringConst("length"), irDynamic(JS_TAG_IDS.String));
+
+/** The places from the first to the second of `bounds`, as `slice` reads them: all of the `length`, where none is given. */
+export function relativeRange(builder: IrFunctionBuilder, bounds: readonly IrValueId[], length: IrValueId) {
+  const [start = number(builder, 0), end = length] = bounds.map((bound) => {
+    const from = emitRelativePlace(builder, bound, () => length);
+    return builder.emitSelect(builder.emitBinary("f64.lt", from, length, I32), from, length, F64);
+  });
+  return { start, end };
+}

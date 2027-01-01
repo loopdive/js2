@@ -106,15 +106,19 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   if (uses.areAll || inheritsIndexes(flow)) accepted.clear();
   uses.others.forEach(refuse);
   for (const [array, kind] of accepted) if (kind.form === "typed" && typedArrays.needsProperties(array)) refuse(array);
-  // These methods pass a hole over, and nothing tells one from undefined here.
   const mayLack = (array: AbstractObject): boolean =>
     uses.shortened.has(array) || array.indexed().types.has("undefined");
   const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
   const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
-  for (const on of uses.skipped) if (isLacking(on)) objectsOf(on).forEach(refuse);
   // The console shows which of the two an element is, and so does the length of an array that gets shorter in between.
   const tellsHoles = (array: AbstractObject): boolean => printed.has(array) || uses.shortened.has(array);
-  for (const on of uses.sorted) if (isLacking(on) && objectsOf(on).some(tellsHoles)) objectsOf(on).forEach(refuse);
+  const refuseLacking = (values: readonly Known[], tells: (array: AbstractObject) => boolean): void => {
+    for (const on of values) if (isLacking(on) && objectsOf(on).some(tells)) objectsOf(on).forEach(refuse);
+  };
+  // Those methods pass a hole over, and nothing tells one from undefined here.
+  refuseLacking(uses.skipped, () => true);
+  refuseLacking(uses.sorted, tellsHoles);
+  refuseLacking(uses.moved, (array) => printed.has(array));
   const setAll = (arrays: readonly AbstractObject[], kind: ArrayKind | undefined): void => {
     for (const array of arrays) {
       if (kind) accepted.set(array, kind);
