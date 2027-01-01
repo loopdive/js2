@@ -215,7 +215,7 @@ jobs:
         run: |
           rc=0
           # shellcheck disable=SC2086 # a list of paths
-          git diff --quiet HEAD^1 HEAD -- src $MEASURES || rc=$?
+          git diff --quiet HEAD^1 HEAD -- src packages $MEASURES || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           echo "run=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
@@ -364,6 +364,14 @@ jobs:
         # PRs never edit scripts/import-cycles-baseline.json, which is the
         # post-merge low-water mark and the no-git fallback only.
         run: pnpm run check:import-cycles
+
+      - name: Imports between packages (#10820)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
+        # Fails on an import between this repository's packages that their
+        # manifests do not allow: a package the importer does not list, a
+        # module its package does not export, or a path where the importer can
+        # name the package. Not a ratchet and without a grant.
+        run: pnpm run check:package-imports
 
       - name: Flat-directory budget (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
@@ -770,7 +778,7 @@ jobs:
         id: compiler
         run: |
           rc=0
-          git diff --quiet HEAD^1 HEAD -- src || rc=$?
+          git diff --quiet HEAD^1 HEAD -- src packages || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           echo "run=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - if: steps.compiler.outputs.run == 'true'

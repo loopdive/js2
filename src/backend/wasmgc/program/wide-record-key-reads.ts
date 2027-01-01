@@ -24,7 +24,7 @@ import {
   placeAccess,
   type PlacedAccess,
 } from "./wide-record-places.js";
-import { firstTableRead, tableKeyRead } from "./wide-record-tables.js";
+import { firstTableRead, tableKeyRead, type TableRead } from "./wide-record-tables.js";
 
 /**
  * A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. A probe
@@ -50,8 +50,8 @@ function recordAbsence(d: WideLayout, first: number, { owner, shape }: { owner: 
 }
 
 /** (object, key, place): Get of a literal key. */
-function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = false): WasmFunction<NeutralInstr> {
-  const table = firstTableRead(d, KEY_PLACE, method);
+function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, kind: TableRead): WasmFunction<NeutralInstr> {
+  const table = firstTableRead(d, KEY_PLACE, kind);
   const first = KEY_PLACE + 1 + table.locals.length;
   const { at, locals } = localSlotTable(first, {
     owner: { name: "wide", type: nullableRef(d.record) },
@@ -60,7 +60,7 @@ function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = fa
   const rows = cachedRows(d, KEY_PLACE, first + locals.length, at);
   const absence = recordAbsence(d, first + locals.length + rows.locals.length, at);
   return {
-    name: method ? "__read_collection_method" : "__read_wide_key",
+    name: kind === "collection" ? "__read_collection_method" : "__read_wide_key",
     typeIdx,
     exported: false,
     locals: [...table.locals, ...locals, ...rows.locals, ...(absence?.locals ?? [])],
@@ -131,14 +131,14 @@ export const placedRead = (
 ): PlacedAccess => ({
   kind: "read",
   index,
-  withPlace: append(wideKeyReader(d, type, slow)),
+  withPlace: append(wideKeyReader(d, type, slow, kind === "probe" ? "probe" : "get")),
   replacesLast: kind !== "probe",
   takes: () => true,
   variant: {
     takes: (name) =>
       (d.arrays?.prototype !== undefined && arrayMethodNames.has(name)) ||
       (!!d.collectionSizes && (collectionMethods.has(name) || (name === "size" && d.collectionSizes.length > 0))),
-    emit: () => wideKeyReader(d, type, slow, true),
+    emit: () => wideKeyReader(d, type, slow, "collection"),
   },
   keyOf: (code) => (row, start) => {
     const [object, key, last] = [row - 3, row - 2, row - 1];

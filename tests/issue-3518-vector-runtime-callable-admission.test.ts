@@ -141,9 +141,9 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the ten runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the eleven runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(10);
+    expect(Object.keys(canonical)).toHaveLength(11);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });
@@ -153,6 +153,7 @@ describe("complete canonical vector identity relocation", () => {
       const type: IrType = { kind: "val", val: { kind } };
       expect(canonical.irVecElemSetSymbol(type)).toBe(`__ir_vec_elem_set_${kind}`);
       expect(canonical.irVecNewSizedSymbol(type)).toBe(`__ir_vec_new_sized_${kind}`);
+      expect(canonical.irVecNewFilledSymbol(type)).toBe(`__ir_vec_new_filled_${kind}`);
     },
   );
 });
@@ -333,30 +334,34 @@ describe("one closed vector declaration and exact occurrences", () => {
 describe("exact vector provider and explicit independent manifest demand", () => {
   it("pins the complete dependency-free provider and standalone policy without native strings", () => {
     const symbols: Record<string, string> = {
+      // (#10720) i32: arrays whose numbers are mostly int32s, (#10837) instance: arrays of instances
       "elem-set.f64": "__ir_vec_elem_set_f64",
       "elem-set.externref": SYMBOL,
-      // (#10720) arrays whose numbers are mostly int32s
       "elem-set.i32": "__ir_vec_elem_set_i32",
+      "elem-set.instance": "__ir_vec_elem_set_instance",
       // (#8666) a push while there is room
       "append.f64": "__ir_vec_append_f64",
-      // (#8537) the methods of a number vector that touch a range of it
+      // (#8537) the methods that touch a range of a vector
       "slice.f64": "__ir_vec_slice_f64",
       "slice.externref": "__ir_vec_slice_externref",
       "slice.i32": "__ir_vec_slice_i32",
-      "fill.i32": "__ir_vec_fill_i32",
+      "slice.instance": "__ir_vec_slice_instance",
       "fill.f64": "__ir_vec_fill_f64",
-      "reverse.f64": "__ir_vec_reverse_f64",
       "fill.externref": "__ir_vec_fill_externref",
+      "fill.i32": "__ir_vec_fill_i32",
+      "fill.instance": "__ir_vec_fill_instance",
+      "reverse.f64": "__ir_vec_reverse_f64",
+      // (#10959) what `new Array(n)` makes
+      "new-filled.f64": "__ir_vec_new_filled_f64",
+      "new-filled.externref": "__ir_vec_new_filled_externref",
+      "new-filled.i32": "__ir_vec_new_filled_i32",
+      "new-filled.instance": "__ir_vec_new_filled_instance",
       // (#9091) the zeros of a typed array
       "new-typed.i8": "__ir_typed_array_new_i8",
       "new-typed.i16": "__ir_typed_array_new_i16",
       "new-typed.i32": "__ir_typed_array_new_i32",
       "new-typed.f32": "__ir_typed_array_new_f32",
       "new-typed.f64": "__ir_typed_array_new_f64",
-      // (#10837) arrays of instances
-      "elem-set.instance": "__ir_vec_elem_set_instance",
-      "slice.instance": "__ir_vec_slice_instance",
-      "fill.instance": "__ir_vec_fill_instance",
     };
     const features = Object.keys(symbols).map((callable) => `js.vector.${callable}`);
     expect([...VECTOR_CALLABLE_RUNTIME_FEATURES].sort()).toEqual([...features].sort());

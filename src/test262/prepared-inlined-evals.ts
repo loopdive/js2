@@ -190,7 +190,7 @@ export function withWrittenForms(
   const formEdits = (source: ts.SourceFile): readonly TextEdit[] => [
     // A function's frame starts before a class that is its first statement. The functions of other texts get none.
     ...(isOnlyScript && literalFunctionTexts(source).length === 0
-      ? callerFrameEdits(source, checkerOracleOf(names))
+      ? callerFrameEdits(source, (name) => checkerOracleOf(names).valueDeclarationOf(name))
  : []),
     ...autoAccessorEdits(source, names),
     ...classDeclarationEdits(source, names),

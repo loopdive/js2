@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#10771) Functions that run once at most, since a parameter of a helper lets no second call through. This is how a
- * bundler runs a module where the program first asks for it:
+ * (#10808) Functions that run once at most: one call that runs once itself calls them, or (#10771) a parameter of a
+ * helper lets no second call through. This is how a bundler runs a module where the program first asks for it:
  *
  *     var commonJS = (run, module) => () => module || run((module = { exports: {} }).exports, module), module.exports;
  *     var load = commonJS((exports) => { … });
@@ -75,14 +75,31 @@ export class SingleRuns {
 
   /** Whether `fn` runs once at most. More code can still turn out to call it, so the answer is found when it is asked for. */
   has(fn: ts.Node): boolean {
-    const [call, ...others] = this.evaluation.flow.functions.callersOf(fn);
-    if (!call || others.length > 0 || !api.isCallExpression(call) || this.#asked.has(fn)) return false;
-    const latch = this.#latchOf(call);
-    if (!latch) return false;
+    if (this.#asked.has(fn)) return false;
     this.#asked.add(fn);
-    const hasOne = this.#hasOneLatch(fn, call, latch);
+    const runsOnce = this.#hasOneCall(fn) || this.#isBehindLatch(fn);
     this.#asked.delete(fn);
-    return hasOne && latch.openings.every((each) => this.#endsFile(each, new Set()));
+    return runsOnce;
+  }
+
+  /** (#10808) Whether one call runs `fn` and nothing else, and runs once itself. */
+  #hasOneCall(fn: ts.Node): boolean {
+    const { flow } = this.evaluation;
+    if (!isFunction(fn) || suspends(fn)) return false;
+    const call = this.#onlyCallOf(fn);
+    return call !== undefined && flow.functions.isOnlyCallee(call, fn) && flow.isOnlyOne(call);
+  }
+
+  #isBehindLatch(fn: ts.Node): boolean {
+    const call = this.#onlyCallOf(fn);
+    const latch = call && this.#latchOf(call);
+    if (!latch || !this.#hasOneLatch(fn, call, latch)) return false;
+    return latch.openings.every((each) => this.#endsFile(each, new Set()));
+  }
+
+  #onlyCallOf(fn: ts.Node): ts.CallExpression | undefined {
+    const [call, ...others] = this.evaluation.flow.functions.callersOf(fn);
+    return call && others.length === 0 && api.isCallExpression(call) ? call : undefined;
   }
 
   /** Whether `call` finds `fn` in one run of the helper alone, which runs once. */

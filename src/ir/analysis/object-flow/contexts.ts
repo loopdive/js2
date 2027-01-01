@@ -10,16 +10,7 @@ import { isInside } from "../loop-shape.js";
 import { Fact, type Growth } from "./facts.js";
 import type { AbstractObject, Key } from "./objects.js";
 import type { FunctionNode } from "./source-index.js";
-import {
-  callInPlace,
-  codeAround,
-  isOnlyCalledInPlace,
-  runsApart,
-  runsInOrder,
-  statementAtTop,
-  type Turn,
-  turnOf,
-} from "./start-up.js";
+import { callInPlace, codeAround, runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** Code that is walked apart from its other runs, and what it means in this one. */
 interface Run {
@@ -226,7 +217,9 @@ export class Contexts {
         }
         return runs.isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, runs));
       }
-      if (runsApart(at) && !(isOnlyCalledInPlace(at) && runsInOrder(at.body))) return runs.isCodeRunOnce(at);
+      // These run with what is around the class.
+      if (api.isComputedPropertyName(at) || api.isDecorator(at)) at = at.parent;
+      else if (runsApart(at)) return runs.isCodeRunOnce(at);
     }
     return true;
   }

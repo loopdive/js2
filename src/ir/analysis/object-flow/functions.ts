@@ -96,8 +96,12 @@ export class Functions {
   /** The function that `new` was called on, for each object that the file makes. */
   readonly #makers = new Map<AbstractObject, AbstractObject>();
   readonly #callers = new Map<ts.Node, Set<ts.Node>>();
-  /** The classes whose parents are making an object: `P = class extends P {}` joins a class with its own parent. */
-  readonly #inParents = new Set<ts.ClassLikeDeclaration>();
+  /**
+   * The classes that the way from one class to its parents has met, by their results, each with the object that is being
+   * made: `P = class extends P {}` joins a class with its own parent. (#10933) Another call of the code around a class
+   * (`Mix(Mix(Base))`) makes one with another result. Each counts once for an object, however many ways lead to it.
+   */
+  readonly #inParents = new Map<Known, { readonly self: Known; isOpen: boolean }>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
@@ -288,13 +292,17 @@ export class Functions {
 
   /** `super(…)`, or what a derived class without a constructor does: gives the objects that a parent returns itself. */
   constructParent(node: ts.ClassLikeDeclaration, self: Known, args: Arguments, at: ts.Node): Known {
-    if (this.#inParents.has(node)) return this.activation(node).result;
-    this.#inParents.add(node);
+    const { result, self: made } = this.activation(node);
+    const earlier = this.#inParents.get(result);
+    if (earlier?.isOpen || earlier?.self === self) return result;
+    const isFirst = this.#inParents.size === 0;
+    const met = { self, isOpen: true };
+    this.#inParents.set(result, met);
     const { prototypes } = this.flow.madeAt(node, "function")!;
     const results = objectsOf(prototypes).map(({ code }) => code?.construct?.(self, args, at) ?? NONE);
     if (prototypes.open) this.flow.outside.call(self, args);
-    this.#inParents.delete(node);
-    const { result, self: made } = this.activation(node);
+    met.isOpen = false;
+    if (isFirst) this.#inParents.clear();
     // (#10715) An unknown parent can return any object, also one that the file knows.
     result.add(join(objectPart(join(...results)), prototypes.open ? this.flow.outside.anything : NONE));
     // It gets the fields of the class.

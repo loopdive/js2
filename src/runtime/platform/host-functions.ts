@@ -8,6 +8,7 @@ import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+import { changeBody } from "../../wasm/physical/stored-body.js";
 import { importCount, physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { localGet } from "../wasmgc/values/emit-idioms.js";
 
@@ -62,7 +63,7 @@ export function importHostFunctions(module: PhysicalModuleStorage, hosts: readon
   module.imports.push(...imports);
   const shift = liveFunctionShifter(first, hosts.length);
   const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, first) ? handle + hosts.length : handle);
-  for (const { body } of module.functions) shift(body);
+  for (const fn of module.functions) changeBody(fn, shift);
   for (const { init } of module.globals) shift(init);
   if (module.startFuncIdx !== undefined) module.startFuncIdx = moved(module.startFuncIdx);
   module.elements = module.elements.map((row) => ({ ...row, funcIndices: row.funcIndices.map(moved) }));

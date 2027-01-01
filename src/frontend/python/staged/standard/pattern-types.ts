@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Value and sequence types used by structural patterns and ordinary Python code. */
+import { ENUM_NAMESPACE, ENUM_LOOKUP, ENUM_NEXT, FLAG_NEXT } from "../../../../stdlib/generated/python-enum.js";
 import { ENUM_CONVERT } from "../../../../stdlib/generated/python-introspection.js";
 import { ENUM_METHODS } from "../../../../stdlib/generated/python-collections.js";
 
@@ -7,25 +8,86 @@ export const ENUM = `
 import _staged
 
 import sys
+${ENUM_NAMESPACE}
+def _lookup_member(cls, value):
+    try:
+        return cls._value2member_map_.get(value)
+    except TypeError:
+        for member in cls._member_map_.values():
+            if member._value_ == value:
+                return member
+
+def _enum_body(meta, name, bases, namespace):
+    if not isinstance(namespace, EnumDict):
+        # _simple_enum receives an already executed class. Plain constants
+        # need no class-body hooks. Replay richer declarations in EnumDict.
+        members = []
+        for key, value in namespace.items():
+            if key.startswith('_') and key.endswith('_') and key != '_ignore_':
+                continue
+            if type(value) not in (int, str, bytes, float) or key.startswith('_'):
+                prepared = meta.__prepare__(name, bases)
+                prepared.update(namespace)
+                namespace = prepared
+                break
+            members.append(key)
+        else:
+            return namespace.copy(), members
+    return dict(namespace.items()), namespace.member_names
+
+def _enum_member(cls, key, value, factory):
+    if factory:
+        args = value if isinstance(value, tuple) else (value,)
+        member = factory(cls, *args)
+        if not hasattr(member, "_value_"):
+            member._value_ = value
+        value = member._value_
+    canonical = _lookup_member(cls, value)
+    if canonical is not None:
+        return canonical
+    if not factory:
+        member = _staged.enum_member(cls, value)
+        member._value_ = value
+    member._name_ = key
+    try:
+        cls._value2member_map_[value] = member
+    except TypeError:
+        pass
+    return member
+
 class EnumType(type):
 ${ENUM_CONVERT}
+${ENUM_LOOKUP}
+    @classmethod
+    def __prepare__(meta, name, bases):
+        namespace = EnumDict(name)
+        for base in bases:
+            if isinstance(base, EnumType):
+                if base._member_names_:
+                    raise TypeError(f"<enum '{name}'> cannot extend {base!r}")
+                namespace["_generate_next_value_"] = base._generate_next_value_
+        return namespace
+
     def __new__(meta, name, bases, namespace):
-        cls = type.__new__(meta, name, bases, namespace)
+        body, members = _enum_body(meta, name, bases, namespace)
+        for key in body.pop("_ignore_", []):
+            body.pop(key, None)
+        generate = body.get("_generate_next_value_")
+        if generate is not None and not isinstance(generate, staticmethod):
+            body["_generate_next_value_"] = staticmethod(generate)
+        cls = type.__new__(meta, name, bases, body)
         cls._member_map_ = {}
-        factory = namespace.get("__new__")
-        for key, value in namespace.items():
-            if key.startswith("_") or callable(value) or isinstance(value, (property, classmethod, staticmethod)):
-                continue
-            member = None
-            for other in cls._member_map_.values():
-                if other.value == value:
-                    member = other
-                    break
-            if member is None:
-                member = factory(cls,value) if factory else _staged.enum_member(cls, value)
-                member._name_ = key
-                if not factory or not hasattr(member,"_value_"):
-                    member._value_ = value
+        cls._member_names_ = []
+        cls._value2member_map_ = {}
+        is_flag = members and issubclass(cls, IntFlag)
+        factory = body.get("__new__")
+        for key in members:
+            value = body[key]
+            if key in ("mro", ""):
+                raise ValueError(f"invalid enum member name(s) {key!r}")
+            member = _enum_member(cls, key, value, factory)
+            if member._name_ == key and (not is_flag or _is_single_bit(member._value_)):
+                cls._member_names_.append(key)
             cls._member_map_[key] = member
             setattr(cls, key, member)
         if factory and cls._member_map_:
@@ -37,19 +99,25 @@ ${ENUM_CONVERT}
     def __members__(cls):
         return cls._member_map_.copy()
 
+    def __repr__(cls):
+        kind = 'flag' if issubclass(cls, IntFlag) else 'enum'
+        return f"<{kind} '{cls.__name__}'>"
+
+EnumMeta = EnumType
 
 class Enum(metaclass=EnumType):
-    _value_repr_ = None
-
+${ENUM_NEXT}
     def __new__(cls, value):
         if type(value) is cls:
             return value
-        for member in cls._member_map_.values():
-            if member.value == value:
-                return member
+        member = _lookup_member(cls, value)
+        if member is not None:
+            return member
         raise ValueError(f"{value!r} is not a valid {cls.__name__}")
 
 ${ENUM_METHODS}
+
+Enum._value_repr_ = None
 
 class IntEnum(int, Enum):
     def __new__(cls, value):
@@ -61,12 +129,13 @@ class IntEnum(int, Enum):
 KEEP = "keep"
 
 class IntFlag(IntEnum):
+${FLAG_NEXT}
     def __new__(cls, value):
         if not isinstance(value, int):
             raise ValueError(f"{value!r} is not a valid {cls.__name__}")
-        for member in cls._member_map_.values():
-            if member.value == value:
-                return member
+        member = _lookup_member(cls, value)
+        if member is not None:
+            return member
         member = _staged.enum_member(cls, int(value))
         member._value_ = int(value)
         member._name_ = None
@@ -98,7 +167,10 @@ class IntFlag(IntEnum):
 
 def _simple_enum(etype, *, boundary=KEEP):
     def convert(cls):
-        return EnumType(cls.__name__, (etype,), cls.__dict__)
+        body = dict(cls.__dict__)
+        body.pop("__dict__", None)
+        body.pop("__weakref__", None)
+        return EnumType(cls.__name__, (etype,), body)
     return convert
 
 def _global_repr(self):

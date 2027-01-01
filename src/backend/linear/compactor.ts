@@ -7,9 +7,12 @@
 // known: the bytes in use before it. So the second time writes the new addresses, and moves each object down in the order
 // of the addresses, over what is not in use any more.
 //
-// The bitmap, a table with the bytes in use before each of its words, and a stack lie behind the heap. The first two take
-// a 43rd of its size. The stack has the objects that are marked and whose references are not. Where it has no room, all
-// marked objects are read once more.
+// The bitmap and a stack lie behind the heap. Beside each word of the bitmap are the bytes in use before it: both are
+// asked for together, and mostly come from the main memory. They take a 32nd of the size of the heap. The stack has the
+// objects that are marked and whose references are not. Where it has no room, all marked objects are read once more.
+//
+// Nearly all the time of a collector goes to waiting for memory. So two queues stand between a reference and the object
+// that it leads to: in the first it waits for its bit, in the second the object waits until it has come from memory.
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
@@ -17,19 +20,27 @@ import type { BumpAllocator } from "./bump-allocator.js";
 import { call, get, I32, i32, I64, i64, LEAVE, loop, op, set, tee, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { OwnGlobals } from "./own-globals.js";
-import { load, store } from "./record-layout.js";
+import { type FieldLayout, load, store } from "./record-layout.js";
 
 const WORD = { storage: "i32", offset: 0 } as const;
 const BITS = { storage: "i64", offset: 0 } as const;
+const BEFORE = { storage: "i32", offset: 8 } as const;
+/** Many blocks reach into a second line of the cache. Behind the last block are the tables. */
+const NEXT_LINE = { storage: "i32", offset: 64 } as const;
 /** `2 ** n` bytes of the heap have a bit, and a word of the bitmap. */
 const BIT = 3;
 const BIT_WORD = 9;
-/** Such a word has `2 ** n` bytes, and so has one of the table. */
-const LOG_SIZE = { bitmap: 3, table: 2 } as const;
-const BITS_SIZE = 1 << LOG_SIZE.bitmap;
-const WORD_SIZE = 1 << LOG_SIZE.table;
+/** An entry, a word of the bitmap and what is in use before it, has `2 ** n` bytes. */
+const LOG_ENTRY = 4;
+const ENTRY_SIZE = 1 << LOG_ENTRY;
+const WORD_SIZE = 4;
 /** The stack grows by so many bytes. */
 const STACK_STEP = 1 << 16;
+/** So long is each queue, in bytes. */
+const QUEUE_SIZE = 16 * WORD_SIZE;
+
+/** `[address] -> []`: what is there comes into the cache. Native programs do not wait for it (`function-to-llvm.ts`). */
+const ask = (at: FieldLayout): Instr[] => [...load(at), op("drop")];
 
 /** What the compactor does now, if anything. */
 const MARKING = 1;
@@ -49,7 +60,18 @@ export interface Heap {
   readonly size: (block: number) => Instr[];
 }
 
-type Variable = "phase" | "bitmap" | "table" | "stack" | "stackEnd" | "missed" | "sawReference" | "gapStart" | "gapEnd";
+type Variable =
+  | "phase"
+  | "bitmap"
+  | "asked"
+  | "nextAsked"
+  | "fetched"
+  | "stack"
+  | "stackEnd"
+  | "missed"
+  | "sawReference"
+  | "gapStart"
+  | "gapEnd";
 
 export class Compactor {
   readonly #sink: ModuleSink;
@@ -72,21 +94,21 @@ export class Compactor {
   /** `[] -> [i32]`: whether there is room for the tables. Then each reference has to go through `moved` twice. */
   begin(): Instr {
     const { top } = this.#allocator;
-    const [words, bytes] = [0, 1];
+    const bytes = 0;
     // Without any stack, each pass over all marked objects could mark only one more.
-    const needed = [get(bytes), i32(STACK_STEP), op("i32.add")];
+    const needed = [get(bytes), i32(2 * QUEUE_SIZE + STACK_STEP), op("i32.add")];
     const body = (): Instr[] => [
       ...[top, this.#heap.from(), op("i32.sub"), i32((1 << BIT_WORD) - 1), op("i32.add")],
       ...[i32(BIT_WORD), op("i32.shr_u")],
-      ...[tee(words), i32(BITS_SIZE + WORD_SIZE), op("i32.mul"), i32(7), op("i32.add"), i32(-8), op("i32.and")],
-      ...[set(bytes), ...this.#allocator.reserve(needed), op("i32.eqz"), when([i32(0), op("return")])],
+      ...[i32(LOG_ENTRY), op("i32.shl"), set(bytes)],
+      ...[...this.#allocator.reserve(needed), op("i32.eqz"), when([i32(0), op("return")])],
       ...[...this.#allocator.claim(get(bytes)), this.#own.write("bitmap")],
-      ...[this.#own.read("bitmap"), get(words), i32(LOG_SIZE.bitmap), op("i32.shl"), op("i32.add")],
-      this.#own.write("table"),
+      ...[...this.#allocator.claim(i32(QUEUE_SIZE)), this.#own.write("asked")],
+      ...[...this.#allocator.claim(i32(QUEUE_SIZE)), this.#own.write("fetched")],
       ...[top, this.#own.write("stack"), top, this.#own.write("stackEnd")],
       ...[i32(MARKING), this.#own.write("phase"), i32(1)],
     ];
-    return call(this.#sink.helper("__compact", [], [I32], [I32, I32], body));
+    return call(this.#sink.helper("__compact", [], [I32], [I32], body));
   }
 
   /** `[address] -> [address]`: an object that may move is marked, or its new address is the result. */
@@ -116,51 +138,63 @@ export class Compactor {
     return call(this.#sink.helper("__compact_end", [], [I32], [], body));
   }
 
-  /** `[] -> [address]`: the word of the bitmap or table for the block. */
-  #wordOf(name: keyof typeof LOG_SIZE, block: number): Instr[] {
+  /** `[] -> [address]`: the entry for the block. */
+  #entryOf(block: number): Instr[] {
     const index = [get(block), this.#heap.from(), op("i32.sub"), i32(BIT_WORD), op("i32.shr_u")];
-    return [this.#own.read(name), ...index, i32(LOG_SIZE[name]), op("i32.shl"), op("i32.add")];
+    return [this.#own.read("bitmap"), ...index, i32(LOG_ENTRY), op("i32.shl"), op("i32.add")];
   }
   /** `[] -> [i64]`: which bit of its word is the block's first. */
   #bitOf(block: number): Instr[] {
     const bit = [get(block), this.#heap.from(), op("i32.sub"), i32(BIT), op("i32.shr_u")];
     return [...bit, op("i64.extend_i32_u"), i64(63n), op("i64.and")];
   }
-  /** `[] -> [i32]` */
-  #isMarked(block: number): Instr[] {
-    const bits = [...this.#wordOf("bitmap", block), ...load(BITS)];
-    return [...bits, ...this.#bitOf(block), op("i64.shr_u"), op("i32.wrap_i64"), i32(1), op("i32.and")];
-  }
   /** `[block] -> [address]`: where the block is in the end. */
   #place(): Instr {
-    const block = 0;
+    const [block, entry] = [0, 1];
     const before = [i64(1n), ...this.#bitOf(block), op("i64.shl"), i64(1n), op("i64.sub")];
     const body = (): Instr[] => [
-      ...[this.#heap.from(), ...this.#wordOf("table", block), ...load(WORD), op("i32.add")],
-      ...[...this.#wordOf("bitmap", block), ...load(BITS), ...before, op("i64.and"), op("i64.popcnt")],
+      ...[this.#heap.from(), ...this.#entryOf(block), tee(entry), ...load(BEFORE), op("i32.add")],
+      ...[get(entry), ...load(BITS), ...before, op("i64.and"), op("i64.popcnt")],
       ...[op("i32.wrap_i64"), i32(BIT), op("i32.shl"), op("i32.add")],
     ];
-    return call(this.#sink.helper("__compact_place", [I32], [I32], [], body));
+    return call(this.#sink.helper("__compact_place", [I32], [I32], [I32], body));
   }
 
-  /** `[block] -> []`: the block is in use. */
+  /** `[block] -> []`: the block is in use. It waits for its entry, and the one that has waited longest is marked. */
   #mark(): Instr {
+    const [block, slot, oldest] = [0, 1, 2];
+    const next = this.#own.read("nextAsked");
+    const body = (): Instr[] => [
+      ...[...this.#entryOf(block), ...ask(WORD)],
+      ...[this.#own.read("asked"), next, op("i32.add"), tee(slot), ...load(WORD), set(oldest)],
+      ...[get(slot), get(block), ...store(WORD)],
+      ...[next, i32(WORD_SIZE), op("i32.add"), i32(QUEUE_SIZE - 1), op("i32.and"), this.#own.write("nextAsked")],
+      ...[get(oldest), when([get(oldest), this.#markNow()])],
+    ];
+    return call(this.#sink.helper("__compact_mark", [I32], [], [I32, I32], body));
+  }
+  /** `[] -> []`: no block waits for its entry any more. */
+  #markAsked(): Instr {
+    const [slot, block] = [0, 1];
+    const body = (): Instr[] => [
+      ...[this.#own.read("asked"), set(slot)],
+      loop([
+        ...[get(slot), ...load(WORD), tee(block)],
+        when([get(slot), i32(0), ...store(WORD), get(block), this.#markNow()]),
+        ...[get(slot), i32(WORD_SIZE), op("i32.add"), tee(slot), this.#own.read("fetched"), op("i32.eq"), LEAVE],
+      ]),
+    ];
+    return call(this.#sink.helper("__compact_mark_asked", [], [], [I32, I32], body));
+  }
+  /** `[block] -> []`: only its first bit tells that a block is in use until it has its turn, which is when it is read. */
+  #markNow(): Instr {
     const { top } = this.#allocator;
-    const [block, bits, word, first, count] = [0, 1, 2, 3, 4];
+    const [block, word, bit, bits] = [0, 1, 2, 3];
     const stackEnd = this.#own.read("stackEnd");
     const body = (): Instr[] => [
-      ...[...this.#isMarked(block), when([op("return")])],
-      ...[...this.#heap.size(block), i32(BIT), op("i32.shr_u"), op("i64.extend_i32_u"), set(bits)],
-      ...[...this.#wordOf("bitmap", block), set(word), ...this.#bitOf(block), set(first)],
-      loop([
-        // As many bits as the block still has and the word has room for.
-        ...[get(bits), i64(64n), get(first), op("i64.sub"), tee(count)],
-        ...[get(bits), get(count), op("i64.lt_u"), op("select"), set(count)],
-        ...[get(word), get(word), ...load(BITS), i64(-1n), i64(64n), get(count), op("i64.sub"), op("i64.shr_u")],
-        ...[get(first), op("i64.shl"), op("i64.or"), ...store(BITS)],
-        ...[get(bits), get(count), op("i64.sub"), tee(bits), op("i64.eqz"), LEAVE],
-        ...[get(word), i32(BITS_SIZE), op("i32.add"), set(word), i64(0n), set(first)],
-      ]),
+      ...[...this.#entryOf(block), tee(word), ...load(BITS), tee(bits)],
+      ...[i64(1n), ...this.#bitOf(block), op("i64.shl"), tee(bit), op("i64.and"), op("i64.eqz"), op("i32.eqz")],
+      ...[when([op("return")]), get(word), get(bits), get(bit), op("i64.or"), ...store(BITS)],
       ...[stackEnd, top, op("i32.eq")],
       when([
         ...[...this.#allocator.reserve([i32(STACK_STEP)]), op("i32.eqz")],
@@ -169,19 +203,57 @@ export class Compactor {
       ]),
       ...[stackEnd, get(block), ...store(WORD), stackEnd, i32(WORD_SIZE), op("i32.add"), this.#own.write("stackEnd")],
     ];
-    return call(this.#sink.helper("__compact_mark", [I32], [], [I64, I32, I64, I64], body));
+    return call(this.#sink.helper("__compact_mark_now", [I32], [], [I32, I64, I64], body));
   }
-  /** `[] -> []`: what the blocks on the stack lead to is in use. */
+  /** `[block] -> []`: all bits of a marked block are set, and what it refers to is in use. */
+  #scan(): Instr {
+    const [block, bits, word, first, count] = [0, 1, 2, 3, 4];
+    const body = (): Instr[] => [
+      ...[...this.#heap.size(block), i32(BIT), op("i32.shr_u"), op("i64.extend_i32_u"), set(bits)],
+      ...[...this.#entryOf(block), set(word), ...this.#bitOf(block), set(first)],
+      loop([
+        // As many bits as the block still has and the word has room for.
+        ...[get(bits), i64(64n), get(first), op("i64.sub"), tee(count)],
+        ...[get(bits), get(count), op("i64.lt_u"), op("select"), set(count)],
+        ...[get(word), get(word), ...load(BITS), i64(-1n), i64(64n), get(count), op("i64.sub"), op("i64.shr_u")],
+        ...[get(first), op("i64.shl"), op("i64.or"), ...store(BITS)],
+        ...[get(bits), get(count), op("i64.sub"), tee(bits), op("i64.eqz"), LEAVE],
+        ...[get(word), i32(ENTRY_SIZE), op("i32.add"), set(word), i64(0n), set(first)],
+      ]),
+      ...[get(block), this.#heap.follow(), op("drop")],
+    ];
+    return call(this.#sink.helper("__compact_scan", [I32], [], [I64, I32, I64, I64], body));
+  }
+  /**
+   * `[] -> []`: what the blocks that are marked, or are about to be, lead to is in use. A block waits from the time when its
+   * memory is asked for until the others in front of it are done.
+   */
   #markFromStack(): Instr {
     const stackEnd = this.#own.read("stackEnd");
+    const [block, first, last] = [0, 1, 2];
+    const inQueue = (at: number): Instr[] => [
+      ...[this.#own.read("fetched"), get(at), i32(QUEUE_SIZE - 1), op("i32.and"), op("i32.add")],
+    ];
+    const next = (at: number): Instr[] => [get(at), i32(WORD_SIZE), op("i32.add"), set(at)];
     const body = (): Instr[] => [
       loop([
-        ...[stackEnd, this.#own.read("stack"), op("i32.eq"), LEAVE],
-        ...[stackEnd, i32(WORD_SIZE), op("i32.sub"), this.#own.write("stackEnd")],
-        ...[stackEnd, ...load(WORD), this.#heap.follow(), op("drop")],
+        loop([
+          ...[get(last), get(first), op("i32.sub"), i32(QUEUE_SIZE), op("i32.eq"), LEAVE],
+          ...[stackEnd, this.#own.read("stack"), op("i32.eq"), LEAVE],
+          ...[stackEnd, i32(WORD_SIZE), op("i32.sub"), this.#own.write("stackEnd")],
+          ...[stackEnd, ...load(WORD), tee(block), ...ask(WORD), get(block), ...ask(NEXT_LINE)],
+          ...[...inQueue(last), get(block), ...store(WORD), ...next(last)],
+        ]),
+        ...[get(first), get(last), op("i32.eq")],
+        when(
+          [this.#markAsked(), stackEnd, this.#own.read("stack"), op("i32.eq")],
+          [...inQueue(first), ...load(WORD), ...next(first), this.#scan(), i32(0)],
+          I32,
+        ),
+        LEAVE,
       ]),
     ];
-    return call(this.#sink.helper("__compact_mark_from_stack", [], [], [], body));
+    return call(this.#sink.helper("__compact_mark_from_stack", [], [], [I32, I32, I32], body));
   }
   /** Remember the longest interval of older blocks with no references to the moving heap.
    * Check each block before tracing its children. The stack is empty on entry to each block.
@@ -215,7 +287,7 @@ export class Compactor {
       ...this.#markOlder(block),
       loop([
         ...[missed, op("i32.eqz"), LEAVE, i32(0), this.#own.write("missed")],
-        ...this.#eachMarked(block, size, [get(block), this.#heap.follow(), op("drop"), this.#markFromStack()]),
+        ...this.#eachMarked(block, size, [get(block), this.#scan(), this.#markFromStack()]),
       ]),
     ];
     return call(this.#sink.helper("__compact_mark_all", [], [], [I32, I32, I32, I32, I32, I32], body));
@@ -242,7 +314,7 @@ export class Compactor {
     const body = (): Instr[] => [
       loop([
         ...[get(block), heapEnd, op("i32.ge_u"), when([heapEnd, op("return")])],
-        ...[...this.#wordOf("bitmap", block), ...load(BITS), ...this.#bitOf(block), op("i64.shr_u"), tee(bits)],
+        ...[...this.#entryOf(block), ...load(BITS), ...this.#bitOf(block), op("i64.shr_u"), tee(bits)],
         ...[i64(0n), op("i64.ne"), LEAVE],
         // To the first bit of the next word.
         ...[get(block), from, op("i32.sub"), i32((1 << BIT_WORD) - 1), op("i32.or")],
@@ -254,18 +326,18 @@ export class Compactor {
   }
   /** `[] -> []` */
   #fillTable(): Instr {
-    const [bits, word, before] = [0, 1, 2];
+    const [entry, before] = [0, 1];
     const body = (): Instr[] => [
-      ...[this.#own.read("bitmap"), set(bits), this.#own.read("table"), set(word)],
+      ...[this.#own.read("bitmap"), set(entry)],
       loop([
-        ...[get(bits), this.#own.read("table"), op("i32.eq"), LEAVE],
-        ...[get(word), get(before), ...store(WORD)],
-        ...[get(bits), ...load(BITS), op("i64.popcnt"), op("i32.wrap_i64"), i32(BIT), op("i32.shl")],
+        ...[get(entry), this.#own.read("asked"), op("i32.eq"), LEAVE],
+        ...[get(entry), get(before), ...store(BEFORE)],
+        ...[get(entry), ...load(BITS), op("i64.popcnt"), op("i32.wrap_i64"), i32(BIT), op("i32.shl")],
         ...[get(before), op("i32.add"), set(before)],
-        ...[get(bits), i32(BITS_SIZE), op("i32.add"), set(bits), get(word), i32(WORD_SIZE), op("i32.add"), set(word)],
+        ...[get(entry), i32(ENTRY_SIZE), op("i32.add"), set(entry)],
       ]),
     ];
-    return call(this.#sink.helper("__compact_fill_table", [], [], [I32, I32, I32], body));
+    return call(this.#sink.helper("__compact_fill_table", [], [], [I32, I32], body));
   }
   /** `[] -> []`: the new addresses are written and the marked blocks move, which ends the heap behind the last one. */
   #moveAll(): Instr {

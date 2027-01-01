@@ -10,7 +10,16 @@ import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes
 import { isInside } from "../analysis/loop-shape.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, isPrimitive, join, type Known, objectsOf, only, onlyHolds } from "../analysis/object-flow/known.js";
+import {
+  isNullish,
+  isPrimitive,
+  isString,
+  join,
+  type Known,
+  objectsOf,
+  only,
+  onlyHolds,
+} from "../analysis/object-flow/known.js";
 import { type AbstractObject, canNameSlot, meansOnlyElements, SYMBOL } from "../analysis/object-flow/objects.js";
 import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { type Access, isAccess, isFunction } from "../analysis/object-flow/source-index.js";
@@ -30,12 +39,17 @@ export function spelledKey(node: Access): string | undefined {
   return isName ? spelledName(key) : undefined;
 }
 
-/** (#10719) The keys that the access can have, where the source tells all of them and an instance can have a place for each. */
+/**
+ * (#10719) The keys that the access can have, where the source tells all of them and an instance can have a place for each.
+ * (#10941) Several have to be texts: the access compares its key with their texts.
+ */
 export function namesOf(node: Access, known: KnownTypes): readonly string[] | undefined {
   const spelled = spelledKey(node);
   if (spelled !== undefined) return [spelled];
-  const keys = api.isElementAccessExpression(node) ? known.keysOf(node) : [];
-  const areNames = keys.length > 0 && keys.every((key) => typeof key === "string" && canNameSlot(key));
+  if (!api.isElementAccessExpression(node)) return undefined;
+  const keys = known.keysOf(node);
+  const canTell = keys.length === 1 || (keys.length > 1 && isString(known.expression(node.argumentExpression)));
+  const areNames = canTell && keys.every((key) => typeof key === "string" && canNameSlot(key));
   return areNames ? (keys as readonly string[]) : undefined;
 }
 

@@ -60,7 +60,8 @@ import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { defersTopLevelInit } from "../target-profile.js";
+import { lookAtBody } from "../wasm/physical/stored-body.js";
+import { defersTopLevelInit, isWasiCommand } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -157,22 +158,29 @@ export interface PreparedProfileOptions {
   isThread?: boolean;
 }
 
+/** Only the standalone collector emits probes. Linear builds can reuse its guarded value counts. */
+export function usesLinearTruthinessProfile(options: PreparedProfileOptions): boolean {
+  return options.truthinessProfiling?.mode === "use" && !options.callTargetProfiling && !options.directPage;
+}
+
 export function preparedBackendOptions(
   options: CompileOptions,
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): PreparedIrBackendOptions {
-  const native = backend === "wasmgc" && target === "standalone";
+  const standalone = target === "standalone";
+  const gc = standalone && backend === "wasmgc";
+  const linear = standalone && backend === "linear" && usesLinearTruthinessProfile(options) && !isWasiCommand(options);
   return {
-    ...(options.exceptionKindExport === true && target === "standalone" ? { exceptionKindExport: true as const } : {}),
+    ...(options.exceptionKindExport === true && standalone ? { exceptionKindExport: true as const } : {}),
     backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
     utf8Storage: options.utf8Storage === true,
     sourceMap: options.sourceMap === true,
     moduleName: options.moduleName ?? "module",
-    ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
-    ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
+    ...((gc && options.truthinessProfiling) || linear ? { mapTruthinessSites: true as const } : {}),
+    ...(gc && options.callTargetProfiling ? { mapCallTargetSites: true as const } : {}),
     ...preparedNumberFormatOptions(target),
   };
 }
@@ -397,7 +405,9 @@ function referenceDemand(mod: WasmModule, setup: NativeSetupSlots | undefined): 
     ? (value) => value.kind === "ref" && !setup.types.has(value.typeIdx)
     : nondefaultable;
   return (
-    mod.functions.some((fn) => fn.locals.some((local) => demand(local.type)) || bodyNeedsWidening(fn.body, demand)) ||
+    mod.functions.some(
+      (fn) => fn.locals.some((local) => demand(local.type)) || bodyNeedsWidening(lookAtBody(fn), demand),
+    ) ||
     mod.types.some(
       (type, index) =>
         !setup?.types.has(index) && typeNeedsWidening(type, type.kind === "func" ? demand : nondefaultable),
@@ -1270,8 +1280,8 @@ export interface PreparedPresentationFinalization {
 export interface PreparedPresentationFinalizationReceipt {
   readonly kind: "prepared-presentation-finalization";
   readonly phase: "after-reference-widening";
-  readonly widenedSlots: number;
-  /** `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  /** Both are `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  readonly widenedSlots: number | "unchecked";
   readonly originalEmissionUnchanged: true | "unchecked";
 }
 type DetachedPresentation = Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
@@ -1284,7 +1294,7 @@ interface FinalizationObservation {
   readonly plan: PhysicalSetupPlan;
   readonly original: readonly DataObservation[];
   readonly output: readonly DataObservation[];
-  readonly widening: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>;
+  readonly widening?: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>;
 }
 const finalizations = new WeakMap<PreparedPresentationFinalization, FinalizationObservation>();
 /** A finite data copy preserves graph identity and property descriptors, never invokes accessors. */
@@ -1408,13 +1418,14 @@ export function beginPreparedPresentationFinalization(
   const released = releaseOwnedFunctions(presentation.emission.module);
   // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
   const outputModule = original.length > 0 ? copyModuleData(released) : released;
+  const output = observeModuleData(outputModule);
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,
     plan,
     original,
-    output: observeModuleData(outputModule),
-    widening: wideningSlots(outputModule),
+    output,
+    widening: output.length > 0 ? wideningSlots(outputModule) : undefined,
   });
   return token;
 }
@@ -1432,13 +1443,15 @@ export function completePreparedPresentationFinalization(
   const isObserved = observedWideningMembership(observation.original, observation.output, observation.widening);
   const replacements = new Set<object>();
   for (const row of observation.output)
-    verifyDataObservation(row, observation.widening.get(row.value), isObserved, replacements);
+    verifyDataObservation(row, observation.widening?.get(row.value), isObserved, replacements);
   if (emittedPhysicalSetupPlan(observation.presentation.emission) !== observation.plan)
     finalizationFailure("original-changed");
   return Object.freeze({
     kind: "prepared-presentation-finalization",
     phase: "after-reference-widening",
-    widenedSlots: [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0),
+    widenedSlots: observation.widening
+      ? [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0)
+      : "unchecked",
     originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
   });
 }

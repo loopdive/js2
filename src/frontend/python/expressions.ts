@@ -506,11 +506,9 @@ export class ExpressionParser {
         if (token.text === "True" || token.text === "False")
           return { kind: "bool", value: token.text === "True", position };
         if (token.text === "None") return { kind: "none", position };
-        if (!KEYWORDS.has(token.text)) {
-          this.index--;
-          return { kind: "name", name: this.name(), position };
-        }
-        break;
+        if (KEYWORDS.has(token.text)) invalid("invalid syntax", token, token.text.length);
+        this.index--;
+        return { kind: "name", name: this.name(), position };
       case "operator":
         if (token.text === "[") return this.collection("list", "]", position);
         if (token.text === "(") return this.enclosed(position);
