@@ -5,6 +5,7 @@
 
 import { extractRequireSpecifier } from "../cjs-rewrite.js";
 import { boundIdentifiers } from "../shared/var-declaration-lists.js";
+import { importPhase, isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 
 function scriptKind(filePath: string): ts.ScriptKind {
@@ -71,6 +72,19 @@ export function importSpecifier(statement: ts.Statement): string | undefined {
   if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return undefined;
   const specifier = statement.moduleSpecifier;
   return specifier && ts.isStringLiteral(specifier) ? specifier.text : undefined;
+}
+
+/** The literal names of the modules that the file's `import()` calls evaluate. */
+export function importCallSpecifiers(source: ts.SourceFile): Set<string> {
+  const specifiers = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    if (!isImportExpression(node) || importPhase(node) !== "evaluation") return;
+    const specifier = node.arguments[0];
+    if (specifier && ts.isStringLiteralLike(specifier)) specifiers.add(specifier.text);
+  };
+  if (/\bimport\b[^"'`;]*\(/.test(source.text)) visit(source);
+  return specifiers;
 }
 
 /**
