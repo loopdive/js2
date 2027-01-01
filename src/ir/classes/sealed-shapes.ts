@@ -24,7 +24,7 @@ import { ANY_INSTANCE, SEALED_HEADER, sealedReference } from "../core/sealed-hea
 import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
 import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
-import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
+import type { Absence, Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { UnitPlace } from "./sealed-units.js";
 import type { SealedFacts } from "./sealed-facts.js";
@@ -54,7 +54,7 @@ export interface ReferenceStorage {
 export interface OptionalNumberStorage {
   readonly kind: "optional-f64";
   readonly type: IrType;
-  readonly absent: "null" | "undefined";
+  readonly absent: Absence;
 }
 
 /** (#10985) A text of at most one code unit, as a number (`sealed-characters.ts`). */

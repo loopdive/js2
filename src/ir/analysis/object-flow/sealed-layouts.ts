@@ -14,7 +14,10 @@ import type { ArrayKind } from "./array-forms.js";
 import type { ProvenArrays } from "./proven-arrays.js";
 
 /** Which of null and undefined a value can be besides its type. */
-type Nullable = "never" | "null" | "undefined" | "both";
+type Nullable = "never" | Absence | "both";
+export const ABSENCES = ["undefined", "null"] as const;
+export type Absence = (typeof ABSENCES)[number];
+export const canBe = (nullable: Nullable, which: Absence): boolean => nullable === which || nullable === "both";
 
 /** `array`: one of `proven-arrays.ts`. */
 export type FieldType = { readonly nullable: Nullable } & (

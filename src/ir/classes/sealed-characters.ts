@@ -6,6 +6,7 @@
  */
 import type { ts } from "../../ts-api.js";
 import { i32, I32 } from "../arrays/place-loops.js";
+import { type Absence, canBe } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -18,7 +19,7 @@ const F64 = irVal({ kind: "f64" });
 const BOOLEAN = irBool();
 
 export const EMPTY = 0;
-const ABSENT = { null: -1, undefined: -2 } as const;
+const ABSENT: Readonly<Record<Absence, number>> = { null: -1, undefined: -2 };
 /** What a longer text counts as where it is compared with a character. */
 const LONGER = -3;
 
@@ -61,8 +62,7 @@ export function contentOfText(builder: IrFunctionBuilder, text: IrValueId): IrVa
   );
 }
 
-export const contentOfAbsent = (builder: IrFunctionBuilder, which: keyof typeof ABSENT): IrValueId =>
-  i32(builder, ABSENT[which]);
+export const contentOfAbsent = (builder: IrFunctionBuilder, which: Absence): IrValueId => i32(builder, ABSENT[which]);
 
 /** The text of a content that stands for one. */
 export const textOfContent = (builder: IrFunctionBuilder, content: IrValueId): IrValueId =>
@@ -110,7 +110,7 @@ export const isTrueCharacter = (builder: IrFunctionBuilder, { content }: Charact
   builder.emitBinary("i32.gt_s", content, i32(builder, EMPTY), BOOLEAN);
 
 /** Whether the character is `which` alone. */
-export const isAbsentAs = (builder: IrFunctionBuilder, { content }: Character, which: keyof typeof ABSENT): IrValueId =>
+export const isAbsentAs = (builder: IrFunctionBuilder, { content }: Character, which: Absence): IrValueId =>
   builder.emitBinary("i32.eq", content, contentOfAbsent(builder, which), BOOLEAN);
 
 /** Whether two values are equal of which one is known as a character; undefined where nothing says that the other is a text. */
@@ -128,30 +128,37 @@ export function sameCharacter(
   return builder.emitBinary("i32.or", isEqual, builder.emitBinary("i32.and", left!, right!, BOOLEAN), BOOLEAN);
 }
 
-type Order = "i32.lt_s" | "i32.le_s" | "i32.gt_s" | "i32.ge_s";
+/** What each order says of two numbers, of which NaN has none. */
+const ORDERS = {
+  "i32.lt_s": (one: number, other: number) => one < other,
+  "i32.le_s": (one: number, other: number) => one <= other,
+  "i32.gt_s": (one: number, other: number) => one > other,
+  "i32.ge_s": (one: number, other: number) => one >= other,
+} as const;
 
 /**
- * `one < other` and the like for two values of which one is known as a character. Null would count as a number there, and
- * a longer text needs its units.
+ * `one < other` and the like for two values of which one is known as a character. A longer text needs its units, and null
+ * counts as 0, which has a known order only to a text of the program.
  */
 export function orderOfCharacters(
   builder: IrFunctionBuilder,
-  order: Order,
+  order: keyof typeof ORDERS,
   one: IrValueId,
   other: IrValueId,
 ): IrValueId | undefined {
-  const isShort = (value: IrValueId): boolean => {
-    const known = characterOf(builder, value);
-    if (known) return known.absent === "never" || known.absent === "undefined";
-    const text = builder.constantText(value);
-    return text !== undefined && text.length < 2;
-  };
-  if (!isShort(one) || !isShort(other)) return undefined;
-  const compared = comparedContents(builder, one, other);
+  const [left, right] = [one, other].map((value) => builder.constantText(value));
+  const isShort = (value: IrValueId, text = "longer"): boolean => text.length < 2 || !!characterOf(builder, value);
+  const compared = isShort(one, left) && isShort(other, right) ? comparedContents(builder, one, other) : undefined;
   if (!compared) return undefined;
+  const canBeNull = compared.some(({ absent }) => canBe(absent, "null"));
+  if (canBeNull && left === undefined && right === undefined) return undefined;
   const holds = builder.emitBinary(order, compared[0].content, compared[1].content, BOOLEAN);
   // Undefined is NaN there, which has no order.
-  return compared
-    .filter(({ absent }) => absent !== "never")
-    .reduce((all, each) => builder.emitBinary("i32.and", all, isPresent(builder, each), BOOLEAN), holds);
+  const nullable = compared.filter(({ absent }) => absent !== "never");
+  const ofTexts = nullable.reduce(
+    (all, each) => builder.emitBinary("i32.and", all, isPresent(builder, each), BOOLEAN),
+    holds,
+  );
+  if (!canBeNull || !ORDERS[order](Number(left ?? 0), Number(right ?? 0))) return ofTexts;
+  return builder.emitBinary("i32.or", ofTexts, isAbsentAs(builder, nullable[0]!, "null"), BOOLEAN);
 }

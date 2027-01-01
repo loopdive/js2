@@ -4716,6 +4716,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/characters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10985",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/store-where-missing.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -10122,6 +10130,30 @@
       "destination": "frontend-ts",
       "owner": "10028",
       "nextBoundary": "The structs of typed arrays in sealed programs (#10028); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-characters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10985",
+      "nextBoundary": "Texts of at most one code unit as numbers in sealed programs (#10985); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/unit-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10985",
+      "nextBoundary": "The reads of one unit of a text in sealed programs (#10985); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/value-notes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10985",
+      "nextBoundary": "What lowering notes of the values of a function in sealed programs (#9045); moves with sealed-instances.ts."
     },
     {
       "path": "src/ir/classes/sealed-values.ts",

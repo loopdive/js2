@@ -12,6 +12,7 @@ import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
+import { canBe } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedArrayCall, SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, fromContent, intoContent, referenceStorage, undefinedTest, valueType } from "./sealed-values.js";
@@ -192,7 +193,7 @@ export function hoistedVarStorage(
   if (declarations.length === 0 || !declarations.every(isVar) || !isInPlainFrame(body)) return undefined;
   const type = typeOfLocal(declarations[0]!);
   // Where null is a value too, undefined would be an instance of its own.
-  if (type.nullable === "null" || type.nullable === "both") return undefined;
+  if (canBe(type.nullable, "null")) return undefined;
   const storage = storageOf({ ...type, nullable: "undefined" });
   return storage.kind === "optional-f64" || (storage.kind === "reference" && place === "slot") ? storage : undefined;
 }

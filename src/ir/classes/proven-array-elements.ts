@@ -10,7 +10,7 @@
  *   starts with. The value null itself is the dynamic undefined there. So the reference to an instance goes in and out
  *   as it is.
  */
-import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { canBe, type FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { holdsInstances } from "../analysis/object-flow/array-forms.js";
 import { NO_WORD } from "../../shared/contracts/f64-value-markers.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -115,7 +115,7 @@ const isPresent = (type: IrType): boolean =>
 
 /** `null` and `undefined` change places. */
 function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: SealedShapes): ElementConversions {
-  const holdsNull = element.nullable === "null" || element.nullable === "both";
+  const holdsNull = canBe(element.nullable, "null");
   const storage = storageOf({ ...element, nullable: holdsNull ? "both" : "undefined" });
   const ofNull = () => emitNull(builder);
   const ofUndefined = () => builder.emitDynUndefined();

@@ -498,7 +498,7 @@ export class IrFunctionBuilder {
 
   /** (#9190) The text that `value` is, or is the box of, where this function holds it. */
   constantText(value: IrValueId): string | undefined {
-    return this.constantTexts.get(value);
+    return this.constantTexts.get(this.boxOperand(value) ?? value);
   }
 
   emitStringConcat(
@@ -605,8 +605,6 @@ export class IrFunctionBuilder {
     }
     const alloc = this.allocId("box", toType);
     const result = this.produce({ kind: "box", value, toType, alloc }, toType);
-    const text = this.constantTexts.get(value);
-    if (text !== undefined) this.constantTexts.set(result, text);
     this.noteBox(result, value);
     return result;
   }

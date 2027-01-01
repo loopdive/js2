@@ -15,6 +15,7 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irString, irTypeIsBoolean, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
+import { ABSENCES, type Absence, canBe } from "../analysis/object-flow/sealed-layouts.js";
 import {
   characterOf,
   contentOfAbsent,
@@ -186,7 +187,7 @@ function fromOptionalNumber(
   const value = builder.deferValue(irDynamic(), () =>
     builder.emitIfElseValue(
       emitF64IsHole(builder, content),
-      () => (absent === "null" ? emitNull(builder) : builder.emitDynUndefined()),
+      () => emitAbsent(builder, absent),
       () => boxed(builder, content),
       irDynamic(),
     ),
@@ -196,50 +197,57 @@ function fromOptionalNumber(
   return value;
 }
 
+/** Null or undefined as a dynamic value. */
+const emitAbsent = (builder: IrFunctionBuilder, which: Absence): IrValueId =>
+  which === "null" ? emitNull(builder) : builder.emitDynUndefined();
+
+const isTaggedAs = (builder: IrFunctionBuilder, value: IrValueId, which: Absence): IrValueId =>
+  builder.emitTagTest(boxed(builder, value), which === "null" ? JS_TAG_IDS.Null : JS_TAG_IDS.Undefined);
+
+/** `ofAbsent` where the value is null or undefined, as `is` tells for each that it can be, else `other`. */
+function unlessAbsent(
+  builder: IrFunctionBuilder,
+  { absent }: CharacterStorage,
+  type: IrType,
+  is: (which: Absence) => IrValueId,
+  ofAbsent: (which: Absence) => IrValueId,
+  other: () => IrValueId,
+): IrValueId {
+  const otherwise = ABSENCES.filter((which) => canBe(absent, which)).reduce(
+    (rest, which) => () => builder.emitIfElseValue(is(which), () => ofAbsent(which), rest, type),
+    other,
+  );
+  return otherwise();
+}
+
 /** A text of at most one unit, null or undefined, as a site's value. */
-function fromCharacter(builder: IrFunctionBuilder, content: IrValueId, { absent }: CharacterStorage): IrValueId {
-  const character = { content, absent };
+function fromCharacter(builder: IrFunctionBuilder, content: IrValueId, storage: CharacterStorage): IrValueId {
+  const character = { content, absent: storage.absent };
   const text = builder.deferValue(irString, () => textOfContent(builder, content));
   noteCharacter(builder, text, character);
-  if (absent === "never") return text;
-  const orAbsent = (which: "null" | "undefined", other: () => IrValueId): IrValueId =>
-    builder.emitIfElseValue(
-      isAbsentAs(builder, character, which),
-      () => (which === "null" ? emitNull(builder) : builder.emitDynUndefined()),
-      other,
-      irDynamic(),
-    );
-  const box = () => boxed(builder, text);
-  const ofUndefined = () => (absent === "null" ? box() : orAbsent("undefined", box));
+  if (storage.absent === "never") return text;
+  const is = (which: Absence) => isAbsentAs(builder, character, which);
+  const ofAbsent = (which: Absence) => emitAbsent(builder, which);
   const value = builder.deferValue(irDynamic(), () =>
-    absent === "undefined" ? ofUndefined() : orAbsent("null", ofUndefined),
+    unlessAbsent(builder, storage, irDynamic(), is, ofAbsent, () => boxed(builder, text)),
   );
   noteCharacter(builder, value, character);
   return value;
 }
 
 /** A site's value, which is such a text or what `absent` says, as its content. */
-function intoCharacter(builder: IrFunctionBuilder, value: IrValueId, { absent }: CharacterStorage): IrValueId {
+function intoCharacter(builder: IrFunctionBuilder, value: IrValueId, storage: CharacterStorage): IrValueId {
   const known = characterOf(builder, value);
   if (known) return known.content;
-  const operand = builder.boxOperand(value) ?? value;
   const ofText = (): IrValueId => {
     const text = unboxed(builder, value, irString);
     // Code that the facts say never gets here can have a number.
-    return builder.typeOf(text).kind === "string"
-      ? contentOfText(builder, text)
-      : contentOfText(builder, builder.emitStringConst(""));
+    const isString = builder.typeOf(text).kind === "string";
+    return contentOfText(builder, isString ? text : builder.emitStringConst(""));
   };
-  if (absent === "never" || builder.typeOf(operand).kind === "string") return ofText();
-  const orText = (which: "null" | "undefined", other: () => IrValueId): IrValueId =>
-    builder.emitIfElseValue(
-      builder.emitTagTest(boxed(builder, value), which === "null" ? JS_TAG_IDS.Null : JS_TAG_IDS.Undefined),
-      () => contentOfAbsent(builder, which),
-      other,
-      I32,
-    );
-  const ofUndefined = () => (absent === "null" ? ofText() : orText("undefined", ofText));
-  return absent === "undefined" ? ofUndefined() : orText("null", ofUndefined);
+  if (builder.typeOf(builder.boxOperand(value) ?? value).kind === "string") return ofText();
+  const is = (which: Absence) => isTaggedAs(builder, value, which);
+  return unlessAbsent(builder, storage, I32, is, (which) => contentOfAbsent(builder, which), ofText);
 }
 
 /** The null reference of a type. */
@@ -261,12 +269,7 @@ function intoOptionalNumber(
   const operand = builder.typeOf(builder.boxOperand(value) ?? value);
   const number = () => builder.emitQuietNumber(unboxed(builder, value, F64));
   if (operand.kind === "val" && operand.val.kind === "f64") return number();
-  return builder.emitIfElseValue(
-    builder.emitTagTest(boxed(builder, value), absent === "null" ? JS_TAG_IDS.Null : JS_TAG_IDS.Undefined),
-    () => emitF64Hole(builder),
-    number,
-    F64,
-  );
+  return builder.emitIfElseValue(isTaggedAs(builder, value, absent), () => emitF64Hole(builder), number, F64);
 }
 
 /** The site's value of a slot's content. */
@@ -317,7 +320,7 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
   // (#10750) A cast to the class itself traps for null. The optimizer then drops the one to the storage's type, which has
   // null, and the tests for null at later reads.
   if (absent === "never") return reference(instanceOf(builder, dynamic, storage.target().shape));
-  if (absent !== "undefined" && absent !== "both") return reference();
+  if (!canBe(absent, "undefined")) return reference();
   return builder.emitIfElseValue(
     builder.emitTagTest(dynamic, JS_TAG_IDS.Undefined),
     () => emptyContent(builder, storage),
@@ -345,7 +348,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "string":
       return builder.emitStringConst("");
     case "character":
-      return storage.absent === "undefined" || storage.absent === "both"
+      return canBe(storage.absent, "undefined")
         ? contentOfAbsent(builder, "undefined")
         : contentOfText(builder, builder.emitStringConst(""));
     case "reference":
@@ -382,15 +385,10 @@ export function undefinedTest(
   value: IrValueId,
   storage: SlotStorage,
 ): IrValueId | undefined {
-  if (storage.kind === "optional-f64" || storage.kind === "reference") {
-    if (storage.absent === "never" || storage.absent === "null") return undefined;
-    if (storage.absent === "undefined") return nullishTest(builder, value);
-  } else if (storage.kind === "character")
-    return storage.absent === "never" || storage.absent === "null"
-      ? undefined
-      : absenceTest(builder, value, "undefined");
-  else if (storage.kind !== "dynamic") return undefined;
-  return builder.emitTagTest(value, JS_TAG_IDS.Undefined);
+  const canBeUndefined = storage.kind === "dynamic" || ("absent" in storage && canBe(storage.absent, "undefined"));
+  return canBeUndefined
+    ? (absenceTest(builder, value, "undefined") ?? isTaggedAs(builder, value, "undefined"))
+    : undefined;
 }
 
 /** Whether the value is null or undefined, where that shows without its dynamic value. */
@@ -402,15 +400,11 @@ export function nullishTest(builder: IrFunctionBuilder, value: IrValueId): IrVal
 }
 
 /** What the hole of an optional number stands for. */
-const absentIn = (builder: IrFunctionBuilder, value: IrValueId): "null" | "undefined" =>
+const absentIn = (builder: IrFunctionBuilder, value: IrValueId): Absence =>
   nullableNumbers.get(builder, value) === undefined ? "undefined" : "null";
 
 /** Whether the value is `which` alone (`=== undefined`), where that shows without its dynamic value. */
-export function absenceTest(
-  builder: IrFunctionBuilder,
-  value: IrValueId,
-  which: "null" | "undefined",
-): IrValueId | undefined {
+export function absenceTest(builder: IrFunctionBuilder, value: IrValueId, which: Absence): IrValueId | undefined {
   const character = characterOf(builder, value);
   if (character) return isAbsentAs(builder, character, which);
   const never = () => builder.emitConst({ kind: "bool", value: false }, BOOLEAN);
@@ -469,9 +463,17 @@ type EqualityTest = (
   isLoose: boolean,
 ) => IrValueId | undefined;
 
-/** (#10764) Whether two values are equal, or undefined where that takes more than what is known of both. */
-export const sameKnown: EqualityTest = (...operands) =>
-  sameCharacter(...operands) ?? sameReference(...operands) ?? sameNumber(...operands);
+/** (#10764) Whether two values are equal, or with `negate` are not; undefined where that takes more than what is known. */
+export function knownEquality(
+  builder: IrFunctionBuilder,
+  one: IrValueId,
+  other: IrValueId,
+  { loose, negate }: { readonly loose: boolean; readonly negate: boolean },
+): IrValueId | undefined {
+  const values = [builder, one, other, loose] as const;
+  const same = sameCharacter(...values) ?? sameReference(...values) ?? sameNumber(...values);
+  return same !== undefined && negate ? builder.emitUnary("i32.eqz", same, BOOLEAN) : same;
+}
 
 /**
  * For two values that are each a number, or a hole that stands for undefined or null. A hole equals no number. By `==` it

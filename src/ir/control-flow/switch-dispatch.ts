@@ -11,7 +11,7 @@ import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { keepDynamic } from "../classes/sealed-locals.js";
 import { characterOf, contentOfLiteral } from "../classes/sealed-characters.js";
-import { sameKnown } from "../classes/sealed-values.js";
+import { knownEquality } from "../classes/sealed-values.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import {
@@ -150,8 +150,8 @@ function carrierDispatch(disc: IrValueId, stmt: ts.SwitchStatement, host: Functi
         `ir/from-ast: switch case test has no carrier value in ${host.funcName}`,
       );
     const tested = kept();
-    const matched =
-      sameKnown(builder, tested, value, false) ?? builder.emitDynEq(tested, value, { loose: false, negate: false });
+    const isStrict = { loose: false, negate: false };
+    const matched = knownEquality(builder, tested, value, isStrict) ?? builder.emitDynEq(tested, value, isStrict);
     match.when(matched, k, () => test(k + 1));
   };
   test(0);

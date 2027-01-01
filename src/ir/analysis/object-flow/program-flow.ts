@@ -314,7 +314,7 @@ export class ProgramFlow implements Machine {
       else {
         const prototypes = objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!));
         const isUnit = isPlainText(type) && (key === INDEX || (typeof key === "string" && isIndexName(key)));
-        const above = isUnit ? this.cell() : found;
+        const above = isUnit ? new Cell() : found;
         for (const prototype of prototypes) prototype.read(key, run, above, isUnit ? NONE : absent);
         // Where the text has no unit, the program can have put something else in its place.
         if (isUnit) found.add(join(isNothing(above) ? CHARACTER : STRING, above, absent));

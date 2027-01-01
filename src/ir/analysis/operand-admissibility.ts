@@ -317,6 +317,10 @@ export function isStrictEqualityOperator(op: ts.SyntaxKind): boolean {
   return op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
 }
 
+export function isInequalityOperator(op: ts.SyntaxKind): boolean {
+  return op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+}
+
 export function isEqualityOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.EqualsEqualsEqualsToken ||

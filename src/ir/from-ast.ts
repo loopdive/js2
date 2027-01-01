@@ -114,6 +114,7 @@ import {
   isNumberBinaryOperator,
   isNumberCompoundAssignOperator,
   isNumericReaderOperator,
+  isInequalityOperator,
   isStrictEqualityOperator,
   isToNumericOperator,
   wrapperComparisonIsIdentity,
@@ -233,10 +234,10 @@ import {
   boxed,
   boxedLater,
   emptyContent,
+  knownEquality,
   knownTruth,
   nullishTest,
   numberOf,
-  sameKnown,
   resultOfCall,
   valueType,
 } from "./classes/sealed-values.js";
@@ -13639,13 +13640,11 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
       }
       case ts.SyntaxKind.EqualsEqualsEqualsToken:
       case ts.SyntaxKind.EqualsEqualsToken:
-        return sameKnown(cx.builder, lhs, rhs, false) ?? cx.builder.emitStringEq(lhs, rhs, false);
       case ts.SyntaxKind.ExclamationEqualsEqualsToken:
       case ts.SyntaxKind.ExclamationEqualsToken: {
-        const same = sameKnown(cx.builder, lhs, rhs, false);
-        return same === undefined
-          ? cx.builder.emitStringEq(lhs, rhs, true)
-          : cx.builder.emitUnary("i32.eqz", same, IR_BOOL);
+        const negate = isInequalityOperator(op);
+        const known = knownEquality(cx.builder, lhs, rhs, { loose: false, negate });
+        return known ?? cx.builder.emitStringEq(lhs, rhs, negate);
       }
       // (#3167) Two strings by code units, the sign of the compare folded (`emitStringRelational`).
       case ts.SyntaxKind.LessThanToken:
@@ -14272,7 +14271,7 @@ function tryFoldNullCompare(
   // never folded (legacy emits the runtime check); every other representation
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
-  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+  const isNeq = isInequalityOperator(op);
   const nullish = isStrictEqualityOperator(op) ? absenceTest(cx.builder, v, "null") : nullishTest(cx.builder, v);
   if (nullish !== undefined) return { result: isNeq ? cx.builder.emitUnary("i32.eqz", nullish, IR_BOOL) : nullish };
   if (!nullComparisonFolds(op, family)) return { operand: other, lowered: v };
@@ -14293,10 +14292,10 @@ function tryLowerDynamicEq(expr: ts.BinaryExpression, lhs: IrValueId, rhs: IrVal
   const op = expr.operatorToken.kind;
   const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (!loose && !isStrictEqualityOperator(op)) return null;
-  const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+  const negate = isInequalityOperator(op);
 
-  const same = sameKnown(cx.builder, lhs, rhs, loose);
-  if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
+  const known = knownEquality(cx.builder, lhs, rhs, { loose, negate });
+  if (known !== undefined) return known;
 
   const host = functionObjectLoweringHost(cx);
   const left = carrierOperand(lhs, expr.left, host);
