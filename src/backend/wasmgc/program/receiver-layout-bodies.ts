@@ -49,7 +49,7 @@ export interface RecordOperations {
   readonly parser?: { readonly create: number; readonly define: number; readonly readObjectPrototype: number };
   /** What JSON.stringify writes an object with (`json-plain-bodies.ts`), and the type of the names it quotes. */
   readonly jsonWriter?: Readonly<
-    Record<"object" | "readObjectPrototype" | "nameType" | "quotedKey" | "memberName" | "memberValue" | "close", number>
+    Record<"object" | "plainPrototype" | "nameType" | "quotedKey" | "memberName" | "memberValue" | "close", number>
   >;
   readonly construction?: {
     readonly constructible: number;

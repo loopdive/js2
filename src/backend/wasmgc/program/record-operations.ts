@@ -45,7 +45,7 @@ export function recordOperations(
     jsonWriter: writer && {
       object: tx.physicalIndex(writer.object),
       close: tx.physicalIndex(writer.close),
-      readObjectPrototype: tx.physicalIndex(k.kernel.functions.objectPrototype),
+      plainPrototype: tx.physicalIndex(writer.plainPrototype),
       quotedKey: tx.physicalIndex(writer.quotedKey),
       nameType: pack.strings.strings.layout.nativeStrTypeIdx,
       memberName: tx.physicalIndex(writer.memberName),

@@ -26,7 +26,14 @@ import { installRecordShape, publishRecordLength } from "./compact-record-access
 import type { ParentAbsence } from "./compact-record-parents.js";
 import type { compactReadPositions } from "./compact-record-reads.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
-import { lastInline, RECORD_WIDTH, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import {
+  lastInline,
+  RECORD_WIDTH,
+  setterType,
+  shapeKey,
+  storeValue,
+  type RecordLayout,
+} from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardRecord } from "./record-table-reads.js";
 import { observeLiteralWrite, receiverPrologue } from "./receiver-helper-sites.js";
@@ -353,15 +360,8 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
   prediction?: Pick<ReturnType<typeof compactReadPositions>, "initialPosition" | "observeAppend" | "incoming">,
 ): M {
   const types = indexPhysicalTypes(mod.types).entries;
-  const signature = types[mod.functions[setter]!.typeIdx]?.definition;
-  if (
-    signature?.kind !== "func" ||
-    signature.params.length !== 4 ||
-    signature.params.some((p) => p.kind !== "anyref") ||
-    signature.results.length !== 1 ||
-    signature.results[0]?.kind !== "i32"
-  )
-    return mod;
+  const signature = setterType(types[mod.functions[setter]!.typeIdx]?.definition);
+  if (!signature) return mod;
   const reserved = parents?.append;
   if (parents && !reserved) return mod;
   const cache = reserved?.cache ?? mod.globals.length;

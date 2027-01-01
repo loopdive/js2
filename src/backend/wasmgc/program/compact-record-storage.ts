@@ -15,7 +15,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/w
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { ANY_OBJECT, type NeutralInstr, type RecordFactory } from "../../../wasm/model/neutral-instructions.js";
-import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { objectHeader } from "./record-allocation.js";
 
@@ -47,9 +47,15 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly offset: number;
   /** A change to object flags materializes every live record before it takes effect. */
   readonly retireBeforeFlags?: boolean;
+  /** (#10799) The type of the quoted names that a shape keeps, where the program writes records as JSON. */
+  readonly quotedName?: number;
 }
 export const shapeKey = (d: RecordLayout, index: number) => recordGet(d.shape, 3 + index);
 export const readKey = (d: RecordLayout, index: number) => [recordGet(d.record, d.offset), shapeKey(d, index)];
+export const quotedField = (index: number) => 3 + RECORD_WIDTH + index;
+/** A new shape has no quoted names yet. */
+export const noQuotedNames = ({ quotedName }: RecordLayout): NeutralInstr[] =>
+  quotedName === undefined ? [] : recordSlots.map(() => objectNull(quotedName));
 const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
 const valueField = (i: number) => ({ name: "value" + i, type: { kind: "anyref" } as const, mutable: true });
 
@@ -128,6 +134,11 @@ export function shapeType(d: RecordLayout): StructTypeDef {
       { name: "added", type: nullableRef(d.hashedString), mutable: false },
       { name: "hash", type: { kind: "i32" }, mutable: false },
       ...recordSlots.map((i) => ({ name: "key" + i, type: nullableRef(d.hashedString), mutable: false })),
+      ...(d.quotedName === undefined ? [] : recordSlots).map((i) => ({
+        name: "quoted" + i,
+        type: nullableRef(d.quotedName!),
+        mutable: true,
+      })),
     ],
   };
 }
@@ -226,3 +237,13 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
     ],
   };
 }
+
+/** `type` as that of the engine's Set, `(target, key, value, receiver) -> i32`, if it is one. */
+export const setterType = (type: TypeDef | undefined): FuncTypeDef | undefined =>
+  type?.kind === "func" &&
+  type.params.length === 4 &&
+  type.params.every((p) => p.kind === "anyref") &&
+  type.results.length === 1 &&
+  type.results[0]!.kind === "i32"
+    ? type
+    : undefined;
