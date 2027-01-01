@@ -24,7 +24,9 @@ import type { IrProgramSourceInput } from "../prepared-program/program-source.js
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { arrayTypes } from "../dynamic/source-number-vectors.js";
 import { typedArrayVectors } from "../dynamic/typed-array-vectors.js";
-import { type IrClassShape, irDynamic, type IrType } from "../core/types.js";
+import type { NumberArrays } from "../number-arrays.js";
+import { irDynamic, type IrType } from "../core/types.js";
+import { numberArraysOf } from "./number-arrays.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -53,8 +55,8 @@ import { F64, sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
-  /** (#9872) The class of the growing arrays of numbers, where the program has proven arrays. */
-  readonly numberArrays: IrClassShape | undefined;
+  /** (#9872) What the program does with growing arrays of numbers, where the program has proven arrays. */
+  readonly numberArrays: NumberArrays | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /** (#9658) The global of a name that the function with this body binds, if the function runs once and shares it. */
@@ -266,7 +268,7 @@ export function prepareSealedProgram(
   const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
-    numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
+    numberArrays: facts.arrays.exist ? numberArraysOf(shapes) : undefined,
     bodiesOf: (fn) => byText.get(fn),
     oneRunHome: (name, body) => oneRunHomes.get(body)?.get(name),
     withUnreached(unitId, lowered, allocations) {
