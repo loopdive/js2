@@ -10,18 +10,10 @@ import { ifEmpty, localGet, localSet, objectAs, objectIs } from "./emit-idioms.j
 /** Each string local of `indices` flattened in place (an already flat string skips the call). */
 export function flattenLocals(flatType: number, flattenHandle: number, indices: readonly number[]): NeutralInstr[] {
   return indices.flatMap<NeutralInstr>((index) => [
-    { op: "local.get", index },
-    { op: "object.is", type: flatType },
+    localGet(index),
+    objectIs(flatType),
     { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index },
-        { op: "call", funcIdx: flattenHandle },
-        { op: "local.set", index },
-      ],
-    },
+    ifEmpty<NeutralInstr>([localGet(index), { op: "call", funcIdx: flattenHandle }, localSet(index)]),
   ]);
 }
 

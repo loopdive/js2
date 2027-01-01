@@ -99,6 +99,8 @@ export function readBody(
     readonly loaded: readonly NeutralInstr[];
     /** Looks into the table of the prototype before the general Get does. */
     readonly inherited?: { readonly parent: number; readonly probe: NeutralInstr };
+    /** Runs with the answer of the general Get on the stack, and leaves it there. */
+    readonly answered?: readonly NeutralInstr[];
   },
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
@@ -116,7 +118,7 @@ export function readBody(
     ),
     ...(access.kind === "probe"
       ? [objectNull(ANY_OBJECT)]
-      : [...proto, ...inherited, get(KEY), get(access.receiver), call(access.get)]),
+      : [...proto, ...inherited, get(KEY), get(access.receiver), call(access.get), ...(literal?.answered ?? [])]),
     ret,
   ];
 }

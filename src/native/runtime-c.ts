@@ -45,7 +45,9 @@ COLD __attribute__((noreturn)) void trap(const char *reason);
 
 /* Memories */
 #define PAGE 65536u
-#define RESERVED ((u64)2 * UINT32_MAX + PAGE)
+/* What a memory grows by from this size on may have large pages. */
+#define MANY_PAGES 1024u
+#define RESERVED (((u64)2 << 32) + PAGE)
 typedef struct { u8 *base; ${threaded ? "_Atomic u32 pages; u32 max" : "u32 pages, max"}; } memory;
 extern memory *const js2_memories[];
 extern const u32 js2_memory_count;
@@ -95,6 +97,7 @@ ${threaded ? "static u32 grow_locked" : "u32 js2_memory_grow"}(memory *m, u32 mo
   u32 before = m->pages;
   if (more > m->max - before) return UINT32_MAX;
   if (more && memory_open(m->base + (u64)before * PAGE, (u64)more * PAGE)) return UINT32_MAX;
+  if (before >= MANY_PAGES) memory_in_large_pages(m->base + (u64)before * PAGE, (u64)more * PAGE);
   m->pages = before + more;
   return before;
 }
@@ -153,6 +156,21 @@ const runtime = (threaded: boolean) =>
 
 export const RUNTIME_C = runtime(false);
 export const THREADED_RUNTIME_C = runtime(true);
+
+/**
+ * (#10767) The functions of a library count no stack (`count-stack-depth.ts`), and clang's frames are large without the
+ * optimizer. Linux lets the stack grow up to the limit of the moment, and keeps 128 MB of addresses free for it.
+ */
+export const DEEP_STACK_C = String.raw`
+#include <sys/resource.h>
+#define DEEP_STACK ((rlim_t)120 << 20)
+__attribute__((constructor)) static void deepen_stack(void) {
+  struct rlimit stack;
+  if (getrlimit(RLIMIT_STACK, &stack) != 0 || stack.rlim_cur >= DEEP_STACK) return;
+  stack.rlim_cur = stack.rlim_max < DEEP_STACK ? stack.rlim_max : DEEP_STACK;
+  setrlimit(RLIMIT_STACK, &stack);
+}
+`;
 
 export const MAIN_C = String.raw`
 void js2__start(void);

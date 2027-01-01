@@ -29,6 +29,10 @@ function each() { for (var i = 0; i < makers.length; i++) { for (var j = 0; j < 
 each();
 `;
 
+// #10802 — here each assignment asks for a proxy first.
+const PROXY = `var seen = new Proxy({ a: 1 }, {}); put(seen.a); Object.setPrototypeOf({ z: 1 }, Object.create(null));
+`;
+
 const ROWS: readonly (readonly [string, string])[] = [
   [
     "objects live on after the constructor",
@@ -93,10 +97,30 @@ function Sub(a) { Node.call(this, a, 1, 2); this.own = a; } Sub.prototype = Obje
   ],
 ];
 
+const PROXY_ROWS: typeof ROWS = [
+  ...ROWS,
+  [
+    "a proxy as the receiver or as a prototype",
+    `var traps = { set: function (t, k, v, r) { log += k + v; return Reflect.set(t, k, v, r); },
+  defineProperty: function (t, k, d) { log += "define" + k; return Reflect.defineProperty(t, k, d); } };
+var target = {}; Node.call(new Proxy(target, traps), 1, 2, 3); show(target); put(log); log = "";
+each(); Object.setPrototypeOf(Node.prototype, new Proxy({}, traps)); each(); put(log); log = "";
+Object.setPrototypeOf(Node.prototype, Object.prototype); each(); put(log); log = "";
+Node.prototype = new Proxy({}, traps); each(); each(); put(log); log = "";
+Node.prototype = {}; each(); Object.setPrototypeOf(Node.prototype, Object.create(new Proxy({}, traps))); each(); put(log);`,
+  ],
+];
+
 describe("#9597 the first assignments of a constructor in one step", () => {
   it.each(ROWS)(
     "%s",
     async (_, source) => agreesWithNode(PROGRAM + source, false, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
+
+  it.each(PROXY_ROWS)(
+    "beside a proxy: %s",
+    async (_, source) => agreesWithNode(PROGRAM + PROXY + source, false, runnerOptions(), freshRealmOut),
     SLOW,
   );
 
@@ -113,6 +137,9 @@ describe("#9597 the first assignments of a constructor in one step", () => {
         return calls.filter((called) => called?.startsWith("__fill_wide_record"));
       };
       expect(await fillersOf(PROGRAM, "Node")).toEqual([expect.stringMatching(/^__fill_wide_record(_(\d+|x)){7}$/)]);
+      expect(await fillersOf(PROGRAM + PROXY, "Node")).toEqual([
+        expect.stringMatching(/^__fill_wide_record(_(\d+|x)){7}$/),
+      ]);
       expect(await fillersOf(PROGRAM, "Mixed")).toEqual([expect.stringMatching(/^__fill_wide_record(_(\d+|x)){3}$/)]);
       expect(await fillersOf(PROGRAM, "Late")).toEqual([]);
       expect(await fillersOf(PROGRAM.replace(names, ""), "Node")).toEqual([]);

@@ -14,3 +14,10 @@ export interface LibraryModule {
   readonly name: string;
   readonly binary: Uint8Array;
 }
+
+/** (#10767) A module whose first functions, those of a library, programs that leave them out have too, by index. */
+export interface NativeLibraryModule {
+  readonly module: Uint8Array;
+  /** How many functions the library has, behind the imports. */
+  readonly functions: number;
+}

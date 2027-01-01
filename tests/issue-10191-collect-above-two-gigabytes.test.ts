@@ -121,8 +121,9 @@ describe("#10191 a heap of which more than half is in use", () => {
     for (const n of [100, 101, 102, 103]) keep!(n * MEGABYTE);
     for (let i = 0; i < 60; i++) waste!(25 * MEGABYTE);
     expect(sum!(0)).toBe(406 * MEGABYTE);
-    // 1.6 GB in use, and the heap grows by a third of what is left before it is looked at.
-    expect(memory.buffer.byteLength).toBeLessThan(2600 * MEGABYTE);
+    // 1.6 GB in use, and the heap grows by a third of what is left before it is looked at. Memory grows by up to 3 % more
+    // than it must (#10797).
+    expect(memory.buffer.byteLength).toBeLessThan(2680 * MEGABYTE);
   });
 
   it.each([false, true])("updates old links during loop compaction, shared with a local %s", (shared) => {

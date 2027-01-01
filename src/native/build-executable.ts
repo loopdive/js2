@@ -5,6 +5,7 @@
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import {
   type LlvmObjects,
@@ -26,9 +27,10 @@ import {
 import { programFiles } from "./program-units.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
+import { type LinkedLibrary, linkedLibrary } from "./linked-library.js";
 import { withMemoryImage } from "./memory-image.js";
 import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
-import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
+import { DEEP_STACK_C, MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
@@ -37,6 +39,7 @@ import { type DriverAnswer, machineFlags, nativeLevel, objectFlags, nativeToolch
 import type { BodyTranslation } from "./command-bodies.js";
 import type { NativeCallWeight } from "./trained-imports.js";
 import { nativeObjects } from "./object-store.js";
+import { WITHOUT_UNUSED } from "./shared-functions.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { TRAINING_END_C } from "./training-end-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -81,6 +84,8 @@ export interface NativeOptions {
   /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
   readonly webgpu?: string;
   readonly library?: NativeLibrary;
+  /** (#10767) What a program lacks that `linksLibrary` allowed to. Only for builds that skip the optimizer. */
+  readonly onLibrary?: NativeLibraryModule;
 }
 
 /** Functions that a program imports and this machine's code answers. */
@@ -104,6 +109,8 @@ export interface ProgramMain {
 const MOST_COUNTED_AS_WHOLE = 8 * 1024 * 1024;
 
 const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
+
+const linkedEntries = ({ entries }: ProgramMain): NativeEntries => ({ ...entries, isLinked: true });
 
 /** What clang needs to join the graphics library. The program looks for it beside itself, then where it was built. */
 function webgpuFlags(folder: string, system: string): string[] {
@@ -141,8 +148,10 @@ function programParts(
     callWeights,
   }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"> = {},
   translate?: BodyTranslation,
+  linked?: LinkedLibrary,
 ) {
-  const module = translateModule(binary, main.entries, system, library?.module, translate);
+  const entries = linked ? linkedEntries(main) : main.entries;
+  const module = translateModule(binary, entries, system, library?.module, translate);
   const counts = train !== undefined || profile !== undefined;
   // Training bypasses the object cache. Let the optimizer see callers and callees
   // together in both passes, unless that takes clang too long.
@@ -151,7 +160,9 @@ function programParts(
     (counts && isSmall) || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
       ? "whole"
       : "incremental";
-  const modules = programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
+  const modules = linked
+    ? { "program.ll": linked.ownText(binary, module) }
+    : programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
@@ -167,7 +178,8 @@ function programParts(
     throw new NativeBuildError(
       "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
     );
-  if (webgpu === undefined && uses("@js2_webgpu("))
+  // A library declares it, and a program that asks for it is not linked with one.
+  if (!linked && webgpu === undefined && uses("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   const sources: Record<string, string> = {
     ...modules,
@@ -183,6 +195,7 @@ function programParts(
       ...(threads ? [threads.host] : []),
       ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
       ...(counts ? [TRAINING_END_C] : []),
+      ...(linked ? [DEEP_STACK_C] : []),
       main.text,
     ].join("\n"),
   };
@@ -360,6 +373,7 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
     compiler: wanted = process.env.CC?.trim(),
     webgpu,
     library,
+    onLibrary,
     objects,
     train,
     profile,
@@ -376,13 +390,17 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
-  const { sources: parts, threaded } = programParts(binary, system, main, options);
-  const flags = [
-    ...machineFlags(cpu, !train && profile?.kind !== "use"),
-    optimize ? "-O3" : "-O0",
-    ...(threaded ? ["-pthread"] : []),
-    ...(webgpu ? webgpuFlags(webgpu, system) : []),
-  ];
+  const ownFlags = [...machineFlags(cpu, !train && profile?.kind !== "use"), optimize ? "-O3" : "-O0"];
+  const linked =
+    onLibrary &&
+    linkedLibrary(
+      onLibrary,
+      (module) => translateModule(module, linkedEntries(main), system),
+      { ...chosen, flags: [...ownFlags, "-ffunction-sections", "-c"] },
+      objects,
+    );
+  const { sources: parts, threaded } = programParts(binary, system, main, options, undefined, linked);
+  const flags = [...ownFlags, ...(threaded ? ["-pthread"] : []), ...(webgpu ? webgpuFlags(webgpu, system) : [])];
   const tool = { ...chosen, flags: [...flags, "-c"] };
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   // Beside the result, so that it appears there finished or not at all.
@@ -405,7 +423,7 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
     inputs(parallel = false) {
       // Training and profile use both require the original LLVM and C sources.
       const cache = !train && !profile && objects ? llvmObjectStore(objects, tool) : undefined;
-      return Object.entries(parts).map(([name, text]) => {
+      const files = Object.entries(parts).map(([name, text]) => {
         const source = join(folder, name);
         if (parallel && source === runtime) return runtime + ".o";
         if (budget !== undefined && name.startsWith("quick-")) {
@@ -417,6 +435,10 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
         }
         return nativeInput(source, name, text, cache);
       });
+      if (!linked) return files;
+      const object = join(folder, "library.o");
+      writeFileSync(object, linked.object);
+      return [...files, object, WITHOUT_UNUSED];
     },
     link(files: string[]) {
       const warnings = linkWithProfile(chosen, folder, unfinished, train, profile, (path, extra, log) =>
