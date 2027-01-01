@@ -12,27 +12,35 @@ const runner = (body) => () =>
     ? body.call(context())
     : new Promise((resolve, reject) => body.call(context(), (error) => (error ? reject(error) : resolve())));
 
-export function it(name, ...args) {
-  const body = args.find((value) => typeof value === "function");
-  if (body) register(name, runner(body));
-  return context();
+const bodyOf = (args) => args.find((value) => typeof value === "function");
+
+/** A framework's `it` and `describe`. `run` makes of a test's body the function that the registry calls. */
+export function testFunctions(run) {
+  function it(name, ...args) {
+    const body = bodyOf(args);
+    if (body) register(name, run(body));
+    return context();
+  }
+  function describe(name, ...args) {
+    const body = bodyOf(args);
+    if (body) group(name, () => void body.call(context()));
+  }
+  for (const add of [it, describe]) {
+    add.skip = add.todo = nothing;
+    // The tests run one after another, whatever they allow.
+    add.only = add.concurrent = add.sequential = add;
+    add.each = (cases, ...values) => tableTests(add, cases, ...values);
+    add.runIf = (condition) => (condition ? add : nothing);
+    add.skipIf = (condition) => (condition ? nothing : add);
+  }
+  return { it, describe };
 }
-export function describe(name, ...args) {
-  const body = args.find((value) => typeof value === "function");
-  if (body) group(name, () => void body.call(context()));
-}
-it.skip = it.todo = describe.skip = describe.todo = nothing;
-it.only = it;
-describe.only = describe;
-it.each = (cases, ...values) => tableTests(it, cases, ...values);
-describe.each = (cases, ...values) => tableTests(describe, cases, ...values);
-it.runIf = (condition) => (condition ? it : nothing);
-it.skipIf = (condition) => (condition ? nothing : it);
+export const { it, describe } = testFunctions(runner);
 
 const hook =
   (add) =>
   (...args) =>
-    add(runner(args.find((value) => typeof value === "function")));
+    add(runner(bodyOf(args)));
 export const before = hook(beforeAll);
 export const after = hook(afterAll);
 const beforeEachTest = hook(beforeEach);

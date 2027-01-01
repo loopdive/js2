@@ -11,11 +11,24 @@ export const FILE_END = "\t";
 const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
+const allHooks: any[] = [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll];
+let hooksOfSetup: any[] = [[], [], [], []];
+/** The hooks that the package's setup module registered belong to every file. */
+export function endSetup(): void {
+  hooksOfSetup = allHooks.map((hooks) => hooks.slice());
+}
+let atEnd: any[] = [];
+/** Vitest and Jest collect a file's suites and tests first, and read them when the file has run. */
+export function atEndOfFile(work: any): void {
+  atEnd.push(work);
+}
 /** What follows belongs to this file, and the hooks of the one before do not. */
 export function beginFile(name: string): void {
+  const due = atEnd;
+  atEnd = [];
+  for (const work of due) work();
   currentFile = name;
-  for (const hooks of [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll] as any[])
-    hooks.length = 0;
+  allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
 }
 export const fileName = (): string => currentFile;
 export function register(name: string, body: any): void {

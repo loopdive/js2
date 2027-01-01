@@ -185,33 +185,30 @@ function __upstreamSnapshotMatches(actual) {
   if (candidates.length > 0) __upstreamFail("snapshot mismatch: " + serialized + " != " + candidates.join(" || "));
   return false;
 }
-function __upstreamAsyncReject(actual, expected, label) {
-  return Promise.resolve(typeof actual === "function" ? actual() : actual).then(
-    function() { __upstreamFail(label + " expected a rejected promise"); },
-    function(error) {
-      if (!__upstreamThrownMatches(error, expected)) {
-        __upstreamFail(label + " received an unexpected error: " + (error && error.message !== undefined ? error.message : String(error)));
-      }
-    },
-  );
-}
-/** Every matcher for the value of a promise, or of the promise that a function returns. */
-function __upstreamResolves(actual, names, isNot) {
+/** Every matcher for what a promise, or the one that a function returns, resolves to or is rejected with. */
+function __upstreamSettled(actual, names, isRejected, isNot) {
   const matchers = {};
+  const label = (isRejected ? "rejects." : "resolves.") + (isNot ? "not." : "");
+  // Attach the handlers now: a promise that the test awaits later must not count as an unhandled rejection.
+  const settled = Promise.resolve(typeof actual === "function" ? __upstreamCall(actual) : actual).then(
+    function(value) { return { value, isRejected: false }; },
+    function(value) { return { value, isRejected: true }; },
+  );
   for (const name of names)
     matchers[name] = async function(...expected) {
-      let value;
-      try {
-        value = await (typeof actual === "function" ? actual() : actual);
-      } catch (error) {
-        __upstreamFail("resolves." + name + " received an unexpected rejection: " + (error && error.message !== undefined ? error.message : String(error)));
-      }
-      // Jest asks what a promise resolved to whether it throws.
-      const received = name.startsWith("toThrow") && typeof value !== "function" ? function() { return value; } : value;
-      const assertion = __upstreamExpect(received);
+      const outcome = await settled;
+      const value = outcome.value;
+      if (outcome.isRejected !== isRejected)
+        __upstreamFail(label + name + (isRejected ? " expected a rejected promise" : " received an unexpected rejection: " + (value && value.message !== undefined ? value.message : String(value))));
+      // Jest asks what a promise resolved to whether it throws, and takes what it was rejected with as thrown.
+      const isThrow = name.startsWith("toThrow") && (isRejected || typeof value !== "function");
+      const assertion = __upstreamExpect(isThrow ? function() { if (isRejected) throw value; return value; } : value);
       return (isNot ? assertion.not : assertion)[name](...expected);
     };
   return matchers;
+}
+function __upstreamCall(body) {
+  try { return body(); } catch (error) { return Promise.reject(error); }
 }
 function __upstreamNormalizeInlineSnapshot(value) {
   return String(value)
@@ -288,21 +285,21 @@ function __upstreamExpect(actual) {
       if (!matched) __upstreamFail("snapshot mismatch at assertion " + n);
     },
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toThrowErrorMatchingInlineSnapshot(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toSatisfy(expected) { const n = ++__upstreamAssertion; if (!expected(actual)) __upstreamFail("assertion " + n + " expected another value than " + __upstreamValue(actual)); },
     toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
   };
   const names = Object.keys(positive);
   Object.defineProperty(positive, "not", { get: () => __upstreamNot(actual, positive, names) });
-  // Vitest/Jest promise assertions are part of the upstream test contract,
-  // not optional syntax. Attach rejection handlers immediately so a rejected
-  // Request/Response promise cannot become an unhandled host error before the
-  // lifted async test awaits it.
-  positive.rejects = {
-    toThrow(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrow"); },
-    toThrowError(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrowError"); },
-    toThrowErrorMatchingInlineSnapshot(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrowErrorMatchingInlineSnapshot"); },
-  };
-  positive.resolves = __upstreamResolves(actual, names, false);
-  positive.resolves.not = __upstreamResolves(actual, names, true);
+  const settled = { resolves: false, rejects: true };
+  for (const key of Object.keys(settled))
+    Object.defineProperty(positive, key, {
+      get() {
+        const matchers = __upstreamSettled(actual, names, settled[key], false);
+        matchers.not = __upstreamSettled(actual, names, settled[key], true);
+        return matchers;
+      },
+    });
   return positive;
 }
 const expect = __upstreamExpect;
@@ -315,6 +312,10 @@ expect.arrayContaining = (expected) => __upstreamMatcher((value) =>
   Array.isArray(value) && expected.every((entry) => value.some((of) => __upstreamSame(of, entry))));
 expect.stringContaining = (expected) => __upstreamMatcher((value) => typeof value === "string" && value.includes(expected));
 expect.stringMatching = (expected) => __upstreamMatcher((value) => typeof value === "string" && new RegExp(expected).test(value));
+expect.unreachable = (message) => __upstreamFail(message || "reached what it must not reach");
+expect.not = {};
+for (const name of ["objectContaining", "arrayContaining", "stringContaining", "stringMatching"])
+  expect.not[name] = (expected) => { const wanted = expect[name](expected); return __upstreamMatcher((value) => !wanted.matches(value)); };
 const __upstreamGlobalStubs = [];
 const __upstreamEnvStubs = [];
 const __upstreamSpies = [];
@@ -339,20 +340,34 @@ function __upstreamRecordTimerSpy(key, args) {
 const vi = {
   fn(implementation) {
     let once = [];
-    const mock = { calls: [] };
+    const mock = { calls: [], results: [] };
     function spy(...args) {
       mock.calls.push(args);
       const next = once.length > 0 ? once.shift() : implementation;
-      return typeof next === "function" ? next.apply(this, args) : undefined;
+      const result = { type: "incomplete", value: undefined };
+      mock.results.push(result);
+      try {
+        result.value = typeof next === "function" ? next.apply(this, args) : undefined;
+        result.type = "return";
+      } catch (error) {
+        result.type = "throw";
+        result.value = error;
+        throw error;
+      }
+      return result.value;
     }
     return Object.assign(spy, {
       mock,
-      mockClear() { mock.calls = []; return spy; },
+      mockClear() { mock.calls = []; mock.results = []; return spy; },
       mockReset() { once = []; implementation = undefined; return spy.mockClear(); },
       mockImplementation(next) { implementation = next; return spy; },
       mockImplementationOnce(next) { once.push(next); return spy; },
       mockReturnValue(value) { return spy.mockImplementation(() => value); },
       mockReturnValueOnce(value) { return spy.mockImplementationOnce(() => value); },
+      mockResolvedValue(value) { return spy.mockImplementation(() => Promise.resolve(value)); },
+      mockResolvedValueOnce(value) { return spy.mockImplementationOnce(() => Promise.resolve(value)); },
+      mockRejectedValue(value) { return spy.mockImplementation(() => Promise.reject(value)); },
+      mockRejectedValueOnce(value) { return spy.mockImplementationOnce(() => Promise.reject(value)); },
       mockRestore() {},
     });
   },

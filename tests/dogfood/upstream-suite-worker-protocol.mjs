@@ -42,6 +42,9 @@ export function configuredUpstreamTestTimeoutMs(env = process.env) {
   return Number.isFinite(configured) && configured > 0 ? configured : 0;
 }
 
+/** The timers as they are before any test replaces them. */
+const { setTimeout, clearTimeout } = globalThis;
+
 export async function withUpstreamTestTimeout(run, timeoutMs, label) {
   if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) return run();
   let timer;

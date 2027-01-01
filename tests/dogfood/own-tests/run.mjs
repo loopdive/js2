@@ -54,19 +54,23 @@ register("", () => check(same({ a: [1] }, { a: [2] }), undefined, "as it has to"
 `;
 
 /** One program of all these test files. */
-export function writeProgram(root, files, { name, framework, registry }) {
+export function writeProgram(root, files, { name, framework, setup, registry }) {
   const frameworks = join(root, ".own-tests");
   const directory = join(frameworks, name);
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(frameworks, "registry.ts"), registry);
   const registersItself = framework !== "script" && framework !== "exports";
   for (const other of readdirSync(join(frameworks, "begin"))) writeFileSync(join(frameworks, "begin", other), "");
+  writeFileSync(
+    join(frameworks, "setup.js"),
+    `${setup ? `import ${JSON.stringify(`../${setup}`)};\n` : ""}import { endSetup } from "./registry.ts";\nendSetup();\n`,
+  );
   const lines = files.map((file, index) => {
     writeFileSync(join(frameworks, announcementOf(file)), announcement(file, files[index - 1], framework));
     return `import "../${announcementOf(file)}";${registersItself ? `\nimport ${JSON.stringify(`../../${file}`)};` : ""}`;
   });
   writeFileSync(join(frameworks, "canary.js"), canary(registersItself ? files.at(-1) : undefined));
-  const source = `${lines.join("\n")}\nimport "../canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "../registry.ts";\n`;
+  const source = `import "../setup.js";\n${lines.join("\n")}\nimport "../canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "../registry.ts";\n`;
   writeFileSync(join(directory, "entry.ts"), source);
   return { directory, source };
 }
@@ -111,6 +115,8 @@ export function resultOfFile(result, file) {
   };
 }
 
+const namesOf = (files) => (files.length === 1 ? files[0] : `${files.length} files`);
+
 function failureOf({ compile, wasm }) {
   const failure = compile?.errors?.[0]?.message ?? compile?.validationError ?? wasm?.fatal;
   if (failure !== undefined && failure !== null) return failure;
@@ -143,10 +149,11 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
       writeProgram(root, files, {
         name: `node-${programCount++}`,
         framework: pin.framework,
+        setup: pin.setup,
         registry: REGISTRY_IN_NODE_SOURCE,
       }).directory,
     );
-    if (result.fatal) log(`Node, ${files.length} files: ${result.fatal.slice(0, 400)}`);
+    if (result.fatal) log(`Node, ${namesOf(files)}: ${result.fatal.slice(0, 400)}`);
     return { result, failure: result.fatal };
   });
   const runs = new Map(
@@ -158,7 +165,8 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
       ];
     }),
   );
-  const measured = selected.filter((file) => runs.get(file).result.native.count > 0);
+  // Where no test holds in Node, none counts.
+  const measured = selected.filter((file) => runs.get(file).result.native.statuses.includes(true));
 
   const programs = new Set();
   const compiled =
@@ -168,6 +176,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
           const { directory } = writeProgram(root, files, {
             name: `js2-${programCount++}`,
             framework: pin.framework,
+            setup: pin.setup,
             registry: REGISTRY_SOURCE,
           });
           const result = await compileProjectInWorker({
@@ -177,7 +186,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
             workerEnv: { DOGFOOD_PLATFORM: "node" },
           });
           const failure = failureOf(result);
-          log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
+          log(`js2, ${namesOf(files)}, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
           return { result, failure };
         });
   for (const { file, outcome } of compiled) {

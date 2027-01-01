@@ -9,16 +9,19 @@ import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.m
 import { popularNames } from "./dogfood/popular/setup.mjs";
 
 const pins = JSON.parse(readFileSync(join(import.meta.dirname, "dogfood/own-tests/packages.json"), "utf8"));
+const ownDependencies = JSON.parse(
+  readFileSync(join(import.meta.dirname, "dogfood/own-tests/package.json"), "utf8"),
+).dependencies;
 const root = mkdtempSync(join(tmpdir(), "own-tests-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 addFrameworks(root);
 
 /** Runs test files written for a framework as one program in Node: what each test says, "" for a pass. */
 async function outcomes(framework: string, ...sources: string[]): Promise<Record<string, string>[]> {
-  const usesMocha = framework === "mocha";
+  const globalsOf = ["mocha", "jest"].includes(framework) ? framework : undefined;
   const files = sources.map((source, index) => {
     const file = `${framework.replace(":", "-")}-${index}.test.mjs`;
-    const options = { toFrameworks: "./.own-tests", usesMocha, announcement: announcementOf(file) };
+    const options = { toFrameworks: "./.own-tests", globalsOf, announcement: announcementOf(file) };
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
@@ -36,7 +39,7 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
 describe("the npm packages' own tests", () => {
   it("pins each package's repository at one commit", () => {
     for (const [name, pin] of Object.entries<any>(pins)) {
-      expect(popularNames).toContain(name);
+      expect(popularNames.includes(name) || Object.hasOwn(ownDependencies, name), name).toBe(true);
       expect(pin.repo).toMatch(/^https:\/\/github\.com\//);
       expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
       expect(() => new RegExp(pin.tests)).not.toThrow();
@@ -44,11 +47,11 @@ describe("the npm packages' own tests", () => {
   });
 
   it("gives test files the frameworks that js2 compiles", () => {
-    const options = { toFrameworks: "../.own-tests", usesMocha: false };
+    const options = { toFrameworks: "../.own-tests" };
     expect(rewriteTest('import test from "ava";', options)).toBe('import test from "../.own-tests/ava.js";');
     expect(rewriteTest('const t = require("tap")', options)).toBe('const t = require("../.own-tests/tap.js").default');
     expect(rewriteTest('import x from "./tap";', options)).toBe('import x from "./tap";');
-    expect(rewriteTest('"use strict";\nit("a", f);', { ...options, usesMocha: true })).toBe(
+    expect(rewriteTest('"use strict";\nit("a", f);', { ...options, globalsOf: "mocha" })).toBe(
       '"use strict";var { it } = require("../.own-tests/mocha.js");\nit("a", f);',
     );
   });
@@ -66,6 +69,14 @@ describe("the npm packages' own tests", () => {
     [
       "mocha",
       'import assert from "assert"; it("good", (done) => setTimeout(done, 5)); it("bad", () => assert.equal(1, 2));',
+    ],
+    [
+      "jest",
+      'export {}; test("good", (done) => setTimeout(done, 5)); test("bad", () => expect({ a: 1 }).toEqual({ a: 2 }));',
+    ],
+    [
+      "vitest",
+      'import { expect, test, vi } from "vitest"; test("good", async ({ signal }) => { const f = vi.fn().mockResolvedValue(1); await expect(f()).resolves.toBe(1); expect(signal.aborted).toBe(false); }); test("bad", () => expect.poll(() => 1, { timeout: 20 }).toBe(2));',
     ],
     [
       "ubqtest",
@@ -107,6 +118,16 @@ describe("the npm packages' own tests", () => {
     for (const results of [tap, ava, node])
       for (const [name, outcome] of Object.entries(results)) expect(outcome, name).not.toBe("");
     expect([tap, ava, node].map((results) => Object.keys(results).length)).toEqual([5, 5, 3]);
+  });
+
+  it("reads a file's suites when the whole file has run, as Jest and Vitest do", async () => {
+    const [vitest] = await outcomes(
+      "vitest",
+      `import { describe, expect, it } from "vitest";
+       describe("suite", () => { const held = later; it("has it", () => expect(held).toBe(1)); });
+       const later = 1;`,
+    );
+    expect(vitest).toEqual({ "suite > has it": "" });
   });
 
   it("keeps the files of a program apart, and cleans up after a failure", async () => {
