@@ -2,12 +2,17 @@
 //
 // Which functions an exception can leave. Calls of all others need no test behind them.
 
-import type { LinkedCode } from "./module-to-llvm.js";
 import type { LoopReaders } from "./loop-readers.js";
 import { OP } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import type { DecodedFunction, NativeModule } from "./decode-module.js";
 import { blockType, catchClause, walk } from "./immediates.js";
+
+/** (#10862) What is known of functions that another module has for this one. */
+export interface LinkedCode {
+  /** Whether an exception can leave the function at `place` behind the imports, if only the other module has its code. */
+  throws(place: number): boolean;
+}
 
 interface Escapes {
   readonly throws: boolean;

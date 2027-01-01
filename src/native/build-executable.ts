@@ -488,6 +488,7 @@ function executable(
     onLibrary &&
     linkedLibrary(
       onLibrary,
+      system,
       (module, linked) => translateModule(module, { ...main.entries, linked }, system),
       optimize,
       objects,
@@ -501,19 +502,17 @@ function executable(
   const unfinished = join(folder, "program");
   const libraryFolder = join(folder, "library");
   if (linked) mkdirSync(libraryFolder);
+  // The linker leaves out what the program does not reach.
+  const sections = linked ? ["-ffunction-sections"] : [];
   return {
     compiler,
     objects() {
       if (!objects || !invocation) return undefined;
-      const flags = [...objectFlags(cpu, level), ...(linked ? ["-ffunction-sections"] : [])];
+      const flags = [...objectFlags(cpu, level), ...sections];
       const compilation = { compiler, system, invocation, flags, store: objects };
       const own = nativeObjects({ ...compilation, folder, output, library: linked?.module }, binary, sources);
       if (!linked) return own;
-      const other = nativeObjects(
-        { ...compilation, folder: libraryFolder, lacksData: true },
-        linked.module,
-        linked.sources,
-      );
+      const other = nativeObjects({ ...compilation, folder: libraryFolder }, linked.module, linked.sources);
       return {
         pending: [...own.pending, ...other.pending],
         runtime: own.runtime,
@@ -521,7 +520,12 @@ function executable(
       };
     },
     link(compiled?: string[]) {
-      const flags = [level, ...(webgpu ? webgpuFlags(webgpu, system) : []), ...(linked ? [WITHOUT_UNUSED] : [])];
+      const flags = [
+        level,
+        ...(webgpu ? webgpuFlags(webgpu, system) : []),
+        ...sections,
+        ...(linked ? [WITHOUT_UNUSED] : []),
+      ];
       const written = (texts: Record<string, string>, into: string) =>
         Object.entries(texts).map(([name, text]) => nativeInput(join(into, name), name, text));
       const inputs = compiled ?? [...written(sources(), folder), ...written(linked?.sources() ?? {}, libraryFolder)];

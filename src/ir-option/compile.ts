@@ -944,7 +944,7 @@ async function compileOne(
   // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
   // table make it do that, in a form that only engines with garbage collection read.
   const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
-    // What lacks a library's functions is no module that wasm-opt could read: clang optimizes it.
+    // The library's functions that a program lacks end in `unreachable`, which wasm-opt would believe.
     nativeLibrary
       ? Promise.resolve(present(result))
       : applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());

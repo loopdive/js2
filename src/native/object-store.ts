@@ -40,8 +40,6 @@ interface Compilation {
   readonly output?: string;
   /** (#10862) The library that the program is linked with. */
   readonly library?: Uint8Array;
-  /** Whether another module has the data, so that the objects do not depend on it. */
-  readonly lacksData?: boolean;
 }
 
 export interface ObjectTask {
@@ -52,12 +50,13 @@ export interface ObjectTask {
 interface Plan {
   /** A null slot is the separate data object. Its key changes independently of this plan. */
   readonly modules: (string | null)[];
-  readonly runtime: string;
+  /** A library has none. Then it has no data either: both are the program's. */
+  readonly runtime?: string;
 }
 
 /** The runtime needs today's headers. LLVM inputs have no includes, so their keys suffice on a repeat build. */
 export function nativeObjects(
-  { compiler, system, invocation, flags, folder, store, output, library, lacksData }: Compilation,
+  { compiler, system, invocation, flags, folder, store, output, library }: Compilation,
   binary: Uint8Array,
   sources: (translate: BodyTranslation) => Record<string, string>,
 ) {
@@ -102,7 +101,7 @@ export function nativeObjects(
       prepare(key ?? data, name, () => text);
       return key;
     });
-    plan = { modules: keys, runtime: runtime! };
+    plan = { modules: keys, runtime };
   }
   const modules = plan.modules.map((key) => object(key ?? data));
   return {
@@ -111,7 +110,7 @@ export function nativeObjects(
     runtime() {
       const runtime = join(folder, "runtime.c");
       const input = runtime + ".i";
-      writeFileSync(runtime, plan.runtime);
+      writeFileSync(runtime, plan.runtime!);
       run(compiler, [...flags, "-E", "-P", runtime, "-o", input]);
       const key = `${tool}:runtime:${hash(readFileSync(input))}`;
       if (!restore(key)) {
@@ -125,7 +124,7 @@ export function nativeObjects(
     inputs(runtime?: string) {
       // Large modules can embed data in code objects. Only a separate data slot
       // lets a plan keyed by layout survive edits to the payload.
-      if (!previous && (lacksData || !inputs.hasData || plan.modules.includes(null)))
+      if (!previous && (plan.runtime === undefined || !inputs.hasData || plan.modules.includes(null)))
         write(store, question, Buffer.from(JSON.stringify(plan)));
       return runtime ? [...modules, runtime] : modules;
     },

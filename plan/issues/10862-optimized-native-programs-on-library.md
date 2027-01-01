@@ -17,7 +17,7 @@ goal: performance
 parent: 9038
 related: [9375, 10145, 10767, 10806]
 layer-budget-allow-output:
-  count: 76
+  count: 86
   reason: "2027-01-01: optimized programs on a library are a kind of build that did not exist; the separate path of #10767 for the library's object is gone"
 ---
 
@@ -41,7 +41,8 @@ compiles js2's whole runtime with every program: 13.3 s for a program that print
 4. **What can throw.** The translation learns from the library which of its functions can, instead of a check after each call.
 5. **A first program of js2's own** makes the library's module. Before, it was the user's first one, whose functions then
    came from the library's object, out of reach of the optimizer.
-6. wasm-opt does not run on a program without its library's functions, since it could not read it.
+6. wasm-opt does not run on a program without its library's functions: they end in `unreachable` there, which it would
+   believe and optimize their callers for.
 
 Target structure: one path to clang for programs and libraries, in `build-executable.ts`'s `executable()`; `prepare()` loses its
 library case. Quality criterion: no second partition, cache or clang call for libraries.

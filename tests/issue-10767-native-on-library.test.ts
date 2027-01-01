@@ -24,10 +24,10 @@ linux.each(BUILDS)("#10767 %s programs on the library's objects", { timeout: 300
   let folder: string;
   const cache = () => join(folder, "cache");
 
-  async function build(source: string): Promise<string> {
+  async function build(source: string, ...more: string[]): Promise<string> {
     const [input, program] = [join(folder, "input.js"), join(folder, "input")];
     writeFileSync(input, source);
-    const flags = ["--native", ...choice, "--cache-dir", cache(), "--out", folder];
+    const flags = ["--native", ...choice, "--cache-dir", cache(), "--out", folder, ...more];
     // In a process of its own: a build with the library needs more memory than a test worker has.
     // With the compiler's own checks it would keep no object.
     const env = { ...process.env, JS2WASM_VALIDATE_PREPARED: "0" };
@@ -92,6 +92,11 @@ linux.each(BUILDS)("#10767 %s programs on the library's objects", { timeout: 300
     const forNode = source.replaceAll("200000", "2000");
     expect(outcome(await build(source))).toEqual(outcome(process.execPath, "-e", forNode));
     expect(shared()).toEqual(before);
+  });
+
+  it("(#10862) run where packages were to be linked and cannot be", async () => {
+    const program = await build("console.log({ a: 2 });", "--package-link", "static");
+    expect(outcome(program)).toEqual({ stdout: "{ a: 2 }\n", status: 0, complains: false });
   });
 });
 

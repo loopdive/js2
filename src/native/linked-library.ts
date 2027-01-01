@@ -7,9 +7,10 @@ import { createHash } from "node:crypto";
 import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
 import { commandSources, type Division, SHORT_BODY } from "./command-sources.js";
 import type { LlvmFunction } from "./llvm-definitions.js";
-import type { LinkedCode, TranslatedModule } from "./module-to-llvm.js";
+import type { TranslatedModule } from "./module-to-llvm.js";
 import { type NativeObjectStore, read, write } from "./object-store.js";
 import { digest, type FunctionTexts } from "./shared-functions.js";
+import type { LinkedCode } from "./throwing-functions.js";
 
 /** What is kept of a library beside its objects. Functions are named by their places behind the imports. */
 interface LibraryFacts {
@@ -31,6 +32,7 @@ export interface LinkedLibrary extends LinkedCode {
 /** `copies`: whether the optimizer may copy short functions from one module to another. */
 export function linkedLibrary(
   { module, given }: NativeLibraryModule,
+  system: string,
   translate: (library: Uint8Array, linked: LinkedCode) => TranslatedModule,
   copies: boolean,
   objects?: NativeObjectStore,
@@ -39,7 +41,7 @@ export function linkedLibrary(
   let translated: TranslatedModule | undefined;
   // What a program has in its own form can throw, whatever the library's form does.
   const library = () => (translated ??= translate(module, { throws: (place) => !isGiven.has(place) }));
-  const { texts, throwing, short } = libraryFacts(module, given, library, objects);
+  const { texts, throwing, short } = libraryFacts(module, given, system, library, objects);
   const thrown = new Set(throwing);
   const shortOnes = new Map(copies ? short : []);
   return {
@@ -75,10 +77,11 @@ export function linkedLibrary(
 function libraryFacts(
   module: Uint8Array,
   given: readonly number[],
+  system: string,
   library: () => TranslatedModule,
   objects?: NativeObjectStore,
 ): LibraryFacts {
-  const question = `library:${createHash("sha256").update(module).digest("hex")}`;
+  const question = `library:${system}:${createHash("sha256").update(module).digest("hex")}`;
   const kept = objects && read(objects, question);
   if (kept) return JSON.parse(Buffer.from(kept).toString()) as LibraryFacts;
   const { functions, imported, mayThrow } = library();

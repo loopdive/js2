@@ -31,7 +31,7 @@ import { nativeMachine } from "./native-machine.js";
 import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
 import { numberedGlobalNames, StableGlobalNames, stableFunctionNames } from "./stable-names.js";
-import { analyzeFunctions } from "./throwing-functions.js";
+import { analyzeFunctions, type LinkedCode } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
@@ -42,12 +42,6 @@ import { WASI_FUNCTIONS } from "./wasi-c.js";
 import { isWasiSpawn, wasiWorkerEntries, type WasiWorkers } from "./wasi-threads-c.js";
 
 const MOST_PAGES = 65536;
-
-/** (#10862) What is known of functions that another module has for this one. */
-export interface LinkedCode {
-  /** Whether an exception can leave the function at `place` behind the imports, if only the other module has its code. */
-  throws(place: number): boolean;
-}
 
 /** What C beside the module can call, after `js2_initialize`. */
 export interface NativeEntries {
