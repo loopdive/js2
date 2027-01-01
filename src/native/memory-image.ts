@@ -12,8 +12,8 @@ import { type NativeModule, readDataSegments } from "./decode-module.js";
 /** Less than that is copied sooner than mapped. */
 const LEAST = 1 << 20;
 const PAGE = 1 << 16;
-/** The pages of Linux on most machines. Where they are larger, the program copies. Windows allows no more than 8 KB. */
-export const IMAGE_ALIGNMENT = 1 << 12;
+/** Apple Silicon uses 16 KiB pages. Windows caps alignment at 8 KiB. Check the actual page size at startup. */
+export const imageAlignment = (system: string) => (system.includes("apple") ? 16384 : 4096);
 
 /** Whether the data with so many bytes is such an image. */
 export const isMemoryImage = (length: number): boolean => length >= LEAST && length % PAGE === 0;

@@ -3,7 +3,7 @@
 // (#10145) What an LLVM module defines, apart from where: a program is one module, or two whose functions and variables
 // name each other.
 
-import { IMAGE_ALIGNMENT, isMemoryImage } from "./memory-image.js";
+import { imageAlignment, isMemoryImage } from "./memory-image.js";
 import { escapedBytes } from "./llvm-constants.js";
 
 export interface LlvmFunction {
@@ -34,19 +34,21 @@ export const defineFunction = (
 
 export const declareFunction = ({ head }: LlvmFunction): string => `declare hidden ${head} nounwind`;
 
+const alignment = (align?: number) => (align ? `, align ${align}` : "");
+
 export const defineVariable = (
   { name, kind, type, value, align }: LlvmVariable,
   linkage: Exclude<Linkage, "weak hidden">,
-): string => `${name} = ${linkage} ${kind} ${type} ${value}${align ? `, align ${align}` : ""}`;
+): string => `${name} = ${linkage} ${kind} ${type} ${value}${alignment(align)}`;
 
 export const declareVariable = ({ name, kind, type, align }: LlvmVariable): string =>
-  `${name} = external hidden ${kind} ${type}${align ? `, align ${align}` : ""}`;
+  `${name} = external hidden ${kind} ${type}${alignment(align)}`;
 
 /** The only LLVM definition whose text depends on a data segment's payload. */
-export const dataConstant = (bytes: Uint8Array, i: number): LlvmVariable => ({
+export const dataConstant = (bytes: Uint8Array, i: number, system = ""): LlvmVariable => ({
   name: `@data${i}`,
   kind: "constant",
   type: `[${bytes.length} x i8]`,
   value: `c"${escapedBytes(bytes)}"`,
-  ...(isMemoryImage(bytes.length) && { align: IMAGE_ALIGNMENT }),
+  ...(isMemoryImage(bytes.length) && { align: imageAlignment(system) }),
 });
