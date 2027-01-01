@@ -1182,6 +1182,16 @@ An unaccepted loss always takes priority and exits 1. Empty or unknown names in 
     - richards # 2026-12-25: <why>
   ```
 
+### Compile time on every PR (#10787) — a report, not a gate
+
+The job `compile time (report only)` compiles 16 test262 programs (`benchmarks/compile-time/files.txt`) with the compiler
+of the commit a queue entry is built on and with the entry's own, and writes the difference in CPU time on the PR. A
+later round replaces the comment. It holds nothing up, also when it fails. Only entries that change `src/` are measured.
+
+- Both compilers run in turns in one process: separate processes of the same build differ by up to 7 %.
+- The programs are mostly large ones. They decide how long a test262 run takes, and a slowdown can miss the small ones.
+- Reproduce: `npm run check:compile-time -- --base <commit>`, about four minutes on four cores.
+
 ### npm packages in the queue (#9679) — a lane, not a seventh context
 
 `quality-lane (npm)` compiles the packages of `scripts/npm-corpus/guard.jsonl` and compares their calls with that file.

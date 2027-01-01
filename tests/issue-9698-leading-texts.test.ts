@@ -151,6 +151,9 @@ const FOUND: readonly string[] = [
   `var t=Object.prototype.toString;«t.call({get [Symbol.toStringTag](){return "constructor"}}).slice(8,-1)»`,
   `var t=Object.prototype.toString;«t.call({[Symbol.toStringTag]:"constructor"}).slice(8,-1)»`,
   `class K{}K.prototype[Symbol.toStringTag]="constructor";«(new K()+"").slice(8,-1)»`,
+  // (#10782) The built-in gets its object before the analysis has met the text.
+  `var s={v:"x"},k=s.v.concat("");(function(){s.v="constructor"})();k=s.v.concat("");«k»`,
+  `var t=Object.prototype.toString,o={};function f(){return t.call(o)}f();(function(){o[Symbol.toStringTag]="constructor"})();«f().slice(8,-1)»`,
 ];
 
 /** Known only where the program also has the whole text, wherever that goes. This holds for (#9943), too. */

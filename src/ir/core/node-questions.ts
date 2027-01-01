@@ -50,6 +50,12 @@ export function matchesLiftedSignature(target: IrFunction, signature: IrClosureS
   );
 }
 
+/** The call that gives a new function its properties. */
+export function initializesFunction(instr: IrInstr): boolean {
+  const name = calledIntrinsic(instr);
+  return name === "js.object.init-source-function" || name === "js.object.init-function";
+}
+
 /** A unit call whose arguments and target need no method dispatch. */
 export function isDirectUnitCall(
   op: IrInstr | undefined,

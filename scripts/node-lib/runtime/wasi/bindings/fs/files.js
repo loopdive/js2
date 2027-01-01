@@ -13,8 +13,7 @@ const { RESULT, loadLong, storeLong, loadType, takeOpened, operations } =
 const { close } = operations;
 const { at, atBoth, stat, statOrNothing, readlink, realpath, symlink, unlink } =
   requireBuiltin.library.internalBinding("fs/links");
-const { calls, check, decode, WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes } =
-  requireBuiltin.library.internalBinding("wasi");
+const { calls, check, textAt, WORDS, BYTES, BYTES_SIZE, loadWord } = requireBuiltin.library.internalBinding("wasi");
 const { CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK } =
   requireBuiltin.library.internalBinding("wasi");
 const unsupported = () => refuse("ENOSYS");
@@ -53,7 +52,7 @@ function entriesOf(path) {
         // An entry that was cut comes again with the next call.
         if (entry + HEAD + length > end) break;
         storeLong(FIRST_LONG, loadLong(entry));
-        const name = decode(loadBytes(entry + HEAD, length));
+        const name = textAt(entry + HEAD, length);
         if (name !== "." && name !== "..") entries.push([name, { mode: loadType(entry + 20) }]);
         entry += HEAD + length;
       }
