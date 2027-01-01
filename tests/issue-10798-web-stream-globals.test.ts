@@ -48,6 +48,29 @@ it("pipes js2's own streams like Node", { timeout: 400_000 }, () =>
     wrong: `const locked = new ReadableStream(); locked.getReader(); const target = new WritableStream();
       return [await errorOf(() => locked.pipeTo(target)), await errorOf(() => new ReadableStream().pipeTo({})), await errorOf(() => new ReadableStream().pipeThrough({})),
         await errorOf(() => locked.pipeThrough({ readable: locked, writable: target })), target.locked];`,
+    closed: `const shut = new WritableStream(); await shut.close(); const open = new ReadableStream();
+      const over = new ReadableStream({ start(it) { it.close(); } });
+      return [await errorOf(() => over.pipeTo(new WritableStream({}, { highWaterMark: 0 }))), await errorOf(() => open.pipeTo(shut)), await errorOf(() => over.pipeTo(shut)), open.locked, shut.locked];`,
+    late: `const log = []; const stop = new AbortController(); let go;
+      const source = new ReadableStream({ start(it) { it.enqueue(1); it.close(); } });
+      const target = new WritableStream({ write: () => new Promise((resolve) => { go = resolve; }), close() { log.push("close"); }, abort() { log.push("abort"); } });
+      const done = errorOf(() => source.pipeTo(target, { signal: stop.signal })); while (!go) await null; for (let i = 0; i < 20; i++) await null;
+      stop.abort(); go(); return [await done, log];`,
+    answered: `const log = []; const stop = new AbortController(); let it; const source = new ReadableStream({ start(controller) { it = controller; } });
+      const target = new WritableStream({ write(chunk) { log.push(chunk); } });
+      const done = errorOf(() => source.pipeTo(target, { signal: stop.signal, preventAbort: true, preventCancel: true }));
+      for (let i = 0; i < 20; i++) await null; it.enqueue(1); stop.abort(); await done; it.enqueue(2);
+      return [log, (await source.getReader().read()).value];`,
+    both: `const log = []; const source = new ReadableStream({ cancel() { log.push("cancel"); } });
+      const target = new WritableStream({ abort() { log.push("abort"); throw new RangeError("no"); } });
+      return [await errorOf(() => source.pipeTo(target, { signal: AbortSignal.abort() })), log.sort()];`,
+    options: `const source = new ReadableStream(); const target = new WritableStream(); const order = [];
+      const seen = [await errorOf(() => source.pipeTo(target, { signal: {} })), await errorOf(() => source.pipeTo(target, { signal: null })),
+        await errorOf(() => source.pipeThrough({ readable: source, writable: target }, { signal: {} })), await errorOf(() => source.pipeThrough({ writable: target }))];
+      source.pipeTo(target, { get preventAbort() { order.push("abort"); }, get preventCancel() { order.push("cancel"); }, get preventClose() { order.push("close"); }, get signal() { order.push("signal"); } });
+      return [seen, order, source.locked];`,
+    parts: `async function* parts() { yield "a"; yield new Uint8Array([98]).buffer; }
+      const wrong = ReadableStream.from(["a"]); return [await new Response(parts()).text(), await errorOf(() => new Response(wrong).text())];`,
     body: `async function* parts() { yield new Uint8Array([104]); yield new Uint8Array([105]); }
       const response = new Response(parts()); return [response.body instanceof ReadableStream, await response.text(),
         await errorOf(() => new Request("http://a.b", { method: "POST", body: parts() }))];`,
@@ -68,13 +91,19 @@ describe("the choice of the classes", () => {
     "const { TextDecoderStream: T } = globalThis; new T();",
     "if (typeof TransformStream === 'function') new TransformStream();",
     'import { WritableStream } from "node:stream/web";',
-    "export const web = (readable) => readable.constructor.toWeb(readable);",
+    'import { Readable } from "node:stream"; export const web = (it: Readable) => Readable.toWeb(it);',
+    'import { finished } from "node:stream/promises"; finished(new ReadableStream());',
   ])("takes Node's for %s", (text) => expect(isNodes(text)).toBe(true));
 
   it.each([
     "new WritableStream();",
     "export const has = typeof TransformStream !== 'undefined';",
     "class TransformStream {} new TransformStream();",
+    "globalThis.TransformStream = class {};",
+    'import { TransformStream as T } from "./c.js"; new T();',
+    "class T {} export { T as TransformStream };",
+    'export { TransformStream } from "./c.js";',
+    "// fromWeb\nnew ReadableStream();",
     "export const through = (it: { readonly pair: TransformStream }) => it;",
     'import type { TransformStream } from "node:stream/web"; export let it: TransformStream;',
   ])("takes js2's own for %s", (text) => expect(isNodes(text)).toBe(false));

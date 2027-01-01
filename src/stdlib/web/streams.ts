@@ -3,6 +3,7 @@
  * (#9351) `ReadableStream` with its default reader (Streams Standard §4). Byte streams are not there. Pipes take whatever
  * has the methods of a `WritableStream`, also one of Node's own library.
  */
+import { type Destination, pipe, type PipeOptions, pipeRequest } from "./pipe.js";
 import { ChunkQueue, invalidState, type Strategy } from "./stream-queue.js";
 import { concatenate, globalClass, isObject, OWN } from "./values.js";
 
@@ -153,78 +154,6 @@ class Channel {
 
 const channels = new WeakMap<ReadableStream, Channel>();
 
-interface Destination {
-  readonly locked: boolean;
-  getWriter(): WritableStreamDefaultWriter;
-}
-
-interface PipeOptions {
-  readonly preventAbort?: boolean;
-  readonly preventCancel?: boolean;
-  readonly preventClose?: boolean;
-  readonly signal?: AbortSignal;
-}
-
-const isDestination = (value: unknown): value is Destination =>
-  isObject(value) && typeof (value as Partial<Destination>).getWriter === "function";
-
-const notDestination = (name: string): TypeError =>
-  Object.assign(new TypeError(`The "${name}" property must be an instance of WritableStream.`), {
-    code: "ERR_INVALID_ARG_TYPE",
-  });
-
-/** §4.9.1 "pipe to": every chunk goes on when there is room, and the end or the failure of one side reaches the other. */
-async function pipe(source: ReadableStream, destination: Destination, options: PipeOptions): Promise<void> {
-  if (!isDestination(destination)) throw notDestination("destination");
-  const { signal } = options;
-  if (source.locked) throw invalidState("The ReadableStream is locked");
-  if (destination.locked) throw invalidState("The WritableStream is locked");
-  const reader = source.getReader();
-  const writer = destination.getWriter();
-  let written: Promise<unknown> = Promise.resolve();
-  /** The side that ended the pipe before its time. */
-  let side: "signal" | "source" | "destination" | undefined;
-  let abort!: () => void;
-  const stopped = new Promise<never>((_, reject) => {
-    const stop = (from: typeof side, reason: unknown): void => {
-      side ??= from;
-      reject(reason);
-    };
-    abort = () => stop("signal", signal!.reason);
-    if (signal?.aborted) abort();
-    signal?.addEventListener("abort", abort);
-    reader.closed.catch((reason) => stop("source", reason));
-    writer.closed.then(
-      () => stop("destination", invalidState("The destination is closed")),
-      (reason) => stop("destination", reason),
-    );
-  });
-  const copy = async (): Promise<void> => {
-    for (;;) {
-      await writer.ready;
-      if (side) return;
-      const { value, done } = await reader.read();
-      if (done || side) return;
-      written = writer.write(value);
-      written.catch(() => {});
-    }
-  };
-  try {
-    await Promise.race([stopped, copy()]);
-    if (options.preventClose) await written;
-    else await writer.close();
-  } catch (reason) {
-    await written.catch(() => {});
-    if ((side === "signal" || side === "source") && !options.preventAbort) await writer.abort(reason);
-    if (side !== "source" && !options.preventCancel) await reader.cancel(reason);
-    throw reason;
-  } finally {
-    signal?.removeEventListener("abort", abort);
-    writer.releaseLock();
-    reader.releaseLock();
-  }
-}
-
 class ReadableStreamDefaultController {
   readonly #channel: Channel;
 
@@ -330,19 +259,18 @@ class ReadableStream {
     return channels.get(this)!.cancel(reason);
   }
 
-  pipeTo(destination: Destination, options?: PipeOptions | null): Promise<void> {
-    return pipe(this, destination, options ?? {});
+  async pipeTo(destination: Destination, options?: PipeOptions | null): Promise<void> {
+    return pipe(pipeRequest(this, destination, "destination", options));
   }
 
   pipeThrough<Output>(
     pair: { readonly readable: Output; readonly writable: Destination },
-    options?: PipeOptions,
+    options?: PipeOptions | null,
   ): Output {
-    if (!isDestination(pair?.writable)) throw notDestination("transform.writable");
-    if (this.locked) throw invalidState("The ReadableStream is locked");
-    if (pair.writable.locked) throw invalidState("The WritableStream is locked");
-    this.pipeTo(pair.writable, options).catch(() => {});
-    return pair.readable;
+    const { readable, writable } = pair;
+    if (!isObject(readable)) throw new TypeError('The "transform.readable" property must be a ReadableStream.');
+    pipe(pipeRequest(this, writable, "transform.writable", options)).catch(() => {});
+    return readable;
   }
 
   tee(): [ReadableStream, ReadableStream] {
@@ -400,7 +328,11 @@ Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
   configurable: true,
 });
 
-export const isDisturbed = (stream: ReadableStream): boolean => channels.get(stream)!.isDisturbed;
+/** Node's library answers the question for its own streams under this name. */
+const DISTURBED = Symbol.for("nodejs.stream.disturbed");
+
+export const isDisturbed = (stream: ReadableStream): boolean =>
+  channels.get(stream)?.isDisturbed ?? (stream as unknown as Record<symbol, boolean>)[DISTURBED]!;
 
 /** Every chunk of `stream`, which must be bytes. */
 export async function readBytes(stream: ReadableStream): Promise<Uint8Array<ArrayBuffer>> {

@@ -3660,6 +3660,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/pipe.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10798",
+      "nextBoundary": "A part of the library of the web platform's classes (#10798), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/request.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7095,6 +7103,14 @@
       "destination": "frontend-ts",
       "owner": "9439",
       "nextBoundary": "Loads module-files.ts for a program that imports a module of Node (#9439); moves with it."
+    },
+    {
+      "path": "src/node-library/needed-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10798",
+      "nextBoundary": "The frame of node-console.ts and node-web-streams.ts (#10798); moves with them."
     },
     {
       "path": "src/node-library/node-console.ts",

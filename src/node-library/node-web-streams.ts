@@ -1,44 +1,41 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10798) Whether a program needs the web streams of Node's library in place of js2's own, which has fewer classes. */
 import { ts } from "../ts-api.js";
-import { globalMember, globalObjectNames } from "./global-object.js";
+import { allGlobalReads } from "./global-reads.js";
 import type { NodeImport } from "./module-files.js";
-import { isMemberName } from "./module-names.js";
+import { isAssignment } from "./module-names.js";
+import { globalsAsNeeded } from "./needed-globals.js";
 import { WEB_STREAM_CLASSES, WEB_STREAMS } from "./web-stream-names.js";
 
-/** Calls that hand streams from Node's library to the program or back. */
-const HANDED_OVER = /\b(?:fromWeb|toWeb|readableWebStream)\b/;
+/** Modules of Node that take or give web streams, and the words of a program that lets them. */
+const TAKES_STREAMS = /^(?:stream(?!\/web)|fs)\b/;
+const HANDED_OVER = /\b(?:fromWeb|toWeb|readableWebStream|addAbortSignal|finished|Duplex\s*\.\s*from)\b/;
 
 const LACKING: ReadonlySet<string> = new Set(WEB_STREAM_CLASSES.lacking);
 
-/** Whether the file does more with the global class that the import stands for than to ask whether there is one. */
-function needsClass({ source, names, ofGlobalObject }: NodeImport): boolean {
-  const name = ofGlobalObject ?? names[0]!;
-  if (!LACKING.has(name)) return false;
-  const globalObject = globalObjectNames(source);
-  const visit = (node: ts.Node): boolean => {
-    const isRead = ofGlobalObject
-      ? globalMember(node, globalObject) === name
-      : ts.isIdentifier(node) && node.text === name && !isMemberName(node) && !ts.isPartOfTypeNode(node);
-    if (isRead && !ts.isTypeOfExpression(node.parent)) return true;
-    return ts.forEachChild(node, visit) ?? false;
-  };
-  return visit(source);
+/** Whether `node` only asks whether there is such a class, or puts another in its place. */
+function isNoUse(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return isNoUse(parent);
+  return ts.isTypeOfExpression(parent) || (isAssignment(parent) && parent.left === node);
 }
+
+const needsClass = ({ source, names, ofGlobalObject = names[0]! }: NodeImport): boolean =>
+  LACKING.has(ofGlobalObject) && allGlobalReads(source, ofGlobalObject).some((read) => !isNoUse(read));
 
 /**
  * `imports` without the global streams where js2's own are enough for all files. One program has one class for each name,
  * so that `instanceof` answers the same everywhere.
  */
-export function withStreamsAsNeeded<Import extends NodeImport>(
+export const withStreamsAsNeeded = <Import extends NodeImport>(
   imports: readonly Import[],
   texts: readonly string[],
-): readonly Import[] {
-  const ofStreams = imports.filter(({ id, typeOnly }) => id === WEB_STREAMS && !typeOnly);
-  const globals = ofStreams.filter(({ place }) => typeof place === "string");
-  const needsNodes =
-    ofStreams.length > globals.length ||
-    globals.some(needsClass) ||
-    (globals.length > 0 && texts.some((text) => HANDED_OVER.test(text)));
-  return needsNodes ? imports : imports.filter(({ id, place }) => id !== WEB_STREAMS || typeof place !== "string");
-}
+): readonly Import[] =>
+  globalsAsNeeded(
+    imports,
+    WEB_STREAMS,
+    (globals, isImported) =>
+      isImported ||
+      globals.some(needsClass) ||
+      (imports.some(({ id }) => TAKES_STREAMS.test(id)) && texts.some((text) => HANDED_OVER.test(text))),
+  );
