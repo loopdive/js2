@@ -9,6 +9,7 @@ export const INSPECT = `
 import enum, types, re, itertools, sys
 from annotationlib import Format,ForwardRef,get_annotations
 from keyword import iskeyword
+import functools
 from collections import OrderedDict
 CO_VARARGS=4
 CO_VARKEYWORDS=8
@@ -28,6 +29,20 @@ def _signature_from_callable(obj, *, sigcls, follow_wrapper_chains, globals, loc
         obj = obj.__func__
     if follow_wrapper_chains:
         obj = unwrap(obj)
+    if obj is object.__init__:
+        # Objects/typeobject.c, tp_init slot wrapper shared by types such as CodeType.
+        return sigcls([Parameter('self', _POSITIONAL_ONLY),
+                       Parameter('args', _VAR_POSITIONAL),
+                       Parameter('kwargs', _VAR_KEYWORD)])
+    if not isfunction(obj):
+        def signature_of(target):
+            return sigcls.from_callable(target, follow_wrapped=follow_wrapper_chains,
+                globals=globals, locals=locals, eval_str=eval_str, annotation_format=annotation_format)
+        if isinstance(obj, functools.partial):
+            return _signature_get_partial(signature_of(obj.func),obj)
+        call = _staged.instance_call(obj)
+        if call is not None:
+            return signature_of(call)
     sig = _signature_from_function(sigcls,obj,globals=globals,locals=locals,eval_str=eval_str,annotation_format=annotation_format)
     return _signature_bound_method(sig) if bound else sig
 

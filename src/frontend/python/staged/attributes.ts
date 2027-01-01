@@ -529,15 +529,22 @@ function rangeAttribute(run: Evaluator, object: Range, name: string): Value | un
   };
 }
 
+/** Special methods bypass the instance namespace and attribute hooks. */
+function specialMethod(run: Evaluator, obj: Value, name: string, at: Node) {
+  if (obj.kind !== "instance") return attributeIfAny(run, obj, name, at);
+  const found = obj.type.find(name);
+  return found && bound(run, found, obj, obj.type, at);
+}
+
+export function instanceCall(run: Evaluator, obj: Value, at: Node) {
+  if (obj.kind === "instance") return specialMethod(run, obj, "__call__", at);
+}
+
 /** Both with protocols look up special methods on the type, exit first. */
 export function contextMethods(run: Evaluator, obj: Value, at: Node, asyncMode = false) {
-  function method(name: string) {
-    if (obj.kind !== "instance") return attributeIfAny(run, obj, name, at);
-    const found = obj.type.find(name);
-    return found && bound(run, found, obj, obj.type, at);
-  }
   const exitName = asyncMode ? "__aexit__" : "__exit__";
   const enterName = asyncMode ? "__aenter__" : "__enter__";
+  const method = (name: string) => specialMethod(run, obj, name, at);
   const exit = method(exitName);
   const enter = exit && method(enterName);
   if (exit && enter) return { exit, enter };
@@ -754,7 +761,13 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   if (name === "__wrapped__" && object.kind !== "dynamic" && object.kind !== "module") return found;
   if (name === "__dataclass_fields__" || name === "__dataclass_params__" || name === "__set_name__") return found;
   if (name === "__isabstractmethod__" || name === "__abstractmethods__") return found;
-  if (object.kind === "instance" && (name === "__weakref__" || name === "__dict__")) return found;
+  // Names belong to functions and classes. Instances may supply their own
+  // through ordinary lookup, but do not inherit them from type.
+  if (
+    object.kind === "instance" &&
+    (name === "__name__" || name === "__qualname__" || name === "__weakref__" || name === "__dict__")
+  )
+    return found;
   if (!found && machineOf(object) && !suspensionNames(typeName(object)).includes(name)) return undefined;
   if (!found && ((!surelyLacks(object, name) && isInPython(object, name)) || isInherited(name)))
     refuse(`'${nameOf(object)}.${name}' is not supported`, at);
