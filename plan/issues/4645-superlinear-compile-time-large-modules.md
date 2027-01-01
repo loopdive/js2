@@ -2,7 +2,7 @@
 id: 4645
 title: "Compile time goes superlinear past ~100 KB — 157 KB module does not terminate in 45 min"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-28
 completed: 2026-08-28

@@ -2,7 +2,7 @@
 id: 10044
 title: "Reuse the WASI HTTP server in workerd and measure against Cloudflare's node:http"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

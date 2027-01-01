@@ -12,7 +12,7 @@ task_type: refactor
 area: compiler, codegen, ir
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 3525
 depends_on: [2138, 3520, 4579, 4583, 4588]
 related: [3090, 3518, 3520, 3525, 3792, 4579, 4583, 4588]

@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir, host-interop
 language_feature: ambient-functions
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 es_edition: ES2015
 related: [1371, 2693, 2781, 3325, 3518, 3653]
 ---

@@ -2,7 +2,7 @@
 id: 5362
 title: "REGRESSION on main: a typed array built in compiled code no longer reaches a host WebCrypto method as a typed array — hono 244 → 220/324, all 24 in `cookie.test.ts` (`SubtleCrypto.importKey: 2nd argument is not instance of ArrayBuffer …`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-07
 completed: 2026-09-07

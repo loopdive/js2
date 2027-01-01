@@ -2,7 +2,7 @@
 id: 10954
 title: Measure cross-unit indirect call promotion in the native TypeScript checker
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

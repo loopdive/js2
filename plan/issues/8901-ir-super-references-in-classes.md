@@ -2,7 +2,7 @@
 id: 8901
 title: "IR: `super` references in classes beyond a derived constructor's own `super(…)` call"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

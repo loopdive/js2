@@ -12,7 +12,7 @@ task_type: infrastructure
 area: planning
 language_feature: n/a
 goal: maintainability
-sprint: current
+sprint: Backlog
 ---
 
 # Goal-aware sprint model

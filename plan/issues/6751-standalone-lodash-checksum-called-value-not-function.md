@@ -3,7 +3,7 @@ id: 6751
 title: "standalone lodash: after module init, the perf checksum (`words(text).length + kebabCase(text).length`) throws `called value is not a function`"
 status: done
 completed: 2026-10-16
-sprint: current
+sprint: 79
 created: 2026-09-29
 priority: high
 horizon: m

@@ -2,7 +2,7 @@
 id: 5173
 title: "Runner still classifies Temporal as proposal/official:false — ES2026 (17th ed.) shipped it on 2026-06-30"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-08-29
 completed: 2026-08-29

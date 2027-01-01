@@ -4,7 +4,7 @@ title: "value-rep: bare `return;` in a mixed-return function emits f64.const 0 i
 status: done
 completed: 2026-08-23
 assignee: dev-4641
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 done_scope: "RETURN-slot half only, scalar carriers (f64/i32/i64), function DECLARATIONS. The array-ELEMENT half is DECLINED with a measured reason (one corpus row; the naive fix is +1/-2 observers) and the concrete-ref / local-slot / function-expression halves are pinned residuals. See the decision matrix and the Residuals table."

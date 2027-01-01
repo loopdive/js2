@@ -2,7 +2,7 @@
 id: 6484
 title: "ES2015 standalone: iterator prototypes are unreachable from a dynamically-typed iterator — r3"
 status: done
-sprint: current
+sprint: 79
 assignee: ttraenkler/claude-es2015-w9
 created: 2026-09-16
 updated: 2026-10-07

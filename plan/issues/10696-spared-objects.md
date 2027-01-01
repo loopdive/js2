@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: objects
 goal: performance
-sprint: current
+sprint: 79
 horizon: m
 es_edition: ES5
 assignee: ttraenkler/claude

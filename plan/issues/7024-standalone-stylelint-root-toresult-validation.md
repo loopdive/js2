@@ -2,7 +2,7 @@
 id: 7024
 title: "standalone: stylelint's standalone-dynamic lane fails Wasm validation in Root_toResult (call[0] expected (ref null N), found ref.null of (ref null 2))"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-16
 updated: 2026-10-16
 priority: medium

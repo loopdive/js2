@@ -2,7 +2,7 @@
 id: 9238
 title: "Prove array indexes from the code around them, not from one loop shape"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -2,7 +2,7 @@
 id: 3604
 title: "console.time/timeEnd unimplemented — and the fallback compiles a null console receiver that throws at runtime instead of erroring at compile time"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-25
 updated: 2026-07-25
 priority: medium

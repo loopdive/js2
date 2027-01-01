@@ -3,7 +3,7 @@ id: 7735
 title: "Reuse the cached string hash after a failed own-property slot hint"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-25
 priority: high

@@ -11,7 +11,7 @@ task_type: infrastructure
 area: ci-pipeline
 language_feature: n/a
 goal: n/a
-sprint: current
+sprint: Backlog
 horizon: m
 es_edition: n/a
 related: [3881, 2562, 1235, 3467, 3468]

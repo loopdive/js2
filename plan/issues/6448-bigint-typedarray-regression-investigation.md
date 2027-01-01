@@ -2,7 +2,7 @@
 id: 6448
 title: "Investigate landed BigInt TypedArray regressions (migrated GitHub 5807)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-09
 updated: 2026-09-13
 priority: high

@@ -2,7 +2,7 @@
 id: 9863
 title: "Frontend: js2 reads programs with its own copy of TypeScript's parser"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

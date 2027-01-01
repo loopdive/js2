@@ -3,7 +3,7 @@ id: 6943
 title: "`new T.Node(k)` — a constructor held in a member property (`T.Node = function(){…}`) compiles to `undefined`; the refusal diagnostic is swallowed (Octane splay, gc + standalone)"
 status: done
 completed: 2026-10-10
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-10-10
 priority: high

@@ -12,7 +12,7 @@ feasibility: medium
 task_type: implementation
 area: benchmarks
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 ## Implementation Plan

@@ -12,7 +12,7 @@ task_type: bugfix
 area: codegen, dogfood
 language_feature: strings, numeric-conversion, bitwise
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 related: [3994, 3995, 4756]
 files:
   - tests/dogfood/typescript-upstream-suite.mjs

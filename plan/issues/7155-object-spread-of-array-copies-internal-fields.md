@@ -3,7 +3,7 @@ id: 7155
 title: "Native-first and standalone: object spread of an array copies the vec's internal fields (length,data) instead of its indices"
 status: done
 completed: 2026-10-27
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 priority: medium

@@ -3,7 +3,7 @@ id: 5316
 title: "ES2015 standalone proxy — r4: §10.5 descriptor-model invariants, Reflect.set receiver, [[Construct]] NewTarget forwarding"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 created: 2026-09-04
 updated: 2026-09-07
 priority: high

@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8119, 8114, 8038]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts

@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: performance
 area: native
 goal: performance
-sprint: current
+sprint: 79
 updated: 2027-01-01
 horizon: s
 related: [10080]

@@ -2,7 +2,7 @@
 id: 3113
 title: "Fix IR->codegen reverse layering: move shared vocabulary (js-tag) below IR; contain the bridge to ir/integration.ts"
 status: done
-sprint: current
+sprint: 79
 created: 2026-07-09
 updated: 2026-08-21
 completed: 2026-08-21

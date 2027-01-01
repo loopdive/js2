@@ -3,7 +3,7 @@ id: 6949
 title: "standalone: a constructed fnctor that the escape gate does not APPROVE gets no prototype object — its `F.prototype.m = …` statements are dropped at module init and `__fnctor_proto_start` has no arm for `$__fnctor_F`, so any instance reaching a dynamic `inst.m()` throws `called value is not a function` (Octane richards, crypto)"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 priority: high
 horizon: m

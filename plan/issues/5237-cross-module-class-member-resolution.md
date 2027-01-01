@@ -3,7 +3,7 @@ id: 5237
 title: "Compiled-class members resolve against the CALLING module's exports — every prototype member of a linked provider's class answers undefined in the consumer"
 status: done
 completed: 2026-08-31
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: core-semantics

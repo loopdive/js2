@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: object-rest-spread
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7928, 8113, 8005, 8159]
 assignee: "ttraenkler/claude-es2018-rest-spread"
 # 2026-12-21: +1 line net. The spread arm's call replaces a refusal (+1), the new module's import adds one (+1), and

@@ -9,7 +9,7 @@ priority: medium
 feasibility: medium
 reasoning_effort: medium
 horizon: s
-sprint: Current
+sprint: Backlog
 task_type: implementation
 area: ir
 language_feature: spread

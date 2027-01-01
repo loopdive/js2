@@ -15,7 +15,7 @@ area: ir
 language_feature: loops
 es_edition: multi
 goal: performance
-sprint: current
+sprint: 79
 parent: 8599
 related: [8599, 9566, 9659, 10316]
 assignee: "ttraenkler/claude-loop-threads"

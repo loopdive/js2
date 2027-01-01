@@ -2,7 +2,7 @@
 id: 5279
 title: "Classify each npm-compat package by the ECMAScript edition it requires"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-02
 updated: 2026-09-02
 completed: 2026-09-02

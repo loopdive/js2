@@ -2,7 +2,7 @@
 id: 8871
 title: "Prepared path: a closed module types JavaScript values eqref, and a record site tests its receiver once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

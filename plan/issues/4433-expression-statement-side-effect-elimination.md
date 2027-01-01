@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-25
 updated: 2026-12-25
 assignee: ttraenkler/claude-es5-standalone
-sprint: current
+sprint: 79
 goal: standalone-gap
 es_edition: 5
 task_type: bug

@@ -2,7 +2,7 @@
 id: 5091
 title: "ES2015 standalone Set.prototype.forEach rejects Symbol callbacks"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-08-28
 completed: 2026-08-28

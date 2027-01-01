@@ -2,7 +2,7 @@
 id: 10086
 title: "The Python demo page: no type annotations, shorter, measured in turns"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

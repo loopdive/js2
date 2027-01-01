@@ -2,7 +2,7 @@
 id: 7355
 title: "Fold the duplicated canonical-provider comparisons and SSA value-type maps of the IR runtime"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-17
 updated: 2026-11-19
 completed: 2026-11-19

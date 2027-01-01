@@ -12,7 +12,7 @@ reasoning_effort: max
 task_type: feature
 area: ir
 language_feature: rest-parameters
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [7926, 7928, 7562, 7717, 8151, 8316, 8314, 8341]
 assignee: "ttraenkler/senior-dev-8332"

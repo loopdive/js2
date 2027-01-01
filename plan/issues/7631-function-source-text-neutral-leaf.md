@@ -3,7 +3,7 @@ id: 7631
 title: "Move the CreateDynamicFunction source-text leaf out of src/interp into src/shared/contracts"
 status: done
 completed: 2026-11-28
-sprint: current
+sprint: 79
 created: 2026-11-28
 updated: 2026-11-28
 priority: low

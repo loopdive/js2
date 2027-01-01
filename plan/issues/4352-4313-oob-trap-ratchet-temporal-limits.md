@@ -3,7 +3,7 @@ id: 4352
 title: "#4313 is blocked by a reproducible oob trap-ratchet growth on Temporal/PlainDateTime/from/limits.js, plus a 221 > 200 catastrophic-guard trip on a net-POSITIVE diff"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-10
 updated: 2026-12-25
 priority: medium

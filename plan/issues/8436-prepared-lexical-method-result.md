@@ -12,7 +12,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7831, 8305, 8413, 8433]
 # 2026-12-22: the conversion of a bitwise operator's dynamic operands (plan item 8) belongs beside the lowering of those
 # operands, which is in this file.

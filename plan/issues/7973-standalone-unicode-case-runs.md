@@ -12,7 +12,7 @@ reasoning_effort: default
 task_type: bugfix
 goal: ir-full-coverage
 related: [7914, 3900, 5152]
-sprint: current
+sprint: 79
 ---
 
 # Standalone Unicode casing

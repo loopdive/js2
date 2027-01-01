@@ -3,7 +3,7 @@ id: 7066
 title: "ir: a `string`-declared result built from a mixed `+` (`'v' + (n > 0 ? 'p' : 0)`) fails to compile on EVERY lane when the function has no caller in the module — IR-first skips the legacy body, then the `+` operand proof demotes at build, leaving an `unpatched-slot` error (#7001 repro 2)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: medium

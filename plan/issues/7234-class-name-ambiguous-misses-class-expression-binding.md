@@ -3,7 +3,7 @@ id: 7234
 title: "classNameIsAmbiguous misses a class expression bound to the same name"
 status: done
 completed: 2026-11-05
-sprint: current
+sprint: 79
 created: 2026-11-04
 updated: 2026-11-05
 priority: medium

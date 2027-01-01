@@ -4,7 +4,7 @@ title: "IR: adopt the comma operator (value/for-incr positions) and a bounded dy
 status: done
 completed: 2026-08-29
 assignee: ttraenkler/opus-5164
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-29
 priority: medium

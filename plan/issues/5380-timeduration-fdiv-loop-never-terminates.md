@@ -3,7 +3,7 @@ id: 5380
 title: "`TimeDuration.fdiv`'s bounded `for (; !JSBI.equal(s, ZERO) && c.length < 50; ) { … c.push(…) }` never terminates through the linked provider — `ZonedDateTime.prototype.hoursInDay` hangs (fail → hang once #5378 makes the path reachable; a synchronous Wasm loop kills the shard fork at 30 s)"
 status: done
 completed: 2026-09-07
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 goal: core-semantics

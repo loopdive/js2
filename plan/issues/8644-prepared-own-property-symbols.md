@@ -13,7 +13,7 @@ reasoning_effort: low
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7574, 7710, 8005, 8360]
 loc-budget-allow:
   # 2026-12-22 (#8644): +1 line each, the `getOwnPropertySymbols` row beside its siblings: the contract table, the

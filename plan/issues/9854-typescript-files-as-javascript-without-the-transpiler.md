@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: refactor
 area: ir-option
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9018, 9270, 9554, 9818]
 ---
 

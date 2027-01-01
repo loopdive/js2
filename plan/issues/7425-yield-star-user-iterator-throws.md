@@ -2,7 +2,7 @@
 id: 7425
 title: "yield* over a user iterator (class or object literal) throws a WebAssembly.Exception on gc, standalone and wasi"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 completed: 2026-11-26

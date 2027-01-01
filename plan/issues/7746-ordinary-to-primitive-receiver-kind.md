@@ -3,7 +3,7 @@ id: 7746
 title: "Prepared path: OrdinaryToPrimitive's receiver is its own kind (narrow its built-in method tests)"
 status: done
 completed: 2026-12-03
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 priority: high

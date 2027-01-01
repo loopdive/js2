@@ -3,7 +3,7 @@ id: 7244
 title: "IR class shapes: `class X extends F` where `F` is a compiled top-level function constructor (test262's harness `Iterator` shim) gets no shape"
 status: done
 completed: 2026-11-05
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-05
 priority: high

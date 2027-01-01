@@ -2,7 +2,7 @@
 id: 7053
 title: "standalone: a binding holding `C.prototype` (`const prototype = this.prototype` in a static method) gets the instance-struct `$C` slot and is guard-cast to null — axios `AxiosHeaders.accessor([...])` throws at module init"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-17
 completed: 2026-10-17

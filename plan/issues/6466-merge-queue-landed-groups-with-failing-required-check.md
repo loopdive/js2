@@ -2,7 +2,7 @@
 id: 6466
 title: "three merge groups landed on main with `merge shard reports` = failure, letting an unmeasured −174 through"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: high

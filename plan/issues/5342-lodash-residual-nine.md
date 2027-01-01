@@ -3,7 +3,7 @@ id: 5342
 title: "lodash residual: the last 9 of 62 — two traps, two Symbol-keyed nulls, two deepEqual misses — never investigated"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 priority: medium

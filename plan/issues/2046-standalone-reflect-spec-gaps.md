@@ -3,7 +3,7 @@ id: 2046
 title: "standalone Reflect: receiver arg silently dropped, deleteProperty ignores freeze/configurable, no ToPropertyKey (#1905 follow-up)"
 status: ready
 assignee: ttraenkler/dev-reflect-c
-sprint: 64
+sprint: Backlog
 created: 2026-06-10
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 6683
 title: "standalone: `<any array>.slice(0)` answers null (`id([1,2,3]).slice(0)`) — moment's next standalone-dynamic blocker"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-26
 completed: 2026-09-26

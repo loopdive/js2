@@ -3,7 +3,7 @@ id: 9403
 title: "Functions that nobody calls make V8 inline as much as it can"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: high
 horizon: s

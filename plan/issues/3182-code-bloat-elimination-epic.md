@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: epic
 area: codegen
 goal: maintainability
-sprint: current
+sprint: Backlog
 related: [742, 808, 869, 1849, 2141, 2855, 3029, 3090, 3098, 3102, 3107, 3109]
 subsumes: [1849]
 ---

@@ -14,7 +14,7 @@ task_type: feature
 area: ir
 language_feature: cross-realm
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8781
 related: [8679, 8781]
 loc-budget-allow:

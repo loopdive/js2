@@ -3,7 +3,7 @@ id: 4674
 title: "ES2015 standalone switch CaseBlock lexical scope and closure lifetime"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-12-25
 assignee: codex/es6-switch-wave3b

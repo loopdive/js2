@@ -2,7 +2,7 @@
 id: 6690
 title: "standalone: array-method callback VARIABLE whose runtime signature differs from its static type traps (null deref on the closure carrier)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-26
 completed: 2026-09-26

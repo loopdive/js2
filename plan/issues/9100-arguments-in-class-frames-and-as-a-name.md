@@ -2,7 +2,7 @@
 id: 9100
 title: "Prepared IR path: the arguments object of a class's async methods and generators, and arguments as a name"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -14,7 +14,7 @@ task_type: test
 area: ir
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8665, 8891, 9022]
 ---
 

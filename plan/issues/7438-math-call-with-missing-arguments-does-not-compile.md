@@ -3,7 +3,7 @@ id: 7438
 title: "`Math.atan()` and 30 other Math calls with a missing argument do not compile (`__get_builtin`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-20
 updated: 2026-12-25
 priority: medium

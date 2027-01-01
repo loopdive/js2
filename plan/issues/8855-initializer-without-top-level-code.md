@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: function-values
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7557
 related: [8347, 8720, 8820, 7354]
 loc-budget-allow:

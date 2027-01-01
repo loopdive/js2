@@ -2,7 +2,7 @@
 id: 7271
 title: "IR closure source plan: arrow call-argument callbacks and `var f; f = (…) => …` script vars — measured; needs new machinery, yield 0 for a bounded extension"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

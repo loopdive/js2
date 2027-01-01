@@ -3,7 +3,7 @@ id: 4624
 title: "standalone: Object.getOwnPropertyDescriptor(obj, name) through a DYNAMIC receiver answers undefined for a builtin constructor — repairs the two vacuous-pass rows #4519 exposed (S15.3.3.1_A1/_A3)"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 priority: medium

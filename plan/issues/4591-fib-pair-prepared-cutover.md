@@ -12,7 +12,7 @@ task_type: refactor
 area: compiler, codegen, ir
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 loc-budget-allow:
   - src/codegen/index.ts
 parent: 3525

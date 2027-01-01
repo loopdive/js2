@@ -2,7 +2,7 @@
 id: 7159
 title: "Native-first and standalone: JSON.stringify(C) of a class constructor prints {} / null instead of undefined"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 completed: 2026-10-31

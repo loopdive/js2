@@ -2,7 +2,7 @@
 id: 6418
 title: "An auto-park citing the #3518 boundary-inventory gate shows no reason in the job log — the step redirects its verdict into the artifact, so the shepherd sees only `exit code 1`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 completed: 2026-09-12

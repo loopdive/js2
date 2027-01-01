@@ -2,7 +2,7 @@
 id: 9848
 title: "Proven arrays: `for-of`, `map` and `Array.from` with a length"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

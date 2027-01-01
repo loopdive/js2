@@ -3,7 +3,7 @@ id: 7006
 title: "standalone: array ToPrimitive through `+`/`==` renders nested array elements as `[object Object]` — `[[1,2],[3]] + ""` gives `"[object Object],[object Object]"` (node `"1,2,3"`), `[[]] == 0` is false; `String(a)` and `a.join()` are correct because two different join engines exist (`array-to-primitive.ts` vs `array-join-element.ts`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-12-25
 priority: medium

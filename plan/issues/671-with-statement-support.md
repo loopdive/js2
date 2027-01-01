@@ -25,7 +25,7 @@ func-budget-allow:
   - src/codegen/expressions/calls.ts::compileCallExpression
   - src/codegen/context/create-context.ts::createCodegenContext
 goal: es5
-sprint: current
+sprint: Backlog
 test262_fail: 67
 related: [1387, 2663, 3025, 4179, 4206, 4231, 4264, 1472]
 ---

@@ -2,7 +2,7 @@
 id: 10541
 title: "Write large Wasm sections without intermediate snapshots"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-29
 completed: 2026-12-29
 priority: medium

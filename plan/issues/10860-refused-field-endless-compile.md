@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: classes
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9021, 9530, 10839]
 ---
 

@@ -3,7 +3,7 @@ id: 4622
 title: "standalone: `delete arguments.length` crashes the COMPILER — arguments-object descriptor surface prerequisite"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 # The implementation lives in `arguments-object-mop.ts` (+154 lines, the module

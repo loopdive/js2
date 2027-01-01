@@ -11,7 +11,7 @@ task_type: refactor
 area: ir, codegen, compiler
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 3518
 depends_on: [3520, 4260]
 required_by: [3522, 3523, 3525, 3526, 3792, 4601]

@@ -2,7 +2,7 @@
 id: 7512
 title: "tests/equivalence/helpers.ts: compileToWasm repeats instantiateWithRuntime's import merge"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

@@ -2,7 +2,7 @@
 id: 3618
 title: "Standalone closure .name via a parameter is undefined — corrupts test262 failure text and makes message-derived bucket labels mislead (standalone twin of #3429)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-25
 updated: 2026-07-25
 priority: high

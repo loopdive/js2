@@ -3,7 +3,7 @@ id: 6771
 title: "ES2015 standalone: built-ins/Array residue (34 rows) — Proxy receivers + species/RangeError/copyWithin (H6 re-apply), array-like exotic operands, Array(n) holes, @@unscopables, Boolean.prototype.toString override, ArraySetLength order, flat species, fnctor prototype.constructor"
 status: ready
 assignee: ttraenkler/opus-6771
-sprint: current
+sprint: Backlog
 created: 2026-09-30
 updated: 2026-12-25
 priority: high

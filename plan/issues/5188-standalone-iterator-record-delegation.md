@@ -3,7 +3,7 @@ id: 5188
 title: "Standalone: user @@iterator returning another iterable's iterator (IterRec delegation) yields zero elements"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 priority: high

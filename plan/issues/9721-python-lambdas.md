@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9491, 9634, 9720]
 ---
 

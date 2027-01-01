@@ -8,7 +8,7 @@ priority: low
 feasibility: easy
 reasoning_effort: low
 horizon: s
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 task_type: refactor
 area: ir

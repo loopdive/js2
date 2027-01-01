@@ -2,7 +2,7 @@
 id: 9700
 title: "A program that replaces next of the language's iterators gets NaN where Node gives its own values"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 related: []
-sprint: current
+sprint: 79
 ---
 
 # Reuse native index strings for exact unsigned decimal integers

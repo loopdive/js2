@@ -2,7 +2,7 @@
 id: 9717
 title: "Load `https`, `tls`, `dns`, `v8` and `dgram` in WASI commands"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

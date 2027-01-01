@@ -2,7 +2,7 @@
 id: 7781
 title: "Return existing flat strings from a small Prepared WasmGC helper"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-04
 completed: 2026-12-04

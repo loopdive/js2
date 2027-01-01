@@ -2,7 +2,7 @@
 id: 7149
 title: "Native-first: JSON.stringify of a class instance with only private fields returns null instead of {}"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 completed: 2026-10-25

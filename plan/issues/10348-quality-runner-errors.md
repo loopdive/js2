@@ -2,7 +2,7 @@
 id: 10348
 title: "Fail closed when the local quality runner cannot start its checks"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

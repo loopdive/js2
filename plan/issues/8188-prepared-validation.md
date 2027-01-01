@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: implementation
 area: ir
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [7354, 8187]
 assignee: "ttraenkler/codex"

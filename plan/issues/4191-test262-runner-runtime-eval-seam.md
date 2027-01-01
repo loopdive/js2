@@ -8,7 +8,7 @@ priority: high
 task_type: bug
 area: conformance, tooling
 goal: es5
-sprint: current
+sprint: 79
 horizon: s
 superseded_by: 4163
 related: [4163, 2928, 4192, 2875]

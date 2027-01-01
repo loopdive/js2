@@ -2,7 +2,7 @@
 id: 8536
 title: "Dense arrays: elements in a sequence, reached by their integer index"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

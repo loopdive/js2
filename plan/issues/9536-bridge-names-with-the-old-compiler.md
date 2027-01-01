@@ -2,7 +2,7 @@
 id: 9536
 title: "The old compiler refuses a program's own function named like a call of the value bridge"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

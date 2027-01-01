@@ -13,7 +13,7 @@ task_type: feature
 area: stdlib
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9287, 9626]
 # Regenerating the existing 2110-line Node inventory replaces only RUNTIME.entry (zero net lines).
 loc-budget-allow:

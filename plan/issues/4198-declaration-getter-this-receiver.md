@@ -3,7 +3,7 @@ id: 4198
 title: "standalone: `this` inside a function DECLARATION used as a descriptor getter/setter does not bind the receiver (function EXPRESSION getters do) — both consumer and non-consumer mode"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-07
 updated: 2026-12-25
 priority: medium

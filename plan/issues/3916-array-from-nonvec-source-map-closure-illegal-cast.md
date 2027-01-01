@@ -3,7 +3,7 @@ id: 3916
 title: "`Array.from(<non-vec source>).map(<compiled closure>)` traps `illegal_cast` — uncatchable, present on main"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-31
 updated: 2026-12-25
 priority: high

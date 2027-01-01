@@ -2,7 +2,7 @@
 id: 10172
 title: "Linked npm packages for linear memory: parts are kept in the neutral form and lowered together"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

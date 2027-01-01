@@ -2,7 +2,7 @@
 id: 4086
 title: "Object.getOwnPropertyNames leaks BUILTIN struct internals in standalone (`/ab/` reports 7 internal fields) — blocks sharing the closed-struct arms with Object.keys"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

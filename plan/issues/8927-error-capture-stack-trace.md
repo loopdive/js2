@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: errors
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 8802
 loc-budget-allow:
   # 2026-12-24: +3, one selector with its import and its note; the catalog is the one list of selectors.

@@ -2,7 +2,7 @@
 id: 5318
 title: "ES2015 standalone class — r4: computed accessor names, definition semantics, restricted ids, subclass residue"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-04
 updated: 2026-12-25
 priority: high

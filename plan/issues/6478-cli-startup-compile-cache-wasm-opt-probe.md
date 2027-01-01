@@ -12,7 +12,7 @@ reasoning_effort: low
 task_type: perf
 area: cli, optimizer
 goal: npm-library-support
-sprint: current
+sprint: 79
 es_edition: n/a
 related: [5814, 1941, 1950, 3946]
 ---

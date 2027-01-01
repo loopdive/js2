@@ -2,7 +2,7 @@
 id: 7560
 title: "Prepared path: `Function.prototype.bind` and `apply`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-28
 updated: 2026-11-29
 completed: 2026-11-28

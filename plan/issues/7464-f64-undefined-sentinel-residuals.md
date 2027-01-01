@@ -3,7 +3,7 @@ id: 7464
 title: "f64 `undefined` sentinel residuals: per-evaluation statics, `for (var …)` heads, String/JSON/typeof, same-named module `let`s"
 status: done
 completed: 2026-11-26
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

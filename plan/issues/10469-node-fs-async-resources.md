@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9511, 10464]
 # The generated inventory mirrors the changed Node bindings.
 loc-budget-allow:

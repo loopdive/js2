@@ -2,7 +2,7 @@
 id: 3921
 title: "tooling: per-type WasmGC allocation census — attribute struct.new/array.new volume by type"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-31
 updated: 2026-07-31
 priority: high

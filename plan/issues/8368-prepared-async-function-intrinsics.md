@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: async-functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8333, 8386]
 related: [8333, 8038, 8350, 8386, 8421]
 # 2026-12-22 (#8368): two catalog rows beside the generator functions', which now share one builder with them.

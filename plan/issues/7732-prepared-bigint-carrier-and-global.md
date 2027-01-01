@@ -2,7 +2,7 @@
 id: 7732
 title: "Prepared path: a bigint kind on the dynamic value and the realm BigInt global (BigInt on the Prepared path, part 2)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 completed: 2026-12-03

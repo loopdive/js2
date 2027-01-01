@@ -8,7 +8,7 @@ horizon: s
 feasibility: medium
 area: ci
 goal: ci-hardening
-sprint: current
+sprint: Backlog
 related: [1951, 3634, 3467]
 ---
 

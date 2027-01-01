@@ -2,7 +2,7 @@
 id: 7608
 title: "Prepared IR path: `globalThis` as a value — the realm's global object (one identifier arm on #7609 A1)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 completed: 2026-12-03

@@ -13,7 +13,7 @@ task_type: test
 area: testing
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [8549, 9717]
 ---
 

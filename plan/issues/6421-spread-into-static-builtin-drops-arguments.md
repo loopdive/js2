@@ -2,7 +2,7 @@
 id: 6421
 title: "A spread argument to a STATIC BUILTIN method contributes exactly ONE element — `String.fromCharCode(...bytes)` yields one char, which is why hono signs every cookie as `AA==`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-13

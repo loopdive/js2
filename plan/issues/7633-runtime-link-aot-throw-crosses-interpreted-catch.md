@@ -2,7 +2,7 @@
 id: 7633
 title: "Runtime-link probe: an AOT throw is not caught by interpreted try/catch across the module boundary"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-28
 updated: 2026-11-28
 priority: medium

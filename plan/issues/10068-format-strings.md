@@ -2,7 +2,7 @@
 id: 10068
 title: "`console.log(\"%s\", x)` stops with \"Not supported by js2\""
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

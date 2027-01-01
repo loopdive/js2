@@ -3,7 +3,7 @@ id: 5354
 title: "`instanceof` against a linked-provider class is always false — consumer-constructed instances lose prototype identity across the module boundary (32 of 123 Temporal calendar rows)"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

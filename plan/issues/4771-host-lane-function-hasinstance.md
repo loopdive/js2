@@ -3,7 +3,7 @@ id: 4771
 title: "Host lane: `f[Symbol.hasInstance]` is null — the method-CALL form never reaches the runtime"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-12-25
 priority: medium

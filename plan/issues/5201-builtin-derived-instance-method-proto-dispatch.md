@@ -4,7 +4,7 @@ title: User-defined instance method of a builtin-derived class is dispatched as 
 status: done
 completed: 2026-08-29
 assignee: ttraenkler/opus-dev-5201
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone-gap

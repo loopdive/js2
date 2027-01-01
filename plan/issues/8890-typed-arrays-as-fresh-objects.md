@@ -2,7 +2,7 @@
 id: 8890
 title: "IR: a write to an element of a typed array takes the direct call away from every Math method"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

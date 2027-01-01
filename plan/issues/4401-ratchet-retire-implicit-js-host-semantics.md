@@ -11,7 +11,7 @@ task_type: refactor
 area: runtime, host-interop, testing, cli
 language_feature: runtime-helpers
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 4395
 depends_on: [4397, 4399]
 horizon: l

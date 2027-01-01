@@ -11,7 +11,7 @@ task_type: bug
 area: compiler
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 8057
 related: [8112, 8117]
 ---

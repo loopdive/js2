@@ -11,7 +11,7 @@ task_type: feature
 area: ir
 language_feature: class-extends
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7838
 depends_on: [8470]
 related: [8142, 8441, 8663, 8693]

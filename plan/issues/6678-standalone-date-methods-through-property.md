@@ -2,7 +2,7 @@
 id: 6678
 title: "standalone: a Date stored in an object property loses its methods on read-back (`o._d.getTime()` → undefined) — moment's next standalone-dynamic blocker"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-26
 completed: 2026-09-26

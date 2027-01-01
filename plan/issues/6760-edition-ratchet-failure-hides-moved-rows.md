@@ -10,7 +10,7 @@ horizon: s
 goal: ci-hardening
 task_type: bug
 area: ci
-sprint: current
+sprint: 79
 requested_by: ttraenkler/claude-lead
 related: [6461, 2097, 1897, 6736]
 ---

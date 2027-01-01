@@ -3,7 +3,7 @@ id: 5171
 title: "Reading any property off a genuine host object is broken in native-string lanes — typeof o.s answers null (nativeStrings) or traps with illegal cast (fast)"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-12-25
 priority: medium

@@ -3,7 +3,7 @@ id: 7765
 title: "Read live Object.prototype methods through function values"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-25
 priority: high

@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8097, 7839, 7928, 7953, 8038, 8083, 7354]
 depends_on: [8097]
 loc-budget-allow:

@@ -2,7 +2,7 @@
 id: 10695
 title: "json5 and Octane's Box2D stop at their first lines: the header of old scripts"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

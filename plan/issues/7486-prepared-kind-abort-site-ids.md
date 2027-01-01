@@ -2,7 +2,7 @@
 id: 7486
 title: "Prepared: name each run-time kind abort (`js.value.unsupported`) by a site id, so a trap maps to its reason"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

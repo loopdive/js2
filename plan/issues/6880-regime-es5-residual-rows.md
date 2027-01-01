@@ -14,7 +14,7 @@ task_type: bug
 area: codegen, runtime
 language_feature: es5
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6750, 6708, 5385]
 # 2026-10-07 (group 1): one ctx field (`evalOnlyLiveFuncBindings`, 7 lines with its

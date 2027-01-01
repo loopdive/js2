@@ -2,7 +2,7 @@
 id: 7445
 title: "Ordinary compile: dead-binding elision drops the only evidence of an error, and global-object reflection sees dropped vars"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-20
 updated: 2026-11-20
 priority: medium

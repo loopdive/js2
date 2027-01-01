@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 language_feature: arrays
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8666, 8513]
 ---
 

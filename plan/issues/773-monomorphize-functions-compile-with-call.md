@@ -14,7 +14,7 @@ task_type: performance
 area: codegen
 language_feature: monomorphization
 goal: compiler-architecture
-sprint: current
+sprint: Backlog
 depends_on: [1124]
 related: [743, 744, 745, 2773, 904, 1046]
 test262_pass_impact: high

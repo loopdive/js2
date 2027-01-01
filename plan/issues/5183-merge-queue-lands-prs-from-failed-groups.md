@@ -2,7 +2,7 @@
 id: 5183
 title: "Merge queue landed three PRs out of FAILED merge groups — required merge_group checks did not block the merge"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: critical

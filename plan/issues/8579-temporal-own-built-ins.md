@@ -2,7 +2,7 @@
 id: 8579
 title: "Temporal library: the library does not call built-ins that the program can replace"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

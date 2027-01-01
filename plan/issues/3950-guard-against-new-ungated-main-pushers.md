@@ -2,7 +2,7 @@
 id: 3950
 title: "nothing stops the NEXT workflow from pushing to main un-gated — the #3915 gate has no enforcement"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: medium

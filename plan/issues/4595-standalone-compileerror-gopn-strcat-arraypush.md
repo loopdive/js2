@@ -2,7 +2,7 @@
 id: 4595
 title: "STANDALONE emits invalid Wasm: `local.set/call expected (ref null 6), found ref.cast of (ref 112)` when Object.getOwnPropertyNames(fn) + string concat + array push combine in __module_init"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-21
 updated: 2026-08-21
 priority: high

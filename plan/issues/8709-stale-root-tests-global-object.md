@@ -3,7 +3,7 @@ id: 8709
 title: "Root tests of the global object that pinned aborts of an older main"
 status: done
 priority: medium
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

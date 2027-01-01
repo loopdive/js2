@@ -14,7 +14,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: Promise
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6708, 6979, 2637, 7090]
 import-cycles-allow:

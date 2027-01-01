@@ -4,7 +4,7 @@ title: "Standalone: make the [[Prototype]] chain LIVE for `new F()` with reassig
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/W2-prototype-chain
-sprint: current
+sprint: 79
 created: 2026-08-06
 updated: 2026-12-25
 priority: high

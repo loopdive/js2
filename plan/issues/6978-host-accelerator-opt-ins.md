@@ -2,7 +2,7 @@
 id: 6978
 title: "S6-B: per-family opt-in host accelerators (js-string, regexp, date, intl) for the native semantic regime"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-14
 updated: 2026-10-14
 completed: 2026-10-14

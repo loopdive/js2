@@ -2,7 +2,7 @@
 id: 9049
 title: "IR: a key computed from a missing element, or tested by `k < n`, still makes a typed array a general object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

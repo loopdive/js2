@@ -2,7 +2,7 @@
 id: 4535
 title: "three.js: MathUtils.damp differs from Node in the final floating result (17/18 pass)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-08-26
 priority: medium

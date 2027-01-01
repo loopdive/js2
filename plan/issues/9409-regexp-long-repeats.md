@@ -12,7 +12,7 @@ task_type: bugfix
 area: regexp
 language_feature: regexp
 goal: npm-library-support
-sprint: current
+sprint: 79
 parent: 7354
 related: [7409, 8969, 6677]
 ---

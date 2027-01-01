@@ -4,7 +4,7 @@ title: Opt into an isolated in-memory filesystem when resolving standalone packa
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

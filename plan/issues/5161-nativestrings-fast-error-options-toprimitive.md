@@ -3,7 +3,7 @@ id: 5161
 title: "nativeStrings and fast host configs throw on new Error(msg, {cause}) — opaque-struct ToPrimitive at the constructor boundary"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-12-25
 priority: low

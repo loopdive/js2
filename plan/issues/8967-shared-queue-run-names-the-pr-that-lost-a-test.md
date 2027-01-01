@@ -2,7 +2,7 @@
 id: 8967
 title: "A red test262 run shared by several queue entries names the PR that lost the tests"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

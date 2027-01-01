@@ -2,7 +2,7 @@
 id: 4067
 title: "God-file split: separate the RegExp ENGINE from the String↔RegExp protocol bridge in regexp-standalone.ts"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: low

@@ -2,7 +2,7 @@
 id: 8517
 title: "One list of white space characters instead of five"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: low

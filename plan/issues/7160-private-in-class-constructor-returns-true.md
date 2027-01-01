@@ -2,7 +2,7 @@
 id: 7160
 title: "All lanes: `#x in C` with C the class constructor returns true instead of false"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 completed: 2026-10-31

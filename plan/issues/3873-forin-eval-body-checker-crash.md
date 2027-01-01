@@ -13,7 +13,7 @@ area: codegen
 es_edition: 5
 language_feature: for-in, eval
 goal: correctness
-sprint: current
+sprint: 79
 related: [3661]
 origin: "2026-07-31 dev-es5-descriptors, while sizing standalone ES5 clusters for #3661"
 ---

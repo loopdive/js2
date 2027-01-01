@@ -2,7 +2,7 @@
 id: 9398
 title: "Split from-ast.ts, topic 2: options, context and result types move to lowering/ast-context.ts"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

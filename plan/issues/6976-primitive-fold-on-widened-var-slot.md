@@ -4,7 +4,7 @@ title: "standalone: `e.m_force` / `typeof e` constant-fold on the checker's decl
 status: done
 completed: 2026-10-12
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-10-12
 priority: high
 horizon: s

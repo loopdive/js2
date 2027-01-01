@@ -2,7 +2,7 @@
 id: 9811
 title: "The full test262 run measures linear memory only when its backend changed, otherwise once a day"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

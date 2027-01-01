@@ -2,7 +2,7 @@
 id: 6432
 title: "standalone: a module that contains `eval` AND links a provider throws `Object.prototype.toString is not yet implemented` at MODULE INIT — every test262 row in the linked Temporal lane fails before any test code runs (360 of 360 measured)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: standalone

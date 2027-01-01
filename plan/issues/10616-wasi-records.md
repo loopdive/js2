@@ -9,7 +9,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: ir
-sprint: current
+sprint: Backlog
 goal: performance
 related: [10615, 7983, 8920]
 assignee: "ttraenkler/codex-astra-wasi-records"

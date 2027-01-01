@@ -2,7 +2,7 @@
 id: 8939
 title: "Update to TypeScript 7.1 and compare it with TypeScript 5 as the compiler's frontend"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

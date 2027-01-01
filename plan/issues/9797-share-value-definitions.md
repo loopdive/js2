@@ -2,7 +2,7 @@
 id: 9797
 title: "Reuse Prepared value definitions across range and signed zero analysis"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

@@ -2,7 +2,7 @@
 id: 2949
 title: "IR dynamic value representation: JsTag-carrying `dynamic` kind in IrType (make untyped JS claimable)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-02
 updated: 2026-12-25
 priority: high

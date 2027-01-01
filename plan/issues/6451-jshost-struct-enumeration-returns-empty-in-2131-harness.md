@@ -2,7 +2,7 @@
 id: 6451
 title: "JS-host `Object.keys`/`values`/`entries`/`for-in` return nothing in the #2131 harness — 6 of 7 rows regressed on main"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-09-23
 completed: 2026-09-23

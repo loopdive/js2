@@ -2,7 +2,7 @@
 id: 4520
 title: "Differential gate for three-way ABI carrier agreement: r2StableSignatureType / hasFullyAnnotatedScalarAbi / legacy resolveWasmType agree only by argument, not by test"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-21
 completed: 2026-08-21

@@ -3,7 +3,7 @@ id: 6443
 title: "A spread into a USER rest function traps with `illegal cast` in an untyped `.js` project — every source shape, same- and cross-module"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-12-25
 priority: high

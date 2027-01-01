@@ -3,7 +3,7 @@ id: 4770
 title: "Compiled class constructors lose dynamic own `name` descriptors (ES2015, 1 row)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-12-25
 assignee: ttraenkler/codex-4770-function-name-length

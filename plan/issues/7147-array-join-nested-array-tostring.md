@@ -2,7 +2,7 @@
 id: 7147
 title: "Native-first: Array.prototype.join stringifies a nested array element as [object Object]"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 completed: 2026-10-25

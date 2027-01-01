@@ -11,7 +11,7 @@ task_type: implementation
 area: ir
 language_feature: weak-collections
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7838
 depends_on: [8385, 8482]
 related: [7933, 8458]

@@ -2,7 +2,7 @@
 id: 7791
 title: Guard direct calls to statically identified prototype methods
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-08
 completed: 2026-12-08

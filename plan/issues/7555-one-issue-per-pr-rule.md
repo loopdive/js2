@@ -2,7 +2,7 @@
 id: 7555
 title: "CLAUDE.md: one issue per PR"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 completed: 2026-11-27

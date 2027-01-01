@@ -11,7 +11,7 @@ task_type: performance
 area: optimizer, standalone, npm-compat
 language_feature: exception handling
 goal: performance
-sprint: current
+sprint: 79
 depends_on: [2997]
 related: [3780, 4157, 4578]
 assignee: ttraenkler/codex

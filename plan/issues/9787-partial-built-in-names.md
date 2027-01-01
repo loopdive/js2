@@ -2,7 +2,7 @@
 id: 9787
 title: "Own names of built-ins held in part, and Object.freeze of the global object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

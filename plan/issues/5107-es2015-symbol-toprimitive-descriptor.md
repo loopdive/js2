@@ -13,7 +13,7 @@ area: codegen
 language_feature: Symbol.prototype[Symbol.toPrimitive]
 es_edition: 2015
 goal: standalone-mode
-sprint: current
+sprint: 79
 assignee: "ttraenkler/codex-es2015-next-lane-a"
 related: [4743, 4776]
 files:

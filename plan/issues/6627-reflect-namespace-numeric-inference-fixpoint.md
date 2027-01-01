@@ -2,7 +2,7 @@
 id: 6627
 title: "standalone: `Reflect.X(...)` seeded the whole-program `numericFunctions` name-keyed oracle, corrupting any local defined from a Proxy trap (or other method) literally named `get`/`set`/`has`/… — does NOT close #5383's `Proxy get trap is not callable` bucket"
 status: done
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 feasibility: hard

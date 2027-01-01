@@ -2,7 +2,7 @@
 id: 3780
 title: "Compile Acorn parse hot path to Wasm faster than native Node"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-07-29
 updated: 2026-08-09
 priority: high

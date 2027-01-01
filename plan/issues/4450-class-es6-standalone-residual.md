@@ -2,7 +2,7 @@
 id: 4450
 title: "standalone: class ES6 semantics residual (~321 non-generator tests) — dstr params dominate (112), subclass (46), definition (36)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-12-25
 priority: high

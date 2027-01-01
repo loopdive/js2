@@ -12,7 +12,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7771, 8129, 8363, 8492, 8634]
 # 2026-12-22: one row each in tables with no smaller unit: +12 the contract, +4 the source fact.
 loc-budget-allow:

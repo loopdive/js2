@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: array-from-async
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8330, 8401, 8414]
 related: [8083, 8333, 8386, 8348]
 loc-budget-allow:

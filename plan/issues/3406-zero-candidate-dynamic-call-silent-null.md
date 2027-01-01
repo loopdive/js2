@@ -12,7 +12,7 @@ task_type: bugfix
 area: codegen
 language_feature: dynamic-call
 goal: correctness
-sprint: current
+sprint: Backlog
 related: [2939, 2940, 3335, 1858]
 origin: "2026-07-18 codebase engineering audit (plan/log/2026-07-18-codebase-engineering-audit.md, F1)"
 ---

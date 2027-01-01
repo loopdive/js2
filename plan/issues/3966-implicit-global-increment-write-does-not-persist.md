@@ -3,7 +3,7 @@ id: 3966
 title: "fix(codegen): `position++` on an implicit global does not persist — the increment/compound write path does not consult `sloppyImplicitGlobals`"
 status: done
 completed: 2026-08-25
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 feasibility: medium

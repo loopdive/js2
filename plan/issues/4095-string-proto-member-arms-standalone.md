@@ -2,7 +2,7 @@
 id: 4095
 title: "Wire the missing `String.prototype` member arms in standalone (`slice`/`concat`/`substr`) — mechanical, existing native helpers"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

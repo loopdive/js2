@@ -2,7 +2,7 @@
 id: 9486
 title: "Map and Set: removed entries give their memory back"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

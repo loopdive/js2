@@ -2,7 +2,7 @@
 id: 3967
 title: "fix(codegen): `this['x'] = v` does not reach a same-named script `var x` — the global object and the var binding are still two stores"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: s
 feasibility: medium

@@ -2,7 +2,7 @@
 id: 4532
 title: "Error subclasses report name 'Error' — prettier ConfigError/UndefinedParserError/ArgExpansionBailout tests fail"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-08-16
 priority: medium

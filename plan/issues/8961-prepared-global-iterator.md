@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: Iterator
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8806, 8885, 8957]
 related: [8358, 8361, 8371, 8397, 8738, 8805]
 ---

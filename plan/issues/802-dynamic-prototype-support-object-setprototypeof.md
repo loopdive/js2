@@ -10,7 +10,7 @@ priority: low
 feasibility: hard
 reasoning_effort: high
 goal: property-model
-sprint: current
+sprint: Backlog
 # (#3102) Intended god-file growth for the #802 dynamic-proto wiring across all
 # slices. Slice B+C (landed): the conditional $__proto__ field append
 # (class-bodies), the typed getPrototypeOf field-read arm (call-builtin-static),

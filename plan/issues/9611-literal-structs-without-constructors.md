@@ -12,7 +12,7 @@ feasibility: easy
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8837
 related: [9433, 9354, 9445]
 assignee: "ttraenkler/claude-porffor"

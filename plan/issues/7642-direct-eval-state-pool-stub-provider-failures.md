@@ -2,7 +2,7 @@
 id: 7642
 title: "Direct-eval state-pool tests: a shadowed global copied into a local reads 0, and a provider throw escapes AOT catch"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-28
 updated: 2026-11-28
 priority: medium

@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: compound-assignment
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7143
 related: [7144, 3741, 5163]
 loc-budget-allow:

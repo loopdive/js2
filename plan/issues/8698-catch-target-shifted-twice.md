@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: exceptions
 goal: correctness
-sprint: current
+sprint: 79
 related: [5139, 2997]
 # #8432 (names the unread parameter) is not on main yet
 ---

@@ -2,7 +2,7 @@
 id: 8483
 title: "27 rows in ten test files fail on main"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-23
 priority: medium

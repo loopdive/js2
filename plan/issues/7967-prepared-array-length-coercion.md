@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 goal: ir-full-coverage
 related: [7354, 7720]
-sprint: current
+sprint: 79
 ---
 
 # Convert primitive strings in Prepared ArraySetLength

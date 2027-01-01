@@ -2,7 +2,7 @@
 id: 7401
 title: "`m?.size` on a typed Map/Set returns the receiver instead of the size (NaN, or invalid Wasm) on the native lanes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

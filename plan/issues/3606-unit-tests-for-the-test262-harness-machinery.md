@@ -10,7 +10,7 @@ model: opus
 task_type: testing
 area: testing, runtime
 goal: standalone-mode
-sprint: current
+sprint: Backlog
 horizon: m
 related: [3605, 3592, 3603, 3468, 3008]
 ---

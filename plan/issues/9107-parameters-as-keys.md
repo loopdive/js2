@@ -2,7 +2,7 @@
 id: 9107
 title: "IR: a parameter that is the key of a read makes a typed array a general object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

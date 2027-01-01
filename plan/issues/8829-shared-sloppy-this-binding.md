@@ -2,7 +2,7 @@
 id: 8829
 title: "Prepared path: a sloppy function tests its receiver once, the rare receivers share one function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

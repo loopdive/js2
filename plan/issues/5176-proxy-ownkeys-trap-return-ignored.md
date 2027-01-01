@@ -2,7 +2,7 @@
 id: 5176
 title: "Proxy ownKeys trap's return value is ignored entirely — a trap returning ['x'] still yields length 0"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: medium

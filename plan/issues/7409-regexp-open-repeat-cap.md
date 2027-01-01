@@ -2,7 +2,7 @@
 id: 7409
 title: "RegExp pattern compiler: an open-ended quantifier `{n,}` above the expansion cap exhausts the heap instead of refusing"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

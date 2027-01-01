@@ -2,7 +2,7 @@
 id: 10152
 title: "One row per operation on values and control: every kind of instruction is in one table, and the lists beside it go"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

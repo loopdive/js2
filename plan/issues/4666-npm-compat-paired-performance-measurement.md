@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: bug
 area: npm-compat, benchmarks
 goal: performance
-sprint: current
+sprint: 79
 horizon: s
 assignee: ttraenkler/codex
 related: [3781, 3778, 3780, 4121, 4585, 4604]

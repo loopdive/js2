@@ -2,7 +2,7 @@
 id: 5326
 title: "Dogfood upstream suites report a truncated score when an upstream test stubs console"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

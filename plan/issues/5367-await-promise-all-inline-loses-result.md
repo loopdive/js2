@@ -4,7 +4,7 @@ title: "`await Promise.all(...)` inline yields the wrong value (a default-initia
 status: done
 assignee: ttraenkler/sendev-5372
 completed: 2026-09-12
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 priority: high

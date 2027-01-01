@@ -2,7 +2,7 @@
 id: 6756
 title: "npm-compat perf regressions: native-first any-add over numeric slots, host arguments.length round-trip"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-29
 updated: 2026-09-29
 completed: 2026-09-29

@@ -2,7 +2,7 @@
 id: 6884
 title: "Class-method host bridge passes host MIRRORS of its arguments into the compiled callee (Temporal `__digit is not a function`, 27 test262 rows after #6511)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-07
 updated: 2026-10-07
 completed: 2026-10-07

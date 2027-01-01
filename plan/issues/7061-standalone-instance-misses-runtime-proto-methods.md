@@ -4,7 +4,7 @@ title: "standalone: an instance of class `C` does not see methods installed on `
 status: done
 completed: 2026-10-18
 assignee: ttraenkler/wave17-hono-residual
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-18
 priority: medium

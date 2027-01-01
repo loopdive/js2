@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: generators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8038, 7874, 8113, 8115]
 loc-budget-allow:
   - src/ir/from-ast.ts

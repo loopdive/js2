@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: performance
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 related: [1058, 5092, 8538, 9174]
 assignee: "ttraenkler/typescript-compile"
 loc-budget-allow:

@@ -3,7 +3,7 @@ id: 3475
 title: "defineProperty-added (externref/dynamic-shape) property: ALL writes silently dropped — general write-persistence bug (NOT a logical-assignment branch bug)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-20
 updated: 2026-12-25
 priority: high

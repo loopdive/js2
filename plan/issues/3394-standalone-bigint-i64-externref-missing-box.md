@@ -3,7 +3,7 @@ id: 3394
 title: "standalone: bigint (i64) value reaches externref coercion via extern.convert_any instead of __box_bigint — invalid Wasm (~59 tests)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-18
 updated: 2026-12-25
 priority: high

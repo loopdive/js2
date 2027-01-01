@@ -3,7 +3,7 @@ id: 3440
 title: "js-host uncatchable-trap growth baked into baseline by the 64.5% hand-promote — trace culprit codegen PR and lower the floor"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-18
 updated: 2026-12-25
 priority: high

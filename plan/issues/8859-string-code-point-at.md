@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: string-methods
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7661
 related: [7693, 8129, 8328, 8855]
 # One row of the table of native String methods.

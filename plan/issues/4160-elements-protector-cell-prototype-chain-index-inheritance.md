@@ -2,7 +2,7 @@
 id: 4160
 title: "Per-call \"clean elements\" protector cell for Array.prototype traversal — make prototype-chain index inheritance correct without taxing the dense loop (~297 ES5+untagged)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-05
 updated: 2026-08-12
 priority: high

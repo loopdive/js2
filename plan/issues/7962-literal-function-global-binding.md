@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: implementation
 goal: ir-full-coverage
 related: [7363, 7487, 7706]
-sprint: current
+sprint: 79
 ---
 
 # Prove the global Function binding stable across receiver escapes

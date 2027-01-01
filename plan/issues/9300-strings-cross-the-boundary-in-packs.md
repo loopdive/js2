@@ -2,7 +2,7 @@
 id: 9300
 title: "Strings cross between JavaScript and an IR-path module far too slowly"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

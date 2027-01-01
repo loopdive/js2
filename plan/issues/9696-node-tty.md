@@ -2,7 +2,7 @@
 id: 9696
 title: "Node's own `tty`, for the packages that ask whether they write to a terminal"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

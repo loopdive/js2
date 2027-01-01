@@ -2,7 +2,7 @@
 id: 4495
 title: "Standalone: a string-initialised JS local keeps a native-string slot and stores NULL when assigned a dynamic value"
 status: done
-sprint: current
+sprint: 79
 blocked_on: ""
 created: 2026-08-15
 updated: 2026-10-28

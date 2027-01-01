@@ -2,7 +2,7 @@
 id: 7417
 title: "`tests/issue-3518-historical-runtime-reconstruction.test.ts` fails all 631 assertions on main (stale `provider-policy.ts` pin)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-19
 priority: high

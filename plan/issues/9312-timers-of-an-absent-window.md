@@ -2,7 +2,7 @@
 id: 9312
 title: "Prepared path: window.setTimeout in a program without a window links the whole timer library"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

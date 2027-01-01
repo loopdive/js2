@@ -2,7 +2,7 @@
 id: 6753
 title: "Native generator residuals after the #6731 tailwindcss slice: for-of body throw does not IteratorClose, `??` statements, rest in destructuring declarations, string-carrier spread, jumps across a state-lowered finally"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-29
 updated: 2026-09-29
 priority: medium

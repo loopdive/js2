@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: refactor
 area: compiler, codegen, ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 3518
 assignee: ttraenkler/codex
 horizon: s

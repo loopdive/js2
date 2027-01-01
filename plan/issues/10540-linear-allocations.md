@@ -2,7 +2,7 @@
 id: 10540
 title: Share allocation checks in large straight-line groups of fixed records
 status: done
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 completed: 2026-12-30
 created: 2026-12-30

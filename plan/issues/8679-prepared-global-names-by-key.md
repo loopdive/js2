@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: global-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8551]
 related: [7609, 8045, 8143, 8547, 8365]
 assignee: "ttraenkler/session-f"

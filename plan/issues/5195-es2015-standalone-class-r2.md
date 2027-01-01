@@ -3,7 +3,7 @@ id: 5195
 title: "ES2015 standalone class — r2 residual pass"
 status: done
 completed: 2026-09-04
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-09-04
 priority: medium

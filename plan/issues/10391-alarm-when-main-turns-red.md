@@ -2,7 +2,7 @@
 id: 10391
 title: "Tell a Claude session when a workflow turns red on main"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-29
 completed: 2026-12-28

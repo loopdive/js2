@@ -2,7 +2,7 @@
 id: 9004
 title: "A program with a missing expression compiles and only warns"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 completed: 2026-12-25

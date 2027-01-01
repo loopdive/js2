@@ -2,7 +2,7 @@
 id: 4557
 title: "Invert allocator ownership: a real linear-lane allocator, installed via JS_NewRuntime2 so QuickJS allocates through us"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-08-19
 completed: 2026-08-19

@@ -2,7 +2,7 @@
 id: 9064
 title: "Tests pin refusals that a module without top-level code no longer meets"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

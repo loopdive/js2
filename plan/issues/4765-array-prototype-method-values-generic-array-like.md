@@ -12,7 +12,7 @@ task_type: feature
 area: codegen
 language_feature: arrays
 goal: spec-completeness
-sprint: current
+sprint: 79
 horizon: xl
 assignee: ttraenkler/opus-4765
 loc-budget-allow:

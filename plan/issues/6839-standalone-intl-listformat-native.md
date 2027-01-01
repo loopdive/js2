@@ -2,7 +2,7 @@
 id: 6839
 title: "standalone: Wasm-native Intl.ListFormat (en data) instead of env.Intl_ListFormat_* host imports (prettier)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

@@ -2,7 +2,7 @@
 id: 4444
 title: "UMBRELLA: ES6 (ES2015) standalone close-out → 100% (discovery scope audit open)"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-09-28
 assignee: codex/es6-test262-closeout

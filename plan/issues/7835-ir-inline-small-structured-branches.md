@@ -3,7 +3,7 @@ id: 7835
 title: "perf(ir): inline small helpers with structured branches"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-25
 priority: high

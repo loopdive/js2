@@ -3,7 +3,7 @@ id: 5373
 title: "`String(x)` / `${x}` / any-typed `x.toString()` on a `class extends Array` instance run the built-in array join instead of the subclass override — every linked-Temporal `Instant`/`ZonedDateTime` read fails (JSBI is `class JSBI extends Array`)"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

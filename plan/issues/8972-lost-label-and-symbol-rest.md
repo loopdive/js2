@@ -2,7 +2,7 @@
 id: 8972
 title: "Three ever-green test262 tests lost: instanceof beside a property copy, await as a label in a module"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -2,7 +2,7 @@
 id: 10036
 title: "Three places where the analysis lost sight of a package's objects"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -11,7 +11,7 @@ task_type: bug
 area: testing
 language_feature: n/a
 goal: n/a
-sprint: current
+sprint: Backlog
 horizon: s
 es_edition: n/a
 related: [3963, 1390]

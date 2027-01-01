@@ -3,7 +3,7 @@ id: 10668
 title: Verify the Bun AOT reference for TypeScript check and emit
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 assignee: ttraenkler/codex

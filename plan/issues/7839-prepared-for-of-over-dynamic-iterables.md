@@ -3,7 +3,7 @@ id: 7839
 title: "#7354: for-of over a dynamic iterable on the Prepared path (arrays)"
 status: done
 completed: 2026-12-06
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 priority: high

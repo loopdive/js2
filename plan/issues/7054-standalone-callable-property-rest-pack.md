@@ -2,7 +2,7 @@
 id: 7054
 title: "standalone: calling a rest-parameter closure stored in a property (`this.use = (a, ...hs) => …; app.use('*', mw)`) casts the second argument into the rest-vec slot (→ null) and drops the rest — hono `helper/dev` throws `Array method called on null or undefined` at module init"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-17
 completed: 2026-10-17

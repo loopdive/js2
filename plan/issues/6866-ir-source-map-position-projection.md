@@ -2,7 +2,7 @@
 id: 6866
 title: "IR source maps: project authenticated source-point data to physical UTF-16 positions"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-06
 updated: 2026-10-06
 assignee: ttraenkler/codex-ir-source-map-position-projection-20261006

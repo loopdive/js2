@@ -2,7 +2,7 @@
 id: 8636
 title: "Refresh the site's IR test262 figures every six hours instead of after every merge"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

@@ -3,7 +3,7 @@ id: 7335
 title: "IR: standalone dynamic module storage for script vars (lever D), slice 1: `var o = {}`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-08
 updated: 2026-12-25
 priority: high

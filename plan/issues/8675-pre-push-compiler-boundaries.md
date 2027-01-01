@@ -2,7 +2,7 @@
 id: 8675
 title: "The pre-push hook checks the compiler boundary inventory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

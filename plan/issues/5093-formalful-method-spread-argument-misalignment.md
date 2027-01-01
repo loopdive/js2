@@ -2,7 +2,7 @@
 id: 5093
 title: "A spread call into a method WITH formals misaligns arguments, and one shape emits invalid Wasm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 completed: 2026-08-28
 priority: high

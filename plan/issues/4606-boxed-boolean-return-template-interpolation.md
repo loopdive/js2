@@ -3,7 +3,7 @@ id: 4606
 title: "Boxed boolean returned from a mixed-return function prints as 1 in template interpolation"
 status: done
 completed: 2026-08-21
-sprint: current
+sprint: 79
 created: 2026-08-21
 priority: medium
 horizon: s

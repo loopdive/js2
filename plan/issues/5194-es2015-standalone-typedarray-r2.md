@@ -4,7 +4,7 @@ title: "ES2015 standalone typedarray — r2 residual pass (post-#5188 clustering
 status: done
 completed: 2026-09-03
 pr: 5300
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-09-03
 priority: high

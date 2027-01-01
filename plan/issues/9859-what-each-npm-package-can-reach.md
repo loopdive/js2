@@ -2,7 +2,7 @@
 id: 9859
 title: "List what each npm package of a program can reach, and refuse a build when the list grows"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

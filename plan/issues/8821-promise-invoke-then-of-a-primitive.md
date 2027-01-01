@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: promise
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7557
 related: [7354, 8091, 8333, 8523, 8820]
 ---

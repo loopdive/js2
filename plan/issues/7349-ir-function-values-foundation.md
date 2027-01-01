@@ -2,7 +2,7 @@
 id: 7349
 title: "IR foundation: function values — one planner, one call path"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-15
 updated: 2026-11-15
 priority: high

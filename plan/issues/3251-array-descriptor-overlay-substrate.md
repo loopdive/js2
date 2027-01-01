@@ -4,7 +4,7 @@ title: "standalone: array-descriptor OVERLAY substrate — $Vec receivers have n
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/L2-fable-array-exotic
-sprint: current
+sprint: Backlog
 s1_completed: 2026-07-18
 created: 2026-07-13
 priority: high

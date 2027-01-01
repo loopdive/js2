@@ -3,7 +3,7 @@ id: 4655
 title: "ES5 standalone: Array residual — 20 rows: undefined/null elements degrade to NaN/0 through concat/toString/toLocaleString, filter/forEach callback+hole semantics, Array.prototype.concat unreachable as a value"
 status: done
 completed: 2026-08-24
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 priority: high

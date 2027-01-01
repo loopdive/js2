@@ -4,7 +4,7 @@ title: "Decompose the second-level god-functions created by the Wave-B/C extract
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/dev-opus-4
-sprint: current
+sprint: Backlog
 created: 2026-07-14
 priority: high
 feasibility: medium

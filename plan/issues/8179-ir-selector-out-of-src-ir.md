@@ -11,7 +11,7 @@ feasibility: easy
 reasoning_effort: high
 task_type: refactor
 area: ir, codegen, ci
-sprint: current
+sprint: 79
 goal: architecture
 parent: 8177
 assignee: ttraenkler/claude-ir-structure

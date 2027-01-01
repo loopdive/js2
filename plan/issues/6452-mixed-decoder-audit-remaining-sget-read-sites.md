@@ -2,7 +2,7 @@
 id: 6452
 title: "Mixed-decoder audit: 27 more host helpers read `__sget_` with the READER's exports"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: medium

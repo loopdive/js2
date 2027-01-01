@@ -2,7 +2,7 @@
 id: 7672
 title: "Prepared IR path: `var Math;` at script level makes `Math.exp(1)` throw where node answers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-29
 updated: 2026-12-23
 completed: 2026-12-23

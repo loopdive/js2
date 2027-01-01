@@ -13,7 +13,7 @@ task_type: bugfix
 area: codegen, runtime
 language_feature: objects, property access, prototype chain
 goal: host-independence
-sprint: 58
+sprint: Backlog
 related: []
 claimed_by: codex-developer
 claimed_at: 2026-06-02T22:34:59.447Z

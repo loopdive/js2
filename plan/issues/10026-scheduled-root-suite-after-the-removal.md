@@ -2,7 +2,7 @@
 id: 10026
 title: "The scheduled root suite no longer builds scripts of the removed compiler"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -4,7 +4,7 @@ title: "codegen (BOTH lanes): a property read on the result of a `never`-returni
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

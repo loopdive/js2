@@ -14,7 +14,7 @@ task_type: feature
 area: host-interop
 language_feature: commonjs
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [10257, 10286, 10422]
 ---
 

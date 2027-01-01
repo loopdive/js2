@@ -2,7 +2,7 @@
 id: 9427
 title: "Prepared: a built-in function used as a getter or setter stops at a bare unreachable"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: medium

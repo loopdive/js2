@@ -12,7 +12,7 @@ feasibility: easy
 task_type: test
 area: tests
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9324, 9577, 7354, 7106]
 assignee: "ttraenkler/claude-octane"
 ---

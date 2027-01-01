@@ -2,7 +2,7 @@
 id: 4237
 title: "exploration: compile-time regex specialization — lower literal patterns to per-pattern wasm functions at build time (the AOT analogue of Irregexp's JIT tier)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-08
 updated: 2026-08-12
 priority: medium

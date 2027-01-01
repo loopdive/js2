@@ -2,7 +2,7 @@
 id: 5321
 title: "Module namespace object over a host-imported re-export reads back null"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

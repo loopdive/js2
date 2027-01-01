@@ -3,7 +3,7 @@ id: 7106
 title: "IR: ship the six test262 harness units (assert.js + sta.js) so a fallback-free pass is possible"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-20
 updated: 2026-12-25
 

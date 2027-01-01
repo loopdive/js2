@@ -2,7 +2,7 @@
 id: 6662
 title: "standalone String.prototype.replace/replaceAll with runtime-only search or replacement values (hono, marked, moment, styled-components)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 completed: 2026-09-23
 priority: high

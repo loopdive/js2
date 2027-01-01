@@ -2,7 +2,7 @@
 id: 4228
 title: "standalone: for…in over acorn's regex-descriptor objects yields nothing (natively enumerable plain objects) — 3 of the 6 copy-differential residuals; minimal fixture does NOT reproduce"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-08
 updated: 2026-08-08
 priority: medium

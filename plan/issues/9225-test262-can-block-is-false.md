@@ -9,7 +9,7 @@ priority: medium
 feasibility: easy
 reasoning_effort: medium
 horizon: xs
-sprint: current
+sprint: 79
 task_type: implementation
 area: ir
 language_feature: atomics

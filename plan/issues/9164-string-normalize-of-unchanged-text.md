@@ -2,7 +2,7 @@
 id: 9164
 title: "String.prototype.normalize of a value without a type, where the form changes nothing"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 completed: 2026-12-24
 priority: high

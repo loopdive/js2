@@ -2,7 +2,7 @@
 id: 5328
 title: "Dynamic-dispatch arm returning externref into an f64 call site drops the result"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

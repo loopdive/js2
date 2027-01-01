@@ -2,7 +2,7 @@
 id: 5192
 title: "UMD/ES5 lane emits invalid Wasm: __closure_35 returns i32 where the type declares externref"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: medium

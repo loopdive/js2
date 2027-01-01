@@ -2,7 +2,7 @@
 id: 10133
 title: "`this` of a function that a text is given to is a String object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

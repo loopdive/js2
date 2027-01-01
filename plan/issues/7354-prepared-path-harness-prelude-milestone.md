@@ -2,7 +2,7 @@
 id: 7354
 title: "Prepared IR path, milestone 1: the test262 harness prelude compiles and a positive test passes"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-16
 updated: 2026-11-16
 priority: critical

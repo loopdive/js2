@@ -2,7 +2,7 @@
 id: 5275
 title: "merge queue: a failed group's merge commit reaches main through the next skipped-shard group"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-02
 priority: critical
 horizon: m

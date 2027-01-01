@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: eval
 goal: performance
-sprint: current
+sprint: 79
 related: [10182, 8948, 9117, 9454]
 assignee: "ttraenkler/claude-octane"
 ---

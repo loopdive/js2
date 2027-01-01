@@ -13,7 +13,7 @@ task_type: optimization
 area: codegen
 language_feature: string-methods
 goal: performance
-sprint: current
+sprint: 79
 horizon: xl
 es_edition: multi
 related: [3899, 3900, 3901, 3902, 1947, 3898, 3904, 3912]

@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-29
 created: 2026-12-29
 updated: 2026-12-29
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 priority: high
 reasoning_effort: high

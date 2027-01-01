@@ -3,7 +3,7 @@ id: 4609
 title: "Ratchet the equivalence baseline: 12 entries pass on current main but are still listed as known failures"
 status: done
 completed: 2026-08-22
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-08-22
 priority: low

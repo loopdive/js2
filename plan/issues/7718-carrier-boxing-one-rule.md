@@ -2,7 +2,7 @@
 id: 7718
 title: "IR cleanup: route the remaining boxConcreteToDynamic sites through the shared carrier rule"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-03
 updated: 2026-12-03
 priority: medium

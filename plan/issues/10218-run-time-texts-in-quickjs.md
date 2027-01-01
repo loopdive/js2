@@ -3,7 +3,7 @@ id: 10218
 title: "Run the texts of eval and Function that only run time knows in QuickJS, linked on demand"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-28
 priority: high

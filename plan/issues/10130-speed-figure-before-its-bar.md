@@ -2,7 +2,7 @@
 id: 10130
 title: "The speed figure of a benchmark stands before its bar"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

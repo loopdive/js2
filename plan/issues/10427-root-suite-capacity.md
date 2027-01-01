@@ -2,7 +2,7 @@
 id: 10427
 title: "Finish the root test files within each CI shard's deadline"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-29
 updated: 2026-12-29
 priority: high

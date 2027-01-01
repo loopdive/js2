@@ -14,7 +14,7 @@ reasoning_effort: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8502]
 related: [7932, 8377, 8547, 8653]
 ---

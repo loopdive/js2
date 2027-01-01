@@ -13,7 +13,7 @@ reasoning_effort: max
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [7840, 7844, 8167]
 related: [7841, 7842, 8316, 8337]

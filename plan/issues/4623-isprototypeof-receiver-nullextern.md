@@ -2,7 +2,7 @@
 id: 4623
 title: "two-lane: `<plain object>.isPrototypeOf(v)` compiles the receiver/argument to ref.null extern — answers false with no constructor anywhere; blocks S13.2.2_A1_T1/_T2"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

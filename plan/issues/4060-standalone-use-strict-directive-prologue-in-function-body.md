@@ -3,7 +3,7 @@ id: 4060
 title: "`'use strict'` directive prologue inside a function body does not take effect in standalone — undeclared assignment silently creates a global"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-02
 updated: 2026-12-25
 priority: medium

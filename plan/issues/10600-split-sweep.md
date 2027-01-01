@@ -10,7 +10,7 @@ horizon: s
 feasibility: high
 task_type: bugfix
 area: ir
-sprint: current
+sprint: 79
 goal: performance
 related: [7164, 10233, 10577]
 assignee: "ttraenkler/codex-astra-split-sweep"

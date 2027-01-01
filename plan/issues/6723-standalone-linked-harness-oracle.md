@@ -4,7 +4,7 @@ title: "test262: give the standalone lane the linked-harness oracle — compile 
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/opus-6723-d4-errors
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 goal: maintainability

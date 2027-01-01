@@ -14,7 +14,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8349]
 related: [7525, 7526, 7732, 8335, 8378]
 loc-budget-allow:

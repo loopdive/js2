@@ -3,7 +3,7 @@ id: 8479
 title: "Keep growing dense arrays packed across indexed and method reads"
 status: wont-fix
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

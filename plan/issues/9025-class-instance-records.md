@@ -2,7 +2,7 @@
 id: 9025
 title: "Prepared path: instances of classes get compact records and site caches"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

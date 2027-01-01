@@ -14,7 +14,7 @@ task_type: bug
 area: codegen
 language_feature: es5
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6898, 6880, 6877]
 # 2026-10-10 (#6913): +1..+3 lines each — one call into the new

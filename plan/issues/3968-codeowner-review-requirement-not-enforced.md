@@ -2,7 +2,7 @@
 id: 3968
 title: "`docs/ci-policy.md` §2 documents a CODEOWNER-review requirement that the ruleset does not enforce — decide whether to enforce it or document its absence"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

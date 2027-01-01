@@ -8,7 +8,7 @@ priority: medium
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 task_type: investigation
 area: ir, tests

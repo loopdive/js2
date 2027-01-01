@@ -3,7 +3,7 @@ id: 8345
 title: "RegExp VM: word boundary inside a lookbehind reads the wrong unit"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-21
 updated: 2026-12-22
 priority: medium

@@ -3,7 +3,7 @@ id: 10278
 title: Give readable-stream, Zod and mime-db benchmark workers enough time or stack
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 priority: high
 horizon: s

@@ -3,7 +3,7 @@ id: 4636
 title: "host lane: PR #4728 regressed ~367 Temporal rows — name-keyed class-capture record collision (invalid global.set) + dynamic-ctor over-claim of host-ambient bases (Temporal is not defined)"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 # The whole diff is the key-derivation helper + the per-declaration re-key at

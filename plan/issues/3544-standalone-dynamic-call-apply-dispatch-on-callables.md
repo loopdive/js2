@@ -12,7 +12,7 @@ language_feature: function-call, call, apply, dynamic-dispatch
 es_edition: es5
 goal: standalone
 umbrella: 2860
-sprint: current
+sprint: Backlog
 horizon: m
 related: [3468, 1596, 3140, 2984, 3537]
 origin: "#3468 cliff clustering (fable-exposed, 2026-07-23): cluster 3 (builtin receiver-validation, 29/458 sampled ≈ 232 projected) concentration scoping — traced to ONE dispatch arm, not 232 per-builtin gaps"

@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7759, 7796, 7805]
-sprint: current
+sprint: 79
 ---
 
 # Complete a proved ASCII string scan at its terminator

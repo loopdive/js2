@@ -2,7 +2,7 @@
 id: 10104
 title: "IR: compare, keep and answer an element that may be missing, passed to a function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

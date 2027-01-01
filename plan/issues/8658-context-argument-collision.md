@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 parent: 7684
 related: [7772, 7981, 7996, 8538]
 ---

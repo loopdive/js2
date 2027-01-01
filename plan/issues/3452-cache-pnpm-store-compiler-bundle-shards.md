@@ -2,7 +2,7 @@
 id: 3452
 title: "ci(test262): cache pnpm store / prebuilt compiler-bundle artifact across shard jobs"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-19
 updated: 2026-07-19
 priority: low

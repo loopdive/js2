@@ -3,7 +3,7 @@ id: 7137
 title: "IR: preserve native i32/u32 class field domains"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-12-25
 priority: high

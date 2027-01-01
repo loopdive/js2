@@ -2,7 +2,7 @@
 id: 9641
 title: "Large packages compile faster: five passes repeat work for every call or function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

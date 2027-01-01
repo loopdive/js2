@@ -2,7 +2,7 @@
 id: 10411
 title: "Avoid inferring a file's types to ask for unsupported page index signatures"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

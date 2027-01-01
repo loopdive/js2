@@ -3,7 +3,7 @@ id: 10770
 title: "Structs: what js2's own functions answer with counts as a value"
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 priority: high

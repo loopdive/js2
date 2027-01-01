@@ -12,7 +12,7 @@ area: codegen
 es_edition: 2015
 language_feature: typedarray-prototype-methods
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: l
 related: [2860, 2870, 2862, 2651, 2885, 2876, 2893, 3054, 3057, 3058, 2375]
 umbrella: 2860

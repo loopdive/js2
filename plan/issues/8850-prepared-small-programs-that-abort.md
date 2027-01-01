@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: builtins
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [7914, 8041]
 ---
 

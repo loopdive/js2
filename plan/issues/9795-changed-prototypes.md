@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: proxy
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 9401
 related: [9401, 9722, 9723, 9741, 9756, 8718]
 ---

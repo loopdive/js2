@@ -2,7 +2,7 @@
 id: 5294
 title: "A module `let` on a reference slot silently drops a primitive assignment and reads back `null`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

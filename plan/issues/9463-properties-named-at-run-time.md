@@ -2,7 +2,7 @@
 id: 9463
 title: "Creating a property whose name is made at run time takes the long way"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

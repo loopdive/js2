@@ -2,7 +2,7 @@
 id: 6677
 title: "standalone: the runtime `new RegExp(dynamic)` compiler covers only a literal/alternation subset — marked's `k()` rule builder throws `Unsupported dynamic regular expression pattern`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-26
 completed: 2026-09-26

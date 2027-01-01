@@ -3,7 +3,7 @@ id: 4123
 title: "MISCOMPILE: a prototype method called on a PARAMETER receiver silently returns null/0 in standalone — `f(o){ return o.k(); }` gives null where JS gives 3"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-25
 priority: high

@@ -14,7 +14,7 @@ area: ir
 language_feature: type-annotations
 es_edition: multi
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9018, 7354, 9117]
 assignee: "ttraenkler/claude-octane"
 ---

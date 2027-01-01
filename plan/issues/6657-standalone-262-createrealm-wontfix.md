@@ -2,7 +2,7 @@
 id: 6657
 title: "$262.createRealm is wont-fix for --target standalone (6 ES2015 test262 rows)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-23
 priority: low

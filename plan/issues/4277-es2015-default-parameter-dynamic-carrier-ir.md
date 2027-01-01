@@ -2,7 +2,7 @@
 id: 4277
 title: "ES2015 IR: preserve dynamic default-parameter values and initialize only undefined (143 current same-file failures)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-30
 priority: high

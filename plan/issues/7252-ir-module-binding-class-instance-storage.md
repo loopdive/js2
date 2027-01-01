@@ -3,7 +3,7 @@ id: 7252
 title: "IR: a script var holding instances of one class binds to legacy's class-struct slot"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-06
 priority: high

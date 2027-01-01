@@ -2,7 +2,7 @@
 id: 9856
 title: "IR: a copy of all own keys of Object.prototype calls the setter of `__proto__`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

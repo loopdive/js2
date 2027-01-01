@@ -2,7 +2,7 @@
 id: 6701
 title: "standalone: remaining `any`-receiver Array gaps — `splice` answers null, `[].slice.call(arguments, k)` is empty, `Math.max.apply(null, arr)` is -Infinity"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-27
 updated: 2026-09-27
 completed: 2026-09-27

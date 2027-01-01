@@ -2,7 +2,7 @@
 id: 3391
 title: "standalone: S7 mechanical — assert-zero `__gen_*`/`__get_caught_exception` registration + eager-buffer dead-path accounting (umbrella #3178 closeout)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-17
 updated: 2026-07-17
 priority: low

@@ -2,7 +2,7 @@
 id: 10167
 title: "`await` in the value of a class field and in the functions of a module"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: medium

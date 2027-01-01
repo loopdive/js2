@@ -2,7 +2,7 @@
 id: 8382
 title: "IR: compute a proven element index in i32 and drop the checks its range makes redundant"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

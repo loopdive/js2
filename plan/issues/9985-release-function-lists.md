@@ -3,7 +3,7 @@ id: 9985
 title: "Let preparation release original IR lists during optimization"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: high
 horizon: s

@@ -2,7 +2,7 @@
 id: 10760
 title: "A built-in that only reads an object counts as running its setters"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2027-01-01
 completed: 2026-12-31

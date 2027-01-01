@@ -2,7 +2,7 @@
 id: 8806
 title: "Prepared IR path: a local named like a built-in leaves the built-in readable, and `{ Map }` reads it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

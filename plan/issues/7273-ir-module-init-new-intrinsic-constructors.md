@@ -2,7 +2,7 @@
 id: 7273
 title: "IR: `new <intrinsic>(…)` in module-init refuses (`expr-new-ctor-unknown` / `expr-new-extern-host-free`) — measured; every shape needs an IR adapter over the legacy provider"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

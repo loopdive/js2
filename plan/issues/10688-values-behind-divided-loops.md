@@ -2,7 +2,7 @@
 id: 10688
 title: "With threads, code behind a divided loop reads zeros for what only the loop computed"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

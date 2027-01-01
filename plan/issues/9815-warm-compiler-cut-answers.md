@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bugfix
 area: cli
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [9437]
 ---
 

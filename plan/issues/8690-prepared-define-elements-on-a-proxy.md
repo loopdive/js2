@@ -3,7 +3,7 @@ id: 8690
 title: "IR path: Array.from and Array.of define their elements on a proxy by its trap"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

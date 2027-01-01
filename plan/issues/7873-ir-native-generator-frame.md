@@ -3,7 +3,7 @@ id: 7873
 title: "Native generator frame engine on a kind-neutral frame dispatch (B2c-1)"
 status: done
 completed: 2026-12-06
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 priority: high

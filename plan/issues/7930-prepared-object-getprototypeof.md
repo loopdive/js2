@@ -8,7 +8,7 @@ updated: 2026-12-09
 priority: medium
 horizon: s
 feasibility: easy
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 7350
 related: [7354, 7915]

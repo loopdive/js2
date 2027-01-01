@@ -2,7 +2,7 @@
 id: 8641
 title: "issue-tests.yml repeats the root suite on every push"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

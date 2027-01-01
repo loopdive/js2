@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7756, 7795, 7801]
-sprint: current
+sprint: 79
 ---
 
 # Group four ordinary own-data copies in Prepared standalone

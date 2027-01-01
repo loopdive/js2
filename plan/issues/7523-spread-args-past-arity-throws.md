@@ -3,7 +3,7 @@ id: 7523
 title: "Spread call arguments beyond the arity, `(function (a, b) {…})(1, 2, ...[3, 4, 5])`, throw an uncaught WebAssembly.Exception"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

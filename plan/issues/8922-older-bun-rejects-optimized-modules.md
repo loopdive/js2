@@ -2,7 +2,7 @@
 id: 8922
 title: "Bun 1.4.5 rejects most optimized WasmGC modules: `any.convert_extern` on `noextern`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: low

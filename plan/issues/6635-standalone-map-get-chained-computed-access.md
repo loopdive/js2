@@ -3,7 +3,7 @@ id: 6635
 title: "standalone: Map/WeakMap.prototype.get() chained directly into a computed member access (no intervening local) loses reads and drops writes — anyref receiver has no arm in compileElementAccessBody / compileExternSetFallback"
 status: done
 assignee: ttraenkler/sendev-s50
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

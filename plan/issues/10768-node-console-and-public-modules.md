@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [7709, 10762]
 # 2026-12-31: the generated inventory holds Node's console and four reporters more.
 loc-budget-allow:

@@ -3,7 +3,7 @@ id: 7632
 title: "Runtime-link probe: the user module fails with 'could not allocate its exact singleton support'"
 status: done
 completed: 2026-11-28
-sprint: current
+sprint: 79
 created: 2026-11-28
 updated: 2026-11-28
 priority: medium

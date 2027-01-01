@@ -3,7 +3,7 @@ id: 9841
 title: "Share object guards across value-producing module switches"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

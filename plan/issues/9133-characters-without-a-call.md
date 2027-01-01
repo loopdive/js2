@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: strings
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8010, 8531, 8941]
 ---
 

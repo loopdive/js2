@@ -4,7 +4,7 @@ title: "A top-level `o.F.prototype.m = …` statement (constructor held in a mem
 status: done
 completed: 2026-10-11
 assignee: ttraenkler/claude-session-d
-sprint: current
+sprint: 79
 created: 2026-10-10
 priority: high
 horizon: s

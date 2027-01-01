@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: generators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7850, 8109, 8125, 8128, 8137]
 depends_on: [8137]
 loc-budget-allow:

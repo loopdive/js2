@@ -2,7 +2,7 @@
 id: 9014
 title: "JSON and text modules on the Prepared path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

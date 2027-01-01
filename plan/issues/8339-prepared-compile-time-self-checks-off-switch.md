@@ -3,7 +3,7 @@ id: 8339
 title: "Prepared path: skip the remaining self-checks when they are switched off, and stop rebuilding the type table per reference"
 status: done
 completed: 2026-12-21
-sprint: current
+sprint: 79
 created: 2026-12-21
 updated: 2026-12-21
 priority: high

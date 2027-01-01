@@ -2,7 +2,7 @@
 id: 6711
 title: "lodash standalone-dynamic: realm object lacks Function/TypeError/Date/RegExp/String/Error when a runtime-eval site exists but no provider is linked"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-27
 completed: 2026-09-27
 priority: high

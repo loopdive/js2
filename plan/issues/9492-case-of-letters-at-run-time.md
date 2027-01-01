@@ -12,7 +12,7 @@ task_type: bug
 area: runtime
 language_feature: regexp
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [6677, 6678, 9081]
 ---
 

@@ -13,7 +13,7 @@ task_type: performance
 area: compiler, codegen
 language_feature: multi-module-compilation
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 es_edition: n/a
 related: [3672, 4001]
 loc-budget-allow:

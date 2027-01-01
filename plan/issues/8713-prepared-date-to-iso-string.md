@@ -2,7 +2,7 @@
 id: 8713
 title: "Prepared path: Date.prototype.toISOString"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

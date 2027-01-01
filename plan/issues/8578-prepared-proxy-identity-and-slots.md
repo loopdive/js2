@@ -2,7 +2,7 @@
 id: 8578
 title: "Prepared: a Proxy as a collection's key and as the receiver of a method with internal slots"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

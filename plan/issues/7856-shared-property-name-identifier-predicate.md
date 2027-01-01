@@ -10,7 +10,7 @@ priority: low
 feasibility: easy
 reasoning_effort: medium
 horizon: s
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 task_type: refactor
 area: ir

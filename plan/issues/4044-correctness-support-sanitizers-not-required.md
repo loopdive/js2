@@ -2,7 +2,7 @@
 id: 4044
 title: "`correctness-support-sanitizers` is not a required check — it caught wrong codegen (saturate-vs-wrap) that the equivalence shards missed"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

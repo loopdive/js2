@@ -13,7 +13,7 @@ task_type: bug
 area: ir
 language_feature: destructuring
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8624, 7106]
 ---
 
