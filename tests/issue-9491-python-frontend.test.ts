@@ -23,6 +23,7 @@ const FIXTURES = [
   "equality",
   "properties",
   "matches",
+  "operators",
   "enums",
   "functools-functions",
   "dictionaries",
