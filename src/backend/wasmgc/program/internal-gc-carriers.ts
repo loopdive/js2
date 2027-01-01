@@ -8,8 +8,8 @@ import {
   stepsInColumns,
   unpackModule,
 } from "../../../wasm/physical/packed-code.js";
-import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
+import { booleanTests } from "./branch-truth.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   InvocationContextSlots,
@@ -144,27 +144,6 @@ function runPasses<M extends ClosedProjection>(
 
 const ANY: ValType = { kind: "anyref" };
 
-/**
- * Reads the integer that a boolean test would only take out of its box. The input can be any value, while the result
- * of ToBoolean is always 0 or 1.
- */
-function booleanTests(mod: ClosedProjection) {
-  const demand = mod.invocationContext?.booleanDemand;
-  if (!demand) return;
-  const calls = directCallMatcher(mod);
-  const check = physicalFunctionIndex(mod, demand.check);
-  const box = physicalFunctionIndex(mod, demand.box);
-  const fuse = (op: NeutralInstr, out: NeutralInstr[]): boolean => {
-    const boxed = out.at(-1);
-    if (!boxed || !calls(op, check) || !calls(boxed, box)) return false;
-    out.pop();
-    for (const { [SOURCE_POS]: position } of [boxed, op])
-      out.push(atPosition<NeutralInstr>({ op: "i32.eqz" }, position));
-    return true;
-  };
-  return { check, fuse };
-}
-
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * An internal, unexported exception tag cannot be supplied to Exception.getArg outside the module.
  * What keeps the original model says `closedScalarInterface`. Preserve producer-owned instructions
@@ -183,7 +162,8 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   };
   const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const tests = booleanTests(mod);
+  const demand = mod.invocationContext?.booleanDemand;
+  const tests = demand && booleanTests(mod, demand);
   const literals = literalEqualities(mod, flat);
   const replaced = seek([...TYPED_BLOCKS, "value.from_object", "value.to_object", "value.null"], mod, {
     calls: [tests?.check, ...(literals?.equalities ?? [])],
