@@ -148,7 +148,6 @@ export function sealedCallables(
     const own = fieldsOf(node);
     if (!classHeritage(node)) return own;
     const before = ofParent(made);
-    if (hasNoCode(made)) return before === "none" ? undefined : before;
     if (!own || !before) return undefined;
     return before === "none" ? own : { ...own, parameters: before.parameters, before };
   };
@@ -180,6 +179,10 @@ export function sealedCallables(
   };
   return { of, ofNew, ofParent, fieldsOf };
 }
+
+/** What `new` runs, where that is anything. */
+export const withCode = (callable: SealedCallable | "none" | undefined): SealedCallable | undefined =>
+  callable === "none" ? undefined : callable;
 
 /** Whether the class has neither a constructor nor fields, so that only its parents run code for a new instance. */
 export function hasNoCode({ origin: { at } }: AbstractObject): boolean {

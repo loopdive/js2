@@ -8,7 +8,7 @@ import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isInside } from "../analysis/loop-shape.js";
 import { functionAround } from "./general-uses.js";
-import type { CodeFacts } from "./sealed-callables.js";
+import { type CodeFacts, withCode } from "./sealed-callables.js";
 import type { SealedFacts, SealedView } from "./sealed-facts.js";
 
 /** What runs code of the program directly. */
@@ -40,8 +40,7 @@ export function idleObjects(
     };
     /** Only a body has its own `this` and arguments at hand to hand on; in the function object the call is no direct one. */
     const isDirect = (at: ts.Node, { calls, constructions }: Running): boolean => {
-      const constructor = constructions.get(at)?.callable;
-      if (constructor !== "none" && constructor?.fn === fn) return true;
+      if (withCode(constructions.get(at)?.callable)?.fn === fn) return true;
       const { targets, args, self } = calls.get(at as ts.CallExpression) ?? {};
       return args !== "own" && self !== "own" && targets?.some(({ callable }) => callable.fn === fn) === true;
     };

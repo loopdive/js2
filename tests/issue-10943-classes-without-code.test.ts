@@ -109,6 +109,13 @@ const EFFECTS: readonly (readonly [what: string, code: string])[] = [
     `class Node { init() { this.x = 3; } } const n = new Node(); n.init(); Node.prototype.late = function () { return this.x + 1; }; see(n.late()); see(new Node().late());`,
   ],
   [
+    "a class as an accessor, which throws",
+    `class Node { init() { this.x = 1; return this; } } Object.defineProperty(Node.prototype, "got", { get: class { f = 1; } });
+    try { new Node().init().got; see("no"); } catch (e) { see(e.name); }
+    class Made { constructor() { this.y = 1; } } Object.defineProperty(Made.prototype, "put", { set: class { f = 1; } });
+    try { new Made().put = 1; see("no"); } catch (e) { see(e.name); }`,
+  ],
+  [
     "`Reflect.construct` with another target",
     `class A { a() { return "a"; } } class B { b() { return "b"; } } const o = Reflect.construct(A, [], B); see(o.b()); see(o instanceof A); see(new A().a() + new B().b());`,
   ],

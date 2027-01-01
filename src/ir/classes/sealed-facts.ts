@@ -56,6 +56,7 @@ import {
   type SealedCallable,
   sealedCallables,
   type SealedFunction,
+  withCode,
 } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { convertsByPrototype } from "./sealed-conversions.js";
@@ -548,9 +549,7 @@ function factsWith(
     const { calls, constructions, generalConstructions, addends } = view;
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
-    const constructing = [...constructions.values()].flatMap(({ callable }) =>
-      callable === "none" ? [] : (callable ?? []),
-    );
+    const constructing = [...constructions.values()].flatMap(({ callable }) => withCode(callable) ?? []);
     for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...accessorsIn(view)])
       addBody(callable);
   };
