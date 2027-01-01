@@ -7,6 +7,7 @@
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { watchSession } from "../../shared/contracts/watch-session.js";
+import { methodInputs } from "./method-results.js";
 import type { StaticImage } from "./static-image.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import {
@@ -66,6 +67,7 @@ function inputs(program: Program, initial: InitialValues, start: number, end: nu
   const payload: number[] = [];
   const stores: number[] = [];
   const key = {
+    methods: methodInputs(program),
     types,
     functions: functions.map((fn, index) => {
       if (!literalStores(program, fn.body)) return fn;

@@ -6,7 +6,7 @@
 import type { Instr } from "../../wasm/model/instructions.js";
 import { SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { get, I32, i32, op, tee, when } from "./emit.js";
+import { get, I32, i32, op, slotTest, tee, when } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import { HEADER_TYPE, load } from "./record-layout.js";
 import { hasTag, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
@@ -73,7 +73,7 @@ export class TypeTests {
   address(type: number, scratch: number, nonNull = false): Instr[] {
     if (this.#types.definition(type).kind === "func") {
       const { first, count } = this.#functions.slots(type);
-      return [i32(first), op("i32.sub"), i32(count), op("i32.lt_u")];
+      return slotTest(first, count);
     }
     if (nonNull) return this.#hasNumber(type);
     return [tee(scratch), when([get(scratch), ...this.#hasNumber(type)], [i32(0)], I32)];
