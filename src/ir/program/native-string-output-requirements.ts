@@ -223,7 +223,7 @@ function selectUse(
 
 function coordinate(demands: NativeStringValueDemands, occurrence: number, view: string, runtime = false): string {
   const row = occurrenceAt(demands, occurrence)!;
-  const buffer = demands.buffers[row.bufferIndex]!;
+  const buffer = demands.buffers.at(row.bufferIndex)!;
   return JSON.stringify([
     buffer.ownerUnitId,
     view,
@@ -293,7 +293,7 @@ function calculate(
   const selections = new Map<number, NativeStringOutputUse>();
   const index = indexNativeStringValueOwners(demands);
   for (const { occurrence, bufferIndex } of occurrencesOfKind(demands, OUTPUT_KINDS)) {
-    const buffer = demands.buffers[bufferIndex]!;
+    const buffer = demands.buffers.at(bufferIndex)!;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
     const selected = selectUse(demands, occurrence, () => preparedValueTypes(fn));

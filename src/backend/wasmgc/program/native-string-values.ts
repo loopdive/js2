@@ -247,7 +247,7 @@ function demandTuple(demands: NativeStringValueDemands, index: number) {
   const demand = demands.literals[index]!;
   if (demand.kind !== "string.const") fail("regex is not a literal binding");
   const occurrence = occurrenceAt(demands, demand.occurrence)!;
-  const owner = demands.buffers[occurrence.bufferIndex]!.ownerUnitId;
+  const owner = demands.buffers.at(occurrence.bufferIndex)!.ownerUnitId;
   const i = demand.instruction;
   return tuple(owner, i.value, i.alloc, i.storage, i.materializer);
 }
