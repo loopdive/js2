@@ -7,12 +7,16 @@ import { URLSearchParams } from "./search-params.js";
 import { isDisturbed, ReadableStream, readBytes, streamOf } from "./streams.js";
 import { utf8Bytes } from "../encoding/utf8.js";
 import { utf8Document, utf8Text } from "./utf8-text.js";
-import { bytesOf, exposeMembers, text } from "./values.js";
+import { bytesOf, exposeMembers, isObject, text } from "./values.js";
 
 /** Bytes, or the stream they come from; `null`: there is no body. */
 type Content = Uint8Array<ArrayBuffer> | ReadableStream | null;
 
 const boundaryOf = (): string => `----formdata-js2-0${`${Math.floor(Math.random() * 1e11)}`.padStart(11, "0")}`;
+
+/** Whether chunks of `value` arrive one by one: a stream of any library, or what Node takes for one. */
+export const isStreamed = (value: unknown): value is AsyncIterable<unknown> =>
+  isObject(value) && typeof (value as Partial<AsyncIterable<unknown>>)[Symbol.asyncIterator] === "function";
 
 /** §5.2 "extract a body": what `value` holds and the type it says. */
 function extract(value: unknown): readonly [Content, type: string | null] {
@@ -22,6 +26,7 @@ function extract(value: unknown): readonly [Content, type: string | null] {
       throw new TypeError("Response body object should not be disturbed or locked");
     return [value, null];
   }
+  if (isStreamed(value)) return [ReadableStream.from(value), null];
   if (value instanceof Blob) return [contentOf(value), value.type || null];
   if (value instanceof FormData) {
     const boundary = boundaryOf();

@@ -7105,6 +7105,14 @@
       "nextBoundary": "Says for module-files.ts whether a program needs Node's console (#10768); moves with it."
     },
     {
+      "path": "src/node-library/node-web-streams.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10798",
+      "nextBoundary": "Says for module-files.ts whether a program needs Node's web streams (#10798); moves with it."
+    },
+    {
       "path": "src/node-library/outline.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7247,6 +7255,14 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
+    },
+    {
+      "path": "src/node-library/web-stream-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10798",
+      "nextBoundary": "Names of the web streams for shipped-modules.ts (#10798); moves with it."
     },
     {
       "path": "src/ir-option/javascript-program.ts",
