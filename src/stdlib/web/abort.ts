@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `AbortController` and `AbortSignal` (DOM Standard §3). */
 import { DOMException } from "./dom-exception.js";
+import { EventHandler, type Handler } from "./event-handler.js";
 import { Event, EventTarget } from "./events.js";
 import { globalClass, OWN } from "./values.js";
 
@@ -9,14 +10,10 @@ const startTimer = setTimeout;
 
 const aborted = (): DOMException => new DOMException("This operation was aborted", "AbortError");
 
-type Handler = ((this: AbortSignal, event: Event) => unknown) | null;
-
 class AbortSignal extends EventTarget {
   #isAborted = false;
   #reason: unknown = undefined;
-  #handler: Handler = null;
-  /** Apart from the handler itself, which the program may also add as a listener. */
-  readonly #callHandler = (event: Event): unknown => this.#handler?.call(this, event);
+  readonly #onAbort = new EventHandler<AbortSignal>(this, "abort");
   /** The signals of `AbortSignal.any` that wait for this one. */
   #dependents: AbortSignal[] = [];
 
@@ -73,14 +70,12 @@ class AbortSignal extends EventTarget {
     return this.#reason;
   }
 
-  get onabort(): Handler {
-    return this.#handler;
+  get onabort(): Handler<AbortSignal> {
+    return this.#onAbort.value;
   }
 
-  set onabort(handler: Handler) {
-    this.#handler = typeof handler === "function" ? handler : null;
-    if (this.#handler) this.addEventListener("abort", this.#callHandler);
-    else this.removeEventListener("abort", this.#callHandler);
+  set onabort(handler: Handler<AbortSignal>) {
+    this.#onAbort.value = handler;
   }
 
   throwIfAborted(): void {

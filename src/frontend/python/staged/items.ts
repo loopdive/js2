@@ -41,10 +41,9 @@ import {
 
 export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): Value {
   if (object.kind === "generic" || isType(object)) return subscriptType(run, object, given, at);
+  if (object.kind === "range") return itemOfRange(run, object, given, at);
   const index = object.kind === "instance" || object.kind === "dict" ? given : indexIn(run, given, at);
   switch (object.kind) {
-    case "range":
-      return itemOfRange(object, index, at);
     case "tuple":
     case "list":
       return itemOfSequence(run, object, index, at);

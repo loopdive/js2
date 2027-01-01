@@ -115,6 +115,8 @@ export interface ElementAccess {
   type: TypeHandle;
   /** The program has made sure that the index names an element, so a backend that would have to test it does not. */
   inBounds?: true;
+  /** Index is masked by this sequence's length minus one. The sequence can still be empty. */
+  maskedIndex?: true;
 }
 
 /**
