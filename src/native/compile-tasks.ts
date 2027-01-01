@@ -57,7 +57,12 @@ export function llvmTask(cache: LlvmObjects, source: string, variant: string, ke
 }
 
 export type ProfileObjects = (paths: readonly string[]) => void | Promise<void>;
-type Stage = { names?: string[]; capture?: ProfileObjects; objects?: NativeObjectStore };
+type Stage = {
+  phase: "generate" | "control" | "profile-use";
+  names?: string[];
+  capture?: ProfileObjects;
+  objects?: NativeObjectStore;
+};
 
 /** Preserve input order even when clang finishes out of order. Precompiled large bodies stay unchanged. */
 export function profileLinker(
@@ -71,16 +76,15 @@ export function profileLinker(
   const object = (path: string) => (path.endsWith(".o") ? path : path + ".o");
   const sources = files.filter((path) => !path.endsWith(".o"));
   const objects = files.map(object);
-  return async (output: string, extra: string[], { names = [], capture, objects: store }: Stage = {}) => {
+  return async (output: string, extra: string[], { phase, names = [], capture, objects: store }: Stage) => {
     const options = [...flags, ...names, ...extra, "-c"];
     const cache = store && llvmObjectStore(store, { ...chosen, flags: options });
-    const prefix = extra.includes("-fprofile-generate") ? "generate:" : "control:";
     const tasks = sources.flatMap<Task>((source) => {
       const text = deferred?.get(source);
       // A file-backed input may have changed during training. Never cache C sources with system headers.
       const task =
         cache && source.endsWith(".ll")
-          ? llvmTask(cache, source, prefix + basename(source), objectHash(text ?? readFileSync(source)))
+          ? llvmTask(cache, source, phase + ":" + basename(source), objectHash(text ?? readFileSync(source)))
           : { args: [...options, source, "-o", object(source)] };
       if (!task) return [];
       return text === undefined ? task : { ...task, input: { path: source, text } };

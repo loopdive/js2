@@ -5,6 +5,8 @@ import type { ts } from "../ts-api.js";
 export interface KnownClosure {
   readonly parameters: readonly ("number" | "any")[];
   readonly result: "number" | "any";
+  /** (#10847) Of a call: the closure that it runs, where that is always the same one. */
+  readonly only?: ts.FunctionLikeDeclaration;
 }
 
 /**

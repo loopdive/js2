@@ -122,13 +122,15 @@ it("keeps only active LLVM inputs on disk without changing link order, training 
         onImmutableInput: bounded ? onImmutableInput : undefined,
         trainingObjects: store,
         controlObjects: store,
+        profileObjects: store,
       },
       main,
     );
     expect(train).toHaveBeenCalledOnce();
-    // Only the edited control unit should miss after warming the cache.
+    // Only the edited unit should miss after warming the cache.
     const misses = mode === "bounded" ? units : [];
-    expect(inputs).toEqual({ generate: misses, control: bounded ? misses : [units[0]], use: units });
+    const afterTraining = bounded ? misses : [units[0]];
+    expect(inputs).toEqual({ generate: misses, control: afterTraining, use: afterTraining });
     for (const exe of [control, output]) expect(execFileSync(exe, { encoding: "utf8" })).toBe("120");
   }
 }, 90_000);
