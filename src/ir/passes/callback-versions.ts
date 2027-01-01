@@ -35,6 +35,7 @@ import {
   versionProvenance,
   type VersionedFunctions,
 } from "./function-versions.js";
+import type { OriginOf } from "./closure-uses.js";
 import { namedFunctions } from "./named-functions.js";
 import { NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
@@ -76,9 +77,10 @@ export function callbackVersions(
   functions: readonly IrFunction[],
   exported: ReadonlySet<string>,
   registry: AllocSiteRegistry,
+  originOf: OriginOf,
 ): VersionsForCallbacks {
   const versions = new CallbackVersions(functions, registry);
-  const named = namedFunctions(functions, exported);
+  const named = namedFunctions(functions, exported, originOf);
   const changed = functions.map((fn) => versions.passingTo(fn, named(fn)));
   const { made, derivedUnits, callbacks } = versions;
   // A version passes functions as well, for which there can be more versions. It keeps the values of its original.

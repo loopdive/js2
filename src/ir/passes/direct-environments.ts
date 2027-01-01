@@ -20,7 +20,14 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { preparedIrTypeKey } from "../program/abi-signatures.js";
-import { ClosureUses, declarationsAtEntry, type LocalFunction, type Capture, type CellEdge } from "./closure-uses.js";
+import {
+  ClosureUses,
+  declarationsAtEntry,
+  type LocalFunction,
+  type Capture,
+  type CellEdge,
+  type OriginOf,
+} from "./closure-uses.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { deadCode } from "./dead-code.js";
 import { rewriteBlocks } from "./rewriting.js";
@@ -196,14 +203,18 @@ function withEnvironments(
   return deadCode(result, registry);
 }
 
+/** The bodies that are about to get versions, and where to note what became of them. */
+export interface BeforeSplit {
+  readonly candidates: ReadonlySet<IrUnitId>;
+  readonly updates: Map<IrFunction, { body: IrFunction; forwarded: boolean }>;
+}
+
 export function shareDirectEnvironments(
   functions: readonly IrFunction[],
   registry: AllocSiteRegistry,
   validate: (fn: IrFunction) => IrFunction,
-  beforeSplit?: {
-    candidates: ReadonlySet<IrUnitId>;
-    updates: Map<IrFunction, { body: IrFunction; forwarded: boolean }>;
-  },
+  originOf: OriginOf,
+  beforeSplit?: BeforeSplit,
 ): readonly IrFunction[] {
   const owners = new Map<IrFunction, IrFunction>();
   const edits = new Environments();
@@ -224,7 +235,7 @@ export function shareDirectEnvironments(
         if (ref.kind !== "unit" || !beforeSplit.candidates.has(ref.unitId) || !decl.make.captures.includes(decl.cell))
           continue;
       }
-      uses ??= new ClosureUses(functions);
+      uses ??= new ClosureUses(functions, originOf);
       const local = uses.inspect(fn, decl);
       if (!local) continue;
       // Keep all cross-function layout choices until signatures are final.

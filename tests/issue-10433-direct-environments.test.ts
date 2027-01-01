@@ -7,7 +7,7 @@ import {
   numberProgramSource,
   type NumberProgram,
 } from "./helpers/number-programs.js";
-import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const programs: Readonly<Record<string, NumberProgram>> = {
   "different orders of mutable captures and two live activations": [
@@ -129,4 +129,28 @@ it("shares an identical capture list even without a cycle", async () => {
   const calls = watCallTargets(wat, watFunction(wat, "pair__closure_2"));
   expect(calls).toContain("pair__closure_0");
   expect(calls).toContain("pair__closure_1");
+});
+
+it("a function is no object because of a version of another one with the same captures", async () => {
+  const wat = await checkedWat([
+    `function counted(l, n) {
+       let calls = 0;
+       function sum(k, n) {
+         let s = 0;
+         calls++;
+         for (let i = 0; i < l.length; i++) s = (s + l[i]) * k;
+         return n === 0 ? s : s + sum(1, n - 1);
+       }
+       return sum(2, n) * 10 + calls;
+     }
+     function chain(l, n) {
+       let calls = 0;
+       function down(k, n) { calls++; return n === 0 ? l.length * k : 1 + down(k + l[0], n - 1); }
+       return down(3, n) * 10 + calls;
+     }`,
+    `return counted([1, 2, 3], 3) * 1000 + chain([4, 5], 3) + chain([4, 7], 2);`,
+  ]);
+  expect(watFunctionNames(wat)).toContain("counted__closure_0$constant");
+  // The environment of `down` and the cell of `calls`, but no cell for `down` itself.
+  expect(watFunction(wat, "chain").match(/\bstruct\.new\b/g)).toHaveLength(2);
 });

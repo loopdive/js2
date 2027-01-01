@@ -218,7 +218,8 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
-  if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
+  if (standalone)
+    replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate, derived.originOf));
 }
 
 /** Puts `next` into `functions` in the place of what it holds. */
@@ -257,7 +258,10 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
       tidy,
       allowsDirectSpecialization(pipeline),
       allocations,
-      pipeline.standalone ? passes.validate : undefined,
+      pipeline.standalone
+        ? (all, beforeSplit) =>
+            shareDirectEnvironments(all, allocations, passes.validate, derived.originOf, beforeSplit)
+        : undefined,
     );
     const whole = wholeNumberVersions(guessed.functions, exported, allocations);
     replaceFunctions(functions, whole.functions);
@@ -288,7 +292,8 @@ function withInlinedCalls(
   { input, derived, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
   const copies = !!inlineHeat || hasUnitReferences(functions);
-  const direct = copies && standalone ? callbackVersions(functions, exported, allocations) : undefined;
+  const direct =
+    copies && standalone ? callbackVersions(functions, exported, allocations, derived.originOf) : undefined;
   for (const unit of direct?.derivedUnits ?? []) derived.add(unit);
   const spared = direct ? spareObjects(direct.functions, allocations) : functions;
   const inlined = copies
