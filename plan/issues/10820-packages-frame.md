@@ -143,10 +143,11 @@ were tried and dropped:
 
 ## Result
 
-Main `c264bca38c` with the fix of #10849, plus this branch, 2027-01-01. The
-branch is based on the branch of #10849: the pre-push hook and the merge queue
-run each changed root test file, and `tests/issue-9561-rust-frontend.test.ts`,
-whose import lines change here, had a red case on main.
+Main `913ed6c94e` plus this branch, 2027-01-01. The branch was based on the
+branch of #10849, which has landed since: the pre-push hook and the merge
+queue run each changed root test file, and
+`tests/issue-9561-rust-frontend.test.ts`, whose import lines change here, had
+a red case on main until then.
 
 **Moved.** 41 files of `src/frontend/c` and 25 of `src/frontend/rust`, with the
 tool. 6,120 code lines left `src/` (C 4,159, Rust 1,961; counts of main
