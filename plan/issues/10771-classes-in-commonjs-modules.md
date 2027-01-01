@@ -55,6 +55,8 @@ One question per module, each asked by several older rules:
   A property name that a class uses is no name from around it (`isFromAround`).
 - `conversions.ts`, `listed-names.ts`: `Object.getPrototypeOf` and `getOwnPropertyDescriptor` hand out nothing that an object
   holds, and a number has no names. esbuild's `__toESM` and `__esm` need both.
+- `sealed-constructors.ts`: in a module of a helper, the class and its instances come from one call, so a method counted as "there
+  only once it is stored", and each call of it asked. Whether it is there is now asked for the moment of the first instance.
 - Done when bundles of esbuild (plain, minified, as an ECMAScript module) have the structs of the same program without a
   bundler, and programs that call such a module twice, early or again after an exception answer as in the JS engine.
 

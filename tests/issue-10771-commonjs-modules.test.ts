@@ -4,7 +4,8 @@ import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateOnWasi } from "./helpers/on-wasi.js";
-import { agrees, engineAnswerOf, programOf, run } from "./helpers/sealed-programs.js";
+import { agrees, compiled, engineAnswerOf, programOf, run } from "./helpers/sealed-programs.js";
+import { watFunctionNames, watFunction, watInstructionCount } from "./helpers/wat-functions.js";
 
 const TIMEOUT = { timeout: 120_000 };
 
@@ -264,5 +265,80 @@ describe("#10771 a class that only its parents give code", TIMEOUT, () => {
       expect(answer).toBe(engineAnswerOf(source));
       expect(sealed).toEqual([...new Set([...structs, "Vec"])].sort());
     }
+  });
+});
+
+/** A module with these statements, and what the code after it does with the module's exports. */
+const moduleWith = (code: string, then: string): string =>
+  programOf(`${ONCE} var load = cjs({ "a"(exports) { ${code} } }); ${then}`);
+
+const GO = "go() { while (this.i < this.end) this.step(); return this.i; }";
+const STEP = "step() { this.i = this.i + 1; }";
+const START = "constructor(end) { this.end = end; this.i = 0; }";
+
+/** How many instructions the method \`go\` has for the program's only call of it. */
+async function sizeOfGo(source: string): Promise<number> {
+  const { wat } = await compiled(source, "real", { emitWat: true });
+  const names = watFunctionNames(wat).filter((name) => /^(P|<anonymous-class>)_go(__of_call_\d+)?$/.test(name));
+  return watInstructionCount(watFunction(wat, names.at(-1)!));
+}
+
+describe("#10771 the methods of a class in a module", TIMEOUT, () => {
+  it.each([
+    ["its own", `var P = class { ${START} ${STEP} ${GO} };`],
+    ["those of its parent", `var Base = class { ${START} ${STEP} }; var P = class extends Base { ${GO} };`],
+  ])("are there for every call: %s", async (_, classes) => {
+    const wrapped = moduleWith(`${classes} exports.P = P;`, "var { P } = load(); see(new P(9).go());");
+    await agrees(wrapped);
+    expect(await sizeOfGo(wrapped)).toBe(await sizeOfGo(programOf(`${classes} see(new P(9).go());`)));
+  });
+  const KNOWN = `var P = class { ${START} ${STEP} ${GO} }; exports.P = P; exports.go = function () { return new P(3).go(); };`;
+  const TRIES = "function tries(f) { try { return f(); } catch (e) { return e instanceof TypeError; } }";
+  it.each([
+    [
+      "one that is replaced",
+      KNOWN,
+      "see(load().go()); load().P.prototype.step = function () { this.i = 7; }; see(load().go());",
+    ],
+    ["one that is deleted", KNOWN, "see(load().go()); delete load().P.prototype.step; see(tries(load().go));"],
+    [
+      "one that comes later",
+      `var P = class { ${START} ${GO} }; exports.go = function () { return new P(3).go(); }; exports.add = function () { P.prototype.step = function () { this.i += 2; }; };`,
+      "see(tries(load().go)); load().add(); see(load().go());",
+    ],
+    [
+      "one that comes after the first instance",
+      `var P = class { ${START} ${GO} }; var first = new P(3); exports.early = tries(function () { return first.go(); }); P.prototype.step = function () { this.i += 2; }; exports.late = first.go();`,
+      "see(load().early); see(load().late);",
+    ],
+    [
+      "those of a function",
+      `function P(end) { this.end = end; this.i = 0; } var first = new P(2); exports.early = tries(function () { return first.go(); });
+       P.prototype.step = function () { this.i++; }; P.prototype.go = function () { while (this.i < this.end) this.step(); return this.i; }; exports.late = first.go() + new P(5).go();`,
+      "see(load().early); see(load().late);",
+    ],
+    [
+      "those of a function that gets a prototype later",
+      `function P(end) { this.end = end; this.i = 0; } var first = new P(2); P.prototype = { step() { this.i++; }, go() { this.step(); return this.i; } };
+       exports.early = tries(function () { return first.go(); }); exports.late = new P(5).go();`,
+      "see(load().early); see(load().late);",
+    ],
+    [
+      "instances from its static parts",
+      `var P = class P { ${START} ${STEP} static first = new P(4).go(); ${GO} static { exports.block = new P(2).go(); } static third = P.first + new P(1).go(); }; exports.sum = P.first + P.third;`,
+      "see(load().block); see(load().sum);",
+    ],
+    [
+      "instances while a second class of the place is made",
+      `var last; var make = function (n) { return last = class P { ${START} [(n && see(new last(n).go()), "step")]() { this.i += 1; } ${GO} }; }; make(0); exports.sum = new (make(3))(5).go();`,
+      "see(load().sum);",
+    ],
+    [
+      "one under the name of a field",
+      `var P = class { ${START} ${GO} step() { this.i++; if (this.i > 1) this.step = function () { this.i += 10; }; } }; exports.sum = new P(20).go();`,
+      "see(load().sum);",
+    ],
+  ])("keep their meaning: %s", async (_, code, then) => {
+    await agrees(moduleWith(code, `${then}`).replace("var out", `${TRIES} var out`));
   });
 });
