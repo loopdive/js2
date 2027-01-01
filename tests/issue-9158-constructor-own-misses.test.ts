@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey, unstoredOwnKeys } from "../src/runtime/contracts/realm-own-misses.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 
@@ -40,10 +40,12 @@ describe("#9158 a key no built-in constructor has, by a value of it", () => {
   ])("%s agrees with node", async (_label, source) => agreesWithNode(source), SLOW);
 
   it(
-    "a key the constructor owns and the realm leaves out still ends the program",
+    "distinguishes an own static from the same key on a different constructor",
     async () => {
-      await abortsAtRunTime(
-        `function read(o, k) { return typeof o[k]; } var out = read(Object, "group" + "By");`,
+      await agreesWithNode(
+        `function read(o, k) { return typeof o[k]; }
+       var key = "group" + "By", out = read(Object, key) + "/" + read(Array, key);`,
+        true,
         runnerOptions(),
       );
     },
