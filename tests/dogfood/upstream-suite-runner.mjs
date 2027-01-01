@@ -1088,13 +1088,13 @@ export async function runNative(generatedPath, source) {
  * gives the suite a real hard deadline and prevents one package from wedging
  * the npm-compat workflow.
  */
-/** The parent's own limit, a test runner's above all, is too small for a package and its tests in one program. */
-const WORKER_HEAP = "--max-old-space-size=6144";
+/** The parent's own limits, a test runner's above all, are too small for a package and its tests in one program. */
+const WORKER_LIMITS = ["--max-old-space-size=6144", "--stack-size=4000"];
 
 function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
   return new Promise((resolve) => {
     const workerPath = new URL("./upstream-suite-compile-worker.mjs", import.meta.url);
-    const args = [...process.execArgv, WORKER_HEAP, fileURLToPath(workerPath), generatedPath];
+    const args = [...process.execArgv, ...WORKER_LIMITS, fileURLToPath(workerPath), generatedPath];
     const child = spawn(process.execPath, args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, ...workerEnv },
