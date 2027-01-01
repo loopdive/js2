@@ -95,7 +95,7 @@ describe("#10064 standalone vm", () => {
     "vm.runInNewContext('({})', null)",
     "vm.runInNewContext('({})', undefined)",
     "vm.runInNewContext('new Function()')",
-    "vm.isContext(3)",
+    "vm.isContext(...values)",
     "vm.runInNewContext('({})', {}, {})",
     "vm.runInNewContext('callerSecret')",
     "vm.runInNewContext('this')",
