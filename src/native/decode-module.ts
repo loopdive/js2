@@ -42,7 +42,7 @@ export interface NativeModule {
   readonly functions: DecodedFunction[];
   readonly tables: Limits[];
   /** One that is imported comes first, from the C beside the module. */
-  readonly memories: (Limits & { readonly shared?: true })[];
+  readonly memories: Limits[];
   readonly globals: { readonly type: ValueType; readonly mutable: boolean; readonly init: Initializer }[];
   readonly tags: number[];
   /** By the index of the function. The section stands in front of the code. */
@@ -190,21 +190,7 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
       };
       types.push({ params: list(), results: list(), key: key.join(" ") });
     }),
-  2: (reader, { imports, functionTypes, memories }) =>
-    reader.repeat(() => {
-      const module = reader.name();
-      const name = reader.name();
-      const kind = EXTERNAL_KINDS[reader.byte()];
-      if (kind === "memory" && reader.byte() === SHARED_LIMITS) {
-        memories.push({ min: reader.u32(), max: reader.u32(), shared: true });
-        return;
-      }
-      if (kind !== "func")
-        throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function and no shared memory`);
-      const type = reader.u32();
-      imports.push({ module, name, type });
-      functionTypes.push(type);
-    }),
+  2: readImports,
   3: (reader, { functionTypes }) => reader.repeat(() => functionTypes.push(reader.u32())),
   4: (reader, { tables }) =>
     reader.repeat(() => {
@@ -250,6 +236,23 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
       tags.push(reader.u32());
     }),
 };
+
+/** The image builder only needs the imported memories. The full decoder also records functions. */
+export function readImports(reader: CodeReader, target?: NativeModule): Limits[] {
+  const memories = target?.memories ?? [];
+  reader.repeat(() => {
+    const module = reader.name();
+    const name = reader.name();
+    const kind = EXTERNAL_KINDS[reader.byte()];
+    if (kind === "memory" && reader.peek() === SHARED_LIMITS) return memories.push(reader.limits(true));
+    if (kind !== "func")
+      throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function and no shared memory`);
+    const type = reader.u32();
+    target?.imports.push({ module, name, type });
+    target?.functionTypes.push(type);
+  });
+  return memories;
+}
 
 /** The code and the data object must agree on every segment, including empty and passive ones. */
 export function readDataSegments(reader: CodeReader, visit: (segment: NativeModule["data"][number]) => void): void {

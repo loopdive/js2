@@ -6,6 +6,7 @@ import { askAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { numberConstant, textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
+import { hashInSet } from "./sets.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
 import { numberCallError } from "./number-calls.js";
@@ -129,6 +130,10 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
   int: conversion(
     "int",
     ofInteger((_, value) => value, ofShortNumber(toInt)),
+  ),
+  // The number shows nowhere else, for that of a text or a tuple is another one than in CPython.
+  hash: ofValue("hash", (body, value, at) =>
+    body.isInMethod("__hash__") ? hashInSet(body, value, at) : refuse("hash() is only supported in a __hash__", at),
   ),
   ord: ofValue("ord", (body, value, at) =>
     value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),

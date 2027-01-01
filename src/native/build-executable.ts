@@ -2,7 +2,7 @@
 //
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
@@ -34,7 +34,7 @@ import { DEEP_STACK_C, MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
-import { compileTasks, profileLinker, type ProfileObjects } from "./compile-tasks.js";
+import { compileTasks, llvmTask, profileLinker, type ProfileObjects } from "./compile-tasks.js";
 import { type DriverAnswer, machineFlags, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
 import type { BodyTranslation } from "./command-bodies.js";
 import type { NativeCallWeight } from "./trained-imports.js";
@@ -282,6 +282,8 @@ interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "call
   readonly jobs?: number;
   /** Optional plain executable beside the trained result, built from exactly the same inputs. */
   readonly control?: string;
+  /** Optional store for plain control LLVM units only. Training and profile use always run afresh. */
+  readonly controlObjects?: NativeObjectStore;
   /** Final profile-optimized LLVM objects in link order. Paths live until the callback settles. */
   readonly onProfileObjects?: ProfileObjects;
 }
@@ -307,27 +309,22 @@ export async function buildTrainedExecutable(
   }
   // Only this function runs the callback, and waits for it.
   const build = prepare(binary, output, { ...options, maxTrainingBodyBytes, train: train as Train }, main);
-  const { compiler, chosen, folder, unfinished } = build;
+  const { compiler, chosen, folder, unfinished, flags, linkFiles } = build;
   const plain = unfinished + ".plain";
   try {
     if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
-    const link = profileLinker(
-      compiler,
-      build.flags,
-      build.inputs(),
-      build.linkFiles,
-      Math.min(jobs, availableParallelism()),
-    );
+    const limit = Math.min(jobs, availableParallelism());
+    const link = profileLinker(chosen, flags, build.inputs(), linkFiles, limit);
     const stage = trainingStages(chosen, folder);
     await link(stage.program, stage.generate);
     const use = stage.collect(await train(stage.program, folder));
     let controlMs: number | undefined;
     if (control !== undefined) {
       const start = performance.now();
-      await link(plain, ["-w"]);
+      await link(plain, ["-w"], { objects: options.controlObjects });
       controlMs = performance.now() - start;
     }
-    await link(unfinished, use, options.onProfileObjects);
+    await link(unfinished, use, { capture: options.onProfileObjects });
     if (control !== undefined) renameSync(plain, control);
     renameSync(unfinished, output);
     return { compiler, controlMs };
@@ -460,15 +457,13 @@ function nativeInput(source: string, name: string, text: string, cache?: LlvmObj
     writeFileSync(source, text);
     return source;
   }
-  const object = source + ".o";
-  const kept = cache.read(text, name);
-  if (kept) writeFileSync(object, kept);
-  else {
+  const task = llvmTask(cache, source, name, text);
+  if (task) {
     writeFileSync(source, text);
-    run(cache.tool.compiler, [...cache.tool.flags, source, "-o", object]);
-    cache.write(text, name, readFileSync(object));
+    run(cache.tool.compiler, task.args);
+    task.save();
   }
-  return object;
+  return source + ".o";
 }
 function executable(
   program: Uint8Array,
@@ -495,7 +490,7 @@ function executable(
     objects: () =>
       objects && invocation
         ? nativeObjects(
-            { compiler, invocation, flags: objectFlags(cpu), folder, store: objects, output },
+            { compiler, system, invocation, flags: objectFlags(cpu), folder, store: objects, output },
             binary,
             sources,
           )
@@ -503,12 +498,7 @@ function executable(
     link(compiled?: string[]) {
       const flags = [nativeLevel, ...(webgpu ? webgpuFlags(webgpu, system) : [])];
       const inputs =
-        compiled ??
-        Object.entries(sources()).map(([name, part]) => {
-          const path = join(folder, name);
-          writeFileSync(path, part);
-          return path;
-        });
+        compiled ?? Object.entries(sources()).map(([name, text]) => nativeInput(join(folder, name), name, text));
       inputs.push(...(library?.link ?? []));
       runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
       renameSync(unfinished, output);

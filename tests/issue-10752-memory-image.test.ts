@@ -53,3 +53,48 @@ it("leaves data alone that is small, passive or far apart", async () => {
     expect(withMemoryImage(binary)).toBe(binary);
   }
 });
+
+it.each([
+  ["aarch64-apple-darwin", 16384],
+  ["x86_64-pc-windows-msvc", 4096],
+  ["aarch64-unknown-linux-gnu", 4096],
+] as const)("aligns a page image for %s", async (system, alignment) => {
+  const binary = withMemoryImage(await assemble(large()));
+  const definition = moduleToLlvm(binary, { names: ["_start"] }, system)
+    .split("\n")
+    .find((line) => line.startsWith("@data0 ="));
+  expect(definition?.endsWith(`, align ${alignment}`)).toBe(true);
+});
+
+it.runIf(process.platform === "darwin")(
+  "shares the file until a write and copies unaligned ranges",
+  async () => {
+    const program = nativeProgram(await assemble(large()), undefined, {
+      entries: { names: ["_start"] },
+      text: `
+#include <mach/mach_vm.h>
+#include <mach/vm_statistics.h>
+void js2__start(void);
+static int external_page(u8 *at) {
+  int flags, refs;
+  if (mach_vm_page_query(mach_task_self(), (mach_vm_address_t)at, &flags, &refs)) return -1;
+  return !!(flags & VM_PAGE_QUERY_PAGE_EXTERNAL);
+}
+int main(int argc, char **argv) {
+  js2_prepare(argc, argv);
+  u8 *at = js2_memories[0]->base + PAGE;
+  if (external_page(at) != 1) return 1;
+  js2__start();
+  js2_memory_image(at + 1, at + 2 * PAGE, PAGE);
+  if (external_page(at) != 0 || external_page(at + 2 * PAGE) != 1) return 2;
+  return at[0] || at[101] != 'a' || at[102] != 'b';
+}`,
+    });
+    try {
+      expect(program.run().status).toBe(0);
+    } finally {
+      program.remove();
+    }
+  },
+  60_000,
+);
