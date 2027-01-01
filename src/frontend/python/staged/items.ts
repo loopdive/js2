@@ -65,6 +65,8 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
       const own = run.special(object, "__getitem__", [index], at);
       if (own) return own;
       if (object.sequenceValue) return itemOf(run, object.sequenceValue, index, at);
+      if (!object.type.isFromLibrary && !object.type.order.some((base) => base.builtin && base.name !== "object"))
+        return raise("TypeError", `'${typeName(object)}' object is not subscriptable`, at);
     }
   }
   return refuse(`'${typeName(object)}[${typeName(index)}]' is not supported`, at);
