@@ -27,8 +27,6 @@ export type JsonWriter = NonNullable<RecordOperations["jsonWriter"]>;
 /** What {@link jsonRecord} answers for an object that it leaves to the writer's own way. */
 const OTHER = -1;
 const ret = { op: "return" } as const;
-/** Gives the whole text up, for the general algorithm. */
-export const notPlain = (): NeutralInstr[] => [n(NOT_PLAIN), ret];
 
 const [OUT, OBJECT, DEPTH] = [0, 1, 2];
 /** The locals of {@link jsonRecord}: the record, where the name of a member starts, and the unit before the next one. */
@@ -88,26 +86,27 @@ export const jsonMember = (
   { op: "call", funcIdx: memberValue },
   tee(at.next),
   eqz,
-  ifEmpty<NeutralInstr>(notPlain()),
+  ifEmpty<NeutralInstr>([n(NOT_PLAIN), ret]),
 ];
 
 /**
  * The writer of an object (`json-plain-bodies.ts`) with the way for records in front. That is a function of its own: with
  * all of it in the writer, engines no longer inline what other objects need.
  */
-export function writeRecords(fn: Fn, arity: number, d: LiveRecord, write: number): Fn {
-  const answer = arity + fn.locals.length;
-  const operands = Array.from({ length: arity }, (_, i) => get(i));
+export function writeRecords(fn: Fn, d: LiveRecord, write: number): Fn {
+  const answer = DEPTH + 1 + fn.locals.length;
   return {
     ...fn,
     locals: [...fn.locals, i32Local("written")],
     body: [
       block([
-        get(1),
+        get(OBJECT),
         objectIs(d.record),
         eqz,
         miss,
-        ...operands,
+        get(OUT),
+        get(OBJECT),
+        get(DEPTH),
         { op: "call", funcIdx: write },
         tee(answer),
         n(OTHER),

@@ -237,7 +237,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const members = add((type) => wideMembers(d, type, writer), [shape], nullableRef(d.shapes));
     rewrite(writer.object, (fn, { params, results }) => {
       const write = add((type) => wideJson(d, type, writer, members), params, ...results);
-      return writeRecords(fn, params.length, d, write);
+      return writeRecords(fn, d, write);
     });
   }
   for (const index of [source.replace, source.copy, source.copyFour, ...slots.initializers])

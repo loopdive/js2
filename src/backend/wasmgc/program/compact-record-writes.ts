@@ -10,8 +10,8 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardExistingRecord } from "./compact-record-access.js";
-import { lastInline, setterType, storeValue, type RecordLayout } from "./compact-record-storage.js";
-import { setKeys } from "./operand-start.js";
+import { lastInline, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { setKeys, setterType } from "./operand-start.js";
 import { literalOperands } from "./receiver-helper-sites.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 

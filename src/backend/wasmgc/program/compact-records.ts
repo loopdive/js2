@@ -196,9 +196,9 @@ export function compactRecords<
     rewrite(source.ownElements[listed], (fn, type) => listRecordFields(fn, type, d, listed));
   const writer = source.jsonWriter;
   if (writer)
-    rewrite(writer.object, (fn, { params }) => {
+    rewrite(writer.object, (fn) => {
       functions.push(compactJson(d, fn.typeIdx, writer));
-      return writeRecords(fn, params.length, d, functions.length - 1);
+      return writeRecords(fn, d, functions.length - 1);
     });
   for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : [])
     rewrite(i, (fn, type) => leaveRecord(fn, type, d));

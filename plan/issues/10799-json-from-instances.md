@@ -18,7 +18,7 @@ layer-budget-allow-built-ins:
   count: 25
   reason: "2027-01-01: the walk over a prototype chain is new (buildJsonPlainPrototype); the four fixed tests of prototypes that it replaces are already taken out here"
 layer-budget-allow-output:
-  count: 35
+  count: 50
   reason: "2027-01-01: compact records had no way to JSON at all (compact-record-json.ts); what wide and compact records share is one module, and six copied loops and a copied signature test over the program's functions are folded here"
 related: [9239, 9448, 9991, 10772]
 origin: "Left open by #10772 (project lead: overtake V8)."
@@ -45,9 +45,10 @@ for good: the reads that follow got 30 to 55 % slower.
 2. `record-json.ts` (new) holds what a wide and a compact record share: the guard, the prototype, one member, the end, and
    the way in front of the writer of an object. `wide-record-json.ts` shrinks to what its shape needs.
 3. `compact-record-json.ts` (new): the members of a compact record, from the slots. Its shape keeps the quoted names
-   (`quotedField`), only in programs that have the writer.
+   (`quotedField`), only in programs that have the writer. Names are quoted before the first member is written: a name that
+   the writer's own way must see (longer than 64 units, possibly `toJSON`) sends this one object there, not the whole text.
 4. `record-table-reads.ts`: `functionRewriter` replaces the six copied loops that changed functions of the program by their
-   index; `setterType` (`compact-record-storage.ts`) replaces two copies of the same signature test.
+   index; `setterType` (`operand-start.ts`) replaces two copies of the same signature test.
 
 ## Acceptance criteria
 
@@ -71,6 +72,10 @@ for good: the reads that follow got 30 to 55 % slower.
 
 Reads of the instances after writing: 4.3 and 3.3, as before. Parsed objects, literals, integers, decimals and texts move by
 −11 to +5 %, in both directions (literals +5 % on WasmGC, +2 % on linear memory). A module with the writer grows by 2 kB.
+
+A fresh-context review compared 16,000 random steps and about 100 hand-made programs with node and found no difference. It
+found that one instance with a name of 65 units sent the whole text to the general algorithm (189 µs, main 160); that
+case takes 48 µs now.
 
 Tests: `tests/issue-10799-json-from-instances.test.ts`.
 

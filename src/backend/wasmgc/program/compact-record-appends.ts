@@ -26,14 +26,8 @@ import { installRecordShape, publishRecordLength } from "./compact-record-access
 import type { ParentAbsence } from "./compact-record-parents.js";
 import type { compactReadPositions } from "./compact-record-reads.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
-import {
-  lastInline,
-  RECORD_WIDTH,
-  setterType,
-  shapeKey,
-  storeValue,
-  type RecordLayout,
-} from "./compact-record-storage.js";
+import { lastInline, RECORD_WIDTH, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { setterType } from "./operand-start.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardRecord } from "./record-table-reads.js";
 import { observeLiteralWrite, receiverPrologue } from "./receiver-helper-sites.js";

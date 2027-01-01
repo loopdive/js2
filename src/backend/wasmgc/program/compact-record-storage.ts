@@ -15,7 +15,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/w
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { ANY_OBJECT, type NeutralInstr, type RecordFactory } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { objectHeader } from "./record-allocation.js";
 
@@ -237,13 +237,3 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
     ],
   };
 }
-
-/** `type` as that of the engine's Set, `(target, key, value, receiver) -> i32`, if it is one. */
-export const setterType = (type: TypeDef | undefined): FuncTypeDef | undefined =>
-  type?.kind === "func" &&
-  type.params.length === 4 &&
-  type.params.every((p) => p.kind === "anyref") &&
-  type.results.length === 1 &&
-  type.results[0]!.kind === "i32"
-    ? type
-    : undefined;

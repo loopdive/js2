@@ -444,7 +444,7 @@ function entryOrder(
 
 /**
  * `(output, object, depth) -> i32`: an ordinary object whose enumerable properties are data properties with names. The
- * objects with fixed fields have a way of their own in front of this one (`wide-record-json.ts`).
+ * objects with fixed fields have a way of their own in front of this one (`record-json.ts`).
  */
 export function buildJsonObject(d: JsonPlainOperands): Definition {
   const [out, value, depth] = [0, 1, 2];
