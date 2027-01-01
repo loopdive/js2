@@ -6,6 +6,7 @@
 // vector.
 
 import { ts } from "../../ts-api.js";
+import { readsSupplied } from "../analysis/arguments-alias.js";
 import { argumentElementKey, argumentsObjectOwner } from "../analysis/ast-scope.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
@@ -42,16 +43,8 @@ function i32Const(builder: IrFunctionBuilder, value: number): IrValueId {
   return builder.emitConst({ kind: "i32", value }, irVal({ kind: "i32" }));
 }
 
-/**
- * A missing position reads through to Object.prototype, which only the run-time abort answers when it has `key`. (#10811)
- * Where no code of the program can reach a prototype to give it one, nobody asks.
- */
-function checkedMissingArgument(
-  { builder, resolver }: ArgumentReadScope,
-  key: () => IrValueId,
-  absent: () => IrValueId,
-): IrValueId {
-  if (resolver?.numberVectors?.mayInheritElements() === false) return absent();
+/** A missing position reads through to Object.prototype, which only the run-time abort answers when it has `key`. */
+function checkedMissingArgument(builder: IrFunctionBuilder, key: () => IrValueId, absent: () => IrValueId): IrValueId {
   const selector = i32Const(builder, realmIntrinsicSelector(OBJECT_PROTOTYPE_ID));
   const proto = builder.emitCall(irIntrinsicFuncRef("js.object.intrinsic"), [selector], irVal({ kind: "externref" }))!;
   const inherited = builder.emitCall(
@@ -142,7 +135,7 @@ export function indexedArgumentAccess(
   };
   const missing = () =>
     checkedMissingArgument(
-      scope,
+      builder,
       () => builder.emitBox(builder.emitStringConst(String(index)), irDynamic()),
       () => detached(() => builder.emitDynUndefined()),
     );
@@ -195,12 +188,6 @@ function numberKeyRead(site: ArgumentRead, number: IrValueId, extrasVector: IrVa
   const { builder } = site.scope;
   const index = emitVecIndex(number, false, { builder });
   const position = builder.emitUnary("f64.convert_i32_s", index, irVal({ kind: "f64" }));
-  const supplied = builder.emitBinary(
-    "i32.and",
-    builder.emitBinary("i32.ge_s", index, i32Const(builder, 0), irBool()),
-    builder.emitBinary("f64.lt", position, count, irBool()),
-    irBool(),
-  );
   const formals = site.args.incoming.length;
   const suppliedAt = (formal: number): IrValueId => {
     if (formal === formals) {
@@ -215,12 +202,19 @@ function numberKeyRead(site: ArgumentRead, number: IrValueId, extrasVector: IrVa
       irDynamic(),
     );
   };
+  if (readsSupplied(site.expr)) return suppliedAt(0);
+  const supplied = builder.emitBinary(
+    "i32.and",
+    builder.emitBinary("i32.ge_s", index, i32Const(builder, 0), irBool()),
+    builder.emitBinary("f64.lt", position, count, irBool()),
+    irBool(),
+  );
   const propertyKey = () =>
     builder.emitBox(builder.emitDynToString(builder.emitBox(number, irDynamic(JS_TAG_IDS.NumberF64))), irDynamic());
   return builder.emitIfElseValue(
     supplied,
     () => suppliedAt(0),
-    () => checkedMissingArgument(site.scope, propertyKey, () => builder.emitDynUndefined()),
+    () => checkedMissingArgument(builder, propertyKey, () => builder.emitDynUndefined()),
     irDynamic(),
   );
 }

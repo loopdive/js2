@@ -18,8 +18,8 @@ sprint: current
 related: [7562, 7717, 8151, 9569, 10112]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:
-  count: 104
-  reason: "2027-01-01: whether a variable is only another name of the arguments object is a new question to the AST, in a module of its own (84 lines)"
+  count: 83
+  reason: "2027-01-01: whether a variable is only another name of the arguments object is a new question to the AST, in a module of its own"
 ---
 
 # Octane's EarleyBoyer: a variable that names the arguments needs no arguments object
@@ -41,22 +41,34 @@ The entry frame (#7562, #7717) serves `arguments.length` and `arguments[i]` with
 an escape, so each call made an arguments object with descriptors, and each read was a property lookup. By hand, lists
 without the object took 9.3 ±1.7 % off the run.
 
-Two more things showed up there:
-
-- A missing position (`arguments[7]` of two) asks `Object.prototype` at run time, also in programs that cannot add an element to
-  a prototype. That question also trapped `object == number` in every program that reads `arguments[0]`.
-- Parameters that the code first tests with `instanceof` were guessed to be numbers (#9569), for a comparison behind that test.
+Parameters that the code first tests with `instanceof` were also guessed to be numbers (#9569), for a comparison behind that
+test.
 
 ## Implementation Plan
 
 - `analysis/arguments-alias.ts` (new): `argumentsAliasOf(fn)`, the variable that the top of a function body gives `arguments`, if
-  the code only reads `length` and elements with a number as key through it, in the function itself, after the declaration,
-  and nothing else binds or writes the name. The two predicates on such reads move there from `ast-scope.ts`.
+  the code only reads `length` and supplied elements through it: with the counter of a `for` loop that stays between 0 and the
+  length. So no read asks a prototype. Nested code, classes, other bindings and writes of the name keep the object, and so do
+  functions with parameters, which sloppy code shares with the object. The two predicates on such reads move there from
+  `ast-scope.ts`.
+- `shared/numeric-loop-index.ts`: `loopCounterOf`, taken out of `isNumericLoopIndex`, which now asks it.
 - `analysis/ast-scope.ts`: `argumentsUsePlan` asks for an alias where the object would be needed otherwise, and plans its uses by
   the same walk. `argumentsObjectOwner` answers for the alias, so the readers of elements and lengths need no second arm.
+- `functions/arguments-element-read.ts`: a read that such a counter proves supplied has no arm for a missing position, also for the
+  name `arguments`. That arm asks `Object.prototype`, and trapped a later conversion of an object to a text or number.
 - `from-ast.ts`: the declaration of an alias needs no code.
-- `functions/arguments-element-read.ts`: a missing position is `undefined` at once where `prototypesArePristine` proves that no
-  prototype has elements (`numberVectors.mayInheritElements`, the same answer that arrays use).
 - `analysis/parameter-guesses.ts`: a guess needs more weight than the class tests on the same parameter.
 - Quality: one walk over the uses, one frame, no copy of an element or length arm.
 - Acceptance: EarleyBoyer gets faster, no other Octane program slower; every other use of the variable keeps the object.
+
+## Result
+
+24 processes of each, interleaved, 2027-01-01 against main fa140b988e: EarleyBoyer 5 to 6 % faster (-5.0 ±2.3 % and -6.1 ±1.8 % in two
+builds of the same code), its module 340,316 to 338,344 bytes. Richards, DeltaBlue, Crypto, RayTrace, Splay, NavierStokes and Box2D: the
+same bytes.
+
+Tried without gain: answering a missing position without asking the prototype where none can have elements (same module).
+
+A first version took every key that is a number, and functions with parameters. The review found five kinds of program that ran
+before and then trapped: elements on a prototype, a parameter that another binding hides, class fields, and two holes in
+the proof of numbers. The rule above leaves no room for them, and the tests hold them.

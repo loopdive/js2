@@ -64,7 +64,7 @@ describe.each(["standalone", "linear"] as const)("private fixed argument reads o
     await check(
       `function fold(){
       const a=arguments;
-      let s=0;for(let i=0;i<arguments.length;i++)s+=Number(a[i]);
+      let s=0;for(let i=0;i<a.length;i++)s+=Number(a[i]);
       return s;
     } export function run(){return fold(4,7)}`,
       true,

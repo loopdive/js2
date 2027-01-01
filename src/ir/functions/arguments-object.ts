@@ -37,7 +37,6 @@ import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { isDynamicFunction } from "../eval/function-site-texts.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
-import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
 import { dynamicCell } from "./entry-lexical-cells.js";
 import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
 
@@ -323,15 +322,9 @@ export function entryCount(frame: ArgumentsFrame): IrValueId {
   return frame.count;
 }
 
-/** What a read of an arguments object asks of the program. */
-export interface ArgumentsResolver {
-  readonly numberVectors?: Pick<SourceNumberVectors, "mayInheritElements">;
-}
-
 /** What a read of an arguments object asks of the function it is in. */
 export interface ArgumentsReader {
   readonly argumentsFrame?: ArgumentsFrame;
-  readonly resolver?: ArgumentsResolver;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
   readonly funcName: string;
 }

@@ -591,8 +591,8 @@ export function argumentsObjectOwner(reference: ts.Identifier): ts.SignatureDecl
 /** (#10811) The function whose arguments object the variable `reference` is, as its frame serves it ({@link ArgumentsUsePlan}). */
 export function argumentsAliasOwner(reference: ts.Identifier): ts.SignatureDeclaration | undefined {
   const fn = ts.findAncestor(reference, isFunctionScopeBoundary);
-  const alias = fn && hasArgumentsFrame(fn) && argumentsUsePlan(fn).alias;
-  return alias && alias.text === reference.text && alias.pos <= reference.pos ? fn : undefined;
+  const alias = fn && hasArgumentsFrame(fn) ? argumentsUsePlan(fn).alias : undefined;
+  return alias?.text === reference.text ? fn : undefined;
 }
 
 /**
