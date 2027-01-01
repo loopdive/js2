@@ -11,7 +11,8 @@ import { asVal, irDynamic } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import type { SealedView } from "./sealed-facts.js";
+import { inPlaceCall } from "../functions/in-place-callback.js";
+import type { SealedArrayCall, SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, fromContent, intoContent, referenceStorage, undefinedTest, valueType } from "./sealed-values.js";
 
@@ -48,10 +49,21 @@ const hasOwnFrame = (fn: ts.SignatureDeclaration): boolean =>
   (fn as ts.FunctionLikeDeclaration).asteriskToken !== undefined ||
   api.getModifiers(fn as ts.MethodDeclaration)?.length! > 0;
 
+/** (#10780) What may run in place of its call has the frame around that. */
 const isInPlainFrame = (node: ts.Node): boolean => {
   const fn = api.findAncestor(node, api.isFunctionLike);
-  return fn !== undefined && !hasOwnFrame(fn);
+  return fn !== undefined && !hasOwnFrame(fn) && (inPlaceCall(fn) === undefined || isInPlainFrame(fn.parent));
 };
+
+/** (#10780) What holds the answer of a function that `call`, a method of a proven array, runs for the elements. */
+export function answerStorage(
+  call: ts.CallExpression,
+  { answer }: SealedArrayCall,
+  { storageOf }: SealedShapes,
+): SlotStorage | undefined {
+  const storage = typed(storageOf(answer));
+  return storage?.kind === "reference" && !isInPlainFrame(call) ? undefined : storage;
+}
 
 /** A string or a dynamic value has a representation of its own already. */
 export const typed = (storage: SlotStorage): SlotStorage | undefined =>
@@ -152,8 +164,8 @@ export function parameterStorage(
   { typeOfLocal }: SealedView,
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
-  const { name, initializer, dotDotDotToken, type, parent } = parameter;
-  if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || hasOwnFrame(parent)) return undefined;
+  const { name, initializer, dotDotDotToken, type } = parameter;
+  if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || !isInPlainFrame(parameter)) return undefined;
   const storage = typed(storageOf(typeOfLocal(parameter)));
   // The dynamic value of a Boolean is no allocation, and most uses take that.
   return storage?.kind === "boolean" ? undefined : storage;
@@ -177,8 +189,7 @@ export function hoistedVarStorage(
     api.isIdentifier(each.name) &&
     !each.type &&
     enclosingFunctionBody(each) === body;
-  if (declarations.length === 0 || !declarations.every(isVar) || hasOwnFrame(body.parent as ts.SignatureDeclaration))
-    return undefined;
+  if (declarations.length === 0 || !declarations.every(isVar) || !isInPlainFrame(body)) return undefined;
   const type = typeOfLocal(declarations[0]!);
   // Where null is a value too, undefined would be an instance of its own.
   if (type.nullable === "null" || type.nullable === "both") return undefined;

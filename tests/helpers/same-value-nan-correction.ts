@@ -84,8 +84,12 @@ const neutralHash = "e364cd873fedb36abc1e8e1cfd08ea4901798f284093a99b05fb54c2912
 const smallIntegerHash = "46414f3c51287ab488399c188085fa01ec6ad527e6c674429e4250fb6c9ea0d0";
 // #9367 gives SameValue of the native carriers the operand families of strict equality.
 const sharedFamilyHash = "dc6c68255f1ff4575f284d8d1aeabb464935719ac3541107994de42b1812ef98";
+// #10769 asks for one reference before all families.
+const identityFirstHash = "0b5d98e9683a8149727a34af04762e7b31b79d910cc8bd96f1bfd294b556a5ee";
 const isFamilySource = (source: string) =>
-  [strictFamilyHash, nativeStringHash, neutralHash, smallIntegerHash, sharedFamilyHash].includes(hash(source));
+  [strictFamilyHash, nativeStringHash, neutralHash, smallIntegerHash, sharedFamilyHash, identityFirstHash].includes(
+    hash(source),
+  );
 /** Authenticate the new source before loading the immutable input of the older fold replay. */
 export function beforeFirstOperandStrictEquality(source: string): string {
   if (!isFamilySource(source)) throw Error("strict-equality family source mismatch");

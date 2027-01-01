@@ -116,7 +116,7 @@ function initialState(program: PhysicalModuleStorage<NeutralInstr>, reserved: nu
   const layouts = new Layouts(types);
   const functions = new FunctionTable(program, types, library);
   const image = new StaticImage(types, layouts, functions, reserved);
-  const values = program.globals.map(({ init, type }) => image.global(init, type));
+  const values = image.globals(program.globals, library.globals);
   return { closed, types, layouts, functions, image, values };
 }
 
@@ -246,7 +246,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const tidy = nested ? new Set<number>() : tidyFunctions(program, this.types, calls, free);
     this.allocating = new AllocatingCode(program, this.types, calls, tidy);
     this.#atEnd = memoryAtEnds(program, this.types, calls, tidy, this.allocating);
-    this.loopFields = new LoopFields(program, this.types, calls);
+    this.loopFields = new LoopFields(this.types, calls);
     this.#host = new HostRegions(
       this,
       this.types,
@@ -363,8 +363,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   #answers(indices: readonly number[]): string {
     const { types, functions, globals } = this.#library;
     const answers = [
-      // A name can hold a number of the program. The backend's own tell what the global is for.
-      ...[this.#output.types, this.#output.globals.map((global, index) => (index < globals ? global.init : global))],
+      this.#output.types,
+      // A name can hold a number of the program. The backend's own tell what the global is for. Code reads what changes.
+      this.#output.globals.map((global, index) => (index < globals ? !global.mutable && global.init : global)),
       ...[this.heap.reusedObject, this.types.answers(types), this.functions.answers, this.allocating.answers(indices)],
       this.#image.textAnswers(),
       indices.map((index) => this.#atEnd.get(index)),

@@ -52,6 +52,7 @@ import {
   isIndexName,
   isPrivate,
   type Key,
+  meansOnlyElements,
   type Accessor,
   type Run,
   type Shape,
@@ -142,6 +143,9 @@ export class ProgramFlow implements Machine {
 
   cell = (): Cell => new Cell(this.growth);
 
+  /** (#10751) What the computed reads of instances find beside their properties, whichever call of the code runs them. */
+  readonly #methodsAt = new Map<ts.Node, Cell>();
+
   cellAt(at: ts.Node, role: string): Cell {
     const site = this.contexts.copy(at, at);
     if (!this.#cells.has(site)) this.#cells.set(site, new Map());
@@ -170,6 +174,11 @@ export class ProgramFlow implements Machine {
   /** What was made together with `object`, such as the prototype of a function. */
   madeWith({ origin }: AbstractObject, role: string): AbstractObject | undefined {
     return this.#objects.get(origin.site)?.get(role);
+  }
+
+  /** Whether the object is an instance or that of a literal; `sealed-layouts.ts` says which of them qualify for a struct. */
+  canBeSealed(object: AbstractObject): boolean {
+    return ["instance", "literal"].some((role) => this.madeWith(object, role) === object);
   }
 
   /** What calls a function can still grow, so the answer is found when it is asked for. */
@@ -286,8 +295,10 @@ export class ProgramFlow implements Machine {
         if (typeof type !== "string" && this.#canBeOwn()) type.read(ANY, runOn(only(type)), found, absent);
         continue;
       }
-      if (typeof type !== "string" && typeof key !== "string")
-        type.list(UNSPELLED.read, at, api.isElementAccessExpression(at) ? key : undefined);
+      if (typeof type !== "string" && typeof key !== "string") {
+        if (api.isElementAccessExpression(at)) found.add(this.#readUnder(type, key, at));
+        else type.list(UNSPELLED.read, at);
+      }
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
@@ -306,6 +317,20 @@ export class ProgramFlow implements Machine {
       }
     }
     return found;
+  }
+
+  /**
+   * (#10751) The access `at` computes a key of `object`. `BuiltIns` takes an unknown key to mean no method of
+   * `Object.prototype`. But an instance can keep its struct where arrays reach the access too, and those methods cannot
+   * run on one: so there, what the access finds can be such a method.
+   */
+  #readUnder(object: AbstractObject, key: Key, at: ts.ElementAccessExpression): Known {
+    object.readUnder(key);
+    if (this.audit || meansOnlyElements(key)) return NONE;
+    if (!this.#methodsAt.has(at)) this.#methodsAt.set(at, this.cell());
+    const methods = this.#methodsAt.get(at)!;
+    if (object.isIterable) methods.add(this.builtIns.anyFunction("Object.prototype"));
+    return this.canBeSealed(object) ? methods : NONE;
   }
 
   /**
@@ -400,7 +425,10 @@ export class ProgramFlow implements Machine {
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
       else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
-      if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self, NONE);
+      // Unknown code that the language calls there can use any name.
+      if (key !== ANY && CALLED_UNSEEN.has(key))
+        if (value.open) this.outside.touch(self);
+        else this.outside.callByLanguage(self);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
       else if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOutLoose(value);

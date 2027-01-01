@@ -236,7 +236,7 @@ import {
   knownNullish,
   nullishTest,
   numberOf,
-  sameReference,
+  sameKnown,
   resultOfCall,
   unboxed,
   valueType,
@@ -472,7 +472,7 @@ import {
   tryLowerVecPush,
 } from "./arrays/array-element-lowering.js";
 import { lowerVectorMethod } from "./arrays/vector-method-lowering.js";
-import type { InPlaceHost } from "./lowering/in-place-callback-lowering.js";
+import { inPlaceFunction, type InPlaceHost } from "./lowering/in-place-callback-lowering.js";
 import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
 import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
@@ -3490,8 +3490,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
 
 /**
  * (#9382) The dynamic value of a local that later takes a value of another type. `widensLocalToDynamic` finds such a
- * local where the types in the source show it; here the lowered value has one, as in `let t = b + 5; t = "s"` with a
- * boolean `b`, or (#10694) in `let t = { a: 1 }; t = 0` where the analysis gave up and the checker has no types.
+ * local where the checker shows it; here the lowered value has a type, as in `let t = b + 5; t = "s"` with a boolean
+ * `b`, or (#10694, #10766) in `let t = { a: 1 }; t = 0` or `let t = null; t = 0` where the analysis gave up.
  */
 function boxedForOtherStores(
   declaration: LocalDeclaration,
@@ -6391,6 +6391,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
+    inPlace: (fn) => inPlaceFunction(fn, cx, IN_PLACE_HOST),
     makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
     lifting: cx,
   };
@@ -11428,33 +11429,31 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
 const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
   lowerExpr,
   lowerCondition: (condition, cx) => coerceLoopCondToBool(lowerExpr(condition, cx, IR_I32), condition, cx, "callback"),
+  lowerValue: lowerDynamicStoreOperand,
   lowerDiscarded: lowerDiscardedExpression,
   lowerBody(body, cx) {
     const hoisted = hoistFunctionBody(body, cx);
-    lowerBodyStatements(
-      body.statements.filter((statement) => !hoisted.has(statement)),
-      cx,
-    );
+    const statements = body.statements.filter((statement) => !hoisted.has(statement));
+    lowerBodyStatements(statements, cx);
   },
   enter({ callback, parameterNames }, values, cx) {
     // The method runs it any number of times, as a loop does its body.
     const outer = conservativeStringEncodingScope(callback, cx);
     joinScopeStringEncodingFacts(cx.scope, [outer]);
     const { referenced } = collectFreeBindings([callback.body], callback, cx.checker);
+    const scope = new Map([...outer].filter(([name]) => referenced.has(name)));
+    parameterNames.forEach((name, i) =>
+      scope.set(name, { kind: "local", value: values[i]!, type: cx.builder.typeOf(values[i]!) }),
+    );
     return {
       ...cx,
-      scope: new Map([
-        ...[...outer].filter(([name]) => referenced.has(name)),
-        ...parameterNames.map((name, i): [string, ScopeBinding] => [
-          name,
-          { kind: "local", value: values[i]!, type: IR_F64 },
-        ]),
-      ]),
+      scope,
       mutatedLets: hoisting.functionMutations(callback, cx).mutatedLets,
       i32PureNames: i32PureNamesOf(callback, cx.resolver),
       dynamicStringLocals: new Set(),
       stringLiteralLens: undefined,
       latticeParamFacts: undefined,
+      moduleBindings: undefined,
     };
   },
 };
@@ -14389,7 +14388,7 @@ function tryLowerDynamicEq(
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
 
-  const same = sameReference(cx.builder, lhs, rhs, loose);
+  const same = sameKnown(cx.builder, lhs, rhs, loose);
   if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);

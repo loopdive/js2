@@ -18,7 +18,7 @@ import {
 import { type CallPlace, estimatedRuns, runsAt } from "./estimated-runs.js";
 import { constantTexts, ValueNames } from "./slow-causes.js";
 import { type Work, workOf } from "./slow-work.js";
-import { type AnnotatedProgram, type SourceTexts, SourceUnits } from "./source-units.js";
+import { type AnnotatedProgram, programFunctions, type SourceTexts, SourceUnits } from "./source-units.js";
 
 export interface SlowSpot {
   readonly line: number;
@@ -82,6 +82,7 @@ interface FunctionSites {
 }
 
 function functionSites(program: AnnotatedProgram, units: SourceUnits): FunctionSites[] {
+  const own = programFunctions(program);
   return program.ir.functions.map((fn) => {
     const unit = units.homeOf(fn);
     const sites: Site[] = [];
@@ -100,7 +101,7 @@ function functionSites(program: AnnotatedProgram, units: SourceUnits): FunctionS
       const callee = target?.binding.kind === "unit" ? target.binding.unitId : undefined;
       if (callee) calls.push({ callee, depth });
       // A function of the source can have the name of a helper.
-      const work = callee && units.isSource(callee) ? undefined : workOf(instr);
+      const work = callee && own.has(callee) ? undefined : workOf(instr);
       const property = work?.reads === "property" ? texts.get(directUses(instr)[1]!) : undefined;
       if (property !== undefined) reads.push({ callee: property, depth });
       if (work !== undefined) sites.push({ instr, work, at, depth, property });

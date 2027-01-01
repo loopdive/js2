@@ -20,9 +20,13 @@ describe("#9576 what a program holds", () => {
     expect(held("cluster")).toContain("child_process");
   });
 
-  it("has servers only in a program with a system", () => {
-    expect(shippedModule("node:http", true)).toBe("http");
-    expect(shippedModule("node:http", false)).toBeUndefined();
+  it("has servers in a program with a system, and in one that is made for Node", () => {
+    for (const name of ["dgram", "http", "http2", "https", "net", "tls"]) {
+      expect(shippedModule(`node:${name}`, true)).toBe(name);
+      expect(shippedModule(name, false, false, true)).toBe(name);
+      expect(shippedModule(name, false)).toBeUndefined();
+    }
+    expect(shippedModule("cluster", false, false, true)).toBeUndefined();
   });
 });
 

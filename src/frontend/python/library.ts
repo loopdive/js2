@@ -62,6 +62,8 @@ export const FUNCTOOLS_MODULE = "functools";
 
 export const COLLECTIONS_MODULE = "collections";
 
+export const ENUM_MODULE = "enum";
+
 /** The classes, for the names alone: a call of one is translated by itself (`collection-classes.ts`). */
 const COLLECTIONS = `
 def deque(iterable=(), maxlen=None):

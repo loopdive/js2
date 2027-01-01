@@ -23,6 +23,8 @@ export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
+export const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
+
 export const holdsNumber = ({ kind }: FieldType): boolean => kind === "int32" || kind === "number";
 
 export interface Field {
@@ -79,6 +81,11 @@ export const fieldNames = (object: AbstractObject): readonly string[] | undefine
       (name) => !isIndexName(name) && (object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name)),
     );
 
+/** (#10751) The names under which a read finds more than the prototypes alone tell: fields, and accessors that get the object. */
+export const ownNames = (object: AbstractObject): readonly string[] => [
+  ...new Set([...(fieldNames(object) ?? []), ...[...object.chain()].flatMap((above) => [...above.accessorNames()])]),
+];
+
 /** The accessors that every instance finds under `name` on its prototypes from the start. */
 export function accessorsAbove(instance: AbstractObject, name: string): OnlyAccessors | undefined {
   const holder = settledPrototypes(instance, name)?.find((above) => above.offers(name));
@@ -96,7 +103,7 @@ export function settledPrototypes(instance: AbstractObject, key: string): readon
     : undefined;
 }
 
-/** (#10187) Whether an access that spells no field can mean `name`. */
+/** (#10187) Whether a store that spells no field can mean `name`, or `name` is that of an element. */
 export const isBesideFields = (object: AbstractObject, name: string): boolean =>
   isIndexName(name) || object.isIndexedUnder(name);
 

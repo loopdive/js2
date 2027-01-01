@@ -242,6 +242,7 @@
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/known-callers.ts",
+        "src/ir/analysis/value-calls.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
@@ -504,7 +505,6 @@
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
         "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
-        "src/backend/wasmgc/program/forking-map.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -2206,6 +2206,10 @@
   ],
   "removals": [
     {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
+      "issue": 10781
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-bigint-number.ts",
       "issue": 9284
     },
@@ -3519,11 +3523,6 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-state.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/backend/wasmgc/program/forking-map.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -7209,14 +7208,6 @@
       "destination": "frontend-ts",
       "owner": "10245",
       "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
-    },
-    {
-      "path": "src/node-library/vm-methods.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10245",
-      "nextBoundary": "Move the vm import eligibility check with outline.ts and shipped-modules.ts."
     },
     {
       "path": "src/node-library/vm-module.ts",

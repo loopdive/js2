@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9387) Random bytes of the host's secure generator. */
 
-import { bitsOf, numberOfBytes } from "./number-bytes.js";
-
 /** `RANDOM_CALL` of `shared/contracts/host-random.ts`: 32 random bits. */
 declare function __js2b_random_bits(): number;
 
@@ -23,14 +21,4 @@ export function fillRandomly<Bytes extends Uint8Array>(bytes: Bytes): Bytes {
     bytes[index] = bits;
   }
   return bytes;
-}
-
-/** A number from 1 to below `limit`, each as likely as the others. */
-export function drawBelow(limit: bigint): bigint {
-  const bits = bitsOf(limit);
-  const bytes = new Uint8Array(Math.ceil(bits / 8));
-  for (;;) {
-    const number = numberOfBytes(fillRandomly(bytes)) >> BigInt(8 * bytes.length - bits);
-    if (number > 0n && number < limit) return number;
-  }
 }

@@ -336,8 +336,8 @@ export function fillNativeDynamicValueResources(
         { name: "ba", type: { kind: "anyref" } },
       ],
       // IsStrictlyEqual (§7.2.15) is SameValue's dispatch with Number::equal. (#7732) The BigInt arm is the realm's
-      // exact carrier equality, where a BigInt can reach the carrier; (#7354 T) the null reference takes the body's
-      // null arm; (#7354 Str) the string arm compares code units whenever a native string can reach the carrier.
+      // exact carrier equality, where a BigInt can reach the carrier; (#7354 T) the null reference is identical
+      // to itself alone; (#7354 Str) the string arm compares code units whenever a native string can reach the carrier.
       body: buildObjectSameValueBody({
         stringInputs: "any",
         typeofNumIdx: values.functions.isNumber.handle,

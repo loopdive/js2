@@ -2,7 +2,7 @@
 /** What `local-reference-facts.ts` knows about references at one point of a function, and how two ways meet. */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
-import { ForkingMap } from "./forking-map.js";
+import { ForkingMap } from "../../../wasm/model/forking-map.js";
 
 export type Proof = {
   readonly nonNull?: boolean;

@@ -21,11 +21,6 @@ export type PreparedIrProgramInvariantCode =
   | "program-has-invariant-candidate"
   | "invalid-transaction-capability"
   | "emission-already-started"
-  | "transaction-closed"
-  | "wrong-emitter"
-  | "duplicate-emission"
-  | "unknown-emission-unit"
-  | "partial-publication"
   | "emission-failed";
 
 export class PreparedIrProgramInvariantError extends Error {

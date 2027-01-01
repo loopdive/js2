@@ -31,9 +31,9 @@ import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
-import { vmModule } from "./vm-module.js";
-import { LIBRARY_FILE, moduleFile, VM_FILE } from "../shared/contracts/node-library-files.js";
-import { hasNodeGlobals, importsVm, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
+import { withScriptsVm } from "./vm-module.js";
+import { LIBRARY_FILE, moduleFile, SCRIPTS_VM } from "../shared/contracts/node-library-files.js";
+import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 
 /** What a file takes of a module. */
 interface Taking {
@@ -62,6 +62,15 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
   { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
 ];
+
+const TIMERS = ["setImmediate", "setInterval", "setTimeout"] as const;
+
+/** Whether the file `name` can wait. One that only names a member so, or has the word in a text, cannot. */
+function readsTimers(name: string, text: string): boolean {
+  if (!TIMERS.some((timer) => text.includes(timer))) return false;
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  return TIMERS.some((timer) => readsGlobal(source, timer)) || readsOfGlobalObject(source, TIMERS).size > 0;
+}
 
 /** What a program takes of one module. */
 interface TakenModule {
@@ -99,6 +108,10 @@ function isTypeOnly(statement: ModuleStatement): boolean {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly);
 }
 
+/** `cjs-created-require.ts` has answered the calls of `createRequire` that it can, and the others end the program by name. */
+const onlyCreatesRequire = (members: NodeImport["members"], names: NodeImport["names"]): boolean =>
+  members !== "all" && !names.includes(LOADER_EXPORT) && [...members].every((name) => name === "createRequire");
+
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
 function nodeImports(
   name: string,
@@ -117,19 +130,19 @@ function nodeImports(
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = importsVm(specifier.text)
-      ? "vm"
-      : shippedModule(specifier.text, options.provided !== undefined, options.privateFs, options.isForNode);
+    const id = shippedModule(specifier.text, options.provided !== undefined, options.privateFs, options.isForNode);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
+    const names = takenNames(statement, members);
+    if (id === "module" && onlyCreatesRequire(members, names)) return [];
     return [
       {
         source,
         place: specifier,
         id,
         members,
-        names: takenNames(statement, members),
+        names,
         whole: members === "all" && takesNamespace(statement),
         typeOnly: isTypeOnly(statement),
       },
@@ -246,9 +259,17 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const isCommand = options.provided !== undefined;
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const mayUseAlias = options.isForNode === true && words.has("global");
-  const imports = Object.keys(program.files).flatMap((file) =>
-    nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+  const vm = withScriptsVm(
+    Object.keys(program.files).flatMap((file) =>
+      nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+    ),
   );
+  if ("what" in vm) {
+    if (!options.unsupported) throw new Error(vm.what);
+    options.unsupported(vm.what, vm.at);
+    return program;
+  }
+  const { imports } = vm;
   const take = (id: string, { members, names, whole, typeOnly, ofGlobalObject }: Taking): void => {
     if (!typeOnly) addUse(uses, id, members);
     const known = taken.get(id);
@@ -263,7 +284,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   // `mock.timers` of `node:test` puts a clock in place of `Date`, and on a compiled library that global stays the realm's.
   const mayReplaceDate = imports.some(({ id }) => id === "test") && words.has("mock") && words.has("timers");
   // A script of `vm` has a realm of its own, and a compiled library's cannot be made twice.
-  const fitsLibrary = !mayReplaceDate && !imports.some(({ id, typeOnly }) => importsVm(id) && !typeOnly);
+  const fitsLibrary = !mayReplaceDate && vm.text === undefined;
   const compiled = fitsLibrary && beyond.some(({ typeOnly }) => !typeOnly) ? options.compiledLibrary?.() : undefined;
   for (const { file, place, id, ...taking } of compiled ? imports : beyond) {
     take(id, taking);
@@ -296,15 +317,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
     standalone(HTTP, leanHttpModule([...http, ...taken.get(HTTP)!.names]));
   }
-  if (taken.has("vm")) {
-    const vm = taken.get("vm")!.typeOnly ? "export {};" : vmModule(imports, VM_FILE);
-    if (typeof vm !== "string") {
-      if (!options.unsupported) throw new Error(vm.what);
-      options.unsupported(vm.what, vm.at);
-      return program;
-    }
-    standalone("vm", vm);
-  }
+  if (vm.text !== undefined) standalone(SCRIPTS_VM, vm.text);
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   let onCompiledLibrary: ProgramFiles["onCompiledLibrary"];
   if (uses.size > 0) {
@@ -318,7 +331,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     // Each of these calls Node's timers, also in a file that runs before the first import of a module of Node.
     if (ownProcess)
       for (const file of Object.keys(program.files))
-        if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
+        if (readsTimers(file, program.files[file]!)) append(file, "import", LIBRARY_FILE);
     const setUp = ownProcess?.setUp(library, "load") ?? privateFileSetup(options.privateFs);
     if (compiled) onCompiledLibrary = { library: compiled, setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;

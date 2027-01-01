@@ -83,7 +83,7 @@ export const isWord = (builder: IrFunctionBuilder, element: IrValueId): IrValueI
 
 /** `content` as an int32, and whether it is one: neither -0 nor a hole, and not the one that `NO_WORD` is. */
 export function exactWord(builder: IrFunctionBuilder, content: IrValueId) {
-  const known = builder.wordOf(content);
+  const known = builder.int32s.wordOf(content);
   if (known !== undefined) return { word: known, isExact: isWord(builder, known) };
   const word = builder.emitUnary("i32.trunc_sat_f64_s", content, I32);
   const bitsOf = (number: IrValueId) => builder.emitUnary("i64.reinterpret_f64", number, I64);

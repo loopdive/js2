@@ -51,7 +51,7 @@ export function canHaveVersions(fn: IrFunction): boolean {
 }
 
 /** The versions that a function can have, whose place here is a part of the unit id. A guessed one can have versions itself. */
-const VERSIONS = ["guessed", "general", "whole", "constant"] as const;
+const VERSIONS = ["guessed", "general", "whole", "constant", "called", "caller"] as const;
 type VersionName = (typeof VERSIONS)[number];
 
 /** The body of a version: `body`, with places and allocations of its own. */
