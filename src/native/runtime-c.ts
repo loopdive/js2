@@ -45,7 +45,9 @@ COLD __attribute__((noreturn)) void trap(const char *reason);
 
 /* Memories */
 #define PAGE 65536u
-#define RESERVED ((u64)2 * UINT32_MAX + PAGE)
+/* What a memory grows by from this size on may have large pages. */
+#define MANY_PAGES 1024u
+#define RESERVED (((u64)2 << 32) + PAGE)
 typedef struct { u8 *base; ${threaded ? "_Atomic u32 pages; u32 max" : "u32 pages, max"}; } memory;
 extern memory *const js2_memories[];
 extern const u32 js2_memory_count;
@@ -95,6 +97,7 @@ ${threaded ? "static u32 grow_locked" : "u32 js2_memory_grow"}(memory *m, u32 mo
   u32 before = m->pages;
   if (more > m->max - before) return UINT32_MAX;
   if (more && memory_open(m->base + (u64)before * PAGE, (u64)more * PAGE)) return UINT32_MAX;
+  if (before >= MANY_PAGES) memory_in_large_pages(m->base + (u64)before * PAGE, (u64)more * PAGE);
   m->pages = before + more;
   return before;
 }
