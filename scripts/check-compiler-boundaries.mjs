@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, realpathSync, statSync, lstatSync } from "no
 import { dirname, resolve, relative, sep, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { packageOf, workspacePackages } from "./lib/workspace-packages.mjs";
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const slash = (path) => path.split(sep).join("/");
@@ -39,22 +40,16 @@ function read(path) {
 }
 
 /**
- * Every module reference in one parsed file, each tagged `typeOnly`. Exported
- * so `check-import-cycles.mjs` (#6797) classifies value vs type-only edges with
- * this exact rule instead of a second, drifting copy.
+ * Every place in one parsed file that names a module, each tagged `typeOnly`: the node, and as `usage` the expression
+ * in it that holds the name. Exported so that `move-to-package.mjs` (#10820) rewrites exactly the names that the
+ * gates read.
  */
-export function references(file, options) {
-  const edges = [];
+export function moduleUsages(file) {
+  const usages = [];
   const add = (node, specifier, syntax, typeOnly = false) => {
     const usage =
       node.moduleSpecifier ?? node.arguments?.[0] ?? node.moduleReference?.expression ?? node.argument?.literal;
-    edges.push({
-      specifier,
-      syntax,
-      typeOnly,
-      resolutionMode: usage ? ts.getModeForUsageLocation(file, usage, options) : undefined,
-      line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
-    });
+    usages.push({ node, usage, specifier, syntax, typeOnly });
   };
   const literal = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null);
   const visit = (node) => {
@@ -97,7 +92,22 @@ export function references(file, options) {
   visit(file);
   for (const ref of file.referencedFiles) add(file, ref.fileName, "reference-path", true);
   for (const ref of file.typeReferenceDirectives) add(file, ref.fileName, "reference-types", true);
-  return edges;
+  return usages;
+}
+
+/**
+ * Every module reference in one parsed file, each tagged `typeOnly`. Exported
+ * so `check-import-cycles.mjs` (#6797) classifies value vs type-only edges with
+ * this exact rule instead of a second, drifting copy.
+ */
+export function references(file, options) {
+  return moduleUsages(file).map(({ node, usage, specifier, syntax, typeOnly }) => ({
+    specifier,
+    syntax,
+    typeOnly,
+    resolutionMode: usage ? ts.getModeForUsageLocation(file, usage, options) : undefined,
+    line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+  }));
 }
 
 function validatePolicy(policy, error) {
@@ -572,6 +582,9 @@ export function checkCompilerBoundaries({
     configInputs: Object.fromEntries(configInputs),
   };
   const cache = ts.createModuleResolutionCache(root, (path) => path, parsed.options);
+  // The repository's packages beside the inventory's root (#10820): their own imports are held by their manifests
+  // (check:package-imports), and an import of one from the root is an edge to an external package.
+  const neighbours = workspacePackages(root).filter(({ folder }) => folder !== policy.sourceRoot);
   const edges = [];
   const unknownEdges = [];
   const unresolvedEdges = [];
@@ -634,6 +647,7 @@ export function checkCompilerBoundaries({
         error("unreadable-target", module.path + ": " + ref.specifier);
         continue;
       }
+      const neighbour = target && packageOf(neighbours, slash(relative(root, target)));
       if (target && within(target, resolve(root, policy.sourceRoot))) {
         edge.to = slash(relative(root, target));
         if (!modules.has(edge.to) || !files.has(edge.to)) {
@@ -657,10 +671,11 @@ export function checkCompilerBoundaries({
           forbidden(edge, "external asset is forbidden in this layer");
       } else if (
         resolved.builtin ||
+        neighbour ||
         (!ref.specifier.startsWith(".") &&
           (resolved.isExternalLibraryImport || target?.includes(sep + "node_modules" + sep)))
       ) {
-        edge.external = resolved.builtin ?? resolved.packageId?.name ?? packageName(ref.specifier);
+        edge.external = resolved.builtin ?? neighbour?.name ?? resolved.packageId?.name ?? packageName(ref.specifier);
         edge.resolvedPath = resolved.builtin ?? slash(relative(root, target));
         const rule = packages.get(edge.external) ?? (resolved.builtin ? packages.get("node:*") : undefined);
         if (!rule) {
