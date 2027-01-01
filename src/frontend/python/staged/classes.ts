@@ -14,7 +14,18 @@ import { SPECIAL_NAMES } from "./special-names.js";
 import { runStatements } from "./statements.js";
 import { descriptorOf } from "./descriptors.js";
 import { PreparedScope, classDictionary, preparedMapping, staticAttributes } from "./class-namespace.js";
-import { type Arguments, ClassObject, DictObject, int, NONE, str, tuple, typeName, type Value } from "./values.js";
+import {
+  type Arguments,
+  ClassObject,
+  DictObject,
+  docstring,
+  int,
+  NONE,
+  str,
+  tuple,
+  typeName,
+  type Value,
+} from "./values.js";
 
 function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassObject[] {
   const classes: ClassObject[] = [];
@@ -61,8 +72,8 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
       put("__type_params__", params);
       put("__parameters__", tuple(params.items.map((param) => unpackedParameter(run, param, at))));
     }
-    const first = at.body?.[0];
-    if (first?.kind === "expression" && first.value.kind === "str") put("__doc__", str(first.value.value));
+    const doc = docstring(at.body?.[0]);
+    if (doc) put("__doc__", doc);
     runStatements(run, frame, at.body ?? []);
     if (bases.some((base, i) => base !== resolved[i])) put("__orig_bases__", tuple(bases));
     return frame;

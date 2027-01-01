@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What Python's `object` and `type` do, behind the methods of the program's own classes. */
 import { refuse } from "../diagnostics.js";
+import { methodOfBuiltin } from "./methods.js";
 import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
@@ -23,6 +24,7 @@ import {
   ClassObject,
   DictObject,
   Instance,
+  int,
   isSet,
   isType,
   ListObject,
@@ -264,22 +266,37 @@ export function booleanClass(run: Evaluator, integer: ClassObject): ClassObject 
   return base;
 }
 
+/** int.bit_length(x) and x.bit_length() must use the same wide and dynamic implementations. */
+function integerMethod(name: string): Methods[string] {
+  return takes(1, (run, [self], at, keywords) => {
+    const value = self?.kind === "instance" ? self.scalarValue : self;
+    if (value?.kind === "split integer") return refuse(name + " needs a materialized integer", at);
+    const target = value?.kind === "bool" ? int(Number(value.value)) : value;
+    if (!target || typeName(target) !== "int")
+      return raise(
+        "TypeError",
+        "descriptor '" + name + "' for 'int' objects doesn't apply to a '" + typeName(self!) + "' object",
+        at,
+      );
+    return run.call(methodOfBuiltin(run, target, name)!, { values: [], keywords }, at);
+  });
+}
+
 const INTEGER_METHODS: Methods = {
-  __index__: takes(1, (_, [self], at) =>
-    self?.kind === "instance" && self.scalarValue?.kind === "int"
-      ? self.scalarValue
-      : raise("TypeError", "expected an integer", at),
-  ),
+  __index__: integerMethod("__index__"),
+  bit_length: integerMethod("bit_length"),
+  bit_count: integerMethod("bit_count"),
+  is_integer: integerMethod("is_integer"),
 };
 
-export function scalarClass(run: Evaluator, name: "int" | "str" | "bytes"): ClassObject {
+export function scalarClass(run: Evaluator, name: "int" | "float" | "str" | "bytes"): ClassObject {
   const base = classWith(
     run,
     name,
     {
       ...(name === "int" ? INTEGER_METHODS : {}),
       __new__: takes(
-        [1, name === "int" ? 3 : 4],
+        [1, name === "float" ? 2 : name === "int" ? 3 : 4],
         (run, [type, ...values], at, keywords) => {
           if (name === "int" && type === run.builtins.get("bool"))
             return raise("TypeError", "int.__new__(bool) is not safe, use bool.__new__()", at);

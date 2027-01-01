@@ -612,6 +612,10 @@ export function byteUnit(value: number | boolean, noun: "byte" | "bytes", at: No
 
 export const bytes = (value: string): Extract<Value, { kind: "bytes" }> => ({ kind: "bytes", value });
 const EMPTY_STRING: Constant = { kind: "str", value: "" };
+export function docstring(first: Statement | undefined): Constant | undefined {
+  return first?.kind === "expression" && first.value.kind === "str" ? str(first.value.value) : undefined;
+}
+
 export const str = (value: string): Constant => (value === "" ? EMPTY_STRING : { kind: "str", value });
 
 const SCALARS: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);
