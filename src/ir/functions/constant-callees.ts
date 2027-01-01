@@ -107,9 +107,12 @@ function heldFunction(declaration: ts.Declaration, body: ts.Node): ConstantFunct
   return isFunction && isConstant && unwrittenBindingOf(name) === declaration ? value : undefined;
 }
 
-/** It runs to its end in the call, and reads neither its receiver nor how many arguments it got. */
+/**
+ * It runs to its end in the call, and reads neither its receiver nor how many arguments it got. (#10942) `this` and
+ * `arguments` in an arrow function are those of the code around it.
+ */
 export const ignoresItsCall = (fn: ConstantFunction): boolean =>
   !fn.asteriskToken &&
   !fn.modifiers?.length &&
   !fn.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&
-  !readsOwnCall([...fn.parameters, fn.body!]);
+  (ts.isArrowFunction(fn) || !readsOwnCall([...fn.parameters, fn.body!]));
