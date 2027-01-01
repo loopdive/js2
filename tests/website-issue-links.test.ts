@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname ?? ".", "..");
 const REPORT_HTML = join(ROOT, "website", "public", "benchmarks", "report.html");
-const NPM_CHART = join(ROOT, "website", "components", "npm-compat-chart.js");
+const NPM_CHART = join(ROOT, "website", "components", "npm-compat-details.js");
 const ISSUE_VIEWER = join(ROOT, "website", "dashboard", "issue.html");
 
 const read = (p: string) => readFileSync(p, "utf-8");
@@ -31,7 +31,7 @@ describe("website issue links", () => {
   it("never points an issue id at the GitHub issues tracker", () => {
     for (const [name, path] of [
       ["report.html", REPORT_HTML],
-      ["npm-compat-chart.js", NPM_CHART],
+      ["npm-compat-details.js", NPM_CHART],
     ] as const) {
       const src = read(path);
       // Any interpolation of an id into an issues URL is the bug, in either
@@ -46,9 +46,8 @@ describe("website issue links", () => {
     expect(read(REPORT_HTML)).toContain('assetPath("dashboard/issue.html?id="');
     const chart = read(NPM_CHART);
     expect(chart).toContain("dashboard/issue.html?id=");
-    // Both call sites go through the one helper rather than hand-rolling a URL.
-    expect(chart).toContain("_issueUrl(pkg.issue)");
-    expect(chart).toContain("_issueUrl(b.issue)");
+    // All call sites go through the one helper rather than hand-rolling a URL.
+    expect(chart.match(/issue\.html/g)).toHaveLength(1);
   });
 
   it("accepts the numeric `id` parameter the new links use", () => {

@@ -10,83 +10,49 @@ afterEach(() => {
   for (const dom of windows.splice(0)) dom.window.close();
 });
 
-async function cards(packages: object[], links: unknown) {
-  const dom = new JSDOM(read("public/npm-compat.html"), { runScripts: "outside-only" });
+/** The references of some packages, as the details of a package and the sample-call table embed them. */
+async function linksOf(packages: string[], answer: () => Response) {
+  const dom = new JSDOM("", { runScripts: "outside-only" });
   windows.push(dom);
-  const el = dom.window.document.querySelector("npm-compat-chart")!;
-  dom.window.fetch = async (url) => {
-    if (url === el.getAttribute("src")) return Response.json({ packages, generatedAt: "2026-12-31T00:00:00Z" });
-    if (url === "./npm-package-links.json" && links) return Response.json(links);
-    throw new Error("offline");
+  let requests = 0;
+  dom.window.fetch = async () => {
+    requests++;
+    return answer();
   };
   dom.window.eval(read("components/npm-package-links.js"));
-  dom.window.eval(read("components/npm-compat-chart.js"));
+  const elements = packages.map((key) => {
+    const links = dom.window.document.createElement("npm-package-links");
+    links.setAttribute("package-version", key);
+    return links;
+  });
+  dom.window.document.body.append(...elements);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const result = Array.from(el.shadowRoot!.querySelectorAll(".card"));
-  expect(result).toHaveLength(packages.length);
-  return result;
+  expect(requests).toBe(1);
+  return elements.map((links) => Array.from(links.querySelectorAll<HTMLAnchorElement>(".source-link")));
 }
 
 it("links pinned declarations and upstream tests, including scoped packages", async () => {
-  const packages = Object.keys(sources).map((key) => {
-    const at = key.lastIndexOf("@");
-    return { name: key.slice(0, at), version: key.slice(at + 1), entryFile: "index.js" };
-  });
-  const result = await cards(packages, sources);
-  for (const card of result) {
-    const [types, test] = Array.from(card.querySelectorAll<HTMLAnchorElement>(".source-link"));
+  const packages = Object.keys(sources);
+  const result = await linksOf(packages, () => Response.json(sources));
+  for (const [index, [types, test]] of result.entries()) {
+    const key = packages[index]!;
     expect(types?.href).toMatch(/^https:\/\/unpkg\.com\/.+@\d+\.\d+\.\d+\/.+\.[cm]?ts$/);
     if (test?.hostname === "unpkg.com") expect(test.href).toMatch(/^https:\/\/unpkg\.com\/.+@\d+\.\d+\.\d+\/test\//);
     else expect(test?.href).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[0-9a-f]{40}\//);
-    const name = card.querySelector(".name")!.textContent;
-    if (name === "which") expect(types?.textContent).toContain("@types/which@3.");
-    if (name === "@types/node") expect(test?.textContent).toContain("approximate");
+    if (key.startsWith("which@")) expect(types?.textContent).toContain("@types/which@3.");
+    if (key.startsWith("@types/node@")) expect(test?.textContent).toContain("approximate");
   }
 });
 
-it("keeps the card usable without matching references", async () => {
-  const packages = [{ name: "acorn", version: "0.0.0", entryFile: "index.js" }];
-  for (const links of [
-    undefined,
-    sources,
-    { "acorn@0.0.0": { types: "javascript:alert(1)", test: "https://github.com.invalid/" } },
-  ]) {
-    const [card] = await cards(packages, links);
-    if (!links)
-      expect(card!.ownerDocument.querySelector("#benchmark-sources a")?.getAttribute("href")).toBe(
-        "./npm-package-links.json",
-      );
-    expect(card!.querySelector(".source-link")).toBeNull();
-    expect(card!.querySelector(".entry")?.textContent).toBe("index.js");
-  }
-});
-
-it("shares references with the sample-call table without blocking the results (#10679)", async () => {
-  const dom = new JSDOM(read("public/npm-compat.html"), { runScripts: "outside-only" });
-  windows.push(dom);
-  const el = dom.window.document.querySelector("npm-sample-calls")!;
-  const packages = ["escape-html", "lodash.merge"].map((name) => {
-    const key = Object.keys(sources).find((key) => key.startsWith(name + "@"))!;
-    return { name, version: key.split("@")[1], matched: 1, total: 1, outcome: "matches" };
-  });
-  let count = 0;
-  dom.window.fetch = async (url) => {
-    if (url === el.getAttribute("src"))
-      return Response.json({ packages, generatedAt: "2026-12-31", commit: "abc", node: "22" });
-    count++;
-    return Response.json(sources);
-  };
-  dom.window.eval(read("components/npm-sample-calls.js"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const root = el.shadowRoot!;
-  expect(root.querySelectorAll("tbody tr")).toHaveLength(2);
-  dom.window.eval(read("components/npm-package-links.js"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(count).toBe(1);
-  expect(root.querySelectorAll(".source-link")).toHaveLength(4);
-  expect(root.textContent).toContain("Related project test");
-  expect(root.textContent).toContain("Type test");
-  expect(root.querySelectorAll(".calls")[0]?.textContent).toBe("1 of 1");
+it("shows nothing without matching references", async () => {
+  const unsafe = { "acorn@0.0.0": { types: "javascript:alert(1)", test: "https://github.com.invalid/" } };
+  for (const answer of [
+    () => new Response(null, { status: 404 }),
+    () => Response.json(sources),
+    () => Response.json(unsafe),
+  ])
+    expect(await linksOf(["acorn@0.0.0"], answer)).toEqual([[]]);
+  expect(read("public/npm-compat.html")).toContain('<a href="./npm-package-links.json">');
 });
 
 it("links each benchmark and helper to its own pinned sources (#10684)", async () => {

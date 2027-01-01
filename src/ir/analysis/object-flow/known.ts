@@ -102,18 +102,38 @@ export const LEADING_KEYS = ["__proto__", "constructor"] as const;
 export type LeadingKey = (typeof LEADING_KEYS)[number];
 /** (#9698) What such a key and a text can have to do with each other: the text is all of it, has more around it, or less. */
 export type Share = "all" | "around" | "piece";
+export interface Leading {
+  readonly key: LeadingKey;
+  readonly share: Share;
+}
 /** The types that a text has beside "string" where it can be one of these. */
-const LEADING_TEXTS: ReadonlyMap<Type, { readonly key: LeadingKey; readonly share: Share }> = new Map(
+const LEADING_TEXTS: ReadonlyMap<Type, Leading> = new Map(
   LEADING_KEYS.flatMap((key) =>
     (["all", "around", "piece"] as const).map((share) => [`${share} "${key}"`, { key, share }]),
   ),
 );
 export const leadingText = (key: LeadingKey, share: Share = "all"): Known => only("string", `${share} "${key}"`);
 export const leadingOf = (type: Type) => LEADING_TEXTS.get(type);
-export const isText = (type: Type): boolean => type === "string" || LEADING_TEXTS.has(type);
+
+/** (#10885) The type of a value that is this text and no other. */
+const EXACTLY = '"';
+export const exactly = (text: string): Type => EXACTLY + text;
+/** The text, where the type is that of one. */
+export const textOf = (type: Type): string | undefined =>
+  typeof type === "string" && type.startsWith(EXACTLY) ? type.slice(EXACTLY.length) : undefined;
+
+export const isText = (type: Type): boolean =>
+  type === "string" || LEADING_TEXTS.has(type) || textOf(type) !== undefined;
+export const holdsText = ({ types }: Known): boolean => [...types].some(isText);
+const isToldApart = (type: Type): boolean => type !== "string" && isText(type);
 /** What is known of the value, where nobody asks which text it is. */
-export const withoutLeadingTexts = (known: Known): Known =>
-  [...known.types].some((type) => LEADING_TEXTS.has(type)) ? keep(known, (type) => !LEADING_TEXTS.has(type)) : known;
+export const withoutTexts = (known: Known): Known =>
+  [...known.types].some(isToldApart)
+    ? join(
+        keep(known, (type) => !isText(type)),
+        STRING,
+      )
+    : known;
 
 const PRIMITIVES: ReadonlySet<Type> = new Set([
   "number",
@@ -129,13 +149,13 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
 ]);
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const mayBeNullish = ({ types }: Pick<Known, "types">): boolean => [...types].some(isNullish);
-export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
+export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type) || isText(type);
 export const isNumber = (type: Type): boolean => type === "number" || isWhole(type);
 export const isWhole = (type: Type): boolean => type === "int32" || type === "whole";
 /** Every value it can be has such a type, and it can be one. */
 export const onlyHolds = ({ types, open }: Known, isSuch: (type: Type) => boolean): boolean =>
   !open && types.size > 0 && [...types].every(isSuch);
-export const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
+export const canBeFalsy = (type: Type): boolean => isPrimitive(type) && type !== "symbol" && !textOf(type);
 
 export const open = (reason: string, at: ts.Node, from: number = From.reached): Known => ({
   types: NONE.types,
@@ -218,9 +238,7 @@ export const isString = (known: Known): boolean => onlyHolds(known, isText);
 function addend({ types, open }: Known): Known {
   if (open) return join(STRING, NUMERIC);
   return join(
-    ...[...types].map((type) =>
-      isText(type) ? STRING : PRIMITIVES.has(type) ? numericOf(type) : join(STRING, NUMERIC),
-    ),
+    ...[...types].map((type) => (isText(type) ? STRING : isPrimitive(type) ? numericOf(type) : join(STRING, NUMERIC))),
   );
 }
 
@@ -237,17 +255,15 @@ export function logical(operator: ShortCircuitOperator, left: Known, right: Know
   return join(isAnd ? keep(left, canBeFalsy) : present(left), right);
 }
 
-const ownedBy = (owner: string, isSuch: (type: Type) => boolean) =>
-  Object.fromEntries([...PRIMITIVES].filter(isSuch).map((type) => [type, owner]));
+const OWNERS: ReadonlyMap<Type, string> = new Map([
+  ["boolean", "Boolean"],
+  ["bigint", "BigInt"],
+  ["symbol", "Symbol"],
+]);
 
 /** The prototype whose properties a primitive value has, for all but undefined and null. */
-export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
-  ...ownedBy("String", isText),
-  ...ownedBy("Number", isNumber),
-  boolean: "Boolean",
-  bigint: "BigInt",
-  symbol: "Symbol",
-};
+export const prototypeOwner = (type: Type): string | undefined =>
+  isText(type) ? "String" : isNumber(type) ? "Number" : OWNERS.get(type);
 
 /** `value`, with what `initializer` gives in place of undefined. */
 export function orDefault(value: Known, initializer: () => Known): Known {

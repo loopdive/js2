@@ -56,7 +56,7 @@ const NAMES_THAT_CALLS_PASS: Row[] = [
     "a name from the text of a call that is not spelled",
     `${V} function get(u, p) { return p[u]; } const names = ["x", "y", "constructor"];`,
     `names.map((name) => typeof get(name, new V(1, 2))), ${USES}`,
-    [],
+    ["V"],
   ],
 ];
 

@@ -253,7 +253,9 @@ export function prepareSealedProgram(
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   // The realm's own console ends at an object, and the program is then compiled again with the library.
   const showsStructs = libraryBringsConsole(identity.moduleInitUnitIdBySourceFile.keys());
-  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, showsStructs);
+  const { onlyHoldsNumbers } = numberVectors;
+  const sitesOf = (view: SealedView): SealedSites =>
+    sealedSites(view, shapes, sealedHomes, bodies, showsStructs, onlyHoldsNumbers);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {

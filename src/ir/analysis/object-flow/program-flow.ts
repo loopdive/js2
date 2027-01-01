@@ -22,7 +22,9 @@ import { LeadingKeys } from "./leading-keys.js";
 import {
   From,
   isNullish,
+  isNothing,
   isPrimitive,
+  isText,
   join,
   keep,
   type Known,
@@ -35,10 +37,11 @@ import {
   open,
   openPart,
   ownObjects,
-  PROTOTYPE_OWNERS,
+  prototypeOwner,
   STRING,
   type Type,
   UNDEFINED,
+  withoutTexts,
   Reason,
 } from "./known.js";
 import {
@@ -294,7 +297,8 @@ export class ProgramFlow implements Machine {
         for (const object of objectsOf(this.outside.anyObject)) object.read(key, () => NONE, found, NONE);
     }
     for (const each of this.#behindOpen(of, key)) each.read(key, runOn(openPart(of)), found, NONE);
-    for (const type of of.types) {
+    if (typeof key !== "string" || isIndexName(key)) this.leadingKeys.lose(of);
+    for (const type of withoutTexts(of).types) {
       if (type === "undefined" || type === "null") continue;
       if (typeof type !== "string" && this.audit?.isMeant(type, key) === false) continue;
       if (key === "__proto__") {
@@ -310,7 +314,6 @@ export class ProgramFlow implements Machine {
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
-      if (typeof key !== "string" || isIndexName(key)) this.leadingKeys.lose(only(type));
       if (key === ANY && this.audit?.tracksObjects) found.add(this.#underSymbols(type, at));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
@@ -320,7 +323,7 @@ export class ProgramFlow implements Machine {
         found.add(join(STRING, absent));
       else {
         if (type === "string" && typeof key !== "string") found.add(STRING);
-        for (const prototype of objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!)))
+        for (const prototype of objectsOf(this.builtIns.prototype(prototypeOwner(type)!)))
           prototype.read(key, run, found, absent);
       }
     }
@@ -362,7 +365,7 @@ export class ProgramFlow implements Machine {
 
   #above(type: Type, at: ts.Node): Known {
     if (typeof type !== "string") return join(type.prototypes, only("null"));
-    const owner = PROTOTYPE_OWNERS[type];
+    const owner = prototypeOwner(type);
     return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
   }
 
@@ -507,10 +510,10 @@ export class ProgramFlow implements Machine {
     const values = [openPart(value)];
     audit?.iterating(value, at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
-    for (const type of value.types) {
+    this.leadingKeys.lose(value);
+    for (const type of withoutTexts(value).types) {
       if (type === "string") {
         values.push(this.#characters(at));
-        this.leadingKeys.lose(value);
       } else if (typeof type === "string")
         values.push(isPrimitive(type) ? NONE : open("element of an object that the file does not create", at));
       else {
@@ -596,13 +599,17 @@ export class ProgramFlow implements Machine {
    */
   #callsOn(of: Known, key: Key, at: ts.Node) {
     const shared = new Map<AbstractObject, Set<Type>>();
-    const separate = new Map<Type, Known>();
+    const separate = new Map<Known, Known>();
+    // All texts find the same.
+    const text = keep({ types: of.types }, isText);
+    if (!isNothing(text)) separate.set(text, this.accessed(text, key, at));
     for (const type of of.types) {
+      if (isText(type)) continue;
       const method = this.accessed(only(type), key, at);
       const [fn, ...others] = objectsOf(method);
       if (others.length === 0 && !isElsewhere(method) && fn?.code?.canShareCall?.(only(type), at))
         shared.set(fn, (shared.get(fn) ?? new Set()).add(type));
-      else separate.set(type, method);
+      else separate.set(only(type), method);
     }
     return { shared, separate };
   }
@@ -616,10 +623,9 @@ export class ProgramFlow implements Machine {
     const { shared, separate } = this.#callsOn(of, key, at);
     // A separate call can store what would make a shared one look different.
     const results = [...shared].map(([fn, types]) => this.call(only(fn), { types }, args, at));
-    for (const [type, method] of separate) {
-      const self = only(type);
+    for (const [self, method] of separate) {
       // (#9859) `globalThis.f()` hands the global object to nobody who does not have it.
-      const isGlobal = this.audit?.listsReach && typeof type !== "string" && isGlobalObject(type);
+      const isGlobal = this.audit?.listsReach && objectsOf(self).some(isGlobalObject);
       results.push(this.call(method, self, args, at, isGlobal ? UNDEFINED : self));
     }
     if (of.open && isPrivate(key))

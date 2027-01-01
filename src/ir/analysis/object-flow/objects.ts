@@ -18,6 +18,7 @@ import {
   objectsOf,
   type Open,
   openPart,
+  textOf,
   type Type,
   UNDEFINED,
   wider,
@@ -35,6 +36,7 @@ import {
   spells,
   SYMBOL,
 } from "./property-values.js";
+import { blurred, marksOf } from "./texts.js";
 
 export { ANY, canNameSlot, INDEX, isIndexName, isPrivate, type Key, NUMBERED, SYMBOL };
 
@@ -60,6 +62,14 @@ export class Cell extends Fact implements Known {
     return this.#open;
   }
 
+  /** (#10885) Keeps the texts apart only while they are few. */
+  #blur(): void {
+    const types = blurred(this.#types, this.growth.everywhere);
+    if (types === this.#types) return;
+    for (const type of this.#types) if (!types.has(type)) this.#types.delete(type);
+    for (const type of types) this.#types.add(type);
+  }
+
   add(value: Known): void {
     const widest = wider(this.#open, value.open);
     if (widest !== this.#open) {
@@ -68,9 +78,15 @@ export class Cell extends Fact implements Known {
       for (const type of this.#types) if (!isListed(type)) this.#types.delete(type);
     }
     const before = this.#types.size;
-    for (const type of value.types) if (!widest || isListed(type)) this.#types.add(type);
+    const isAnyText = this.#types.has("string");
+    for (const type of value.types) {
+      if (this.#types.has(type) || (widest && !isListed(type))) continue;
+      if (!isAnyText || textOf(type) === undefined) this.#types.add(type);
+      else for (const mark of marksOf(type, this.growth.everywhere)) this.#types.add(mark);
+    }
     if (this.#types.size === before) return;
     this.growth.values += this.#types.size - before;
+    this.#blur();
     this.changed();
   }
 }

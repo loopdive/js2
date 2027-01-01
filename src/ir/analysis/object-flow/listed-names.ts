@@ -29,7 +29,7 @@ export function enumerated(value: Known): Set<Key> | undefined {
     return (
       !unknown &&
       [...types].every((type) => {
-        if (type === "string") keys.add(INDEX);
+        if (isText(type)) keys.add(INDEX);
         if (typeof type === "string") return isPrimitive(type);
         const names = type.spelledKeys();
         for (const name of names ?? []) keys.add(name);
