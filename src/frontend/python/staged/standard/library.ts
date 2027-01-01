@@ -375,7 +375,7 @@ def release_lock():
     "io",
     {
       name: "io.py",
-      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, StringIO, UnsupportedOperation\nfrom builtins import open\n",
+      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, IncrementalNewlineDecoder, StringIO, UnsupportedOperation\nfrom builtins import open\n",
     },
   ],
   ["_struct", { name: "_struct.py", text: STRUCT_TYPES }],

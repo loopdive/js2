@@ -41,6 +41,8 @@ export const SPECIAL_NAMES: ReadonlySet<string> = new Set(
     "getattribute",
     "isabstractmethod",
     "orig_bases",
+    "mro_entries",
+    "annotate_func",
     "class_getitem",
     "prepare",
     "dir",

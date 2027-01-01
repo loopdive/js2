@@ -134,6 +134,7 @@ export function pythonStreams(archive, linesOf) {
     "collections/__init__.py",
     "dbd563752a57c6633b7566b1e9c95bc8ea81df1a1d213b23f61c5335424e5af5",
   );
+  const typing = checked(files, "typing.py", "f8b25b42a5f33096c7d55ec4d0bb26693393648ebf8937add401934e1983c748");
   const functools = checked(files, "functools.py", "9db56d38172c4c9e689b21cc58c8538008b09d86b682faf4dd193b529cdd79d5");
   const contexts = checked(files, "contextlib.py", "c1e0d67b2007de11ae93cd36cf6faf38d9ab32656a832d592a49325eec579f96");
   const inspect = checked(files, "inspect.py", "9e9793a663928e98cb7b5e300a6fd7a747bb977641eec94c22a6074009aa6c46");
@@ -370,6 +371,16 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     containers: generated(
+      source(
+        "TYPED_NAMED_TUPLE",
+        extract(typing, "class _LazyAnnotationLib:", "def _type_check(") +
+          extract(typing, "def _make_forward_ref(", "def evaluate_forward_ref(") +
+          extract(typing, "def _check_generic_specialization(", "def _unpack_args(") +
+          extract(typing, "def _is_unpacked_typevartuple(", "def _typevar_subst(") +
+          extract(typing, "def _generic_class_getitem(", "def _generic_init_subclass(") +
+          extract(typing, "def _caller(", "def _allow_reckless_class_checks(") +
+          extract(typing, "def _make_nmtuple(", "def _get_typeddict_qualifiers("),
+      ),
       source("NAMED_TUPLE", extract(collections, "def namedtuple(", "########")),
       source(
         "COUNTER",

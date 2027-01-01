@@ -521,9 +521,12 @@ function settle(
   };
   ends.forEach((value, index) => collect(value, heads[index]!.value));
   // The libraries share the memory: one that keeps nothing would give back what the owner has just moved.
-  const moved = run.memories.flatMap((memory, index) =>
-    owner && memory !== owner ? [] : memory.settle(starts[index]!, [...kept], at),
-  );
+  const moved = run.memories.flatMap((memory, index) => {
+    if (owner && memory !== owner) return [];
+    // An import in the loop can register an arena after the entry marks.
+    const start = starts[index] ?? refuse("a loop introduced a new tensor memory while it was running", at);
+    return memory.settle(start, [...kept], at);
+  });
   const places = new Map([...kept].map((value, index) => [value, moved[index]!]));
   const replaced = <T extends Clear>(value: T): T | Value =>
     value.kind === "tuple"
