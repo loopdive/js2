@@ -128,7 +128,7 @@ function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[])
   const target = type.kind === "instance" ? targetOf(type.layouts) : undefined;
   if (target) return referenceTo(target.classId, target.shape, type.nullable);
   if (type.nullable === "never") {
-    if (type.kind === "number") return { kind: "f64", type: F64 };
+    if (type.kind === "number") return NUMBER;
     if (type.kind === "int32") return { kind: "int32", type: I32 };
     if (type.kind === "boolean") return { kind: "boolean", type: BOOLEAN };
     if (type.kind === "string") return { kind: "string", type: { kind: "string" } };
@@ -153,6 +153,7 @@ export const ELEMENTS_SLOT = "elements";
 export const OTHERS_SLOT = "others";
 /** (#10720) Beside a vector of int32s: a vector with the numbers that are none, or null. */
 export const FAR_SLOT = "far";
+export const NUMBER = { kind: "f64", type: F64 } as const;
 /** An element of an array of numbers, and whatever else is a number or undefined. */
 export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undefined" } as const;
 const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;

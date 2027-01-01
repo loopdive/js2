@@ -396,14 +396,32 @@ export const sameKnown = (
   one: IrValueId,
   other: IrValueId,
   isLoose: boolean,
-): IrValueId | undefined => sameReference(builder, one, other, isLoose) ?? sameNumber(builder, one, other);
+): IrValueId | undefined => sameReference(builder, one, other, isLoose) ?? sameNumber(builder, one, other, isLoose);
 
-/** For two numbers, one of which may be undefined: its NaN equals no number, and by `==` undefined equals none either. */
-function sameNumber(builder: IrFunctionBuilder, one: IrValueId, other: IrValueId): IrValueId | undefined {
-  const mayLack = (value: IrValueId): boolean => builder.numberContent(value) !== undefined;
-  if (mayLack(one) && mayLack(other)) return undefined;
-  const [left, right] = [knownNumber(builder, one), knownNumber(builder, other)];
-  return left === undefined || right === undefined ? undefined : builder.emitBinary("f64.eq", left, right, BOOLEAN);
+/**
+ * For two values that are a number, or undefined or null as a hole. A hole equals no number, and another hole where both
+ * stand for the same or `==` asks.
+ */
+function sameNumber(
+  builder: IrFunctionBuilder,
+  one: IrValueId,
+  other: IrValueId,
+  isLoose: boolean,
+): IrValueId | undefined {
+  const [hole, otherHole] = [optionalNumber(builder, one), optionalNumber(builder, other)];
+  const [left, right] = [hole ?? knownNumber(builder, one), otherHole ?? knownNumber(builder, other)];
+  if (left === undefined || right === undefined) return undefined;
+  const isEqual = builder.emitBinary("f64.eq", left, right, BOOLEAN);
+  const isNull = (value: IrValueId): boolean => nullableNumbers.get(builder, value) !== undefined;
+  const canBothLack = hole !== undefined && otherHole !== undefined && (isLoose || isNull(one) === isNull(other));
+  if (!canBothLack) return isEqual;
+  const areHoles = builder.emitBinary(
+    "i32.and",
+    emitF64IsHole(builder, hole),
+    emitF64IsHole(builder, otherHole),
+    BOOLEAN,
+  );
+  return builder.emitBinary("i32.or", isEqual, areHoles, BOOLEAN);
 }
 
 /**
