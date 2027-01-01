@@ -10,6 +10,7 @@ import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { lexicalVariableDeclarationOf, resolvesToSourceBinding } from "../../../src/ir/analysis/ast-scope.ts";
+import { dataModule } from "../../../src/node/resolve/data-url.ts";
 import { ts } from "../../../src/ts-api.ts";
 import { isMemberName, NODE_GLOBALS } from "../lib/globals.mts";
 import type { LibraryFile } from "../lib/lib-source.mts";
@@ -227,7 +228,11 @@ export function unverifiedInLibrary(file: LibraryFile): ReadonlySet<string> {
 /** The files of `sources` that Node refuses to load: js2 does not report every early error. */
 export function rejectedSources(sources: readonly string[]): string[] {
   return sources.flatMap((file) => {
-    const { status, stderr } = spawnSync(process.execPath, ["--check", file], {
+    const data = file.startsWith("data:") ? dataModule(new URL(file)) : undefined;
+    if (file.startsWith("data:") && data?.format !== "javascript") return ["Unknown data module"];
+    const args = data ? ["--input-type=module", "--check"] : ["--check", file];
+    const { status, stderr } = spawnSync(process.execPath, args, {
+      input: data?.text,
       encoding: "utf8",
       env: { ...process.env, NODE_OPTIONS: "" },
     });

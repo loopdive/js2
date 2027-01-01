@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
 import { startupOptions } from "../scripts/node/lib/startup-options.mts";
+import { rejectedSources } from "../scripts/node/tests/unverified.mts";
 import { sourceFacts } from "../scripts/node/tests/source-facts.mts";
 import { loadTestGraph } from "../scripts/node/tests/graph.mts";
 import { ES_LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
@@ -217,3 +218,52 @@ it("loads each loop target once and preserves identity across iterations", async
   expect(g.unverified).toEqual([]);
   await compare("loop.cjs", source);
 }, 300_000);
+
+it("shares data modules across re-exports, require and import while keeping fragments distinct", async () => {
+  const id =
+    "data:text/javascript," +
+    encodeURIComponent(
+      "export default { text: 'Grüße', url: import.meta.url, main: import.meta.main, file: import.meta.filename };",
+    );
+  const first = id + "#one.json";
+  const second = id + "#two";
+  const base64 = "data:application/javascript;base64," + Buffer.from("export default 42").toString("base64");
+  write("test/forward-data.mjs", `export {default as data} from "${first}";`);
+  await compare(
+    "data.cjs",
+    `
+    'use strict';
+    const { data } = require('./forward-data.mjs');
+    (async () => {
+      const first = await import("${first}");
+      const second = await import("${second}");
+      if (first.default !== data || second.default === data) throw Error("module identity");
+      if (data.url !== "${first}" || second.default.url !== "${second}") throw Error("URL identity");
+      if (data.main !== false || data.file !== undefined || data.text !== 'Grüße') throw Error("metadata");
+      if ((await import("${base64}")).default !== 42) throw Error("base64");
+    })();
+  `,
+  );
+}, 600_000);
+
+it("verifies data module source as ESM and refuses unsupported requests", () => {
+  const invalid = "data:text/javascript,export const broken =";
+  expect(rejectedSources([invalid]).join()).toContain("SyntaxError");
+  const valid = "data:text/javascript,throw Error('must never execute')";
+  expect(rejectedSources([valid])).toEqual([]);
+  for (const id of [
+    "data:text/plain,x",
+    "data:text/javascript;?,export default 1",
+    "data:text/javascript;base64,!!!",
+    "data:application/json,1",
+    "data:text/javascript,import './other.mjs'",
+  ]) {
+    const result = graph(`import("${id}");`);
+    expect(result.unverified.join(), id).toContain(
+      id.includes("other") ? "unsupported request from data URL" : "unverified ES request",
+    );
+  }
+  expect(graph('import("data:text/javascript,export default 1", {with:{type:"json"}});').unverified.join()).toContain(
+    "unverified ES request",
+  );
+});

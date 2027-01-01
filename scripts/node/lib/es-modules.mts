@@ -102,7 +102,9 @@ function moduleSource(source: ts.SourceFile, main: string, edits: TextEdit[] = [
   visit(source);
   if (!edits.length) return source.text;
   if (edits.length === initial) return applyEdits(source.text, edits);
-  const values = { url: pathToFileURL(file).href, dirname: dirname(file), filename: file, main: file === main };
+  const values = file.startsWith("data:")
+    ? { url: file, main: false }
+    : { url: pathToFileURL(file).href, dirname: dirname(file), filename: file, main: file === main };
   const body = applyEdits(source.text, edits).replace(/^#!.*/, "");
   return `const ${meta} = { __proto__: null, ...${JSON.stringify(values)} };\n${body}`;
 }
@@ -276,7 +278,9 @@ export function modulesOnNodeLibrary(
   // The CommonJS JSON factory runs only when the typed namespace evaluates.
   const json = new Map<string, string>();
   function keyOf(file: string, declaration?: ModuleStatement) {
-    if (!file.endsWith(".json")) return modules.get(file) ?? facade(file, false, declaration);
+    const module = modules.get(file);
+    if (module) return module;
+    if (!file.endsWith(".json")) return facade(file, false, declaration);
     if (!json.has(file)) json.set(file, typedModuleName(`./data${json.size}`, "json"));
     return json.get(file)!;
   }

@@ -243,9 +243,9 @@ export function nodePartsOf(
   startup: StartupOptions = { execArgv: [], values: {} },
   imports: Iterable<string> = [],
   vm?: string,
+  sources = [...graph.keys()].filter((file) => !file.endsWith(".json")).map((file) => readFileSync(file, "utf8")),
 ): NodeParts {
   const targets = [...graph.values()].flatMap((file) => [...file.values()]);
-  const sources = [...graph.keys()].filter((file) => !file.endsWith(".json")).map((file) => readFileSync(file, "utf8"));
   const globals = globalsOf(library, sources);
   const builtins = [
     ...new Set([

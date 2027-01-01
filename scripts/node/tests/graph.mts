@@ -18,6 +18,7 @@ import { libraryFacts } from "../../../src/node/library/library-file.ts";
 import { parseModule } from "../../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-search.ts";
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
+import { dataModule } from "../../../src/node/resolve/data-url.ts";
 import { fileTarget, type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { requestedType } from "../../../src/shared/requested-module.ts";
 import type { PackageFailure } from "../../../src/node/resolve/package-errors.ts";
@@ -108,11 +109,13 @@ function linkedProgram(start: string, root: string, resolver: ModuleResolver): T
 }
 
 /** What Node's files and `process` in a script, whose own files are `sources`, leave unverified. */
-function doubtsOf(library: NodeLibrary, sources: readonly string[], { modules, builtins }: NodeParts): string[] {
+function doubtsOf(
+  library: NodeLibrary,
+  sources: ReadonlyMap<string, string>,
+  { modules, builtins }: NodeParts,
+): string[] {
   const streams = builtins.includes(OUTPUT_MODULE);
-  const unknown = sources.flatMap((file) =>
-    unknownOfProcess(library, libraryFacts(file, readFileSync(file, "utf8")), streams),
-  );
+  const unknown = [...sources].flatMap(([file, text]) => unknownOfProcess(library, libraryFacts(file, text), streams));
   return [
     ...modules.flatMap((file) => [...unverifiedInLibrary(file)]),
     ...unknown.map((member) => `js2's process says nothing about ${member}`),
@@ -176,7 +179,7 @@ function collectRequests(
     bases?: string[],
     reject?: (failure: PackageFailure) => void,
   ) => {
-    if (isNodeModule(specifier)) return;
+    if (isNodeModule(specifier) || file.startsWith("data:")) return;
     if (
       bases &&
       bases.some(
@@ -215,7 +218,7 @@ function collectRequests(
   const requests: RequestContext = {
     paths,
     cwd: root,
-    filename: (file) => file,
+    filename: (file) => (file.startsWith("data:") ? undefined : file),
     resolve: (file, name, dirs) => (isNodeModule(name) ? name : (nodeFilename(name, file, dirs) ?? undefined)),
     readJson: (file, name) => {
       const target = nodeFilename(name, file);
@@ -247,6 +250,12 @@ function collectRequests(
     if (typeof target !== "string") return target;
     if (target && (/\.(?:c?js|json)$/.test(target) || resolver.resolve(specifier, file) === target)) return target;
   };
+  const addDynamic = (call: ts.CallExpression, specifier: string, resolved: LocalTarget) => {
+    const choices = dynamic.get(call) ?? new Map<string, LocalTarget>();
+    choices.set(specifier, resolved);
+    dynamic.set(call, choices);
+    usesNode = true;
+  };
   const follow = (ref: ModuleReference, file: string, absent: Absent): void => {
     const { specifier, required, declaration, vmSource } = ref;
     if (required && linkFailure(specifier, file)) return;
@@ -255,6 +264,34 @@ function collectRequests(
       if (declaration) modules.get(file)!.requests.push({ declaration, target });
       else if (required) files.get(file)!.set(specifier, target);
     };
+    if ((declaration || ref.dynamic) && /^data:/i.test(specifier)) {
+      const url = URL.parse(specifier);
+      // Node reads the MIME type from pathname. A comma in the query
+      // alone does not delimit a module body.
+      const data = url?.pathname.includes(",") ? dataModule(url) : undefined;
+      const arg = declaration?.moduleSpecifier ?? ref.dynamic?.arguments[0];
+      if (
+        !url ||
+        data?.format !== "javascript" ||
+        !arg ||
+        requestedType(arg) !== "javascript" ||
+        !provides(library, "process")
+      ) {
+        unverified.add(`unverified ES request: ${specifier}`);
+        return;
+      }
+      usesNode = true;
+      const target = { file: url.href };
+      if (ref.dynamic) addDynamic(ref.dynamic, specifier, target);
+      else link(target);
+      visit(url.href, absent, data.text);
+      return;
+    }
+    // A data URL has no directory or package scope.
+    if (file.startsWith("data:") && (required || !isBuiltin(specifier))) {
+      unverified.add(`unsupported request from data URL: ${specifier}`);
+      return;
+    }
     const target = targetOf(ref, file);
     if (target && typeof target === "object") {
       files.get(file)!.set(specifier, target);
@@ -264,10 +301,7 @@ function collectRequests(
       const resolved = dynamicTarget(target, ref.dynamic);
       if (resolved) {
         if ("file" in resolved) visit(resolved.file, absent);
-        const choices = dynamic.get(ref.dynamic) ?? new Map<string, LocalTarget>();
-        choices.set(specifier, resolved);
-        dynamic.set(ref.dynamic, choices);
-        usesNode = true;
+        addDynamic(ref.dynamic, specifier, resolved);
         return;
       }
     }
@@ -333,12 +367,12 @@ function collectRequests(
       else resolved.set(name, typeof pathOnly === "string" ? { pathOnly } : pathOnly);
     }
   };
-  const visit = (file: string, absent: Absent): void => {
+  const visit = (file: string, absent: Absent, embedded?: string): void => {
     if (files.has(file)) return;
     const resolved: Map<string, RequireResolution> & FileOptions = new Map();
     files.set(file, resolved);
-    if (file.endsWith(".json")) return;
-    const facts = sourceFacts(file, readFileSync(file, "utf8"), requests, fixturesOf(root));
+    if (embedded === undefined && file.endsWith(".json")) return;
+    const facts = sourceFacts(file, embedded ?? readFileSync(file, "utf8"), requests, fixturesOf(root));
     if (readsWrittenModule(facts) && provides(library, "fs")) {
       const written = writtenModules(library, facts.writes);
       if (written) {
@@ -423,13 +457,21 @@ function collectRequests(
   const namesOf = (absent: Absent): string[] =>
     [...absent].flatMap(([name, provided]) => (provided && !plain ? [] : [name]));
   const missingModules = namesOf(missing);
+  // Keep the parsed text for global and process checks. Only disk files
+  // participate in CommonJS lookup, require.cache and fixture reads.
+  const texts = new Map<string, string>();
+  for (const file of files.keys()) {
+    const source = builders.get(file);
+    if (source) texts.set(file, source.text);
+    if (file.startsWith("data:")) files.delete(file);
+  }
   const known = {
     missingModules,
     conditionalModules: namesOf(conditional).filter((name) => !missingModules.includes(name)),
-    sources: [...files.keys()].filter((file) => !file.endsWith(".json")),
+    sources: [...texts.keys()],
   };
   if (plain) for (const reason of withoutLoader) unverified.add(reason);
-  return { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm };
+  return { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm, texts };
 }
 
 /** Leave plain ES programs on their existing compiler path. Node entries share the library and entry lifecycle. */
@@ -446,7 +488,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
     externals,
   });
   const { startup, unsupported } = startupOptions(flagsOf(readFileSync(start, "utf8"))?.split(/\s+/) ?? []);
-  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm } = collectRequests(
+  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm, texts } = collectRequests(
     start,
     root,
     library,
@@ -456,13 +498,13 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   if (plain) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
   for (const flag of unsupported) unverified.add(`unsupported Node argument: ${flag}`);
   const parts = {
-    ...nodePartsOf(library, files, startup, imports, vm),
+    ...nodePartsOf(library, files, startup, imports, vm, [...texts.values()]),
     totalMemory: totalmem(),
     argv1: resolve(entry),
   };
   const entryKey: string = "./test.js";
   const given = givenFiles([...files.keys()], root, reads);
-  const doubts = [...new Set([...unverified, ...doubtsOf(library, known.sources, parts)])].filter(isUnseen(parts));
+  const doubts = [...new Set([...unverified, ...doubtsOf(library, texts, parts)])].filter(isUnseen(parts));
   if (nodeEntry)
     return {
       ...known,

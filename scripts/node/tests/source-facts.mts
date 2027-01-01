@@ -153,8 +153,15 @@ export function sourceFacts(
 ): SourceFacts {
   const fixtures = typeof context === "string" ? context : fixtureRoot;
   const requests = typeof context === "string" ? undefined : context;
-  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  const inModule = isEsModule(source);
+  const embedded = fileName.startsWith("data:");
+  const source = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    embedded ? ts.ScriptKind.JS : undefined,
+  );
+  const inModule = embedded || isEsModule(source);
   const created = inModule ? createdNames(source, requests) : undefined;
   const references: ModuleReference[] = [];
   const lookups = new Set<string>();
