@@ -91,6 +91,7 @@ interface Setting {
   readonly find: FindModule;
   readonly accelerator?: Accelerator;
   readonly findForeign?: FindForeign;
+  readonly textFiles?: ReadonlyMap<string, string>;
   /** The code runs for good while it is evaluated, and leaves no program. */
   readonly live?: Live;
   readonly hasLaterLists?: boolean;
@@ -100,6 +101,7 @@ interface Setting {
 }
 
 export function evaluation({
+  textFiles,
   find,
   accelerator,
   findForeign,
@@ -111,6 +113,8 @@ export function evaluation({
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const sources = new Map<string, string>();
+
+  for (const [path, text] of textFiles ?? []) sources.set(path.replace(/^\//, ""), text);
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const packageName = packageOf(name === "__main__" ? "" : name, fileName);
@@ -284,8 +288,9 @@ export function residualProgram(
   find: FindModule,
   accelerator?: Accelerator,
   findForeign?: FindForeign,
+  textFiles?: ReadonlyMap<string, string>,
 ): ResidualProgram {
-  const setting = { find, accelerator, findForeign };
+  const setting = { find, accelerator, findForeign, textFiles };
   try {
     return evaluatedWith(main, { ...setting, hasLaterLists: true });
   } catch (error) {
