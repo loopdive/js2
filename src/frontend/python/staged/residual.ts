@@ -26,6 +26,8 @@ export class Residual {
   readonly counting = new Map<string, number>();
   /** The items that are surely there. */
   readonly found = new WeakSet<object>();
+  /** List insertions whose Py_ssize_t conversion has already succeeded. */
+  readonly checkedInsertions = new WeakSet<Expression>();
   /** The functions that it imports, by their modules: the name of each there and here. */
   private readonly imports = new Map<string, Map<string, string>>();
   /** The modules that it imports whole. */

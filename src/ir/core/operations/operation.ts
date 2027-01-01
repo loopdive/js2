@@ -56,12 +56,13 @@ export interface OperandRule {
 /**
  * Kinds of memory by name, all memory (`any`), the buffer, the global or the field of an object that a field of the
  * instruction names, or what a program addresses itself: the place of the `access`, or all of it without one. `copied` is
- * `addressed` for an instruction that copies.
+ * `addressed` for an instruction that copies. A field that is the same at any time (`unless`) counts as no memory.
  */
 export type MemoryRule<
   BufferName extends string = string,
   GlobalName extends string = string,
   FieldName extends string = string,
+  FlagName extends string = string,
 > =
   | "any"
   | "addressed"
@@ -69,11 +70,12 @@ export type MemoryRule<
   | readonly IrMemoryKind[]
   | { readonly buffer: BufferName }
   | { readonly global: GlobalName }
-  | { readonly field: FieldName };
+  | { readonly field: FieldName; readonly unless?: FlagName };
 type MemoryOf<K extends IrInstrKind> = MemoryRule<
   FieldOf<K, IrNumberBuffer>,
   FieldOf<K, IrGlobalRef>,
-  FieldOf<K, string>
+  FieldOf<K, string>,
+  FieldOf<K, boolean | undefined>
 >;
 
 export type IrPartialBackend = "linear";

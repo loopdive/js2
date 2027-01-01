@@ -65,6 +65,8 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
       const own = run.special(object, "__getitem__", [index], at);
       if (own) return own;
       if (object.sequenceValue) return itemOf(run, object.sequenceValue, index, at);
+      if (!object.type.isFromLibrary && !object.type.order.some((base) => base.builtin && base.name !== "object"))
+        return raise("TypeError", `'${typeName(object)}' object is not subscriptable`, at);
     }
   }
   return refuse(`'${typeName(object)}[${typeName(index)}]' is not supported`, at);
@@ -164,8 +166,16 @@ export function setItem(run: Evaluator, object: Value, given: Value, value: Valu
     if (index.kind === "dynamic") setInDict(run, object, index, value, at);
     else enter(object, index, value, at, run, true);
   } else if (!run.special(object, "__setitem__", [index, value], at)) {
-    if (object.kind === "instance" && !object.type.isFromLibrary)
-      raise("TypeError", `'${object.type.name}' object does not support item assignment`, at);
+    if (object.kind === "instance") {
+      const types = run.modules.get("types");
+      const proxy = types?.kind === "module" && object.type === types.cells.get("MappingProxyType");
+      if (proxy || !object.type.isFromLibrary)
+        raise(
+          "TypeError",
+          `'${proxy ? "mappingproxy" : object.type.name}' object does not support item assignment`,
+          at,
+        );
+    }
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
   }
 }

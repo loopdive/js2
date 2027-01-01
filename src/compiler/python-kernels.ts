@@ -5,12 +5,19 @@ import { placeFunctions, segmentsOf } from "../link/compiled-functions.js";
 import { HOST_KERNELS, PYTORCH } from "../shared/contracts/compiled-functions.js";
 import type { HostStub } from "../shared/contracts/host-stub.js";
 import type { ModuleHome } from "../frontend/addressed-module.js";
-import { Code, type CValue } from "../frontend/c/code.js";
+import { Code, type CValue } from "../../packages/frontend-c/src/code.js";
 import { COMPLEX_KERNELS } from "../stdlib/generated/python-complex.js";
-import { CModule, HOSTS } from "../frontend/c/module.js";
-import { cUnits } from "../frontend/c/program.js";
-import type { TranslationUnit } from "../frontend/c/syntax.js";
-import { type CType, DOUBLE, kindOf, type PointerType, type ScalarType, UNSIGNED } from "../frontend/c/types.js";
+import { CModule, HOSTS } from "../../packages/frontend-c/src/module.js";
+import { cUnits } from "../../packages/frontend-c/src/program.js";
+import type { TranslationUnit } from "../../packages/frontend-c/src/syntax.js";
+import {
+  type CType,
+  DOUBLE,
+  kindOf,
+  type PointerType,
+  type ScalarType,
+  UNSIGNED,
+} from "../../packages/frontend-c/src/types.js";
 import { irTypeOf } from "../frontend/machine-code.js";
 import type { CompileKernels, KernelImage, KernelOptions, Kernels } from "../frontend/python/staged/kernel-code.js";
 import type { ForeignCode } from "../frontend/python/code.js";

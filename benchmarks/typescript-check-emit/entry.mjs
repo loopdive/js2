@@ -5,7 +5,7 @@ export function __npmCompatStandaloneBenchmark(iterations, seed) {
   if (iterations === 0) return last.charCodeAt(seed);
   let length = 0;
   for (let i = 0; i < iterations; i++) {
-    last = run();
+    last = run(seed < 0);
     length += last.length;
   }
   return length;
