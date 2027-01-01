@@ -6,6 +6,7 @@
 // vector.
 
 import { ts } from "../../ts-api.js";
+import { readsSupplied } from "../analysis/arguments-alias.js";
 import { argumentElementKey, argumentsObjectOwner } from "../analysis/ast-scope.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
@@ -62,7 +63,7 @@ export function plannedArgumentRead(
   const args = frame?.indexed;
   if (!args || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== args.owner)
     return undefined;
-  const key = argumentElementKey(expr, args.owner);
+  const key = argumentElementKey(expr.expression, args.owner);
   return key === "computed" ? args.computed : key;
 }
 
@@ -187,12 +188,6 @@ function numberKeyRead(site: ArgumentRead, number: IrValueId, extrasVector: IrVa
   const { builder } = site.scope;
   const index = emitVecIndex(number, false, { builder });
   const position = builder.emitUnary("f64.convert_i32_s", index, irVal({ kind: "f64" }));
-  const supplied = builder.emitBinary(
-    "i32.and",
-    builder.emitBinary("i32.ge_s", index, i32Const(builder, 0), irBool()),
-    builder.emitBinary("f64.lt", position, count, irBool()),
-    irBool(),
-  );
   const formals = site.args.incoming.length;
   const suppliedAt = (formal: number): IrValueId => {
     if (formal === formals) {
@@ -207,6 +202,13 @@ function numberKeyRead(site: ArgumentRead, number: IrValueId, extrasVector: IrVa
       irDynamic(),
     );
   };
+  if (readsSupplied(site.expr)) return suppliedAt(0);
+  const supplied = builder.emitBinary(
+    "i32.and",
+    builder.emitBinary("i32.ge_s", index, i32Const(builder, 0), irBool()),
+    builder.emitBinary("f64.lt", position, count, irBool()),
+    irBool(),
+  );
   const propertyKey = () =>
     builder.emitBox(builder.emitDynToString(builder.emitBox(number, irDynamic(JS_TAG_IDS.NumberF64))), irDynamic());
   return builder.emitIfElseValue(
