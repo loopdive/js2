@@ -75,6 +75,9 @@ function ordinaryOwner(node: ts.Node): OrdinaryFunction | undefined {
   return undefined;
 }
 
+/** What is kept of an `IrUnsupportedError`: the error's own stack holds all that the functions on it had captured. */
+export type Refusal = Pick<IrUnsupportedError, "code" | "message">;
+
 /** Where each refusal was raised: the innermost node that was being lowered or legalized. */
 const origins = new WeakMap<IrUnsupportedError, ts.Node>();
 
@@ -119,7 +122,7 @@ export function abortBody(
 export class AbortBodies {
   /** (#9021) Whether what was refused throws an Error instead, so the realm holds the Error family. */
   readonly throwsErrors: boolean = false;
-  protected readonly refusals = new Map<ts.Node, IrUnsupportedError>();
+  protected readonly refusals = new Map<ts.Node, Refusal>();
   readonly #rows = new Map<ts.Node, AbortBodyRow>();
   readonly #sites: AbortSiteRow[] = [];
   /** (#7732) The ids of the program's shared sites, by reason. */
@@ -151,8 +154,8 @@ export class AbortBodies {
   }
 
   /** `owner` takes `error`. */
-  protected refuse(owner: ts.Node, error: IrUnsupportedError): void {
-    this.refusals.set(owner, error);
+  protected refuse(owner: ts.Node, { code, message }: Refusal): void {
+    this.refusals.set(owner, { code, message });
   }
 
   /**

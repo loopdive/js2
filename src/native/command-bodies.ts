@@ -26,7 +26,7 @@ interface Body {
 
 interface Snapshot {
   readonly shape: string;
-  readonly bodies: Body[];
+  readonly bodies: (Body | undefined)[];
   readonly library: ReadonlyMap<string, string>;
 }
 
@@ -53,6 +53,7 @@ function inputs(names: ModuleNames) {
   const shape = hash
     .update(
       JSON.stringify([
+        !!names.walks,
         globals.map((g) => [g.type, g.mutable]),
         types.map((_, i) => [names.convention(i), names.signatureMayThrow(i)]),
         functionTypes.map((_, i) => names.mayThrow(i)),
@@ -118,24 +119,25 @@ export function commandBodies(read: () => Uint8Array | undefined, write: (bytes:
     const { shape, code } = input;
     const saved = previous(read(), shape);
     const reader = new CodeReader(code);
-    const bodies: Body[] = [];
+    const bodies: Snapshot["bodies"] = [];
+    const functions: LlvmFunction[] = [];
     let hits = 0;
     reader.repeat((i) => {
       const bytes = reader.bytes(reader.u32());
       const index = i + names.module.imports.length;
-      const last = saved?.bodies[i];
-      if (last && matches(last, bytes, names, index)) {
-        bodies.push(last);
-        hits++;
-        return;
-      }
-      bodies.push(translate(names, lower, index, bytes));
+      let body = saved?.bodies[i];
+      const before = names.walks?.tables.length;
+      if (body && matches(body, bytes, names, index)) hits++;
+      else body = translate(names, lower, index, bytes);
+      functions.push(body.llvm);
+      // Earlier functions determine walk numbers. Rebuild owners and their tables together.
+      bodies.push(before === names.walks?.tables.length ? body : undefined);
     });
     // Keep a useful baseline across small edits instead of rewriting it for every build.
-    if (hits * 2 < bodies.length && bodies.reduce((n, b) => n + b.llvm.body.length, 0) <= MAX_BYTES) {
+    if (hits * 2 < bodies.length && functions.reduce((n, fn) => n + fn.body.length, 0) <= MAX_BYTES) {
       const bytes = serialize({ shape, bodies, library: snapshotLibrary(saved?.library) });
       if (bytes.length <= MAX_BYTES) write(bytes);
     }
-    return { functions: bodies.map((body) => body.llvm), library: saved?.library };
+    return { functions, library: saved?.library };
   };
 }

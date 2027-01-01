@@ -15,6 +15,7 @@ function checked(files, name, digest) {
 
 export function pythonStreams(archive, linesOf) {
   const files = JSON.parse(brotliDecompressSync(readFileSync(archive)).toString());
+  const os = checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546");
   const io = checked(files, "_pyio.py", "16449264684c4dbccf370e254c414b7234577097391d735a4a8bc22628f57eea");
   const pickle = checked(files, "pickle.py", "c9998751cf3b94536b4c2cffd6bb719fa1ee6027bd1bd37235d597c9ecf9f98c");
   const compat = checked(
@@ -50,10 +51,9 @@ export function pythonStreams(archive, linesOf) {
     "7728580177727fa3b295478cef4777a9d2a364c5cbd809efcea352db31144f85",
   );
   // Use the ordinary (non-contextvars) implementation. The compiler supplies
-  // the source frame, with no filesystem line cache or threaded interpreter.
+  // the source frame and resolves imported files from the virtual root.
   const section = (start, end) => extract(warnings, start, end);
-  const cache = checked(files, "linecache.py", "692daec68e2a419adf46bafc0eb2f8a2fb36c482183fa1ac47e00fec440f7d7e");
-  const lineCache = cache.slice(cache.indexOf("cache = {}"), cache.indexOf("def _getline_from_code"));
+  const lineCache = checked(files, "linecache.py", "692daec68e2a419adf46bafc0eb2f8a2fb36c482183fa1ac47e00fec440f7d7e");
   const warningCode = [
     section("__all__ =", "# Normally"),
     section("filters = []", "_lock ="),
@@ -134,6 +134,7 @@ export function pythonStreams(archive, linesOf) {
     "collections/__init__.py",
     "dbd563752a57c6633b7566b1e9c95bc8ea81df1a1d213b23f61c5335424e5af5",
   );
+  const functools = checked(files, "functools.py", "9db56d38172c4c9e689b21cc58c8538008b09d86b682faf4dd193b529cdd79d5");
   const contexts = checked(files, "contextlib.py", "c1e0d67b2007de11ae93cd36cf6faf38d9ab32656a832d592a49325eec579f96");
   const inspect = checked(files, "inspect.py", "9e9793a663928e98cb7b5e300a6fd7a747bb977641eec94c22a6074009aa6c46");
   function extract(text, start, end) {
@@ -180,6 +181,9 @@ export function pythonStreams(archive, linesOf) {
       source("AST_NODES", astNodes()),
       source("AST", checked(files, "ast.py", "5ea9a796353544bea0d706153516f04ef3d92be305d15a73238403837d77e34c")),
     ),
+    socket: generated(
+      source("SOCKET", checked(files, "socket.py", "873ff8912562c0375e75a7301024e61e878eef101b566dc0f3b6644c81874c8e")),
+    ),
     processes: generated(
       source("LOCALE", checked(files, "locale.py", "4a33108f9a3bbb8bc7a3923df0dfd7e7e13a89840e01d26e6460e4e3c173de18")),
       source(
@@ -192,14 +196,8 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     platform: generated(
-      source(
-        "FS_CODEC",
-        extract(
-          checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546"),
-          "def _fscodec():",
-          "# Supply spawn*()",
-        ),
-      ),
+      source("EXPORTS_LIST", extract(os, "def _get_exports_list(", "# Any new dependencies")),
+      source("FS_CODEC", extract(os, "def _fscodec():", "# Supply spawn*()")),
       source(
         "CLASS_HELPERS",
         extract(
@@ -223,6 +221,12 @@ export function pythonStreams(archive, linesOf) {
       source(
         "IMPORTLIB",
         checked(files, "importlib/__init__.py", "72b07de4133a7e39b2f6a7920465669aa04626f217e800779587bc0713fe002e"),
+      ),
+    ),
+    ipaddress: generated(
+      source(
+        "IPADDRESS",
+        checked(files, "ipaddress.py", "4cba28ab40dc34c685950535cf9adf6251bee5b63c82eed1f315d93853d4eaca"),
       ),
     ),
     imports: generated(
@@ -312,14 +316,8 @@ export function pythonStreams(archive, linesOf) {
       source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
     introspection: generated(
-      source(
-        "ORDERING",
-        extract(
-          checked(files, "functools.py", "9db56d38172c4c9e689b21cc58c8538008b09d86b682faf4dd193b529cdd79d5"),
-          "def _gt_from_lt(",
-          "try:",
-        ),
-      ),
+      source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
+      source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
       source(
         "SIGNAL_PY",
         checked(files, "signal.py", "0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a"),

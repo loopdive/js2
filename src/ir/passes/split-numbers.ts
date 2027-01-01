@@ -1,9 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { numberBoxes, numberJoins, numberSlots, THEN, type NumberJoin } from "../analysis/number-homes.js";
-import { isNeedlessShortcut, NUMBER_TEST, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
+import {
+  isNeedlessShortcut,
+  missedShortcut,
+  NUMBER_TEST,
+  testedAsNumbers,
+  type NumberTests,
+} from "../analysis/tested-numbers.js";
 import type { IrFunction, IrInstr, IrInstrIntrinsic, IrSlotDef, IrType } from "../core/nodes.js";
-import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
 import { Kind } from "../packed/codes.js";
 import { copyInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
@@ -264,15 +269,10 @@ class NumberSplitter {
         return;
       }
     }
-    if (isNeedlessShortcut(packed, instr, this.#parts)) this.#missShortcut(instr);
+    if (isNeedlessShortcut(packed, instr, this.#parts))
+      replaceInstruction(packed, instr, missedShortcut(packed.sources[instr]!));
     else this.#rewriteUses(instr, out);
     out.add(instr);
-  }
-
-  #missShortcut(shortcut: number): void {
-    const { result, resultType, site } = this.packed.sources[shortcut]!;
-    const value = { kind: "i32", value: I31_DIFFERENCE_MISS } as const;
-    replaceInstruction(this.packed, shortcut, { kind: "const", value, result, resultType, site });
   }
 
   #rewriteUses(instr: number, out: BufferWriter): void {

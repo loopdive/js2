@@ -24,16 +24,18 @@ export function installWarnings(run: Evaluator, module: ModuleObject, sources: R
   }
 }
 
-// Only source files already loaded by this evaluation are available.
+// A supplied filename can be relative to the import root, even after chdir.
+// Let CPython handle loaders and the writable guest filesystem in all other cases.
 export const LINECACHE =
   LINE_CACHE +
   `
+_update_file = updatecache
 def updatecache(filename, module_globals=None):
     if module_globals is not None and not isinstance(module_globals, dict):
         raise TypeError("module_globals must be a dict")
     source = _source(filename)
     if not source:
-        return []
+        return _update_file(filename, module_globals)
     lines = source.splitlines(True)
     if not lines[-1].endswith("\\n"):
         lines[-1] += "\\n"

@@ -16,6 +16,34 @@ EWOULDBLOCK = 6
 errorcode = {${names.map((name, i) => `${i + 1}: '${name}'`).join(", ")}}
 `;
 
+// CPython Objects/exceptions.c, excluding Windows-only codes. Resolve
+// names against the guest errno table instead of the host platform.
+const subclasses: Record<string, string> = {
+  BlockingIOError: "EAGAIN EALREADY EINPROGRESS",
+  BrokenPipeError: "ESHUTDOWN",
+  ChildProcessError: "ECHILD",
+  ConnectionAbortedError: "ECONNABORTED",
+  ConnectionRefusedError: "ECONNREFUSED",
+  ConnectionResetError: "ECONNRESET",
+  FileExistsError: "EEXIST",
+  FileNotFoundError: "ENOENT",
+  IsADirectoryError: "EISDIR",
+  NotADirectoryError: "ENOTDIR",
+  InterruptedError: "EINTR",
+  PermissionError: "EACCES EPERM ENOTCAPABLE",
+  ProcessLookupError: "ESRCH",
+  TimeoutError: "ETIMEDOUT",
+};
+export const ERRNO_TYPES = Object.entries(subclasses)
+  .flatMap(([cls, codes]) =>
+    codes.split(" ").map((code) => {
+      const n = names.indexOf(code) + 1;
+      if (!n) throw new Error("Missing guest errno " + code);
+      return n + ":" + cls;
+    }),
+  )
+  .join(",");
+
 /** os.strerror(0..76) in the pinned wasm32-wasi guest. */
 export const STRERROR = [
   "Success",

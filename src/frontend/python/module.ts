@@ -136,7 +136,11 @@ function receiverOf(
   definition: FunctionDefinition,
   [first]: readonly ValueType[],
 ): InstanceType | undefined {
-  return isMethod(name, definition) && first && isInstance(first) ? first : undefined;
+  if (!isMethod(name, definition) || definition.isStatic || !first) return undefined;
+  if (isInstance(first)) return first;
+  if (first === OBJECT) return undefined;
+  const [instance] = definition.parameters;
+  return refuse(`'${instance!.name}' is the instance and cannot be of type ${first}`, instance!);
 }
 
 export class PythonModule {

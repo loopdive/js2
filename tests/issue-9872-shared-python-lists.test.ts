@@ -267,6 +267,25 @@ export function disturb(): void { a[2] = 100; a.push(5); }`,
     };
     expect(await printed(files)).toEqual(["6"]);
   });
+
+  it("(#10852) two Python files can call the same TypeScript", async () => {
+    const files = {
+      "main.ts": `import { twice } from "./first.py";\nconsole.log(twice(2));`,
+      "first.py": `from .between import between
+def twice(x: float) -> float:
+    return between(x) * 2.0
+`,
+      "between.ts": `import { once } from "./second.py";\nexport function between(x: number): number { return once(x) + 0.5; }`,
+      "second.py": `from .held import add
+def once(x: float) -> float:
+    return add(x) + add(x)
+`,
+      "held.ts": `class Held { n: number; constructor(n: number) { this.n = n; } }
+const held = new Held(1);
+export function add(x: number): number { held.n += x; return held.n; }`,
+    };
+    expect(await printed(files)).toEqual(["17"]);
+  });
 });
 
 /** The body of a function, and the texts of exactly the arrays in it that are proven ones. */

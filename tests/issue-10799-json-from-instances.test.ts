@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10799: instances of classes are written as JSON as Node writes them, and stay what they were. */
-import { describe, expect, it } from "vitest";
-import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { compileDeferredModule, freshRealmOut } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { JSON_PUT as PUT, writesAsNode } from "./helpers/json-writer-agreement.js";
 
-const PUT = `
-  var out = "";
-  function put(f) { var t; try { t = JSON.stringify(f()); } catch (e) { t = e.name; } out += t + ";"; }
-`;
 const INSTANCES = `${PUT}
   class Point { constructor(x, y) { this.x = x; this.y = y; } norm() { return this.x + this.y; } get z() { return 9; } }
   class Named extends Point { constructor(x, name) { super(x, null); this.name = name; } }
@@ -86,27 +81,9 @@ const wide = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" 
 const WIDE = `(function (o) { ${wide} delete o.wide0; })({});`;
 
 describe.each(["wasmgc", "linear"] as const)("instances as JSON on %s", (backend) => {
-  const target = backend === "linear" ? "linear" : "standalone";
   it.each([
     ["in compact records", INSTANCES, "__compact_json"],
     ["in wide records", WIDE + INSTANCES, "__wide_json"],
     ["with other prototypes", PROTOTYPES, "plain-prototype"],
-  ])(
-    "writes them as Node does %s",
-    async (_name, source, writer) => {
-      const exported = `${source}
-export function size(): number { return out.length; }
-export function unit(i: number) { return out.charCodeAt(i); }`;
-      const compiled = await compileDeferredModule(exported, { target, backend, emitWat: true });
-      expect(compiled.wat).toContain(writer);
-      const { __module_init, size, unit } = instantiatePreparedArtifact(compiled).instance.exports as Record<
-        string,
-        (i?: number) => number
-      >;
-      __module_init!();
-      const out = Array.from({ length: size!() }, (_, i) => String.fromCharCode(unit!(i))).join("");
-      expect(out.split(";")).toEqual(freshRealmOut(source).split(";"));
-    },
-    120_000,
-  );
+  ])("writes them as Node does %s", (_name, source, writer) => writesAsNode(source, backend, writer), 120_000);
 });
