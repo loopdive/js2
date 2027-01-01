@@ -34,16 +34,20 @@ loaded by `import()`.
 ## Implementation Plan
 
 - `src/shared/import-calls.ts`: `importExpressions(source)` lists the `import()` calls of a file. `dynamic-imports.ts` had
-  that walk for itself and now uses it.
+  that walk for itself and now uses it, as does `module-graph.ts`.
 - `src/resolve/cjs-loader-graph.ts`: each file keeps the literal specifiers of its `import()` calls. When the graph of
   the declarations is complete, each of them adds its module in the same way as a declaration (`linkImport`, split from
   `linkImports`), but takes no part in the order in which startup loads CommonJS files. The IR path sees that the entry
   does not request such a module and defers it.
 - A project supplies a JSON file as one module, which an `import` declaration reaches with and without
-  `with { type: "json" }`. `import()` now does so too (`requestableTypesOf`).
+  `with { type: "json" }`. `import()` now does so too: `requestableTypesOf` is the one place that says it.
+- A file may `require` and `import()` one specifier, for which a package can have two files, and a CommonJS file two
+  modules. The required one then has a name of its own in that file.
+- A CommonJS entry is an ES module in the program, without the names that Node finds in its exports. Where a late module
+  imports the entry, it is loaded as any other CommonJS file.
 
-Left as it was: a computed specifier adds no files, which is the subject of #10270 (PR 10054), and a specifier that names
-no file is still reported.
+Left as it was: a computed specifier adds no files, which is the subject of #10270 (PR 10054). A specifier that names no
+file, or one of Node's own modules (`import("node:path")`), is still refused.
 
 ### Acceptance criteria
 

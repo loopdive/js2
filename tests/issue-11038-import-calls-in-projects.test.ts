@@ -34,7 +34,7 @@ const PACKAGE = {
   "node_modules/kit/package.json": `{ "name": "kit", "exports": { "import": "./kit.mjs", "require": "./kit.cjs" } }`,
   "node_modules/kit/kit.mjs": `import "./order.mjs"; console.log("kit runs"); export const two = 2;`,
   "node_modules/kit/order.mjs": `console.log("first its import");`,
-  "node_modules/kit/kit.cjs": `throw new Error("the wrong one");`,
+  "node_modules/kit/kit.cjs": `exports.two = "two";`,
 };
 
 describe("#11038 import() in a project", () => {
@@ -70,11 +70,19 @@ console.log(kit.two, common.default.three, common.three, data.default.n);`,
       ...PACKAGE,
     }));
 
+  it("finds the names of a CommonJS entry", () =>
+    printsAsNode({
+      "main.cjs": `exports.hi = "hi"; import("./other.mjs"); import("./main.cjs").then((m) => console.log(m.hi));`,
+      "other.mjs": `import entry, * as all from "./main.cjs"; console.log(entry.hi, Object.keys(all).join());`,
+    }));
+
   it("is there in a CommonJS file", () =>
     printsAsNode({
       "main.cjs": `
 const { load } = require("./load.cjs");
-console.log("start");
+const required = require("kit");
+console.log("start", required.two);
+import("kit").then((kit) => console.log("main", kit.two));
 load().then((kit) => console.log(kit.two));`,
       "load.cjs": `
 const common = require("./common.cjs");

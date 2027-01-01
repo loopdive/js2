@@ -14,7 +14,7 @@ import { suspendsAtAwait } from "../ir/async/generator-selection.js";
 import { isResolvedBinding } from "../ir/modules/export-resolution.js";
 import { exportsOf, type ImportBinding } from "../ir/modules/resolve-export.js";
 import { parseModule } from "../resolve/module-specifiers.js";
-import { isImportExpression } from "../shared/import-calls.js";
+import { importExpressions, literalSpecifier } from "../shared/import-calls.js";
 import { boundIdentifiers } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
@@ -83,15 +83,10 @@ function requestsOf({ file, source }: Omit<ProgramModule, "requests">, find: Fin
 function assertRunsAtOnce({ file, source }: ProgramModule, find: FindModule): void {
   if (!/\b(?:await|import)\b/.test(source.text)) return;
   if (suspendsAtAwait(source)) throw new NotLinkable(`${file} awaits at its top level`);
-  const visit = (node: ts.Node): void => {
-    if (isImportExpression(node)) {
-      const [specifier] = node.arguments;
-      if (!specifier || !ts.isStringLiteralLike(specifier) || find(specifier))
-        throw new NotLinkable(`${file} loads a module by import()`);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
+  for (const call of importExpressions(source)) {
+    const specifier = literalSpecifier(call);
+    if (!specifier || find(specifier)) throw new NotLinkable(`${file} loads a module by import()`);
+  }
 }
 
 /** The imports and the declarations of values in the scope of `module` itself, by name. */

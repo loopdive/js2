@@ -34,11 +34,14 @@ export const isJsonFileModule = (name: string): boolean => /\.json(\.ts|\.__impo
 export const moduleTypeOf = (name: string): ModuleType | undefined => SUFFIX.exec(name)?.[1] as ModuleType | undefined;
 
 /**
- * The types an `import()` may ask for to get the module, "" for none. A project's JSON file answers with and without its
- * type, as it does to an `import` declaration.
+ * The types an import may ask for to get the module, "" for none. A project's JSON file answers with and
+ * without its type.
  */
 export const requestableTypesOf = (name: string): readonly (ModuleType | "")[] =>
   isJsonFileModule(name) ? ["", "json"] : [moduleTypeOf(name) ?? ""];
+
+export const answersType = (name: string, type: ModuleType | "javascript"): boolean =>
+  requestableTypesOf(name).includes(type === "javascript" ? "" : type);
 
 /** The file a module's name stands for. */
 export const moduleFile = (name: string): string => name.replace(SUFFIX, "");
