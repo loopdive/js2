@@ -17,6 +17,12 @@ export function stableFunctionNames({ functionTypes, names }: NativeModule): str
   });
 }
 
+/** Names a global by its number, for modules whose globals have the same ones. */
+export const numberedGlobalNames: Pick<StableGlobalNames, "of" | "usedBy"> = {
+  of: (global) => `@global${global}`,
+  usedBy: (_user, global) => `@global${global}`,
+};
+
 /** Names a global after the first function that uses it. Functions have to ask in their order. */
 export class StableGlobalNames {
   readonly #functions: readonly string[];

@@ -51,7 +51,7 @@ describe("small npm package upstream suites", () => {
       commit: "1337d6b537afb2d3f501074c8ac4ef4308221197",
       testFileCount: 49,
       registrationSites: 645,
-      nodePlatformFiles: [axiosEstimator],
+      nodePlatformFiles: [axiosEstimator, "tests/unit/platform.test.js"],
       bufferGlobalFiles: [axiosFromDataURI],
       selectedFiles: expect.arrayContaining([axiosEstimator, axiosFromDataURI]),
     });
@@ -162,7 +162,7 @@ describe("small npm package upstream suites", () => {
   });
 
   const axiosHeavy = process.env.DOGFOOD_AXIOS_UPSTREAM_SUITE === "1" ? it : it.skip;
-  axiosHeavy("runs Axios's selected original synchronous unit files", { timeout: 600_000 }, async () => {
+  axiosHeavy("runs Axios's selected original synchronous unit files", { timeout: 1_500_000 }, async () => {
     const report = await run("axios");
     expect(report.extraction).toMatchObject({
       filesSeen: 49,

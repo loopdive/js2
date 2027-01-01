@@ -25,7 +25,8 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
-import { PROCESS } from "./module-names.js";
+import { CONSOLE, PROCESS } from "./module-names.js";
+import { withConsoleAsNeeded } from "./node-console.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
@@ -61,6 +62,7 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
   { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
+  { name: CONSOLE, id: CONSOLE, statement: `import ${CONSOLE} from` },
 ];
 
 const TIMERS = ["setImmediate", "setInterval", "setTimeout"] as const;
@@ -156,7 +158,9 @@ function nodeImports(
   const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
     const isRead = files[name]!.includes(global) && readsGlobal(source, global);
     if (!isRead && !ofGlobalObject.has(global)) return [];
-    const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
+    // `console` is one object, of which nothing can be left out.
+    const members =
+      id === CONSOLE ? "all" : member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
     if (members === undefined) return [];
     const taking = { source, id, members, whole: false, typeOnly: false };
     return [
@@ -242,8 +246,11 @@ const readEmitterMethods = (files: ProgramFiles["files"]): ReadonlySet<string> =
  */
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
+/** The files with code. Data names no module, and the parser takes the loader of a `.json` file for broken JSON. */
 const sourcesOf = (files: ProgramFiles["files"]): readonly ts.SourceFile[] =>
-  Object.entries(files).map(([name, text]) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
+  Object.entries(files)
+    .filter(([name]) => !name.endsWith(".json"))
+    .map(([name, text]) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
 
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
 export function joinNodeModules(program: ProgramFiles, options: NodeImportOptions = {}): ProgramFiles {
@@ -260,8 +267,11 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const mayUseAlias = options.isForNode === true && words.has("global");
   const vm = withScriptsVm(
-    Object.keys(program.files).flatMap((file) =>
-      nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+    withConsoleAsNeeded(
+      Object.keys(program.files).flatMap((file) =>
+        nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+      ),
+      Object.values(program.files),
     ),
   );
   if ("what" in vm) {
@@ -307,7 +317,8 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   // One side effect per realm, not a local const. A write through one spelling must be seen through the other.
   const alias = taken.has("global");
   if (alias) standalone("global", "globalThis.global = globalThis; export {};");
-  const http = compiled ? undefined : uses.get(HTTP);
+  // The lean server waits for connections through the system.
+  const http = isCommand && !compiled ? uses.get(HTTP) : undefined;
   const sources = http ? sourcesOf(program.files) : [];
   if (http && isLeanEnough(http, uses.keys(), sources)) {
     const hasNodesBuffer = taken.get(BUFFER)?.ofGlobalObject || !isLeanBufferEnough(uses, sources);

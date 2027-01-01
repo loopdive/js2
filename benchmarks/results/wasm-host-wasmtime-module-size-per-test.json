@@ -65,7 +65,7 @@
   {
     "name": "Linear memory",
     "path": "array-sum",
-    "value": 469,
+    "value": 491,
     "label": "0.5 kB",
     "jsUs": 143
   },
@@ -93,8 +93,8 @@
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 11300,
-    "label": "11.3 kB",
+    "value": 11246,
+    "label": "11.2 kB",
     "jsUs": 238
   },
   {
