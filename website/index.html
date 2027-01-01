@@ -3021,6 +3021,27 @@ match (value) {
 
       <hr class="divider" />
 
+      <section class="section-pad" id="npm-compatibility">
+        <div class="intro">
+          <h2>npm packages.</h2>
+          <p>
+            js2 compiles packages as published on npm and runs their own tests against the result. These are the most
+            popular ones we test, with their speed relative to Node.js.
+          </p>
+        </div>
+        <npm-compat-chart
+          src="./benchmarks/results/npm-compat.json"
+          parents-src="./npm-package-parents.json"
+          view="summary"
+          limit="8"
+        ></npm-compat-chart>
+        <div class="compatibility-report-actions">
+          <a class="btn-outline" href="./npm-compat.html">All tested packages</a>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="node-compatibility">
         <div class="intro">
           <h2>Node.js compatibility.</h2>
@@ -3664,6 +3685,7 @@ document.querySelector("#account"); // null
     <script type="module" src="./components/t262-charts.js"></script>
     <script type="module" src="./components/benchmark-speeds.js"></script>
     <script src="./components/trend-chart.js"></script>
+    <script type="module" src="./components/npm-compat-chart.js"></script>
     <script type="module" src="./components/node-module-rates.js"></script>
     <script type="module" src="./components/node-test-results.js"></script>
     <script type="module" src="./components/t262-conformance-trend.js"></script>

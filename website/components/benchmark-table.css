@@ -50,6 +50,23 @@ tbody th.program {
   overflow-wrap: anywhere;
 }
 
+/* Tests */
+.tests {
+  width: 168px;
+}
+tbody td.tests {
+  vertical-align: top;
+  padding-top: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.pass {
+  color: #87ddc0;
+}
+.fail,
+.note.fail {
+  color: #ffae91;
+}
+
 /* Headings */
 .head {
   padding-bottom: 6px;
@@ -96,7 +113,7 @@ a {
   text-decoration: none;
   cursor: pointer;
 }
-button::after {
+tbody button::after {
   content: "";
   display: inline-block;
   width: 6px;
@@ -106,7 +123,7 @@ button::after {
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
-button[aria-expanded="true"]::after {
+tbody button[aria-expanded="true"]::after {
   margin-bottom: 0;
   transform: rotate(-135deg);
 }
@@ -114,7 +131,7 @@ a::after {
   content: "\00a0↓";
   color: var(--fg-faint);
 }
-button:hover::after {
+tbody button:hover::after {
   border-color: var(--fg);
 }
 a:hover::after {
@@ -238,6 +255,39 @@ pre {
   line-height: 1.7;
   color: var(--fg-soft);
 }
+.parts dl {
+  display: grid;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 8px 20px;
+}
+.parts dt {
+  color: var(--fg-faint);
+}
+.parts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg-soft);
+}
+.links,
+.links npm-package-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+.lines span {
+  display: block;
+}
+.detail a {
+  text-decoration: underline;
+  text-decoration-color: var(--fg-faint);
+  text-underline-offset: 3px;
+}
+.detail a::after {
+  content: none;
+}
 .message {
   margin: 0;
   color: var(--fg-faint);
@@ -265,6 +315,7 @@ pre {
     padding: 12px 0;
   }
   .program,
+  tbody td.tests,
   td.build,
   .problem,
   .detail {
@@ -277,7 +328,22 @@ pre {
   td.build {
     padding-bottom: 0;
   }
+  tbody td.tests {
+    padding: 0 0 8px;
+  }
+  td.tests .note {
+    display: inline;
+    margin-left: 10px;
+  }
+  .parts dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .parts dd {
+    margin-bottom: 10px;
+  }
   .head.build,
+  .head.tests,
   .head.trend {
     display: none;
   }

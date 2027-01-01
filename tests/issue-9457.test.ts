@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { barLength, speedBar, SPEED_TINTS } from "../website/components/benchmark-bar.js";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
-const CHARTS = ["benchmark-speeds.js", "benchmark-table.js"];
+const CHARTS = ["benchmark-speeds.js", "benchmark-table.js", "npm-compat-chart.js"];
 const imports = (file: string): string[] => {
   const direct = [...read(`website/components/${file}`).matchAll(/^import .* from "\.\/(.+)";$/gm)].map(
     ([, name]) => name,
