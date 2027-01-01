@@ -49,17 +49,21 @@ library case. Quality criterion: no second partition, cache or clang call for li
 
 ## Results
 
-2027-01-01, a cloud box with four cores, clang 18, Node 25.9, on the branch of #10806. Warm cache, seconds to build and
-milliseconds for the best run, whole program against library:
+2027-01-01, a cloud box with four cores, clang 18, Node 25.9, main of that day with #10806. One build each, in seconds, and
+the best run in milliseconds. "After an edit" changes one name; the caches have the program's other parts.
 
-| program | build whole | build on library | run whole | run on library |
-| --- | --- | --- | --- | --- |
-| prints one object | 13.3 | 6.0 to 8.0 | | |
-| richards | 14.3 | 7.3 | 0.058 | 0.074 |
-| deltablue | 16.5 | 14.5 | 0.176 | 0.212 |
-| raytrace | 17.1 | 19.7 | 0.312 | 0.547 |
+| program | new: whole | new: library | after an edit: whole | after an edit: library | run: whole | run: library |
+| --- | --- | --- | --- | --- | --- | --- |
+| prints one object | 13.3 | 6.0 to 8.0 | 13.1 | 7.7 | | |
+| richards | 14.5 | 14.8 | 8.2 | 7.3 | 0.059 | 0.073 |
+| deltablue | 15.8 | 21.6 | 9.6 | 14.8 | 0.160 | 0.208 |
+| raytrace | 16.8 | 21.7 | 9.9 | 15.1 | 0.312 | 0.540 |
 
-The first build of all takes 98 s. 60 programs of the tests and of our own print what Node prints.
+So the option pays for small programs that print objects, and not for larger ones. The first build of all takes 96 s. 60
+programs of the tests and of our own print what Node prints.
+
+Repaired on the way: `--native -O0 --package-link static` left out the library without the linker adding it, when packages
+could not be linked. And a clang that is found under another name than `clang` or `CC` keeps its objects too.
 
 ## What is left
 

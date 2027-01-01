@@ -132,9 +132,10 @@ command that uses more of Node on a library (see `--cache-dir`).
 
 On Linux, `--native --library-link static --cache-dir <dir>` makes an optimized executable on
 libraries that clang compiled once: after the first build, which takes one to two minutes longer, a
-small program builds in about half the time, a larger one sometimes in no less. Binaryen does not
-run, and functions of the program are not optimized together with those of the library. Three
-Octane programs ran 1.2 to 1.75 times as long as compiled whole. With
+small program that prints objects builds in about 60 % of the time. Larger programs, such as those of
+Octane, mostly take longer to build than without the option. Binaryen does not run, and functions of the
+program are not optimized together with those of the library: three Octane programs ran 1.25 to 1.75
+times as long as compiled whole. With
 `--native-webgpu`, `--train` or a profile the program is compiled as without the option.
 
 ### `--package-link <whole-program|static>`
