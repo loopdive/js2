@@ -29,7 +29,7 @@ export function bitResult(op: BitOperator, a: bigint, b: bigint, at: Node): bigi
 }
 
 function floorDiv(a: bigint, b: bigint, mod: boolean, at: Node): bigint {
-  if (!b) return raise("ZeroDivisionError", mod ? "integer modulo by zero" : "integer division or modulo by zero", at);
+  if (!b) return raise("ZeroDivisionError", "division by zero", at);
   const rest = a % b;
   const adjust = rest !== 0n && rest < 0n !== b < 0n;
   return mod ? (adjust ? rest + b : rest) : a / b - (adjust ? 1n : 0n);

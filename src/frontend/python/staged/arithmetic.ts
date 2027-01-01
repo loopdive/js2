@@ -43,7 +43,7 @@ export function calculatedNow(
     case "@":
       return raise("TypeError", `unsupported operand type(s) for @: '${one.kind}' and '${two.kind}'`, at);
   }
-  if (right === 0) return raise("ZeroDivisionError", BY_ZERO[operator][isFloat ? 0 : 1], at);
+  if (right === 0) return raise("ZeroDivisionError", "division by zero", at);
   if (operator === "/") return float(left / right);
   const remainder = left % right;
   const isOther = remainder !== 0 && remainder < 0 !== right < 0;
@@ -67,13 +67,6 @@ function combined(operator: BitOperator, one: NumberConstant, two: NumberConstan
   // Unlike a sum, it surely is no rounded one.
   return value === MOST ? int(Number(MOST)) : exact(Number(value), at);
 }
-
-/** As the prelude raises them: for floats, and for integers. */
-const BY_ZERO = {
-  "/": ["float division by zero", "division by zero"],
-  "//": ["float floor division by zero", "integer division or modulo by zero"],
-  "%": ["float modulo by zero", "integer modulo by zero"],
-} as const;
 
 /** A zero takes the sign of `like`. */
 const withSign = (value: number, like: number): number =>

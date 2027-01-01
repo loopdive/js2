@@ -237,8 +237,9 @@ export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string)
         }
         break;
       }
-      if (run.builtins.get(value.name) === value) return str("<class '" + value.name + "'>");
       const module = value.find("__module__");
+      if (run.builtins.get(value.name) === value || (module?.kind === "str" && module.value === "builtins"))
+        return str("<class '" + value.name + "'>");
       if (module?.kind === "str") return str(`<class '${module.value}.${value.name}'>`);
       if (!value.isFromLibrary) return str(`<class '__main__.${value.name}'>`);
       break;

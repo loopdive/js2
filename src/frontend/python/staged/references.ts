@@ -18,14 +18,17 @@ export function rootsOf(run: Evaluator): References {
   return refs;
 }
 
-/** Ordinary statements have tracked operands. Between statements only a bare
- * yield retains just locals. Loops and managers can own additional operands. */
-function localsOnly(body: readonly Statement[], point: Node): boolean {
-  // A with body keeps the exit methods tracked by its machine. A loop
-  // iterator or a pending expression still requires a conservative answer.
-  return body.some(
-    (stmt) => stmt === point || ((stmt.kind === "try" || stmt.kind === "with") && localsOnly(stmt.body, point)),
-  );
+/** A standalone yield leaves no pending expression. Active loop iterators
+ * and context manager exits are tracked explicitly on the machine. */
+function trackedStack(body: readonly Statement[], point: Node): boolean {
+  return body.some((stmt) => {
+    if (stmt === point) return true;
+    if (stmt.kind === "if") return trackedStack(stmt.then, point) || trackedStack(stmt.otherwise, point);
+    return (
+      (stmt.kind === "try" || stmt.kind === "with" || stmt.kind === "for" || stmt.kind === "while") &&
+      trackedStack(stmt.body, point)
+    );
+  });
 }
 
 /** Trace the roots iteratively so cycles and deeply nested tuples are safe. */
@@ -148,14 +151,14 @@ export class References {
         else {
           const machine = machineOf(value);
           if (machine?.finished) break;
-          const point = machine?.running ? machine.scope?.statement : machine?.bareYield;
+          const point = machine?.running ? machine.scope?.statement : machine?.standaloneYield;
           if (
             !machine?.scope ||
-            ((machine.running || machine.started) && !(point && machine.fn && localsOnly(machine.fn.body, point)))
+            ((machine.running || machine.started) && !(point && machine.fn && trackedStack(machine.fn.body, point)))
           )
             this.uncertain = true;
           else {
-            this.keep(machine.fn, ...machine.exits);
+            this.keep(machine.fn, ...machine.retained);
             this.cells(machine.scope.cells);
           }
         }

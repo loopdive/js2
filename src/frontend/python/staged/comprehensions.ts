@@ -2,35 +2,24 @@
 /** `[element for target in values if condition]`, and the same for a dict, a set and a generator. */
 import { asyncExpression, suspends } from "./resumable.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
-import type { Expression, ExpressionOf, Node } from "../syntax.js";
+import type { Expression, ExpressionOf, Statement } from "../syntax.js";
 import { branched } from "./branches.js";
 import { enter } from "./dicts.js";
 import { Ended, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, truthOf } from "./expressions.js";
+import { generatorOf } from "./generators.js";
 import { hasLaterCount, iteratorOf, knownLength, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
 import { overValues } from "./loops.js";
 import { isKnownTrue } from "./operators.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
-import {
-  bool,
-  Cells,
-  DictObject,
-  int,
-  IteratorObject,
-  ListObject,
-  NONE,
-  tuple,
-  type Tuple,
-  type Value,
-} from "./values.js";
+import { Cells, DictObject, FunctionObject, ListObject, NONE, tuple, type Tuple, type Value } from "./values.js";
 
 type Comprehension = ExpressionOf<"comprehension">;
 
 export function comprehended(run: Evaluator, outer: Scope, at: Comprehension): Value {
-  const scope = new Scope(new Cells(), outer.inside, outer.module);
   const [{ iterable }] = at.clauses as [Comprehension["clauses"][number]];
   const given = evaluate(run, outer, iterable);
   if (suspends(at)) {
@@ -38,7 +27,8 @@ export function comprehended(run: Evaluator, outer: Scope, at: Comprehension): V
     return refuse("asynchronous comprehension outside async function", at);
   }
   const values = given.kind === "range" || hasLaterCount(given) ? given : iteratorOf(run, given, iterable);
-  if (at.result === "generator") return generated(run, scope, at, values);
+  if (at.result === "generator") return generated(run, outer, at, values);
+  const scope = new Scope(new Cells(), outer.inside, outer.module);
   const elements = collected(run, scope, at, values);
   if (at.result === "list") return elements;
   const made = new DictObject(at.key ? "dict" : "set");
@@ -72,7 +62,10 @@ function collected(run: Evaluator, scope: Scope, at: Comprehension, outermost: V
     };
     const pass = (value: Value): undefined => {
       assign(run, scope, target, value);
-      where(run, scope, conditions, element, fromNowOnLater);
+      // In an interactive frame the filters run now, without residual branches.
+      if (run.live) {
+        if (conditions.every((test) => isKnownTrue(run, evaluate(run, scope, test), test))) element();
+      } else where(run, scope, conditions, element, fromNowOnLater);
     };
     /** The first element once more, without a trace. */
     const tryFirst = (first: Value): void => {
@@ -136,46 +129,44 @@ function where(
   );
 }
 
-/** The elements, each made when it is asked for, because the program can stop asking. */
-function generated(run: Evaluator, scope: Scope, at: Comprehension, outermost: Value): IteratorObject {
-  const isLater = hasLaterCount(outermost);
-  // The iterators of the clauses that run, by their number, and that of the innermost one: none has ended it.
-  const state = new Cells([
-    ["depth", int(0)],
-    ["isNew", bool(true)],
-  ]);
-  if (!isLater) state.set("0", iteratorOf(run, outermost, at.clauses[0]!.iterable));
-  const last = at.clauses.length - 1;
-  const goTo = (depth: number): void => run.heap.set(state, "depth", int(depth));
-  const next = (node: Node): Value | undefined => {
-    const start = state.get("depth")!;
-    if (start.kind !== "int") return refuse("the position of this generator is known only at run time", node);
-    let depth = start.value;
-    if (isLater && depth >= 0) return refuse("a generator over values known only at run time", node);
-    run.heap.set(state, "isNew", bool(false));
-    while (depth >= 0) {
-      const { target, conditions } = at.clauses[depth]!;
-      const value = (state.get(String(depth)) as IteratorObject).next(at.clauses[depth]!.iterable);
-      if (!value) {
-        goTo(--depth);
-        continue;
-      }
-      assign(run, scope, target, value);
-      if (!conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition))) continue;
-      if (depth === last) return evaluate(run, scope, at.element);
-      const { iterable } = at.clauses[depth + 1]!;
-      goTo(++depth);
-      run.heap.set(state, String(depth), iteratorOf(run, evaluate(run, scope, iterable), iterable));
-    }
-    return undefined;
-  };
-  const all = (node: Node): ListObject => {
-    const isNew = state.get("isNew")!;
-    if (isNew.kind !== "bool" || !isNew.value) return new ListObject([...valuesOf(elements, node)]);
-    run.heap.set(state, "isNew", bool(false));
-    goTo(-1);
-    return collected(run, scope, at, outermost);
-  };
-  const elements: IteratorObject = new IteratorObject("generator", next, undefined, all);
-  return elements;
+/** The iterator in .0 is bound now. Every later clause belongs to the suspended frame. */
+const bodies = new WeakMap<Comprehension, Statement[]>();
+function generatorBody(at: Comprehension): Statement[] {
+  const prior = bodies.get(at);
+  if (prior) return prior;
+  const { element, position } = at;
+  let body: Statement[] = [
+    { kind: "expression", position, value: { kind: "yield", value: element, position, isFrom: false } },
+  ];
+  for (let i = at.clauses.length - 1; i >= 0; i--) {
+    const { target, iterable, conditions } = at.clauses[i]!;
+    for (const condition of [...conditions].reverse())
+      body = [{ kind: "if", condition, then: body, otherwise: [], position: condition.position }];
+    const source: Expression = i ? iterable : { kind: "name", name: ".0", position: iterable.position };
+    body = [{ kind: "for", target, iterable: source, body, otherwise: [], position: target.position }];
+  }
+  bodies.set(at, body);
+  return body;
+}
+
+function generated(run: Evaluator, outer: Scope, at: Comprehension, values: Value): Value {
+  const param = { name: ".0", position: at.position, annotation: undefined, standard: undefined };
+  const fn = new FunctionObject(
+    "<genexpr>",
+    [param],
+    new Map(),
+    generatorBody(at),
+    outer.inside,
+    at,
+    outer.qualified("<genexpr>"),
+  );
+  const source = hasLaterCount(values) ? values : iteratorOf(run, values, at.clauses[0]!.iterable);
+  const scope = new Scope(new Cells([[param.name, source]]), outer.inside, outer.module, {
+    callee: fn,
+    self: undefined,
+  });
+  return generatorOf(run, scope, fn, (node, step) => run.within(fn, node, step), {
+    collect: () => collected(run, scope, at, values),
+    freshTuple: at.element.kind === "tuple" && at.element.elements.length > 0,
+  });
 }
