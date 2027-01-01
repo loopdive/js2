@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { compileProject } from "../src/index.js";
-import { isLeanEnough, readsBuffers } from "../src/node-library/lean-http.js";
+import { providedModule } from "../src/ir-option/system-program.js";
+import { joinNodeModules } from "../src/node-library/module-files.js";
+import { moduleFile } from "../src/shared/contracts/node-library-files.js";
 import { resolveProject } from "../src/project-resolution.js";
 import { compileProjectApart } from "./helpers/child-compile.js";
 import { printed } from "./helpers/commands-with-threads.js";
@@ -509,11 +511,14 @@ it("keeps module records compatible with the compact HTTP server", () => {
     'const {createServer} = require("node:http"); console.log(module.parent, module.children.length);',
   );
   const { program } = resolveProject(file, options);
-  const check = (files: Record<string, string>) => isLeanEnough(new Set(["createServer"]), ["http"], files);
-  const files = { ...program.files, "./lib/bad.json": "{" };
-  expect(check(files)).toBe(true);
-  expect(readsBuffers(files)).toBe(false);
-  expect(check({ ...program.files, "./other.js": "response.writable;" })).toBe(false);
+  const linked = (extra: Record<string, string>) =>
+    Object.keys(
+      joinNodeModules({ ...program, files: { ...program.files, ...extra } }, { provided: providedModule }).files,
+    );
+  const files = linked({ "./lib/bad.json": "{" });
+  expect(files).toContain(moduleFile("lean/http"));
+  expect(files).toContain(moduleFile("lean/buffer"));
+  expect(linked({ "./other.js": "response.writable;" })).not.toContain(moduleFile("lean/http"));
 });
 
 it("keeps native addons and blocked package exports distinct from missing files", () => {
