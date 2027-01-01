@@ -2,7 +2,7 @@
 /** Truth, comparisons and operators between any two values. */
 import { isSetOperation, setOperation, setPayload } from "./sets.js";
 import { exactRange, rangeKey } from "./ranges.js";
-import { MAX_SSIZE } from "./indices.js";
+import { lettersOf, MAX_SSIZE } from "./indices.js";
 import { SPECIAL } from "./special-names.js";
 import { sameObject } from "./identity.js";
 import { refuse } from "../diagnostics.js";
@@ -606,7 +606,7 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "bytes":
       return int(value.value.length);
     case "str":
-      return int([...value.value].length);
+      return int(lettersOf(value).length);
     case "tuple":
       return int(value.items.length);
     case "list": {

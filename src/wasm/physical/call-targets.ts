@@ -3,6 +3,7 @@
 import { isTailCall, walkInstructionDag } from "../model/instruction-walk.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { lookAtBody } from "./stored-body.js";
 import { importCount, physicalFunctionIndex } from "./validate-module.js";
 
 /** The places of a program's own functions. Around them are those of a library, whose code is not at hand. */
@@ -31,8 +32,9 @@ export function callsOf(program: CallingProgram): Calls {
   const imports = importCount(program, "func");
   const all = new Map([[VALUES, valuesOf(program)]]);
   const tail = new Map<number, Set<number>>();
-  program.functions.forEach(({ body }, position) => {
+  program.functions.forEach((fn, position) => {
     if (!isOwn(program, position)) return;
+    const body = lookAtBody(fn);
     all.set(imports + position, callsIn(program, body));
     const replacing = callsIn(program, body, isTailCall);
     if (replacing.size) tail.set(imports + position, replacing);
@@ -85,7 +87,7 @@ function valuesOf(program: CallingProgram): Set<number> {
     walkInstructionDag(body, (instr) => {
       if (instr.op === "function.value") values.add(nodeOf(program, physicalFunctionIndex(program, instr.function)));
     });
-  for (const { body } of program.functions) collect(body);
+  for (const fn of program.functions) collect(lookAtBody(fn));
   for (const { init } of program.globals) collect(init);
   for (const { funcIndices } of program.elements)
     for (const each of funcIndices) values.add(nodeOf(program, physicalFunctionIndex(program, each)));
