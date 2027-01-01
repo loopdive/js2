@@ -441,7 +441,17 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
   if (container.kind === "instance" && container.sequenceValue && !container.type.find("__contains__"))
     container = container.sequenceValue;
   if (container.kind === "str" && value.kind === "instance" && value.strValue) value = value.strValue;
-  if (container.kind === "none") return raise("TypeError", "argument of type 'NoneType' is not iterable", at);
+  if (
+    container.kind === "none" ||
+    container.kind === "builtin" ||
+    container.kind === "wide" ||
+    (isScalar(container) && typeName(container) !== "str") ||
+    isComplex(container)
+  ) {
+    const name =
+      container.kind === "builtin" ? (isType(container) ? "type" : "builtin_function_or_method") : typeName(container);
+    return raise("TypeError", "argument of type '" + name + "' is not a container or iterable", at);
+  }
   if (container.kind === "dict" || isSet(container)) {
     if (value.kind === "dynamic") return hasKey(run, container, value, at);
     return bool(container.cells.has(container.kind === "dict" ? keyName(value, at) : memberName(value, at)));

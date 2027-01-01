@@ -22,7 +22,7 @@ import { ATOMIC_FENCE, EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
 import { ATOMIC_OPERATIONS, atomicAccess } from "./atomic-operations.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
-import type { LlvmFunction } from "./llvm-definitions.js";
+import { type LlvmFunction, outlined } from "./llvm-definitions.js";
 import type { Cell, Lines, Machine } from "./machine.js";
 import { checkedCallee, tableEntry } from "./native-machine.js";
 import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
@@ -471,7 +471,7 @@ class FunctionTranslation {
     }
     const own = given(signature, operands, this.#machine.handed);
     own.lines.forEach((line) => this.#emit(line));
-    const inline = this.#names.inlineSites?.has(this.#code.pos) ? " alwaysinline" : "";
+    const inline = this.#names.inlineSites?.has(this.#code.pos) && !outlined(callee) ? " alwaysinline" : "";
     const call = `call ${convention} ${type} ${callee}(${own.text})${inline}`;
     let result = "";
     if (results.length) result = this.#define(call);
@@ -488,12 +488,8 @@ class FunctionTranslation {
   }
   #direct(tail: boolean): void {
     const index = this.#code.u32();
-    this.#call(
-      this.#names.module.functionTypes[index]!,
-      this.#names.functionName(index),
-      this.#names.mayThrow(index),
-      tail,
-    );
+    const names = this.#names;
+    this.#call(names.module.functionTypes[index]!, names.functionName(index), names.mayThrow(index), tail);
   }
   #indirect(tail: boolean): void {
     const type = this.#code.u32();

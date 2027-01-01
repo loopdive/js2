@@ -104,12 +104,17 @@ const isOnlyFunction = ({ types, open }: Known): boolean => !open && types.size 
 
 const JOIN = "Array.prototype.join";
 
+const sortsTexts = (path: string, { listed, more }: Arguments): boolean =>
+  SORTS.test(path) && listed.length === 0 && !more;
+
 /**
  * (#9979) What the built-in function at `path` makes a text of as an operator does: each element, also one that a
  * prototype has where the array has a hole.
  */
-export const joinedBy = (path: string, self: Known): Known =>
-  path === JOIN ? join(...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed()))) : NONE;
+export const joinedBy = (path: string, self: Known, args: Arguments): Known =>
+  path === JOIN || sortsTexts(path, args)
+    ? join(...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())))
+    : NONE;
 
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
@@ -129,7 +134,7 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // (#10028) It takes the numbers of a typed array as they are.
   if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
   const like = asOfArray(path);
-  if (SORTS.test(like) && isOnlyFunction(argument(args, 0))) return likeArrays(self);
+  if (sortsTexts(like, args) || (SORTS.test(like) && isOnlyFunction(argument(args, 0)))) return likeArrays(self);
   if (!KEEPS.test(like)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
@@ -156,27 +161,34 @@ const PUTS_TOGETHER = /^(Array\.prototype\.join|String\.prototype\.(concat|pad\w
 const KEEPS_MESSAGE = /^(?!Suppressed)\w*Error$/;
 
 /**
- * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
- * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
+ * (#9878) They ask for the kind, keys, descriptors and prototypes, which runs no getter or setter of what they get. The
+ * rows of those that take a descriptor read it themselves, and what `call` calls is a call of its own.
  */
-const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
-  "Function.prototype.call",
-  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
-    `Object.${name}`,
-    `Reflect.${name}`,
-  ]),
-  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
-    (name) => `Object.${name}`,
-  ),
-  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
-]);
+const RUNS_NO_ACCESSOR =
+  /^(Array\.isArray|Function\.prototype\.call|(Object|Reflect)\.(defineProperty|getOwnPropertyDescriptor|getPrototypeOf|isExtensible)|Object\.(defineProperties|getOwnPropertyNames|getOwnPropertySymbols|hasOwn|keys)|Object\.prototype\.(hasOwnProperty|propertyIsEnumerable))$/;
 
-/** (#9674) What the built-in function at `path` can read or write the properties of, whose accessors run then. */
-export function accessedBy(path: string, self: Known, args: Arguments): Known {
-  if (RUNS_NO_ACCESSOR.has(path)) return NONE;
+/** (#9674) What the built-in function at `path` can read the properties of, whose getters run then. */
+export function readBy(path: string, self: Known, args: Arguments): Known {
+  if (RUNS_NO_ACCESSOR.test(path)) return NONE;
   // It reads the list; the function and its `this` stay as they are.
   if (path === "Function.prototype.apply") return argumentsFrom(args, 1);
   return path === "Array.prototype.push" ? self : join(self, argumentsFrom(args, 0));
+}
+
+/**
+ * (#10760) These assign to no property of what they get: they convert it, look at it, keep it or define properties. Not
+ * among them are the functions for texts, which set `lastIndex` of what they get for a regular expression.
+ * What a method or getter of the object does that they run is not theirs: `Outside` follows it.
+ */
+const ASSIGNS_NOTHING =
+  /^(BigInt|Boolean|String|Symbol|isFinite|isNaN|parseFloat|parseInt|JSON\.stringify|Function\.prototype\.(apply|bind))$|^(Map|Math|Number|Object(?!\.assign$)|Promise|Set|WeakMap|WeakSet|console)(\.|$)/;
+
+/** (#10760) What it can assign to the properties of, whose setters run then. */
+export function writtenBy(path: string, self: Known, args: Arguments): Known {
+  if (ASSIGNS_NOTHING.test(path)) return NONE;
+  if (path === "Object.assign") return argument(args, 0);
+  // These assign to the elements and the length of their array alone.
+  return path.startsWith("Array.prototype.") ? self : readBy(path, self, args);
 }
 
 /** The conversion methods of these answer a text of their own, whatever the object holds. */
@@ -233,7 +245,7 @@ export class Conversions {
     if (path === "Object.prototype.toString") this.#named.add(self);
     if (KEEPS.test(asOfArray(path)) || KEEPS_MESSAGE.test(path) || (isAnswer(result) && !TELLS_CODES.test(path)))
       return;
-    const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self));
+    const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self, args));
     this.flow.leadingKeys.lose(texts, PUTS_TOGETHER.test(path));
     const isOpened = (type: Type): boolean => typeof type !== "string" && type.name !== "RegExp";
     if (path === "JSON.stringify") this.#opened.add(texts);
