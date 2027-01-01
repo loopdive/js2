@@ -152,7 +152,7 @@ function onEach(operation, descriptor, buffers, position) {
   return total;
 }
 
-/** 0, 1 and 2 are open, but a program without a system has no operation for them. */
+/** Only a system supplies all operations on the three standard descriptors. */
 const standardStreams = {};
 absent(standardStreams, ["operations on a standard stream"]);
 const onDescriptor =
@@ -161,6 +161,16 @@ const onDescriptor =
     descriptor <= 2 && !files.hasStandardStreams
       ? standardStreams["operations on a standard stream"]()
       : work(descriptor, ...args);
+
+// The standalone runner can capture output without granting any other descriptor operations.
+const writeFile = files.hasStandardStreams ? files.write : onDescriptor(files.write);
+function write(descriptor, source, position) {
+  const output = requireBuiltin.library.writeOutput;
+  if (!output || (descriptor !== 1 && descriptor !== 2)) return writeFile(descriptor, source, position);
+  if (position !== undefined) nodes.refuse("ESPIPE");
+  output(descriptor, source);
+  return source.length;
+}
 
 const descriptorOperations = {
   close: files.close,
@@ -174,13 +184,15 @@ const descriptorOperations = {
   read: (descriptor, buffer, offset, length, position) =>
     files.read(descriptor, bytesOf(buffer, offset, length), positionOf(position)),
   readBuffers: (descriptor, buffers, position) => onEach(files.read, descriptor, buffers, position),
-  writeBuffer: (descriptor, buffer, offset, length, position) =>
-    files.write(descriptor, bytesOf(buffer, offset, length), positionOf(position)),
-  writeBuffers: (descriptor, buffers, position) => onEach(files.write, descriptor, buffers, position),
-  writeString: (descriptor, text, position, encoding) =>
-    files.write(descriptor, bytesOf(requireBuiltin("buffer").Buffer.from(text, encoding)), positionOf(position)),
 };
 for (const [name, work] of Object.entries(descriptorOperations)) descriptorOperations[name] = onDescriptor(work);
+Object.assign(descriptorOperations, {
+  writeBuffer: (descriptor, buffer, offset, length, position) =>
+    write(descriptor, bytesOf(buffer, offset, length), positionOf(position)),
+  writeBuffers: (descriptor, buffers, position) => onEach(write, descriptor, buffers, position),
+  writeString: (descriptor, text, position, encoding) =>
+    write(descriptor, bytesOf(requireBuiltin("buffer").Buffer.from(text, encoding)), positionOf(position)),
+});
 define(0, descriptorOperations, {
   futimes: "futime",
   readBuffers: "read",

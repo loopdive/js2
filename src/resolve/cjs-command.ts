@@ -33,7 +33,7 @@ export function commandSource(entry: string, text: string): string {
   const kind = { hasSystem: true, hasProcess: true };
   const linked = new Set([...requiredSpecifiers(names)].filter((id) => supplies(id, kind)));
   const filename = virtualFilename(entry) ?? virtualFilename(entry.split(/[\\/]/).pop()!);
-  const paths = filename ? { filename, resolve: () => undefined } : undefined;
+  const paths = filename ? { filename, command: true, resolve: () => undefined } : undefined;
   const links = { linked, entryIsEsModule: false, freshModule: true, paths };
   return `${loadedCommonJs(source, links, undefined)}${LOADER_EXPORT}();\n`;
 }

@@ -2,24 +2,46 @@
 /** (#10123) `node:worker_threads`: `Worker` for the programs that were compiled along, and the thread's own side. */
 import { errorOf } from "../web/cloneable.js";
 import { globalValue } from "../web/values.js";
-import { ask, Inbox, newBlock, send, WORD } from "./channel.js";
+import { ask, Inbox, newBlock, send, startFile, WORD } from "./channel.js";
 import { Emitter } from "./emitter.js";
 
 declare const __js2wasm_shared_buffer_name: (buffer: SharedArrayBuffer) => number;
 declare const __js2wasm_shared_buffer_named: (name: number) => SharedArrayBuffer;
-/** The texts of the programs that this one can start, by their number. The compiler writes them in front of this library. */
+declare const WORKER_FILES: Readonly<Record<string, string>>;
+/** The keys of the programs that this one can start, by their number. The compiler writes them in front of this library. */
 declare const WORKER_PROGRAMS: readonly string[];
 /** The texts of those that did not compile, with the reason. */
 declare const WORKER_FAILURES: readonly (readonly [text: string, reason: string])[];
 
 interface WorkerOptions {
   readonly eval?: boolean;
+  readonly argv?: readonly string[];
+  readonly execArgv?: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
   readonly workerData?: unknown;
   readonly transferList?: Iterable<unknown>;
 }
 
-function programNumber(source: unknown): number {
-  const text = String(source);
+function workerLaunch(text: string, options: WorkerOptions) {
+  if (options.eval) return { program: programNumber("eval:" + text), launch: undefined };
+  const proc = (globalThis as { process?: { cwd(): string; env: Record<string, string>; execArgv?: string[] } })
+    .process;
+  const cwd = proc?.cwd() ?? "/";
+  const filename = WORKER_FILES[text.startsWith("/") ? text : cwd + "\0" + text];
+  if (!filename) throw new Error("No Worker linked for " + text + " in " + cwd);
+  const program = programNumber("file:" + filename);
+  const launch = JSON.stringify({
+    program,
+    filename,
+    cwd,
+    argv: options.argv ?? [],
+    execArgv: options.execArgv ?? proc?.execArgv,
+    env: options.env ?? proc?.env,
+  });
+  return { program, launch };
+}
+
+function programNumber(text: string): number {
   const program = WORKER_PROGRAMS.indexOf(text);
   if (program >= 0) return program;
   const failure = WORKER_FAILURES.find(([failed]) => failed === text);
@@ -46,7 +68,7 @@ class Worker extends Emitter {
 
   constructor(source: unknown, options: WorkerOptions = {}) {
     super();
-    const program = programNumber(source);
+    const { program, launch } = workerLaunch(String(source), options);
     releaseRecords();
     const block = newBlock(4 * WORD.count);
     const record = new Int32Array(block, 0, WORD.count);
@@ -55,7 +77,7 @@ class Worker extends Emitter {
     this.#ended = new Promise((resolve) => (this.#end = resolve));
     // Its first message, which is there before it runs.
     send(record, WORD.toThread, options.workerData, options.transferList);
-    this.threadId = ask.start(this.#name, program);
+    this.threadId = launch === undefined ? ask.start(this.#name, program) : startFile(this.#name, launch);
     if (this.threadId === 0) {
       ask.release(this.#name);
       throw new Error("The host of this program starts no thread");

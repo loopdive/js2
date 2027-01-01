@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Static ES imports on the same instance of Node that loads a program's CommonJS files. */
+/** Static and dynamic ES imports on the same instance of Node that loads a program's CommonJS files. */
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { cjsExportNames } from "../../src/cjs-export-names.ts";
-import { applyEdits, commonJsFacade, freshName, replacement } from "../../src/cjs-module-loader.ts";
+import { applyEdits, commonJsFacade, freshName, replacement, type TextEdit } from "../../src/cjs-module-loader.ts";
 import {
   elementMember,
   namedElements,
@@ -13,6 +13,7 @@ import {
   takesNamespace,
   type ModuleStatement,
 } from "../../src/node-library/module-statements.ts";
+import { typedModuleName } from "../../src/shared/contracts/typed-module.ts";
 import { isImportMeta } from "../../src/shared/new-target-reads.ts";
 import { ts } from "../../src/ts-api.ts";
 import {
@@ -33,7 +34,7 @@ export interface ImportLink {
 
 type Imports = ReadonlyMap<string, readonly ImportLink[]>;
 
-/** The built-in for an ES module that makes require. Other parts of node:module need the full Node loader. */
+/** A pure createRequire import does not need the public module registry. */
 export function importsCreator(node: ModuleStatement): boolean {
   if (!ts.isImportDeclaration(node) || node.importClause?.name || takesNamespace(node)) return false;
   const names = namedElements(node);
@@ -59,17 +60,18 @@ function parse(file: string) {
 }
 
 /** One object for each file, including for two reads in different functions. */
-function moduleSource(file: string, main: string): string {
-  const source = parse(file);
+function moduleSource(source: ts.SourceFile, main: string, edits: TextEdit[] = []): string {
+  const file = source.fileName;
   if (!source.text.includes("import")) return source.text;
   const meta = freshName(source, "__node_meta");
-  const edits: ReturnType<typeof replacement>[] = [];
+  const initial = edits.length;
   const visit = (node: ts.Node) => {
     if (isImportMeta(node)) edits.push(replacement(node, meta));
     else ts.forEachChild(node, visit);
   };
   visit(source);
   if (!edits.length) return source.text;
+  if (edits.length === initial) return applyEdits(source.text, edits);
   const values = { url: pathToFileURL(file).href, dirname: dirname(file), filename: file, main: file === main };
   const body = applyEdits(source.text, edits).replace(/^#!.*/, "");
   return `const ${meta} = { __proto__: null, ...${JSON.stringify(values)} };\n${body}`;
@@ -100,6 +102,69 @@ function builtinNames(library: NodeLibrary, id: string, requests: readonly Modul
   return names.filter((name) => wanted.has(name));
 }
 
+export type DynamicLinks = Map<ts.CallExpression, Map<string, string>>;
+
+function importFunction(fn: string, cases: string[], exported: boolean, options: string) {
+  return `${exported ? "export " : ""}function ${fn}(value${options}) {
+  try {
+    const name = \`\${value}\`;
+    ${cases.join("\n    ")}
+    return runtime.missing(name);
+  } catch (error) { return Promise.reject(error); }
+}`;
+}
+
+/** Preserve each ES caller's own URL map. CommonJS wrappers and computed
+ * dispatch share START, where the runtime records any unexpected choice. */
+function importSites(
+  sites: DynamicLinks,
+  keyOf: (file: string) => string | undefined,
+  resolutions: ProjectModuleResolutions,
+) {
+  const links = resolutions[START]!;
+  const callers = new Map<string, { source: ts.SourceFile; changes: TextEdit[] }>();
+  const functions: string[] = [];
+  for (const [call, targets] of sites) {
+    const source = call.getSourceFile();
+    const fileName = source.fileName;
+    const changes = callers.get(fileName)?.changes ?? [];
+    callers.set(fileName, { source, changes });
+    const caller = keyOf(fileName);
+    const local = caller ? resolutions[caller] : undefined;
+    const argument = call.arguments[0]!;
+    const literal = ts.isStringLiteralLike(argument);
+    if (literal && local) {
+      // No rewrite needed. Static imports of the same URL use this map too.
+      for (const [name, file] of targets) local[name] = keyOf(file)!;
+      continue;
+    }
+    const cases: string[] = [];
+    const options = call.arguments.length === 2 ? ", options" : "";
+    for (const [name, file] of targets) {
+      const key = keyOf(file)!;
+      links[key] = key;
+      const request = JSON.stringify(key);
+      if (literal) changes.push(replacement(argument, request));
+      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${request}${options});`);
+    }
+    if (literal) continue;
+    // Replace just the keyword. Evaluation stays at the call site and ToString failures reject.
+    const fn = freshName(source, "__node_import_" + functions.length);
+    changes.push(replacement(call.expression, fn));
+    if (local) {
+      // The helper lives outside the application scope. A real ./start.js
+      // or a local binding named runtime must still mean what the author wrote.
+      local[fn] = START;
+      changes.push({ start: source.text.length, end: source.text.length, text: `\nimport { ${fn} } from "${fn}";\n` });
+    }
+    functions.push(importFunction(fn, cases, !!local, options));
+  }
+  const wrappers = new Map<string, string>();
+  for (const [file, { source, changes }] of callers)
+    if (!keyOf(file)) wrappers.set(file, applyEdits(source.text, changes));
+  return { callers, wrappers, helpers: functions.join("\n") };
+}
+
 export function modulesOnNodeLibrary(
   library: NodeLibrary,
   graph: RequireGraph,
@@ -107,23 +172,38 @@ export function modulesOnNodeLibrary(
   parts: NodeParts,
   given: GivenFiles,
   imports: Imports,
+  dynamic: DynamicLinks = new Map(),
 ) {
   const modules = new Map([...imports.keys()].map((file, i) => [file, `./es${i}.mjs`]));
-  const start = programOnNodeLibrary(graph, main, parts, given, new Set(modules.keys()));
+  // Keep the JSON factory in the CommonJS file table. Every URL spelling
+  // reaches one typed namespace and evaluation reads the same cached value.
+  const json = new Map<string, string>();
+  function keyOf(file: string) {
+    if (!file.endsWith(".json")) return modules.get(file);
+    if (!json.has(file)) json.set(file, typedModuleName(`./data${json.size}`, "json"));
+    return json.get(file);
+  }
+  const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
+  for (const key of modules.values()) projectResolutions[key] = Object.create(null);
+  const { callers, wrappers, helpers } = importSites(dynamic, keyOf, projectResolutions);
+  const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
+  const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
-    [START]: `export const runtime = ${start}`,
-    [ENTRY]: `${NODE}import "${modules.get(main)}";\nruntime.finish();`,
+    [START]: `${helpers}\nexport const runtime = ${start}`,
+    [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
-  const projectResolutions: ProjectModuleResolutions = {};
   const facades = new Map<string, { key: string; builtin: boolean; requests: ModuleStatement[] }>();
   for (const [file, requests] of imports) {
     const key = modules.get(file)!;
-    files[key] = moduleSource(file, main);
-    const links: Record<string, string> = Object.create(null);
+    const caller = callers.get(file);
+    const source = caller?.source ?? requests[0]?.declaration.getSourceFile() ?? parse(file);
+    files[key] = moduleSource(source, main, caller?.changes);
+    const links = projectResolutions[key]!;
     for (const { declaration, target } of requests) {
       const name = specifierOf(declaration);
-      if ("file" in target && modules.has(target.file)) {
-        links[name] = modules.get(target.file)!;
+      const key = "file" in target && keyOf(target.file);
+      if (key) {
+        links[name] = key;
         continue;
       }
       const builtin = "builtin" in target;
@@ -133,20 +213,30 @@ export function modulesOnNodeLibrary(
       facades.set(id, facade);
       links[name] = facade.key;
     }
-    projectResolutions[key] = links;
   }
+  for (const [file, key] of json) files[key] = NODE + `export default runtime.commonJS(${JSON.stringify(file)});`;
+  // Only the static closure reserves CommonJS records before entry. Lazy imports
+  // must not populate require.cache until the guest actually imports them.
+  const eager = new Set([main]);
+  for (const file of eager)
+    for (const { target } of imports.get(file) ?? [])
+      if ("file" in target && modules.has(target.file)) eager.add(target.file);
   const linked = new Set<string>();
   for (const [id, { key, builtin, requests }] of facades) {
-    if (builtin && id === "module") {
+    const registry = builtin && id === "module";
+    if (registry && requests.every(importsCreator)) {
       files[key] = NODE + "export const createRequire = runtime.createRequire;";
     } else {
       const seen = new Set<string>();
-      const names = builtin ? builtinNames(library, id, requests) : commonNames(graph, id, seen);
-      for (const file of seen) linked.add(file);
+      const names = new Set(builtin ? builtinNames(library, id, requests) : commonNames(graph, id, seen));
+      if (registry) names.add("createRequire");
+      if (requests.some((request) => eager.has(request.getSourceFile().fileName)))
+        for (const file of seen) linked.add(file);
       const load = key.replace("imports", "load");
+      const value = `runtime.${builtin ? "builtin" : "commonJS"}(${JSON.stringify(id)})`;
       files[load] =
         NODE +
-        `export function __cjs_load(){ return runtime.${builtin ? "builtin" : "commonJS"}(${JSON.stringify(id)}); }`;
+        `export function __cjs_load(){ return ${registry ? "Object.assign(" + value + ", {createRequire: runtime.createRequire})" : value}; }`;
       files[key] = commonJsFacade(load, names, !builtin);
     }
   }

@@ -35,11 +35,22 @@ const timerSetup: CommandProcess = {
   setUp: (library, load) => `${own(library, "process/timers")}(${load});`,
 };
 
+const commandEnvironment: CommandProcess = {
+  parts: ["process/environment"],
+  modules: new Map(),
+  setUp: (library, load) => `${own(library, "process/environment")}(${load});`,
+};
+
 /** For a program with these `uses` of Node's modules, undefined where none is of Node's `process`. */
 export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
   const members = uses.get(PROCESS);
-  // Observers need Node's timers without pulling in the command environment and exit machinery.
-  if (members === undefined && !usesProcess(uses)) return observesPromises(uses) ? timerSetup : undefined;
+  if (members === undefined && !usesProcess(uses)) {
+    // totalmem reads the command's environment without needing streams or exit handlers.
+    const os = uses.get("os");
+    const memory = os === "all" || os?.has("totalmem");
+    if (!observesPromises(uses)) return memory ? commandEnvironment : undefined;
+    if (!memory) return timerSetup;
+  }
   const stdout = uses.has("test");
   const streams = Object.entries(STREAM_PARTS).filter(
     ([, { streams }]) =>
@@ -53,7 +64,7 @@ export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
   return {
     parts: [
       "entry",
-      "process/environment",
+      ...commandEnvironment.parts,
       "process/ending",
       ...timerSetup.parts,
       "process/streams",
@@ -67,7 +78,7 @@ export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
     ]),
     setUp: (library, load) => {
       const made = makers.map((part) => `...${own(library, part)}(${load})`).join(", ");
-      return `${own(library, "process/environment")}(${load});
+      return `${commandEnvironment.setUp(library, load)}
 ${own(library, "process/ending")}(${load}, ${own(library, "entry")});
 ${timerSetup.setUp(library, load)}
 ${own(library, "process/streams")}(${load}, { ${made} });

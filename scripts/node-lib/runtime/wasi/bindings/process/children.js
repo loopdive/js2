@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 /**
- * Processes that a WASI command starts: its host starts the command itself anew, where it may (`src/run/command-port.ts`),
- * and nothing else. A question goes to a descriptor of its own, and so does the answer.
+ * The host starts the command itself or another registered image (`src/run/command-port.ts`),
+ * on request. The command sends the request and reads the answer on one descriptor.
  */
 const { library } = requireBuiltin;
 const { HostStream } = library.internalBinding("net/host-stream");
@@ -21,7 +21,7 @@ function ask(question) {
 /** Whether the command can be started so. Throws where it may start nothing. */
 function canStart({ file, cwd, detached, uid, gid }) {
   if (library.spawnDescriptor === undefined) denySpawn(file);
-  return (cwd == null || cwd === library.process.cwd()) && !detached && uid == null && gid == null;
+  return (cwd == null || typeof cwd === "string") && !detached && uid == null && gid == null;
 }
 /** A stream of a child as the host knows it, undefined for one that it cannot have. */
 function kindOf({ type, fd, handle, wrapType }) {
@@ -58,15 +58,38 @@ class Ending {
  * Starts a process: its number, its pipes with their descriptors and the places they have in `stdio`, the descriptor
  * that tells its end, and what signals it. Or the number of an error.
  */
-function start(options) {
+function start(options, async = false) {
   const { file, args, envPairs, stdio } = options;
   const isPossible = canStart(options);
   if (file !== library.process.execPath) return UV_ENOENT;
   const streams = stdio.map(kindOf);
   if (!isPossible || streams.includes(undefined)) return UV_ENOTSUP;
-  const { pid, error, first, denied } = ask({ file, args: args.map(String), envPairs, streams });
-  if (denied) denySpawn(file);
+  const cwd = options.cwd ?? library.cwd;
+  const question = { file, args: args.map(String), envPairs, streams };
+  if (cwd && cwd !== "/") question.cwd = cwd;
+  if (async) question.async = true;
+  if (async && library.familyDescriptor !== undefined) {
+    question.op = "start";
+    question.ipc = stdio.some((s) => s.ipc);
+  }
+  let reply = ask(question);
+  if (reply.readMap !== undefined) {
+    const fs = requireBuiltin("fs");
+    try {
+      const filename = fs.realpathSync.native(reply.readMap);
+      const info = fs.statSync(filename);
+      if (info.isFile() && info.size <= BYTES_SIZE)
+        question.packageMap = { filename, source: fs.readFileSync(filename, "utf8") };
+    } catch {
+      // Only a readable map in the child's guest namespace can select a linked image.
+    }
+    if (!question.packageMap) denySpawn(file);
+    reply = ask(question);
+  }
+  const { pid, error, first, denied, id } = reply;
+  if (denied || reply.readMap !== undefined) denySpawn(file);
   if (error) return error;
+  if (id !== undefined) return { pid, id };
   const pipes = streams.flatMap((kind, index) => (kind === "pipe" ? [{ index, descriptor: first + index }] : []));
   return { pid, pipes, ending: first + streams.length, kill: (signal) => ask({ kill: pid, signal }).error };
 }
@@ -74,12 +97,13 @@ function start(options) {
 module.exports = {
   startChild(options, ended) {
     const { stdio } = options;
-    const started = start(options);
+    const started = start(options, true);
     if (typeof started === "number") {
       // As in Node the program can read from its pipes all the same, and finds their end.
       for (const { handle, type } of stdio) if (handle && type !== "wrap") handle.finish(UV_EOF);
       return started;
     }
+    if (started.id !== undefined) return connectedChild(started, stdio, ended);
     for (const { index, descriptor } of started.pipes) stdio[index].handle.open(descriptor);
     new Ending(started.ending, ended);
     return started;
@@ -91,3 +115,27 @@ module.exports = {
     return { pid, ...waitForEnd(options, pipes, ending, kill) };
   },
 };
+
+// Loopback requests share the same channel as the IPC handles they can carry.
+function connectedChild({ id, pid }, stdio, ended) {
+  const channel = library.internalBinding("net/family").child(id, stdio);
+  const timers = requireBuiltin("timers");
+  const timer = timers
+    .setInterval(() => {
+      channel.poll();
+      const reply = ask({ op: "poll", id });
+      if (reply.pending) return;
+      timers.clearInterval(timer);
+      channel.end();
+      library.internalBinding("timers").complete(() => ended(reply.status, reply.signal));
+    }, 5)
+    .unref();
+  return {
+    pid,
+    kill(number) {
+      const signals = library.internalBinding("constants").os.signals;
+      const signal = number === 0 ? 0 : Object.keys(signals).find((key) => signals[key] === number);
+      return ask({ op: "kill", id, signal }).error;
+    },
+  };
+}

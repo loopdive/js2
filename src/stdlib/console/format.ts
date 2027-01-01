@@ -74,7 +74,8 @@ function directive(letter: string, value: unknown): string | undefined {
 }
 
 export function format(args: readonly unknown[]): string {
-  const [first] = args;
+  // Logging a primitive must still work when the guest has removed the array iterator.
+  const first = args[0];
   let next = 0;
   let line = "";
   if (typeof first === "string") {

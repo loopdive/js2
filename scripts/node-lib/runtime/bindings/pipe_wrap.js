@@ -21,7 +21,12 @@ function attempt(work) {
   }
 }
 
+const constants = { SOCKET: 0, SERVER: 1, IPC: 2 };
 class Pipe extends ListeningHandle {
+  constructor(type) {
+    super(type === constants.SERVER ? "PipeServerWrap" : "PipeWrap");
+    this.ipc = type === constants.IPC;
+  }
   #path;
   #key;
 
@@ -35,8 +40,22 @@ class Pipe extends ListeningHandle {
     this.#key = key;
     return 0;
   }
-  open(descriptor) {
-    return openOutside(descriptor, this);
+  open(fd) {
+    if (library.ipcDescriptor === undefined) return openOutside(fd, this);
+    if (this.ipc) {
+      if (fd !== library.ipcFd) return uv.UV_EINVAL;
+      library.ipcFd = undefined;
+    } else if (!library.extraPipes?.has(fd)) return uv.UV_EINVAL;
+    library.internalBinding("net/family").open(this, fd);
+    this.fd = fd;
+    return 0;
+  }
+  writeUtf8String(request, text, handle) {
+    if (handle) {
+      const error = this.passHandle?.(handle) ?? uv.UV_ENOTSUP;
+      if (error) return error;
+    }
+    return super.writeUtf8String(request, text);
   }
   listen() {
     return this.#path === undefined ? uv.UV_EINVAL : this.startListening();
@@ -64,7 +83,13 @@ class Pipe extends ListeningHandle {
   close(callback) {
     if (this.#key !== undefined) {
       servers.delete(this.#key);
-      if (typeof this.#key !== "string") attempt(() => files.unlink(this.#path));
+      // After unlink and rebind the same name can belong to another listener.
+      if (typeof this.#key !== "string") {
+        attempt(() => {
+          if (files.stat(this.#path, false) === this.#key) files.unlink(this.#path);
+        });
+        this.#key.release?.();
+      }
       this.#key = undefined;
     }
     super.close(callback);
@@ -76,5 +101,5 @@ class PipeConnectWrap {}
 module.exports = {
   Pipe,
   PipeConnectWrap,
-  constants: { SOCKET: 0, SERVER: 1, IPC: 2, UV_READABLE: 1, UV_WRITABLE: 2 },
+  constants: { ...constants, UV_READABLE: 1, UV_WRITABLE: 2 },
 };

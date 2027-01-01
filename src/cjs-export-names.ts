@@ -6,6 +6,7 @@
 // assignment still exports the name. What the lexer misses, Node misses: such a name is no named export.
 
 import { extractRequireSpecifier } from "./cjs-rewrite.js";
+import { hasLoneSurrogate } from "./shared/contracts/string-surrogate.js";
 import { ts } from "./ts-api.js";
 
 export interface CjsExportNames {
@@ -169,9 +170,14 @@ class CjsExports implements CjsExportNames {
     ts.forEachChild(node, (child) => this.visit(child));
   }
 
+  // Node's lexer skips unpaired surrogates in namespace names. The
+  // original CommonJS object still carries the property.
+  private expose(name: string | undefined) {
+    if (name !== undefined && !hasLoneSurrogate(name)) this.names.add(name);
+  }
+
   private assign({ left, right }: ts.BinaryExpression): void {
-    const name = exportMember(left);
-    if (name !== undefined) this.names.add(name);
+    this.expose(exportMember(left));
     if (!isModuleExports(left)) return;
     // Only the last assignment counts: a bundle assigns one per external module.
     this.reexports.clear();
@@ -201,7 +207,7 @@ class CjsExports implements CjsExportNames {
     const { name, initializer } = property;
     const value = wordAt(source, initializer.getStart());
     if (!value || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) return false;
-    this.names.add(name.text);
+    this.expose(name.text);
     return source[initializer.getStart() + value.length] === ",";
   }
 
@@ -212,7 +218,7 @@ class CjsExports implements CjsExportNames {
 
   private define([target, name, descriptor]: readonly ts.Expression[]): void {
     if (!target || !isExportsObject(target) || !name || !ts.isStringLiteral(name)) return;
-    if (describesExport(descriptor)) this.names.add(name.text);
+    if (describesExport(descriptor)) this.expose(name.text);
   }
 }
 
