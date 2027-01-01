@@ -61,8 +61,8 @@ classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__hash__`, `__lt__` a
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
-Not supported: inheritance, other special methods, class variables, properties,
-other decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
+Not supported: inheritance, other special methods, class variables, other decorators,
+an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
 
 An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
@@ -85,6 +85,15 @@ once for everything else, where `isinstance(other, C)` is false (`own-equality.t
 or `__eq__` only takes the class, a comparison with a value of another type is refused. In an `__eq__` that is
 declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
 other one; in any other place the name is refused.
+
+`@property` with `@x.setter`, `@staticmethod` and `@classmethod` work as in Python. `cls` is the class itself, as no class
+has another one below it, so nothing else can have its name or that of the class in such a method. A property gives a value,
+its setter takes one of the same type, and without a setter an assignment is refused. For `self.x = value` in `__init__`, also
+in an `if`, the code of the setter becomes a part of `__init__` and can give fields their first value. It stays a call, for which
+all fields need a value, if the setter has a `return`, a `try`, a `with`, a `match`, a `del` or a `global`, or uses a name that
+`__init__` has too. `A.parse` can be an argument; `a.parse`, the property itself (`A.x`) and `cls.__name__` cannot. In TypeScript
+a property is one of the class, and a static or class method a static one; in a file that TypeScript imports, these methods
+need their annotations.
 
 With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
 a `__hash__`, which the program cannot call itself. For whole numbers, booleans and a variable that is None it is CPython's. For
@@ -417,9 +426,12 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
   Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - The default `sys.stderr` is None. A supplied stream receives warnings.
-- A callback-free `weakref.ref` observes ownership by frames, modules, pending operands, containers and closure
-  cells. The compiler refuses callbacks and lifetimes it cannot prove, including disconnected cycles through
-  the referent. It does not implement cyclic collection, proxies or finalizers.
+- Weak references and instance finalizers share a reachability check at statement boundaries.
+  It follows frames, modules, operands, containers, closure cells and generator locals when their
+  lifetime is known. A finalizer runs once, before weak reference callbacks. Resurrection keeps the
+  referent alive. Errors go to `sys.unraisablehook`. Remaining global instances run after exit handlers.
+  The evaluator refuses uncertain ownership, including disconnected cycles through the referent and
+  suspensions with hidden operands. Release within a single expression and weak proxies remain unsupported.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
 - `compile` takes a program that calls kernels for the WasmGC backend only; `compileEvaluatedPython` takes both.
@@ -765,15 +777,26 @@ and calls share argument parsing and expansion. A starred subscript always passe
 a tuple, even if it expands to a single value.
 
 The parser checks assignment expressions against enclosing comprehension targets
-before execution. Known syntax errors are visible to Python's `compile` and to the
-prompt. A compiler limitation still stops compilation. Future imports bind their
+before execution. A comprehension cannot itself be an assignment or deletion
+target. The parser reports the kind of comprehension and its source range.
+When advancing an iterator inside a comprehension, exceptions point to the
+iterable of the current clause. Known syntax errors are visible to Python's
+`compile` and to the prompt. A compiler limitation still stops compilation. Future imports bind their
 features from CPython's `__future__.py`. The Barry comparison grammar remains unsupported.
 
 An `except*` suite receives only its matched subgroup. The remaining handlers see
 the unhandled portion of the original tree. The staged evaluator merges bare
 reraises in their original order and keeps new exceptions separate. Suspending
 inside the same try statement and handling exception groups in typed code remain
-unsupported. Traceback metadata and custom group subclasses need further work.
+unsupported. Custom group subclasses need further work.
+
+Frame and traceback objects share the code object's operation table.
+`tb_lasti` indexes that table in two-byte units. The table follows staged
+operations, so the numeric offsets can differ from CPython bytecode.
+`traceback.extract_tb` uses `co_positions()` to report source lines and
+UTF-8 byte columns. A missing token end leaves the columns unspecified.
+Calls made while entering or advancing a for loop point to its iterable.
+Bare reraises retain the current exception through `finally` and `__exit__`.
 
 ### Template strings in evaluated programs
 
@@ -927,8 +950,10 @@ or instrumentation in the emitted Wasm.
 `warnings` uses CPython 3.14.6's Python filters, registries, warning
 records, display hooks, `catch_warnings` and `deprecated`. Each evaluation
 has a single global context. The source position comes from the call
-stack. The line cache can read only files supplied to the evaluator.
-It cannot look up loaders, read arbitrary paths or trace allocations.
+stack. CPython's `linecache.py` reads supplied sources, lazy loaders
+and the guest filesystem. A deterministic modification counter lets
+`checkcache` detect rewrites in the private temporary directory.
+The guest cannot read arbitrary host paths or trace allocations.
 The warning filters use the same `re` module as application code. Warning
 contexts are global in this evaluator.
 

@@ -4,6 +4,7 @@
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
 import { importedFlags } from "../future.js";
+import { finalizeInstances } from "./finalizers.js";
 import { sourceError } from "./dynamic-source.js";
 import { parsePython } from "../parser.js";
 import { decodeSource } from "./source-decoding.js";
@@ -36,7 +37,17 @@ import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { activeFrame } from "./tracebacks.js";
 import { exceptionOf } from "./exceptions.js";
-import { NONE, Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
+import {
+  NONE,
+  Cells,
+  type Dynamic,
+  type Instance,
+  ModuleObject,
+  moduleCode,
+  str,
+  tuple,
+  type Value,
+} from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -133,6 +144,7 @@ export function evaluation({
           sourceError(run, error, text, file.name, "exec", at);
         }
         scope.futureFlags = importedFlags(body);
+        scope.code = moduleCode(file.name, scope.futureFlags, "exec", body, text);
         runStatements(run, scope, body);
       });
     } catch (error) {
@@ -332,6 +344,7 @@ function finalize(run: Evaluator): void {
     const finish = staged.cells.get("run_exitfuncs");
     if (finish) run.call(finish, positional(), START);
   }
+  finalizeInstances(run, START, true);
 }
 
 function evaluated(main: SourceFile, setting: Setting): ResidualProgram {
