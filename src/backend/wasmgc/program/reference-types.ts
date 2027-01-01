@@ -3,6 +3,7 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { isPacked, isScalar } from "../../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes, isExtensible, supertypeOf } from "../../../wasm/physical/type-layout.js";
 import {
   addRejection,
@@ -169,18 +170,8 @@ export function referenceTypes(definitions: readonly TypeDef[]) {
   };
   /** Whether a store into a field may be one of a reference. */
   const writesReference = (type: number, index: number) => {
-    switch (fieldAt(type, index)?.type.kind) {
-      case "i8":
-      case "i16":
-      case "i32":
-      case "i64":
-      case "f32":
-      case "f64":
-      case "v128":
-        return false;
-      default:
-        return true;
-    }
+    const storage = fieldAt(type, index)?.type;
+    return !storage || !(isScalar(storage) || isPacked(storage) || storage.kind === "v128");
   };
   return {
     booleanLayout,
