@@ -7,7 +7,7 @@ import { checkResize } from "./buffer-lifetime.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { indexOf, position, ssize } from "./indices.js";
-import { iteratorOf, valuesOf } from "./iteration.js";
+import { collectionIterator, valuesOf } from "./iteration.js";
 import { type Signature, takes } from "./signatures.js";
 import { bool, bytes, byteUnit, Cells, int, NONE, str, tuple, typeName, type Value } from "./values.js";
 
@@ -153,7 +153,7 @@ function construct(run: Evaluator, source: Value | undefined, mutable: boolean, 
 
 function iteratedBytes(run: Evaluator, source: Value, mutable: boolean, at: Node): string {
   // Convert each element before advancing. __index__ can change the next element or exhaust the list.
-  const items = source.kind === "tuple" ? source.items : valuesOf(iteratorOf(run, source, at), at);
+  const items = source.kind === "tuple" ? source.items : valuesOf(collectionIterator(run, source, at), at);
   let data = "";
   for (const item of items) data += unit(run, item, mutable ? "byte" : "bytes", at);
   return data;

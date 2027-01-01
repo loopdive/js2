@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#10789) The clause of a `switch` whose tests are all texts. The length of the value, then one of its characters,
- * select the texts that it can still be, mostly a single one, and only these are compared. The tests are literals and
+ * select the texts that it can still be, mostly a single one, and only these are compared, if at all. The tests are literals and
  * the value is a string by then, so nobody sees which of them run.
  */
 import { ts } from "../../ts-api.js";
@@ -43,16 +43,15 @@ function matchText(text: IrValueId, stmt: ts.SwitchStatement, builder: IrFunctio
     const equal = builder.emitStringEq(text, builder.emitStringConst(test), false);
     match.when(equal, clauses.get(test)!, () => compare(others));
   };
-  const ofOneLength = (tests: readonly string[]): void => {
-    if (tests.length < WORTH_A_CHARACTER) {
-      compare(tests);
-      return;
-    }
+  const byCharacter = (tests: readonly string[]): void => {
     const at = tellingPosition(tests);
     const index = builder.emitConst({ kind: "i32", value: at }, I32);
     const unit = builder.emitCall(irIntrinsicFuncRef("js.object.string-char-code-at"), [text, index], F64)!;
-    selectBy(builder, unit, tests, (test) => test.charCodeAt(at), compare);
+    // A text whose only character is known needs no comparison.
+    const rest = tests[0]!.length > 1 ? compare : ([test]: readonly string[]) => match.take(clauses.get(test!)!);
+    selectBy(builder, unit, tests, (test) => test.charCodeAt(at), rest);
   };
+  const ofOneLength = (tests: readonly string[]) => (tests.length < WORTH_A_CHARACTER ? compare : byCharacter)(tests);
   selectBy(builder, builder.emitStringLen(text), [...clauses.keys()], ({ length }) => length, ofOneLength);
 }
 

@@ -97,7 +97,7 @@ function buildRopes(tx: PhysicalModuleReservations): void {
     ],
   });
   const flatten = reserveNativeStringFlattenResources(tx, "flatten", literals);
-  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten, false);
+  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten);
   const { layout } = literals;
   const string: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
   const ropes = tx.reserveFunction("ropes", "ropes", { params: [I32, I32], results: [I32] });

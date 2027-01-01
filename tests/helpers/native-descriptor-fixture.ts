@@ -120,7 +120,7 @@ export function descriptorFixture(offset = false) {
     literals: texts.map((value) => ({ value, encoding: "wtf16" as const })),
   });
   const flatten = reserveNativeStringFlattenResources(tx, "flatten", strings);
-  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten, true);
+  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten);
   const scanner = reserveNativeStringNumberResources(tx, valuePlan, flatten);
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);

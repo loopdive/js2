@@ -19,6 +19,7 @@ export const posixC = (threaded: boolean) => String.raw`
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <limits.h>
+#include <mach/mach.h>
 #include <sys/random.h>
 #endif
 extern char **environ;
@@ -51,14 +52,15 @@ COLD void memory_in_large_pages(u8 *at, u64 length) {
 }
 /* The pages of the file are read when they are used, and copied when they are written. */
 COLD int memory_move(u8 *to, const u8 *from, u64 length) {
-#if defined(__linux__)
   u64 page = (u64)sysconf(_SC_PAGESIZE);
   if (((uintptr_t)to | (uintptr_t)from | length) % page) return -1;
+#if defined(__APPLE__)
+  return vm_copy(mach_task_self(), (vm_address_t)from, length, (vm_address_t)to);
+#elif defined(__linux__)
   if (mremap((void *)from, length, length, MREMAP_MAYMOVE | MREMAP_FIXED, to) == MAP_FAILED) return -1;
   if (memory_open(to, length)) trap("out of memory");
   return 0;
 #else
-  (void)to, (void)from, (void)length;
   return -1;
 #endif
 }

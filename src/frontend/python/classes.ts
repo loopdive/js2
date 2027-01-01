@@ -5,6 +5,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
+import { EQUALS_OTHERS } from "./own-equality.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
 import { EXTERNREF, hasHash, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
@@ -18,6 +19,8 @@ export const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ...COMPARISONS.map((name) => [name, "bool"] as const),
   ["__str__", "str"],
   ["__repr__", "str"],
+  [EQUALS_OTHERS, "bool"],
+  ["__hash__", "int"],
   ...NUMBER_METHODS,
 ]);
 
@@ -70,6 +73,7 @@ export class InstanceType extends ReferenceType {
 
   /** Whether its class and all fields that count have a hash. */
   override get canBeKey(): boolean {
+    if (this.hasMethod("__hash__")) return true;
     const { hashed } = this.definition.data ?? {};
     if (!hashed || this.isOpen) return hashed !== undefined;
     this.isOpen = true;
@@ -135,6 +139,7 @@ export class InstanceType extends ReferenceType {
     if (
       result &&
       !NUMBER_METHODS.has(name) &&
+      !definition.canPass &&
       returns !== result &&
       (typeof returns === "string" || definition.returns)
     )
