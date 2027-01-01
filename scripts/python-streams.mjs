@@ -15,6 +15,7 @@ function checked(files, name, digest) {
 
 export function pythonStreams(archive, linesOf) {
   const files = JSON.parse(brotliDecompressSync(readFileSync(archive)).toString());
+  const os = checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546");
   const io = checked(files, "_pyio.py", "16449264684c4dbccf370e254c414b7234577097391d735a4a8bc22628f57eea");
   const pickle = checked(files, "pickle.py", "c9998751cf3b94536b4c2cffd6bb719fa1ee6027bd1bd37235d597c9ecf9f98c");
   const compat = checked(
@@ -180,6 +181,9 @@ export function pythonStreams(archive, linesOf) {
       source("AST_NODES", astNodes()),
       source("AST", checked(files, "ast.py", "5ea9a796353544bea0d706153516f04ef3d92be305d15a73238403837d77e34c")),
     ),
+    socket: generated(
+      source("SOCKET", checked(files, "socket.py", "873ff8912562c0375e75a7301024e61e878eef101b566dc0f3b6644c81874c8e")),
+    ),
     processes: generated(
       source("LOCALE", checked(files, "locale.py", "4a33108f9a3bbb8bc7a3923df0dfd7e7e13a89840e01d26e6460e4e3c173de18")),
       source(
@@ -192,14 +196,8 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     platform: generated(
-      source(
-        "FS_CODEC",
-        extract(
-          checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546"),
-          "def _fscodec():",
-          "# Supply spawn*()",
-        ),
-      ),
+      source("EXPORTS_LIST", extract(os, "def _get_exports_list(", "# Any new dependencies")),
+      source("FS_CODEC", extract(os, "def _fscodec():", "# Supply spawn*()")),
       source(
         "CLASS_HELPERS",
         extract(

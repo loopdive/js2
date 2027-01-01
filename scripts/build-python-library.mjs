@@ -48,6 +48,7 @@ for (const [target, output] of [
   [path("src/stdlib/generated/python-annotationlib.ts"), streams.annotations],
   [path("src/stdlib/generated/python-collections.ts"), streams.collections],
   [path("src/stdlib/generated/python-platform.ts"), streams.platform],
+  [path("src/stdlib/generated/python-socket.ts"), streams.socket],
   [path("src/stdlib/generated/python-processes.ts"), streams.processes],
   [path("src/stdlib/generated/python-imports.ts"), streams.imports],
   [path("src/stdlib/generated/python-logging.ts"), streams.logging],
