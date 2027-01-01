@@ -200,13 +200,21 @@ interface Owner {
 /** The key every formatter is reserved under; a program has at most one. */
 export const NUMBER_FORMAT_KEY = "native-number-format:v1";
 
-/** (#9239) The function that turns a number into text: the program's, or that of the library it is built on. */
-export const numberToStringFunction = (
+/** (#9239) The functions that turn a number into text: a string, or units in a buffer (`number-ryu-to-buffer.ts`). */
+export interface NumberTextFunctions {
+  readonly toString: FunctionReservation;
+  readonly toBuffer: FunctionReservation;
+}
+/** Those of the program, or of the library it is built on. */
+export function numberTextFunctions(
   tx: PhysicalModuleReservations,
   formatter: NativeNumberFormatReservations | undefined,
-): FunctionReservation | undefined =>
-  formatter?.functions["native-to-string"] ??
-  tx.libraryFunctions().find(({ key }) => key === `${NUMBER_FORMAT_KEY}:native-to-string`);
+): NumberTextFunctions | undefined {
+  if (formatter) return { toString: formatter.functions["native-to-string"], toBuffer: formatter.ryu.toBuffer };
+  const inLibrary = (name: string) => tx.libraryFunctions().find(({ key }) => key === `${NUMBER_FORMAT_KEY}:${name}`);
+  const [text, toBuffer] = [inLibrary("native-to-string"), inLibrary("ryu:to-buffer")];
+  return text && toBuffer && { toString: text, toBuffer };
+}
 
 const owners = new WeakMap<NativeNumberFormatReservations, Owner>();
 function ownerFor(tx: PhysicalModuleReservations, pack: NativeNumberFormatReservations): Owner {

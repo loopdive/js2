@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { NumberFormatStringTypes } from "./number-format-radix-bodies.js";
+import { f64Const, i32Const, ifEmpty, increment, localGet, localSet } from "./emit-idioms.js";
+import { firstUnits, firstUnitsLocals, type NumberFormatStringTypes } from "./number-format-radix-bodies.js";
 import { LONGEST_NUMBER_TEXT } from "./number-ryu-to-buffer.js";
 import { C_MINUS } from "./string-number-grammar.js";
 
@@ -29,18 +30,16 @@ export function numberFormatSignatures<R>(refs: { readonly data: R; readonly nul
     withDigits: { params: [f64, f64], results: [extern] },
   };
 }
-const MAX_SAFE_INTEGER = 9007199254740991;
+/** The radix formatter is fast up to here. Ryū answers a larger integer at once (`number-short-decimals.ts`). */
+const LARGEST_INT32 = 2 ** 31 - 1;
 
 function putConst(strDataTypeIdx: number, bufLocal: number, posLocal: number, code: number): NeutralInstr[] {
   return [
-    { op: "local.get", index: bufLocal },
-    { op: "local.get", index: posLocal },
-    { op: "i32.const", value: code },
+    localGet(bufLocal),
+    localGet(posLocal),
+    i32Const(code),
     { op: "sequence.set", type: strDataTypeIdx },
-    { op: "local.get", index: posLocal },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: posLocal },
+    ...increment(posLocal),
   ];
 }
 
@@ -53,131 +52,47 @@ function emitNonFinitePrologue(
   negLocal: number,
   absLocal: number,
 ): NeutralInstr[] {
-  const writeWord = (w: string): NeutralInstr[] => {
-    const out: NeutralInstr[] = [];
-    for (const ch of w) out.push(...putConst(strDataTypeIdx, bufLocal, posLocal, ch.charCodeAt(0)));
-    out.push(
-      { op: "local.get", index: bufLocal },
-      { op: "local.get", index: posLocal },
-      { op: "call", funcIdx: finalizeIdx },
-      { op: "return" },
-    );
-    return out;
-  };
-
-  return [
-    // buf = array.new_default(LONGEST_NUMBER_TEXT); pos = 0
-    { op: "i32.const", value: LONGEST_NUMBER_TEXT },
-    { op: "sequence.new_default", type: strDataTypeIdx },
-    { op: "local.set", index: bufLocal },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: posLocal },
-
-    // if (value != value)  → NaN
-    { op: "local.get", index: valueLocal },
-    { op: "local.get", index: valueLocal },
-    { op: "f64.ne" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: writeWord("NaN"),
-    },
-
-    // neg = value < 0
-    { op: "local.get", index: valueLocal },
-    { op: "f64.const", value: 0 },
-    { op: "f64.lt" },
-    { op: "local.set", index: negLocal },
-    // abs = |value|
-    { op: "local.get", index: valueLocal },
-    { op: "f64.abs" },
-    { op: "local.set", index: absLocal },
-
-    // if (abs == Infinity) → write sign + "Infinity"
-    { op: "local.get", index: absLocal },
-    { op: "f64.const", value: Infinity },
-    { op: "f64.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // if neg write '-'
-        { op: "local.get", index: negLocal },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: putConst(strDataTypeIdx, bufLocal, posLocal, C_MINUS),
-        },
-        ...writeWord("Infinity"),
-      ],
-    },
-  ];
-}
-
-export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
-  const strTypeIdx = types.nativeStringTypeIdx;
-  const strDataTypeIdx = types.dataTypeIdx;
-  const i32: ValType = { kind: "i32" };
-  const bufType: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-
-  // params: 0 buf:i16[], 1 len:i32 ; locals: 2 out:i16[], 3 i:i32
-  const L_BUF = 0;
-  const L_LEN = 1;
-  const L_OUT = 2;
-  const L_I = 3;
-
-  const body: NeutralInstr[] = [
-    // out = array.new_default(len)
-    { op: "local.get", index: L_LEN },
-    { op: "sequence.new_default", type: strDataTypeIdx },
-    { op: "local.set", index: L_OUT },
-    // i = 0
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: L_I },
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: L_I },
-            { op: "local.get", index: L_LEN },
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            // out[i] = buf[i]
-            { op: "local.get", index: L_OUT },
-            { op: "local.get", index: L_I },
-            { op: "local.get", index: L_BUF },
-            { op: "local.get", index: L_I },
-            { op: "sequence.get_unsigned", type: strDataTypeIdx },
-            { op: "sequence.set", type: strDataTypeIdx },
-            // i++
-            { op: "local.get", index: L_I },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: L_I },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    // struct.new $NativeString(len, off=0, out)
-    { op: "local.get", index: L_LEN },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: L_OUT },
-    { op: "record.new", type: strTypeIdx },
-    { op: "value.from_object" },
+  const writeWord = (word: string): NeutralInstr[] => [
+    ...[...word].flatMap((letter) => putConst(strDataTypeIdx, bufLocal, posLocal, letter.charCodeAt(0))),
+    localGet(bufLocal),
+    localGet(posLocal),
+    { op: "call", funcIdx: finalizeIdx },
     { op: "return" },
   ];
 
+  return [
+    i32Const(LONGEST_NUMBER_TEXT),
+    { op: "sequence.new_default", type: strDataTypeIdx },
+    localSet(bufLocal),
+    i32Const(0),
+    localSet(posLocal),
+    localGet(valueLocal),
+    localGet(valueLocal),
+    { op: "f64.ne" },
+    ifEmpty(writeWord("NaN")),
+    localGet(valueLocal),
+    f64Const(0),
+    { op: "f64.lt" },
+    localSet(negLocal),
+    localGet(valueLocal),
+    { op: "f64.abs" },
+    localSet(absLocal),
+    localGet(absLocal),
+    f64Const(Infinity),
+    { op: "f64.eq" },
+    ifEmpty([
+      localGet(negLocal),
+      ifEmpty(putConst(strDataTypeIdx, bufLocal, posLocal, C_MINUS)),
+      ...writeWord("Infinity"),
+    ]),
+  ];
+}
+
+/** `(buffer, length) -> string`. */
+export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
   return {
-    locals: [
-      { name: "out", type: bufType },
-      { name: "i", type: i32 },
-    ],
-    body,
+    locals: firstUnitsLocals(types),
+    body: [...firstUnits(types, 0, 1, 2), { op: "value.from_object" }, { op: "return" }],
   };
 }
 
@@ -212,20 +127,20 @@ export function buildNumberFormatToStringBody(resources: {
 
   // Integer formatting is the overwhelmingly common ToString path in loops
   // (array indices, counters, template substitutions).  The shared non-finite
-  // prologue allocates a buffer for the text, but safe integers
+  // prologue allocates a buffer for the text, but small integers
   // immediately delegate to the radix-10 formatter and never read that buffer.
   // Test the integer regime first so those calls avoid the dead allocation.
   // Keep an emission kill switch for exact A/B attribution and emergency
   // rollback; disabled output retains the former post-prologue guard.
   const integerBeforeScratch = resources.integerBeforeScratch;
 
-  const safeIntegerReturn = (integerValue: NeutralInstr[], magnitude: NeutralInstr[]): NeutralInstr[] => [
+  const smallIntegerReturn = (integerValue: NeutralInstr[], magnitude: NeutralInstr[]): NeutralInstr[] => [
     ...integerValue,
     ...integerValue,
     { op: "f64.floor" },
     { op: "f64.eq" },
     ...magnitude,
-    { op: "f64.const", value: MAX_SAFE_INTEGER },
+    { op: "f64.const", value: LARGEST_INT32 },
     { op: "f64.le" },
     { op: "i32.and" },
     {
@@ -241,10 +156,10 @@ export function buildNumberFormatToStringBody(resources: {
   ];
 
   const preScratchIntegerReturn = (): NeutralInstr[] =>
-    safeIntegerReturn([{ op: "local.get", index: L_VALUE }], [{ op: "local.get", index: L_VALUE }, { op: "f64.abs" }]);
+    smallIntegerReturn([{ op: "local.get", index: L_VALUE }], [{ op: "local.get", index: L_VALUE }, { op: "f64.abs" }]);
 
   const postScratchIntegerReturn = (): NeutralInstr[] =>
-    safeIntegerReturn([{ op: "local.get", index: L_ABS }], [{ op: "local.get", index: L_ABS }]);
+    smallIntegerReturn([{ op: "local.get", index: L_ABS }], [{ op: "local.get", index: L_ABS }]);
 
   const finalizeReturn = (): NeutralInstr[] => [
     { op: "local.get", index: L_BUF },
@@ -267,7 +182,7 @@ export function buildNumberFormatToStringBody(resources: {
     // which truncated the shortest representation (e.g. MAX_VALUE →
     // "1.79769313486232e+308"); Ryū supersedes it.
 
-    // Safe integers can reuse the radix-10 formatter exactly. With the fast
+    // Small integers can reuse the radix-10 formatter exactly. With the fast
     // path enabled this branch already returned before scratch allocation; the
     // disabled form is deliberately the former byte-for-byte position/shape.
     ...(integerBeforeScratch ? [] : postScratchIntegerReturn()),

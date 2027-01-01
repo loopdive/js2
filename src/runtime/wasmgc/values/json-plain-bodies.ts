@@ -44,7 +44,7 @@ import {
   units,
   writeOutputField,
 } from "./json-output-bodies.js";
-import { copyFlat } from "./string-unit-copy.js";
+import { copyFlat, WRITTEN_ONE_BY_ONE } from "./string-unit-copy.js";
 
 /** What the writer of a value answers: the value is not plain, its text is written, or it has none (`undefined`). */
 export const NOT_PLAIN = 0;
@@ -118,8 +118,6 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly toJsonKey: readonly NeutralInstr[];
   readonly findOwn: FuncHandle;
   readonly arrayIndex: FuncHandle;
-  /** `(f64) -> string`. */
-  readonly numberToString: FuncHandle;
   /** `(key) -> i32`: the hash of a property key, never 0. */
   readonly hashKey: FuncHandle;
   readonly value: FuncHandle;
@@ -172,13 +170,17 @@ const quoted = (
   out: number,
   text: readonly NeutralInstr[],
   around: readonly NeutralInstr[],
-): NeutralInstr[] => [
-  ...limitText(d, out, [...text, recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN)]),
-  get(out),
-  ...text,
-  ...around,
-  call(d.string),
-];
+): NeutralInstr[] => {
+  const length: NeutralInstr[] = [...text, recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN)];
+  const write = (string: FuncHandle): NeutralInstr[] => [get(out), ...text, ...around, call(string)];
+  return [
+    ...limitText(d, out, length),
+    ...length,
+    n(WRITTEN_ONE_BY_ONE),
+    { op: "i32.gt_u" },
+    ifEmpty(write(d.longString), write(d.string)),
+  ];
+};
 
 /**
  * `(output, value) -> i32`: a value that holds no other one. It stands apart from the containers, which call each other:
@@ -226,8 +228,7 @@ export function buildJsonValue(d: JsonPlainOperands): Definition {
           ifEmpty(written("null")),
           get(out),
           get(number),
-          call(d.numberToString),
-          call(d.append),
+          call(d.number),
           ...answer(WRITTEN),
         ],
       ),
@@ -759,7 +760,7 @@ export function buildJsonQuotedKey(d: JsonPlainOperands): Definition {
       ...text,
       n(0),
       n(COLON),
-      call(d.string),
+      call(d.longString),
       ...outputText(d, out, data),
     ],
   };

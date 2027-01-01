@@ -14,9 +14,13 @@ export const SHORT_DECIMAL_LOCALS: readonly LocalDef[] = [
   { name: "exponent", type: { kind: "i32" } },
 ];
 
+/** Below it each integer has a double of its own, and a shorter decimal reads as another one. */
+const INTEGERS = 2 ** 53;
+
 /**
- * Returns `(digits, exponent)` of the positive number in local `value`, if it is a fraction below
- * {@link LIMIT} with at most {@link MOST_DECIMALS} decimals. The least power of ten that makes an integer of it is found by the way back:
+ * Returns `(digits, exponent)` of the positive number in local `value`, if it is an integer below {@link INTEGERS}, maybe
+ * with zeros at its end, or a fraction below {@link LIMIT} with at most {@link MOST_DECIMALS} decimals. The least power of
+ * ten that makes an integer of a fraction is found by the way back:
  * `integer / power` is rounded once, as reading the text is, so if it answers `value`, the text reads as `value`.
  * The locals are {@link SHORT_DECIMAL_LOCALS} from `first` on.
  */
@@ -55,5 +59,14 @@ export function returnShortDecimal(value: number, first: number): NeutralInstr[]
         { op: "br_if", depth: 0 },
       ]),
     ]),
+    localGet(value),
+    f64Const(INTEGERS),
+    { op: "f64.lt" },
+    localGet(value),
+    localGet(value),
+    { op: "f64.nearest" },
+    { op: "f64.eq" },
+    { op: "i32.and" },
+    ifEmpty<NeutralInstr>([localGet(value), { op: "i64.trunc_sat_f64_s" }, i32Const(0), { op: "return" }]),
   ];
 }
