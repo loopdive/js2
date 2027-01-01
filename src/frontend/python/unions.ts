@@ -11,7 +11,16 @@ import { isLongTuple, tupleFrom } from "./long-tuples.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { isInteger, shortInteger } from "./objects/integer-values.js";
 import { match } from "./open-types.js";
-import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
+import {
+  boxed,
+  isMissing,
+  isOptional,
+  isOptionalValue,
+  mapped,
+  nothing,
+  unboxed,
+  withoutNothing,
+} from "./optionals.js";
 import { elementsOf, isTuple, newTuple, type TupleType, type TupleValue } from "./tuples.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
 import {
@@ -77,6 +86,12 @@ export class UnionType extends ReferenceType {
 }
 
 export type UnionValue = PythonValue & { readonly type: UnionType };
+/** The types that a value of `type` can have if it is not None. */
+export const armsOf = (type: ValueType): readonly ValueType[] => {
+  const inside = withoutNothing(type);
+  return isUnion(inside) ? inside.arms : [inside];
+};
+
 export const isUnion = (type: ValueType): type is UnionType => type instanceof UnionType;
 export const isUnionValue = (value: PythonValue): value is UnionValue => isUnion(value.type);
 

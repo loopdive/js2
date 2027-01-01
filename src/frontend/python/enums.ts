@@ -136,7 +136,7 @@ function madeOf({ definition, kind, members }: Enumeration, uses: Uses): readonl
       fields: statement.fields,
       methods: [...written, ...methods.map((each) => uses.in(each))],
       body: body.filter((each) => each.kind !== "assign"),
-      enumeration: kind,
+      enumeration: { ...kind, members: own.map(([member]) => memberName(name, member)) },
       data: { isFrozen: true, isOrdered: false, isInitialized: false, hashed: ["name"], assigned: [] },
     };
   });

@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9261) The memory model that programs are compiled for. The names and `?backend=` are those of the website. */
+import "../components/t262-view-state.js";
 
-const BACKENDS = {
-  wasmgc: { label: "WasmGC", note: "browsers, Node.js", target: "standalone" },
-  linear: { label: "Linear memory", note: "any Wasm runtime", target: "linear" },
-} as const;
+type Backend = "wasmgc" | "linear";
+type Choice<Target> = { readonly label: string; readonly note: string; readonly target: Target };
+type Choices = { readonly wasmgc: Choice<"standalone">; readonly linear: Choice<"linear"> };
 
-type Backend = keyof typeof BACKENDS;
+/** The website also knows native programs, which a page cannot run. */
+const { wasmgc, linear } = (globalThis as unknown as { t262ViewState: { BACKENDS: Choices } }).t262ViewState.BACKENDS;
+const BACKENDS: Choices = { wasmgc, linear };
 
 const DEFAULT: Backend = "wasmgc";
 
-export function selectedBackend(): (typeof BACKENDS)[Backend] {
+export function selectedBackend(): Choices[Backend] {
   const name = new URLSearchParams(location.search).get("backend") ?? "";
   return BACKENDS[Object.hasOwn(BACKENDS, name) ? (name as Backend) : DEFAULT];
 }

@@ -356,7 +356,15 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return operated(run, "**", a!, b!, at);
   }),
   float: conversion("float"),
-  bool: takes([0, 1], (run, [value = NONE], at) => truth(run, value, at)),
+  bool: takes(
+    [0, Infinity],
+    (run, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "bool() takes no keyword arguments", at);
+      if (args.length > 1) return raise("TypeError", "bool expected at most 1 argument, got " + args.length, at);
+      return truth(run, args[0] ?? NONE, at);
+    },
+    "**",
+  ),
   abs: takes(
     1,
     orMethod("abs", (run, [value], at) => {
