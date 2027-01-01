@@ -6,6 +6,14 @@
 - Start with [MEMORY.md](.claude/memory/MEMORY.md), then read any task-relevant files in the same directory.
 - Treat those memory files as repo-specific operating context, especially around test262 workflow, agent coordination, cleanup rules, and user preferences.
 
+## Strategy and the board
+
+Read [plan/STRATEGY.md](plan/STRATEGY.md) before you start: goal, target
+structure, rules, and how sessions share the work. The goals, the tasks and who
+holds which folder are on the board, the description of
+[coordination PR #8775](https://github.com/loopdive/js2/pull/8775). Write your row
+there before you start, and set it to `free` when you stop.
+
 ## Every PR refactors the code it touches
 
 Project-lead rule, 2026-12-23, for every agent and every PR: leave the code the
