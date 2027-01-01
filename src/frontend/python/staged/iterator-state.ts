@@ -2,6 +2,7 @@
 /** The iterator protocols share the live cursor used by next(), including after rollback. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { requireBuiltin } from "./builtin-namespace.js";
 import { raise } from "./errors.js";
 import { raiseInstance } from "./exceptions.js";
 import { enumerateReduction } from "./enumeration.js";
@@ -106,36 +107,57 @@ function restore(run: Evaluator, it: IteratorObject, value: Value, at: Node): Va
   return NONE;
 }
 
-function reduce(run: Evaluator, it: IteratorObject, at: Node): Value {
-  const iter = run.builtins.get("iter")!;
+function cursorPosition(it: IteratorObject, at: Node) {
+  const pos = it.cursor!.get("position");
+  if (pos?.kind !== "int") return refuse("this iterator is consumed at run time", at);
+  return pos;
+}
+
+/** Range and hash-table iterators materialize their remaining data before
+ * builtin lookup. The live sequence iterators below use the opposite order. */
+function snapshot(run: Evaluator, it: IteratorObject, at: Node): Value {
   const source = it.retained?.();
-  if (it.name === "enumerate") return enumerateReduction(run, it, at);
-  if (it.name === "callable_iterator") return tuple([iter, source ?? tuple([tuple([])])]);
-  const position = it.cursor!.get("position");
-  if (position?.kind !== "int") return refuse("this iterator is consumed at run time", at);
-  const index = position.value;
-  if (isReverse(it.name)) {
-    const reverse = run.builtins.get("reversed")!;
-    if (source && index >= 0) return tuple([reverse, tuple([source]), position]);
-    return tuple([reverse, tuple([it.name === "list_reverseiterator" ? new ListObject([]) : tuple([])])]);
-  }
-  if (entries.has(it.name) && it.cursor instanceof IndexedCursor) {
-    it.cursor.checkSize(run, source, at, false);
-    return tuple([iter, tuple([it.cursor.snapshot(index, at)])]);
-  }
+  const position = cursorPosition(it, at);
   if (source?.kind === "range") {
-    const start = index < 0 ? lengthOf(run, source, at) : position;
+    const start = position.value < 0 ? lengthOf(run, source, at) : position;
     const rest = itemOf(run, source, { kind: "slice", start, stop: NONE, step: NONE }, at);
-    return tuple([iter, tuple([rest]), NONE]);
+    return rangeReduction(run, rest, at);
   }
-  if (source && index >= 0) return tuple([iter, tuple([source]), position]);
-  const empty = it.name === "list_iterator" ? new ListObject([]) : it.name === "str_iterator" ? str("") : tuple([]);
+  if (!(it.cursor instanceof IndexedCursor)) return refuse("expected an indexed iterator", at);
+  it.cursor.checkSize(run, source, at, false);
+  const remaining = it.cursor.snapshot(position.value, at);
+  return tuple([requireBuiltin(run, "iter", at), tuple([remaining])]);
+}
+
+function rangeReduction(run: Evaluator, rest: Value, at: Node): Value {
+  return tuple([requireBuiltin(run, "iter", at), tuple([rest]), NONE]);
+}
+
+function reduce(run: Evaluator, it: IteratorObject, at: Node): Value {
+  if (it.name === "enumerate") return enumerateReduction(run, it, at);
+  if (it.name === "range_iterator" || entries.has(it.name)) return snapshot(run, it, at);
+  // Resolving a non-string key may exhaust this very iterator. Snapshot
+  // its source and position only after looking up the reconstruction callable.
+  const iter =
+    it.name === "reversed"
+      ? run.builtins.get("reversed")!
+      : requireBuiltin(run, it.name === "list_reverseiterator" ? "reversed" : "iter", at);
+  const source = it.retained?.();
+  if (it.name === "generic_alias_iterator") return tuple([iter, tuple([source ?? tuple([])])]);
+  if (it.name === "callable_iterator") return tuple([iter, source ?? tuple([tuple([])])]);
+  const position = cursorPosition(it, at);
+  if (source && position.value >= 0) return tuple([iter, tuple([source]), position]);
+  const empty =
+    it.name === "list_iterator" || it.name === "list_reverseiterator"
+      ? new ListObject([])
+      : it.name === "str_iterator"
+        ? str("")
+        : tuple([]);
   return tuple([iter, tuple([empty])]);
 }
 
 function hint(run: Evaluator, it: IteratorObject, at: Node): Value {
-  const pos = it.cursor!.get("position");
-  if (pos?.kind !== "int") return refuse("this iterator is consumed at run time", at);
+  const pos = cursorPosition(it, at);
   const source = it.retained?.();
   if (!source || pos.value < 0) return int(0);
   if (source.kind === "instance" && !source.type.find("__len__")) return run.builtins.get("NotImplemented")!;
@@ -154,7 +176,12 @@ function supports(type: string, name: string): boolean {
   const reduction = name === "__reduce__" || name === "__reduce_ex__";
   if (reduction)
     return (
-      type === "enumerate" || isReverse(type) || indexed.has(type) || entries.has(type) || type === "callable_iterator"
+      type === "generic_alias_iterator" ||
+      type === "enumerate" ||
+      isReverse(type) ||
+      indexed.has(type) ||
+      entries.has(type) ||
+      type === "callable_iterator"
     );
   if (name === "__setstate__") return indexed.has(type) || isReverse(type);
   return name === "__length_hint__" && (indexed.has(type) || entries.has(type) || isReverse(type));
@@ -178,7 +205,7 @@ export function iteratorAttribute(run: Evaluator, owner: IteratorObject | Builti
       if (self.cursor instanceof LongRangeCursor) {
         if (name === "__length_hint__") return integer(self.cursor.remaining(at));
         if (name === "__setstate__") return self.cursor.skip(run, values.at(-1)!, at);
-        return tuple([run.builtins.get("iter")!, tuple([self.cursor.rest(at)]), NONE]);
+        return rangeReduction(run, self.cursor.rest(at), at);
       }
       if (name === "__length_hint__") return hint(run, self, at);
       if (name === "__setstate__") return restore(run, self, values.at(-1)!, at);

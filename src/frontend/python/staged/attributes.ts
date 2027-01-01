@@ -7,6 +7,8 @@ import { aliasAttribute, aliasType } from "./generics.js";
 import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
+import { isPythonBuiltin } from "./python-names.js";
+import { namespaceValue } from "./builtin-namespace.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
@@ -234,8 +236,12 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "annotation":
       return annotationAttribute(run, object, name, at);
     case "module":
+      if (name === "__warningregistry__" && object.origin !== "program") return object.cells.get(name);
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      if (name === "__dict__" && (object.origin === "program" || object.name === "errno")) return object.dict;
+      if (name === "__dict__" && (object.origin === "program" || object.name === "errno" || object.name === "builtins"))
+        return object.dict;
+      if (object.name === "builtins")
+        return namespaceValue(run, object.dict, name, at) ?? moduleAttribute(run, object, name, at);
       return object.cells.get(name) ?? moduleAttribute(run, object, name, at);
     case "class": {
       if (!object.metaclass?.find("__getattr__")) return classAttribute(run, object, name, at);
@@ -289,7 +295,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
           return int(3 | flags | object.futureFlags);
         }
         case "co_positions":
-          return codePositions(run, object);
+        case "co_lines":
+          return codePositions(run, object, name);
         case "co_firstlineno":
           return int(object.definition.position.line);
         case "co_filename":
@@ -480,6 +487,7 @@ export function pythonType(run: Evaluator, object: Value): Value | undefined {
       return run.intrinsicType(typeName(object));
     case "generic":
       return aliasType;
+    case "module":
     case "cell":
     case "code":
     case "function":
@@ -524,7 +532,7 @@ const isInPython = (object: Value, name: string): boolean => {
 function surelyLacks(object: Value, name: string): boolean {
   switch (object.kind) {
     case "module":
-      return object.origin === "program";
+      return object.origin === "program" || name === "__warningregistry__";
     case "instance":
       return object.type.hasSlot(name) || !object.type.isFromLibrary;
     case "class":
@@ -567,6 +575,13 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   if (
     !found &&
     object.kind === "module" &&
+    object.name === "builtins" &&
+    (run.builtins.has(name) || !isPythonBuiltin(name))
+  )
+    return undefined;
+  if (
+    !found &&
+    object.kind === "module" &&
     object.origin === "program" &&
     !object.cells.has("__getattr__") &&
     name.startsWith("__") &&
@@ -604,6 +619,12 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
     return found;
   if (name === "__length_hint__" && (isType(object) || object.kind === "iterator")) return found;
   if (name === "__origin__" && isType(object)) return found;
+  if (
+    object.kind === "builtin" &&
+    isType(object) &&
+    ["__enter__", "__exit__", "__aenter__", "__aexit__"].includes(name)
+  )
+    return found;
   if (object.kind === "function" && ["__func__", "__text_signature__", "__wrapped__"].includes(name)) return found;
   if (name === "__dataclass_fields__" || name === "__dataclass_params__" || name === "__set_name__") return found;
   if (name === "__isabstractmethod__" || name === "__abstractmethods__") return found;

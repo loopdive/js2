@@ -179,7 +179,7 @@ export class LeadingKeys {
   /** The value that is this text, which the language has made. */
   made(text: string): Known {
     if (canBeName(text)) return only(exactly(text));
-    return join(STRING, ...sharesOf(text).flatMap((each) => marksOf(each, this.growth.everywhere)));
+    return only("string", ...marksOf(exactly(text), this.growth.everywhere));
   }
 
   /** The text that the language puts together from `parts`; `canBe`: whether what the program spells of it allows the key. */

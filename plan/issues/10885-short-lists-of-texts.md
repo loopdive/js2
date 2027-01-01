@@ -76,3 +76,7 @@ For the analysis that was any key of any object. So no class of an app with anim
 A key that the program puts together, as in `C["define" + "Property"]`, is known now but still not spelled. The realm
 holds the functions of `Object` by what the source spells, so the flow notes such a key (`madeKeys`) and counts the
 object it is read off as one of those that an unspelled key reaches. `issue-10577-object-keys-flow.test.ts` pins it.
+
+Compile times side by side, both steps together against PR 10639's head, in s: moment 73.1 and 74.7 (same module), uuid
+67.7 and 68.4, react 67.3 and 69.1, qs 85.4 and 91.5. Every call of the seven packages that were compared answers
+right. `check:speed`: Acorn takes the same time on both targets, the six Octane programs have the same code.

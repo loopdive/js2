@@ -204,6 +204,8 @@ function knownTypesOf(
   const { flow, names } = evaluation;
   flow.outside.mayStore = hasLibrary;
   flow.outside.keepsBuiltIns = keepsBuiltIns;
+  // (#10829) This accessor of js2 asks `Date.now` and `performance.now`, in whose places the program may have put its own.
+  if (index.isMentioned("timeOrigin")) flow.outside.call(NONE, { listed: [] });
   work?.startOver();
   flow.work = work;
   const functions = index.nodes.filter(isFunction);

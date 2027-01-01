@@ -18,6 +18,7 @@ import {
   objectsOf,
   type Open,
   openPart,
+  textOf,
   type Type,
   UNDEFINED,
   wider,
@@ -35,7 +36,7 @@ import {
   spells,
   SYMBOL,
 } from "./property-values.js";
-import { blurred } from "./texts.js";
+import { blurred, marksOf } from "./texts.js";
 
 export { ANY, canNameSlot, INDEX, isIndexName, isPrivate, type Key, NUMBERED, SYMBOL };
 
@@ -77,10 +78,12 @@ export class Cell extends Fact implements Known {
       for (const type of this.#types) if (!isListed(type)) this.#types.delete(type);
     }
     const before = this.#types.size;
-    const given = this.#types.has("string")
-      ? blurred(new Set([...value.types, "string"]), this.growth.everywhere)
-      : value.types;
-    for (const type of given) if (!widest || isListed(type)) this.#types.add(type);
+    const isAnyText = this.#types.has("string");
+    for (const type of value.types) {
+      if (this.#types.has(type) || (widest && !isListed(type))) continue;
+      if (!isAnyText || textOf(type) === undefined) this.#types.add(type);
+      else for (const mark of marksOf(type, this.growth.everywhere)) this.#types.add(mark);
+    }
     if (this.#types.size === before) return;
     this.growth.values += this.#types.size - before;
     this.#blur();
