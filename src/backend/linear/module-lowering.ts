@@ -328,7 +328,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       index,
       signature: this.types.signature(typeIdx),
       locals,
-      body,
+      body: this.functions.methods?.get(index) ?? body,
       exported: this.#exportedFunctions.has(index),
       memoryAtEnd: this.#atEnd.get(index),
     });
