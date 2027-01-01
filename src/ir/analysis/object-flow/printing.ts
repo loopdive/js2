@@ -5,6 +5,7 @@
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
 import { CONSOLE_METHOD_NAMES } from "../../../shared/contracts/console-output.js";
+import type { BuiltIns } from "./built-ins.js";
 import type { StartOrder } from "./constructor-fields.js";
 import { isPrimitive, type Known, objectsOf, UNDEFINED } from "./known.js";
 import type { Machine } from "./machine.js";
@@ -14,6 +15,9 @@ import { fieldNames, isPlainLiteral } from "./sealed-layouts.js";
 
 type PrintCall = ts.CallExpression & { readonly expression: ts.PropertyAccessExpression };
 
+/** (#10806) Whose methods the console calls while it prints: the program's in their place would get what is printed. */
+const CALLED_TO_PRINT = ["Array.prototype", "String.prototype", "Function.prototype"];
+
 /** `console.error(…)`, whose callee is no other function than that of the language. */
 export function isPrintCall(
   call: ts.Node,
@@ -21,13 +25,17 @@ export function isPrintCall(
     valueAt,
     outside,
   }: Pick<Machine, "valueAt"> & { readonly outside: Pick<Machine["outside"], "keepsBuiltIns" | "leaves"> },
+  builtIns: Pick<BuiltIns, "keepsMethods">,
 ): call is PrintCall {
   if (!api.isCallExpression(call) || !api.isPropertyAccessExpression(call.expression)) return false;
   const { expression: callee } = call;
   const { text: method } = callee.name;
   if (call.questionDotToken || callee.questionDotToken || !CONSOLE_METHOD_NAMES.has(method)) return false;
   if (!outside.keepsBuiltIns || onlyBuiltIn(valueAt(callee)) !== `console.${method}`) return false;
-  return objectsOf(valueAt(callee.expression)).every((console) => outside.leaves(console, method));
+  return (
+    objectsOf(valueAt(callee.expression)).every((console) => outside.leaves(console, method)) &&
+    CALLED_TO_PRINT.every((path) => builtIns.keepsMethods(path))
+  );
 }
 
 /** What the console finds in the values that it prints, and these. */

@@ -6,8 +6,8 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "bf7c9f5a687d0c98", // timers
   "8f3b1026c10efcd8", // microtasks
   "e653cecb663ec899", // performance
-  "6089e24449778118", // text-decoder
-  "4a1843cf32eda212", // text-encoder
+  "fa70ab6f9d3f73a1", // text-decoder
+  "226a7bcc7fd593c7", // text-encoder
   "30feba6fd8df131c", // console-tasks
   "38f0da2ebc2f029d", // console-assert
   "83ac8e182cf08fdb", // console
@@ -43,7 +43,7 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "e695eb0ce0a6a5e8", // console
   "09fc2b9339aed7f1", // console
   "d602c9e43a24fee7", // web-values
-  "377d493300cde869", // web-utf8
+  "af6f0c541e675d9e", // web-utf8
   "00a309985f3e9f7e", // web-urls
   "920ef8af838dbb25", // web-headers
   "a9cf22e4de56cad0", // web-exception

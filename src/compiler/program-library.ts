@@ -48,6 +48,8 @@ export interface CompiledLibrary {
   readonly onlyReached?: boolean;
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
+  /** (#10806) Whether it is proven that neither its start nor what the program can call of it changes a built-in. */
+  readonly leavesBuiltIns?: boolean;
   /**
    * Set where the program is one part of several on the library: the first starts that. Finished parts are joined
    * afterwards (`linked-parts.ts`), and neutral ones with the last, which has them as `earlier` (`neutral-parts.ts`).

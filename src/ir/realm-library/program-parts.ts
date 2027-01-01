@@ -18,17 +18,27 @@ import type { RealmLibrary } from "./demand.js";
 
 const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
 
-const compiledGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
+/** What a program is told of the compiled library that it runs on. Without the proof, it may have changed any built-in. */
+type CompiledAhead = Partial<Pick<RealmLibrary, "globals" | "leavesBuiltIns">>;
+
+const compiledLibraries = new WeakMap<ts.SourceFile, CompiledAhead>();
 const builtinSources = new WeakSet<ts.SourceFile>();
 
 /**
- * (#8635) `source` runs on a compiled library, which defines the `globals` and may have changed any built-in. The second
- * half is a mark of its own because its readers in `src/shared` and `src/frontend` cannot ask the IR.
+ * (#8635) `source` runs on a compiled library. Whether that may have changed a built-in is a mark of its own, because its
+ * readers in `src/shared` and `src/frontend` cannot ask the IR.
  */
-export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly string[] = []): void {
-  compiledGlobals.set(source, globals);
-  markRunsAfterUnseenCode(source);
+export function markOnCompiledLibrary(source: ts.SourceFile, library: CompiledAhead): void {
+  compiledLibraries.set(source, library);
+  if (!library.leavesBuiltIns) markRunsAfterUnseenCode(source);
 }
+
+/** Whether `source` runs on a compiled library. */
+export const isOnCompiledLibrary = (source: ts.SourceFile): boolean => compiledLibraries.has(source);
+
+/** (#10806) Whether `source` runs on a compiled library that leaves the built-ins as they are. */
+export const isOnProvenLibrary = (source: ts.SourceFile): boolean =>
+  compiledLibraries.get(source)?.leavesBuiltIns === true;
 
 const replacedGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
 
@@ -72,14 +82,19 @@ export const leavesBuiltIns = (source: ts.SourceFile): boolean => librarySources
 
 /** The names the libraries among `sources` define on the global object before the program runs. */
 export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] => [
-  ...new Set(sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledGlobals.get(source) ?? [])),
+  ...new Set(
+    sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledLibraries.get(source)?.globals ?? []),
+  ),
 ];
 
-/** Whether a library among `sources` brings `member` of the global object `holder`. */
-export const libraryBrings = (sources: Iterable<ts.SourceFile>, holder: string, member: string): boolean =>
+/**
+ * Whether `console.log` of the program of `sources` is that of a library, which shows objects. Each compiled library with
+ * the proof has it.
+ */
+export const libraryBringsConsole = (sources: Iterable<ts.SourceFile>): boolean =>
   [...sources].some((source) => {
     const library = librarySources.get(source);
-    return library?.holder === holder && library.members.includes(member);
+    return isOnProvenLibrary(source) || (library?.holder === "console" && library.members.includes("log"));
   });
 
 /** (#9315) Whether a library among `sources` freezes the realm's built-ins. */

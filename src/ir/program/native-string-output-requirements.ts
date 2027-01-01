@@ -316,7 +316,8 @@ function calculate(
     uses: Object.freeze(uses),
     binaryConcat: wholeRuntime || uses.length > 0,
     batchArities: Object.freeze(batchArities),
-    stdout: uses.some((use) => use.kind === "stdout-append"),
+    // Nor can a program on it tell whether the library prints for it: what reads the text has to be there.
+    stdout: wholeRuntime || uses.some((use) => use.kind === "stdout-append"),
   });
 }
 
