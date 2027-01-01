@@ -27,7 +27,7 @@ layer-budget-allow-middle:
 ## Problem
 
 Since #10795 a function object that nothing runs has no code. A function that an imported Python module calls counted as
-one, and the call trapped (`issue-9872-shared-python-lists`, "TypeScript that Python calls can change its array
+one, and the call trapped (`tests/issue-9872-shared-python-lists.test.ts`, "TypeScript that Python calls can change its array
 meanwhile", on standalone and linear). Found by the thread that owns the Python import.
 
 The module that stands for the Python file has a function for each such call (`$x0`), and `$exits` calls all of them once,
