@@ -110,6 +110,8 @@ class StateGraphBuilder extends TryRegionGraph {
     for (const [index, block] of this.fn.blocks.entries()) {
       if (index > 0) this.enter(joins.get(block.id)!);
       this.walk(block.instrs, collectTerminatorUses(block));
+      // (#11032) No path reaches the terminator of a block whose every path throws or returns before it.
+      if (!this.current) continue;
       const term = block.terminator;
       if (term.kind === "br") this.arrive(this.blockJoin(joins, term.branch.target), term.branch.args);
       else if (term.kind === "br_if") {
@@ -118,8 +120,7 @@ class StateGraphBuilder extends TryRegionGraph {
         this.arrive(this.blockJoin(joins, term.ifTrue.target), term.ifTrue.args);
         this.moveTo(ifFalse);
         this.arrive(this.blockJoin(joins, term.ifFalse.target), term.ifFalse.args);
-      } else if (this.current) this.current.terminator = this.completion(term);
-      this.current = null;
+      } else this.end(this.completion(term));
     }
   }
 
