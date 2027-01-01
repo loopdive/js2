@@ -47,6 +47,15 @@ export function changeBody(fn: WasmFunction, change: (body: Instr[]) => void): v
   });
 }
 
+/** A function like `fn`, with what `change` makes of its body: now, or of a stored one at each look. */
+export function withChangedBody(
+  fn: WasmFunction<LoweredInstr>,
+  change: (body: LoweredInstr[]) => Instr[],
+): WasmFunction {
+  const make = makers.get(fn);
+  return make ? storeBody(headOf(fn) as WasmFunction, () => change(make())) : { ...fn, body: change(fn.body) };
+}
+
 /** All of `fn` but its body, which stays stored. */
 export const headOf = <I extends LoweredInstr>(fn: WasmFunction<I>): FunctionHead => {
   const fields = Object.keys(fn).filter((key) => key !== "body") as (keyof FunctionHead)[];

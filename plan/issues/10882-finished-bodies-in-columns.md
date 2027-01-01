@@ -47,6 +47,10 @@ runs out of 11.3 GB in the middle of it.
 4. What jsdom needs on top: `copyRealms` reads all bodies with `lookAtBody` (2.6 GB), and a quick standalone build
    shares the locals of its oversized functions, as a quick WASI build does (issue 10402). One function of jsdom had
    26,537 locals, for which V8's first compiler took more than 15 GB.
+5. The step that adds the host's clock and random numbers renumbers functions in GC instructions, and made objects of
+   every body for that (4 GB in jsdom). `gcProgram` and `importHostFunctions` now change a stored body when it is read
+   (`withChangedBody`, `changeBody`). `liveFunctionShifter` had its own walk over nested lists for callers that are
+   gone: it uses `walkInstructionDag`.
 
 Acceptance: same bytes, no slower, one walk of the alias chain.
 

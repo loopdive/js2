@@ -37,7 +37,7 @@ import { startupProjection } from "../backend/wasmgc/startup/own-data-rows.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
-import { type FinishedModule, unpacked } from "../emit/finished-module.js";
+import { type FinishedModule, unpacked, unpackedWhenRead } from "../emit/finished-module.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
@@ -406,7 +406,7 @@ export function lowerPreparedProgram(
   const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
-  const lowered = gcProgram(unpacked(module));
+  const lowered = gcProgram(unpackedWhenRead(module));
   const finished = connectSharedBytes(
     services ? withHostServices(lowered, hidesTime, services === "random", options) : lowered,
   );
