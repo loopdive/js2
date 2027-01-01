@@ -43,7 +43,7 @@ export function visitRealmUses(
       return;
     if (!onlyChildrenMatter(node)) note(node);
     // (#9999) A dead function can still evaluate its computed name and decorators.
-    if (needs && ts.isFunctionLike(node) && needs.neverRuns(node)) {
+    if (needs?.neverRuns(node)) {
       const { name, modifiers } = node as ts.MethodDeclaration;
       if (name) visit(name);
       modifiers?.forEach(visit);
