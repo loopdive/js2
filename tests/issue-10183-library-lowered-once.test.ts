@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #10183 — the functions of a library that are lowered for linear memory serve the next program on it.
 import { describe, expect, it } from "vitest";
-import { KeptLibrary } from "../src/backend/linear/kept-library.js";
+import { KeptLibrary, type StoredLibrary } from "../src/backend/linear/kept-library.js";
 import { lowerToLinearMemory } from "../src/backend/linear/module-lowering.js";
+import { codeWithFacts } from "../src/backend/linear/stored-facts.js";
 import { emitBinary } from "../src/emit/binary.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import {
@@ -118,6 +119,33 @@ describe("#10183 functions of a library, lowered once", () => {
       const binary = emitBinary(lowered(program, kept));
       expect(binary).toEqual(emitBinary(lowered(program)));
       expect(instantiate(binary).main!(3)).toBe(21);
+    }
+  });
+
+  it("serve a later process by what they tell, without their code (#10767)", () => {
+    const kept = new KeptLibrary();
+    lowered(plain, kept);
+    const stored = JSON.parse(
+      JSON.stringify(
+        kept.store(
+          () => false,
+          (handle) => handle,
+        ),
+      ),
+    ) as StoredLibrary;
+    for (const [name, added] of Object.entries(ADDED)) {
+      const whole = programWith(added);
+      const functions = whole.functions.map((fn, at) => {
+        const told = stored.functions[at];
+        return told && "facts" in told ? { ...fn, body: codeWithFacts(told.facts, (place) => place) } : fn;
+      });
+      const later = new KeptLibrary(stored);
+      const without = lowered({ ...whole, functions }, later);
+      expect([name, later.isTaken]).toEqual([name, Object.keys(ADDED).indexOf(name) < 2]);
+      if (!later.isTaken) continue;
+      const own = ({ functions }: typeof without) => functions.slice(LIBRARY.functions).map(({ body }) => body);
+      expect(without.functions[OWN]!.body).toEqual([{ op: "unreachable" }]);
+      expect(own(without)).toEqual(own(lowered(whole)));
     }
   });
 

@@ -5,6 +5,7 @@
 
 import type { LibraryImageSource } from "../compiler/library-image.js";
 import { type CompiledLibrary, decodeLibrary } from "../compiler/program-library.js";
+import { decodeLinked, encodeLinked, type LinkedModule } from "../compiler/linker-library.js";
 import { heldLibraries } from "../compiler/global-libraries.js";
 import { compileRealmLibrary } from "../test262/compile-realm-library.js";
 import { type OptimizeOptions, optimizeBinaryAsync } from "../optimize.js";
@@ -62,19 +63,35 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
 export interface LibrarySource extends Pick<LibraryImageSource, "text" | "holds"> {
   /** Its programs can be for linear memory too. */
   readonly besideLinear?: boolean;
+  /** (#10012) Its programs are WASI commands. */
+  readonly isForCommands?: boolean;
 }
 
 /** A library for programs that may ask their host for the time (#9595). */
-export const compileForStore = ({ text, holds, besideLinear }: LibrarySource): Promise<Uint8Array> =>
-  compileRealmLibrary(text, { hostServices: true, besideLinear, realmLibraries: heldLibraries(holds) });
+export const compileForStore = ({ text, holds, besideLinear, isForCommands }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, {
+    ...(isForCommands ? { target: "wasi" } : { hostServices: true }),
+    besideLinear,
+    realmLibraries: heldLibraries(holds),
+  });
 
-/** (#10172) What a store is asked for a library. With what linear memory takes, the file is another one. */
-export const libraryQuestion = ({ text, besideLinear }: Omit<LibrarySource, "holds">): string =>
-  besideLinear ? `linear memory\n${text}` : text;
+/** (#10172) What a store is asked for a library. With what linear memory takes, or for commands, the file is another one. */
+export const libraryQuestion = ({ text, besideLinear, isForCommands }: Omit<LibrarySource, "holds">): string =>
+  [isForCommands && "commands", besideLinear && "linear memory", text].filter(Boolean).join("\n");
 
-/** (#10012) A library for WASI commands. */
-export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
-  compileRealmLibrary(text, { target: "wasi", realmLibraries: heldLibraries(holds) });
+const linkedQuestion = (source: LibrarySource): string => `linked\n${libraryQuestion(source)}`;
+
+/** (#10767) What the first program on the library left for those that the linker adds the library to. */
+export function linkedModule(source: LibrarySource): LinkedModule | undefined {
+  const kept = libraryStore().read(linkedQuestion(source));
+  try {
+    return kept && decodeLinked(kept);
+  } catch {
+    return undefined;
+  }
+}
+export const keepLinkedModule = (source: LibrarySource, linked: LinkedModule): void =>
+  libraryStore().write(linkedQuestion(source), encodeLinked(linked));
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 

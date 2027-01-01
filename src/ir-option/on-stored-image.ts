@@ -6,6 +6,8 @@ import { mayPrintObjects } from "../compiler/console-uses.js";
 import { DEFERRING_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
 import { intlLibrary } from "../compiler/intl-library.js";
 import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
+import { LibraryBodies } from "../compiler/library-bodies.js";
+import type { LinkerLibrary } from "../compiler/linker-library.js";
 import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import { obtainableGlobals } from "../compiler/run-time-names.js";
@@ -14,9 +16,16 @@ import type { CompileError, CompileResult } from "../index.js";
 import type { ProgramFiles } from "../node-library/module-files.js";
 import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import {
+  compiledLibrary,
+  hasLibraryStore,
+  keepLinkedModule,
+  type LibrarySource,
+  linkedModule,
+  storedLibrary,
+} from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
-import type { LibraryLink } from "../shared/contracts/library-link.js";
+import type { LibraryLink, NativeLibraryModule } from "../shared/contracts/library-link.js";
 
 /**
  * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
@@ -25,8 +34,10 @@ import type { LibraryLink } from "../shared/contracts/library-link.js";
 const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
   !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
 
+type ImageSource = LibraryImageSource & LibrarySource;
+
 /** Node's image is stored by name. Both choices outlive the checker that selected them. */
-type ImageChoice = LibraryImageSource | typeof NODE_LIBRARY;
+type ImageChoice = ImageSource | typeof NODE_LIBRARY;
 
 /** The libraries that the program needs beside its own files. */
 export const librariesOf = (ast: MultiTypedAST): readonly SourceSupply[] =>
@@ -39,15 +50,22 @@ export function imageWith(ast: MultiTypedAST, libraries: readonly SourceSupply[]
   return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => libraries.every(({ library }) => holds.includes(library.name)));
 }
 
-/** The image for a program that is compiled in one piece. */
-export function imageFor(ast: MultiTypedAST, libraryLink: LibraryLink | undefined): ImageChoice | undefined {
+/** The image for a program that is compiled in one piece, or for one that the linker adds the library to. */
+export function imageFor(
+  ast: MultiTypedAST,
+  libraryLink: LibraryLink | undefined,
+  linksLibrary = false,
+): ImageChoice | undefined {
   // (#9862) Who asks for a link gets it without a store too.
   if (libraryLink ? libraryLink === "whole-program" : !hasLibraryStore()) return undefined;
   // What wakes a program is exported by its entry, which makes a module of a script.
-  if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) ? NODE_LIBRARY : undefined;
+  if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) && !linksLibrary ? NODE_LIBRARY : undefined;
   const image = imageWith(ast, librariesOf(ast));
   // The console's library alone pays only for a program that may print objects.
-  return image === CONSOLE_IMAGE && !mayPrintObjects(ast.sourceFiles, ast.checker) ? undefined : image;
+  if (!image || (image === CONSOLE_IMAGE && !mayPrintObjects(ast.sourceFiles, ast.checker))) return undefined;
+  if (!linksLibrary) return image;
+  // One library for nearly all commands: what a program does not reach is left out.
+  return { ...(image === CONSOLE_IMAGE ? WEB_IMAGE : image), isForCommands: true, besideLinear: true };
 }
 
 /** What the compile of a program on images has beside that of any other. */
@@ -63,6 +81,7 @@ export interface QuickCompile {
   /** Of the build itself, by the names that the checker gives the files. */
   readonly warnings: readonly CompileError[];
   readonly linked?: LinkedParts;
+  readonly nativeLibrary?: NativeLibraryModule;
 }
 
 /** (#10129) A program made of parts. The result is that of the last one, unchanged, because a changed one has no reports. */
@@ -100,14 +119,34 @@ async function compileOnNode(file: string, compileWith: CompileWith): Promise<Qu
   return { result, warnings: result.success ? slowerBuild(file, quick.errors[0]!.message) : [] };
 }
 
+/** (#10767) The compile of a program that the linker adds the library to, or of a whole one where that cannot be. */
+async function compileForLinker(
+  source: ImageSource,
+  library: CompiledLibrary & { readonly bodies: LibraryBodies },
+  compileWith: CompileWith,
+): Promise<Pick<QuickCompile, "result" | "nativeLibrary">> {
+  const linked = linkedModule(source);
+  const linker: LinkerLibrary = { stored: linked?.stored };
+  const bodies = new LibraryBodies(library.bodies.text, linker);
+  const result = await compileWith({ libraryImages: [{ source, load: () => ({ ...library, bodies }) }] });
+  const { serves } = linker;
+  if (!result.success || serves === undefined) return { result };
+  if (serves === false) return { result: await compileWith({}) };
+  const module = linked?.module ?? result.binary;
+  if (!linked) keepLinkedModule(source, { module, stored: serves });
+  return { result, nativeLibrary: { module, functions: serves.functions.length } };
+}
+
 /** On the image of `source`, whose library this build makes where the store lacks it. */
-async function compileOn(source: LibraryImageSource, file: string, compileWith: CompileWith): Promise<QuickCompile> {
+async function compileOn(source: ImageSource, file: string, compileWith: CompileWith): Promise<QuickCompile> {
   let warnings: CompileError[] = [];
   const library = await compiledLibrary(source).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     warnings = slowerBuild(file, `A compiled library cannot be made, so this build takes longer (${reason}).`);
     return undefined;
   });
+  const bodies = source.isForCommands && library?.bodies;
+  if (bodies) return { ...(await compileForLinker(source, { ...library, bodies }, compileWith)), warnings };
   const libraryImages = library && [{ source, load: () => library }];
   return { result: await compileWith({ libraryImages }), warnings };
 }

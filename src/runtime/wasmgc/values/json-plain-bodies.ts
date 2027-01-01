@@ -28,6 +28,7 @@ import {
   objectNull,
   recordGet,
   recordSet,
+  whileLoopInstrs,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
@@ -77,8 +78,6 @@ export const createJsonOrderType = (): TypeDef => ({
 
 interface JsonArrayOperands {
   readonly types: DenseArrayTypes;
-  /** %Array.prototype%, as {@link JsonPlainOperands.objectPrototype}. */
-  readonly prototype: readonly NeutralInstr[];
   readonly write: FuncHandle;
 }
 export interface JsonPlainOperands extends JsonOutputOperands {
@@ -105,6 +104,8 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly hashKey: FuncHandle;
   readonly value: FuncHandle;
   readonly object: FuncHandle;
+  /** {@link buildJsonPlainPrototype}. */
+  readonly plainPrototype: FuncHandle;
 }
 
 /** `[object] -> [i32]`: whether the ordinary object itself has a property `toJSON`. */
@@ -217,14 +218,44 @@ export function buildJsonValue(d: JsonPlainOperands): Definition {
   };
 }
 
-/** The [[Prototype]] of the object in local `object` is the one `prototype` pushes. */
-const inheritsFrom = (d: JsonPlainOperands, object: number, prototype: readonly NeutralInstr[]): NeutralInstr[] => [
-  get(object),
-  recordGet(d.objectTypeIdx, OBJECT_FIELD.proto),
-  ...prototype,
+const objectPrototype = (d: JsonPlainOperands): NeutralInstr[] => [
+  ...d.objectPrototype,
   ...asOrdinaryObject(d.objectTypeIdx),
-  { op: "object.same" },
 ];
+
+/** `(output, object) -> i32`: whether the object inherits from ordinary objects only, and no `toJSON`. */
+export function buildJsonPlainPrototype(d: JsonPlainOperands): Definition {
+  const [out, object] = [0, 1];
+  const prototype = 2;
+  const proto = recordGet(d.objectTypeIdx, OBJECT_FIELD.proto);
+  const isObjectPrototype: NeutralInstr[] = [get(prototype), ...objectPrototype(d), { op: "object.same" }];
+  const unless = (test: readonly NeutralInstr[]): NeutralInstr[] => [...test, ifEmpty(answer(0))];
+  return {
+    locals: [{ name: "prototype", type: nullableRef(d.objectTypeIdx) }],
+    body: [
+      get(object),
+      proto,
+      tee(prototype),
+      ...outputField(d, out, "prototype"),
+      { op: "object.same" },
+      ...isObjectPrototype,
+      { op: "i32.or" },
+      ifEmpty(answer(1)),
+      ...whileLoopInstrs<NeutralInstr>([
+        ...isObjectPrototype,
+        { op: "br_if", depth: 1 },
+        ...unless([get(prototype), { op: "object.is_null" }]),
+        ...unless(isExotic(d, prototype, INTEGRITY | flags.arrayExotic)),
+        ...unless([get(prototype), { op: "object.non_null" }, ...hasToJson(d)]),
+        get(prototype),
+        proto,
+        set(prototype),
+      ]),
+      ...writeOutputField(d, out, "prototype", [get(object), proto, { op: "object.non_null" }]),
+      n(1),
+    ],
+  };
+}
 
 /** The text of the value `value` pushes, one level deeper: the answer goes to local `result`, and a value that is not plain ends. */
 const nested = (
@@ -267,7 +298,7 @@ const closeObject = (d: JsonPlainOperands, out: number, separator: number): Neut
 export const buildJsonClose = (d: JsonPlainOperands): Definition => ({ locals: [], body: closeObject(d, 0, 1) });
 
 /** `(output, array, depth) -> i32`: a dense array without holes. */
-export function buildJsonArray(d: JsonPlainOperands, { types, prototype }: JsonArrayOperands): Definition {
+export function buildJsonArray(d: JsonPlainOperands, { types }: JsonArrayOperands): Definition {
   const [out, value, depth] = [0, 1, 2];
   const dense = denseLocals(types, 3);
   const { array, elements } = dense.at;
@@ -287,7 +318,9 @@ export function buildJsonArray(d: JsonPlainOperands, { types, prototype }: JsonA
           ...denseLength(types),
           { op: "i32.ne" },
           { op: "br_if", depth: 0 },
-          ...inheritsFrom(d, array, prototype),
+          get(out),
+          get(array),
+          call(d.plainPrototype),
           { op: "i32.eqz" },
           { op: "br_if", depth: 0 },
           get(array),
@@ -320,6 +353,15 @@ export function buildJsonArray(d: JsonPlainOperands, { types, prototype }: JsonA
     ],
   };
 }
+
+const INTEGRITY = flags.nonExtensible | flags.sealed | flags.frozen;
+/** `[] -> [i32]`: whether the object in local `object` has other flags than `plain`. */
+const isExotic = (d: JsonPlainOperands, object: number, plain = INTEGRITY): NeutralInstr[] => [
+  get(object),
+  recordGet(d.objectTypeIdx, OBJECT_FIELD.flags),
+  n(~plain),
+  { op: "i32.and" },
+];
 
 const endWhere = (test: readonly NeutralInstr[]): NeutralInstr[] => [...test, ifEmpty(answer(NOT_PLAIN))];
 
@@ -400,11 +442,9 @@ function entryOrder(
   };
 }
 
-const INTEGRITY = flags.nonExtensible | flags.sealed | flags.frozen;
-
 /**
  * `(output, object, depth) -> i32`: an ordinary object whose enumerable properties are data properties with names. The
- * objects with fixed fields have a way of their own in front of this one (`wide-record-json.ts`).
+ * objects with fixed fields have a way of their own in front of this one (`record-json.ts`).
  */
 export function buildJsonObject(d: JsonPlainOperands): Definition {
   const [out, value, depth] = [0, 1, 2];
@@ -453,8 +493,8 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
       get(value),
       objectAs(d.objectTypeIdx),
       set(at.object),
-      ...endWhere([get(at.object), recordGet(d.objectTypeIdx, OBJECT_FIELD.flags), n(~INTEGRITY), { op: "i32.and" }]),
-      ...endWhere([...inheritsFrom(d, at.object, d.objectPrototype), { op: "i32.eqz" }]),
+      ...endWhere(isExotic(d, at.object)),
+      ...endWhere([get(out), get(at.object), call(d.plainPrototype), { op: "i32.eqz" }]),
       ...d.wrapperTypes.flatMap((type) => endWhere([get(value), objectIs(type)])),
       ...endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)]),
       get(at.object),
@@ -497,6 +537,7 @@ const newOutput = (d: JsonPlainOperands): NeutralInstr[] => [
   n(FIRST_ORDER),
   { op: "sequence.new_default", type: d.order },
   n(0),
+  ...objectPrototype(d),
   { op: "record.new", type: d.output },
 ];
 
@@ -639,23 +680,6 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
     data: { name: "data", type: nullableRef(d.strings.nativeStrDataTypeIdx) },
   });
   const notPlain: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
-  const mayInheritToJson = (prototype: readonly NeutralInstr[]): NeutralInstr[] => [
-    ...prototype,
-    ...asOrdinaryObject(d.objectTypeIdx),
-    ...hasToJson(d),
-    ifEmpty(notPlain),
-  ];
-  const arrayPrototype = ({ prototype }: JsonArrayOperands): NeutralInstr[] => [
-    ...mayInheritToJson(prototype),
-    ...prototype,
-    ...asOrdinaryObject(d.objectTypeIdx),
-    recordGet(d.objectTypeIdx, OBJECT_FIELD.proto),
-    ...d.objectPrototype,
-    ...asOrdinaryObject(d.objectTypeIdx),
-    { op: "object.same" },
-    { op: "i32.eqz" },
-    ifEmpty(notPlain),
-  ];
   return {
     locals,
     body: [
@@ -666,8 +690,9 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       { op: "i32.eqz" },
       ifEmpty(notPlain),
       ...d.ensureRealm,
-      ...mayInheritToJson(d.objectPrototype),
-      ...(d.arrays ? arrayPrototype(d.arrays) : []),
+      ...objectPrototype(d),
+      ...hasToJson(d),
+      ifEmpty(notPlain),
       ...newOutput(d),
       tee(at.out),
       { op: "object.non_null" },
