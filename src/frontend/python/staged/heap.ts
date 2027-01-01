@@ -11,6 +11,9 @@ interface Write {
   readonly all?: readonly (readonly [string, Stored])[];
 }
 
+// An empty cell has the same value before and after every rollback.
+const DISCARDED: Write = { cells: new Cells(), name: "", before: undefined };
+
 export interface Change extends Write {
   readonly after: Stored | undefined;
 }
@@ -92,12 +95,18 @@ export class Heap {
 
   /** A finished pass can no longer be retried on its own. Only the first
    * list snapshot in this loop can be observed by an enclosing rollback.
-   * Keep the log offsets stable for buffer exports and nested marks. */
-  listHistory(): (mark: Mark) => void {
+   * Fresh local cells cannot belong to any enclosing mark. Clear their
+   * entries in place so buffer export offsets stay valid. Container writes
+   * remain roots for the resize check even when the container is new. */
+  loopHistory(): (mark: Mark) => void {
     let first: Map<Cells, Write> | undefined;
-    return ({ writes }) => {
+    return ({ writes, nextObject }) => {
       for (let i = writes; i < this.writes.length; i++) {
         const w = this.writes[i]!;
+        if (w.cells.born >= nextObject && w.cells.constructor === Cells) {
+          this.writes[i] = DISCARDED;
+          continue;
+        }
         if (!(w.cells instanceof ListCells) || w.name !== "items") continue;
         const prior = first?.get(w.cells);
         if (prior) this.writes[i] = prior;

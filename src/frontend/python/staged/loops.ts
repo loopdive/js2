@@ -192,7 +192,7 @@ function passesFrom(
   copies: number,
 ): Completion {
   const { heap, residual } = run;
-  const commitLists = heap.listHistory();
+  const commitPass = heap.loopHistory();
   for (; index < MAX_PASSES; index++) {
     const pass = next(index);
     if (!pass) return undefined;
@@ -223,7 +223,7 @@ function passesFrom(
       if (tried.code.length) copies++;
       if (tried.error) throw tried.error;
     }
-    commitLists(mark);
+    commitPass(mark);
     if (copies > MAX_COPIES) refuse("a loop that runs at compile time leaves too much code", at);
     const { end } = tried;
     if (isMixed(end)) {

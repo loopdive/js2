@@ -263,17 +263,15 @@ export class Evaluator {
           return this.callMethod(callee, "__call__", args.values, at, args.keywords);
         const descriptor = descriptorOf(callee);
         if (descriptor?.role === "staticmethod") return this.call(descriptor.callee, args, at);
-        return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
+        break;
       }
       case "module":
-        return callee.origin === "absent"
-          ? refuse(`the module '${callee.name}' is not supported`, at)
-          : raise("TypeError", "'module' object is not callable", at);
-      case "none":
-        return raise("TypeError", "'NoneType' object is not callable", at);
-      default:
+        if (callee.origin === "absent") return refuse(`the module '${callee.name}' is not supported`, at);
+        break;
+      case "annotation":
         return refuse(`'${typeName(callee)}' object is not callable`, at);
     }
+    return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
   }
 
   callMethod(
