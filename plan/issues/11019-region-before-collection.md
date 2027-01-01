@@ -26,23 +26,37 @@ Cover both outcomes at the boundary, including the delay after retained
 objects force a collection. Check the generated targets on repeated
 workloads and compare memory use and elapsed time.
 
+## Requirements
+
+At a loop boundary return temporary storage only when no live reference
+can reach it. Decide on collection once, using the remaining heap. Keep
+the previous collection delay rules for retained data. Exercise different
+control flows and compare both the work per call and the memory needed.
+Only the linear memory backend changes.
+
 ## Verification
 
-The boundary tests retain a chain of three objects, let a temporary
-region go and check the delay after an unsuccessful return. The ten
-memory test files pass all 298 cases. Type checking and lint pass.
+The tests use a conditional, its inverse and an early exit. Each keeps
+zero boxes, one older box or a chain that reaches into the region.
+Another test checks the delay after an unsuccessful return. The ten
+memory test files pass all 305 cases. Type checking and lint pass.
 
-Compared with f66db30f0b, a repeated allocation workload runs fewer
-collections in its second call (29 to 2). The largest linear memory
-stays at 78.3125 MiB. In separate uninstrumented runs the second call
-is faster in 13 of 14 native pairs and 12 of 14 linear pairs. The
-median paired changes are -6.28% and -5.83%. Median peak process memory
-moves from 50.17 to 50.19 MiB for native and 225.89 to 226.61 MiB for
-linear.
+Compared with 6fe3b0ba91, a repeated allocation workload runs fewer
+collections in its first and second calls (30 to 5 and 29 to 2).
+The largest linear memory stays at 78.3125 MiB. In separate uninstrumented
+runs the second call is faster in 17 of 18 native pairs and all 18
+linear pairs. The median paired changes are -5.97% and -6.26%.
+Median peak process memory moves from 50.09 to 50.13 MiB for native
+and 188.83 to 188.66 MiB for linear.
 
-Five programs built all three targets from the same IR on each side.
-Both answers match for every process, the five GC modules are identical
-and the ten other files are smaller. The initial self-parse comparison
-is inconclusive (162 to 163.5 ms native and 201.5 ms on both linear
-builds). The other three native medians are lower by 1.6 to 2.5%.
-The final source cleanup leaves all three self-parse files identical.
+The self-parse comparison on the same base has 24 pairs. Native goes
+from 157.5 to 154.5 ms for the second call. Linear stays at 195.5 ms.
+The first call with startup moves from 278 to 280 ms on linear with a
+zero median paired difference. In 28 more pairs on e7d9deb29f both
+linear builds take 298 ms with startup. The earlier, larger version of
+the loop helper had a repeatable cost on the first call.
+
+Each build emits all three targets from the same IR. Both calls in each
+process return the expected result. The GC modules are byte-identical.
+The shared release check keeps collection outside the helper so the
+caller can update its live references.

@@ -26,12 +26,22 @@ const SPENT_NUMBERS = 7500;
 const at = (index: number): NeutralInstr => ({ op: "local.get", index });
 const to = (index: number): NeutralInstr => ({ op: "local.set", index });
 
+const forms = ["then", "else", "early exit"] as const;
+type Form = (typeof forms)[number];
+function retain(form: Form, counter: number, kept: number, build: NeutralInstr[]): NeutralInstr[] {
+  const operands = [at(counter), at(kept)];
+  if (form === "then") return [...operands, { op: "i32.lt_u" }, { op: "if", blockType: EMPTY, then: build }];
+  const skip: NeutralInstr[] = [...operands, { op: "i32.ge_u" }];
+  if (form === "else") return [...skip, { op: "if", blockType: EMPTY, then: [], else: build }];
+  return [{ op: "block", blockType: EMPTY, body: [...skip, { op: "br_if", depth: 0 }, ...build] }];
+}
+
 /**
  * `run(passes, kept)`: the first `kept` passes add a box to a chain and write it into an older object. The answer is the
  * length of the chain.
  * `often(runs, passes)`: 100 building passes, then `runs` runs of `passes` that build nothing, from a loop that keeps a box.
  */
-function programs(tx: PhysicalModuleReservations): void {
+function programs(tx: PhysicalModuleReservations, form: Form): void {
   const [kept, counter, last, holder] = [1, 2, 3, 4];
   const box = reserveRecord(tx, "box", [I32, { kind: "anyref" }]);
   const type = { kind: "array", name: "numbers", element: I32, mutable: true } as const;
@@ -85,10 +95,7 @@ function programs(tx: PhysicalModuleReservations): void {
         constant(SPENT_NUMBERS),
         { op: "sequence.new", type: numbers },
         { op: "drop" },
-        at(counter),
-        at(kept),
-        { op: "i32.lt_u" },
-        { op: "if", blockType: EMPTY, then: build },
+        ...retain(form, counter, kept, build),
       ]),
       ...lengthOf(last),
     ],
@@ -127,8 +134,8 @@ interface Program {
   readonly collected: WebAssembly.Global;
 }
 /** The module, with the variables of the loop in `run` and a count of the slow writes to look at. `atLoops` sets `collected` when a loop begins. */
-function instance(atLoops?: number): Program {
-  const lowered = lower("linear", programs);
+function instance(atLoops?: number, form: Form = "then"): Program {
+  const lowered = lower("linear", (tx) => programs(tx, form));
   const indexOf = (name: string): number => lowered.globals.findIndex((global) => global.name === name);
   const notes = lowered.globals.length;
   lowered.globals.push({ name: "notes", type: I32, mutable: true, init: [{ op: "i32.const", value: 0 }] });
@@ -202,12 +209,15 @@ describe("#9183 a loop that builds something", () => {
     }
   });
 
-  it.each([0, 3])("checks a region at the collection limit with %i retained boxes", (kept) => {
-    const limit = 3 * BATCH;
-    const { run, collected } = instance(limit);
-    expect(run(3, kept)).toBe(kept);
-    if (kept) expect(collected.value).toBeGreaterThan(limit);
-    else expect(collected.value).toBe(limit);
+  describe.each(forms)("region boundary with %s", (form) => {
+    it.each([0, 1, 3])("checks a region at the collection limit with %i retained boxes", (kept) => {
+      const limit = 3 * BATCH;
+      const { run, collected } = instance(limit, form);
+      expect(run(3, kept)).toBe(kept);
+      // The first box precedes the region. Only boxes allocated later can pin it.
+      if (kept === 3) expect(collected.value).toBeGreaterThan(limit);
+      else expect(collected.value).toBe(limit);
+    });
   });
 
   it("uses only the collection delay after a region had to stay at the limit", () => {

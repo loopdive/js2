@@ -264,15 +264,18 @@ export class MemoryRegions {
    * Only the remaining heap counts towards a collection. The caller moves the live variables.
    */
   pass({ region, limit, start, patience, due }: PassVariables, live: readonly CollectedVariable[]): Instr[] {
+    // Both branches install a new limit. Until then its local holds the release flag.
+    const probe = [get(region), ...this.newest(live), get(start), this.#probe(), set(limit)];
     const look = [
-      ...[get(region), ...this.newest(live), readGlobal(patience), get(start), readGlobal(due), this.#look()],
+      ...[get(region), get(limit), readGlobal(patience), this.#look()],
       ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
     ];
     const collect = [
       ...[...this.#endingAll(start, this.#collector.inLoop(start, live)), i32(0), set(region)],
       ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
     ];
-    return [this.#allocator.top, get(limit), op("i32.gt_u"), when([...look, when(collect)])];
+    const check = [...probe, when(collect, look)];
+    return [this.#allocator.top, get(limit), op("i32.gt_u"), when(check)];
   }
   /** `[] -> []`: `collect` moves what was allocated since the heap ended at `start`. Every region that began since then ends. */
   #endingAll(start: number, collect: readonly Instr[]): Instr[] {
@@ -320,14 +323,21 @@ export class MemoryRegions {
     ];
     return call(this.#sink.helper("__region_after_collection", [I32], [I32, I32], [], body));
   }
+  /** [region, newest live address, start] -> [collection still due, region released]. */
+  #probe(): Instr {
+    const [region, newest, start, freed] = [0, 1, 2, 3];
+    const body = (): Instr[] => {
+      const release = [get(region), get(newest), this.giveBack(), set(freed)];
+      return [get(region), when(release), ...this.#collector.isDue(start), get(freed)];
+    };
+    return call(this.#sink.helper("__region_probe", [I32, I32, I32], [I32, I32], [I32], body));
+  }
   /**
-   * [region, newest live address, patience, loop start, due] -> [collect, region, limit, due, patience].
-   * A collection replaces the region check for scheduling purposes. Leave its delay alone here,
-   * since the caller already shortens it after collecting. The new limit then replaces the zero.
+   * [region, released, patience] -> [region, limit, due, patience].
    */
   #look(): Instr {
     const { top, allocate } = this.#allocator;
-    const [region, newest, patience, start, due, freed] = [0, 1, 2, 3, 4, 5];
+    const [region, freed, patience, due] = [0, 1, 2, 3];
     const hadToStay = (): Instr[] => [
       ...this.leave(get(region)),
       ...[i32(0), set(region)],
@@ -336,15 +346,10 @@ export class MemoryRegions {
     ];
     const body = (): Instr[] => [
       get(region),
-      when([get(region), get(newest), this.giveBack(), set(freed)]),
-      ...this.#collector.isDue(start),
-      when([i32(1), get(region), i32(0), get(due), get(patience), op("return")]),
-      get(region),
       when(
         [get(freed), when([i32(BATCH), set(patience), this.#collector.lowerLoopLimit()], hadToStay())],
         [i32(REGION_SIZE), call(allocate), set(region), ...this.begin(region)],
       ),
-      i32(0),
       get(region),
       // Until a region has shown whether the memory stays, the next run tries at once: a short one ends before that.
       ...[top, get(region), when([i32(0)], [get(patience)], I32), op("i32.add"), set(due)],
@@ -352,8 +357,7 @@ export class MemoryRegions {
       get(due),
       get(patience),
     ];
-    const tuple = [I32, I32, I32, I32, I32];
-    return call(this.#sink.helper("__region_look", tuple, tuple, [I32], body));
+    return call(this.#sink.helper("__region_look", [I32, I32, I32], [I32, I32, I32, I32], [I32], body));
   }
   /** `[] -> []`: control leaves the loop. */
   afterPasses({ region }: PassVariables): Instr[] {
