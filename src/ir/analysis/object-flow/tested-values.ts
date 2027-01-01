@@ -7,7 +7,8 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { EQUALITY_OPERATORS, isUnshadowedUndefined, NEGATED_EQUALITIES } from "../../../shared/ambient-intrinsics.js";
 import { ts as api } from "../../../ts-api.js";
-import { canBeFalsy, isNullish, isPrimitive, join, keep, type Known, type Type, UNDEFINED } from "./known.js";
+import { canBeFalsy, isArray, isNullish, isPrimitive, join, keep, type Known, type Type, UNDEFINED } from "./known.js";
+import { onlyBuiltIn } from "./only-built-in.js";
 import { runsApart } from "./start-up.js";
 import type { PriorTests, Tested } from "./tested-names.js";
 
@@ -41,6 +42,7 @@ export class TestedValues {
   constructor(
     private readonly prior: PriorTests,
     private readonly declarationOf: (name: ts.Identifier) => ts.Declaration | undefined,
+    private readonly valueAt: (node: ts.Expression) => Known,
   ) {}
 
   /** What is left of `value`, all that the variable can be, where `name` reads it. `tests`: those of `typeof` (#10164). */
@@ -59,8 +61,8 @@ export class TestedValues {
     if (!this.hasAll || left.open || read.left.size === read.held.size) return left;
     // The code does not run where the conditions exclude that undefined, too.
     if (leftOf(UNDEFINED).types.size === 0) return left;
-    // It runs for that undefined only: it is compiled for what the variable holds.
-    if (read.left.size === 0) return value;
+    // It runs for that undefined only.
+    if (read.left.size === 0) return UNDEFINED;
     return [...read.left].every(isPrimitive) ? join(left, UNDEFINED) : left;
   }
 
@@ -81,6 +83,10 @@ export class TestedValues {
     if (isTested(node)) return [holds ? (type) => !isNullish(type) : canBeFalsy];
     if (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken)
       return this.#told(node.operand, !holds, declaration);
+    if (api.isCallExpression(node)) {
+      const [asked] = node.arguments;
+      return asked && isTested(asked) ? [(type) => this.#passesAsArray(node.expression, type, holds)] : [];
+    }
     if (!api.isBinaryExpression(node)) return [];
     const { left, right, operatorToken } = node;
     const { kind } = operatorToken;
@@ -92,6 +98,11 @@ export class TestedValues {
     const isLoose = kind === SyntaxKind.EqualsEqualsToken || kind === SyntaxKind.ExclamationEqualsToken;
     const isEqual = holds !== NEGATED_EQUALITIES.has(kind);
     return [(type) => (isLoose ? isNullish(type) : type === nullish) === isEqual];
+  }
+
+  /** (#10835) Whether the type can be there once `callee`, where that is `Array.isArray`, has answered `holds` for it. */
+  #passesAsArray(callee: ts.Expression, type: Type, holds: boolean): boolean {
+    return !(holds ? isPrimitive(type) : isArray(type)) || onlyBuiltIn(this.valueAt(callee)) !== "Array.isArray";
   }
 }
 
