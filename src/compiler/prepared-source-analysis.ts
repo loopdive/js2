@@ -9,7 +9,7 @@ import { type KnownTypes, knownTypesInTime } from "../ir/analysis/object-flow/kn
 import { forgetProgramTypes, programTypes } from "../ir/analysis/object-flow/whole-program.js";
 import { declaredFlow, foundTypes, moduleTypes } from "../ir/functions/found-types.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
-import { type ProgramGoal, provenTypes } from "../ir/functions/proven-types.js";
+import { type ProgramGoal, type ProofFlows, provenTypes } from "../ir/functions/proven-types.js";
 import { isLibrarySource, isOnCompiledLibrary, ownSources } from "../ir/realm-library/program-parts.js";
 import { watchedProgram } from "../ir/prepared-program/watched-program.js";
 import { previousNumberDeclarations } from "../ir/prepared-program/numeric-program.js";
@@ -26,12 +26,21 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
   let analyzed: readonly ts.SourceFile[] = [];
   let forProgram = programFlow(analyzed, goal, givenUp);
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
-  const flowForProofs: typeof knownTypesInTime = (source, checker, assumptions) => {
-    const types = givenUp.unless("file alone", [source], () =>
-      knownTypesInTime(source, checker, { ...assumptions, ...givenUp }),
-    );
-    flows.set(source, types);
-    return types;
+  const flowsForProofs: ProofFlows = {
+    ofFile: (source, checker, assumptions) => {
+      const types = givenUp.unless("file alone", [source], () =>
+        knownTypesInTime(source, checker, { ...assumptions, ...givenUp }),
+      );
+      flows.set(source, types);
+      return types;
+    },
+    ofProgram: (checker, sourceFiles, entry) => {
+      const whole = wholeProgramFlow({ sourceFiles, entry }, goal, checker, givenUp);
+      if (!whole) return undefined;
+      const files = ownSources(sourceFiles).filter((source) => !whole.knowsLessOf(source));
+      files.forEach((source) => flows.set(source, whole.types));
+      return { types: whole.types, files };
+    },
   };
   const startOver = (): void => {
     flows.clear();
@@ -54,7 +63,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
       const numeric = watchedProgram && !goal.isScript && !goal.sharesRealm && !goal.guardsKeys && !goal.globalNames;
       const previous = numeric && previousNumberDeclarations(sources, entry);
       if (previous) return previous;
-      const proven = provenTypes(ownChecker(program, entry), sources, entry, goal, flowForProofs);
+      const proven = provenTypes(ownChecker(program, entry), sources, entry, goal, flowsForProofs);
       if (numeric && !flows.size) rememberNumbers(sources, entry, proven);
       return proven;
     },
@@ -77,6 +86,19 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
   };
 }
 
+const wholeProgramFlow = (
+  { sourceFiles, entry }: { readonly sourceFiles: readonly ts.SourceFile[]; readonly entry: ts.SourceFile },
+  { isScript = !ts.isExternalModule(entry), guardsKeys }: ProgramGoal,
+  checker: ts.TypeChecker,
+  givenUp: GivenUp,
+): ReturnType<typeof programTypes> =>
+  programTypes(
+    { sourceFiles, entry, isScript, guardsKeys },
+    checker,
+    createModuleExports(checker, sourceFiles),
+    givenUp,
+  );
+
 /** (#9782, #10233) Even deciding against whole-program flow visits all modules. Ask once per checker
  * and entry, including a negative answer. A module which the flow knows less about still gets its own run. */
 function programFlow(sourceFiles: readonly ts.SourceFile[], goal: ProgramGoal, givenUp: GivenUp) {
@@ -88,10 +110,7 @@ function programFlow(sourceFiles: readonly ts.SourceFile[], goal: ProgramGoal, g
     const inProgram = together && !libraries.has(source);
     if (inProgram) {
       if (last?.checker !== checker || last.entry !== entry) {
-        const isScript = goal.isScript ?? !ts.isExternalModule(entry);
-        const exports = createModuleExports(checker, sourceFiles);
-        const whole = programTypes({ sourceFiles, entry, isScript, guardsKeys }, checker, exports, givenUp);
-        last = { checker, entry, whole };
+        last = { checker, entry, whole: wholeProgramFlow({ sourceFiles, entry }, goal, checker, givenUp) };
       }
       const { whole } = last;
       if (whole && !whole.knowsLessOf(source)) return foundTypes(whole.types, checker);

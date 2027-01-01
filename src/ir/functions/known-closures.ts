@@ -26,8 +26,8 @@ export interface KnownClosureGroup {
   readonly form: KnownClosure;
 }
 
-export function knownClosures(source: ts.SourceFile, types: KnownTypes): readonly KnownClosureGroup[] {
-  const plain = plainClosures(source);
+export function knownClosures(files: readonly ts.SourceFile[], types: KnownTypes): readonly KnownClosureGroup[] {
+  const plain = plainClosures(files);
   const seen = new Set<Closure>();
   const groups: KnownClosureGroup[] = [];
   for (const first of plain) {
@@ -83,13 +83,13 @@ const isPlainCall = (at: ts.Node): at is ts.CallExpression =>
   !at.arguments.some(ts.isSpreadElement);
 
 /** The closures that take their parameters as they come, run to their end, and do not look at how they were called. */
-function plainClosures(source: ts.SourceFile): ReadonlySet<Closure> {
+function plainClosures(files: readonly ts.SourceFile[]): ReadonlySet<Closure> {
   const found = new Set<Closure>();
   const visit = (node: ts.Node): void => {
     if (isClosure(node) && isPlain(node)) found.add(node);
     forEachChild(node, visit);
   };
-  visit(source);
+  files.forEach(visit);
   return found;
 }
 

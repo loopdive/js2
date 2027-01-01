@@ -5,7 +5,7 @@
  *
  * Two proofs answer for the primitives. `number-parameters.ts` knows where a missing element may pass for NaN, and
  * follows calls from module to module. The object flow (`object-flow/known-types.ts`) follows values through properties,
- * closures and results of one file. Each answer is declared as if the source said it (`checker/declared-types.ts`), so
+ * closures and results of one file, or (#10942) of all files where they are analyzed as one program. Each answer is declared as if the source said it (`checker/declared-types.ts`), so
  * the lowering has no special case. Only functions all of whose calls are in sight count: another caller would hand over
  * a dynamic value. (#9173) So do closures (`known-closures.ts`), whose form `shared/known-closures.ts` keeps for
  * the lowering of their calls.
@@ -87,49 +87,63 @@ export interface ProgramGoal {
   readonly globalNames?: readonly string[];
 }
 
-/**
- * What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. The flow that
- * `flowOver` gives for a file holds for the file with the proven types declared as well.
- */
+/** What the object flow shows, and the files of which it knows all there is to know. */
+export interface ProofFlow {
+  readonly types: KnownTypes;
+  readonly files: readonly ts.SourceFile[];
+}
+
+/** Who analyses for the proofs. The flow holds for the files with the proven types declared as well. */
+export interface ProofFlows {
+  ofFile(...of: Parameters<typeof knownTypesInTime>): KnownTypes | undefined;
+  /** (#10942) The flow of a program of several files, where there is one. */
+  ofProgram(checker: ts.TypeChecker, sources: readonly ts.SourceFile[], entry: ts.SourceFile): ProofFlow | undefined;
+}
+
+const FILE_ALONE: ProofFlows = { ofFile: knownTypesInTime, ofProgram: () => undefined };
+
+/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
 export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   { isScript, sharesRealm, guardsKeys }: ProgramGoal = {},
-  flowOver: typeof knownTypesInTime = knownTypesInTime,
+  flows: ProofFlows = FILE_ALONE,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (sources.some(hasDynamicScope)) return [];
   const { numbers, proven } = provenByCalls(checker, sources, calls);
   const heldNumbers: ReadonlySet<ts.Node> = new Set(numbers);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
-  // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
-  // Where no module does more than pass values, the entry, whose results the host gets.
-  const [source = entry, ...others] = sources.filter(
-    (each) => !leavesBuiltIns(each) && !onlyPassesValues(each, checker),
-  );
-  if (others.length > 0 || sharesRealm || guardsKeys) return proven;
+  if (sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
-  const types = flowOver(source, checker, { proven: numberOf, isScript, hasLibrary: runsWithLibrary(sources) });
-  if (!types) return proven;
+  const overFile = (file: ts.SourceFile): ProofFlow | undefined => {
+    const hasLibrary = runsWithLibrary(sources);
+    const types = flows.ofFile(file, checker, { proven: numberOf, isScript, hasLibrary });
+    return types && { types, files: [file] };
+  };
+  // The flow over a file takes it for the whole program: another module could change the objects and built-ins it reads.
+  // Where no module does more than pass values, the entry, whose results the host gets.
+  const [file = entry, ...others] = sources.filter((each) => !leavesBuiltIns(each) && !onlyPassesValues(each, checker));
+  const flow = others.length > 0 ? flows.ofProgram(checker, sources, entry) : overFile(file);
+  if (!flow) return proven;
   for (const fn of calls.keys() as Iterable<NamedFunction>)
-    if (fn.getSourceFile() === source)
-      proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
-  return withTailCalls(source, types, proven, knownClosures(source, types));
+    if (flow.files.includes(fn.getSourceFile()))
+      proven.push(...typesInFunction(fn, flow.types, calls).filter(({ declaration }) => !declared.has(declaration)));
+  return withTailCalls(flow, proven);
 }
 
-/** `proven` and the forms of `groups`, but for the results that strict tail calls keep from having a type (#9799). */
+/** `proven` and the forms of the known closures, but for the results that strict tail calls keep from a type (#9799). */
 function withTailCalls(
-  source: ts.SourceFile,
-  types: KnownTypes,
+  { types, files }: ProofFlow,
   proven: readonly ProvenDeclaration[],
-  groups: readonly KnownClosureGroup[],
 ): readonly ProvenDeclaration[] {
+  const groups = knownClosures(files, types);
   const mixed = mixedTailCalls(
     [
       ...proven
-        .filter(({ declaration }) => !ts.isParameter(declaration) && declaration.getSourceFile() === source)
+        .filter(({ declaration }) => !ts.isParameter(declaration) && files.includes(declaration.getSourceFile()))
         .map(({ declaration, type }) => ({ functions: new Set([declaration]), type })),
       ...groups.map(({ closures, form }) => ({ functions: closures, type: form.result })),
     ],
