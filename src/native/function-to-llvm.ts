@@ -773,7 +773,7 @@ class FunctionTranslation {
   #address({ memory, offset }: Place, address: string): string {
     return this.#machine.address(this.#writer, memory, offset, address);
   }
-  #isShared({ memory }: Place): boolean {
+  #isShared({ memory }: Place): boolean | undefined {
     return this.#names.module.memories[memory]!.shared;
   }
   /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
