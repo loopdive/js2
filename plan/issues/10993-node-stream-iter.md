@@ -33,6 +33,9 @@ related: [10373, 8549]
 
 ## Results
 
+Regression coverage lives in `tests/issue-10373-node-startup-options.test.ts`
+under the iterable stream modules suite.
+
 - Compared all 4,724 in-scope graphs at 51888110a2c3 against the same
   checkout with this change. Only the 163 requesting the switch changed.
   The same ten analysis exceptions remain. 46 graphs have no missing
