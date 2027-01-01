@@ -14,7 +14,7 @@ export function calculate(formula, x) {
 ## What the code sees
 
 - **Global variables and objects** are the program's, for reading and writing. A `var` or a function of the text is there
-  for the program afterwards.
+  for the program afterwards. In a script that includes its `let`s, `const`s and classes.
 - **Local variables**, by a direct `eval`: it reads and writes those of the function around it, also later from a function
   that it made. `const`s stay constant. `Function` and an indirect `eval` see global variables only, as the language wants.
 - **Objects** are the same on both sides, not copies. A property that one side sets the other one sees, `===` holds,
@@ -32,6 +32,12 @@ What a direct `eval` finds around it:
 - `super`, private names (`this.#name`) and `new.target` do not work in the text, and it does not see the object of a
   `with` statement around the call.
 - In strict code a text gets a copy of `arguments`.
+
+What any text finds of a script:
+
+- Its `let`s, `const`s and classes are there as members of `globalThis` too. One with the name of a built-in
+  (`let Map = …`) is not there: the text finds the built-in.
+- A text cannot declare a function of the script again. That throws a `TypeError`.
 
 Objects:
 

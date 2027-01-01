@@ -5,7 +5,7 @@
  */
 import { globalEvalCallee } from "../../eval-call-shape.js";
 import { EVAL_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { RUN_IN_FUNCTION, RUN_TEXTS } from "../../shared/contracts/engine-abi.js";
+import { RUN_IN_FUNCTION, RUN_TEXTS, SCRIPT_SCOPE } from "../../shared/contracts/engine-abi.js";
 import {
   hasDynamicScope,
   isNonReferenceName,
@@ -20,6 +20,7 @@ import { classHeritage } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
 import {
   bindingScope,
@@ -32,33 +33,51 @@ import type { InlineEvalFacts } from "./eval-rewrite.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
 import { inPlaceOfName } from "./guarded-eval-call.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
-import { isPrivateName } from "./written-names.js";
+import { isPrivateName, WRITTEN_PLACE, WRITTEN_VALUE } from "./written-names.js";
 
 const FUNCTION_ID = realmConstructorId("Function")!.id;
 
-/** What stands before and after an expression, in a call that runs its value as a text of an `eval` at `site`. */
-export type RunTimeText = (site: ts.CallExpression, isDirect: boolean) => readonly [before: string, after: string];
+export interface RunTimeText {
+  /** What stands before and after an expression, in a call that runs its value as a text of an `eval` at `site`. */
+  readonly around: (site: ts.CallExpression, isDirect: boolean) => readonly [before: string, after: string];
+  /** The statement that gives the library the globals of the program's one `script`, for the texts that see only those. */
+  readonly scriptScope: (script: ts.SourceFile) => string;
+}
 
-export const runTimeText =
-  (checker: ts.TypeChecker): RunTimeText =>
-  (site, isDirect) =>
-    isDirect ? [`${RUN_IN_FUNCTION}(`, `, ${scopeOf(site, checker)})`] : [`${RUN_TEXTS}("${EVAL_ID}", [`, "])"];
+export const runTimeText = (checker: ts.TypeChecker): RunTimeText => ({
+  around: (site, isDirect) =>
+    isDirect ? [`${RUN_IN_FUNCTION}(`, `, ${scopeOf(site, checker)})`] : [`${RUN_TEXTS}("${EVAL_ID}", [`, "])"],
+  // Code that reads every key of the global object, and never runs, makes the other globals its properties.
+  scriptScope: (script) => {
+    const names = scriptGlobalLexicalNames(script).map(({ text }) => text);
+    return `${SCRIPT_SCOPE}(() => ({ ...globalThis }), ${variablesOf(byStores(names, script, checker))}); `;
+  },
+});
+
+/** Whether `code` of a rewrite gives a text to the library. */
+export const asksForRunTimeText = (code: string): boolean => code.includes(RUN_TEXTS) || code.includes(RUN_IN_FUNCTION);
 
 /** What a direct `eval` at `site` sees around it, as the further arguments of the library's function. */
 function scopeOf(site: ts.CallExpression, checker: ts.TypeChecker): string {
-  const { writable, constant } = namesAround(site, checker);
-  const names = [...writable, ...constant];
-  const cases = (listed: readonly string[], code: (name: string) => string): string =>
-    listed.map((name, place) => ` case ${place}: ${code(name)};`).join("");
   const isInFunction = ts.findAncestor(site, ts.isFunctionLike) !== undefined;
   return [
     thisAt(site),
     String(isInFunction || isModuleSourceFile(site.getSourceFile())),
     String(isStrictContext(site)),
+    variablesOf(namesAround(site, checker)),
+  ].join(", ");
+}
+
+/** The variables as arguments of the library's functions: their names, how many it may store into, and what does both. */
+function variablesOf({ writable, constant }: NamesAround): string {
+  const names = [...writable, ...constant];
+  const cases = (listed: readonly string[], code: (name: string) => string): string =>
+    listed.map((name, place) => ` case ${place}: ${code(name)};`).join("");
+  return [
     JSON.stringify(names),
     String(writable.length),
-    `(place) => { switch (place) {${cases(names, (name) => `return ${name}`)} } }`,
-    `(place, value) => { switch (place) {${cases(writable, (name) => `${name} = value; break`)} } }`,
+    `(${WRITTEN_PLACE}) => { switch (${WRITTEN_PLACE}) {${cases(names, (name) => `return ${name}`)} } }`,
+    `(${WRITTEN_PLACE}, ${WRITTEN_VALUE}) => { switch (${WRITTEN_PLACE}) {${cases(writable, (name) => `${name} = ${WRITTEN_VALUE}; break`)} } }`,
   ].join(", ");
 }
 
@@ -69,26 +88,34 @@ function thisAt(site: ts.Node): string {
   return isDerived ? "(() => { try { return this; } catch {} })()" : "this";
 }
 
+interface NamesAround {
+  readonly writable: readonly string[];
+  readonly constant: readonly string[];
+}
+
 /** The program's own variables that code at `site` reaches. Other globals the engine finds on the global object. */
-function namesAround(site: ts.CallExpression, checker: ts.TypeChecker) {
-  const meaning = ts.SymbolFlags.Value | ts.SymbolFlags.Alias;
+function namesAround(site: ts.CallExpression, checker: ts.TypeChecker): NamesAround {
   const own = checker
-    .getSymbolsInScope(site, meaning)
+    .getSymbolsInScope(site, VARIABLES)
     .filter(({ name, declarations }) => {
       const isOwn = declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
       return isOwn && ts.isIdentifierStart(name.codePointAt(0)!, ts.ScriptTarget.Latest) && !isPrivateName(name);
     })
     .map(({ name }) => name);
+  const { writable, constant } = byStores(own, site, checker);
+  return { writable, constant: [...constant, ...(hasArguments(site) ? ["arguments"] : [])] };
+}
+
+const VARIABLES = ts.SymbolFlags.Value | ts.SymbolFlags.Alias;
+
+/** `names` of variables that code at `site` reaches, by whether it may store into them. */
+function byStores(names: readonly string[], site: ts.Node, checker: ts.TypeChecker): NamesAround {
   // What a module exports has a symbol inside of it that does not say how it is declared.
   const isVariable = (name: string): boolean => {
-    const symbol = checker.resolveName(name, site, meaning, false);
+    const symbol = checker.resolveName(name, site, VARIABLES, false);
     return symbol !== undefined && isWritable(symbol);
   };
-  const isConstant = (name: string): boolean => !isVariable(name);
-  return {
-    writable: own.filter(isVariable),
-    constant: [...own.filter(isConstant), ...(hasArguments(site) ? ["arguments"] : [])],
-  };
+  return { writable: names.filter(isVariable), constant: names.filter((name) => !isVariable(name)) };
 }
 
 function isWritable(symbol: ts.Symbol): boolean {
@@ -120,7 +147,7 @@ export function runTimeTextEdits(
   const callee = ts.isCallExpression(call) ? globalEvalCallee(call) : undefined;
   if (!callee || !isBuiltin(callee.evalIdentifier)) return [];
   if (!calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier)) return [];
-  const [before, after] = runTimeText(call as ts.CallExpression, callee.direct);
+  const [before, after] = runTimeText.around(call as ts.CallExpression, callee.direct);
   return given([`${before}[`, `][0]${after}`]);
 }
 
