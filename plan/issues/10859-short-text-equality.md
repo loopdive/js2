@@ -40,11 +40,15 @@ Measured 2027-01-01 on a cloud box against main c264bca38c, smallest of several 
 | native: `switch` on twelve cut texts | 6.87 ns | 6.28 ns |
 | native: two cut texts | 5.43 ns | 4.93 ns |
 | native: `switch` on twelve literals | 4.24 ns | 4.25 ns |
+| native: values of unknown kind, twelve cases, two cases | 5.23, 2.33 ns | 5.32, 2.46 ns |
 | native: small interpreter | 5.61 ms | 5.47 ms |
 | native: small parser | 1.04 ms | 1.00 ms |
 | V8, linear: `switch` on cut texts | 7.6 ns | 6.6 ns |
 | V8, linear: `switch` on literals | 4.35 ns | 4.35 ns |
 | V8, linear: values of unknown kind, twelve cases, two cases | 5.4, 2.9 ns | 5.4, 2.9 ns |
+
+Native programs lose 0.1 ns in a `switch` on values of unknown kind (smallest of 25 runs). Such a text is told apart by its
+hash before the changed comparison, whose smaller code changes the registers that clang chooses for the function around it.
 
 The code for WasmGC does not change. `npm run check:speed` finds seven of eight programs identical; the eighth, Acorn on
 the linear backend, takes 9.37 ms against 9.45 ms in eight alternating runs of each build.
