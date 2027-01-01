@@ -179,6 +179,15 @@ const PROGRAMS: readonly (readonly [name: string, source: string, sealed: readon
      const show = console.log; show(a.x); [1].forEach((x) => console.log(x, a));`,
     ["V"],
   ],
+  [
+    "typed arrays (#10800)",
+    `class A { constructor(array, size) { this.array = array; this.size = size; } get(i) { return this.array[i * this.size]; } }
+     class G { constructor(position, index) { this.position = position; this.index = index; this.bytes = new Uint8Array(3); this.none = new Float32Array(0); } sum() { return this.position.get(1) + this.index.get(1) + this.bytes[1]; } }
+     const list = []; for (let i = 0; i < 4; i++) list.push(i * 1.1, -i);
+     const a = new G(new A(new Float32Array(list), 2), new A(new Uint16Array([1, 65537, 3]), 1)), b = new G(a.index, new A(new Int32Array(200), 2));
+     b.bytes[1] = 300; console.log(a.sum() + b.sum()); console.log(a); console.log("b", b, [a.position]); console.log("%s", b);`,
+    ["A", "G"],
+  ],
 ];
 
 const nodePrints = (source: string): string => {

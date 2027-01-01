@@ -33,7 +33,7 @@ import {
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
-  /** Whether any typed array remains proven after all uses agree. */
+  /** Whether typed arrays remain proven after all uses agree, and the program asks for nothing but their memory. */
   readonly hasTypedMemory: boolean;
   /** Fixed arrays have their own carriers instead of the common struct header. */
   fixedElements(): ReadonlySet<ElementKind>;
@@ -76,12 +76,12 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   };
   const madeAt = new Map<ts.Expression, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
-  const typedArrays = new NumberMemoryUses(known, isVector);
+  const typedArrays = new NumberMemoryUses(known, isVector, isOrdinary);
   const printed = flow.conversions.printed();
   const kindAtFirst = (array: AbstractObject, at: ts.Expression): ArrayKind | undefined => {
     if (array.isHandedOut || array.enumerated || (printed.has(array) && !hasStart(array))) return undefined;
     if (isNew(at) && array.isTypedArray) {
-      const elements = printed.has(array) ? undefined : typedArrays.madeAt(at, isOrdinary);
+      const elements = typedArrays.madeAt(at);
       return elements && { elements, form: "typed" };
     }
     const elements = kindHeldBy(array);
@@ -156,6 +156,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
         objectsOf(taken).forEach(refuse);
     for (const pair of typedArrays.copies)
       if (!pair.every((array) => kindOf(array)?.form === "typed")) pair.flatMap(objectsOf).forEach(refuse);
+    for (const [made, list] of typedArrays.lists) if (!kindOf(made)) objectsOf(list).forEach(refuse);
     isSettled = accepted.size === size;
   }
   const leastLengthOf = (array: AbstractObject): number => {
@@ -169,7 +170,8 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
       for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
       return fixed;
     },
-    hasTypedMemory: [...accepted.values()].some((kind) => kind.form === "typed"),
+    hasTypedMemory:
+      !typedArrays.isAsked && [...accepted].some(([array, { form }]) => form === "typed" && !printed.has(array)),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
     leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),

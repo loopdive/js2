@@ -65,7 +65,7 @@ export class ArrayUses {
     /** Whether iterating an array reads one index after the other and runs no other code. */
     private readonly iteratesByIndex: boolean,
     private readonly methodAt: (call: ts.CallExpression) => ArrayMethod | undefined,
-    private readonly typedArrays: Pick<NumberMemoryUses, "isAnswered">,
+    private readonly typedArrays: Pick<NumberMemoryUses, "isAnswered" | "isListed">,
   ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
@@ -145,7 +145,12 @@ export class ArrayUses {
     if (isReceiver) {
       if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);
-    } else if (this.#isInTurn(outer, parent) || this.#isAskedFor(outer, parent)) this.receivers.push(value);
+    } else if (
+      this.#isInTurn(outer, parent) ||
+      this.#isAskedFor(outer, parent) ||
+      this.typedArrays.isListed(outer, value)
+    )
+      this.receivers.push(value);
     else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
 

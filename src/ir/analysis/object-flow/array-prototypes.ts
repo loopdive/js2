@@ -20,11 +20,12 @@ export const copiesToArrays = (flow: ProgramFlow): boolean =>
   isPlain(flow, flow.builtIns.global("Array")!, [SYMBOL]);
 
 /**
- * (#10028) Whether the file leaves the `length` of such a typed array alone, and adds no property "undefined", which a
- * missing key names. Nothing else is read by its name: a method is asked for by itself.
+ * (#10028) Whether the file leaves alone what memory of numbers answers by its name: the `length` of such a typed array,
+ * (#10800) its constructor and its iterator, and the property "undefined", which a missing key names and none has. A method
+ * is asked for by itself.
  */
 export const keepsTypedArrayMembers = (flow: ProgramFlow, name: string): boolean =>
-  isPlain(flow, flow.builtIns.prototype(name), ["length", "undefined"]);
+  isPlain(flow, flow.builtIns.prototype(name), ["length", "constructor", SYMBOL, "undefined"]);
 
 /** Whether the file leaves alone what stands under the `keys` in the object and in those it inherits from. */
 const isPlain = (flow: ProgramFlow, object: Known, keys: readonly string[]): boolean =>
