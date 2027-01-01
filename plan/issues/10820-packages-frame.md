@@ -164,11 +164,11 @@ of the test262 runs as before (`scripts/manifest-version-only.mjs`).
 **Checks.**
 
 - Typecheck with TypeScript 5 and 7: no error.
-- Published package, `pnpm run build` on the base (main `c264bca38c` with
-  #10849) and on the branch, sha256 of every file of `dist/`: all 666 files
-  are identical, the 560 declarations among them. All 2,319 module names in
-  the declarations lead to a file of `dist/`, besides `typescript` and
-  `node:worker_threads`, and no file names a private package.
+- Published package, `pnpm run build` on main `913ed6c94e` (which has #10849)
+  and on the branch with that main merged in, sha256 of every file of `dist/`:
+  all 667 files are identical, the 560 declarations among them. All 2,320
+  module names in the declarations lead to a file of `dist/`, besides
+  `typescript` and `node:worker_threads`, and no file names a private package.
 - The same comparison one main earlier (`ff657ff22f`), when the public API
   still reached the C front end through Python's kernels: of 670 files the 106
   that are not declarations were identical, the six declarations of C stood at
@@ -197,7 +197,8 @@ still measure `src/` only. No finding left open.
 kernels into the driver: main's file was taken as it is and the move tool,
 run again, wrote its five imports of the C front end from the new place. That
 is the second run that the guide describes for a branch that was open during
-a move.
+a move. The last merge (`913ed6c94e`, 73 commits) had no conflict, and the
+tool had nothing to rewrite; the checks above are of that state.
 
 **Red on main, not touched here** (measured on `c8fd64c1f8`): two cases of
 `tests/issue-3518-identity-foundation-boundary`, five of
