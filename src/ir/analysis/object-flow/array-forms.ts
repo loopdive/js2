@@ -21,8 +21,11 @@ export type ListKind =
   | { readonly form: "fixed" | "growing"; readonly elements: ElementKind }
   | { readonly form: "dense"; readonly elements: Exclude<ElementKind, "int32"> };
 
-/** (#10028) `typed`: a typed array, whose length never changes. */
-export type ArrayKind = ListKind | { readonly form: "typed"; readonly elements: NumberBufferElement };
+/**
+ * (#10028) `typed`: a typed array, whose length never changes. (#10800) `mixed`: one place holds typed arrays of several
+ * element types. All of them keep their numbers as a `Float64Array` does, and say what they are.
+ */
+export type ArrayKind = ListKind | { readonly form: "typed"; readonly elements: NumberBufferElement | "mixed" };
 
 export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
   one.elements === other.elements && one.form === other.form;
@@ -53,6 +56,9 @@ function mixesHoles(array: AbstractObject): boolean {
   return open !== undefined || types.has("undefined");
 }
 
+/** Such an array can be a whole file, which would take eight times its memory. */
+const isBytes = (name: string): boolean => name === "Int8Array" || name === "Uint8Array";
+
 /**
  * What can stand for all the `arrays`, of which some are still `undecided`. One of them that is `printed` can make it
  * `dense`, and then none may start with holes.
@@ -64,7 +70,10 @@ export function kindOfAll(
   printed: ReadonlySet<AbstractObject>,
 ): ArrayKind | undefined {
   const forms = new Set(arrays.map((array) => kinds.get(array)!.form));
-  if (forms.has("typed")) return undefined;
+  if (forms.has("typed"))
+    return forms.size === 1 && !arrays.some(({ name }) => isBytes(name))
+      ? { elements: "mixed", form: "typed" }
+      : undefined;
   const isFixed = !forms.has("growing") && !forms.has("dense");
   const isDense = forms.has("dense") || (!isFixed && arrays.some((array) => printed.has(array) && mixesHoles(array)));
   if (isDense && arrays.some((array) => !hasStart(array) || hasOmission(array))) return undefined;

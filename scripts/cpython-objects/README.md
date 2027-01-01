@@ -7,6 +7,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 
 | File | |
 | --- | --- |
+| `resolver.c` | IPv4 address and service conversion using the guest [resolver](../cpython-interpreter/resolver.c), rebuilt with `node scripts/cpython-objects/build-resolver.mjs <wasi-sdk-29>` (append `--check` to verify) |
 | `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
 | `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
 | `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
@@ -19,3 +20,13 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
 A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.
+
+## Instruction metadata
+
+Run `node scripts/cpython-objects/build-opcode.mjs <cpython-3.14.6> <wasi-sdk-29>`
+from the repository root. Append `--check` to compare against the checked-in
+object without writing it. This build verifies the input hashes, extracts
+CPython's C predicates and stack calculation, and checks that the resulting
+Wasm object has no imports. The module descriptions and operand names
+come from the corresponding C tables. Regenerate the three original Python
+modules from the bundled archive with `node scripts/build-python-library.mjs`.
