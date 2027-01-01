@@ -194,7 +194,7 @@ def product(*iterables, repeat=1):
 
 `;
 
-const NUMBERS = `
+export const NUMBERS = `
 class _Question(type):
     def __instancecheck__(self, value):
         return isinstance(value, self._types)
@@ -294,6 +294,5 @@ class SimpleNamespace:
   ["inspect", INSPECT],
   ["copy", COPY_MODULE],
   ["itertools", ITERTOOLS],
-  ["numbers", NUMBERS],
   ["weakref", WEAKREF],
 ];

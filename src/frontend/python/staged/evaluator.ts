@@ -233,6 +233,7 @@ export class Evaluator {
     const integerBase = scalarClass(this, "int");
     for (const base of [
       enumerateClass(this),
+      scalarClass(this, "float"),
       integerBase,
       booleanClass(this, integerBase),
       complexClass(this),

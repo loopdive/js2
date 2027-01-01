@@ -79,7 +79,7 @@ import { LINECACHE, WARNINGS } from "./warnings.js";
 import { CONTEXT_MANAGERS } from "../../../../stdlib/generated/python-contextlib.js";
 import { FUTURE_FEATURES } from "../../../../stdlib/generated/python-collections.js";
 import { BINASCII } from "./binascii.js";
-import { TOOLS } from "./tools.js";
+import { NUMBERS, TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
 
 /** These extensions may be absent from the guest. Explicit sources and native bindings take precedence. */
@@ -272,6 +272,12 @@ export const STANDARD: StagedLibrary = {
   ]),
   kernels: [CLOCKS],
 };
+
+/** Let a supplied numbers.py provide the full ABC hierarchy. Standalone programs
+ * without a standard library still have the built-in numeric predicates. */
+const numericPredicates = { name: "numbers.py", text: NUMBERS };
+export const defaultSource = (name: string): SourceFile | undefined =>
+  name === "numbers" ? numericPredicates : ORIGINALS.get(name);
 
 /** The remaining bundled sources run as user Python so their exceptions reach their callers. */
 export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, SourceFile>([

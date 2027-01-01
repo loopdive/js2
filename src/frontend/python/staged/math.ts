@@ -12,7 +12,7 @@ import { membersOf } from "./iteration.js";
 import { operated } from "./operators.js";
 import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { bool, float, int, isNumber, isConstant, type ScalarType, type Value } from "./values.js";
+import { bool, float, int, isNumber, isConstant, typeName, type ScalarType, type Value } from "./values.js";
 
 /** `now`: the result for known numbers. */
 const calculation = (
@@ -51,7 +51,20 @@ const real = (
   });
 
 const whole = (name: string, cut: (value: number) => number): Signature<Call> =>
-  calculation(name, "int", 1, ([value], at) => toInteger(value!, cut, at));
+  takes(1, (run, [value], at) => {
+    const result = run.special(value!, "__" + name + "__", [], at);
+    if (result) return result;
+    // The inherited integer methods are exact, even beyond the precision of a double.
+    const raw = value?.kind === "instance" ? (value.scalarValue ?? value) : value!;
+    if (raw.kind === "wide" || raw.kind === "split integer" || raw.kind === "int") return raw;
+    if (raw.kind === "bool") return int(Number(raw.value));
+    if (name === "trunc" && !isNumber(raw))
+      return raise("TypeError", "type " + typeName(value!) + " doesn't define __trunc__ method", at);
+    const number = argument(run, isNumber(raw) ? raw : value!, at);
+    return number.kind === "dynamic"
+      ? calledLater(run.residual, "int", name, [number], "math")
+      : toInteger(Number(number.value), cut, at);
+  });
 
 const isPositive = (value: number): boolean => value > 0;
 
@@ -59,7 +72,7 @@ function argument(run: Evaluator, v: Value, at: Node) {
   const x = numericMethod(run, v, "__float__", at) ?? numericMethod(run, v, "__index__", at) ?? v;
   if (x.kind === "wide") return asFloat(x.value, at);
   if (isNumber(x)) return x;
-  return raise("TypeError", "must be real number", at);
+  return raise("TypeError", "must be real number, not " + typeName(v), at);
 }
 
 // Scale towards the desired binade in exact powers of two. Only the last multiplication may round.

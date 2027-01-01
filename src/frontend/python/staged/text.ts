@@ -101,6 +101,18 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       str(close),
     ]);
   switch (value.kind) {
+    case "module": {
+      if (value.origin === "absent") return refuse("unknown module " + value.name, at);
+      const name = value.cells.get("__name__");
+      const file = value.cells.get("__file__");
+      const origin =
+        file?.kind === "str"
+          ? " from " + quoted(file.value)
+          : value.origin === "library" && (value.fileName === "unknown location" || value.fileName === "sys")
+            ? " (built-in)"
+            : "";
+      return str("<module " + quoted(name?.kind === "str" ? name.value : value.name) + origin + ">");
+    }
     case "generic":
     case "annotation":
       return typeText(run, value, at);

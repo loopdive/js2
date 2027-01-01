@@ -453,7 +453,9 @@ export function instanceAttribute(
       ? run.builtinBases.get(run.builtins.get(object.iteratorValue.name)!)
       : object.tupleValue
         ? run.tupleBase
-        : undefined;
+        : object.scalarValue?.kind === "int"
+          ? run.builtinBases.get(run.builtins.get("int")!)
+          : undefined;
     if (base?.find(name) === found || found === run.object.find("__getattribute__"))
       return { kind: "method", self: object, callee: found };
   }
