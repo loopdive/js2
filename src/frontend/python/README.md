@@ -773,7 +773,15 @@ An `except*` suite receives only its matched subgroup. The remaining handlers se
 the unhandled portion of the original tree. The staged evaluator merges bare
 reraises in their original order and keeps new exceptions separate. Suspending
 inside the same try statement and handling exception groups in typed code remain
-unsupported. Traceback metadata and custom group subclasses need further work.
+unsupported. Custom group subclasses need further work.
+
+Frame and traceback objects share the code object's operation table.
+`tb_lasti` indexes that table in two-byte units. The table follows staged
+operations, so the numeric offsets can differ from CPython bytecode.
+`traceback.extract_tb` uses `co_positions()` to report source lines and
+UTF-8 byte columns. A missing token end leaves the columns unspecified.
+Calls made while entering or advancing a for loop point to its iterable.
+Bare reraises retain the current exception through `finally` and `__exit__`.
 
 ### Template strings in evaluated programs
 
@@ -889,8 +897,10 @@ or instrumentation in the emitted Wasm.
 `warnings` uses CPython 3.14.6's Python filters, registries, warning
 records, display hooks, `catch_warnings` and `deprecated`. Each evaluation
 has a single global context. The source position comes from the call
-stack. The line cache can read only files supplied to the evaluator.
-It cannot look up loaders, read arbitrary paths or trace allocations.
+stack. CPython's `linecache.py` reads supplied sources, lazy loaders
+and the guest filesystem. A deterministic modification counter lets
+`checkcache` detect rewrites in the private temporary directory.
+The guest cannot read arbitrary host paths or trace allocations.
 The warning filters use the same `re` module as application code. Warning
 contexts are global in this evaluator.
 

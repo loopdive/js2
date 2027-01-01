@@ -316,6 +316,7 @@ interface BodyFacts {
 const bodyFacts = new WeakMap<readonly Statement[], BodyFacts>();
 
 export interface CodeObject {
+  readonly sourceText?: string;
   readonly futureFlags: number;
   readonly sourceMode?: "exec" | "eval" | "single";
   readonly fileName?: string;
@@ -334,6 +335,7 @@ export function moduleCode(
   futureFlags: number,
   sourceMode: NonNullable<CodeObject["sourceMode"]> = "exec",
   body: readonly Statement[] = [],
+  sourceText?: string,
 ): CodeObject {
   return {
     kind: "code",
@@ -345,6 +347,7 @@ export function moduleCode(
     fileName,
     futureFlags,
     sourceMode,
+    sourceText,
     body,
   };
 }

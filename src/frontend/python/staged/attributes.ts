@@ -4,6 +4,7 @@ import { classAnnotations, typeNamespace } from "./objects.js";
 import { referenceTo } from "./weak-references.js";
 import { annotationAttribute } from "./type-parameters.js";
 import { aliasAttribute, aliasType } from "./generics.js";
+import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
@@ -11,6 +12,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { dictOf, enter } from "./dicts.js";
+import { raiseInstance } from "./exceptions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { viewAttribute } from "./buffers.js";
 import { byteFactory } from "./byte-codecs.js";
@@ -250,6 +252,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
             (object.qualifiedName.includes(".<locals>.") ? 16 : 0);
           return int(3 | flags | object.futureFlags);
         }
+        case "co_positions":
+          return codePositions(run, object);
         case "co_firstlineno":
           return int(object.definition.position.line);
         case "co_filename":
@@ -576,12 +580,14 @@ export function attributeOrNone(
 
 export const attributeOf = (run: Evaluator, object: Value, name: string, at: Node): Value =>
   attributeIfAny(run, object, name, at) ??
-  raise(
+  raiseInstance(
+    run,
     "AttributeError",
     object.kind === "module"
       ? `module '${object.name}' has no attribute '${name}'`
       : `${object.kind === "class" ? `type object '${object.name}'` : `'${typeName(object)}' object`} has no attribute '${name}'`,
     at,
+    { name: str(name), obj: object },
   );
 
 export function setAttribute(run: Evaluator, object: Value, name: string, value: Value, at: Node): void {
