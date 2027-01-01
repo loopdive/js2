@@ -42,7 +42,7 @@ export function joinTexts(
 }
 
 /** The text of `value`, or `absent` for null and undefined. */
-function textOr(builder: IrFunctionBuilder, value: IrValueId, absent: () => IrValueId): IrValueId {
+export function textOr(builder: IrFunctionBuilder, value: IrValueId, absent: () => IrValueId): IrValueId {
   const operand = builder.boxOperand(value) ?? value;
   if (builder.typeOf(operand).kind === "string") return operand;
   const number = knownNumber(builder, value);

@@ -6,7 +6,7 @@ import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { opNumber } from "./operation-numbers.js";
 import { escapes } from "./packed-escapes.js";
 import type { Packed, PackedCode, PackedStorage } from "./packed-code.js";
-import { accessedLocal, firstPosition, listRewriter, readsIncoming, writtenLocal } from "./packed-lists.js";
+import { accessedLocal, firstPosition, listRewriter, readsIncoming } from "./packed-lists.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 
 /** Below this many instructions a call costs about what it saves. */
@@ -89,18 +89,20 @@ function findArms(code: PackedCode, root: number): Arm[] {
 }
 
 /** How often code accesses each local and holds each list. A list held twice counts its content once. */
-interface Uses {
-  readonly locals: ReadonlyMap<number, number>;
-  readonly lists: ReadonlyMap<number, number>;
-}
-
-function usesIn(code: PackedCode, root: number): Uses {
+function usesIn(code: PackedCode, root: number, written?: Set<number>) {
   const locals = new Map<number, number>();
   const lists = new Map([[root, 1]]);
+  const countHolder = (list: number) => {
+    lists.set(list, (lists.get(list) ?? 0) + 1);
+    return false;
+  };
   code.walk(root, (row) => {
     const local = accessedLocal(code, row);
-    if (local !== undefined) locals.set(local, (locals.get(local) ?? 0) + 1);
-    for (const list of code.nestedIn(row)) lists.set(list, (lists.get(list) ?? 0) + 1);
+    if (local === undefined) code.someNested(row, countHolder);
+    else {
+      locals.set(local, (locals.get(local) ?? 0) + 1);
+      if (written && !code.is(row, "local.get")) written.add(local);
+    }
   });
   return { locals, lists };
 }
@@ -122,20 +124,16 @@ function constantRows({ code, globals }: PackedStorage, lists: Iterable<number>)
 }
 
 /** What moving the arm takes, or undefined where it has to stay. */
-function movable(mod: PackedStorage, arm: number, body: Uses): Movable | undefined {
+function movable(mod: PackedStorage, arm: number, body: ReturnType<typeof usesIn>): Movable | undefined {
   const { code } = mod;
-  const own = usesIn(code, arm);
+  const written = new Set<number>();
+  const own = usesIn(code, arm, written);
   // Another place of the function that holds one of its lists too would lose the locals that move.
   for (const [list, holders] of own.lists) if (holders !== body.lists.get(list)) return undefined;
-  const written = new Set<number>();
-  code.walk(arm, (row) => {
-    const local = writtenLocal(code, row);
-    if (local !== undefined) written.add(local);
-  });
   for (const local of written) if (own.locals.get(local) !== body.locals.get(local)) return undefined;
   if (escapes(code, code.start(arm), code.end(arm)) || code.some(arm, (row) => isBoundToFunction(code, row)))
     return undefined;
-  if ([...written].some((local) => readsIncoming(code, arm, local))) return undefined;
+  for (const local of written) if (readsIncoming(code, arm, local)) return undefined;
   return {
     inputs: [...own.locals.keys()].filter((local) => !written.has(local)),
     scratch: [...written],

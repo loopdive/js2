@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// WASI preview 1 has file types but no permission bits. Keep those on the guest inode and let
-// wasi-libc translate all other fields. stat, lstat and fstatat share the same underlying call.
+// WASI preview 1 has file types but no permission or owner fields.
+// Use one translation for stat, lstat, fstatat and fstat.
 #include "streams.h"
 #include "files.h"
+#include "grp.h"
 #include "tree.h"
 
 #include <errno.h>
@@ -34,6 +35,12 @@ static int relative_to(int fd, const char **path, char *buffer) {
   return fd;
 }
 
+int js2_metadata_at(int fd, const char *path, bool follow, struct inode **inode) {
+  char buffer[4096];
+  fd = relative_to(fd, &path, buffer);
+  return fd < 0 ? errno : js2_path_metadata(fd, path, follow, inode);
+}
+
 static int set_mode(int error, struct inode *inode, mode_t mode) {
   if (error) {
     errno = error;
@@ -49,12 +56,9 @@ int fchmodat(int fd, const char *path, mode_t mode, int flags) {
     errno = EINVAL;
     return -1;
   }
-  char buffer[4096];
-  fd = relative_to(fd, &path, buffer);
-  if (fd < 0) return -1;
   JS2_DESCRIPTORS();
   struct inode *inode = NULL;
-  int error = js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode);
+  int error = js2_metadata_at(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode);
   return set_mode(error, inode, mode);
 }
 
@@ -97,6 +101,21 @@ int open(const char *path, int flags, ...) {
   return file;
 }
 
+__attribute__((export_name("mkfifoat"))) int mkfifoat(int fd, const char *path, mode_t mode) {
+  JS2_DESCRIPTORS();
+  char buffer[4096];
+  fd = relative_to(fd, &path, buffer);
+  if (fd < 0) return -1;
+  int error = js2_make_fifo(fd, path, mode & 07777 & ~mask);
+  if (!error) return 0;
+  errno = error;
+  return -1;
+}
+
+__attribute__((export_name("mkfifo"))) int mkfifo(const char *path, mode_t mode) {
+  return mkfifoat(AT_FDCWD, path, mode);
+}
+
 int mkdirat(int fd, const char *path, mode_t mode) {
   JS2_DESCRIPTORS();
   char buffer[4096];
@@ -109,9 +128,10 @@ int mkdir(const char *path, mode_t mode) { return mkdirat(AT_FDCWD, path, mode);
 
 /** WASI supplies the type for every path. Read-only packages and implicit directories
  * report EROFS to mutation requests but still need readable stat results. */
-static void report_mode(struct stat *info, int error, const struct inode *inode) {
+static void report_metadata(struct stat *info, int error, const struct inode *inode) {
+  info->st_gid = error == EROFS ? 0 : getegid();
   mode_t type = info->st_mode & S_IFMT;
-  if (!error) info->st_mode = type | inode->mode;
+  if (!error) info->st_mode = (inode->fifo ? S_IFIFO : type) | inode->mode;
   else if (error == EROFS) {
     if (type == S_IFREG) info->st_mode = type | 0444;
     else if (type == S_IFDIR) info->st_mode = type | 0555;
@@ -128,7 +148,7 @@ int __wrap___wasilibc_nocwd_fstatat(int fd, const char *path, struct stat *info,
   if (!result) {
     struct inode *inode = NULL;
     int error = js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode);
-    report_mode(info, error, inode);
+    report_metadata(info, error, inode);
   }
   return result;
 }
@@ -142,7 +162,7 @@ int __wrap_fstat(int fd, struct stat *info) {
     struct inode *inode = NULL;
     int error = js2_fd_metadata(fd, &inode);
     if (info->st_dev == JS2_PIPE_DEVICE) info->st_mode = S_IFIFO;
-    report_mode(info, error, inode);
+    report_metadata(info, error, inode);
   }
   return result;
 }

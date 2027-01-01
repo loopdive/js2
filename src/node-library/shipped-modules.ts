@@ -1,13 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { CONSOLE_OBJECT } from "../shared/contracts/console-output.js";
 import type { PrivateFiles } from "./private-files.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
+import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 /** Modules that need the command process even without an explicit process import. */
 export const COMMAND_PROCESS_USERS = ["child_process", "cluster", "domain", "test"] as const;
+/** Deprecated names of the parts of others, which older packages still load (#10768). */
+const partsOf = (module: string, ...names: string[]): string[] => names.map((name) => `_${module}_${name}`);
+const STREAM_PARTS = partsOf("stream", "duplex", "passthrough", "readable", "transform", "writable");
+const HTTP_PARTS = partsOf("http", "agent", "client", "common", "incoming", "outgoing", "server");
+const TLS_PARTS = [...partsOf("tls", "common", "wrap"), "_stream_wrap"];
 const SYSTEM_MODULES: ReadonlySet<string> = new Set([
   ...FILE_MODULES,
   ...COMMAND_PROCESS_USERS,
@@ -17,6 +24,8 @@ const SYSTEM_MODULES: ReadonlySet<string> = new Set([
   "https",
   "net",
   "tls",
+  ...HTTP_PARTS,
+  ...TLS_PARTS,
 ]);
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
@@ -68,7 +77,16 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "domain",
   "module",
   "vm",
+  "console",
+  "stream/web",
+  "test/reporters",
+  ...STREAM_PARTS,
+  ...HTTP_PARTS,
+  ...TLS_PARTS,
 ]);
+
+/** Those that Node knows only by their name with `node:`. */
+const WITH_SCHEME: ReadonlySet<string> = new Set(["test", "test/reporters"]);
 
 /**
  * System modules that a program for Node cannot load without a system. Packages import the others for paths that they may
@@ -84,8 +102,7 @@ export function shippedModule(
   forNode = false,
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
-  // Node knows it only as `node:test`.
-  if (specifier === "test") return undefined;
+  if (id === specifier && WITH_SCHEME.has(id)) return undefined;
   if (forNode && SYSTEM_MODULES.has(id) && !NEEDS_COMMAND.has(id)) return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
@@ -119,9 +136,14 @@ export interface NodeImportOptions {
 export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): boolean =>
   provided !== undefined || isForNode === true;
 
+/** A global that only Node has, or `console` other than for a method that js2's own has. */
+const GLOBAL_OF_NODE = new RegExp(
+  `\\b(?:Buffer|process|global|URLPattern|${WEB_STREAM_CLASSES.lacking.join("|")}|console(?!\\s*\\.\\s*(?:${CONSOLE_OBJECT.identityOnly.join("|")})\\b))\\b`,
+);
+
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process|global|URLPattern)\b/.test(text));
+  Object.values(files).some((text) => GLOBAL_OF_NODE.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

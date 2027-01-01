@@ -10,7 +10,7 @@ import type { IrFunction, IrValueId } from "../core/nodes.js";
 import { comparisonOf, Held, Kind, Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
-import { NONE } from "../packed/packed-function.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
@@ -107,6 +107,37 @@ function variableOf(value: IrValueId, defs: Definitions): number {
   return defs.slotOf(from);
 }
 
+/** Hands each instruction to `visit`, with the outermost loop around it, or `NONE`. */
+function forEachWithLoop(packed: PackedFunction, visit: (instr: number, loop: number) => void): void {
+  const walk = (first: number, outermost: number): void => {
+    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
+      visit(instr, outermost);
+      const loop = outermost === NONE && packed.flagsOf(instr) & Part.isLoop ? instr : outermost;
+      packed.forEachBuffer(instr, (nested) => walk(nested, loop));
+    }
+  };
+  for (let block = 0; block < packed.blockCount; block++) walk(packed.blockFirst[block]!, NONE);
+}
+
+export interface IndexLoops {
+  /** The outermost loop around each instruction, or `NONE`. */
+  readonly around: Int32Array;
+  /** The variables that each outermost loop reads. */
+  readonly read: ReadonlyMap<number, ReadonlySet<number>>;
+}
+
+export function indexLoopsOf(packed: PackedFunction, variables: ReadonlySet<number>): IndexLoops {
+  const around = new Int32Array(packed.instrCount).fill(NONE);
+  const read = new Map<number, Set<number>>();
+  forEachWithLoop(packed, (instr, loop) => {
+    around[instr] = loop;
+    if (loop === NONE || packed.kindOf(instr) !== Kind["slot.read"]) return;
+    const slot = packed.slotOf(instr);
+    if (variables.has(slot)) read.set(loop, (read.get(loop) ?? new Set()).add(slot));
+  });
+  return { around, read };
+}
+
 /** The f64 variables that a key is computed from by steps, and that a loop moves by steps, in the order of the moves. */
 export function indexVariablesOf(fn: IrFunction, defs: Definitions, conversions: Uint8Array): readonly number[] {
   const packed = readingOf(fn);
@@ -118,20 +149,12 @@ export function indexVariablesOf(fn: IrFunction, defs: Definitions, conversions:
     if (slot !== NONE) isKey[slot] = isPlainSlot[slot]!;
   }
   const variables: number[] = [];
-  const visit = (first: number, inLoop: boolean): void => {
-    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
-      const kind = packed.kindOf(instr);
-      if (inLoop && kind === Kind["slot.write"]) {
-        const slot = packed.slotOf(instr);
-        if (isKey[slot] && variableOf(packed.operandOf(instr, 0), defs) === slot) {
-          variables.push(slot);
-          isKey[slot] = 0;
-        }
-      }
-      const runsAgain = inLoop || kind === Kind["while.loop"] || kind === Kind["for.loop"];
-      packed.forEachBuffer(instr, (nested) => visit(nested, runsAgain));
-    }
-  };
-  for (let block = 0; block < packed.blockCount; block++) visit(packed.blockFirst[block]!, false);
+  forEachWithLoop(packed, (instr, loop) => {
+    if (loop === NONE || packed.kindOf(instr) !== Kind["slot.write"]) return;
+    const slot = packed.slotOf(instr);
+    if (!isKey[slot] || variableOf(packed.operandOf(instr, 0), defs) !== slot) return;
+    variables.push(slot);
+    isKey[slot] = 0;
+  });
   return variables;
 }

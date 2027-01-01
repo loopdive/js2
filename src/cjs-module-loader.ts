@@ -214,7 +214,7 @@ function pathRead(
   const call = node.parent;
   if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 1) return;
   const arg = call.arguments[0]!;
-  if (!ts.isStringLiteral(arg) || !/^\.\.?\//.test(arg.text) || arg.text.includes("\\")) return;
+  if (!ts.isStringLiteral(arg) || arg.text.startsWith("/") || arg.text.includes("\\")) return;
   const path = paths.resolve(arg.text);
   return path === undefined ? undefined : replacement(call, JSON.stringify(path));
 }

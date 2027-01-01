@@ -2,7 +2,8 @@
 /** #10182: `eval`, `Function` and `with` in a function that never runs change nothing. */
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
+import { GivenUp } from "../src/ir/analysis/object-flow/given-up.js";
+import { knownTypes, knownTypesWhile } from "../src/ir/analysis/object-flow/known-types.js";
 import { ts } from "../src/ts-api.js";
 import { comparedWithNode } from "./helpers/functions-that-run.js";
 import { check, checkScript } from "./helpers/sealed-programs.js";
@@ -95,4 +96,27 @@ describe("#10182 dynamic code", () => {
     expect(wrong).toEqual([]);
     expect(calls).toBeGreaterThan(0);
   });
+});
+
+/** How often the analysis starts for each text, as one compile analyses the program after each rewrite. */
+function analysesOf(...texts: readonly string[]): readonly number[] {
+  const givenUp = new GivenUp();
+  return texts.map((text) => {
+    const { entryFile, checker } = analyzeMultiSource({ "p.js": text }, "p.js", undefined, { allowJs: true });
+    let starts = 0;
+    const start = () => {
+      starts++;
+      return () => true;
+    };
+    knownTypesWhile(start, entryFile, checker, { isCompiled: true, isScript: true, ...givenUp });
+    return starts;
+  });
+}
+
+describe("#10786: once such code is found to run, no later analysis of the compile leaves it out", () => {
+  const runs = `function make(a) { return eval(a); } make(text);`;
+  it("also where another part of the file has changed", () => expect(analysesOf(runs, `1; ${runs}`)).toEqual([2, 1]));
+  it("but not where the function itself has changed", () =>
+    expect(analysesOf(runs, runs.replace("return", "return 1,"))).toEqual([2, 2]));
+  it("nor where it never runs", () => expect(analysesOf(NEVER["`Function`"]!, NEVER["`Function`"]!)).toEqual([1, 1]));
 });

@@ -121,7 +121,7 @@ function lastRun(
   const hasLibrary = sourceFiles.length > sources.length;
   const keepsBuiltIns = sourceFiles.every((source) => leavesBuiltIns(source) || sources.includes(source));
   const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary, keepsBuiltIns };
-  const assumptions = { ...known, mostCalls };
+  const assumptions = { ...known, ...givenUp };
   let statics: ReturnType<typeof objectStaticUse> | undefined;
   let hasLayouts = true;
   const start = () => {

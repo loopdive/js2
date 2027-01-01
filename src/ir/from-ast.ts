@@ -217,14 +217,14 @@ import type { SealedFunction } from "./classes/sealed-callables.js";
 import { storeFields } from "./classes/sealed-instances.js";
 import type { SealedBodyApart } from "./classes/sealed-program.js";
 import {
-  callFromEntry,
+  runFromEntry,
   enterSealedBody,
   inputsOf,
   liftSealedEntry,
   resultTypesOf,
   runBody,
-  type SealedBody,
   type SealedSignature,
+  type SharedBody,
 } from "./classes/sealed-calls.js";
 import { bindParameter, declareEmptyLocal, declareSealedLocal, orDefault, typed } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
@@ -238,7 +238,6 @@ import {
   numberOf,
   sameKnown,
   resultOfCall,
-  unboxed,
   valueType,
 } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
@@ -691,7 +690,6 @@ import {
   readsGlobalCarrier,
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
-import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
 import { constantTarget } from "./functions/constant-callees.js";
@@ -1382,26 +1380,6 @@ export function lowerFunctionAstToIr(
       ? { countedStringAppendPlans: Object.freeze([...cx.consumedCountedStringAppends]) }
       : {}),
   };
-}
-
-/** Lower an implicit constructor through the same constructor IR pipeline. */
-export function lowerImplicitConstructorAstToIr(
-  declaration: ts.ClassDeclaration | ts.ClassExpression,
-  options: AstToIrOptions & { readonly constructorInitClassShape: IrClassShape },
-): LoweredFunctionResult {
-  const parameters = options.constructorInitClassShape.constructorParams.map((_type, index) =>
-    ts.factory.createParameterDeclaration(undefined, undefined, `__arg${index}`, undefined, undefined, undefined),
-  );
-  const synthetic = ts.factory.createConstructorDeclaration(undefined, parameters, ts.factory.createBlock([]));
-  if (!options.sourceMap) return lowerFunctionAstToIr(synthetic, options);
-  // These factory-owned objects have an exact creation cause, never a source range.
-  const syntheticNodes = new Set<ts.Node>([synthetic, synthetic.body!, ...parameters]);
-  const context = options.sourceMap;
-  const sourceMap: IrFunctionSourceMapContext = {
-    ...context,
-    project: (node) => context.project(syntheticNodes.has(node) ? declaration : node),
-  };
-  return lowerFunctionAstToIr(synthetic, { ...options, sourceMap });
 }
 
 /**
@@ -11752,7 +11730,6 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerSwitchStatement(stmt, cx));
     return;
   }
-  const clauses = stmt.caseBlock.clauses;
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
@@ -11762,28 +11739,12 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   const block = { scope: new Map(cx.scope), breakTargetLabel: breakLabel, pendingLoopLabel: undefined };
   const switchCx = enterBlock(stmt.caseBlock, { ...cx, ...block });
   const caseBlock = functionObjectLoweringHost(switchCx);
-  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, caseTests, value, host, caseBlock);
-  const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
-  const tests: (number | null)[] = [];
-  const bodies: (readonly IrInstr[])[] = [];
-  for (let k = 0; k < clauses.length; k++) {
-    const clause = clauses[k]!;
-    if (ts.isCaseClause(clause)) {
-      // An index dispatch already resolved the comparison; a numeric switch compares the literal's value.
-      const v = byIndex ? k : numericCaseTestValue(clause.expression);
-      if (v === null) {
-        // invariant (producer-promise): the selector's own gate already decided this predicate — #4502.
-        throw new Error(
-          `ir/from-ast: switch case test must be a numeric literal — selector gate failed (${cx.funcName})`,
-        );
-      }
-      tests.push(v);
-    } else {
-      tests.push(null);
-    }
-    bodies.push(cx.builder.collectBodyInstrs(() => lowerBodyStatements(clause.statements, switchCx)));
-  }
-  cx.builder.emitSwitch({ disc: discRaw, discSlot, tests, bodies, breakLabel });
+  const { disc, tests } = switchDiscriminant(stmt, caseTests, value, host, caseBlock);
+  const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(disc))!);
+  const bodies = stmt.caseBlock.clauses.map(({ statements }) =>
+    cx.builder.collectBodyInstrs(() => lowerBodyStatements(statements, switchCx)),
+  );
+  cx.builder.emitSwitch({ disc, discSlot, tests, bodies, breakLabel });
   joinScopeStringEncodingFacts(cx.scope, [switchCx.scope]);
 }
 
@@ -12399,7 +12360,7 @@ function proveExactMixedPrimitiveWrapperCall(
   // an ambient `String`/`Number` over a CLAIMED mixed conditional whose proof
   // vanished is a desync, so it raises the typed invariant instead of returning
   // null into the generic call path (which demotes the whole function).
-  const mixed = requireMixedPrimitiveConditionalProof(argument, `${expr.expression.text} wrapper`, cx);
+  const mixed = mixedPrimitiveConditionalClaim(argument, cx);
   return mixed === null ? null : { kind: expr.expression.text, conditional: argument, mixed };
 }
 
@@ -12582,48 +12543,6 @@ function mixedPrimitiveConditionalClaim(
   return mixedPrimitiveConditionalArms(expr, classifyPrimitive, classifyDeclared, additiveLaneOf(cx), shadowed) ?? null;
 }
 
-/**
- * The PREPARED proof the mixed-conditional lowering consumes. Production
- * returns the claim verbatim; `JS2WASM_TEST_TAMPER_…=proof` models the
- * prepared proof going MISSING between selection and lowering, which is the
- * fault `requireMixedPrimitiveConditionalProof` must fail closed on.
- */
-function proveMixedPrimitiveConditional(
-  expr: ts.ConditionalExpression,
-  cx: LowerCtx,
-): MixedPrimitiveConditionalProof | null {
-  return mixedPrimitiveConditionalProofIsGone() ? null : mixedPrimitiveConditionalClaim(expr, cx);
-}
-
-function mixedPrimitiveConditionalProofIsGone(): boolean {
-  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof";
-}
-
-/**
- * (2026-08-28 review repair) Consume the proof for a shape whose CLAIM still
- * holds, and fail closed when the proof is gone.
- *
- * A selector-claimed shape whose proof vanished before lowering is a
- * selector⇄builder desync, not a capability gap — the STRICT_IR_POSTCLAIM_CODES
- * doctrine says such a post-claim failure must be a
- * typed invariant. Returning null here (as the first cut did) gave no diagnostic,
- * hiding exactly the drift this route's other guards exist to catch. A conditional whose claim does NOT hold is an ordinary non-#5092
- * expression and returns null for its caller's normal path.
- */
-function requireMixedPrimitiveConditionalProof(
-  expr: ts.ConditionalExpression,
-  site: string,
-  cx: LowerCtx,
-): MixedPrimitiveConditionalProof | null {
-  const claim = mixedPrimitiveConditionalClaim(expr, cx);
-  if (claim === null || !mixedPrimitiveConditionalProofIsGone()) return claim;
-  throw new IrInvariantError(
-    "selection-preparation-mismatch",
-    "build",
-    `ir/from-ast: #5092 ${site} lost its prepared mixed-conditional proof between selection and lowering in ${cx.funcName}`,
-  );
-}
-
 function boxMixedConditionalArm(
   value: IrValueId,
   family: IrPrimitiveExpressionFamily,
@@ -12795,7 +12714,7 @@ function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: I
   if (liveArm !== undefined) return lowerExpr(liveArm, cx, hint ?? irVal({ kind: "f64" }));
   const dynamicJoin = tryLowerDynamicConditionalValue(expr, cx);
   if (dynamicJoin !== null) return dynamicJoin;
-  const mixedProof = requireMixedPrimitiveConditionalProof(expr, "mixed conditional", cx);
+  const mixedProof = mixedPrimitiveConditionalClaim(expr, cx);
   if (mixedProof !== null) {
     try {
       const carrier = cx.resolver?.resolveDynamic?.();
@@ -13888,7 +13807,7 @@ function lowerBinaryOperands(
     // (#7066) Beside a proven string, a mixed-primitive conditional is its `String(c ? a : b)`:
     // ToPrimitive is the identity on primitive arms, so the `+` stays an unboxed string.
     if (otherProof === "string" && ts.isConditionalExpression(source)) {
-      const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
+      const mixed = mixedPrimitiveConditionalClaim(source, cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
     const value = isNumericReaderOperator(op) ? lowerForToNumber(operand, IR_F64, cx) : lowerExpr(operand, cx, IR_F64);
@@ -14930,7 +14849,7 @@ function lowerClosureExpressionWithSignature(
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
   const entry = sealed
-    ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, {
+    ? liftSealedEntry(liftedTarget, signature, sealed, cx, {
         readThis: (from) => from.emitDynCurrentThis(exact?.ambientThisStrict ?? false),
         isOnlyCalledDirectly: cx.resolver?.isOnlyCalledDirectly?.(expr),
       })
@@ -15187,16 +15106,16 @@ function bindSealedParameters(
 /** (#9410) The unit of a declaration or a class member that direct calls reach is an entry too: its own body runs. */
 function lowerSealedDeclaration(
   fn: SealedFunction,
-  { identity, signature }: SealedBody,
+  sealed: SharedBody,
   args: readonly IrValueId[],
   cx: LowerCtx,
   options: ExactClosureLoweringOptions,
 ): void {
   const { builder, returnType } = cx;
-  addSealedBody({ identity: identity as IrLiftedFunctionArtifactIdentity, signature }, fn, cx, options);
+  const identity = sealed.identity as IrLiftedFunctionArtifactIdentity;
+  addSealedBody({ identity, signature: sealed.signature }, fn, cx, options);
   const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
-  const value = callFromEntry(builder, irUnitFuncRef(identity), signature, args, readThis);
-  builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
+  runFromEntry(builder, irUnitFuncRef(identity), sealed, args, returnType, readThis);
 }
 
 /** (#9117) The bodies that only direct calls run: those of `fn` or, (#9530) in the unit of a class's fields, theirs. */

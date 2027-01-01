@@ -16,7 +16,13 @@ import { trappingOnServices, withHostServices, withLibraryHosts } from "../runti
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
 import { connectSharedBytes, usesSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
-import { hostAreaEnd, keptByCommand, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import {
+  type CommandOptions,
+  hostAreaEnd,
+  keptByCommand,
+  toWasiCommand,
+} from "../runtime/platform/wasi/command-module.js";
+import { storeLibrary, withoutLibraryCode, withStoredLibrary, writtenByLibrary } from "./linker-library.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
 import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
@@ -99,10 +105,13 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const end = libraryEnd(prefix);
   const own = bodies.putInto(program, end.global);
   const whole = part?.earlier?.length ? joinNeutralParts(own, part.earlier, end) : own;
-  const reached = reachedFunctions(whole, links, !onlyReached);
-  // What nothing calls costs no time and asks no host.
+  if (bodies.linker?.stored)
+    return { bodies, whole: withValuesFromStart(withoutLibraryCode(whole, end.function), library) };
+  // What nothing calls costs no time and asks no host. Programs that the linker adds the library to may call all of it
+  // that has code: the command gets that of the others, by their names.
+  const reached = bodies.linker ? undefined : reachedFunctions(whole, links, !onlyReached);
   const functions = whole.functions.map((fn, index) =>
-    index >= end.function || reached.has(index) ? fn : { ...fn, ...DROPPED },
+    index >= end.function || (reached ? reached.has(index) : fn.body.length > 0) ? fn : { ...fn, ...DROPPED },
   );
   return { bodies, whole: withValuesFromStart({ ...whole, functions }, library) };
 }
@@ -143,19 +152,41 @@ function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: Linear
   return kept ? packInto(kept.code(settings.keepsPositions), unpacked(module)) : module;
 }
 
+/** The finished `module` as a WASI command. */
+const commandOf = (module: WasmModule, options?: CommandOptions): WasmModule =>
+  connectSharedBytes(toWasiCommand(module, options));
+
 /** The library has had its passes, and a start ahead of time would be made again for each program. */
 function lowerOnBodies(
   program: NeutralProgram,
   library: CompiledLibrary,
   { prefer, hostServices, sourceMap }: LoweringOptions,
+  isCommand: boolean,
 ): LoweredPreparedProgram {
   if (library.part?.isLast === false) return keptPart(program, library);
   const nestedCalls = hasNestedCalls(program);
   const keepsPositions = sourceMap === true;
   const { bodies, whole } = onBodies(program, library);
-  const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions));
-  const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
-  const module = lowerToLinear(neutral, { keepsPositions, nestedCalls, library });
+  const { linker } = bodies;
+  const written = linker?.stored && writtenByLibrary(linker.stored);
+  const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions), written);
+  const own = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
+  const overflow = program.stackOverflow;
+  const count = libraryEnd(library.prefix).function;
+  const counted =
+    linker && overflow !== undefined
+      ? countStackDepth(own, overflow, { from: count, to: whole.functions.length })
+      : own;
+  const neutral = linker?.stored ? withStoredLibrary(counted, linker.stored, count) : counted;
+  const reserved = isCommand ? hostAreaEnd(neutral) : undefined;
+  const module = lowerToLinear(neutral, { keepsPositions, reserved, nestedCalls, library });
+  if (isCommand) {
+    const command = commandOf(gcProgram(unpacked(module)));
+    // Last, as a compile that fails goes on without the library.
+    if (linker)
+      linker.serves = linker.stored ? bodies.kept.isTaken && linker.stored : storeLibrary(neutral, bodies.kept);
+    return { module: command, started: false };
+  }
   if (!hostServices) return { module, started: false };
   const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
   return { module: hosted, started: false };
@@ -270,11 +301,9 @@ export function lowerPreparedProgram(
   if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   if (library) {
-    if (command && backend === "linear")
-      throw new Error("a WASI command for linear memory cannot be on a compiled library");
     const behind = library.part?.isFirst === false ? withoutLibraryStart(emitted, library) : emitted;
     return backend === "linear"
-      ? lowerOnBodies(behind, library, options)
+      ? lowerOnBodies(behind, library, options, command)
       : lowerOnModule(behind, library, hostFor(environment, options), options);
   }
   // (#10749) Only a command that asks for it, as its start costs a compile more time and its code some facts.
@@ -368,8 +397,7 @@ export function lowerPreparedProgram(
   const hidesTime = options.hideTime === true;
   if (command) {
     const { module, started } = withoutParts(gcProgram(unpacked(finish(run))));
-    const own = toWasiCommand(module, { hidesTime, isThread: options.isThread === true });
-    return { module: connectSharedBytes(own), started };
+    return { module: commandOf(module, { hidesTime, isThread: options.isThread === true }), started };
   }
   const passed = run(program);
   const module = finish(() => passed);

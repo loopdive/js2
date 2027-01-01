@@ -144,7 +144,10 @@ function preparePropertyReads<
       layout?.cursor?.arrayScan,
     );
     const lowered = receivers?.lowerReads(outlined) ?? outlined;
-    return withoutSites(shareEmptyElements(lowered, layout?.arrays), recorded.placeKeys);
+    return withoutSites(shareEmptyElements(lowered, layout?.arrays), (packed) => {
+      const arrays = keepUnchangedLengths(specializeArrayReads(packed, layout, slots), layout);
+      return recorded.placeKeys?.(arrays) ?? arrays;
+    });
   };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
@@ -510,10 +513,7 @@ export function fusePropertyReads<
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
     const predicates =
       folded && identity !== undefined ? specializeLiteralArguments(inlined, folded, identity) : inlined;
-    const arrays = specializeArrayReads(predicates, layout, {
-      get: slots.get,
-      fused: helper,
-    });
+    const arrays = specializeArrayReads(predicates, layout, { get: slots.get, fused: helper });
     const complete = keepUnchangedLengths(arrays, layout);
     // Place keys after matching general operations. Populate every literal table
     // before changing the descriptor shape, including for the training fingerprint.

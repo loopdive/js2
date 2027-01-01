@@ -44,7 +44,7 @@ type NeutralCall = Extract<NeutralInstr, { op: "call" }>;
 /** The general Gets a read of a literal key can be: `fused` takes a mark where `get` takes the receiver again. */
 interface GeneralReads {
   readonly get: number;
-  readonly fused: number;
+  readonly fused?: number;
 }
 
 const RECORD_ALLOCATIONS = seek(["record.new"]);

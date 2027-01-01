@@ -1,0 +1,8 @@
+{"name": "n", "start": {"x": 1, "y": 1.5}, "end": null, "tags": ["t"], "corners": [{"x": 2, "y": 1.5}, {"x": 3, "y": 2.5}], "named": {"k": {"x": 4, "y": 1.5}}, "closed": false, "size": "s", "grid": [[1], [2, 3]], "level": 1, "more": [1, {"k": [2]}]}
+x 7
+y 1.5
+['t'] [[1], [2, 3]] 1 6 [1, {'k': [2]}] [1, {'k': [2, 3]}]
+{'x': 1, 'y': 1.5} True False
+{'value': 1, 'next': {'value': 2, 'next': None, 'kids': []}, 'kids': [{'value': 3, 'next': None, 'kids': [{'value': 4, 'next': None, 'kids': []}]}]} {}
+{'value': 1, 'next': None, 'kids': []}
+asdict() should be called on dataclass instances

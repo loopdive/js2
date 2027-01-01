@@ -194,7 +194,7 @@ export function builtinFunctionFixture(
     ],
   });
   const flatten = reserveNativeStringFlattenResources(tx, "flatten", strings);
-  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten, true);
+  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten);
   const scanner = reserveNativeStringNumberResources(tx, valuePlan, flatten);
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);

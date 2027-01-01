@@ -15,7 +15,7 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { enter, enterAll, keyName, memberName, missingKey } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
-import { gathered, nextItem } from "./iteration.js";
+import { elementsOf, gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
 import { comparison, isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
@@ -230,6 +230,12 @@ const SET: typeof TABLE = {
     enter(self, value!, NONE, at, run.heap);
     return NONE;
   }),
+  pop: takes(0, (run, self, _, at) => {
+    const first = elementsOf(self, at)[0];
+    if (!first) return raise("KeyError", "pop from an empty set", at);
+    drop(run, self, first, at, true);
+    return first;
+  }),
   discard: takes(1, (run, self, [value], at) => drop(run, self, value!, at, false)),
   remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
 };
@@ -277,7 +283,10 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   get tuple() {
     return { count: COUNT, index: INDEX };
   },
-  iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
+  iterator: {
+    __iter__: takes<MethodOf<IteratorObject>>(0, (_, self) => self),
+    __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)),
+  },
   dict: DICT,
   set: SET,
   frozenset: FROZEN,

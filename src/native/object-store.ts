@@ -31,6 +31,7 @@ function write(store: NativeObjectStore, key: string, bytes: Uint8Array): void {
 
 interface Compilation {
   readonly compiler: string;
+  readonly system: string;
   readonly invocation: string;
   readonly flags: string[];
   readonly folder: string;
@@ -51,13 +52,13 @@ interface Plan {
 
 /** The runtime needs today's headers. LLVM inputs have no includes, so their keys suffice on a repeat build. */
 export function nativeObjects(
-  { compiler, invocation, flags, folder, store, output }: Compilation,
+  { compiler, system, invocation, flags, folder, store, output }: Compilation,
   binary: Uint8Array,
   sources: (translate: BodyTranslation) => Record<string, string>,
 ) {
   const pending: ObjectTask[] = [];
   const tool = hash(JSON.stringify([invocation, flags]));
-  const inputs = commandInputs(binary);
+  const inputs = commandInputs(binary, system);
   const question = `plan:${tool}:${inputs.code}`;
   const data = `${tool}:data.ll:${inputs.data}`;
   const previous = read(store, question);
@@ -99,14 +100,13 @@ export function nativeObjects(
     plan = { modules: keys, runtime: runtime! };
   }
   const modules = plan.modules.map((key) => object(key ?? data));
-  const text = plan.runtime;
   return {
     pending,
     // Independent of the LLVM inputs. Its key is only known after preprocessing.
     runtime() {
       const runtime = join(folder, "runtime.c");
       const input = runtime + ".i";
-      writeFileSync(runtime, text);
+      writeFileSync(runtime, plan.runtime);
       run(compiler, [...flags, "-E", "-P", runtime, "-o", input]);
       const key = `${tool}:runtime:${hash(readFileSync(input))}`;
       if (!restore(key)) {
