@@ -99,7 +99,7 @@ export function moveToPackage(repoRoot, from, to) {
   const target = packages.find(({ folder }) => folder === to);
 
   /** Where a path is after the move. A README at the top of the folder becomes the package's own. */
-  const moved = (path) => {
+  const after = (path) => {
     if (path === `${from}/README.md`) return `${to}/README.md`;
     return path.startsWith(`${from}/`) ? `${target.modules}/${path.slice(from.length + 1)}` : path;
   };
@@ -123,8 +123,8 @@ export function moveToPackage(repoRoot, from, to) {
   let rewritten = 0;
   for (const path of tracked().filter((each) => MODULE.test(each))) {
     const text = readFileSync(join(repoRoot, path), "utf8");
-    const resolve = (written) => posix.normalize(posix.join(dirname(path), written.split("?")[0]));
-    const crosses = (written) => moved(path) !== path || moved(resolve(written)) !== resolve(written);
+    const targetOf = (written) => posix.normalize(posix.join(dirname(path), written.split("?")[0]));
+    const crosses = (written) => after(path) !== path || after(targetOf(written)) !== targetOf(written);
     if (![...text.matchAll(RELATIVE)].some(([, written]) => crosses(written))) continue;
 
     let next = text;
@@ -132,7 +132,7 @@ export function moveToPackage(repoRoot, from, to) {
       const written = literal.text;
       if (!written.startsWith(".") || !crosses(written)) continue;
       const query = written.includes("?") ? written.slice(written.indexOf("?")) : "";
-      const name = nameOf(moved(path), moved(resolve(written))) + query;
+      const name = nameOf(after(path), after(targetOf(written))) + query;
       next = next.slice(0, literal.getStart() + 1) + name + next.slice(literal.getEnd() - 1);
     }
     if (next === text) continue;
@@ -142,8 +142,8 @@ export function moveToPackage(repoRoot, from, to) {
 
   const files = tracked(from);
   for (const path of files) {
-    mkdirSync(join(repoRoot, dirname(moved(path))), { recursive: true });
-    git("mv", path, moved(path));
+    mkdirSync(join(repoRoot, dirname(after(path))), { recursive: true });
+    git("mv", path, after(path));
   }
   return {
     moved: files.length,

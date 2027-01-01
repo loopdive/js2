@@ -15,6 +15,7 @@ task_type: infrastructure
 area: architecture
 goal: maintainability
 related: [3518, 8614, 9535, 9561, 10761]
+depends_on: [10849]
 ---
 
 ## Problem
@@ -140,35 +141,54 @@ were tried and dropped:
 
 ## Result
 
-Head `c8fd64c1f8` plus this branch, 2027-01-01.
+Main `ff657ff22f` with the fix of #10849, plus this branch, 2027-01-01. The
+branch is based on the branch of #10849: the pre-push hook and the merge queue
+run each changed root test file, and `tests/issue-9561-rust-frontend.test.ts`,
+whose import lines change here, had a red case on main.
 
 **Moved.** 41 files of `src/frontend/c` and 25 of `src/frontend/rust`, with the
 tool. 6,120 code lines left `src/` (C 4,159, Rust 1,961; counts of main
 `0009f7fe39`). No file of the two is left in `src/`.
 
+**CI.** A change to a package reaches every check that a change to `src/`
+reaches: the test262 triggers and their path matcher, the speed lane, the
+comparison of both compilers, the npm sample calls, the keys of two caches, the
+guard of the test262 worker bundle, lint and format. `COMPILER_PATHS` in
+`scripts/lib/workspace-packages.mjs` is the one list for the scripts; the
+workflows spell out `src packages`. `packages/` also holds the published proxy
+`packages/js2wasm/`, which is no part of the compiler: a release PR stays out
+of the test262 runs as before (`scripts/manifest-version-only.mjs`).
+
 **Checks.**
 
 - Typecheck with TypeScript 5 and 7: no error.
-- Published package, `pnpm run build` on main `c8fd64c1f8` and on the branch,
-  sha256 of all 670 files of `dist/`: every JavaScript file is identical. The
-  six declarations of C that the public API reaches (through Python's kernels)
-  stand at `dist/packages/frontend-c/`; three declarations differ, in four
-  module names that follow the new places. All 2,324 module names in the 564
-  published declarations lead to a file of `dist/`, besides `typescript` and
-  `node:worker_threads`.
+- Published package, `pnpm run build` on the base (main `ff657ff22f` with
+  #10849) and on the branch, sha256 of all 670 files of `dist/`: the 106 files
+  that are not declarations are identical. The six declarations of C that the
+  public API reaches (through Python's kernels) stand at
+  `dist/packages/frontend-c/`; three declarations differ, in four module names
+  that follow the new places. All 2,324 module names in the 564 published
+  declarations lead to a file of `dist/`, besides `typescript` and
+  `node:worker_threads`, and no file names a private package.
 - Boundary inventory: valid. The 9 imports from `src/` into the two packages
   are edges to an external package.
-- Tests: C 51 passed and 1 skipped in four files, as on main. Rust 6 passed,
-  1 failed, 3 skipped, as on main. `tests/issue-10820-packages.test.ts` (14
-  cases, new) and `tests/issue-8614-prebuilt-src.test.ts` (8 cases, one new)
-  pass. A C program runs through `pnpm run c`.
+- Tests, 20 files: 407 passed, 7 skipped, none failed. Among them the four C
+  files, the Rust file, two Python files with C kernels,
+  `tests/issue-10820-packages.test.ts` (14 cases, new),
+  `tests/issue-8614-prebuilt-src.test.ts` (8 cases, one new) and the tests of
+  the gates and hooks that changed. A C program runs through `pnpm run c`.
 - Gates: line, function and layer budgets, coercion sites, oracle ratchet, dead
   exports, import cycles, package imports, orphaned scripts, CLAUDE.md paths,
   tracked-and-ignored, flat-directory budget, lint, format.
 
-**Red on main too** (`c8fd64c1f8`), not touched here: "a stored program >
-compiles a library that needs no memory" in `tests/issue-9561-rust-frontend`,
-two cases of `tests/issue-3518-identity-foundation-boundary`, five of
+**Review.** No file under `src/ir/` or `src/backend/` changes, so no review
+agent ran. Own review of the whole diff against the plan's code-quality
+criterion: two local names in the move tool hid an import and a result field
+and were renamed; the guide gained the CI paths and the list of gates that
+still measure `src/` only. No finding left open.
+
+**Red on main, not touched here** (measured on `c8fd64c1f8`): two cases of
+`tests/issue-3518-identity-foundation-boundary`, five of
 `tests/issue-6651-sn1-reflective-singletons`. One case that was red on main is
 green now: the wiring case of `tests/hooks/pre-push-format-gate.test.ts` looked
 for a section marker that the hook no longer has.
@@ -185,9 +205,10 @@ tracked links and `declaration-places.mjs`.
   before a folder that they rule moves: `check:import-cycles` and
   `check:prepared-closure` (one graph builder), `check:jstag-seam`,
   `check:ir-layering`, `check:flat-dir-budget`, the prefixes of the layer
-  budget, and the boundary inventory itself. For the two moved front ends none
-  of them had a rule; their files have no import cycle (largest component 1,
-  measured on the branch).
+  budget, and the boundary inventory itself. The two moved front ends were in
+  two of them: the graph of imports, where their files have no cycle (largest
+  component 1, measured on the branch), and the boundary inventory, whose rows
+  for them gave way to the packages' manifests and two `externalPackages` rows.
 - `@loopdive/js2-core` and each front end list each other as a dependency,
   because `src/` holds both the driver and the IR. The check can forbid cycles
   between packages once the driver is a package of its own.

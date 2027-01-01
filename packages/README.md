@@ -47,6 +47,9 @@ needed after a package is added. A link folder inside `src/` would work for name
   never imports a file that is in no package.
 - `scripts/compiler-boundaries.json` still describes `src/`. There an import of a package is an edge to an external
   package: the `externalPackages` row of the package says which layers may import it.
+- For git and CI "the compiler changed" means a change in `src/` or in `packages/`: `COMPILER_PATHS` in
+  `scripts/lib/workspace-packages.mjs` for the scripts, and the workflows spell out both (the test262 triggers, the
+  speed lane, the comparison of both compilers, the npm sample calls).
 
 ## Moving a folder into a package
 
@@ -77,8 +80,11 @@ branch added to the old folder and rewrites the imports that the branch added.
 ## Limits
 
 - A checkout needs a file system with symbolic links (on Windows: `git config core.symlinks true`).
-- `check:import-cycles` measures `src/` only. The two moved front ends have no cycle between their files
-  (measured 2027-01-01).
+- Some gates still measure `src/` only: `check:import-cycles` and `check:prepared-closure` (one graph of imports),
+  `check:ir-layering`, `check:jstag-seam`, `check:flat-dir-budget`, the layers of `check:loc-budget` and the boundary
+  inventory. A folder that one of them measures moves together with the change that teaches the gate. The two front
+  ends that moved have no cycle between their files (measured 2027-01-01), and their imports are held by their
+  manifests now.
 - `@loopdive/js2-core` and each front end list each other as a dependency, because `src/` still holds both the
   driver, which imports every front end, and the IR, which every front end imports. That ends when the driver and
   the IR are packages of their own.
