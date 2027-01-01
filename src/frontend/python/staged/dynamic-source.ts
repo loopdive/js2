@@ -160,7 +160,7 @@ export function compileSource(
     if (error instanceof PythonSyntaxError) sourceError(run, error, text, fileName, mode, at);
     throw error;
   }
-  return moduleCode(fileName, flags | importedFlags(body), mode, body);
+  return moduleCode(fileName, flags | importedFlags(body), mode, body, text);
 }
 
 export function executeSource(
@@ -201,6 +201,7 @@ export function executeSource(
             caller.module.futureFlags,
           );
     const frame = new SourceScope(local, file.withFlags(program.futureFlags));
+    frame.code = program;
     const { body } = program;
     if (program.sourceMode === "eval" && body[0]?.kind === "expression") {
       run.frames.push(frame);

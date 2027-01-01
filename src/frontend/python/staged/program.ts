@@ -35,7 +35,17 @@ import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { activeFrame } from "./tracebacks.js";
 import { exceptionOf } from "./exceptions.js";
-import { NONE, Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
+import {
+  NONE,
+  Cells,
+  type Dynamic,
+  type Instance,
+  ModuleObject,
+  moduleCode,
+  str,
+  tuple,
+  type Value,
+} from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -130,6 +140,7 @@ export function evaluation({
           sourceError(run, error, text, file.name, "exec", at);
         }
         scope.futureFlags = importedFlags(body);
+        scope.code = moduleCode(file.name, scope.futureFlags, "exec", body, text);
         runStatements(run, scope, body);
       });
     } catch (error) {

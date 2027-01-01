@@ -710,7 +710,7 @@ copies the populated buffer prefix in `FileIO.readall` without resizing
 the scratch buffer. See `third_party/cpython/interpreter.LICENSE`.
 
 `src/stdlib/generated/python-warnings.ts` includes adapted sections of
-CPython 3.14.6's `Lib/_py_warnings.py` and `Lib/linecache.py`. The staged
+CPython 3.14.6's `Lib/_py_warnings.py` and the full `Lib/linecache.py`. The staged
 compiler supplies frame and source lookup and warning filter patterns.
 The Python Software Foundation license is in `third_party/cpython/interpreter.LICENSE`.
 

@@ -9,6 +9,7 @@ import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { exceptionOf, isException } from "./exceptions.js";
 import { intrinsicType } from "./function-attributes.js";
+import { noteCaller } from "./tracebacks.js";
 import { forCall } from "./closures.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
@@ -324,6 +325,7 @@ export class Evaluator {
     try {
       return this.inFile(callee.scope.module, at, code);
     } catch (error) {
+      if (error instanceof Raised) noteCaller(error, at);
       // JavaScript's own stack can end first.
       if (live && isStackOverflow(error)) raise("RecursionError", TOO_DEEP, at);
       throw error;
