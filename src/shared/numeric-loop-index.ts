@@ -20,28 +20,33 @@ export function hasOtherBindingOrWrite(scope: ts.Node, id: ts.Identifier, increm
   return result;
 }
 
+/** The counter of a `for` loop: it changes by one from turn to turn, and nothing else binds or writes its name. */
+export interface LoopCounter {
+  readonly loop: ts.ForStatement;
+  readonly start: ts.Expression;
+  readonly step: 1 | -1;
+}
+
+/** The counter that the variable `read` is, of the `for` loop next around it. */
+export function loopCounterOf(read: ts.Identifier): LoopCounter | undefined {
+  const loop = ts.findAncestor(read, ts.isForStatement);
+  const scope = ts.findAncestor(read, isReceiverBindingFunction);
+  if (!loop || !scope || loop.pos < scope.pos || !loop.initializer || !ts.isVariableDeclarationList(loop.initializer))
+    return undefined;
+  const decl = loop.initializer.declarations[0];
+  const inc = loop.incrementor;
+  if (!decl?.initializer || !ts.isIdentifier(decl.name) || decl.name.text !== read.text) return undefined;
+  if (!inc || !(ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc))) return undefined;
+  const step =
+    inc.operator === ts.SyntaxKind.PlusPlusToken ? 1 : inc.operator === ts.SyntaxKind.MinusMinusToken ? -1 : undefined;
+  if (!step || !ts.isIdentifier(inc.operand) || inc.operand.text !== read.text) return undefined;
+  return hasOtherBindingOrWrite(scope, decl.name, inc) ? undefined : { loop, start: decl.initializer, step };
+}
+
 // A local numeric for-counter cannot spell an intrinsic property name. Unproven computed keys may
 // recover Symbol, Proxy, or a reflective primitive through aliases without naming those capabilities.
 export function isNumericLoopIndex(expr: ts.Expression): boolean {
   if (ts.isNumericLiteral(expr)) return true;
-  if (!ts.isIdentifier(expr)) return false;
-  const loop = ts.findAncestor(expr, ts.isForStatement);
-  const scope = ts.findAncestor(expr, isReceiverBindingFunction);
-  if (!loop || !scope || loop.pos < scope.pos || !loop.initializer || !ts.isVariableDeclarationList(loop.initializer))
-    return false;
-  const decl = loop.initializer.declarations[0];
-  const inc = loop.incrementor;
-  return (
-    !!decl &&
-    ts.isIdentifier(decl.name) &&
-    decl.name.text === expr.text &&
-    !!decl.initializer &&
-    ts.isNumericLiteral(decl.initializer) &&
-    !!inc &&
-    (ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc)) &&
-    inc.operator === ts.SyntaxKind.PlusPlusToken &&
-    ts.isIdentifier(inc.operand) &&
-    inc.operand.text === expr.text &&
-    !hasOtherBindingOrWrite(scope, decl.name, inc)
-  );
+  const counter = ts.isIdentifier(expr) ? loopCounterOf(expr) : undefined;
+  return counter?.step === 1 && ts.isNumericLiteral(counter.start);
 }

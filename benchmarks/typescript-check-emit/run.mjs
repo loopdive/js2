@@ -12,7 +12,9 @@ const here = import.meta.dirname;
 const caller = join(here, "measure.mjs");
 const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
 const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs", "checkpoint.mjs"];
-const artifacts = ["plain", "trained", "raw.wasm"];
+const programs = ["plain", "trained"];
+const artifacts = [...programs, "raw.wasm"];
+const calls = 12;
 const host = () => ({
   cpu: cpus()[0].model,
   platform: process.platform,
@@ -28,6 +30,24 @@ function fingerprints(dir, names) {
       return [name, fingerprint(data)];
     }),
   );
+}
+
+export function checkAnswers(output, expected) {
+  const answer = Buffer.from(expected, "utf16le");
+  assert.equal(output.length, calls * answer.length, "wrong native verification byte count");
+  for (let i = 0; i < calls; i++) {
+    const bytes = output.subarray(i * answer.length, (i + 1) * answer.length);
+    assert(answer.equals(bytes), "wrong native answer in round " + (i + 1));
+  }
+}
+
+function verifiedPrograms(folder, expected) {
+  return programs.map((name) => {
+    const exe = join(folder, name);
+    const output = execFileSync(exe, ["verify"], { timeout: 240000, maxBuffer: calls * expected.length * 2 });
+    checkAnswers(output, expected);
+    return { name, exe };
+  });
 }
 
 export function checked(output, native, expected) {
@@ -46,7 +66,7 @@ export function checked(output, native, expected) {
     delete row.text;
   }
   assert.equal(row.chars, expected.length);
-  assert.equal(row.times.length, 12);
+  assert.equal(row.times.length, calls);
   assert(row.times.every((t) => Number.isFinite(t) && (expected === "OK🌐" ? t >= 0 : t > 0)));
   const rss = native ? row.peakKiB : row.endKiB;
   assert(Number.isSafeInteger(rss) && rss > 0);
@@ -144,7 +164,7 @@ async function build(dir, fixture, rank, trainingDir, resume) {
   const original = fingerprints(dir, rank ? ["raw.wasm"] : artifacts);
   if (!rank) {
     assert.deepEqual(original["raw.wasm"], raw, "module changed during native build");
-    for (const name of ["plain", "trained"]) sample([join(dir, name)], true, expected);
+    for (const { exe } of verifiedPrograms(dir, expected)) sample([exe], true, expected);
   }
   assertCurrent();
   const result = rank
@@ -215,7 +235,7 @@ function compare(dir, folders) {
     ["Bun", [join(dir, "bun-aot")]],
   ]);
   folders.forEach((folder, i) => {
-    for (const name of ["plain", "trained"]) commands.set(i + "-" + name, [join(folder, name)]);
+    for (const { name, exe } of verifiedPrograms(folder, text)) commands.set(i + "-" + name, [exe]);
   });
   const keys = [...commands.keys()];
   const groups = [];

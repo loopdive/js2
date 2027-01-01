@@ -27,6 +27,7 @@ import {
   reachMemory,
 } from "./number-memory-access.js";
 import { I32, i32, when } from "./place-loops.js";
+import { typedArrayConstructor } from "./typed-array-copies.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
 /** The resolver's number buffers, on the lane that has them. */
@@ -80,7 +81,7 @@ export function lowerPassedBuffer(name: ts.Identifier, host: NumberBufferLowerin
   return host.builder.emitBufferValue(buffer);
 }
 
-/** An element or the `length`; `undefined` for another array. */
+/** An element, the `length` or (#10800) the `constructor`; `undefined` for another array. */
 export function lowerNumberBufferRead(
   access: ts.ElementAccessExpression | ts.PropertyAccessExpression,
   host: NumberBufferLoweringHost,
@@ -97,8 +98,11 @@ export function lowerNumberBufferRead(
   if (!found) return undefined;
   const { builder } = host;
   const { memory, missing } = found;
-  if (!ts.isElementAccessExpression(access))
-    return toF64(accessMemory(access.expression, memory, "length", host).length(), builder);
+  if (!ts.isElementAccessExpression(access)) {
+    const { text: name } = access.name;
+    const elements = accessMemory(access.expression, memory, name, host);
+    return name === "constructor" ? typedArrayConstructor(elements, builder) : toF64(elements.length(), builder);
+  }
   const element = elementOf(access, found, host)();
   return missing === "undefined" ? element.readValue() : element.read(missing);
 }
