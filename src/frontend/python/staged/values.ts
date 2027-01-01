@@ -142,7 +142,7 @@ export class DictObject {
     return this.ofInstance !== undefined;
   }
 
-  private keyOf(name: string): Value {
+  keyOf(name: string): Value {
     return this.keys.get(name) ?? str(name);
   }
 
