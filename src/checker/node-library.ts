@@ -17,6 +17,9 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "File",
   "FormData",
   "Headers",
+  "MessageChannel",
+  "MessageEvent",
+  "MessagePort",
   "Request",
   "Response",
   "SubtleCrypto",
@@ -44,9 +47,6 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
  */
 const TYPES_ONLY: ReadonlySet<string> = new Set([
   "BroadcastChannel",
-  "MessageChannel",
-  "MessageEvent",
-  "MessagePort",
   "Performance",
   "PerformanceEntry",
   "PerformanceMark",
