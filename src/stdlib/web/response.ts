@@ -11,8 +11,8 @@ interface ResponseOptions {
   readonly headers?: unknown;
 }
 
-const NO_BODY_STATUS = [101, 204, 205, 304];
-const REDIRECT_STATUS = [301, 302, 303, 307, 308];
+export const NO_BODY_STATUS = [101, 204, 205, 304];
+export const REDIRECT_STATUS = [301, 302, 303, 307, 308];
 
 function statusOf(status: unknown): number {
   const code = Math.trunc(Number(status)) & 0xffff;
@@ -26,10 +26,12 @@ function statusTextOf(statusText: unknown): string {
   return reason;
 }
 
-class Response extends Body {
+export class Response extends Body {
   #status: number;
   readonly #statusText: string;
   #type = "default";
+  #url = "";
+  #redirected = false;
 
   constructor(body: unknown = null, options: ResponseOptions | null = {}) {
     if (options !== null && !isObject(options)) throw new TypeError("Response constructor: Argument 2 is no object.");
@@ -58,17 +60,22 @@ class Response extends Body {
     const location = normalUrl(target);
     if (location === null) throw new TypeError(`Failed to parse URL from ${target}`);
     if (!REDIRECT_STATUS.includes(status)) throw new RangeError(`Invalid status code ${status}`);
-    const response = new Response(null, { status, headers: { location } });
-    immutableHeaders.add(response.headers);
-    return response;
+    return immutableResponse(new Response(null, { status, headers: { location } }));
+  }
+
+  static fetched(url: string, body: unknown, options: ResponseOptions, redirected = false): Response {
+    const response = new Response(body, options);
+    response.#redirected = redirected;
+    response.#type = "basic";
+    response.#url = url;
+    return immutableResponse(response);
   }
 
   static error(): Response {
     const response = new Response();
     response.#status = 0;
     response.#type = "error";
-    immutableHeaders.add(response.headers);
-    return response;
+    return immutableResponse(response);
   }
 
   get type(): string {
@@ -76,11 +83,11 @@ class Response extends Body {
   }
 
   get url(): string {
-    return "";
+    return this.#url;
   }
 
   get redirected(): boolean {
-    return false;
+    return this.#redirected;
   }
 
   get status(): number {
@@ -100,9 +107,18 @@ class Response extends Body {
     const copy = new Response(body, { statusText: this.#statusText, headers: this.headers });
     copy.#status = this.#status;
     copy.#type = this.#type;
+    copy.#url = this.#url;
+    copy.#redirected = this.#redirected;
     if (immutableHeaders.has(this.headers)) immutableHeaders.add(copy.headers);
     return copy;
   }
 }
 
+function immutableResponse(response: Response): Response {
+  immutableHeaders.add(response.headers);
+  return response;
+}
+
+export const fetchedResponse = Response.fetched;
+Reflect.deleteProperty(Response, "fetched");
 Object.defineProperty(globalThis, "Response", globalClass(Response));

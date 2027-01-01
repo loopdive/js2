@@ -32,7 +32,7 @@ const PARTS = [...CORE, STREAMS, PLACES, FILES, ENVIRONMENT, EXIT_COMMAND, ENDIN
 
 const PROCESS_MEMBERS: Readonly<Record<string, Member>> = {
   argv: { parts: [...CORE, ENVIRONMENT], code: "get argv() { return programArguments(); }" },
-  env: { parts: [...CORE, ENVIRONMENT], code: "get env() { return programEnvironment(); }" },
+  env: { parts: [...CORE, ENVIRONMENT], code: "get env() { return commandEnvironment; }" },
   exit: { parts: STATUS, code: "exit" },
   exitCode: {
     parts: STATUS,
@@ -46,7 +46,7 @@ const PROCESS_MEMBERS: Readonly<Record<string, Member>> = {
     code: "nextTick(callback, ...args) { Promise.resolve().then(() => { callback(...args); }); }",
   },
   platform: { parts: [], code: 'platform: "wasi"' },
-  cwd: { parts: [], code: 'cwd() { return "/"; }' },
+  cwd: { parts: [...CORE, ENVIRONMENT], code: "cwd() { return commandDirectory; }" },
 };
 
 const OUTPUT_MEMBERS: ReadonlySet<string> = new Set(["fd", "write"]);
@@ -91,7 +91,29 @@ const listed = (names: Iterable<string>): string => [...names].join(", ");
 export function systemTexts(
   used: Readonly<Record<SystemModule, ReadonlySet<string>>>,
   loaders: ReadonlySet<SystemModule>,
+  evaluation = false,
 ): Readonly<Record<SystemModule | "system", string>> {
+  // Snapshot launch metadata before exposing the mutable environment to guest code.
+  const cwd = used.process.has("cwd");
+  const directory = !cwd
+    ? ""
+    : evaluation
+      ? `const evalRecord = programEnvironment().JS2_WASI_EVAL;\nconst commandDirectory = evalRecord === undefined ? "/" : JSON.parse(evalRecord).cwd;\n`
+      : `const commandDirectory = programEnvironment().JS2_WASI_CWD ?? "/";\n`;
+  const environment = used.process.has("env")
+    ? `const commandEnvironment = programEnvironment();
+if (commandEnvironment.JS2_WASI_EXEC_PATH) {
+  delete commandEnvironment.JS2_WASI_EXEC_PATH;
+  delete commandEnvironment.JS2_WASI_SPAWN_FD;
+  delete commandEnvironment.JS2_WASI_EXEC_ARGV;
+  delete commandEnvironment.JS2_WASI_TOTAL_MEMORY;
+  delete commandEnvironment.JS2_WASI_CWD;
+  delete commandEnvironment.JS2_WASI_TCP_FD;
+  delete commandEnvironment.JS2_WASI_IPC_FD;
+  delete commandEnvironment.JS2_WASI_PIPES;
+}
+`
+    : "";
   const members = [...used.process].map((name) => PROCESS_MEMBERS[name]!);
   const needed = new Set(members.flatMap(({ parts }) => parts));
   if (used.fs.size > 0) for (const part of [...CORE, STREAMS, PLACES, FILES]) needed.add(part);
@@ -102,7 +124,7 @@ export function systemTexts(
   return {
     system: `const [SHARED, SHARED_SIZE] = [${HOST_AREA.system.start}, ${HOST_AREA.system.size}];
 ${PARTS.filter((part) => needed.has(part)).join("")}
-const ${PROCESS} = { ${listed(members.map(({ code }) => code))} };
+${directory}${environment}const ${PROCESS} = { ${listed(members.map(({ code }) => code))} };
 ${used.process.has("exitCode") ? LOCK_EXIT_CODE : ""}export { ${listed([PROCESS, ...used.fs])} };
 `,
     process: `import { ${PROCESS} } ${from}export { ${PROCESS} as default };

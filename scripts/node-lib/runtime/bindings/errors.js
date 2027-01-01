@@ -31,4 +31,4 @@ module.exports.noSideEffectsToString = (value) => {
     ? `#<${requireBuiltin.library.internalBinding("util").getConstructorName(value)}>`
     : Reflect.apply(toString, value, []);
 };
-absent(module.exports, ["getErrorSourcePositions"]);
+absent(module.exports, ["getErrorSourcePositions", "setSourceMapsEnabled"]);

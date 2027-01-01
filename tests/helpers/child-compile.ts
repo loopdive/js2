@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { deserialize } from "node:v8";
+import type { nodeCommands } from "../../scripts/node-tests/wasi-command.mts";
 import type { AgentCommands } from "./compile-with-agents.js";
 import type { CompileOptions, CompileResult } from "../../src/index.js";
 
@@ -26,6 +27,14 @@ export const answerOf = async (source: string): Promise<string> => `${await outp
 /** (#9387) The result of `compile`, without `importObject`, whose functions cannot leave a process. */
 export const compileApart = async (source: string, options: CompileOptions): Promise<CompileResult> =>
   deserialize(await outputOf("./compile-apart.mjs", source, JSON.stringify(options)));
+
+/** Compile an on-disk project with CommonJS resolution outside the Vitest worker. */
+export const compileProjectApart = async (entry: string, options: CompileOptions): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", "", JSON.stringify(options), entry, "--project"));
+
+/** Link both command images and any registered children in a single compiler process. */
+export const nodeCommandsApart = async (...options: Parameters<typeof nodeCommands>): ReturnType<typeof nodeCommands> =>
+  deserialize(await outputOf("./compile-apart.mjs", JSON.stringify(options), "{}", "", "--commands"));
 
 /** (#10124) A script with the agents of test262 as commands for WasmGC and linear memory. */
 export const compileWithAgentsApart = async (source: string): Promise<AgentCommands> =>

@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10741: a WASI command starts itself anew and goes on beside the child; its streams are descriptors. */
-import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WASI } from "node:wasi";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { pollWithStreams } from "../src/run/child-poll.js";
 import type { SystemCall } from "../src/run/child-streams.js";
 import { type CommandSurroundings, runCommand } from "../src/threads.js";
+import { waitForReads } from "./helpers/wait-for-reads.js";
 import { assemble } from "./native-helpers.js";
 
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
@@ -73,12 +74,11 @@ const busyProgram = () => {
       (loop $forever (br $forever))))`);
 };
 
-type Call = (...operands: number[]) => number;
 /** The calls of a command that runs, for a test in its place. */
 class Command {
-  readonly #calls: Record<string, Call>;
+  readonly #calls: Record<string, SystemCall>;
   readonly #memory: WebAssembly.Memory;
-  constructor(calls: Record<string, Call>, memory: WebAssembly.Memory) {
+  constructor(calls: Record<string, SystemCall>, memory: WebAssembly.Memory) {
     [this.#calls, this.#memory] = [calls, memory];
   }
   get #view() {
@@ -102,19 +102,7 @@ class Command {
   }
   /** Waits at most `ms` for something to read from `descriptors`: the places of those that have something. */
   wait(ms: number, ...descriptors: number[]): number[] {
-    const [at, events] = [16384, 20480];
-    new Uint8Array(this.#memory.buffer, at, 4096).fill(0);
-    for (const [index, descriptor] of [...descriptors, 1].entries()) {
-      const isClock = index === descriptors.length;
-      this.#view.setBigUint64(at + 48 * index, BigInt(index), true);
-      this.#view.setUint8(at + 48 * index + 8, isClock ? 0 : 1);
-      this.#view.setUint32(at + 48 * index + 16, descriptor, true);
-      if (isClock) this.#view.setBigUint64(at + 48 * index + 24, BigInt(ms * 1e6), true);
-    }
-    expect(this.#calls.poll_oneoff!(at, events, descriptors.length + 1, 8)).toBe(0);
-    return Array.from({ length: this.#view.getUint32(8, true) }, (_, index) =>
-      Number(this.#view.getBigUint64(events + 32 * index, true)),
-    );
+    return waitForReads(this.#view, this.#calls.poll_oneoff!, ms, ...descriptors);
   }
   /** All that comes from `descriptor` until its end. */
   readAll(descriptor: number): string {
@@ -145,7 +133,10 @@ class Command {
 function runAs(binary: Uint8Array, act: (command: Command) => void, given: CommandSurroundings = { selfSpawn: file }) {
   const imports = vi.spyOn(WASI.prototype, "getImportObject");
   const start = vi.spyOn(WASI.prototype, "start").mockImplementation((instance) => {
-    const { wasi_snapshot_preview1: calls } = imports.mock.results[0]!.value as Record<string, Record<string, Call>>;
+    const { wasi_snapshot_preview1: calls } = imports.mock.results[0]!.value as Record<
+      string,
+      Record<string, SystemCall>
+    >;
     act(new Command(calls!, instance.exports.memory as WebAssembly.Memory));
     return 0;
   });
@@ -261,31 +252,16 @@ describe("#10741 a child beside its command", () => {
     for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow("ESRCH");
   });
 
-  it("waits for a descriptor of the host and a stream of a child at once", () => {
-    const path = join(tmpdir(), `js2-10741-${process.pid}`);
-    execFileSync("mkfifo", [path]);
-    const stdin = openSync(path, "r+");
-    try {
-      const wasi = new WASI({ version: "preview1", stdin });
-      const memory = new WebAssembly.Memory({ initial: 1 });
-      wasi.finalizeBindings({ exports: { memory } });
-      const quiet = 0x4000_0000;
-      const streams = {
-        isReady: (at: number) => (at === quiet ? false : undefined),
-        hear: () => {},
-      };
-      const calls = wasi.wasiImport as Record<string, Call>;
-      const command = new Command(
-        { poll_oneoff: pollWithStreams(streams, () => memory, calls.poll_oneoff as SystemCall) },
-        memory,
-      );
-      expect(command.wait(50, 0, quiet)).toEqual([2]);
-      writeSync(stdin, "from outside");
-      expect(command.wait(20_000, 0, quiet)).toEqual([0]);
-    } finally {
-      closeSync(stdin);
-      rmSync(path);
-    }
+  it("waits for a descriptor of the host and a stream of a child at once", { timeout: 30000 }, async () => {
+    // Node's WASI on macOS rejects named FIFOs. A process pipe works on both macOS and Linux.
+    const helper = new URL("./helpers/wait-for-reads.ts", import.meta.url);
+    const script = `import { checkMixedWait } from ${JSON.stringify(helper.href)}; checkMixedWait();`;
+    const child = spawn(process.execPath, ["--no-warnings", "--import", tsx, "--input-type=module", "-e", script], {
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    child.stdout.once("data", () => child.stdin.write("from outside"));
+    const [code] = await once(child, "close");
+    expect(code).toBe(0);
   });
 
   it("starts no more when the streams of ended children are still open", async () => {

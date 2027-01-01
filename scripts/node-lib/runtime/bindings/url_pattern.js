@@ -132,7 +132,8 @@ function matchURL(receiver, value, base, test) {
   return result;
 }
 
-for (const key of keys) {
+for (let index = 0; index < keys.length; index++) {
+  const key = keys[index];
   Object.defineProperty(URLPattern.prototype, key, {
     enumerable: true,
     get() {
