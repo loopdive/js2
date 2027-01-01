@@ -11,6 +11,8 @@ import {
   type NumberProgram,
 } from "./helpers/number-programs.js";
 import type { NativeModule } from "../src/native/decode-module.js";
+import { commandSources } from "../src/native/command-sources.js";
+import type { TranslatedModule } from "../src/native/module-to-llvm.js";
 import { outlined } from "../src/native/llvm-definitions.js";
 import { stableFunctionNames } from "../src/native/stable-names.js";
 import { watFunction } from "./helpers/wat-functions.js";
@@ -141,4 +143,19 @@ it("keeps the version for all other values out of its entry", () => {
   const names = ["get_general", "Officer.general", "f$general", `${"long".repeat(20)}$general`];
   const module = { functionTypes: [0, 0, 0, 0], names: new Map(names.entries()) };
   expect(stableFunctionNames(module as unknown as NativeModule).map(outlined)).toEqual([false, false, true, true]);
+});
+
+it("declares what belongs to such a version in each object that names it", () => {
+  const program: TranslatedModule = {
+    functions: Array.from({ length: 12 }, (_, i) => ({
+      head: `i32 @fn_f$general.${i}()`,
+      body: " ".repeat(90_000) + "ret i32 load (ptr @global0.fn_f$general.0)",
+    })),
+    variables: [{ name: "@global0.fn_f$general.0", kind: "global", type: "i32", value: "1" }],
+    start: [],
+    frame: (lines) => lines.join("\n"),
+  };
+  const texts = Object.values(commandSources(program)).filter((text) => text.includes("load"));
+  expect(texts.length).toBeGreaterThan(1);
+  for (const text of texts) expect(text).toMatch(/^@global0\.fn_f\$general\.0 = /m);
 });

@@ -19,8 +19,8 @@ layer-budget-allow-middle:
   count: 172
   reason: "2027-01-01: two analyses that did not exist (same arguments of all calls, the middle of two numbers). The checks and copies of loops are those of #9659."
 layer-budget-allow-output:
-  count: 8
-  reason: "2027-01-01: the version for all that a guess does not fit keeps its mark in its name for LLVM, where a long name is cut and no name of a program can look like it"
+  count: 9
+  reason: "2027-01-01: the version for all that a guess does not fit keeps its mark in its name for LLVM, where a long name is cut and no name of a program can look like it; what finds names in LLVM text is one pattern for all now"
 ---
 
 # A binary search computes in integers, with the arguments that all calls share
@@ -47,3 +47,18 @@ very large types (sampled 2027-01-01). The same search in a small program took 2
 - `llvm-definitions.ts`: the version for all that a guess does not fit stays a function of its own.
 - Acceptance: answers as the JS engine for ends that are negative, fractions, `-0`, NaN, infinite, past int32 or missing, on both
   backends; the small program faster; no loop of #9659 changes.
+
+## Result
+
+The search in a small native program: 253 ns before, about 145 ns after, 134 ns in Node 25.9 (2027-01-01).
+
+Measured together with #10920 and the main of 2027-01-01 (the version before had #10909, not these):
+
+| tsc 5.9.3 as a trained native program (2027-01-01, in turns on one box; Node 25.9) | before | after | Node |
+|---|---|---|---|
+| native program | 175.0 MB | 173.0 MB | |
+| 675 files, median of 3 | 1.54 s, 666 MB | 1.24 s, 637 MB | 1.99 s (one run) |
+| project with very large types, 2 runs | 15.89 / 15.53 s, 2,423 MB | 14.17 / 14.16 s, 2,183 MB | 13.78 s (one run, beside a compile) |
+
+Output and status are the same as Node's on the 2 files and the 675 files. In samples of the last project the search and the comparison
+fell from 11.1 % to 7.7 % of the time.

@@ -26,6 +26,11 @@ export interface LlvmVariable {
  */
 type Linkage = "internal" | "hidden" | "weak hidden";
 
+/** Each function and variable that a text names. The `$` is from `stable-names.ts`. */
+export const SYMBOLS = /@[\w.$-]+/g;
+
+export const symbolOf = ({ head }: LlvmFunction): string => head.match(SYMBOLS)![0];
+
 /**
  * Even a musttail call can be inlined, putting the slow path's frame back on every hit. The version of a function for all
  * that its guess does not fit (`function-versions.ts`) has one caller, its entry, and in there it would keep the entry from
