@@ -46,7 +46,7 @@ describe("#9115 arrays of numbers", () => {
     ["a string key", "var a = [1]; a['0'];"],
     ["a key that can be text", "var a = [1]; for (var k in { 0: 1 }) a[k];"],
     ["another property", "var a = [1]; a.name = 2; a[0];"],
-    ["another method", "var a = [1]; a.reverse(); a[0];"],
+    ["another method", "var a = [1]; a.toReversed(); a[0];"],
     ["a deleted element", "var a = [1]; delete a[0]; a[0];"],
     ["a function in it that is called", "var a = [1]; try { a[0](); } catch (e) {}"],
     ["an iterator", "var a = [1]; a[Symbol.iterator](); a[0];"],

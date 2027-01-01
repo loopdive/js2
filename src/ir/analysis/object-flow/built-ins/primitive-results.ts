@@ -35,6 +35,7 @@ export const RESULTS: readonly (readonly [Row, Record<string, string>])[] = [
       Math: "acos acosh asin asinh atan atan2 atanh cbrt cos cosh exp expm1 fround hypot log log10 log1p log2 random sin sinh sqrt tan tanh",
       Number: "parseFloat",
       "Number.prototype": "valueOf",
+      performance: "now",
       "": "Number parseFloat",
     },
   ],

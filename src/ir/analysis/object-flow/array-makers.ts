@@ -29,6 +29,14 @@ export function countedArray(node: ts.Node): CountedArray | undefined {
   return property.name.text === "length" ? { length: property.initializer, element } : undefined;
 }
 
+/** (#10794) Whether `node` is spelled like an expression that makes an array, whatever its names stand for; `globalThis.Array(3)` is
+ * not. */
+export function mayMakeArray(node: ts.Node): boolean {
+  if (api.isArrayLiteralExpression(node) || countedArray(node)) return true;
+  if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;
+  return api.isIdentifier(node.expression) && node.expression.text === "Array";
+}
+
 /** Whether the expression makes a new array of the language, whose elements nothing else can have changed. */
 export function isArrayMaker(
   node: ts.Node | string,

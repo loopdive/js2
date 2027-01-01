@@ -15,6 +15,7 @@ import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { leavesBuiltIns, libraryGlobals, ownSources, runsWithLibrary } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
 import { AnalysisWork } from "./analysis-work.js";
+import { mayMakeArray } from "./array-makers.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile } from "./known-types.js";
@@ -177,13 +178,14 @@ const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean
 
 /**
  * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
- * that pays: a constructor of the program that `new` runs, a typed array (#10098), or a literal in code that can run
- * again. A build without optimizers does not look for the last two.
+ * that pays: a constructor of the program that `new` runs, an array (#10098, #10794), or a literal in code that can run
+ * again. A build without optimizers looks for the first alone.
  */
 function mayHaveLayouts(source: ts.SourceFile, checker: ts.TypeChecker, prefer: BuildPreference | undefined): boolean {
   const { optimizes } = buildLimits(prefer);
   return anyNode(source, (node) => {
-    if (!api.isNewExpression(node)) return optimizes && isPlainLiteral(node) && !runsOnce(node);
+    if (optimizes && (mayMakeArray(node) || (isPlainLiteral(node) && !runsOnce(node)))) return true;
+    if (!api.isNewExpression(node)) return false;
     return !isGlobalName(node.expression, source, checker) || (optimizes && TYPED_ARRAYS.has(node.expression.text));
   });
 }

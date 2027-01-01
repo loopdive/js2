@@ -22,10 +22,13 @@
  * otherwise leave the slider showing a selection nothing else honours.
  */
 (function attachT262ViewState(global) {
-  /** `target` is the test262 target whose measurement a backend shows, `dir` its folder below results/ir/. */
+  /**
+   * `note` is what a backend needs to run. Linear memory needs WebAssembly 3.0 too, for exceptions and tail calls (#10906).
+   * `target` is the test262 target whose measurement a backend shows, `dir` its folder below results/ir/.
+   */
   const BACKENDS = {
-    wasmgc: { label: "WasmGC", note: "browsers, Node.js", target: "standalone", dir: "" },
-    linear: { label: "Linear memory", note: "any Wasm runtime", target: "linear", dir: "linear/" },
+    wasmgc: { label: "WasmGC", note: "any Wasm 3.0 runtime", target: "standalone", dir: "" },
+    linear: { label: "Linear memory", note: "Wasm 3.0, no GC needed", target: "linear", dir: "linear/" },
     native: { label: "Native", note: "executable, no Wasm runtime", target: "native", dir: "native/" },
   };
   /** Not a backend: the artifacts of direct codegen and the JS host, read as they are. */
