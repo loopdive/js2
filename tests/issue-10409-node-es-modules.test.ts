@@ -18,6 +18,9 @@ const files = {
   "lib/timers.js": "exports.setImmediate = cb => internalBinding('timers').completer()(cb);",
   "test/lazy.mjs":
     "import {sep} from 'node:path'; import x from './entry.cjs'; if (!sep || x.value !== 2) throw Error('dependency'); globalThis.order += ':lazy'; export default 7;",
+  "test/dir/forward.mjs": 'export function read() { return import("./lazy.mjs"); }',
+  "test/throws.mjs": 'throw new Error("evaluated lazily");',
+  "test/start.js": "export const original = 23;",
   "test/dir/lazy.mjs": "export default 8;",
   "test/dir/load.cjs": "'use strict'; module.exports = () => import('./lazy.mjs');",
   "test/names.cjs": "'use strict'; exports.get = () => './values.mjs';",
@@ -91,8 +94,26 @@ describe("ES module resolution", () => {
     }
   });
 
-  it("keeps dynamic imports, unbound names and unknown metadata visible", () => {
-    for (const code of ["if (true) import('./values.mjs')", "typeof require", "import.meta.resolve('path')"])
+  it("links ES import expressions relative to their caller without marking them eager", () => {
+    const linked = graph(`import "node:path"; if (true) import("./values.mjs"); import("./dir/forward.mjs");`);
+    expect(linked.unverified).toEqual([]);
+    expect(linked.sources).toContain(join(root, "test/dir/lazy.mjs"));
+    const { files, projectResolutions } = linked.modules!.onLibrary();
+    const key = Object.keys(projectResolutions).find((key) => projectResolutions[key]!["./values.mjs"])!;
+    expect(files[key]).toContain('import("./values.mjs")');
+    expect(files[projectResolutions[key]!["./values.mjs"]!]).toContain("export let x");
+  });
+
+  it("keeps unresolved dynamic imports, unbound names and unknown metadata visible", () => {
+    for (const code of [
+      "if (true) import(globalThis.name)",
+      "import('./values.mjs?query')",
+      "import('./values.mjs', {with: {type:'json'}})",
+      "import('./values.cjs')",
+      "import(flag ? './values.mjs' : './absent.mjs')",
+      "typeof require",
+      "import.meta.resolve('path')",
+    ])
       expect(graph("import 'node:path';" + code).unverified).not.toEqual([]);
     expect(graph("import 'node:path'; import './sloppy.cjs';").unverified.join()).toContain("strict directive");
     const alias = "import { createRequire } from 'module'; const load = createRequire(import.meta.url);";
@@ -119,6 +140,47 @@ describe("ES entry on the same compiled Node library", () => {
     writeFileSync(join(root, "test/main.cjs"), "'use strict';\n" + source);
     return runner.compare(root, "main.cjs");
   }
+
+  it("preserves ES import timing, metadata, namespace identity and evaluation failures", async () => {
+    const result = await compare(`
+      import {original} from "./start.js";
+      import {read} from "./dir/forward.mjs";
+      import * as values from "./values.mjs";
+      let count = 0;
+      const __node_import_0 = 5;
+      function choose() { count++; return "./lazy.mjs"; }
+      globalThis.order = "start";
+      const pending = import(choose());
+      if (count !== 1 || globalThis.order !== "start") throw Error("not lazy");
+      globalThis.order += ":sync";
+      const [first, second, child] = await Promise.all([pending, import("./l%61zy.mjs"), read()]);
+      if (first !== second || first.default !== 7 || child.default !== 8 || globalThis.order !== "start:sync:lazy")
+        throw Error("bad identity or evaluation");
+      const same = await import("./values.mjs");
+      if (same !== values || original !== 23 || !import.meta.main || __node_import_0 !== 5) throw Error("wrong scope");
+      try { await import("./throws.mjs"); } catch (e) {
+        if (e.message === "evaluated lazily") globalThis.caught = true;
+      }
+      if (!globalThis.caught) throw Error("missing rejection");
+    `);
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it("reports an unexpected ES import choice even when its rejection is caught", async () => {
+    const result = await compare(`
+      const names = ["./values.mjs"];
+      names[0] = "./entry.cjs";
+      await import(names[0]).catch(() => {});
+    `);
+    expect(result).toMatchObject({
+      exitCode: 0,
+      row: { status: "fail", reason: "not provided: dynamic import ./entry.cjs" },
+    });
+  }, 300_000);
 
   it("loads ES imports lazily from each CommonJS caller and retains namespace identity", async () => {
     const observation = await common(`

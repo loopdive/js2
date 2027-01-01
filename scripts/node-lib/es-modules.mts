@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Static ES imports on the same instance of Node that loads a program's CommonJS files. */
+/** Static and dynamic ES imports on the same instance of Node that loads a program's CommonJS files. */
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { cjsExportNames } from "../../src/cjs-export-names.ts";
-import { applyEdits, commonJsFacade, freshName, replacement } from "../../src/cjs-module-loader.ts";
+import { applyEdits, commonJsFacade, freshName, replacement, type TextEdit } from "../../src/cjs-module-loader.ts";
 import {
   elementMember,
   namedElements,
@@ -59,17 +59,18 @@ function parse(file: string) {
 }
 
 /** One object for each file, including for two reads in different functions. */
-function moduleSource(file: string, main: string): string {
-  const source = parse(file);
+function moduleSource(source: ts.SourceFile, main: string, edits: TextEdit[] = []): string {
+  const file = source.fileName;
   if (!source.text.includes("import")) return source.text;
   const meta = freshName(source, "__node_meta");
-  const edits: ReturnType<typeof replacement>[] = [];
+  const initial = edits.length;
   const visit = (node: ts.Node) => {
     if (isImportMeta(node)) edits.push(replacement(node, meta));
     else ts.forEachChild(node, visit);
   };
   visit(source);
   if (!edits.length) return source.text;
+  if (edits.length === initial) return applyEdits(source.text, edits);
   const values = { url: pathToFileURL(file).href, dirname: dirname(file), filename: file, main: file === main };
   const body = applyEdits(source.text, edits).replace(/^#!.*/, "");
   return `const ${meta} = { __proto__: null, ...${JSON.stringify(values)} };\n${body}`;
@@ -100,37 +101,62 @@ function builtinNames(library: NodeLibrary, id: string, requests: readonly Modul
   return names.filter((name) => wanted.has(name));
 }
 
-/** Each CommonJS wrapper has its own base URL, even though all are emitted into START. */
 export type DynamicLinks = Map<ts.CallExpression, Map<string, string>>;
-function importSites(sites: DynamicLinks, keys: ReadonlyMap<string, string>, links: Record<string, string>) {
-  const edits = new Map<ts.SourceFile, ReturnType<typeof replacement>[]>();
-  const functions: string[] = [];
-  for (const [call, targets] of sites) {
-    const source = call.getSourceFile();
-    const changes = edits.get(source) ?? [];
-    edits.set(source, changes);
-    const cases: string[] = [];
-    for (const [name, file] of targets) {
-      const key = keys.get(file)!;
-      links[key] = key;
-      const literal = JSON.stringify(key);
-      if (ts.isStringLiteralLike(call.arguments[0]!)) changes.push(replacement(call.arguments[0]!, literal));
-      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${literal});`);
-    }
-    if (!cases.length) continue;
-    // Replace just the keyword. Evaluation stays at the call site and ToString failures reject.
-    const fn = freshName(source, "__node_import_" + functions.length);
-    changes.push(replacement(call.expression, fn));
-    functions.push(`function ${fn}(value) {
+
+function importFunction(fn: string, cases: string[], exported: boolean) {
+  return `${exported ? "export " : ""}function ${fn}(value) {
   try {
     const name = \`\${value}\`;
     ${cases.join("\n    ")}
     return runtime.missing(name);
   } catch (error) { return Promise.reject(error); }
-}`);
+}`;
+}
+
+/** Preserve each ES caller's own URL map. CommonJS wrappers and computed
+ * dispatch share START, where the runtime records any unexpected choice. */
+function importSites(sites: DynamicLinks, keys: ReadonlyMap<string, string>, resolutions: ProjectModuleResolutions) {
+  const links = resolutions[START]!;
+  const callers = new Map<string, { source: ts.SourceFile; changes: TextEdit[] }>();
+  const functions: string[] = [];
+  for (const [call, targets] of sites) {
+    const source = call.getSourceFile();
+    const fileName = source.fileName;
+    const changes = callers.get(fileName)?.changes ?? [];
+    callers.set(fileName, { source, changes });
+    const caller = keys.get(fileName);
+    const local = caller ? resolutions[caller] : undefined;
+    const argument = call.arguments[0]!;
+    const literal = ts.isStringLiteralLike(argument);
+    if (literal && local) {
+      // No rewrite needed. Static imports of the same URL use this map too.
+      for (const [name, file] of targets) local[name] = keys.get(file)!;
+      continue;
+    }
+    const cases: string[] = [];
+    for (const [name, file] of targets) {
+      const key = keys.get(file)!;
+      links[key] = key;
+      const request = JSON.stringify(key);
+      if (literal) changes.push(replacement(argument, request));
+      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${request});`);
+    }
+    if (literal) continue;
+    // Replace just the keyword. Evaluation stays at the call site and ToString failures reject.
+    const fn = freshName(source, "__node_import_" + functions.length);
+    changes.push(replacement(call.expression, fn));
+    if (local) {
+      // The helper lives outside the application scope. A real ./start.js
+      // or a local binding named runtime must still mean what the author wrote.
+      local[fn] = START;
+      changes.push({ start: source.text.length, end: source.text.length, text: `\nimport { ${fn} } from "${fn}";\n` });
+    }
+    functions.push(importFunction(fn, cases, !!local));
   }
-  const wrappers = new Map([...edits].map(([source, changes]) => [source.fileName, applyEdits(source.text, changes)]));
-  return { wrappers, helpers: functions.join("\n") };
+  const wrappers = new Map<string, string>();
+  for (const [file, { source, changes }] of callers)
+    if (!keys.has(file)) wrappers.set(file, applyEdits(source.text, changes));
+  return { callers, wrappers, helpers: functions.join("\n") };
 }
 
 export function modulesOnNodeLibrary(
@@ -143,20 +169,22 @@ export function modulesOnNodeLibrary(
   dynamic: DynamicLinks = new Map(),
 ) {
   const modules = new Map([...imports.keys()].map((file, i) => [file, `./es${i}.mjs`]));
-  const links: Record<string, string> = Object.create(null);
-  const { wrappers, helpers } = importSites(dynamic, modules, links);
+  const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
+  for (const key of modules.values()) projectResolutions[key] = Object.create(null);
+  const { callers, wrappers, helpers } = importSites(dynamic, modules, projectResolutions);
   const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
   const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
     [START]: `${helpers}\nexport const runtime = ${start}`,
     [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
-  const projectResolutions: ProjectModuleResolutions = { [START]: links };
   const facades = new Map<string, { key: string; builtin: boolean; requests: ModuleStatement[] }>();
   for (const [file, requests] of imports) {
     const key = modules.get(file)!;
-    files[key] = moduleSource(file, main);
-    const links: Record<string, string> = Object.create(null);
+    const caller = callers.get(file);
+    const source = caller?.source ?? requests[0]?.declaration.getSourceFile() ?? parse(file);
+    files[key] = moduleSource(source, main, caller?.changes);
+    const links = projectResolutions[key]!;
     for (const { declaration, target } of requests) {
       const name = specifierOf(declaration);
       if ("file" in target && modules.has(target.file)) {
@@ -170,7 +198,6 @@ export function modulesOnNodeLibrary(
       facades.set(id, facade);
       links[name] = facade.key;
     }
-    projectResolutions[key] = links;
   }
   // Only the static closure reserves CommonJS records before entry. Lazy imports
   // must not populate require.cache until the guest actually imports them.

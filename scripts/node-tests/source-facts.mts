@@ -202,7 +202,6 @@ export function sourceFacts(
     const names = argument && requests && requestValues(argument, requests);
     if (byName === COMPUTED_SPECIFIER && !names) unverified.add("unresolved use of a created require");
     const dynamic =
-      !inModule &&
       requests &&
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
@@ -210,7 +209,7 @@ export function sourceFacts(
         ? node
         : undefined;
     const urls = dynamic && requests && requestValues(dynamic.arguments[0]!, { ...requests, url: () => url });
-    if (urls) {
+    if (urls?.length) {
       for (const specifier of urls) references.push({ specifier, conditional, required: false, dynamic });
     } else if (names) {
       for (const name of names) references.push({ specifier: name, conditional, required: true });

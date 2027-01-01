@@ -1,10 +1,11 @@
 ---
 id: 10851
 title: "Link dynamic ES requests in the prepared Node test runner"
-status: in-progress
+status: done
 assignee: ttraenkler/codex
 created: 2027-01-01
 updated: 2027-01-01
+completed: 2027-01-01
 priority: high
 horizon: s
 feasibility: medium
@@ -32,3 +33,22 @@ related: [8549, 10409, 10580]
   runtime choice cannot turn into a pass through a caught rejection.
 - Repeat the inventory and time graph construction on controls. Keep the
   pinned test sources, verdict criteria and the published counts intact.
+
+## Result
+
+ES and CommonJS callers share bounded request analysis and the runtime
+check for computed choices. Literal ES imports keep the original syntax
+and use the caller's URL map. The linker reuses parsed sources for the
+import.meta and import edits. Static edges alone determine eager linking.
+
+Of the eight entries above in Node v24.24.0, three now have no unverified
+graph requests (previously zero). The other five retain diagnostics for
+attributes, custom loaders or unresolved requests. This is a graph count.
+Only the prepared runner can determine a test verdict.
+
+The focused suite passed all seven cases including native and prepared
+execution, a shadowed helper name, equivalent URLs, a throwing module and
+a caught unexpected choice. Twelve static ES and dynamic CommonJS controls
+kept byte-identical linked programs and diagnostics. Median thread CPU
+time for graph construction and linking the twelve was 8.65 ms before
+and 7.72 ms after in one local run (31 paired samples).
