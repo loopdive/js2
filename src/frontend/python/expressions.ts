@@ -292,7 +292,7 @@ export class ExpressionParser {
     const rest = this.accept("*") ? "*" : this.accept("**") ? "**" : undefined;
     if (this.at("(") || KEYWORDS.has(this.token.text)) invalid("invalid syntax", this.token);
     const name = this.name();
-    const annotation = annotated && this.accept(":") ? this.annotation() : undefined;
+    const annotation = annotated && this.accept(":") ? this.annotation(rest === "*") : undefined;
     const standard = !rest && this.accept("=") ? this.expression() : undefined;
     return { name, annotation, standard, position, ...(rest && { rest }) };
   }
@@ -334,7 +334,7 @@ export class ExpressionParser {
     return parameters;
   }
 
-  protected annotation(): Annotation {
+  protected annotation(_variadic = false): Annotation {
     return refuse("a type is not supported here", this.token);
   }
 

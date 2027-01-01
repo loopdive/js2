@@ -3,7 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import type { Expression } from "../syntax.js";
 import { attributeOf, deleteAttribute, setAttribute } from "./attributes.js";
-import { raise } from "./errors.js";
+import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import { lookupName, missingKey } from "./dicts.js";
@@ -19,8 +19,6 @@ export function assign(run: Evaluator, scope: Scope, target: Expression, value: 
     case "tuple":
     case "list": {
       const { elements } = target;
-      if (isNumber(value) || value.kind === "none")
-        raise("TypeError", `cannot unpack non-iterable ${typeName(value)} object`, target);
       const rest = elements.findIndex(({ kind }) => kind === "starred");
       const items = unpack(run, value, target, elements.length, rest >= 0);
       const extra = items.length - elements.length;
@@ -71,19 +69,28 @@ export function reference(
 
 /** Fixed-arity unpack consumes at most one extra item, even from an infinite source.
  * CPython only reports the actual excess count for an exact list, tuple or dict. */
-function unpack(run: Evaluator, value: Value, at: Expression, count: number, rest: boolean): readonly Value[] {
+export function unpack(run: Evaluator, value: Value, at: Expression, count: number, rest: boolean): readonly Value[] {
+  if (isNumber(value) || value.kind === "none")
+    raise("TypeError", `cannot unpack non-iterable ${typeName(value)} object`, at);
   const exact = value.kind === "tuple" || value.kind === "list" || value.kind === "dict";
   let items: readonly Value[];
-  if (rest || exact) items = run.iterate(value, at);
-  else {
-    const iterator = iteratorOf(run, value, at);
-    const taken: Value[] = [];
-    while (taken.length <= count) {
-      const item = iterator.next(at);
-      if (!item) break;
-      taken.push(item);
+  try {
+    if (rest || exact) items = run.iterate(value, at);
+    else {
+      const iterator = iteratorOf(run, value, at);
+      const taken: Value[] = [];
+      while (taken.length <= count) {
+        const item = iterator.next(at);
+        if (!item) break;
+        taken.push(item);
+      }
+      items = taken;
     }
-    items = taken;
+  } catch (error) {
+    if (!(error instanceof Raised) || error.exception !== "TypeError" || error.at !== at) throw error;
+    const type = value.kind === "instance" ? value.type : value.kind === "class" ? value.metaclass : undefined;
+    if (type?.find("__iter__") || type?.find("__getitem__") || value.kind === "iterator") throw error;
+    return raise("TypeError", `cannot unpack non-iterable ${typeName(value)} object`, at);
   }
   const minimum = rest ? count - 1 : count;
   if (items.length < minimum)

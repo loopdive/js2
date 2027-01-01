@@ -503,11 +503,15 @@ class StatementParser extends PatternParser {
     };
   }
 
-  protected override annotation(): Annotation {
+  protected override annotation(variadic = false): Annotation {
     const { position } = this.token;
-    if (this.ends) {
+    if (this.at("*") && !variadic) invalid("invalid syntax", this.token);
+    if (this.ends || this.at("*")) {
       const node: Annotation = { kind: "other", detail: "unevaluated annotation", position };
-      this.ends.annotations.set(node, this.expression());
+      const expr = variadic ? this.element() : this.expression();
+      if (expr.kind === "starred" && this.at("=")) invalid("invalid syntax", this.token);
+      if (this.ends) this.ends.annotations.set(node, expr);
+      else deferred.set(node, () => expr);
       return node;
     }
     let load = this.deferredExpression();
