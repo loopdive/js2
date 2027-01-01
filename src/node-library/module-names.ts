@@ -10,6 +10,18 @@ export const PROCESS = "process";
 /** The module that the global `console` is. */
 export const CONSOLE = "console";
 
+/** The method of `process` that answers a module. */
+export const GET_BUILTIN = "getBuiltinModule";
+
+/** `process.getBuiltinModule("node:fs")`, whatever holds the method. */
+export function isNamedBuiltin(node: ts.Node): node is NamedBuiltin {
+  if (!ts.isCallExpression(node)) return false;
+  const { expression, arguments: given } = node;
+  const callee = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  return ts.isIdentifier(callee) && callee.text === GET_BUILTIN && !!given[0] && ts.isStringLiteralLike(given[0]);
+}
+type NamedBuiltin = ts.CallExpression & { readonly arguments: readonly [ts.StringLiteralLike] };
+
 /** Calls that only change their first argument, a module: `ObjectDefineProperties(module.exports, { … })`. */
 const CHANGES = /^(defineLazyProperties|absent|absentValues|Object\.?(assign|define|setPrototypeOf|freeze)\w*)$/i;
 
@@ -174,6 +186,7 @@ export class ModuleNames {
     if (isModuleExports(node)) return this.id;
     if (this.isGlobalProcess(node)) return PROCESS;
     if (ts.isIdentifier(node)) return this.variables.get(node.text) ?? (node.text === PROCESS ? PROCESS : undefined);
+    if (isNamedBuiltin(node)) return node.arguments[0].text;
     if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return undefined;
     const [argument] = node.arguments;
     if (node.expression.text === this.requireName)
