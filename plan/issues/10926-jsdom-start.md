@@ -75,3 +75,9 @@ For eight ways to store the console, two spellings of the read and a renamed imp
 right choice in 25 of 34 cases on main, 20 on the first revision tested and all 34 after this fix. All 17 calls to
 `count` get Node's console and all 17 calls to `log` keep js2's. Joining the 652 JavaScript files under
 `jsdom@30.0.1/lib` gave the same 657 files and module resolutions before and after the fix.
+
+The loader test in #8802 must throw on the first read of a missing binding value and record its full name once.
+Since #10987 supplies `constants.trace`, the test now reads `options.types`, which the binding explicitly marks
+absent. The old assertion failed on main `6fe3b0ba91` and passed on `7528baa9cd`. With this change, all 43 tests
+passed on main and all 44 on the branch. Combining their Node library changes also passed all 45 tests in #8802
+and #10987, including the check that the trace constants have Node's values.
