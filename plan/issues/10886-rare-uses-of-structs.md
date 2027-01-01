@@ -70,3 +70,7 @@ a quiet machine:
 
 "Before" is the head of PR 10639 (56588dc6cf); all results equal V8's. The module shrinks from 2.89 to 1.49 MB on WasmGC
 and from 4.10 to 2.06 MB on linear memory, and compiles in 67 instead of 72 s, and in 74 instead of 78 s.
+
+A review asked where the solution is narrower than it has to be. Who stores a property was kept three times (all
+property accesses, whether anything else, whether it is spelled), and read-only fields beside the definitions that they
+are part of: now there is one record of each. What is left to widen is in #11000.
