@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { LocalDef } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
-import { asEq } from "./emit-idioms.js";
+import { asEq, i32Const, localGet } from "./emit-idioms.js";
 
 /** Exact five-field carrier shared by legacy and prepared native values. */
 export function buildAnyValueType(): StructTypeDef {
@@ -84,6 +84,9 @@ export function buildBoxBooleanType(): StructTypeDef {
 export interface ToBooleanLayout {
   /** `$AnyValue`: tag 0 (`null`) and 1 (`undefined`) are falsy, every other wrapped tag truthy (#2106 S1). */
   readonly anyValueTypeIdx: number | undefined;
+  /** Prepared reserves AnyValue exclusively for the immutable undefined singleton. */
+  readonly undefinedOnly?: true;
+  readonly ordinaryObjectTypeIdx?: number | undefined;
   /** Both non-legacy schedules reuse the first conversion to anyref (#4173, #8008). */
   readonly schedule: "legacy" | "tag-first" | "boolean-first";
   readonly boxNumberTypeIdx: number;
@@ -120,15 +123,13 @@ export function numberTruth(booleanFirst: boolean): NeutralInstr[] {
       ];
 }
 
-/** A `ref.test $T` arm that returns the payload read by `tail` from the cast operand. */
-function arm(typeIdx: number, tail: NeutralInstr[]): NeutralInstr[] {
+/** Only a payload-dependent result needs to reload and cast the tested carrier. */
+function arm(type: number, result: NeutralInstr[] | 0 | 1): NeutralInstr[] {
+  const hit: NeutralInstr[] =
+    typeof result === "number" ? [i32Const(result)] : [localGet(1), { op: "object.as", type }, ...result];
   return [
-    { op: "object.is", type: typeIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "local.get", index: 1 }, { op: "object.as", type: typeIdx }, ...tail, { op: "return" }],
-    },
+    { op: "object.is", type },
+    { op: "if", blockType: { kind: "empty" }, then: [...hit, { op: "return" }] },
   ];
 }
 
@@ -139,9 +140,8 @@ function arm(typeIdx: number, tail: NeutralInstr[]): NeutralInstr[] {
  */
 export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { anyValueTypeIdx, boxNumberTypeIdx, boxBooleanTypeIdx, bigIntTypeIdx, anyStringTypeIdx } = layout;
-  const any = (): PlainInstr => ({ op: "local.get", index: 1 });
-  const internalize = (): NeutralInstr[] =>
-    [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "local.tee", index: 1 }] satisfies NeutralInstr[];
+  const any = () => localGet(1);
+  const internalize = (): NeutralInstr[] => [localGet(0), { op: "value.to_object" }, { op: "local.tee", index: 1 }];
   const booleanFirst = layout.schedule === "boolean-first";
   const locals: LocalDef[] = [{ name: "$any_temp", type: { kind: "anyref" } }];
   if (!booleanFirst) locals.push({ name: "$f64_temp", type: { kind: "f64" } });
@@ -153,7 +153,7 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
           any(),
           ...arm(anyStringTypeIdx, [
             { op: "record.get", type: anyStringTypeIdx, field: 0 },
-            { op: "i32.const", value: 0 },
+            i32Const(0),
             { op: "i32.ne" },
           ]),
         ];
@@ -161,42 +161,35 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
   // continues with the same value, even if a mutable field changed its type.
   const body: NeutralInstr[] = [
     ...(booleanFirst ? [...internalize(), ...bool] : []),
-    { op: "local.get", index: 0 },
+    localGet(0),
     { op: "object.is_null" },
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+    { op: "if", blockType: { kind: "empty" }, then: [i32Const(0), { op: "return" }] },
   ];
   if (anyValueTypeIdx !== undefined)
-    body.push(...(booleanFirst ? [any()] : internalize()), ...arm(anyValueTypeIdx, anyValueTruth(anyValueTypeIdx)));
+    body.push(
+      ...(booleanFirst ? [any()] : internalize()),
+      ...arm(anyValueTypeIdx, layout.undefinedOnly ? 0 : anyValueTruth(anyValueTypeIdx)),
+    );
+  // An ordinary object may be the realm's falsy HTMLDDA. In that case keep the identity test below.
+  if (booleanFirst && layout.ordinaryObjectTypeIdx !== undefined && layout.emulatesUndefinedIdx === undefined)
+    body.push(any(), ...arm(layout.ordinaryObjectTypeIdx, 1));
   if (booleanFirst) body.push(...string);
   const converted = booleanFirst || (layout.schedule === "tag-first" && anyValueTypeIdx !== undefined);
   body.push(
     ...(converted ? [any()] : internalize()),
     // (#3673) An i31 small int cannot be NaN.
-    ...arm(-20, [{ op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }]),
+    ...arm(-20, [{ op: "integer.unbox" }, i32Const(0), { op: "i32.ne" }]),
     any(),
     ...arm(boxNumberTypeIdx, [{ op: "record.get", type: boxNumberTypeIdx, field: 0 }, ...numberTruth(booleanFirst)]),
   );
   if (!booleanFirst) body.push(any(), ...bool);
-  if (layout.wideBigIntTypeIdx !== undefined)
-    body.push(any(), ...arm(layout.wideBigIntTypeIdx, [{ op: "drop" }, { op: "i32.const", value: 1 }]));
-  if (bigIntTypeIdx !== undefined)
-    body.push(
-      any(),
-      ...arm(bigIntTypeIdx, [
-        { op: "record.get", type: bigIntTypeIdx, field: 0 },
-        { op: "i64.eqz" },
-        { op: "i32.eqz" },
-      ]),
-    );
+  if (layout.wideBigIntTypeIdx !== undefined) body.push(any(), ...arm(layout.wideBigIntTypeIdx, 1));
+  if (bigIntTypeIdx !== undefined) {
+    const low: NeutralInstr = { op: "record.get", type: bigIntTypeIdx, field: 0 };
+    body.push(any(), ...arm(bigIntTypeIdx, [low, { op: "i64.eqz" }, { op: "i32.eqz" }]));
+  }
   if (!booleanFirst) body.push(...string);
-  body.push(
-    ...(layout.emulatesUndefinedIdx === undefined
-      ? ([{ op: "i32.const", value: 1 }] satisfies NeutralInstr[])
-      : ([
-          { op: "local.get", index: 0 },
-          { op: "call", funcIdx: layout.emulatesUndefinedIdx },
-          { op: "i32.eqz" },
-        ] satisfies NeutralInstr[])),
-  );
+  if (layout.emulatesUndefinedIdx === undefined) body.push(i32Const(1));
+  else body.push(localGet(0), { op: "call", funcIdx: layout.emulatesUndefinedIdx }, { op: "i32.eqz" });
   return { locals, body };
 }
