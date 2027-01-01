@@ -145,6 +145,9 @@ export function evaluation({
     if (known) return known;
     const parentName = parentOf(name);
     const parent = parentName ? run.importModule(parentName, at) : undefined;
+    // sys publishes modules as attributes, but has no submodule search path.
+    if (parentName === "sys" && parent?.origin === "library" && !parent.cells.has("__path__"))
+      return raise("ModuleNotFoundError", `No module named '${name}'; 'sys' is not a package`, at);
     if (name === "os.path" && parent) {
       const path = run.importModule("posixpath", at);
       run.heap.set(run.modules, name, path);

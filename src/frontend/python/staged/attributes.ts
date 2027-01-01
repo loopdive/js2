@@ -4,7 +4,7 @@ import { classAnnotations, typeNamespace } from "./objects.js";
 import { referenceTo } from "./weak-references.js";
 import { annotationAttribute } from "./type-parameters.js";
 import { aliasAttribute, aliasType } from "./generics.js";
-import { expressionsIn } from "../names.js";
+import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
@@ -243,10 +243,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       switch (name) {
         case "co_flags": {
           if (object.sourceMode) return int(object.futureFlags);
-          const asyncFn = "isAsync" in object.definition && object.definition.isAsync;
-          const generator = expressionsIn(object.body, "yield").length > 0;
           const flags =
-            (asyncFn ? (generator ? 512 : 128) : generator ? 32 : 0) |
+            suspensionFlags(object) |
             (object.parameters.some((p) => p.rest === "*") ? 4 : 0) |
             (object.parameters.some((p) => p.rest === "**") ? 8 : 0) |
             (object.qualifiedName.includes(".<locals>.") ? 16 : 0);
