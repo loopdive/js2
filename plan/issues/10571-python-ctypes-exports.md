@@ -60,3 +60,8 @@ The C callback builder handles one translation unit. The runtime has
 16 live callback slots and a finite set of typed invokers. Unannotated
 library pointer arguments remain opaque. These are embedded CPython
 measurements and do not establish direct Python AOT coverage.
+
+The fixtures in tests/issue-10120-python-extensions.test.ts exercise
+two relocated libraries, callback declarations, invalid signatures and
+opaque data pointers. tests/issue-10384-python-ctypes.test.ts checks
+callback lifetime, conversion errors and C API behavior.

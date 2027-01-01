@@ -59,3 +59,11 @@ A separate Linux ARM64 build with Clang 16 at -O3, js2 colorsys and
 _statistics passed all 145 test_hmac and seven test_colorsys cases.
 The native64.py --split-bigmem check verified the full case inventory
 with a fresh worker per large case. These are native CPython results.
+
+The shared capacity regression lives in tests/issue-10550-python-fifo.test.ts.
+The extension checks in tests/issue-10120-python-extensions.test.ts cover
+out-of-range and duplicate callback slots. tests/linker.test.ts and
+tests/issue-10458-python-thread-snapshots.test.ts exercise the shared
+export implementation. All 84 tests in the 12 project suites passed.
+The native macOS ARM64 -O3 run produced the same individual reports as
+Wasm for all 11 CPython modules, including every skipped test.

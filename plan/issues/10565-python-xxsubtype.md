@@ -47,3 +47,10 @@ The single-threaded control with the same interpreter and nine existing
 libraries recorded 307 successes. Adding xxsubtype produced the same
 311 as the threaded builds. An outdated module directory was rejected
 before discovery. All seven report tests and seven project gates passed.
+
+Permanent checks in tests/issue-10323-cpython-reports.test.ts verify
+that a missing extension stops discovery and that the production
+interpreter excludes the C test modules. For the upstream subclass
+cases, run the threaded command in tests/dogfood/cpython/README.md
+with test.test_descr and test.test_xxlimited. Removing xxsubtype.so
+from a copy of that build must reject it before discovery.
