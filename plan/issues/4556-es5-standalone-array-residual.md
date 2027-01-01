@@ -3,7 +3,7 @@ id: 4556
 title: "ES5 standalone: Array builtins + annexB built-ins residual (62 rows, 2026-08-19 census)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-12-25
 assignee: ttraenkler/es5-standalone-push

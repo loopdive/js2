@@ -4,7 +4,7 @@ title: "Audit: representation assertions derived from checker queries — the sy
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/opus-3621
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

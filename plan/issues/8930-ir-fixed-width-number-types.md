@@ -2,7 +2,7 @@
 id: 8930
 title: "IR: optional number types (`type i32 = number`), plus i64 and u64 on bigint"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

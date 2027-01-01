@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8038, 8330, 8386, 9042]
 origin: "probes for #9042"
 ---

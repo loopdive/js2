@@ -11,7 +11,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8374
 related: [8374, 8584, 8606, 8455, 8509, 8373]
 import-cycles-allow:

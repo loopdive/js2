@@ -2,7 +2,7 @@
 id: 9671
 title: "Contracts: the app states what it accepts from a package"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

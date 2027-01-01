@@ -3,7 +3,7 @@ id: 8634
 title: "Prepared realm: one table of object brands, with room for the ones that wait"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

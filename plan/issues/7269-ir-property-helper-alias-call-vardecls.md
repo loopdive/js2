@@ -3,7 +3,7 @@ id: 7269
 title: "IR: propertyHelper.js alias-call vardecls (#7250 steps 1–2)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

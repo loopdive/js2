@@ -11,7 +11,7 @@ reasoning_effort: max
 task_type: bugfix
 area: runtime, host-interop
 goal: compiler-architecture
-sprint: current
+sprint: Backlog
 related: [593]
 ---
 # Issue 68: DOM containment — scope wasm module access to a subtree

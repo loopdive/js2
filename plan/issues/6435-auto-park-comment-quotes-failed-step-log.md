@@ -2,7 +2,7 @@
 id: 6435
 title: "The auto-park comment names the failed step but never quotes it — now that gates print a reason to the log, the park comment could carry the reason itself"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-12
 updated: 2026-09-12
 priority: medium

@@ -3,7 +3,7 @@ id: 10412
 title: "Reuse evaluated parameters for a method call in an immediate arrow"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2026-12-28
 updated: 2026-12-28

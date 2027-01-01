@@ -2,7 +2,7 @@
 id: 7233
 title: "IR class members: static private fields and shape-less JS classes block every stride class unit"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-04
 updated: 2026-12-25
 priority: high

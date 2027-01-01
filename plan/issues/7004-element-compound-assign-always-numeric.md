@@ -3,7 +3,7 @@ id: 7004
 title: "codegen: compound assignment on `any[]` / `(string|number)[]` ELEMENTS is always numeric — `a[0] += 1` with `a[0] === "5"` traps `dereferencing a null pointer` on standalone and yields `""` on gc (node `"51"`); `o.n += 1` on the same values is correct"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-12-25
 priority: medium

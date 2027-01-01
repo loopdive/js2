@@ -2,7 +2,7 @@
 id: 3574
 title: "js2-test262 (originalHarness mode): async completion never observed for real Promise/await tests — likely cross-realm Promise identity from the vm.createContext sandbox"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-17
 priority: high
 feasibility: medium

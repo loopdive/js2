@@ -13,7 +13,7 @@ area: ir
 language_feature: classes
 es_edition: ES2015
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7842, 8329, 8477, 8925, 9161]
 assignee: "ttraenkler/claude-es2015-part2"
 ---

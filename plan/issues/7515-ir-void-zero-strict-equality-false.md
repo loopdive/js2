@@ -3,7 +3,7 @@ id: 7515
 title: "`(void 0 as any) === (void 0)` is false on the IR default lane"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

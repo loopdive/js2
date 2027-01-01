@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: global-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [8551, 8679, 7608]
 ---

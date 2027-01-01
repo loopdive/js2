@@ -3,7 +3,7 @@ id: 5207
 title: IIFE arguments are evaluated in the CALLEE's scope — silent wrong values whenever the callee declares a binding with the caller's name
 status: done
 completed: 2026-08-29
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

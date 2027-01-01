@@ -3,7 +3,7 @@ id: 7000
 title: "ir: instance-method calls on a base-typed receiver are statically devirtualised to the declared class's method (`a: A` ⇒ `call $A_v`), so a subclass override is skipped — `callV(new B())` and `this.v()` inside `A.w` return A's result; legacy uses `__tag` virtual dispatch (#1299); verify skips `class.call` as resolver-typed"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

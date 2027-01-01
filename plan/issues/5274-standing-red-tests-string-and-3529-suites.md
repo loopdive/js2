@@ -2,7 +2,7 @@
 id: 5274
 title: "17 tests across 5 string/#3529 suites are red on main and invisible to CI"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-02
 updated: 2026-09-02
 completed: 2026-09-02

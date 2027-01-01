@@ -3,7 +3,7 @@ id: 7750
 title: "Index ABI declarations for native calls during Prepared compilation"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-25
 priority: medium

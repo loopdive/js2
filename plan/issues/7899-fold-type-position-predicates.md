@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: refactor
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [7898]
 related: [7898, 7911]
 assignee: ttraenkler/T-main-red

@@ -8,7 +8,7 @@ completed: 2026-08-28
 pr: 5116
 priority: medium
 goal: standalone-mode
-sprint: current
+sprint: 79
 es_edition: es2015
 language_feature: computed-property-names
 task_type: bugfix

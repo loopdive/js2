@@ -2,7 +2,7 @@
 id: 7242
 title: "IR: `new F(args)` of a compiled top-level function constructor (e.g. harness `Test262Error`) demotes the whole body"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-05
 completed: 2026-11-05

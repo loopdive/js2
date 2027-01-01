@@ -2,7 +2,7 @@
 id: 4654
 title: "ES5 standalone: RegExp residual — 12 rows: a RegExp crossing OUT of runtime eval loses its RegExp-ness (7 rows, one root — NOT the filed NUL-truncation), prototype accessor own-ness (3), dynamic-pattern refusal (3)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-24
 completed: 2026-08-24

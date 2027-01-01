@@ -4,7 +4,7 @@ title: "IR: plan closure literals passed as arguments to a top-level function va
 status: done
 completed: 2026-10-30
 pr: 6865
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 priority: high

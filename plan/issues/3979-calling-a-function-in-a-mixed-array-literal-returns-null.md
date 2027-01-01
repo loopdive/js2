@@ -3,7 +3,7 @@ id: 3979
 title: "Calling a function stored in a MIXED-type array literal silently returns `null` instead of invoking it"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

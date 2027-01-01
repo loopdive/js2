@@ -2,7 +2,7 @@
 id: 5174
 title: "optimize() swallows a wasm-opt abort and returns the unoptimized binary as success — accessor-family prepared modules crash binaryen (type.isStruct, effects.h:650)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: high

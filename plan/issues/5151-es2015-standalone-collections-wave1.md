@@ -2,7 +2,7 @@
 id: 5151
 title: "ES2015 standalone: collections conformance wave 1"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-28
 updated: 2026-12-25
 priority: high

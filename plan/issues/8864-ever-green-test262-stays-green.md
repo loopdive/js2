@@ -2,7 +2,7 @@
 id: 8864
 title: "A test262 test that was ever green stays green: gate ES2015 in the queue, measure the rest after the merge"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

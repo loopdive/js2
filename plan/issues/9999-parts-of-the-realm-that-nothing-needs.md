@@ -2,7 +2,7 @@
 id: 9999
 title: "A module has no built-in parts that only its text suggests"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

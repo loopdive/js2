@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: global-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7609, 7949, 8045, 7372, 8004]
 ---
 

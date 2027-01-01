@@ -2,7 +2,7 @@
 id: 6731
 title: "Native generator residuals after the #680 prettier slice: for-of body throw does not IteratorClose, break/continue/return/yield* in a yielding for-of, `??` statements, rest in destructuring declarations, string-carrier spread"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-09-29
 completed: 2026-09-29

@@ -2,7 +2,7 @@
 id: 10350
 title: "Resolve the December 28 Native Test262 failures"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

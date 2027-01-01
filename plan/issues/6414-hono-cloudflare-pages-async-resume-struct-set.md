@@ -2,7 +2,7 @@
 id: 6414
 title: "hono's `adapter/cloudflare-pages` emits an invalid module — `struct.set[1] expected type i32, found local.get of type externref` in an async resume"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 completed: 2026-09-12

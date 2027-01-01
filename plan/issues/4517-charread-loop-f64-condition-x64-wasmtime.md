@@ -2,7 +2,7 @@
 id: 4517
 title: "#3931 char-read loop keeps an f64 loop condition — 5.4x wasmtime-x64 regression on the landing string-hash warm lane"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-12-25
 priority: high

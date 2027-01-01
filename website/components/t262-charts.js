@@ -1229,7 +1229,7 @@ class T262EditionTimeline extends HTMLElement {
 
         const cumulativeScopes = [];
         const running = { pass: 0, fail: 0, ce: 0, skip: 0, total: 0 };
-        rows.forEach((row) => {
+        rows.forEach((row, index) => {
           running.pass += row.pass;
           running.fail += row.fail;
           running.ce += row.ce;
@@ -1240,6 +1240,7 @@ class T262EditionTimeline extends HTMLElement {
             label: row.edition,
             captionMain: t262ConformanceCaptionMain(row.rawEdition),
             summary: { ...running },
+            editions: rows.slice(0, index + 1).map(({ rawEdition }) => rawEdition),
           });
         });
 

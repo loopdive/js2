@@ -2,7 +2,7 @@
 id: 4242
 title: "Eval engine parity measurement + default flip to QuickJS — interpreter STAYS selectable behind the flag, nothing is deleted"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-08
 updated: 2026-08-12
 priority: medium

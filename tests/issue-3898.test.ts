@@ -49,7 +49,8 @@ describe("#3898 plausibility guard", () => {
     // 1.5575 ns/op clears the universal 1 ns floor, which is exactly why the
     // per-benchmark `minNsPerOp` exists — an `indexOf` that scans several
     // characters honestly costs ~33 ns here.
-    const results = [lane({ name: "string/indexOf", medianMs: 0.0015575, opsPerCall: 1000, minNsPerOp: 5 })];
+    const { opsPerCall, minNsPerOp } = stringBenchmarks.find(({ name }) => name === "string/indexOf")!;
+    const results = [lane({ name: "string/indexOf", medianMs: 0.0015575, opsPerCall, minNsPerOp })];
     const flagged = flagImplausibleLanes(results);
 
     expect(flagged).toHaveLength(1);
@@ -93,14 +94,34 @@ describe("#3898 plausibility guard", () => {
     expect(flagImplausibleLanes([honest, collapsed])).toEqual([collapsed]);
   });
 
-  it("accepts the native lanes of 2026-12-27 in CI, which vectors make faster than the general floor (#10089)", () => {
-    const measured = { "array/map-filter": 0.0208, "mixed/sieve": 0.141, "mixed/matrix-multiply": 0.026 };
-    const rows = [...arrayBenchmarks, ...mixedBenchmarks].flatMap(({ name, opsPerCall, minNsPerOp }) => {
-      const medianMs = measured[name as keyof typeof measured];
-      return medianMs ? [lane({ name, opsPerCall, minNsPerOp, medianMs, strategy: "native" })] : [];
-    });
-    expect(rows).toHaveLength(3);
-    expect(flagImplausibleLanes(rows)).toEqual([]);
+  // Native lanes of CI runs whose figures were honest, in milliseconds per call.
+  const honestRuns: Record<string, Record<string, number>> = {
+    "2026-12-27, vectors (#10089)": {
+      "array/map-filter": 0.0208,
+      "mixed/sieve": 0.141,
+      "mixed/matrix-multiply": 0.026,
+    },
+    "2027-01-01, a fast machine (#11026)": {
+      "string/concat-short": 0.016,
+      "string/concat-long": 0.001,
+      "string/indexOf": 0.004974,
+      "string/includes": 0.005,
+      "string/trim": 0.073,
+      "string/startsWith-endsWith": 0.03999,
+      "mixed/text-search": 0.121,
+    },
+  };
+
+  it.each(Object.entries(honestRuns))("accepts the native lanes of %s, not a collapsed loop", (_run, measured) => {
+    const rows = (speedup: number) =>
+      [...stringBenchmarks, ...arrayBenchmarks, ...mixedBenchmarks]
+        .filter(({ name }) => name in measured)
+        .map(({ name, opsPerCall, minNsPerOp }) =>
+          lane({ name, opsPerCall, minNsPerOp, medianMs: measured[name]! / speedup, strategy: "native" }),
+        );
+    expect(rows(1)).toHaveLength(Object.keys(measured).length);
+    expect(flagImplausibleLanes(rows(1))).toEqual([]);
+    expect(flagImplausibleLanes(rows(20))).toHaveLength(Object.keys(measured).length);
   });
 
   it("skips lanes that do not declare an operation count", () => {

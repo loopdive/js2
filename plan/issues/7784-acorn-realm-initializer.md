@@ -3,7 +3,7 @@ id: 7784
 title: "Skip repeated realm initializer calls after successful initialization"
 status: done
 completed: 2026-12-04
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-04
 priority: high

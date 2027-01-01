@@ -2,7 +2,7 @@
 id: 8045
 title: "Prepared IR path: a for-in over the standalone Script's global object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-16
 updated: 2026-12-16
 completed: 2026-12-16

@@ -2,7 +2,7 @@
 id: 3494
 title: "Standalone compileMulti must resolve literal dynamic imports from its module graph"
 status: done
-sprint: current
+sprint: 79
 created: 2026-07-20
 updated: 2026-09-28
 completed: 2026-09-28

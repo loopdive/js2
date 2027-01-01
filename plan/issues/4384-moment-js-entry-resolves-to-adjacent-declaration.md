@@ -3,7 +3,7 @@ id: 4384
 title: "Moment runtime import resolves to adjacent declaration instead of JavaScript implementation"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-12
 updated: 2026-12-25
 priority: high

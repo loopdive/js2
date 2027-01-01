@@ -2,7 +2,7 @@
 id: 4773
 title: "acorn driver loses 5 IR claims: the #4491 vec-param narrowing withdrawal is module-wide, not per-argument"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 completed: 2026-08-27
 assignee: ttraenkler/opus-4612

@@ -2,7 +2,7 @@
 id: 10156
 title: "Python programs start faster: bytecode of the packages that they load themselves"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

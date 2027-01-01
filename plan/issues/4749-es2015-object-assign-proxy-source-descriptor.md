@@ -6,7 +6,7 @@ created: 2026-08-26
 updated: 2026-08-26
 completed: 2026-08-26
 assignee: ttraenkler/codex
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: medium

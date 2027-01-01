@@ -8,7 +8,7 @@ priority: low
 feasibility: easy
 reasoning_effort: medium
 horizon: s
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 assignee: ttraenkler/L7711
 ---

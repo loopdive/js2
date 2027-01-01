@@ -2,7 +2,7 @@
 id: 7518
 title: "known-failures gate names the file behind an unattributed run error by bisecting its batch"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

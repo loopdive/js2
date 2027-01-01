@@ -2,7 +2,7 @@
 id: 9106
 title: "Prepared path: `<`, `<=`, `>` and `>=` of untyped values compare Numbers in place, every other pair in one shared function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

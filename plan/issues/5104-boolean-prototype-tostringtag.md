@@ -2,7 +2,7 @@
 id: 5104
 title: "fix(standalone): preserve Boolean prototype Symbol.toStringTag"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 priority: medium

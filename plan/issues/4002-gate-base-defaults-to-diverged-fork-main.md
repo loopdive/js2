@@ -2,7 +2,7 @@
 id: 4002
 title: "Two quality gates false-fail locally because their default base is the FORK's diverged main — agents may 'fix' another agent's file to silence them"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

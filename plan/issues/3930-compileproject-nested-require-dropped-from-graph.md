@@ -11,7 +11,7 @@ task_type: bugfix
 area: resolver, module-resolution
 language_feature: commonjs
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 horizon: m
 es_edition: n/a
 related: [1075, 1279, 1400, 2700, 3654, 3687]

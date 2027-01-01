@@ -2,7 +2,7 @@
 id: 3590
 title: "padMissingArg `ref` case emits ref.null + ref.as_non_null — an unconditional trap that passes validation"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-24
 updated: 2026-07-24
 priority: medium

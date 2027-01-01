@@ -4,7 +4,7 @@ title: "The Prepared front door and its test262 lane apply the ordinary compiler
 status: done
 completed: 2026-11-26
 pr: 7344
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 priority: medium

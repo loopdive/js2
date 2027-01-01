@@ -2,7 +2,7 @@
 id: 3646
 title: "Object.getOwnPropertyDescriptor returns null for a class prototype method when the class has computed-name fields, while hasOwnProperty says true"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

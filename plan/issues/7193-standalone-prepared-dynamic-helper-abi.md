@@ -3,7 +3,7 @@ id: 7193
 title: "IR: bind the carrier's String / in helpers in prepared components on standalone (prepared-dynamic-helper-abi)"
 status: done
 completed: 2026-10-29
-sprint: current
+sprint: 79
 created: 2026-10-29
 updated: 2026-10-29
 priority: critical

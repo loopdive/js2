@@ -3,7 +3,7 @@ id: 7421
 title: "`g?.test(s)` / `g?.exec(s)` answer false when `g` is still typed `RegExp | undefined` at the call"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-12-25
 priority: medium

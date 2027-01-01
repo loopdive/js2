@@ -4,7 +4,7 @@ title: "fix(codegen): `x instanceof Object` / `instanceof Function` answer a har
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

@@ -2,7 +2,7 @@
 id: 5365
 title: "JS-host closure bridge loses Function.prototype.length and .name once a compiled closure crosses a call boundary as a value"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

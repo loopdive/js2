@@ -3,7 +3,7 @@ id: 7287
 title: "IR: a script `var` holding a function expression is storable and callable from IR units"
 status: done
 completed: 2026-11-07
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-07
 priority: high

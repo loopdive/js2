@@ -14,7 +14,7 @@ area: ci, testing, npm-compat
 es_edition: n/a
 language_feature: npm-compat-refresh
 goal: reliability
-sprint: current
+sprint: 79
 parent: 6979
 related: [3988, 5385, 6708, 6749]
 ---

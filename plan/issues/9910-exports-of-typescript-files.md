@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: refactor
 area: ir, frontend
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9156, 9554, 9870, 9876]
 # 2026-12-27: takes the place of the questions in ir-option/result-types.ts, which this deletes; #10009 answers it itself.
 oracle-ratchet-allow:

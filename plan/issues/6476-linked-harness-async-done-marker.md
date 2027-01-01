@@ -2,7 +2,7 @@
 id: 6476
 title: "Linked test262 harness: async completion marker ($DONE) not observed across the provider boundary"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-14
 updated: 2026-09-15
 completed: 2026-09-15

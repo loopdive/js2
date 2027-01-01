@@ -3,7 +3,7 @@ id: 4625
 title: "standalone: string-literal element-access callee `x[\"toString\"]()` never reaches the property-access dispatch — normalize onto the fixed route; unblocks property-accessors S11.2.1_A3_T1/_T2 remaining checks"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 loc-budget-allow:
   # +14 lines, ALL of it dispatch. The normalization body, the ambient-member
   # condition and the whole placement argument live in the new subsystem module

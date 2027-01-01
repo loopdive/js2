@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: global-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8896
 depends_on: [8679, 8718, 8213]
 related: [8143, 8301, 8414, 8551, 8572, 8135]

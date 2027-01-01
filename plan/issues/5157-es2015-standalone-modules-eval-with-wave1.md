@@ -2,7 +2,7 @@
 id: 5157
 title: "ES2015 standalone: modules-eval-with conformance wave 1"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-28
 updated: 2026-12-25
 priority: high

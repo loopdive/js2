@@ -3,7 +3,7 @@ id: 7768
 title: "Read a function's internal slots after authenticating the receiver once"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-25
 priority: high

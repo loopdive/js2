@@ -2,7 +2,7 @@
 id: 4090
 title: "Object.defineProperty(fn, k, desc) is a SILENT no-op — give the define appliers the closure-bag arm #4047 named as its own prerequisite"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

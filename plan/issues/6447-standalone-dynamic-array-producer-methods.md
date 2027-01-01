@@ -3,7 +3,7 @@ id: 6447
 title: "standalone: `Array.prototype.concat`/`sort` on an `any`-typed receiver answer `undefined` — the closed-method dispatcher has no `$__vec_base` arm for the pure producer methods, so every Temporal property-bag entry point (`from(bag)` / `compare(bag,·)` / `equals(bag)` / `with(bag)`) dies with `Cannot read properties of undefined (reading 'sort')`"
 status: done
 assignee: ttraenkler/dev-5383-s10
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

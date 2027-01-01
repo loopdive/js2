@@ -2,7 +2,7 @@
 id: 10022
 title: "A function that a built-in only calls keeps no source text"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

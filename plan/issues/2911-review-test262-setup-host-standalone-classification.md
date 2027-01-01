@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-25
 updated: 2026-12-25
 priority: medium
-sprint: current
+sprint: 79
 created: 2026-07-01
 feasibility: medium
 task_type: review

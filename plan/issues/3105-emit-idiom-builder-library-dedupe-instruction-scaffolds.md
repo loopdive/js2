@@ -3,7 +3,7 @@ id: 3105
 title: "Emit-idiom builder library: dedupe repeated Wasm instruction scaffolds (throw-guard x17, counter-loop x21, proxy-guard x12, hash-probe x10)"
 status: ready
 assignee: ttraenkler/dev-opus-1
-sprint: current
+sprint: Backlog
 created: 2026-07-09
 updated: 2026-12-25
 priority: high

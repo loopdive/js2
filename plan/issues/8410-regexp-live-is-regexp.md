@@ -2,7 +2,7 @@
 id: 8410
 title: "Read @@match live in IsRegExp"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

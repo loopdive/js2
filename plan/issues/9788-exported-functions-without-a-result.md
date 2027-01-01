@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: functions, timers
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9554, 9257, 9263, 9780]
 ---
 

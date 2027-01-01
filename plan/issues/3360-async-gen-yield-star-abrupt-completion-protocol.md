@@ -3,7 +3,7 @@ id: 3360
 title: "default lane: async-generator `yield*` delegation drops iterator-protocol abrupt completions (690 honest fails, oracle-7 #3227 S5)"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 feasibility: hard

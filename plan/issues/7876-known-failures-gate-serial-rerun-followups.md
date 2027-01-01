@@ -4,7 +4,7 @@ title: "known-failures-gate serial re-run: three follow-ups from the #7860 revie
 status: done
 completed: 2026-12-06
 assignee: ttraenkler/T-main-red2
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 priority: low

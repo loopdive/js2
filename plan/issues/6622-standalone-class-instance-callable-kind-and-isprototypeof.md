@@ -2,7 +2,7 @@
 id: 6622
 title: "standalone: a compiled class INSTANCE reported `typeof \"function\"` and failed `instanceof`/`isPrototypeOf` — two independent mechanisms (S35)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

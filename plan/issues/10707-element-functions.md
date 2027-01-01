@@ -2,7 +2,7 @@
 id: 10707
 title: "Loops take copies of the small functions that read or write elements of their arrays"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

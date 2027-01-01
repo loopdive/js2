@@ -2,7 +2,7 @@
 id: 4660
 title: "js-host: .constructor on a user-shadowed intrinsic error resolves the intrinsic carrier inside a frame-driven async body"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

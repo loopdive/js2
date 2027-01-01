@@ -9,7 +9,7 @@ priority: high
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 depends_on: [7699]
 related: [7698, 7715, 7791]

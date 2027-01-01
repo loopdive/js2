@@ -2,7 +2,7 @@
 id: 9441
 title: "Linear memory: free what a program no longer keeps from one call of the host to the next"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-26
 completed: 2026-12-25

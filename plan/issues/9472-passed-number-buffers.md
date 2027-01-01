@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 horizon: m
 es_edition: ES2015
 assignee: ttraenkler/claude

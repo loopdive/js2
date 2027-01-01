@@ -2,7 +2,7 @@
 id: 10049
 title: "A variable that code reuses for something else has separate values"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

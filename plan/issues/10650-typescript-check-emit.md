@@ -3,7 +3,7 @@ id: 10650
 title: "Benchmark TypeScript 5.9.3 type checking and emit on native LLVM"
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-30
 updated: 2026-12-30
 assignee: ttraenkler/codex

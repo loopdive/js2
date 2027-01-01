@@ -3,7 +3,7 @@ id: 4665
 title: "ES5 standalone: the dynamic-pattern refusal is the GENERAL runtime-grammar gap — regexp-dynamic-pattern.ts recognises only literals, `.`, `|` and CharacterEscapes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-24
 updated: 2026-12-25
 priority: medium

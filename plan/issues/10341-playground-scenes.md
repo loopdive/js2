@@ -2,7 +2,7 @@
 id: 10341
 title: "Edit Python and JavaScript 3D scenes live in the playground and add source files"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

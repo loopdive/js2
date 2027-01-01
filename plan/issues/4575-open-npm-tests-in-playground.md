@@ -12,7 +12,7 @@ task_type: feature
 area: website, playground, npm-compat
 language_feature: n/a
 goal: npm-library-support
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 horizon: s
 related: [3757]

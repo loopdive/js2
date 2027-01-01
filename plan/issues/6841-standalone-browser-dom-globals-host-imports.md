@@ -2,7 +2,7 @@
 id: 6841
 title: "standalone: browser DOM globals (document, navigator, …) emitted 12 env:: extern-class imports (styled-components)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

@@ -3,7 +3,7 @@ id: 8351
 title: "Inline profiled direct calls in structured Prepared callers"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-21
 priority: high
 horizon: m

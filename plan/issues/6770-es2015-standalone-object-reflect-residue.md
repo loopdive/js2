@@ -3,7 +3,7 @@ id: 6770
 title: "ES2015 standalone built-ins/Object + built-ins/Reflect residue — 49 rows: closed-struct literals under reflective builtins, own-key order, @@toStringTag on builtin prototypes, Proxy [[OwnPropertyKeys]] surfaces, lazy trap lookup"
 status: ready
 assignee: ttraenkler/opus-6770
-sprint: current
+sprint: Backlog
 created: 2026-09-30
 updated: 2026-12-25
 priority: high

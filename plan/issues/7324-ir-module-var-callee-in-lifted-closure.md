@@ -3,7 +3,7 @@ id: 7324
 title: "IR: calls inside a lifted closure escape the call-graph gate (claim-then-demote)"
 status: done
 completed: 2026-11-07
-sprint: current
+sprint: 79
 created: 2026-11-07
 updated: 2026-11-07
 priority: high

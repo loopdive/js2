@@ -12,7 +12,7 @@ task_type: bug
 area: codegen
 language_feature: arrays
 goal: architecture
-sprint: current
+sprint: 79
 assignee: ttraenkler/opus-6881
 completed: 2026-10-07
 parent: 5385

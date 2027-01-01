@@ -14,7 +14,7 @@ task_type: bug
 area: ir
 language_feature: variables
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [3741, 1930, 8933, 8934]
 ---
 

@@ -3,7 +3,7 @@ id: 10933
 title: "Two calls that trap: a private field's function assigned again, a mixin applied twice"
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

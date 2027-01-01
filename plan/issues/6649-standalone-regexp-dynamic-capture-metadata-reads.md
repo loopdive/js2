@@ -3,7 +3,7 @@ id: 6649
 title: "standalone RegExp capture results: route dynamic string `index` / `input` reads through the existing physical metadata reader"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-20
 updated: 2026-12-25
 priority: high

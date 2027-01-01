@@ -3,7 +3,7 @@ id: 4129
 title: "standalone: Reflect.deleteProperty throws for EVERY non-$Object receiver — including plain success cases; the `delete` operator is fine, only the Reflect spelling"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-25
 priority: medium

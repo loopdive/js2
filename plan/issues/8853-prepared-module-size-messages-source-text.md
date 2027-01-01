@@ -2,7 +2,7 @@
 id: 8853
 title: "Half of the compiled Acorn module is error messages and function source text"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-26
 priority: medium

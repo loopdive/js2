@@ -3,7 +3,7 @@ id: 9806
 title: "Keep field predicates visible through grouped receiver analysis"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

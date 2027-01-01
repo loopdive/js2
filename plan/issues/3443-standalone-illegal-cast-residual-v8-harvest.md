@@ -11,7 +11,7 @@ es_edition: 2015
 language_feature: promise-reactions, callback-abi
 goal: standalone-mode
 model: fable
-sprint: current
+sprint: Backlog
 horizon: s
 related: [1781, 2038, 3075, 3178, 3548]
 parent: 3178

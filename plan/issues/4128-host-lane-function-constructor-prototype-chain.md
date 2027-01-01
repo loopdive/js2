@@ -3,7 +3,7 @@ id: 4128
 title: "JS-host lane: function-constructor prototype chain appears unsupported — `K.prototype.k = fn` reportedly fails for EVERY receiver shape, class methods fine"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-25
 priority: medium

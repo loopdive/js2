@@ -13,7 +13,7 @@ task_type: test
 area: tests
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [8110, 8111, 8116, 8117]
 ---

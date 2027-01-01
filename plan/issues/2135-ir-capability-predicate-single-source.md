@@ -4,7 +4,7 @@ title: "Single IR capability predicate shared by selector and builder (retire se
 status: ready
 assignee: ttraenkler/dev-2138f
 pipeline_unblocked: 1927
-sprint: 67
+sprint: Backlog
 created: 2026-06-12
 updated: 2026-12-25
 priority: high

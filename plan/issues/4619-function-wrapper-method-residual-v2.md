@@ -3,7 +3,7 @@ id: 4619
 title: "ES5 standalone: built-ins/Function residual v2 + wrapper-method value calls — Function.prototype.toString, apply/call TypeErrors, bind surface (~35 rows)"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 loc-budget-allow:
   # +38 lines total, all of it DISPATCH into the four new subsystem modules —
   # the bodies themselves live in `wrapper-proto-to-string.ts`,

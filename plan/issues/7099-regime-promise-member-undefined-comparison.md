@@ -14,7 +14,7 @@ task_type: bug
 area: compiler
 language_feature: Promise
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [7092, 7090, 6979]
 ---

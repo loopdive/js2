@@ -2,7 +2,7 @@
 id: 5102
 title: "ES2015 standalone isNaN must propagate ToPrimitive abrupt completions"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 priority: medium

@@ -14,7 +14,7 @@ task_type: bug
 area: codegen
 language_feature: temporal
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6979, 6748, 6882, 6706, 5353]
 ---

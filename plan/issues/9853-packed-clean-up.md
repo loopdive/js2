@@ -2,7 +2,7 @@
 id: 9853
 title: "The clean-up round works on a function as columns of numbers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

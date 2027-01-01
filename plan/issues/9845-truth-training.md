@@ -3,7 +3,7 @@ id: 9845
 title: "Train Prepared truthiness from external programs"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

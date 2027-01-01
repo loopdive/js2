@@ -904,7 +904,7 @@ const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-repo
  * exhaustion / child failure.
  */
 function perfLaneInChild(name, lane) {
-  const { timeoutMs, nodeArgs } = packagePerfLimits(name);
+  const { timeoutMs, nodeArgs, env } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const dynamic = inputMode === "runtime-dynamic";
   // Allow for lowering the second module, optimizing it and building the executable.
@@ -916,6 +916,7 @@ function perfLaneInChild(name, lane) {
   const started = performance.now();
   const child = spawnSync(process.execPath, args, {
     cwd: ROOT,
+    env: { ...process.env, ...env },
     encoding: "utf-8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: budgetMs,

@@ -2,7 +2,7 @@
 id: 9518
 title: "A page that shows a TypeScript program with a Python file in the same module"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

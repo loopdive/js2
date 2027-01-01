@@ -2,7 +2,7 @@
 id: 9687
 title: "A var that its own initializer reads, and a var of an inner function named like a captured variable"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

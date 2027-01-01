@@ -3,7 +3,7 @@ id: 3594
 title: "codegen: static `super.<prop>` reads model no receiver — static members are compiled instance-shaped (silent 0 for fields, invalid Wasm for getters)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-25
 updated: 2026-12-25
 priority: high

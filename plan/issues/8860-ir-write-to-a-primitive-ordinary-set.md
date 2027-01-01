@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 language_feature: primitive-wrappers
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7350, 7561, 7693, 8559, 8752]
 loc-budget-allow:

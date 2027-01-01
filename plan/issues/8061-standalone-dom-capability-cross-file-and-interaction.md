@@ -12,7 +12,7 @@ task_type: feature
 area: compiler, ir
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 8057
 related: [8059, 4576, 4577]
 ---

@@ -3,7 +3,7 @@ id: 7410
 title: "TypeScript's escaped well-known-symbol names (`__@replace@<id>`) leak into Wasm names and runtime strings; output depends on compile order"
 status: done
 completed: 2026-11-19
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 priority: high

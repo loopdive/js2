@@ -56,22 +56,19 @@ describe("#9235 Acorn benchmark", () => {
     );
   });
 
-  it("shows the build trained on sample runs beside the normal one, for each selected backend (#10425)", () => {
+  it("shows the build trained on sample runs beside the normal one, for the chosen target and engine (#10425)", () => {
     const rows = SERIES.acorn.rows(document({ times: { start: 1, first: 118, warm: 14 } }));
     const builds = (target: string) =>
       lanesFor({ target, engine: "v8" }, rows).map(({ build }: { build: string }) => build);
     const pair = (label: string) => [label, label + ", trained on sample runs"];
-    expect(builds("wasmgc")).toEqual([...pair("Native"), ...pair("WasmGC, Node.js")]);
-    expect(builds("linear")).toEqual([...pair("Native"), ...pair("Linear memory, Node.js")]);
+    expect(builds("wasmgc")).toEqual(pair("WasmGC, Node.js"));
+    expect(builds("linear")).toEqual(pair("Linear memory, Node.js"));
     for (const [target, label] of [
       ["wasmgc", "WasmGC"],
       ["linear", "Linear memory"],
     ]) {
       const shown = lanesFor({ target, engine: "wasmtime" }, rows);
-      expect(shown.map(({ build }: { build: string }) => build)).toEqual([
-        ...pair("Native"),
-        ...pair(label + ", Wasmtime"),
-      ]);
+      expect(shown.map(({ build }: { build: string }) => build)).toEqual(pair(label + ", Wasmtime"));
     }
   });
 });

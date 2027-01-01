@@ -2,7 +2,7 @@
 id: 8369
 title: "Prepared path: lay a local array that provably only holds numbers out as a vector of unboxed numbers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-21
 updated: 2026-12-23
 completed: 2026-12-22

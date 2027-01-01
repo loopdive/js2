@@ -2,7 +2,7 @@
 id: 9373
 title: "One row per number operator: operand and result kind, bitwise operation and backends in one table"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

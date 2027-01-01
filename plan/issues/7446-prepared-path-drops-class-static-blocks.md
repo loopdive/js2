@@ -2,7 +2,7 @@
 id: 7446
 title: "Prepared path silently drops class static blocks: wrong value instead of a refusal"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-21
 updated: 2026-11-26
 completed: 2026-11-26

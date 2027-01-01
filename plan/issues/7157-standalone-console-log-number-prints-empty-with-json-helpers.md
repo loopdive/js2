@@ -3,7 +3,7 @@ id: 7157
 title: "Standalone: console.log of a number prints an empty line once the JSON helpers are linked into the module"
 status: done
 completed: 2026-10-27
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 priority: medium

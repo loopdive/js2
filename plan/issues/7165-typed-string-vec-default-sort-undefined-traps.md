@@ -1,7 +1,7 @@
 ---
 id: 7165
 title: "Native-first and standalone: comparator-less sort() of a typed string vec holding undefined traps with a null dereference"
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 completed: 2026-10-27

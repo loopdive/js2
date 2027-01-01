@@ -2,7 +2,7 @@
 id: 3775
 title: "Invalid Wasm: an externref module-global used directly as an `if` condition emits no i32 coercion — 'if[0] expected type i32, found global.get of type externref'"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-28
 updated: 2026-07-28
 priority: high

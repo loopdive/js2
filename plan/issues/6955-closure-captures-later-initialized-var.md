@@ -3,7 +3,7 @@ id: 6955
 title: "Closure captures a `var` BY VALUE when the var's initializer runs AFTER the closure is created (hoisted `var dt = 0.1` at the end of a constructor) — captured value is the uninitialized default (Octane navier-stokes: every field NaN, checksum 0)"
 status: done
 completed: 2026-10-10
-sprint: current
+sprint: 79
 created: 2026-10-10
 priority: high
 horizon: s

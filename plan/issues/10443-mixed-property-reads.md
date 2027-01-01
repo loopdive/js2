@@ -2,7 +2,7 @@
 id: 10443
 title: Keep wide constructor layouts when mixed receivers use direct Get
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-29
 completed: 2026-12-29

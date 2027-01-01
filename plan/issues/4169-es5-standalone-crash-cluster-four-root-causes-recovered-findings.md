@@ -2,7 +2,7 @@
 id: 4169
 title: "ES5 standalone crash cluster — four diagnosed root causes recovered from a destroyed worktree (fixups arg-walk / string += externref / RegExp ToString / var-redecl shape)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-05
 updated: 2026-08-05
 priority: high

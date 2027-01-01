@@ -13,7 +13,7 @@ es_edition: multi
 language_feature: typedarray
 goal: standalone
 umbrella: 2860
-sprint: current
+sprint: Backlog
 horizon: l
 related: [2860, 2872, 2893, 2901, 3057, 3027]
 origin: "PO groom of #2860 umbrella, 2026-07-12 lane-baseline diff; the 'TypedArray internals ~350' slice recommended by the #3027 triage"

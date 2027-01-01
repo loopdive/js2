@@ -2,7 +2,7 @@
 id: 4299
 title: "Compile jsdom and run its 318 original API tests against Wasm"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-26
 priority: high

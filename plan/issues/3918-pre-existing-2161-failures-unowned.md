@@ -11,7 +11,7 @@ task_type: bug
 area: codegen
 language_feature: type-coercion
 goal: core-semantics
-sprint: current
+sprint: Backlog
 horizon: m
 es_edition: multi
 related: [2161, 3901]

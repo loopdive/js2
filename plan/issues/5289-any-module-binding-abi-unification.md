@@ -17,7 +17,7 @@ completed: 2026-09-03
 loc-budget-allow:
   - src/ir/module-bindings.ts
   - src/ir/integration.ts
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 feasibility: hard

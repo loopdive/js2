@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: performance
 area: ir, compiler
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9554, 9445, 9165, 8538]
 ---
 

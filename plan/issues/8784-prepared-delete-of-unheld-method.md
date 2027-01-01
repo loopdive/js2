@@ -8,7 +8,7 @@ updated: 2026-12-23
 completed: 2026-12-23
 priority: medium
 horizon: s
-sprint: current
+sprint: 79
 feasibility: easy
 task_type: bugfix
 area: ir

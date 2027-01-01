@@ -2,7 +2,7 @@
 id: 9012
 title: "The queue measures test262 in 80 shards instead of 48"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

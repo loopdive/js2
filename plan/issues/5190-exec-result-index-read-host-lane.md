@@ -3,7 +3,7 @@ id: 5190
 title: "`exec()` result `.index`/`.input` read is broken in the HOST lane — the second #5204 defect behind the 224-row cluster"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 priority: high

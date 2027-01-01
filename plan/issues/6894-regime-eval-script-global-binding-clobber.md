@@ -14,7 +14,7 @@ task_type: bug
 area: codegen
 language_feature: runtime-eval, global-bindings
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6880, 6882, 4394, 4491]
 # 2026-10-07 (opus-6894): +5 lines — the $Symbol exclusion arm of

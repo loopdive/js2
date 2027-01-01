@@ -2,7 +2,7 @@
 id: 8494
 title: "Test for white space with ASCII first, and measure steps of 16 bytes for identifiers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

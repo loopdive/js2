@@ -3,7 +3,7 @@ id: 8341
 title: "Temporal on the Prepared whole-program path: design decision and implementation plan"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-21
 updated: 2026-12-25
 priority: high

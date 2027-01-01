@@ -4,7 +4,7 @@ title: An array-literal constructor argument reaches the host extern-method disp
 status: done
 completed: 2026-08-30
 assignee: ttraenkler/dev-5209
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

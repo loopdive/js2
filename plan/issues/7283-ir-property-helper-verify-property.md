@@ -3,7 +3,7 @@ id: 7283
 title: "IR: propertyHelper verifyProperty (and the other 130-file harness units) on the IR path"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-12-25
 priority: high

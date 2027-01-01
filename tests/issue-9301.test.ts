@@ -35,10 +35,11 @@ describe("#9301 issue board", () => {
     expect(done.map(({ id }) => id)).toEqual(["31", "20", "30", "10", "40"]);
   });
 
-  it("reads its score from a published result of the IR path only", () => {
+  it("reads its score from the results of the shown targets only", () => {
     const page = readFileSync(join(ROOT, "website/dashboard/index.html"), "utf8");
     const results = [...page.matchAll(/["'`]([^"'`]*benchmarks\/results\/[^"'`]*|https:\/\/raw\.[^"'`]*)["'`]/g)];
-    expect(results.map(([, url]) => url)).toEqual(["../benchmarks/results/test262-standalone-ir-report.json"]);
+    expect(results.map(([, url]) => url)).toEqual(["../benchmarks/results/test262-standalone-report.json"]);
+    expect(page).toContain("fetchShown(MEASUREMENT_URL)");
     expect(readFileSync(join(ROOT, "scripts/build-pages.js"), "utf8")).toContain('"test262-standalone-ir-report.json"');
   });
 });

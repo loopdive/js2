@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: performance
 area: ir, frontend
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8537, 8968, 9091, 9377, 9393, 9554, 9562]
 ---
 

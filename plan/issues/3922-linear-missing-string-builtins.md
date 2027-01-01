@@ -11,7 +11,7 @@ task_type: feature
 area: codegen-linear
 language_feature: string-methods
 goal: performance
-sprint: current
+sprint: Backlog
 horizon: l
 es_edition: multi
 related: [3908, 3904, 3923]

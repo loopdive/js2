@@ -2,7 +2,7 @@
 id: 8720
 title: "Prepared path: an uncalled function that calls a built-in through a value refuses a program without top-level code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

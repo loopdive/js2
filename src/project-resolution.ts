@@ -27,6 +27,16 @@ export function projectGuestFiles(
   return paths;
 }
 
+/** What the packages read of their own files is in the private filesystem, behind what the caller puts there. */
+function withPackageData(
+  options: CompileOptions | undefined,
+  packageData: Readonly<Record<string, string>> = {},
+): CompileOptions | undefined {
+  const given = options?.privateFs;
+  if (!given || Object.keys(packageData).length === 0) return options;
+  return { ...options, privateFs: { ...packageData, ...(given === true ? {} : given) } };
+}
+
 /** Facts about module text only. Paths and package state are resolved on every build. */
 export interface ImportStore {
   read(): PreviousImports | undefined;
@@ -71,7 +81,7 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   const loadsLikeNode = !resolver.consumerDrivenBarrels;
   const previous = loadsLikeNode && imports ? imports.read() : undefined;
   const current: PreviousImports | undefined = imports && loadsLikeNode ? new Map() : undefined;
-  const { files, fileKeys, projectResolutions, dependencyFilenames } = loadsLikeNode
+  const { files, fileKeys, projectResolutions, dependencyFilenames, packageData } = loadsLikeNode
     ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, {
         previous,
         current,
@@ -84,7 +94,7 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   if (imports && current && !sameScan(previous, current)) imports.write(current);
   const entry = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
   return {
-    options,
+    options: withPackageData(options, packageData),
     program: {
       files,
       entry,

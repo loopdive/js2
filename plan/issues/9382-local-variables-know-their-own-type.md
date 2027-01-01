@@ -2,7 +2,7 @@
 id: 9382
 title: "IR: a local variable is a number or boolean only where TypeScript says so"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

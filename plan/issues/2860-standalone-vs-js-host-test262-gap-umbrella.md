@@ -11,7 +11,7 @@ fable_role: spec
 task_type: epic
 area: codegen
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: xl
 assignee: ttraenkler/fable-2860
 related:

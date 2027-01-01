@@ -2,7 +2,7 @@
 id: 5128
 title: "run-test262-row.mts does not link nans.js: needsNans keys on `distinctNaNs` but tests use `NaNs`, so the row runner reports a degenerate shape"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-28
 updated: 2026-08-28
 priority: medium

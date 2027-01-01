@@ -2,7 +2,7 @@
 id: 10646
 title: "Keep all Symbol description cases distinct in the CI report"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-30
 updated: 2026-12-30
 priority: medium

@@ -13,7 +13,7 @@ task_type: architecture
 area: compiler, checker, codegen, ir
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 3518
 depends_on: [1930, 3518, 3520, 3521]
 related: [4218, 4410, 4411, 4589, 4590]

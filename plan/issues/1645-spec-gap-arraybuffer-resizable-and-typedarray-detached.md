@@ -13,7 +13,7 @@ task_type: bugfix
 area: runtime
 language_feature: typedarray
 goal: spec-completeness
-sprint: current
+sprint: 79
 renumbered_from: 1351
 parent: 1328
 # (2026-09-17, S1) The §23.2.4.4 detached-view guard has to sit on the

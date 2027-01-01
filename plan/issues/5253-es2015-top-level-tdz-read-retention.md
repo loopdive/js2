@@ -2,7 +2,7 @@
 id: 5253
 title: "ES2015 standalone: retain guaranteed top-level TDZ reads"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-09-01
 completed: 2026-09-01

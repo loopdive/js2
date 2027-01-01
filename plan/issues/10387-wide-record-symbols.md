@@ -3,7 +3,7 @@ id: 10387
 title: "Keep constructor objects in wide records across symbol property writes"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

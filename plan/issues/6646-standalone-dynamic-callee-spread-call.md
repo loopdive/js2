@@ -4,7 +4,7 @@ title: "standalone: a spread into a DYNAMIC (identifier-held) callee does not ex
 status: done
 completed: 2026-09-20
 assignee: ttraenkler/sendev-s68
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

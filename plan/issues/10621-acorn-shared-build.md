@@ -9,7 +9,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: ir
-sprint: current
+sprint: Backlog
 goal: performance
 related: [10576, 9235, 10056]
 assignee: "ttraenkler/codex-astra-web-ir"

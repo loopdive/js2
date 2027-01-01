@@ -2,7 +2,7 @@
 id: 4528
 title: "axios: Symbol module-init coercion fixed; reference callback ABI remains"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-08-21
 priority: high

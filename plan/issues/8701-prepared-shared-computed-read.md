@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 assignee: ttraenkler/session-e
 parent: 8509
 related: [7756, 7777, 8523, 8626]

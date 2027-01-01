@@ -2,7 +2,7 @@
 id: 5368
 title: "`check:dogfood-validation` compiles only each package's declared entry module — a subpath that emits invalid Wasm (`hono/dist/utils/color.js`, #5339) passes the gate green"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

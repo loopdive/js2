@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: bugfix
 area: dogfood, tooling
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [3995, 4756, 4898]
 files:
   - tests/dogfood/upstream-suite-compile-worker.mjs

@@ -3,7 +3,7 @@ id: 5322
 title: "hono utils/body.test.ts aborts whole-file (0/37) — a member's callable param traps on a host callback, and the async frame strands on a host-raised throw"
 status: done
 assignee: ttraenkler/claude
-sprint: current
+sprint: 79
 # (#5322, 2026-09-05) +28 lines in calls.ts: a 6-line predicate
 # (`isHostReachableMemberFunction`) plus its rationale block. The predicate has
 # to live beside `calleeMayBeHostCallable` — it IS that gate's classification,

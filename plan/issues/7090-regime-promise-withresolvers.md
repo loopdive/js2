@@ -14,7 +14,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: Promise
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6979, 7089]
 loc-budget-allow:

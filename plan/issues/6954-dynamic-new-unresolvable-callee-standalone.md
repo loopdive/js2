@@ -4,7 +4,7 @@ title: "standalone: `new <callee>(…)` whose callee is a local alias or member 
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/claude-session-d
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 priority: high
 horizon: m

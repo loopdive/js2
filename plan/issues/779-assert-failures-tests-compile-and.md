@@ -10,7 +10,7 @@ feasibility: hard
 model: fable
 reasoning_effort: max
 goal: spec-completeness
-sprint: current
+sprint: Backlog
 test262_fail: 8674
 sprint_role: analysis-only
 ---

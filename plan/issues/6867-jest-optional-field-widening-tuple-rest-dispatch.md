@@ -3,7 +3,7 @@ id: 6867
 title: "jest: optional-field struct widening + tuple rest through any-typed calls — 9 of 20 failing upstream unit tests"
 status: done
 completed: 2026-10-05
-sprint: current
+sprint: 79
 created: 2026-10-06
 updated: 2026-10-06
 priority: high

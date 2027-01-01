@@ -2,7 +2,7 @@
 id: 10146
 title: "Python at a prompt in the playground"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

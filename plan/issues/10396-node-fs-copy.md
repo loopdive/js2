@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9405, 9511, 9038]
 # 2026-12-28. The generated runtime table embeds the two copy bindings
 # and the WASI path and link operations, two physical lines per entry.

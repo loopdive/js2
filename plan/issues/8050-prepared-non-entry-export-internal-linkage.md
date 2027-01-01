@@ -11,7 +11,7 @@ feasibility: easy
 reasoning_effort: high
 task_type: bug
 area: compiler
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 8046
 related: [7829, 7833]

@@ -12,7 +12,7 @@ task_type: bug
 area: tooling, ir, runtime
 language_feature: reflection
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [7013, 9011, 9168, 9257, 9346, 9350, 9351]
 ---
 

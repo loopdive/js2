@@ -2,7 +2,7 @@
 id: 8712
 title: "Temporal library: one compiled program instead of eleven"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

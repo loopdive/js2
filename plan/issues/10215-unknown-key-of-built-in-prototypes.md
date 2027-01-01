@@ -2,7 +2,7 @@
 id: 10215
 title: "The analysis of Lodash finishes again: an unknown key does not walk through all built-in prototypes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

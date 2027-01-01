@@ -41,6 +41,11 @@ module.exports = {
     v8: "13.6.233.17-node.66",
     openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
     sqlite: undefined,
+    // Node has these only where it was built with ICU. js2 is none (`hasIntl`), and packages then take another way.
+    cldr: undefined,
+    icu: undefined,
+    tz: undefined,
+    unicode: undefined,
   },
   // Node 24 says true for `ipv6` and `uv` whatever it was built with; the others name what js2 lacks.
   features: {
@@ -164,8 +169,8 @@ absentValues(process, [
 ]);
 // prettier-ignore
 absentValues(process.versions, [
-  "acorn", "ada", "ares", "brotli", "cldr", "icu", "llhttp", "merve", "napi", "nbytes", "ncrypto", "nghttp2",
-  "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "zlib", "zstd",
+  "acorn", "ada", "ares", "brotli", "llhttp", "merve", "napi", "nbytes", "ncrypto", "nghttp2",
+  "nghttp3", "ngtcp2", "simdjson", "simdutf", "undici", "uv", "uvwasi", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
 // `entry.js` gives a CommonJS program its `exit` and its `umask`, `printed.js` its outputs a `write`.

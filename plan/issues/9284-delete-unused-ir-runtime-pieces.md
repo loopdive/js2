@@ -2,7 +2,7 @@
 id: 9284
 title: "Delete 17 runtime pieces of the IR path that only their own tests use"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

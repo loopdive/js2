@@ -2,7 +2,7 @@
 id: 5131
 title: "ES2015 strict native spread iterator materializer"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-31
 priority: high

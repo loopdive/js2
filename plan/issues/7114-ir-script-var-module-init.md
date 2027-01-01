@@ -2,7 +2,7 @@
 id: 7114
 title: "IR <module-init>: claim a SCRIPT's top-level var declarations (gate, redeclaration, externref dynamic home)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-10-21
 completed: 2026-10-21

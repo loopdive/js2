@@ -12,7 +12,7 @@ task_type: feature
 area: ir, compiler
 language_feature: compiler-internals
 goal: backend-agnostic-ir
-sprint: current
+sprint: Backlog
 parent: 5385
 related: [6979, 7091, 3519, 3214]
 ---

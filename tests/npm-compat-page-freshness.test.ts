@@ -16,38 +16,9 @@
  * SPREAD and names who is behind, and every card carries its own timestamp so
  * freshness reads as a per-package property rather than an exception.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
-
-const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
-const component = readFileSync(resolve(ROOT, "website/components/npm-compat-chart.js"), "utf8");
-
-/**
- * Exercise the real `_measuredSummary` without a DOM: pull the method off the
- * component source and call it with the escaping/formatting helpers it needs.
- * A raw-text pin would pass on a header that renders the right words in the
- * wrong order; this runs the actual string the reader sees.
- */
-function measuredSummary(data: unknown): string {
-  const body = component.slice(
-    component.indexOf("  _measuredSummary(data) {"),
-    component.indexOf("  // ratio = nodeUs / wasmUs"),
-  );
-  expect(body).not.toBe("");
-  const host = {
-    _fmtDate(iso: string) {
-      if (!iso) return "";
-      const d = new Date(iso);
-      return Number.isNaN(d.valueOf()) ? "" : `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-    },
-  };
-  // eslint-disable-next-line no-new-func
-  const holder = new Function(`return ({ ${body} });`)();
-  return holder._measuredSummary.call(host, data);
-}
+// @ts-expect-error — plain JS module without type declarations
+import { measuredSummary } from "../website/components/npm-compat-data.js";
 
 describe("npm-compat page header describes the measurement SPREAD", () => {
   it("shows a single timestamp when every package was measured in the same run", () => {
@@ -84,7 +55,6 @@ describe("npm-compat page header describes the measurement SPREAD", () => {
     });
 
     expect(text).toContain("2026-08-23 15:27 UTC");
-    expect(text).toContain("22 of 24 packages");
     expect(text).toContain("lit, react-dom");
     expect(text).toContain("2026-08-20 18:44 UTC");
   });
@@ -94,21 +64,13 @@ describe("npm-compat page header describes the measurement SPREAD", () => {
     expect(text).toBe("2026-08-20 18:44 UTC");
   });
 
-  it("never renders the bare assembly time when packages are out of sync", () => {
-    // The specific regression: `textContent = this._fmtDate(data.generatedAt)`.
-    expect(component).not.toContain("measuredDate.textContent = this._fmtDate(data.generatedAt)");
-    expect(component).toContain("this._measuredSummary(data)");
-  });
-});
-
-describe("every npm-compat card carries its own measurement time", () => {
-  it("renders a measured row from the package's own stamp, not only for stale rows", () => {
-    const card = component.slice(component.indexOf("const measuredAt = pkg.measuredAt"));
-    expect(card).toContain("pkg.measuredAt ?? pkg.refresh?.lastMeasuredAt");
-    // The stale case still says so, but it is no longer the ONLY case that
-    // gets a date.
-    expect(card).toContain("not re-measured in this run");
-    expect(card).toMatch(/this\._row\(\s*"measured"/);
+  it("counts many packages left behind instead of naming them", () => {
+    const text = measuredSummary({
+      generatedAt: "2026-08-23T15:27:53.000Z",
+      measuredRange: { oldest: "2026-08-20T18:44:18.000Z", newest: "2026-08-23T15:27:53.000Z" },
+      refresh: { stalePackages: ["a", "b", "c", "d", "e", "f"], totalCount: 24 },
+    });
+    expect(text).toBe("2026-08-23 15:27 UTC · 6 of 24 packages measured earlier, the first on 2026-08-20 18:44 UTC");
   });
 });
 
@@ -118,7 +80,7 @@ it("names only previously measured packages in the stale date summary", () => {
     refresh: { stalePackages: ["react", "linkedom"], freshCount: 1, totalCount: 3 },
     packages: [{ name: "react" }, { name: "linkedom", tests: { status: "refresh-failed" } }],
   });
-  expect(text).toContain("react last measured");
+  expect(text).toContain("react measured earlier");
   expect(text).toContain("1 without a report");
   expect(text).not.toContain("linkedom");
 });

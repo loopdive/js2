@@ -2,7 +2,7 @@
 id: 9570
 title: "Structs answer with an inherited value that is no longer there"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 completed: 2026-12-25
 priority: high

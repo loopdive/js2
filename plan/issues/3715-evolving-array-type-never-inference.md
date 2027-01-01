@@ -2,7 +2,7 @@
 id: 3715
 title: "TS 'evolving array type' inference unimplemented — an empty-array-initialized variable/property/field permanently types as never[], hard-fails any later element-typed usage"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-27
 updated: 2026-07-27
 priority: high

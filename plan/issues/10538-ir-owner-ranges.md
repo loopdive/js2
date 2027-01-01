@@ -2,7 +2,7 @@
 id: 10538
 title: "IR: index native instruction owners by range"
 status: done
-sprint: current
+sprint: 79
 completed: 2026-12-29
 created: 2026-12-29
 updated: 2026-12-29

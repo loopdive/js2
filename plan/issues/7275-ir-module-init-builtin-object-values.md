@@ -2,7 +2,7 @@
 id: 7275
 title: "IR module-init: builtin prototype objects / builtin functions as values (`Object.getOwnPropertyDescriptor(Date.prototype, \"x\")`, `<Ctor>.prototype.<m>.length`, `Object.create(<proto>)`)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-12-25
 priority: high

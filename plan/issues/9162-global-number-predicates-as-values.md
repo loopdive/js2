@@ -2,7 +2,7 @@
 id: 9162
 title: "isNaN and isFinite called through a value stop the program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 completed: 2026-12-24
 priority: high

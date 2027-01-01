@@ -2,7 +2,7 @@
 id: 7251
 title: "IR: the harness `Test262Error` unit (sta.js) — refusal chain and the string-lattice `message || \"\"` slice"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-06
 completed: 2026-11-06

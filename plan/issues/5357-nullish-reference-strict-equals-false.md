@@ -2,7 +2,7 @@
 id: 5357
 title: "`x === false` answers TRUE when `x` is a nullish reference — the operands are collapsed to f64 and `Number(null) === Number(false)`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-06
 completed: 2026-09-06

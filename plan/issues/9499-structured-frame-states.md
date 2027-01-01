@@ -2,7 +2,7 @@
 id: 9499
 title: "Prepared path: a generator's states follow each other directly, so that engines translate it in time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

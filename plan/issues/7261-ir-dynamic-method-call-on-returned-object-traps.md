@@ -3,7 +3,7 @@ id: 7261
 title: "IR: a dynamic method call `o.f()` on an object-literal method traps in an IR body"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-12-25
 priority: high

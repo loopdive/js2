@@ -2,7 +2,7 @@
 id: 7708
 title: "Native parseInt / parseFloat bodies round inexactly (19+ digit integers, the smallest subnormals)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-03
 updated: 2026-12-03
 priority: medium

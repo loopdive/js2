@@ -2,7 +2,7 @@
 id: 7078
 title: "standalone: `join` of a BigInt array emits `ref.as_non_null` on an i64 element — the module fails validation (hono `utils/ipaddr`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

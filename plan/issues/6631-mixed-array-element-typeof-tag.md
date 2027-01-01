@@ -4,7 +4,7 @@ title: "standalone: a mixed-primitive array literal boxes every element as the #
 slug: 6631-mixed-array-element-typeof-tag
 status: done
 completed: 2026-09-18
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

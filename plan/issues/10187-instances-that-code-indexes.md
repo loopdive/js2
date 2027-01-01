@@ -2,7 +2,7 @@
 id: 10187
 title: "An instance keeps its struct where code that indexes arrays gets it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

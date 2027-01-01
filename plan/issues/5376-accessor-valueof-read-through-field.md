@@ -2,7 +2,7 @@
 id: 5376
 title: "An accessor-backed `get valueOf()` written INLINE as an object-literal field coerces to 0 with the getter never run (the `toPrimitiveObserver` / `infinity-throws-rangeerror` attribution below was MEASURED FALSE — see `## Measurement`)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

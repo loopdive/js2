@@ -16,7 +16,7 @@ loc-budget-allow:
   - src/codegen/context/types.ts
 func-budget-allow:
   - src/codegen/index.ts::generateMultiModule
-sprint: current
+sprint: 79
 created: 2026-09-14
 updated: 2026-09-15
 completed: 2026-09-15

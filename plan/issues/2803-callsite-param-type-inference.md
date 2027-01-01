@@ -10,7 +10,7 @@ task_type: feature
 area: checker
 language_feature: type-inference
 goal: platform
-sprint: current
+sprint: Backlog
 related: [389, 2754, 2755]
 ---
 

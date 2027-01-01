@@ -3,7 +3,7 @@ id: 10990
 title: Store private object identity hashes in one word
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2027-01-01
 updated: 2027-01-01

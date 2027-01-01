@@ -2,7 +2,7 @@
 id: 10003
 title: "Methods of sloppy code run as fast as those of strict code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

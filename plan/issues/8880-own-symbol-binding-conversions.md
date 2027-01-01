@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: symbol
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7934, 8037, 8585, 8679, 8762, 8848]
 assignee: "ttraenkler/lodash"
 ---

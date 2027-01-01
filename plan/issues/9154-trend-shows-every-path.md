@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: bugfix
 area: website, test262
 goal: developer-experience
-sprint: current
+sprint: 79
 horizon: s
 es_edition: n/a
 related: [6979, 7656, 8924]

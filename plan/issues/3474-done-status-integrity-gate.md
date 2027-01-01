@@ -4,7 +4,7 @@ title: "Done-status integrity: complete the false-done triage + add a CI gate bl
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/dev-opus-3
-sprint: current
+sprint: Backlog
 priority: high
 task_type: infrastructure
 related: [2093, 2961, 1472, 2026, 680, 2046]

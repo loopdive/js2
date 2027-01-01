@@ -2,7 +2,7 @@
 id: 8014
 title: "Call census tool: function entries of one warm call of a module without imports"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-15
 updated: 2026-12-16
 completed: 2026-12-15

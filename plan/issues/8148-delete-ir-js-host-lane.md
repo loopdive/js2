@@ -13,7 +13,7 @@ task_type: refactor
 area: ir, compiler
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 depends_on: [8146]
 related: [8110, 7091, 3657, 3214, 8153]

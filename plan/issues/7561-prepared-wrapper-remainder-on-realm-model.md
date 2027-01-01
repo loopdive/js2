@@ -3,7 +3,7 @@ id: 7561
 title: "Prepared path: wrapper objects and reachable wrapper prototypes on main's realm model (W2's remainder)"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 priority: high

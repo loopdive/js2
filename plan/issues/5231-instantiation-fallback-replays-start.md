@@ -2,7 +2,7 @@
 id: 5231
 title: "Instantiation fallback retries modules after start-section failure, replaying initialization"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-31
 updated: 2026-08-31
 priority: high

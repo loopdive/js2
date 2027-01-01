@@ -2,7 +2,7 @@
 id: 4080
 title: "The `malformed_wasm` invariant already catches the compiler-emits-invalid-Wasm class — the gap is diff-test CORPUS COVERAGE, not a missing gate"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

@@ -2,7 +2,7 @@
 id: 9558
 title: "Prepared path: a small integer is counted, compared and used as an index without becoming an f64"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

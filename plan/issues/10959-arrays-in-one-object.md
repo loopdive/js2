@@ -3,7 +3,7 @@ id: 10959
 title: "A proven array is one object and its data, and `new Array(n)` takes its place at once"
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

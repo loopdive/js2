@@ -3,7 +3,7 @@ id: 7062
 title: "codegen: a closure whose captured variable is moved into its ref cell AFTER a `yield` (native generators) reads a stale value or emits invalid Wasm (`struct.set expected (ref null N), found f64`) — generator spill planning fixes the saved slots before the lazy capture boxing runs (#6991/#6993 generator variants)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: high

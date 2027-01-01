@@ -3,7 +3,7 @@ id: 9414
 title: "What the start of a program used while compiling leaves nothing in the module: setups and caches"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: medium
 horizon: s

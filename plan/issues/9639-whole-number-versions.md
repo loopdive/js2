@@ -2,7 +2,7 @@
 id: 9639
 title: "A version for whole numbers of a function that divides what it gets in a loop"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

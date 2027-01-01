@@ -4,7 +4,7 @@ title: "standalone: a fnctor STRUCT prototype (`d.prototype = new __()` from Typ
 status: done
 completed: 2026-10-15
 assignee: ttraenkler/extends-proto
-sprint: current
+sprint: 79
 created: 2026-10-15
 priority: high
 horizon: m

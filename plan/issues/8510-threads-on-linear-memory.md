@@ -2,7 +2,7 @@
 id: 8510
 title: "Measure whether threads on shared linear memory pay for number loops"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

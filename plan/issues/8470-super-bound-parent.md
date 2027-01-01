@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [8441]
 related: [8167, 8337, 8471]

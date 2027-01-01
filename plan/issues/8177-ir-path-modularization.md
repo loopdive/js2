@@ -10,7 +10,7 @@ feasibility: medium
 reasoning_effort: high
 task_type: refactor
 area: ir, compiler
-sprint: current
+sprint: Backlog
 goal: architecture
 assignee: ttraenkler/claude-ir-structure
 depends_on: []

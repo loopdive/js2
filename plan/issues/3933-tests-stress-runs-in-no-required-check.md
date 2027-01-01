@@ -10,7 +10,7 @@ reasoning_effort: medium
 task_type: ci
 area: ci, test-infrastructure
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 horizon: s
 es_edition: n/a
 related: [1282, 1400, 3008, 3672, 3687]

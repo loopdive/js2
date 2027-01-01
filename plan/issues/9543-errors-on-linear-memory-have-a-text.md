@@ -2,7 +2,7 @@
 id: 9543
 title: "JavaScript reads the errors of programs on linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

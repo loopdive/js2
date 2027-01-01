@@ -2,7 +2,7 @@
 id: 6682
 title: "standalone: axios `redactConfig` trips codegen invariant #2182 (liveBodies unbalanced, entry=1 exit=2)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-26
 completed: 2026-09-26

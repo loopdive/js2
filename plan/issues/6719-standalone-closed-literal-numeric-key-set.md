@@ -3,7 +3,7 @@ id: 6719
 title: "standalone: a generic Array method writing an index of a closed object literal (`{0:0, length:1}`) does not update its `0` field"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-27
 updated: 2026-12-25
 priority: low

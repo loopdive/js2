@@ -2,7 +2,7 @@
 id: 2847
 title: "compiled-acorn cosmetic marshalling quirk — spurious `sourceFile: null` on every node"
 status: ready
-sprint: current
+sprint: Backlog
 priority: low
 horizon: m
 feasibility: medium

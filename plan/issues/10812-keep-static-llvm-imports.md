@@ -3,7 +3,7 @@ id: 10812
 title: Keep static LLVM imports when selecting measured call sites
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

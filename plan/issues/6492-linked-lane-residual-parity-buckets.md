@@ -2,7 +2,7 @@
 id: 6492
 title: "Linked lane P3c residual: 705 pass→fail rows in ~12 provider-side buckets (BigInt convert, __module_init null, extern class stubs, illegal-cast trap)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-16
 updated: 2026-12-25
 priority: high

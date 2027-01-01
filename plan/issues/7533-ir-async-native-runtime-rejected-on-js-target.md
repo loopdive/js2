@@ -2,7 +2,7 @@
 id: 7533
 title: "IR async on the JS target: the native async runtime is selected, then rejected by an environment guard (since #6672)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-30
 priority: high

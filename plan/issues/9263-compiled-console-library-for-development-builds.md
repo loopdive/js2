@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8635
 related: [8635, 8759, 9188, 9206, 9234, 9227]
 ---

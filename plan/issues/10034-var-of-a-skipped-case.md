@@ -2,7 +2,7 @@
 id: 10034
 title: "A var that a skipped case declares is undefined in the next case"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

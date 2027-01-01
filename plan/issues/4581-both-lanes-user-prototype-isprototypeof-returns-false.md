@@ -2,7 +2,7 @@
 id: 4581
 title: "BOTH LANES — silent wrong answer: `A.prototype.isPrototypeOf(a)` returns `false` for `a = new A()`, while `Object.getPrototypeOf(a) === A.prototype` is `true`"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-08-20
 updated: 2026-08-20
 completed: 2026-08-20

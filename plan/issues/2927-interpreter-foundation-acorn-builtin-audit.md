@@ -13,7 +13,7 @@ task_type: feature
 area: runtime
 language_feature: eval
 goal: runtime-eval
-sprint: current
+sprint: Backlog
 parent: 1584
 depends_on: [1058, 1710, 2527]
 related: [1584, 1715, 1066]

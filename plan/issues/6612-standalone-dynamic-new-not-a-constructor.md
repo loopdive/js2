@@ -3,7 +3,7 @@ id: 6612
 title: "standalone: `new <runtime value>(…)` on a callable with NO [[Construct]] returns an object instead of throwing — §13.3.5.1 step 5 was never implemented in the dynamic construct driver"
 status: done
 completed: 2026-09-15
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

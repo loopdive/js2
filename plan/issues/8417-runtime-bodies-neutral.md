@@ -2,7 +2,7 @@
 id: 8417
 title: "The native runtime is written in neutral object operations"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

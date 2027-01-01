@@ -3,7 +3,7 @@ id: 4439
 title: "Reflective String.prototype.match/search + dynamic-pattern residual — borrowed-method and runtime-pattern regexp shapes in standalone"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 assignee: ttraenkler/claude-es5-standalone
 created: 2026-08-15
 updated: 2026-12-25

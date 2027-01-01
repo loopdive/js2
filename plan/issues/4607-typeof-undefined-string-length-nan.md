@@ -3,7 +3,7 @@ id: 4607
 title: "(typeof u).length answers NaN instead of 9 for an undefined variable"
 status: done
 completed: 2026-08-21
-sprint: current
+sprint: 79
 created: 2026-08-21
 priority: medium
 horizon: s

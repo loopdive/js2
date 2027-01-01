@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: c
 goal: platform
-sprint: current
+sprint: 79
 related: [9535, 10044]
 ---
 

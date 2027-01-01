@@ -13,7 +13,7 @@ task_type: refactor
 area: compiler, runtime, cli, ci, docs
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 5385
 depends_on: [6708]
 related: [4396, 4397, 4399, 4401, 6191, 6749, 6750, 6978]

@@ -3,7 +3,7 @@ id: 9839
 title: "Inline hot call chains after outlining cold arms"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

@@ -12,7 +12,7 @@ task_type: bug
 area: runtime
 language_feature: host-interop
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 6708
 related: [3518, 6979, 7095]
 ---

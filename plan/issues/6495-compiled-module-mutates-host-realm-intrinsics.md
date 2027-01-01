@@ -2,7 +2,7 @@
 id: 6495
 title: "A compiled module can mutate the HOST process's intrinsics — `__get_builtin` hands out the real `Array.prototype` unless a narrow source regex fires"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-09-17
 completed: 2026-09-17

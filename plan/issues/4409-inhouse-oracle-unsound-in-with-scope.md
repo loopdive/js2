@@ -2,7 +2,7 @@
 id: 4409
 title: "In-house oracle is unsound inside `with` — and invents a declared name for `Object.getPrototypeOf`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-14
 updated: 2026-08-14
 priority: high

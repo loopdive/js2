@@ -2,7 +2,7 @@
 id: 9184
 title: "A report of the places that stay slow on the IR path, and why"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -2,7 +2,7 @@
 id: 7439
 title: "A module-scope `const undefined = 42` is read as the global `undefined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-20
 updated: 2026-11-26
 completed: 2026-11-26

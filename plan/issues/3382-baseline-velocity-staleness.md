@@ -3,7 +3,7 @@ id: 3382
 title: "Baseline goes stale under high PR velocity — main-audit push loses all retries; make baselines-repo push resilient"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-17
 updated: 2026-12-25
 priority: high

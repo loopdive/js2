@@ -2,7 +2,7 @@
 id: 10030
 title: "Columns of code hold object operations, and locals are shared on them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

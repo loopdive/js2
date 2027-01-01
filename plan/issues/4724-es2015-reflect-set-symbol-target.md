@@ -2,7 +2,7 @@
 id: 4724
 title: "ES2015 Reflect.set rejects Symbol targets in standalone mode"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

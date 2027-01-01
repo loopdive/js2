@@ -2,7 +2,7 @@
 id: 9006
 title: "Standalone: importing node:util, events, crypto or buffer compiles to a module that cannot start"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 completed: 2026-12-25

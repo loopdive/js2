@@ -3,7 +3,7 @@ id: 9875
 title: "Use the QuickJS object tag for public linear JavaScript values"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

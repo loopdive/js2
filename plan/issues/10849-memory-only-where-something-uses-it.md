@@ -6,7 +6,7 @@ completed: 2027-01-01
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/claude-slim-down
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: easy

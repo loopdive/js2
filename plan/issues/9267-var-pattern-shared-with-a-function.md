@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: var, destructuring, closures
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1058, 7354, 7928, 8115, 8135]
 assignee: "ttraenkler/typescript-compile"
 ---

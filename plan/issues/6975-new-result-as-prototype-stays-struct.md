@@ -4,7 +4,7 @@ title: "standalone: `y.prototype = new K` keeps the fnctor struct as the prototy
 status: done
 completed: 2026-10-11
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: m

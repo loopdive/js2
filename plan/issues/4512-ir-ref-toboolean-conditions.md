@@ -4,7 +4,7 @@ title: "IR: ref-typed ToBoolean in condition/ternary/`!` position"
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/dev-4512
-sprint: current
+sprint: 79
 priority: medium
 feasibility: medium
 reasoning_effort: medium

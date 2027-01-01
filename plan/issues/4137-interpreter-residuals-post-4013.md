@@ -3,7 +3,7 @@ id: 4137
 title: "standalone interpreter residuals after #4013: `SyntaxError: NaN` (36), a null-deref in setEvalVariableEnvironmentBinding (16), Phase-1 emitter gaps (22)"
 status: wont-fix
 assignee: ttraenkler/L3-annexb-hoisting
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-27
 priority: medium

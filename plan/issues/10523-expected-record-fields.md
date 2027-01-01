@@ -3,7 +3,7 @@ id: 10523
 title: Keep individual expected numeric fields fast across unknown writes
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-30
 assignee: ttraenkler/codex

@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: builtins
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7557, 7574, 7746, 7579, 7350, 7978]
 ---
 

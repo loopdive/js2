@@ -2,7 +2,7 @@
 id: 10362
 title: "Keep exports read through a namespace call receiver"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

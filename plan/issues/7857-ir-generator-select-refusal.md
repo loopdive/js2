@@ -3,7 +3,7 @@ id: 7857
 title: "Refuse sync generators at select on host-free lanes (no claim-then-withdraw)"
 status: done
 completed: 2026-12-06
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 priority: high

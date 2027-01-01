@@ -2,7 +2,7 @@
 id: 4742
 title: "ES2015 standalone Array.prototype Symbol.iterator"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-26

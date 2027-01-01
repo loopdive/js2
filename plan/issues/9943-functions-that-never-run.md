@@ -2,7 +2,7 @@
 id: 9943
 title: "A function that nothing runs has no code in the module"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

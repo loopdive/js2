@@ -4,7 +4,7 @@ title: "Mixed-type ternary: the IR path BAILS on differing arm types, and the le
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/W3-runtime-eval-ternary
-sprint: current
+sprint: 79
 created: 2026-08-06
 updated: 2026-12-25
 loc-budget-allow:

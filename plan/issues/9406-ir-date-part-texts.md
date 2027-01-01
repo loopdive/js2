@@ -2,7 +2,7 @@
 id: 9406
 title: "Date.prototype's toUTCString, toDateString and toTimeString on the Prepared path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -2,7 +2,7 @@
 id: 4068
 title: "`regressions-allow` has two gaps in `changeSetNumericAllowances` — rebase-mode-only AND no `tests:` support"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

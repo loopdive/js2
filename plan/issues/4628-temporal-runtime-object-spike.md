@@ -4,7 +4,7 @@ title: "Temporal as a real runtime object: spike @js-temporal/polyfill vs portin
 status: done
 completed: 2026-08-30
 assignee: ttraenkler/dev-temporal-wire
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-30
 loc-budget-allow:

@@ -2,7 +2,7 @@
 id: 9740
 title: "Keep numeric character arguments scalar through string construction"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

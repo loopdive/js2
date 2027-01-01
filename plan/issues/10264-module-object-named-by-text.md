@@ -2,7 +2,7 @@
 id: 10264
 title: "A program with `export * as \"text\" from` does not compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 completed: 2026-12-28
 priority: critical

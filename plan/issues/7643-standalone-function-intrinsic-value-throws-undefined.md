@@ -3,7 +3,7 @@ id: 7643
 title: "Standalone runtime eval: `Function` as a value, or a `new Function` source with a function expression, throws a bare `undefined`"
 status: done
 completed: 2026-11-28
-sprint: current
+sprint: 79
 created: 2026-11-28
 updated: 2026-11-28
 priority: high

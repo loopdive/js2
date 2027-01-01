@@ -11,7 +11,7 @@ task_type: feature
 area: ir
 language_feature: object-literal, property-access
 goal: performance
-sprint: 47
+sprint: Backlog
 depends_on: [1169n, 1169o, 1169p, 3518, 4522]
 required_by: [1269, 1270, 4584]
 es_edition: ES2015+

@@ -2,7 +2,7 @@
 id: 7268
 title: "IR: closure literals without a return-type annotation refuse as `closure-return-type` — measured; needs closure source-plan sites, not an inferred-return admission"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

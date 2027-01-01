@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 area: runtime
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [7865]
 # 2026-12-06 (#7881): +1 line in extern-declarations.ts, the `eval` skip beside its host-free ambient-stub siblings; the file is at its ceiling.
 loc-budget-allow:

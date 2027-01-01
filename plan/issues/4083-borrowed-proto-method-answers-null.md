@@ -2,7 +2,7 @@
 id: 4083
 title: "borrowed native-proto method answers `null` when the #3992 exact-identity receiver guard misses — a loud crash traded for a quiet wrong value"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: m
 feasibility: hard

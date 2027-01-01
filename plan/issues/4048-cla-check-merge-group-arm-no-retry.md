@@ -2,7 +2,7 @@
 id: 4048
 title: "`cla-check` merge_group arm has no retry — a transient `gh api POST .../statuses/` failure ejects the PR on a non-verdict step"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

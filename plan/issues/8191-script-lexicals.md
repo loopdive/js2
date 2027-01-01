@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: implementation
 area: ir
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 # 2026-12-20 Reuse the declaration store and TDZ flag in the existing lowerer,
 # and select the JS carrier where the resolver chooses lexical string storage.

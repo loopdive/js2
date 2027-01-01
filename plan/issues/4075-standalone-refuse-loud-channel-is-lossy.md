@@ -2,7 +2,7 @@
 id: 4075
 title: "The standalone refuse-loud channel is LOSSY — a non-`sticky` reportError is discarded by rollbackSpeculative and silently becomes a wrong answer"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

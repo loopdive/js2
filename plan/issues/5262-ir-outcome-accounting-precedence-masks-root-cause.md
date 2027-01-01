@@ -3,7 +3,7 @@ id: 5262
 title: "R2 body-emission accounting OVERWRITES the root-cause outcome code — an injected internal throw is reported as `body-emission-evidence`, not `unexpected-internal-throw` (5 tests skipped in issue-3519)"
 status: done
 completed: 2026-09-03
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-09-03
 priority: high

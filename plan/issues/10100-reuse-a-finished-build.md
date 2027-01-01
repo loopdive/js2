@@ -2,7 +2,7 @@
 id: 10100
 title: "A build whose program did not change is answered from --cache-dir"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

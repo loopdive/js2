@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bug
 area: website
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [10099, 10145, 10066, 10108]
 ---
 

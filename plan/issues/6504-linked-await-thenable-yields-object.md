@@ -2,7 +2,7 @@
 id: 6504
 title: "Linked lane: `await thenable` yields the thenable instead of its resolved value — and pre-#6492-r6 the resulting failure was reported as a PASS"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-18
 updated: 2026-12-25
 priority: high

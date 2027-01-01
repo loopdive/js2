@@ -2,7 +2,7 @@
 id: 9689
 title: "Node's own `crypto` in a WASI command: hashes, codes, derived keys and random values"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

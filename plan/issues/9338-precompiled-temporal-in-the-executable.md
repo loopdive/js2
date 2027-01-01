@@ -12,7 +12,7 @@ task_type: feature
 area: cli
 language_feature: temporal
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [9316, 8759, 8635, 9188]
 ---
 

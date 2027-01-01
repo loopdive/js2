@@ -13,7 +13,7 @@ task_type: feature
 area: compiler
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [8077, 8076, 4579]
 # 2026-12-17 (#8082): binary.ts gains the relocation seam (5-byte padded index

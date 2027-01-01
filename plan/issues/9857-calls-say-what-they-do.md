@@ -2,7 +2,7 @@
 id: 9857
 title: "Calls say what they do: the effects of each function reach its callers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

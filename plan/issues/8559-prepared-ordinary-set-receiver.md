@@ -2,7 +2,7 @@
 id: 8559
 title: "IR path: OrdinarySet with a Receiver other than the object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

@@ -11,7 +11,7 @@ feasibility: medium
 task_type: infrastructure
 area: ir
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 9357
 related: [9357, 9668, 9811, 9840]
 ---

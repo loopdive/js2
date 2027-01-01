@@ -13,7 +13,7 @@ task_type: bugfix
 area: ci, test262
 language_feature: n/a
 goal: test-infrastructure
-sprint: current
+sprint: 79
 related: [7551, 7537, 3639, 8277]
 assignee: "ttraenkler/claude-es5"
 ---

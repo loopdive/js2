@@ -14,7 +14,7 @@ task_type: bugfix
 area: host-interop
 language_feature: node-builtins
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9510, 10778]
 ---
 

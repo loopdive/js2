@@ -2,7 +2,7 @@
 id: 10910
 title: Reuse matching instrumented LLVM units without reusing training data
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

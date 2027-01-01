@@ -2,7 +2,7 @@
 id: 4142
 title: "auto-park bot reports a false batched-merge-group membership list — it enumerates the whole compare range, so a PR branch's merged-in main commits and issue references are parsed as co-member PRs"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-03
 updated: 2026-08-03
 priority: high

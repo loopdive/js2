@@ -4,7 +4,7 @@ title: "IR: `Object.getOwnPropertyDescriptor(<Builtin>.prototype, \"m\")` via a 
 status: done
 completed: 2026-11-08
 pr: 7167
-sprint: current
+sprint: 79
 created: 2026-11-07
 updated: 2026-11-07
 priority: high

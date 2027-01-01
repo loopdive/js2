@@ -3,7 +3,7 @@ id: 4126
 title: "MISCOMPILE: an OWN function-valued field called through a parameter returns null, even though the property is present — dynamic call bridge, not the escape gate"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-25
 priority: high

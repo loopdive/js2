@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: Map, Set
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7933, 8585, 8863]
 ---
 

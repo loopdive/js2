@@ -19,6 +19,7 @@
          resolves, and early so the inline page scripts below call
          window.t262ViewState synchronously. -->
     <script src="./components/t262-view-state.js"></script>
+    <script src="./components/t262-target-donuts.js"></script>
     <title>JS² — Ahead-of-time JavaScript to WebAssembly compiler</title>
     <meta
       name="description"
@@ -252,7 +253,7 @@
       }
 
       /* Below the navigation while the benchmarks scroll by. */
-      benchmark-targets {
+      benchmark-engine {
         position: sticky;
         top: 76px;
         z-index: 10;
@@ -271,6 +272,19 @@
         .edition-chart {
           grid-column: span 1;
         }
+      }
+
+      /* Several targets need the whole width for their donuts. */
+      .conformance-diagrams:has(.several) {
+        grid-template-columns: 1fr;
+        text-align: center;
+      }
+      .conformance-diagrams:has(.several) .feat-filter {
+        justify-content: center;
+      }
+      .conformance-diagrams:has(.several) .conformance-trend {
+        max-width: 720px;
+        margin: 0 auto;
       }
 
       @media (max-width: 720px) {
@@ -331,65 +345,6 @@
       }
       .feat-toggle input {
         accent-color: var(--fg-soft);
-      }
-      /* WasmGC, linear memory or native, filled by t262ViewState.renderBackendSwitch. */
-      .backend-switch {
-        display: flex;
-        width: fit-content;
-        gap: 4px;
-        margin: 2.5rem auto 2rem;
-        padding: 4px;
-        border: 1px solid var(--line-strong);
-        border-radius: 10px;
-        font-family: var(--mono);
-        font-size: 12px;
-        text-align: center;
-      }
-      .backend-switch a {
-        padding: 8px 16px;
-        border-radius: 7px;
-        color: var(--fg-faint);
-        text-decoration: none;
-      }
-      .backend-switch a:hover,
-      .backend-switch a[aria-current] {
-        color: var(--fg);
-      }
-      .backend-switch a[aria-current] {
-        background: var(--surface-hover);
-      }
-      .backend-switch span {
-        display: block;
-        font-size: 10px;
-        opacity: 0.7;
-      }
-      .conformance-unavailable {
-        min-height: 360px;
-        display: grid;
-        place-items: center;
-        max-width: 380px;
-        margin: 0 auto;
-        text-align: center;
-        color: var(--fg-faint);
-      }
-      .conformance-unavailable-value {
-        font-size: 2rem;
-        font-weight: 800;
-        color: var(--fg);
-        margin-bottom: 8px;
-      }
-      .conformance-unavailable-title {
-        font-family: var(--mono);
-        font-size: 12px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: var(--fg-soft);
-      }
-      .conformance-unavailable-copy {
-        max-width: 280px;
-        margin-top: 10px;
-        font-size: 13px;
-        line-height: 1.55;
       }
       .feat-tables.strict-only .feat-row[data-sloppy] {
         display: none;
@@ -1019,19 +974,32 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">Replace a built-in such as <code>push</code></th>
+                <th scope="row">
+                  Replace a built-in such as
+                  <code>push</code>
+                </th>
                 <td>Your code uses the replacement</td>
                 <td>Changes only its own copy</td>
               </tr>
               <tr>
-                <th scope="row">Add to <code>Object.prototype</code></th>
+                <th scope="row">
+                  Add to
+                  <code>Object.prototype</code>
+                </th>
                 <td>Shows up in your objects</td>
                 <td>Shows up only in its own</td>
               </tr>
               <tr>
-                <th scope="row">Send data with <code>fetch</code></th>
+                <th scope="row">
+                  Send data with
+                  <code>fetch</code>
+                </th>
                 <td>Can call it</td>
-                <td>Has no <code>fetch</code> unless you pass one in</td>
+                <td>
+                  Has no
+                  <code>fetch</code>
+                  unless you pass one in
+                </td>
               </tr>
               <tr>
                 <th scope="row">Return a wrong result</th>
@@ -1073,7 +1041,6 @@
             <a class="btn-outline" href="#wasi-compatibility">WASI</a>
           </div>
         </div>
-        <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
         <div class="conformance-diagrams">
           <div class="diagram-panel">
             <div id="conformance-donut-slot"></div>
@@ -3021,6 +2988,27 @@ match (value) {
 
       <hr class="divider" />
 
+      <section class="section-pad" id="npm-compatibility">
+        <div class="intro">
+          <h2>npm packages.</h2>
+          <p>
+            js2 compiles packages as published on npm and runs their own tests against the result. These are the most
+            popular ones we test, with their speed relative to Node.js.
+          </p>
+        </div>
+        <npm-compat-chart
+          src="./benchmarks/results/npm-compat.json"
+          parents-src="./npm-package-parents.json"
+          view="summary"
+          limit="8"
+        ></npm-compat-chart>
+        <div class="compatibility-report-actions">
+          <a class="btn-outline" href="./npm-compat.html">All tested packages</a>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="node-compatibility">
         <div class="intro">
           <h2>Node.js compatibility.</h2>
@@ -3236,7 +3224,7 @@ match (value) {
             memory, or to a native executable. LLVM optimizes the last two.
           </p>
         </div>
-        <benchmark-targets></benchmark-targets>
+        <benchmark-engine></benchmark-engine>
 
         <div class="speed-groups">
           <article id="acorn-speed">
@@ -3664,22 +3652,22 @@ document.querySelector("#account"); // null
     <script type="module" src="./components/t262-charts.js"></script>
     <script type="module" src="./components/benchmark-speeds.js"></script>
     <script src="./components/trend-chart.js"></script>
+    <script type="module" src="./components/npm-compat-chart.js"></script>
     <script type="module" src="./components/node-module-rates.js"></script>
     <script type="module" src="./components/node-test-results.js"></script>
     <script type="module" src="./components/t262-conformance-trend.js"></script>
 
     <script>
-      // Every figure below belongs to the selected backend (#9212). Until its
-      // measurement arrives a feature row says "not measured", not the static
+      // Every figure below belongs to the targets the visitor looks at (#11021). Until
+      // their measurement arrives a feature row says "not measured", not the static
       // badge an author once gave it.
-      window.t262ViewState.renderBackendSwitch(document.getElementById("backend-switch"), "#goals");
-      const BACKEND = window.t262ViewState.BACKENDS[window.t262ViewState.read().backend];
+      window.t262ViewState.onTargetChange(() => location.reload());
       const markRowUnmeasured = (row) => {
         const badge = row.querySelector(".feat-badge");
         if (!badge) return;
         badge.className = "feat-badge nodata";
         badge.textContent = "–";
-        badge.title = `Not measured yet for ${BACKEND.label}.`;
+        badge.title = "Not measured yet.";
         row.dataset.noT262Data = "";
       };
       document.querySelectorAll(".feat-row").forEach(markRowUnmeasured);
@@ -3760,8 +3748,14 @@ document.querySelector("#account"); // null
         let pending;
         return () => {
           pending ??= (async () => {
-            const editions = await window.t262ViewState.fetchData(EDITIONS_URL, "editions");
-            if (!Array.isArray(editions) || editions.length === 0) throw new Error("edition data unavailable");
+            const { fetchShown, lowestOf } = window.t262ViewState;
+            const rows = (await fetchShown(EDITIONS_URL, "editions")).flatMap(({ label, data }) =>
+              data.map((edition) => ({ ...edition, label })),
+            );
+            if (rows.length === 0) throw new Error("edition data unavailable");
+            const editions = [...new Set(rows.map(({ edition }) => edition))].map((name) =>
+              lowestOf(rows.filter(({ edition }) => edition === name)),
+            );
             const named = (matches) => editions.find((edition) => matches(String(edition?.edition || ""))) ?? null;
             const editionList = editions
               .filter((edition) => isEditionScope(String(edition?.edition || "")))
@@ -3796,78 +3790,37 @@ document.querySelector("#account"); // null
         const linkReport = () => (reportLink.href = t262ViewState.linkTo("./benchmarks/report.html"));
         linkReport();
 
-        const showUnmeasured = (caption, detail) => {
-          donutSlot.innerHTML = `
-            <div class="conformance-unavailable" role="status" aria-live="polite">
-              <div>
-                <div class="conformance-unavailable-value">Not measured yet</div>
-                <div class="conformance-unavailable-title">${caption}</div>
-                <div class="conformance-unavailable-copy">${detail}</div>
-              </div>
-            </div>
-          `;
-        };
-        showUnmeasured(BACKEND.label, "Loading the latest measurement…");
-
-        const normalizeSummary = (summary) => {
-          const count = (key) => Number(summary[key] ?? 0);
-          const ce = count("ce") || count("compile_error") + count("compile_timeout");
-          return { pass: count("pass"), fail: count("fail"), ce, skip: count("skip"), total: count("total") };
-        };
-        const renderDonut = (summary, caption) => {
-          let donut = donutSlot.querySelector("t262-donut");
-          if (!donut) {
-            donut = document.createElement("t262-donut");
-            donut.setAttribute("style", "--t262-bg: var(--bg, #060a14)");
-            donutSlot.replaceChildren(donut);
-          }
-          for (const [name, value] of Object.entries(summary)) donut.setAttribute(name, String(value));
-          donut.setAttribute("caption-main", caption);
-          donut.setAttribute("caption-sub", `${strictToggle.checked ? "strict mode, " : ""}${BACKEND.label}`);
-        };
-
+        const donuts = window.t262TargetDonuts(donutSlot, "./benchmarks/results/");
         // The slider reports missing edition data by itself. It loads after the
         // listener below is in place, so that no scope is missed.
         const loadTimeline = () => editionTimeline.setAttribute("src", EDITIONS_URL);
 
-        let report;
-        try {
-          report = await t262ViewState.fetchData("./benchmarks/results/test262-standalone-report.json");
-        } catch {
-          showUnmeasured(BACKEND.label, "Its Test262 results appear here after the first complete run.");
+        let selection = { scope: "overall" };
+        window.updateConformanceDonut = () => {
+          const { scope, scopeMap, captionMain } = selection;
+          const { editions, captionMain: caption = captionMain } = scopeMap?.get(scope) ?? {};
+          donuts.show({
+            all: scope === "overall+proposal",
+            editions: scope === "overall" ? null : editions,
+            caption: scope === "overall" ? "ECMAScript" : caption,
+            strict: strictToggle.checked,
+          });
+        };
+        window.updateConformanceDonut();
+
+        const measured = await donuts.loaded;
+        if (measured.length === 0) {
           loadTimeline();
           return;
         }
         // The report page carries the full provenance; a visitor here needs the date and the commit.
-        provenance.textContent = `Measured ${String(report.timestamp).slice(0, 10)} at commit ${String(report.baseline_sha).slice(0, 9)}.`;
+        const runs = measured.map(({ label, report }) => ({
+          label,
+          run: `${String(report.timestamp).slice(0, 10)} at commit ${String(report.baseline_sha).slice(0, 9)}`,
+        }));
+        const oneRun = new Set(runs.map(({ run }) => run)).size === 1;
+        provenance.textContent = `Measured ${oneRun ? runs[0].run : runs.map(({ label, run }) => `${label} ${run}`).join(", ")}.`;
         provenance.hidden = false;
-
-        const overall = normalizeSummary(report.summary);
-        const strict = normalizeSummary(report.strict_summary);
-        const allTests = normalizeSummary(report.full_summary);
-        // The run measures strict mode for the whole corpus only; an edition's
-        // strict figure is scaled by the ratio of the two.
-        const strictShare = (summary) => {
-          const scaled = Object.fromEntries(
-            ["pass", "fail", "ce", "skip"].map((key) => [
-              key,
-              Math.round(summary[key] * (overall[key] > 0 ? Math.min(1, strict[key] / overall[key]) : 1)),
-            ]),
-          );
-          return { ...scaled, total: scaled.pass + scaled.fail + scaled.ce + scaled.skip };
-        };
-
-        const summaryAt = ({ scope, scopeMap, captionMain }) => {
-          if (scope === "overall") return [strictToggle.checked ? strict : overall, "ECMAScript"];
-          const [summary, caption] =
-            scope === "overall+proposal"
-              ? [allTests, captionMain]
-              : [normalizeSummary(scopeMap.get(scope).summary), scopeMap.get(scope).captionMain];
-          return [strictToggle.checked ? strictShare(summary) : summary, caption];
-        };
-        let selection = { scope: "overall" };
-        window.updateConformanceDonut = () => renderDonut(...summaryAt(selection));
-        window.updateConformanceDonut();
 
         let incomingApplied = false;
         editionTimeline.addEventListener("edition-change", ({ detail }) => {
@@ -3889,7 +3842,8 @@ document.querySelector("#account"); // null
           const known = incomingEdition === "overall+proposal" || detail.scopeMap?.has(incomingEdition);
           if (known && incomingEdition !== detail.scope) editionTimeline.value = incomingEdition;
         });
-        editionTimeline.toggleAttribute("show-all-stop", allTests.total !== overall.total);
+        const [{ report }] = measured;
+        editionTimeline.toggleAttribute("show-all-stop", report.full_summary.total !== report.summary.total);
         if (report.timestamp) editionTimeline.setAttribute("reference-timestamp", report.timestamp);
         loadTimeline();
       })();
@@ -4194,7 +4148,7 @@ document.querySelector("#account"); // null
               if (count instanceof HTMLElement) {
                 count.textContent = isLegacyResidue
                   ? `${bucket.total.toLocaleString()} unmarked files`
-                  : `${bucket.pass.toLocaleString()} / ${bucket.total.toLocaleString()}`;
+                  : bucket.countText;
                 count.title = isLegacyResidue ? residueTitle : title;
               }
               bar.title = isLegacyResidue ? residueTitle : title;
@@ -4253,17 +4207,13 @@ document.querySelector("#account"); // null
           return (s || "").replace(/\s+/g, " ").trim();
         };
 
-        // Written by generate-editions.ts next to the measurement. A backend
-        // without the file keeps its rows unmeasured: no other lane's counts
+        // Written by generate-editions.ts next to the measurement. Without a file
+        // for the chosen target the rows stay unmeasured: no other lane's counts
         // may stand in for it (#4362).
         const fetchFeatures = async () => {
-          try {
-            const url = "./benchmarks/results/feature-examples-standalone.json";
-            const { features } = await window.t262ViewState.fetchData(url);
-            return Array.isArray(features) ? features : [];
-          } catch {
-            return [];
-          }
+          const url = "./benchmarks/results/feature-examples-standalone.json";
+          const results = await window.t262ViewState.fetchShown(url, "features");
+          return results.flatMap(({ label, data }) => data.map((feature) => ({ ...feature, label })));
         };
 
         const toneFor = (ratio) => {
@@ -4280,18 +4230,20 @@ document.querySelector("#account"); // null
 
         const byName = new Map();
         for (const feature of await fetchFeatures()) {
-          if (typeof feature?.name === "string") byName.set(decodeEntities(feature.name), feature);
+          if (typeof feature?.name !== "string") continue;
+          const name = decodeEntities(feature.name);
+          const counts = { ...feature, pass: Number(feature.passCount ?? 0), total: Number(feature.totalCount ?? 0) };
+          byName.set(name, [...(byName.get(name) ?? []), counts]);
         }
 
         for (const row of document.querySelectorAll(".feat-row")) {
           const nameEl = row.querySelector(".feat-name");
           const name = decodeEntities(nameEl?.textContent);
-          const feature = byName.get(name);
-          if (!feature) continue;
+          if (!byName.has(name)) continue;
+          const feature = window.t262ViewState.lowestOf(byName.get(name));
 
           const paths = Array.isArray(feature.testCategories) ? feature.testCategories.filter(Boolean) : [];
-          const pass = Number(feature.passCount ?? 0);
-          const total = Number(feature.totalCount ?? 0);
+          const { pass, total, countText } = feature;
           const badge = row.querySelector(".feat-badge");
           const append = (parent, tag, className, text) => {
             const node = document.createElement(tag);
@@ -4314,13 +4266,13 @@ document.querySelector("#account"); // null
             if (badge) {
               badge.className = `feat-badge ${cls}`;
               badge.textContent = glyph;
-              badge.title = `Test262 pass rate for ${name}: ${pass}/${total} (${Math.round(ratio * 100)}%)`;
+              badge.title = `Test262 pass rate for ${name}: ${countText} (${Math.round(ratio * 100)}%)`;
               // An explicit percentage below 95%: "not everything passes yet",
               // even on green rows.
               if (ratio < 0.95)
                 append(badge, "span", "feat-badge-pct", `${Math.round(ratio * 100)}%`).dataset.tone = tone;
             }
-            append(nameEl, "span", "feat-row-counts feature-test-count", `${pass} / ${total}`).dataset.tone = tone;
+            append(nameEl, "span", "feat-row-counts feature-test-count", countText).dataset.tone = tone;
 
             // Edition spread. The row sits under the section its
             // FEATURE belongs to, but it is scored by the tests its paths

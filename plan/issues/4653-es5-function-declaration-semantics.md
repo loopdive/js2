@@ -3,7 +3,7 @@ id: 4653
 title: "ES5 standalone: language/statements/function residual — 12 rows across arguments.callee identity, named-function-expression scope, property-vs-declaration shadowing, and a null-pointer in __module_init"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-25
 priority: high

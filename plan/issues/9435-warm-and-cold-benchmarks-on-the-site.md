@@ -2,7 +2,7 @@
 id: 9435
 title: "The homepage sums up the benchmarks, the benchmark page shows all of them, both warm and cold"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

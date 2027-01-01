@@ -2,7 +2,7 @@
 id: 3159
 title: "Self-hosted stdlib, array family slice 1: timsort kernels as TS source through our own IR pipeline"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-12
 updated: 2026-07-12
 priority: high

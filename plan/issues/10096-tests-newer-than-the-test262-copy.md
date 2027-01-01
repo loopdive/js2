@@ -2,7 +2,7 @@
 id: 10096
 title: "Pass the tests that are newer than js2's copy of test262, and move the copy"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: high

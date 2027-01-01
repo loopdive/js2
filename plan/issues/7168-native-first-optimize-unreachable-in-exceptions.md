@@ -2,7 +2,7 @@
 id: 7168
 title: "Optimized exception code traps `unreachable` on Node 22: Binaryen types a try_table `(result (ref extern))`, which V8 12.4 mis-executes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-26
 updated: 2026-10-26
 completed: 2026-10-26

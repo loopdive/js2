@@ -3,7 +3,7 @@ id: 4057
 title: "LEVER 5 — `instanceof` leaks `env::__instanceof_check` in standalone: mechanism CONFIRMED, sizing RE-MEASURED (59 sole-import records, 10 in ES5 goal scope — not ~94), and NOT an S"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-02
 updated: 2026-12-25
 priority: medium

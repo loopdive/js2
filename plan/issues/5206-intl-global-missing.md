@@ -4,7 +4,7 @@ title: "Intl is not provided at all — `Intl.DateTimeFormat` throws; eighth Tem
 status: done
 completed: 2026-08-29
 assignee: ttraenkler/opus-dev-5206
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: standalone-gap

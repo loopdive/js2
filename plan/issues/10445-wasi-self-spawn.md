@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [10123, 10263, 10434, 10440]
 # The generated inventory records the WASI binding and environment setup.
 loc-budget-allow:

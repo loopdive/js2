@@ -2,7 +2,7 @@
 id: 4186
 title: "IR/legacy SIGNATURE split-brain on standalone implicit-any object params: lattice types acorn's `options` as a shape struct while legacy's `lowerParamType` deliberately refuses `__anon_*` — every such claim demotes at the typeIdx parity guard"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-06
 updated: 2026-12-25
 priority: high

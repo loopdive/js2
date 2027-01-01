@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9491, 9550]
 import-cycles-allow:
   - frontend->ir: 59 # 2026-12-27 (#9882): four new files of the Python frontend use the IR's vocabulary, as the others do; nothing in src/ir imports a frontend

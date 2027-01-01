@@ -3,7 +3,7 @@ id: 6992
 title: "codegen+ir: outer-write detection for closure captures only recognises `x = …`, compound assignment and `++/--` — writes via destructuring, `for (x of …)`, `for (x in …)` and `var` redeclaration leave the capture by-value, so the closure reads a stale snapshot (legacy `planClosureCaptures.collectOuterWrites` and the IR twin `ir/closure-captures.ts`)"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

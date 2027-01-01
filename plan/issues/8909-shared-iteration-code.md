@@ -14,7 +14,7 @@ task_type: refactor
 area: ir
 language_feature: iteration
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8097, 8316, 8337, 8908]
 ---
 

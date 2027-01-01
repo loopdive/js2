@@ -3,7 +3,7 @@ id: 7292
 title: "IR module-init: script-var array-literal storage (`var values = [2, 1, 3]`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-12-25
 priority: medium

@@ -2,7 +2,7 @@
 id: 10963
 title: Size complete built-in argument lists at the call site
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

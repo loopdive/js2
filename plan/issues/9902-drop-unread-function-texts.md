@@ -2,7 +2,7 @@
 id: 9902
 title: "The source text of a function is kept only if a function object of it can become text"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

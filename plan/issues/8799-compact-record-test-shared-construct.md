@@ -8,7 +8,7 @@ updated: 2026-12-23
 completed: 2026-12-23
 priority: high
 horizon: s
-sprint: current
+sprint: 79
 feasibility: easy
 task_type: test
 area: ir

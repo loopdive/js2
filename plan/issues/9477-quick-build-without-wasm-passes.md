@@ -11,7 +11,7 @@ feasibility: easy
 task_type: performance
 area: ir, backend
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 8538
 related: [9027, 9354, 9465]
 ---

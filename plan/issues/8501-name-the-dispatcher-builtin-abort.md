@@ -9,7 +9,7 @@ priority: medium
 feasibility: easy
 reasoning_effort: medium
 horizon: s
-sprint: Current
+sprint: 79
 task_type: bugfix
 area: ir
 goal: ir-full-coverage

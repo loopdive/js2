@@ -3,7 +3,7 @@ id: 5347
 title: "Object.getPrototypeOf on a COMPILED class instance answers Object.prototype — redux isAction 0/1, plus the `vm` gap and a compiler hang, from #5325's residuals"
 status: done
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

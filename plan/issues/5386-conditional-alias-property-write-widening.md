@@ -4,7 +4,7 @@ title: "Preserve property type changes through conditional object aliases"
 status: done
 completed: 2026-09-08
 pr: 5746
-sprint: current
+sprint: 79
 created: 2026-09-08
 updated: 2026-09-08
 priority: high

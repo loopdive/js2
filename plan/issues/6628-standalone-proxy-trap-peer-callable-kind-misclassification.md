@@ -2,7 +2,7 @@
 id: 6628
 title: "standalone: `__apply_closure`'s #6420 peer-callable-kind front-guard misclassifies a LOCAL closure as peer-owned under `canonicalRuntimeTypes`, hijacking a purely local Proxy trap invocation through a linked provider's own apply terminal — real, independently-verified fix, but does NOT close #5383's `Proxy get trap is not callable` bucket (a second, deeper cross-module mechanism blocks it)"
 status: done
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 feasibility: hard

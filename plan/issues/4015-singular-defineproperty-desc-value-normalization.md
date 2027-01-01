@@ -3,7 +3,7 @@ id: 4015
 title: "The singular __defineProperty_desc still has the undefined->null `value` bug fixed in the plural — needs its own measurement first"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: medium

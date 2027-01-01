@@ -2,7 +2,7 @@
 id: 10343
 title: "Fail the library build on declaration errors and clear the TypeScript 5 diagnostics"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

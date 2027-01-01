@@ -2,7 +2,7 @@
 id: 6851
 title: "npm-compat: jsdom/webpack still show 'package entry did not produce a runnable Wasm module' — their measure job OOMs in the unbounded native-first lane, so the rows are carried forward stale"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

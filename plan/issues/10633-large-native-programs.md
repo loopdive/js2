@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: bugfix
 area: backend
-sprint: current
+sprint: 79
 goal: performance
 related: [10145, 10303, 10626]
 assignee: "codex/astra-llvm-limits"

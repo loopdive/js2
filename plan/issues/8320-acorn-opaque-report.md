@@ -3,7 +3,7 @@ id: 8320
 title: "Keep opaque Acorn parse exceptions in the npm compatibility report"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-21
 updated: 2026-12-25
 priority: medium

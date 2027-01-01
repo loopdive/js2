@@ -3,7 +3,7 @@ id: 4006
 title: "Array length's writable attribute is silently DROPPED ON STORE (both lanes) — sits underneath the defineProperties routing gap"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

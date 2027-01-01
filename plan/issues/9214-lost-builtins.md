@@ -2,7 +2,7 @@
 id: 9214
 title: "Prepared path: built-ins that only the ordinary pipeline still answered"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

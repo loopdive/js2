@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7354]
-sprint: current
+sprint: 79
 ---
 
 # Dispatch Prepared strict equality by operand family

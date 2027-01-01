@@ -3,7 +3,7 @@ id: 8724
 title: "A call like Math.sqrt(4) traps once the program stores into the result of slice() by a computed index"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-25
 priority: high

@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: object-and-array-literals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7928, 7961, 8316, 8401]
 ---
 

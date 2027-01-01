@@ -3,7 +3,7 @@ id: 7005
 title: "standalone: `Array.from(<native generator>)` emits INVALID Wasm (`array.set[2] expected f64, found externref`) when the generator's element carrier is externref (`yield*` of a returning inner generator, `yield` inside catch/finally with a non-numeric fact); `for…of` over the same generator is correct"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-12-25
 priority: medium

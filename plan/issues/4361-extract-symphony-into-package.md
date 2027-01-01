@@ -2,7 +2,7 @@
 id: 4361
 title: "Extract scripts/symphony.mjs (66 KB, untested) into packages/symphony — redo against current main"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-10
 updated: 2026-08-10
 priority: medium

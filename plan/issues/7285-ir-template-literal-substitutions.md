@@ -3,7 +3,7 @@ id: 7285
 title: "IR: template-literal substitutions (`expr-template-substitution-family`)"
 status: done
 completed: 2026-12-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-12-06
 priority: medium

@@ -2,7 +2,7 @@
 id: 2710
 title: "Late-bind module indices (func/global/type) to eliminate the late-index-shift bug class"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-06-26
 updated: 2026-07-04
 priority: high

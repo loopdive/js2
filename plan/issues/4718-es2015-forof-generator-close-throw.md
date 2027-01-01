@@ -18,7 +18,7 @@ func-budget-allow:
 priority: medium
 feasibility: medium
 goal: iterator-protocol
-sprint: current
+sprint: 79
 es_edition: es2015
 language_feature: for-of-generator-close-throw
 task_type: bug

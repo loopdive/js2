@@ -2,7 +2,7 @@
 id: 10904
 title: "JSON.stringify writes numbers and strings straight into its buffer"
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

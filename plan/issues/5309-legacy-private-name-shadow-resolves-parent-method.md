@@ -3,7 +3,7 @@ id: 5309
 title: "Legacy class-body route: a child's callable FIELD is shadowed by the parent's same-named METHOD at call sites (`this.#m()` and `this.m()` alike) — returns 1 where node returns 2"
 status: done
 completed: 2026-09-04
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-04
 priority: medium

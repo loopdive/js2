@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: performance
 area: runtime
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 depends_on: [8377]
 related: [8349, 8377]
 ---

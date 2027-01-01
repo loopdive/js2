@@ -3,7 +3,7 @@ id: 6469
 title: "function-local `var x = 0; x ||= obj` — the mixed-assignment carrier indexes only `=`, so logical assignments never widen the slot"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-12-25
 priority: medium

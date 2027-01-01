@@ -2,7 +2,7 @@
 id: 8891
 title: "IR: a number that is always an integer is computed as an i32"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

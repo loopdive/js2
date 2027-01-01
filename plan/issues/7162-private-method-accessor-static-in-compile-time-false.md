@@ -2,7 +2,7 @@
 id: 7162
 title: "All lanes: `#m in v` for a private method, accessor or static private name is compile-time false for every operand"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 completed: 2026-10-31

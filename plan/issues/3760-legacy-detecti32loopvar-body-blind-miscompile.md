@@ -2,7 +2,7 @@
 id: 3760
 title: "legacy detectI32LoopVar promotes a for-counter without inspecting the loop body — a non-integer assignment to the counter silently truncates and changes the iteration count (wrong answer, not a crash)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-12-22
 completed: 2026-12-22

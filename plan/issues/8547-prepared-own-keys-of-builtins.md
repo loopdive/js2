@@ -11,7 +11,7 @@ feasibility: medium
 task_type: feature
 area: ir
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [4376, 8005, 8138, 8332]
 assignee: "ttraenkler/node-compat"
 ---

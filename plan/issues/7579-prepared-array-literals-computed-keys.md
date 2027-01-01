@@ -3,7 +3,7 @@ id: 7579
 title: "Prepared path: array literals and computed member keys (array PR B)"
 status: done
 completed: 2026-11-29
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-29
 priority: high

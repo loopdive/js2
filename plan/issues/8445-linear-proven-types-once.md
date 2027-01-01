@@ -2,7 +2,7 @@
 id: 8445
 title: "Linear memory tests a proven type only once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

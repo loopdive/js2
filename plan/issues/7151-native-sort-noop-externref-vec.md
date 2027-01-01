@@ -2,7 +2,7 @@
 id: 7151
 title: "Native-first: comparator-less Array.prototype.sort() is a no-op on module-level externref-element arrays"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 completed: 2026-10-25

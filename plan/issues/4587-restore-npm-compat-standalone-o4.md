@@ -10,7 +10,7 @@ reasoning_effort: medium
 task_type: performance
 area: npm-compat, optimizer, standalone
 goal: performance
-sprint: current
+sprint: 79
 depends_on: [4586]
 related: [3781, 4585]
 assignee: ttraenkler/codex

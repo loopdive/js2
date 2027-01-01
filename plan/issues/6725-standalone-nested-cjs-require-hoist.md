@@ -2,7 +2,7 @@
 id: 6725
 title: "standalone: a CommonJS `require(\"Y\")` nested in a function body never enters the compileProject graph — jest's lazy getters throw `require is not defined` at module init"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-09-28
 completed: 2026-09-28

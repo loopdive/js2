@@ -12,7 +12,7 @@ task_type: infrastructure
 area: ci
 language_feature: temporal
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7551, 8759, 8864, 9061]
 ---
 

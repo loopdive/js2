@@ -3,7 +3,7 @@ id: 6855
 title: "standalone: styled-components module init throws TypeError: called value is not a function"
 status: done
 completed: 2026-10-16
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-16
 priority: medium

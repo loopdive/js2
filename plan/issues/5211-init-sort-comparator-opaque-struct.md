@@ -2,7 +2,7 @@
 id: 5211
 title: invokeMethod never callable-wraps struct arguments — a compiled comparator crosses to Array.sort as an opaque struct
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

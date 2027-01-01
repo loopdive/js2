@@ -2,7 +2,7 @@
 id: 7250
 title: "IR: dynamic-carrier locals for propertyHelper.js (isWritable, verifyProperty)"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-05
 updated: 2026-11-05
 priority: high

@@ -2,7 +2,7 @@
 id: 8665
 title: "An element access the IR has proven or tested is not tested again on linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

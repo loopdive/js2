@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 es_edition: proposal
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8894, 9203, 9323]
 ---
 
