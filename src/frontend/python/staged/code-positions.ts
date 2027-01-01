@@ -9,9 +9,10 @@ import { counting } from "./iteration.js";
 import { type Builtin, type CodeObject, int, NONE, tuple } from "./values.js";
 
 const utf8 = new TextEncoder();
+export const utf8Length = (text: string): number => utf8.encode(text).length;
 export function byteOffset(source: string) {
   const lines = source.split("\n");
-  return (p: PythonPosition) => int(utf8.encode((lines[p.line - 1] ?? "").slice(0, p.column - 1)).length);
+  return (p: PythonPosition) => int(utf8Length((lines[p.line - 1] ?? "").slice(0, p.column - 1)));
 }
 
 // AOT operations have their own instruction order. Keep the two-byte code

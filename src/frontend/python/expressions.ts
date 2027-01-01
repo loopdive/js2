@@ -44,6 +44,9 @@ export function endOf(node: Node): PythonPosition | undefined {
 }
 
 export class AstPositions {
+  /** Execution binds imports one at a time. An AST keeps one statement and
+   * the spelling of each alias, even for an explicit "as" of the same name. */
+  readonly imports = new Map<Node, readonly (Node & { name: string; asname?: string })[]>();
   readonly annotations = new Map<Annotation, Expression>();
 }
 
@@ -152,7 +155,7 @@ export class ExpressionParser {
   }
 
   protected mangle(name: string): string {
-    return privateName(this.privateClass, name);
+    return this.ends ? name : privateName(this.privateClass, name);
   }
 
   protected name(): string {
