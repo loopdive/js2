@@ -30,6 +30,7 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { scalarArguments } from "../passes/scalar-arguments.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
+import { callbackVersions } from "../passes/callback-versions.js";
 import { constantArgumentVersions } from "../passes/constant-arguments.js";
 import { guessParameters, type GuessedModule } from "../passes/guess-parameters.js";
 import { wholeNumberVersions } from "../passes/whole-number-versions.js";
@@ -284,10 +285,12 @@ function specializeCalls(functions: IrFunction[], { input, allocations, derived 
 /** `functions` with small ones copied into their callers, without the records and boxes that nobody needs then. */
 function withInlinedCalls(
   functions: readonly IrFunction[],
-  { input, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
+  { input, derived, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
   const copies = !!inlineHeat || hasUnitReferences(functions);
-  const spared = copies && standalone ? spareObjects(functions, allocations) : functions;
+  const direct = copies && standalone ? callbackVersions(functions, allocations) : undefined;
+  for (const unit of direct?.derivedUnits ?? []) derived.add(unit);
+  const spared = direct ? spareObjects(direct.functions, allocations) : functions;
   const inlined = copies
     ? inlineSmall({ ...input.ir, functions: spared }, allocations, {
         rebuild: passes.rebuild,
@@ -298,11 +301,11 @@ function withInlinedCalls(
         integerPredicates: standalone,
       })
     : { functions };
-  assertPreparedIrProgramPopulation({ ...input, ir: { ...input.ir, ...inlined } });
+  assertPreparedIrProgramPopulation({ ...input, derivedUnits: derived.records, ir: { ...input.ir, ...inlined } });
   const bodies = standalone
     ? withoutReplacedBodies(input, exported, functions, inlined.functions, allocations)
     : inlined.functions;
-  const expanded = standalone && copies ? localCallbacks(bodies, allocations) : undefined;
+  const expanded = standalone && copies ? localCallbacks(bodies, allocations, direct?.callbacks) : undefined;
   const queries = new Map(
     functions.flatMap((fn) => (fn.literalFieldQuery ? [[fn.unitId, fn.literalFieldQuery] as const] : [])),
   );

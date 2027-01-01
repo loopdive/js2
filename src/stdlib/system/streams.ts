@@ -72,11 +72,8 @@ export function bytesOf(view: ArrayBufferView): Uint8Array {
 function receive(descriptor: number, length: number): number {
   if (length === 0) return 0;
   shareBytes(Math.min(length, BYTES_SIZE));
-  let error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
-  while (error === ERROR.again) {
-    waitFor(descriptor, READ);
-    error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
-  }
+  let error = 0;
+  while ((error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE)) === ERROR.again) waitFor(descriptor, READ);
   check(error, "read");
   return __js2b_load_word(SIZE);
 }

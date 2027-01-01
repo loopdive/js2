@@ -20,6 +20,7 @@ import { convertIndexes } from "../passes/convert-indexes.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { reuseValues, type IrGvnMode } from "../passes/gvn-core.js";
 import { hoistInvariants } from "../passes/hoist-invariants.js";
+import { numberOfJoins } from "../passes/number-of-joins.js";
 import { projectConversion } from "../passes/project-conversion.js";
 import { repeatComparisons } from "../passes/repeat-comparisons.js";
 import { searchInRuns } from "../passes/search-in-runs.js";
@@ -80,7 +81,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   const validateStep = (fn: IrFunction): IrFunction => (choices.validatesSteps ? validate(fn) : fn);
   /** The number passes, over what `prepare` makes of a function. */
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
-    nativeNumbers ? forwardBoxedNumbers(splitNumbers(splitVariables(prepare(fn)))) : fn;
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(splitVariables(numberOfJoins(prepare(fn))))) : fn;
   /** What is left of functions whose tests are folded: numbers without boxes, and no flags of what they are. */
   const withKnownNumbers = (functions: readonly IrFunction[], unboxBoolean: boolean): readonly IrFunction[] =>
     specializePreparedKindTests(functions, unboxBoolean, unwrapNumbers).map((fn) =>

@@ -12,11 +12,11 @@ const {
   encode,
   encodingOf,
   fitting,
-  utf8At,
   utf8BytesOf,
   utf8LengthOf,
   utf8Of,
 } = library.internalBinding("buffer/text");
+const { utf8At } = library.internalBinding("buffer/utf8-sequence");
 const { compareBytes, indexOfBytes } = library.internalBinding("buffer/search");
 
 /** Numbers of `string_decoder.js`. */

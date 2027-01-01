@@ -24,6 +24,7 @@ export function recordOperations(
           constructible,
           closureLayout: index("js.object.has-source-closure-layout"),
           isOrdinary: index("js.object.is-ordinary-carrier"),
+          isProxy: index("js.object.is-proxy"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(

@@ -74,7 +74,7 @@ import {
 import { expectedFor, placed } from "./places.js";
 import { match } from "./open-types.js";
 import { isMixed, plain } from "./mixed-members.js";
-import { replaced } from "./data-instances.js";
+import { internalDataCall, replaced } from "./data-instances.js";
 import { required, requiredForOperator } from "./operands.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
@@ -512,7 +512,7 @@ function callLibrary(
 ): PythonValue | undefined {
   const { module, definition } = generic;
   if (module.name === COLLECTIONS_MODULE) return classCall(body, generic, at, expected);
-  if (module.name === DATACLASSES_MODULE) {
+  if (module.name === DATACLASSES_MODULE && definition.name !== "asdict") {
     if (definition.name !== "replace") refuse(`${definition.name}() is only supported in front of or in a class`, at);
     return replaced(body, at, (value, type, { name }) => lowerAs(body, value, type, `the field '${name}'`));
   }
@@ -523,6 +523,9 @@ function callLibrary(
   }
   return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, module));
 }
+
+/** What the modules of the library can call that no program can. */
+const INTERNAL_CALLS = [internalDictCall, internalSetCall, internalDequeCall, internalDataCall];
 
 /** Call what `name` means in `module`. */
 function callNamed(
@@ -546,9 +549,10 @@ function callNamed(
       refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
-  const internal =
-    internalDictCall(body, name, at) ?? internalSetCall(body, name, at) ?? internalDequeCall(body, name, at);
-  if (internal) return internal;
+  for (const call of INTERNAL_CALLS) {
+    const internal = call(body, name, at);
+    if (internal) return internal;
+  }
   const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
   if (exception) return objectOf(body, exception, at);
   const iterable = iterableCall(body, name, at);

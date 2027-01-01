@@ -10,59 +10,26 @@
 //
 //   speed-regression-allow:
 //     - richards # <date>: <why>
-import { execFile, execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 
-import { build } from "esbuild";
-
-import { changeSetAllowances, resolveChangeBase } from "../../scripts/lib/change-scope.mjs";
+import { changeSetAllowances } from "../../scripts/lib/change-scope.mjs";
 import { ensureOctaneSources, REPO_ROOT } from "../octane/fetch.mjs";
 import { missingSources, selectPrograms } from "./programs.mjs";
 import { compare, readTimes, reason, retry } from "./compare.mjs";
+import { bundleCompilers, child, requireBase } from "./compilers.mjs";
 import { allowedPrograms, report } from "./verdict.mjs";
 
-const run = promisify(execFile);
 const OUT = join(REPO_ROOT, ".tmp", "speed-guard");
 const COMPILE_TIMEOUT_MS = 5 * 60 * 1000;
 const TIME_TIMEOUT_MS = 2 * 60 * 1000;
 
 const { values } = parseArgs({ options: { base: { type: "string" }, only: { type: "string", multiple: true } } });
 
-async function child(script, args, timeout) {
-  const { stdout } = await run(
-    process.execPath,
-    ["--max-old-space-size=3072", join(import.meta.dirname, script), ...args],
-    { timeout },
-  );
-  return stdout;
-}
-
-/** Bundle the compiler of one source tree. The bundle lies beside `src/`, like scripts/compiler-bundle.mjs does. */
-async function bundleCompiler(tree, name) {
-  const outfile = join(OUT, name, "scripts", "compiler.mjs");
-  await build({
-    entryPoints: [join(tree, "src/test262/test262-prepared-entry.ts")],
-    outfile,
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    external: ["typescript", "binaryen", "typescript7", "typescript7/*"],
-    logLevel: "error",
-  });
-  return outfile;
-}
-
-/** Unpack `src/` of the base commit. */
-function baseTree(base) {
-  const tree = join(OUT, "base");
-  const archive = execFileSync("git", ["archive", base, "src"], { cwd: REPO_ROOT, maxBuffer: 2 ** 30 });
-  execFileSync("tar", ["-x", "-C", tree], { input: archive });
-  return tree;
-}
+const guardChild = (script, args, timeout) => child(join(import.meta.dirname, script), args, { timeout });
 
 /** Compile every program with both compilers, one process per core. Returns `compiled(program, tree)`. */
 async function compileAll(programs, compilers) {
@@ -72,7 +39,7 @@ async function compileAll(programs, compilers) {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const wasm = join(OUT, job.tree, `${job.program.name}.wasm`);
       const outcome = await retry(() =>
-        child("compile.mjs", [compilers[job.tree], job.program.name, wasm], COMPILE_TIMEOUT_MS),
+        guardChild("compile.mjs", [compilers[job.tree], job.program.name, wasm], COMPILE_TIMEOUT_MS),
       ).then(
         () => ({ wasm }),
         (error) => ({ error: reason(error) }),
@@ -98,21 +65,15 @@ async function unavailableSources(programs) {
 
 async function main() {
   const programs = selectPrograms(values.only?.join(","));
-  const base = values.base ?? resolveChangeBase(REPO_ROOT).base;
-  if (!base) throw new Error("no base commit to compare with, pass --base <commit>");
+  const base = requireBase(values.base);
   const missing = await unavailableSources(programs);
   const available = programs.filter(({ name }) => !missing.has(name));
   const results = [];
   if (available.length) {
-    rmSync(OUT, { recursive: true, force: true });
-    mkdirSync(join(OUT, "base"), { recursive: true });
-    const compiled = await compileAll(available, {
-      base: await bundleCompiler(baseTree(base), "base"),
-      head: await bundleCompiler(REPO_ROOT, "head"),
-    });
+    const compiled = await compileAll(available, await bundleCompilers(base, OUT));
     for (const program of available) {
       const time = (...builds) =>
-        readTimes(() => child("time.mjs", [program.name, ...builds], TIME_TIMEOUT_MS), builds.length);
+        readTimes(() => guardChild("time.mjs", [program.name, ...builds], TIME_TIMEOUT_MS), builds.length);
       results.push(await compare(program.name, compiled(program, "base"), compiled(program, "head"), time));
     }
   }
