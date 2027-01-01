@@ -47,7 +47,7 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
-import { fileOfSamePackage, pathReadBeside } from "./package-data.js";
+import { fileOfSamePackage, guestBeside, pathReadBeside } from "./package-data.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -210,8 +210,7 @@ class CjsLoaderGraph {
     const target = fileOfSamePackage(filePath, relative, this.canonicalize);
     const text = target && readText(target);
     // Private files hold text. The replacement character stands for bytes that are none.
-    if (text !== undefined && !text.includes("\uFFFD"))
-      this.packageData[path.posix.resolve(path.posix.dirname(filename), relative)] = text;
+    if (text !== undefined && !text.includes("\uFFFD")) this.packageData[guestBeside(filename, relative)] = text;
   }
 
   /** The paths a file reads once the dependencies have names: only a file of the program has one (#10792). */
@@ -219,8 +218,15 @@ class CjsLoaderGraph {
     const local = this.guestPaths?.(filePath);
     const filename = local?.filename ?? names.get(filePath);
     if (filename === undefined) return undefined;
-    const resolve = (specifier: string) =>
-      local?.resolve(specifier) ?? names.get(this.resolver.resolveRequire(specifier, filePath) ?? "");
+    const resolve = (specifier: string) => {
+      const known = local?.resolve(specifier);
+      const target = known === undefined ? this.resolver.resolveRequire(specifier, filePath) : null;
+      if (target === null) return known;
+      // A file of the same package has its name beside this one, also where nothing loads it.
+      const beside = path.relative(path.dirname(filePath), target);
+      const isOfPackage = fileOfSamePackage(filePath, beside, this.canonicalize) !== undefined;
+      return names.get(target) ?? (isOfPackage ? guestBeside(filename, beside) : undefined);
+    };
     return { filename, resolve };
   }
 

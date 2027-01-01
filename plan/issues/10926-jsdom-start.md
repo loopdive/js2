@@ -34,3 +34,5 @@ the parts that the compatibility page tests: undici 8.9 and the window read name
 - jsdom reads `browser/default-stylesheet.css` beside its code when it loads. With `privateFs` the graph now takes such
   text files of installed packages into the private filesystem (`src/resolve/package-data.ts`): a constant path from
   `__dirname` in a call of `readFileSync` or `readFile`, inside the same package. Files of the program itself stay out.
+- `require.resolve("./xhr-sync-worker.js")` in jsdom names a file that no module loads; it ended the program. A file of
+  the same package now has its name beside the asking one (`CjsLoaderGraph.dependentPaths`), without being loaded.

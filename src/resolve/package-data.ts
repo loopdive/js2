@@ -38,3 +38,7 @@ export function fileOfSamePackage(
     owner && file.slice(0, file.lastIndexOf(path.join("node_modules", owner)) + "node_modules/".length + owner.length);
   return root && target.startsWith(root + path.sep) && canonicalize(target) === target ? target : undefined;
 }
+
+/** The name that the program has for the file at `relative` from the one it knows as `filename`. */
+export const guestBeside = (filename: string, relative: string): string =>
+  path.posix.resolve(path.posix.dirname(filename), relative.split(path.sep).join("/"));
