@@ -176,6 +176,24 @@ export class Functions {
     return activation;
   }
 
+  /** (#10944) The same as `#run`, apart for each of the objects in `self` that the analysis tells apart. */
+  #runOnEach(fn: FunctionNode, self: Known, args: Arguments, caller?: Context): Known {
+    const run = (each: Known): Known => this.#run(fn, each, args);
+    return this.flow.receivers?.run(fn, { self, args, caller }, run) ?? run(self);
+  }
+
+  /** What the class does for each object that it makes, besides its constructor; `own` has them for `this`. */
+  onInstances(node: ts.ClassLikeDeclaration, run: (instances: Known, own: Activation) => void): void {
+    const { self } = this.activation(node);
+    const runOn = (instances: Known): Known => {
+      const own = this.activation(node);
+      own.self.add(instances);
+      run(instances, own);
+      return NONE;
+    };
+    if (!this.flow.receivers?.run(node, { self, args: { listed: [] } }, runOn)) runOn(self);
+  }
+
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
     const { builtIns } = this.flow;
     const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
@@ -208,8 +226,10 @@ export class Functions {
     this.#callers.set(fn, callers);
     const call = (self: Known, args: Arguments, at: ts.Node): Known => {
       callers.add(at);
-      const context = (this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined) ?? around;
-      return contexts.within(context, () => this.#run(fn, self, args));
+      const context = this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined;
+      if (context) return contexts.within(context, () => this.#run(fn, self, args));
+      const caller = contexts.current;
+      return contexts.within(around, () => this.#runOnEach(fn, self, args, caller));
     };
     const { parameters, body } = fn;
     const start: Start = { parameters, body };
@@ -232,8 +252,8 @@ export class Functions {
     const around = contexts.at(node);
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
       this.enter(node, self, { listed: [] });
-      if (!parent) return ctor ? this.#run(ctor, self, args) : NONE;
-      const made = ctor ? this.#run(ctor, self, args) : this.constructParent(node, self, args, at);
+      if (!parent) return ctor ? this.#runOnEach(ctor, self, args) : NONE;
+      const made = ctor ? this.#runOnEach(ctor, self, args) : this.constructParent(node, self, args, at);
       return join(made, this.activation(node).result);
     };
     const start: Start = {
@@ -301,9 +321,14 @@ export class Functions {
     prototype.startWithValue("constructor", only(object));
   }
 
+  /** The function that `new` was called on to make the object. */
+  makerOf(made: AbstractObject): AbstractObject | undefined {
+    return this.#makers.get(made);
+  }
+
   /** What `new.target` is where `self` is what is made. */
   targetOf(self: Known): Known {
-    return only(...objectsOf(self).flatMap((made) => this.#makers.get(made) ?? []));
+    return only(...objectsOf(self).flatMap((made) => this.makerOf(made) ?? []));
   }
 
   /** Whether the file makes objects with the function. */
@@ -324,7 +349,8 @@ export class Functions {
     const objectOf = (shape: Shape): AbstractObject =>
       isHeir
         ? contexts.within(current, () => this.flow.objectAt(at, HEIR, shape))
-        : this.flow.objectAt(node, "instance", shape);
+        : (contexts.within(current, () => this.flow.receivers?.objectAt(at, node, shape)) ??
+          this.flow.objectAt(node, "instance", shape));
     return contexts.within(around, () => this.#instance(node, made, objectOf));
   }
 

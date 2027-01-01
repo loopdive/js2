@@ -8,7 +8,7 @@ import { outermostParenthesized } from "../../../shared/binding-writes.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import { Fact, type Growth } from "./facts.js";
-import type { Key } from "./objects.js";
+import type { AbstractObject, Key } from "./objects.js";
 import type { FunctionNode } from "./source-index.js";
 import {
   callInPlace,
@@ -52,7 +52,15 @@ export interface TurnContext extends Run {
   readonly statement?: undefined;
 }
 
-export type Context = CallContext | TurnContext;
+/** (#10944) All calls that a method gets on the objects that one `new` makes, or a function from such a method. */
+export interface ReceiverContext extends Run {
+  /** Or the class, for the fields that it gives the object. */
+  readonly fn: FunctionNode | ts.ClassLikeDeclaration;
+  readonly receiver: AbstractObject;
+  readonly statement?: undefined;
+}
+
+export type Context = CallContext | TurnContext | ReceiverContext;
 
 /** What runs once at most. */
 export interface Runs {
@@ -66,7 +74,8 @@ export interface Runs {
 const MOST_TURNS = 2_000;
 
 const isTurn = (context: Context): context is TurnContext => "loop" in context;
-const isCall = (context: Context): context is CallContext => !isTurn(context);
+const isCall = (context: Context): context is CallContext => "call" in context;
+export const isOfReceiver = (context: Context): context is ReceiverContext => "receiver" in context;
 
 /** A call, or a `new` that makes a prototype. */
 type Call = ts.CallExpression | ts.NewExpression;
@@ -75,9 +84,9 @@ export class Contexts {
   #current?: Context;
   readonly #ofFunction = new Map<ts.Node, Context[]>();
   /** The same, by what is around it and by the call or the name that makes it one. */
-  readonly #found = new Map<Context | undefined, Map<ts.Node, Map<Call | Key, Context>>>();
+  readonly #found = new Map<Context | undefined, Map<ts.Node, Map<Call | Key | AbstractObject, Context>>>();
   readonly #known: Fact;
-  #hasTurns = false;
+  #hasParts = false;
 
   constructor(growth: Growth) {
     this.#known = new Fact(growth);
@@ -120,7 +129,7 @@ export class Contexts {
     const copies = new Set<object>([item]);
     for (const context of outward(this.at(node))) {
       copies.add(copyIn(context, item));
-      if (!isTurn(context)) break;
+      if (isCall(context)) break;
     }
     return copies;
   }
@@ -150,11 +159,26 @@ export class Contexts {
     const known = found.get(key);
     const isTooMany = (this.#ofFunction.get(fn)?.length ?? 0) >= MOST_TURNS || outward(outer).some(isTurn);
     if (known || isTooMany) return known;
-    this.#hasTurns = true;
+    this.#hasParts = true;
     return this.#add(found, key, { fn, outer, copies: new Map(), loop, variable, key });
   }
 
-  #foundIn(outer: Context | undefined, fn: ts.Node): Map<Call | Key, Context> {
+  /** (#10944) The context for the calls of `fn` on `receiver`. */
+  ofReceiver(fn: ReceiverContext["fn"], receiver: AbstractObject, outer: Context | undefined): Context {
+    const found = this.#foundIn(outer, fn);
+    this.#hasParts = true;
+    return found.get(receiver) ?? this.#add(found, receiver, { fn, outer, copies: new Map(), receiver });
+  }
+
+  /** (#10944) The context that stands for `other`, one of another analysis of the program, without those of receivers. */
+  like(other: Context | undefined): Context | undefined | "none" {
+    if (!other) return undefined;
+    const outer = this.like(other.outer);
+    if (outer === "none" || isOfReceiver(other)) return outer;
+    return this.#foundIn(outer, other.fn).get(isTurn(other) ? other.key : other.call) ?? "none";
+  }
+
+  #foundIn(outer: Context | undefined, fn: ts.Node): Map<Call | Key | AbstractObject, Context> {
     return entry(
       entry(this.#found, outer, () => new Map()),
       fn,
@@ -162,7 +186,7 @@ export class Contexts {
     );
   }
 
-  #add(found: Map<Call | Key, Context>, by: Call | Key, context: Context): Context {
+  #add(found: Map<Call | Key | AbstractObject, Context>, by: Call | Key | AbstractObject, context: Context): Context {
     found.set(by, context);
     entry(this.#ofFunction, context.fn, () => []).push(context);
     this.#known.changed();
@@ -194,6 +218,7 @@ export class Contexts {
     for (let at = node.parent; at; at = at.parent) {
       if (api.isIterationStatement(at, false)) return false;
       if (context && at === context.fn) {
+        if (isOfReceiver(context)) return false;
         if (isTurn(context)) {
           // A name has one turn, and all indexes of a text share theirs.
           if (typeof context.key !== "string") return false;
@@ -209,13 +234,13 @@ export class Contexts {
   /** What `get` gives for `node` in each context it can run in: within one that has it, only there and in its turns. */
   each<T>(node: ts.Node, get: () => T): T[] {
     const here = this.at(node) ?? (this.#current?.fn === node ? this.#current : undefined);
-    if (here && !this.#hasTurns) return [get()];
+    if (here && !this.#hasParts) return [get()];
     this.#known.read();
     const contexts: Context[] = [];
     if (this.#ofFunction.size > 0)
       for (let outer = node; outer; outer = outer.parent) contexts.push(...(this.#ofFunction.get(outer) ?? []));
     if (!here) return [undefined, ...contexts].map((context) => this.within(context, get));
-    const turns = contexts.filter((context) => isTurn(context) && outward(context.outer).includes(here));
+    const turns = contexts.filter((context) => !isCall(context) && outward(context.outer).includes(here));
     return [get(), ...turns.map((turn) => this.within(turn, get))];
   }
 }
@@ -231,7 +256,7 @@ export const isBlockScoped = (declaration: ts.Declaration): boolean =>
   api.isClassDeclaration(declaration) || (api.getCombinedNodeFlags(declaration) & api.NodeFlags.BlockScoped) !== 0;
 
 /** The context and those around it. */
-function outward(context: Context | undefined): Context[] {
+export function outward(context: Context | undefined): Context[] {
   return context ? [context, ...outward(context.outer)] : [];
 }
 

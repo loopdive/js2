@@ -18,6 +18,8 @@ import { AnalysisWork } from "./analysis-work.js";
 import { mayMakeArray } from "./array-makers.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
+import { withHolders } from "./types-by-holder.js";
+import type { ProgramFlow } from "./program-flow.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile } from "./known-types.js";
 import { ObjectStaticsAudit } from "./object-statics-audit.js";
 import { programModules } from "./program-modules.js";
@@ -124,24 +126,31 @@ function lastRun(
   const assumptions = { ...known, ...givenUp };
   let statics: ReturnType<typeof objectStaticUse> | undefined;
   let hasLayouts = true;
+  const follow = ({ leadingKeys }: ProgramFlow): void => {
+    // (#9698) The program can put the text together, which its types tell once somebody may have it whole.
+    if (statics === "unknown") leadingKeys.give("constructor", "open");
+    // (#10719) `Object` can also stay as it is although the program finds it by that text.
+    else if (statics === "stable") leadingKeys.giveFromParts("constructor");
+  };
   const start = () => {
     const arePossible = whileLayoutsArePossible();
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
-      // (#9698) The program can put the text together, which its types tell once somebody may have it whole.
-      const { leadingKeys } = state[0];
-      if (statics === "unknown") leadingKeys.give("constructor", "open");
-      // (#10719) `Object` can also stay as it is although the program finds it by that text.
-      else if (statics === "stable") leadingKeys.giveFromParts("constructor");
+      follow(state[0]);
       hasLayouts &&= arePossible(...state);
       return true;
     };
   };
+  const analyze = (begin: typeof start, more: Assumptions): KnownTypes | undefined =>
+    knownTypesWhile(begin, entry, checker, { ...assumptions, ...more });
+  const toldApart = (types: KnownTypes): KnownTypes =>
+    withHolders(types, (more) => analyze(() => (flow) => (follow(flow), true), more));
   const types =
     modules &&
     givenUp.unless("whole program", sources, () => {
       statics = objectStaticUse(sources, entry, checker, assumptions);
-      return knownTypesWhile(start, entry, checker, assumptions);
+      const joined = analyze(start, {});
+      return joined && hasLayouts ? toldApart(joined) : joined;
     });
   const found = types && {
     keepsObjectStatics: statics === "stable",

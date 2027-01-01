@@ -88,13 +88,17 @@ export class Definitions {
       this.evaluation.within(place, () => {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
         if (api.isPropertyDeclaration(member)) {
-          const { clock } = this.evaluation.flow;
-          const store = (): void => {
+          const { clock, functions } = this.evaluation.flow;
+          const store = (into: Known): void => {
             const value = member.initializer ? this.evaluation.expression(member.initializer) : UNDEFINED;
-            this.define(isStatic ? made : own.self, keys, value, false);
+            this.define(into, keys, value, false);
           };
+          if (isStatic) clock.at(clock.now, () => store(made), clock.stores);
           // That of an instance runs for each `new`.
-          clock.at(clock.now, store, isStatic ? clock.stores : undefined);
+          else
+            functions.onInstances(node, (instances, own) =>
+              clock.at(clock.now, () => this.evaluation.within({ ...place, own }, () => store(instances))),
+            );
         } else if (isFunction(member) && !isClassConstructor(member)) {
           // An object that a parent returns inherits nothing from the class, and gets the private methods itself.
           const isGiven = !isStatic && api.isPrivateIdentifier(member.name!);

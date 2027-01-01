@@ -17,6 +17,7 @@ import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Key } from "./objects.js";
+import { Receivers } from "./receivers.js";
 import { onlyModule, type ProgramModules } from "./program-modules.js";
 import type { LexicalDeclaration } from "./first-store.js";
 import { indexSources, isBinding, isFunction, type Solved } from "./source-index.js";
@@ -57,6 +58,8 @@ export interface Assumptions {
   readonly hasLibrary?: boolean;
   readonly keepsBuiltIns?: boolean;
   readonly audit?: Audit;
+  /** (#10944) The classes whose objects are told apart by the `new` that makes them. */
+  readonly holders?: ReadonlySet<ts.Node>;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
   /** What earlier analyses of the program found to run (`GivenUp`). This one adds to it. */
@@ -164,6 +167,7 @@ function knownTypesOf(
     hasLibrary = false,
     keepsBuiltIns = !hasLibrary,
     audit,
+    holders,
     limit,
     work,
   }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & Attempt,
@@ -196,6 +200,7 @@ function knownTypesOf(
   if (index.isMentioned("timeOrigin")) flow.outside.call(NONE, { listed: [] });
   work?.startOver();
   flow.work = work;
+  if (holders) flow.receivers = new Receivers(flow, holders);
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
   // Both the declaration pass and the whole-program pass see the same standalone script.

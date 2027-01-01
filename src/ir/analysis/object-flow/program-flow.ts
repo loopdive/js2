@@ -60,6 +60,7 @@ import {
   UNSPELLED,
 } from "./objects.js";
 import { Outside } from "./outside.js";
+import type { Receivers } from "./receivers.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
@@ -106,6 +107,8 @@ export class ProgramFlow implements Machine {
   readonly takenApart = new Cell(this.growth);
   /** (#9974) Counts for a report. */
   work?: AnalysisWork;
+  /** (#10944) The objects that are told apart by the `new` that makes them. */
+  receivers?: Receivers;
   readonly conversions: Conversions;
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
@@ -162,7 +165,7 @@ export class ProgramFlow implements Machine {
     if (!this.#objects.has(site)) this.#objects.set(site, new Map());
     const roles = this.#objects.get(site)!;
     if (!roles.has(role))
-      roles.set(role, new AbstractObject({ at, site, context, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
+      roles.set(role, new AbstractObject({ at, site, role, context, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
     object.born = Math.min(object.born, this.clock.now);
     if (shape.prototype) object.inherit(shape.prototype);

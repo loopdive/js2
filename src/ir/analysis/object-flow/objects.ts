@@ -188,6 +188,8 @@ export interface Origin {
   readonly at: ts.Node | string;
   /** The same, told apart by context. */
   readonly site: object | string;
+  /** What it is among all that this code creates. */
+  readonly role?: string;
   /** The call of start-up code that the creating code belongs to, where it is told apart by it. */
   readonly context?: Context;
   /** The code that creates it runs once. */
