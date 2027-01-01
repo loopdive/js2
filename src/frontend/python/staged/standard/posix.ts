@@ -4,6 +4,7 @@ import { STRERROR } from "./errno.js";
 import { PIPES } from "./pipes.js";
 import { PATH_LOOKUP } from "./path-lookup.js";
 import { TEMPORARY_FILES } from "./temporary-files.js";
+import { FSPATH, PATH_LIKE } from "../../../../stdlib/generated/python-paths.js";
 /** Compiler-supplied sources and a private writable wasm32-wasi /tmp. */
 export const POSIX = `
 # Values from the bundled wasm32-wasi build, independent of the host.
@@ -186,17 +187,10 @@ class _Scan:
 def scandir(path=None):
     return _Scan("." if path is None else path)
 
-def fspath(path):
-    if isinstance(path, (str, bytes)):
-        return path
-    kind = type(path)
-    convert = getattr(kind, "__fspath__", None)
-    if convert is None:
-        raise TypeError("expected str, bytes or os.PathLike object, not " + kind.__name__)
-    value = convert(path)
-    if not isinstance(value, (str, bytes)):
-        raise TypeError("expected " + kind.__name__ + ".__fspath__() to return str or bytes, not " + type(value).__name__)
-    return value
+from _staged import _path_splitroot_ex, _path_normpath
+${FSPATH}
+def fspath(path, /):
+    return _fspath(path)
 
 class uname_result(tuple):
     __slots__ = ()
@@ -224,7 +218,12 @@ def urandom(size):
 
 export const OS = `
 from posix import *
+from posix import _fspath
 import sys
+import abc
+from _collections_abc import _check_methods
+GenericAlias = type(list[int])
+${PATH_LIKE}
 ${FS_CODEC}
 ${EXPORTS_LIST}
 import posixpath as path
