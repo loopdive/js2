@@ -99,6 +99,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
     ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', EARLY_READ],
     ["an array pattern var", 'eval("1");\nvar [eval] = [1];', EARLY_READ],
+    ["a var beside a class (#10794)", 'class K {}\nnew K();\neval("1");\nvar eval = 1;', EARLY_READ],
     ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', COMPILES],
     ["a hoisted local function", 'function f() { eval("1"); function eval(v) { return v; } }', COMPILES],
     ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', COMPILES],

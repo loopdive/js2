@@ -58,6 +58,18 @@ export function gcModule(run: Evaluator): ModuleObject {
   run.candidates ??= new Set();
   run.operands ??= [];
   const cells = new Cells();
+  // Automatic cycle collection is independent of explicit collect() and reference-counted releases.
+  for (const name of ["isenabled", "enable", "disable"]) {
+    cells.set(name, {
+      kind: "builtin",
+      name,
+      call: ({ values, keywords }, at) => {
+        if (values.length || keywords.size) return raise("TypeError", "gc." + name + "() takes no arguments", at);
+        if (name === "isenabled") return run.settings.get("gc") ?? bool(true);
+        return run.configure("gc", bool(name === "enable"));
+      },
+    });
+  }
   cells.set("is_tracked", {
     kind: "builtin",
     name: "is_tracked",

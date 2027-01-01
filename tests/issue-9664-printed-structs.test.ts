@@ -100,6 +100,17 @@ const PROGRAMS: readonly (readonly [name: string, source: string, sealed: readon
     ["K"],
   ],
   [
+    "(#10837) arrays of structs, with null and undefined",
+    `class P { constructor(n) { this.n = n; this.m = n; } sum() { return this.n + this.m + this.n + this.m; } }
+     class H {
+       constructor(x) { this.some = [x]; this.orNull = [null, x]; this.fixed = [x, x]; this.fixedOrNull = [null, x]; }
+       add(x) { this.some.push(x); this.orNull.push(x, null); return this.some.length + this.orNull.length; }
+       more() { this.some.push(undefined); this.orNull.push(undefined); return this.fixed.length + this.fixedOrNull.length; }
+     }
+     const p = new P(1), h = new H(p); console.log(p.sum() + h.add(p), h); console.log(h.more() + h.add(p), h);`,
+    ["H", "P"],
+  ],
+  [
     "arrays that undefined, holes and other keys get into",
     `class Late { constructor(x) { this.list = []; this.x = x; } add(v) { this.list.push(v); return this; } put(i, v) { this.list[i] = v; return this; } cut(n) { this.list.length = n; return this; } last() { return this.list.pop(); } }
      class Holes { constructor(x) { this.list = []; this.x = x; } put(i, v) { this.list[i] = v; return this; } sum() { return this.x + this.x + this.list.length; } }

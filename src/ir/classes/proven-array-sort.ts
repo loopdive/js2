@@ -9,7 +9,13 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { newSlot } from "../lowering/slots.js";
 import { functionGiven } from "./proven-array-callbacks.js";
-import { type ArrayElements, arrayElements, optionalNumbers, setElement } from "./proven-array-elements.js";
+import {
+  type ArrayElements,
+  arrayElements,
+  blankContent,
+  optionalNumbers,
+  storeElement,
+} from "./proven-array-elements.js";
 import { when } from "./proven-array-forms.js";
 import { type ElementKey, number, numberKey, word } from "./proven-array-keys.js";
 import { growingVector } from "./proven-array-making.js";
@@ -70,7 +76,7 @@ export function sortArray(
 function vectorFor(builder: IrFunctionBuilder, elements: ArrayElements, length: IrValueId): IrValueId {
   const vector = growingVector(builder, elements, []);
   const last = () => builder.emitBinary("i32.sub", length, word(builder, 1), I32);
-  when(builder, length, () => setElement(builder, elements, vector, last(), elements.hole()));
+  when(builder, length, () => storeElement(builder, elements, vector, last(), blankContent(elements)));
   return vector;
 }
 

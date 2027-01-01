@@ -26,7 +26,6 @@ export function* awaitValue(run: Evaluator, value: Value, at: Node, owner: Machi
       run,
       new Raised("TypeError", "'async for' received an invalid object from __anext__: " + typeName(value), at),
       error,
-      true,
     );
   }
   if (!iterator) {
