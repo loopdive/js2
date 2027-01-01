@@ -3,7 +3,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { State } from "./python-prompt.mjs";
 import { compilingSession, warmUp } from "../src/compiler/python-session.js";
-import type { Answer } from "../src/frontend/python/interactive/session.js";
+import type { Answer } from "../packages/frontend-python/src/interactive/session.js";
 import { besides } from "./python-files.mjs";
 
 export interface Setup {

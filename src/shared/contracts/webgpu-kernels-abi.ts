@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * What a program with kernels for the graphics processor imports from its host, under the name of this module: the
- * kernels in C (`src/frontend/python/staged/torch/webgpu/kernels.ts`) call it, `src/runtime/webgpu-kernels.ts` is it.
+ * kernels in C (`packages/frontend-python/src/staged/torch/webgpu/kernels.ts`) call it, `src/runtime/webgpu-kernels.ts` is it.
  * Addresses `to` and `from` of the graphics processor are places in the one buffer that holds everything there.
  */
 export const WEBGPU_KERNEL_HOST = "webgpu";

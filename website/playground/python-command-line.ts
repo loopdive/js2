@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10146) Where a command is typed in the Python tab. */
-import { isOpen } from "../../src/frontend/python/interactive/input.js";
+import { isOpen } from "../../packages/frontend-python/src/interactive/input.js";
 
 const INDENT = "    ";
 

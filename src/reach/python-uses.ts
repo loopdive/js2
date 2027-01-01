@@ -4,10 +4,15 @@
  * has no global object, so its text says all, except where it reads what the interpreter keeps in names like `__globals__`.
  */
 import { specifierOf } from "../compiler/python-imports.js";
-import { PythonCompileError } from "../frontend/python/diagnostics.js";
-import { assignedNames, localNames } from "../frontend/python/names.js";
-import { parsePython } from "../frontend/python/parser.js";
-import type { Expression, FunctionDefinition, ImportedNames, Statement } from "../frontend/python/syntax.js";
+import { PythonCompileError } from "../../packages/frontend-python/src/diagnostics.js";
+import { assignedNames, localNames } from "../../packages/frontend-python/src/names.js";
+import { parsePython } from "../../packages/frontend-python/src/parser.js";
+import type {
+  Expression,
+  FunctionDefinition,
+  ImportedNames,
+  Statement,
+} from "../../packages/frontend-python/src/syntax.js";
 import { type Reach, reachOfPythonModule, reachOfPythonName } from "./capabilities.js";
 import type { PackageFile } from "./package-files.js";
 

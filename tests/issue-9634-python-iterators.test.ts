@@ -2,7 +2,7 @@
 /** (#9634) Generators and iterators in Python. `iterators.py`, which `issue-9491-python-frontend.test.ts` runs, compares them with CPython. */
 import { expect, it } from "vitest";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 import { compileMulti } from "../src/index.js";
 import { printedText } from "../src/shared/contracts/native-output.js";
 

@@ -45,7 +45,7 @@ const TEST_SEAMS = [
   ["src/ir/passes/constant-fold.ts", "constantFold"],
   ["src/ir/passes/gvn-core.ts", "gvnCore"],
   ["src/ir/passes/simplify-cfg.ts", "simplifyCFG"],
-  // For the page that calls `runPython`, as src/frontend/python/README.md says.
+  // For the page that calls `runPython`, as packages/frontend-python/README.md says.
   ["src/runtime/webgpu-kernels.ts", "webgpuDevice"],
 ];
 const USER_FOLDERS = ["scripts", "benchmarks", "examples", "website", "packages", "bench"];

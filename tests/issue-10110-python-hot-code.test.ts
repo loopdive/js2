@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileSessionCode } from "../src/compiler/python-session.js";
-import { PythonSession, type SessionHost } from "../src/frontend/python/interactive/session.js";
+import { PythonSession, type SessionHost } from "../packages/frontend-python/src/interactive/session.js";
 
 const recorded = (name: string): readonly string[] =>
   readFileSync(new URL(`fixtures/python/prompt/${name}.txt`, import.meta.url), "utf8")

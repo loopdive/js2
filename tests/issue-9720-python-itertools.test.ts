@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { IntegerLibrary, ObjectLibrary } from "../packages/frontend-python/src/objects/library.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {

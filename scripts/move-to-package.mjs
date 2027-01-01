@@ -5,9 +5,11 @@
 // that crosses the new boundary (#10820).
 //
 //   node scripts/move-to-package.mjs src/<folder> packages/<name>
+//   node scripts/move-to-package.mjs 'src/<folder>/<start>*' packages/<name>
 //
 // The package's `package.json` must exist; the script adds the link that names the package. A module keeps its path
-// below the folder, so `src/<folder>/mir.ts` becomes `<package>/mir.js` for its importers. An import inside one
+// below the folder, so `src/<folder>/mir.ts` becomes `<package>/mir.js` for its importers. Files chosen by the start of their
+// names keep their folder, too: `<package>/<folder>/<start>x.js`. An import inside one
 // package stays relative. An import into another package names that package where names resolve, which is below
 // `packages/`, and is a path everywhere else (`canNamePackages`).
 //
@@ -82,7 +84,7 @@ function linkPackage(repoRoot, git, folder) {
 }
 
 /**
- * Moves the tracked files of `from` into the package at `to` and rewrites the imports that the move crosses.
+ * Moves the tracked files of `from`, a folder or `<folder>/<start>*`, into the package at `to` and rewrites the imports that the move crosses.
  *
  * @returns {{ moved: number, rewritten: number, unexported: string[], mentions: string[] }} how many files moved and
  *   how many had imports rewritten, the modules that another package now imports and that their package does not
@@ -97,11 +99,13 @@ export function moveToPackage(repoRoot, from, to) {
   linkPackage(repoRoot, git, to);
   const packages = workspacePackages(repoRoot);
   const target = packages.find(({ folder }) => folder === to);
+  const prefix = from.endsWith("*") ? from.slice(0, -1) : `${from}/`;
+  const kept = from.endsWith("*") ? `${posix.dirname(posix.dirname(from))}/` : prefix;
 
   /** Where a path is after the move. A README at the top of the folder becomes the package's own. */
   const after = (path) => {
     if (path === `${from}/README.md`) return `${to}/README.md`;
-    return path.startsWith(`${from}/`) ? `${target.modules}/${path.slice(from.length + 1)}` : path;
+    return path.startsWith(prefix) ? `${target.modules}/${path.slice(kept.length)}` : path;
   };
 
   const unexported = new Set();
@@ -149,7 +153,7 @@ export function moveToPackage(repoRoot, from, to) {
     moved: files.length,
     rewritten,
     unexported: [...unexported].sort(),
-    mentions: filesNaming(git, `${from}/`),
+    mentions: filesNaming(git, prefix),
   };
 }
 
@@ -163,5 +167,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { moved, rewritten, unexported, mentions } = moveToPackage(repoRoot, from, to);
   console.log(`moved ${moved} files to ${to}, rewrote the imports of ${rewritten} files`);
   for (const entry of unexported) console.log(`not exported yet, add it to the package's exports: ${entry}`);
-  if (mentions.length) console.log(`still name ${from}/ as text, check by hand:\n  ${mentions.join("\n  ")}`);
+  if (mentions.length) console.log(`still name ${from} as text, check by hand:\n  ${mentions.join("\n  ")}`);
 }

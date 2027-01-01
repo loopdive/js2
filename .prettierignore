@@ -103,7 +103,7 @@ third_party/formatjs/data/
 
 # (#9898) NumPy's own files, and the module made of them.
 third_party/numpy/
-src/frontend/python/staged/numpy/generated/
+packages/frontend-python/src/staged/numpy/generated/
 
 # (#9863) The copy of TypeScript's parser as scripts/import-typescript-syntax.mjs writes it.
 src/frontend/typescript-syntax/

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compilePython, outcomeOf, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 import { compileMulti } from "../src/index.js";
 import { printedText } from "../src/shared/contracts/native-output.js";
 

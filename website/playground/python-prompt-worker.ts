@@ -2,7 +2,7 @@
 /** (#10146) Runs the commands of the Python tab, away from the page, which stays usable while one takes long. */
 import { moduleIn } from "../../src/compiler/python-modules.js";
 import { compilingSession, warmUp } from "../../src/compiler/python-session.js";
-import type { Answer } from "../../src/frontend/python/interactive/session.js";
+import type { Answer } from "../../packages/frontend-python/src/interactive/session.js";
 import { MOST_CHARACTERS } from "./python-transcript.js";
 
 /** The program in the editor, whose Python files a command can import. */

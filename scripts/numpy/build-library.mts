@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const FROM = new URL("../../third_party/numpy/", import.meta.url);
-const TO = new URL("../../src/frontend/python/staged/numpy/generated/sources.ts", import.meta.url);
+const TO = new URL("../../packages/frontend-python/src/staged/numpy/generated/sources.ts", import.meta.url);
 
 /** `shape_base_impl.py` as `SHAPE_BASE_IMPL` */
 const constant = (file: string): string => file.replace(/\.\w+$/, "").toUpperCase();

@@ -2,7 +2,7 @@
 /** (#9651) `int | str` and `isinstance` in Python. `unions.py`, which `issue-9491-python-frontend.test.ts` runs, compares them with CPython. */
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 const F = "def f(x: int | str | list[int], y: int | str) -> None:\n    ";
 

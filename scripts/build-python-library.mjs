@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9621) Write `src/stdlib/generated/python-library.ts`: the files of CPython's library in `third_party/cpython/Lib/`,
+ * (#9621) Write `packages/frontend-python/src/generated/python-library.ts`: the files of CPython's library in `third_party/cpython/Lib/`,
  * unchanged, as texts by the names of their modules. `--check` only tells whether it is up to date.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const path = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const FOLDER = path("third_party/cpython/Lib/");
-const TARGET = path("src/stdlib/generated/python-library.ts");
+const TARGET = path("packages/frontend-python/src/generated/python-library.ts");
 
 const modules = readdirSync(FOLDER, { recursive: true })
   .map((file) => file.split(sep).join("/"))
@@ -41,38 +41,38 @@ export const pythonLibrary = (name: string): string | undefined =>
 const streams = pythonStreams(path("third_party/cpython/interpreter-library.json.br"), linesOf);
 for (const [target, output] of [
   [TARGET, text],
-  [path("src/stdlib/generated/python-re.ts"), streams.re],
-  [path("src/stdlib/generated/python-re-parser.ts"), streams.reParser],
-  [path("src/stdlib/generated/python-re-compiler.ts"), streams.reCompiler],
-  [path("src/stdlib/generated/python-ast.ts"), streams.ast],
-  [path("src/stdlib/generated/python-annotationlib.ts"), streams.annotations],
-  [path("src/stdlib/generated/python-collections.ts"), streams.collections],
-  [path("src/stdlib/generated/python-contextlib.ts"), streams.contextlib],
-  [path("src/stdlib/generated/python-platform.ts"), streams.platform],
-  [path("src/stdlib/generated/python-async-abc.ts"), streams.asyncAbc],
-  [path("src/stdlib/generated/python-enum.ts"), streams.enum],
-  [path("src/stdlib/generated/python-socket.ts"), streams.socket],
-  [path("src/stdlib/generated/python-dispatch.ts"), streams.dispatch],
-  [path("src/stdlib/generated/python-processes.ts"), streams.processes],
-  [path("src/stdlib/generated/python-ipaddress.ts"), streams.ipaddress],
-  [path("src/stdlib/generated/python-imports.ts"), streams.imports],
-  [path("src/stdlib/generated/python-logging.ts"), streams.logging],
-  [path("src/stdlib/generated/python-threading.ts"), streams.threading],
-  [path("src/stdlib/generated/python-dataclasses.ts"), streams.dataclasses],
-  [path("src/stdlib/generated/python-functools.ts"), streams.functools],
-  [path("src/stdlib/generated/python-introspection.ts"), streams.introspection],
-  [path("src/stdlib/generated/python-opcode-tables.ts"), streams.opcode],
-  [path("src/stdlib/generated/python-dis.ts"), streams.dis],
-  [path("src/stdlib/generated/python-containers.ts"), streams.containers],
-  [path("src/stdlib/generated/python-paths.ts"), streams.paths],
-  [path("src/stdlib/generated/python-warnings.ts"), streams.warnings],
-  [path("src/stdlib/generated/python-unpickle.ts"), streams.unpickle],
-  [path("src/stdlib/generated/python-wide-utf.ts"), streams.wideUtf],
-  [path("src/stdlib/generated/python-koi8.ts"), streams.encodings],
-  [path("src/stdlib/generated/python-pickle.ts"), streams.pickle],
-  [path("src/stdlib/generated/python-streams.ts"), streams.binary],
-  [path("src/stdlib/generated/python-file-io.ts"), streams.files],
-  [path("src/stdlib/generated/python-text-io.ts"), streams.text],
+  [path("packages/frontend-python/src/generated/python-re.ts"), streams.re],
+  [path("packages/frontend-python/src/generated/python-re-parser.ts"), streams.reParser],
+  [path("packages/frontend-python/src/generated/python-re-compiler.ts"), streams.reCompiler],
+  [path("packages/frontend-python/src/generated/python-ast.ts"), streams.ast],
+  [path("packages/frontend-python/src/generated/python-annotationlib.ts"), streams.annotations],
+  [path("packages/frontend-python/src/generated/python-collections.ts"), streams.collections],
+  [path("packages/frontend-python/src/generated/python-contextlib.ts"), streams.contextlib],
+  [path("packages/frontend-python/src/generated/python-platform.ts"), streams.platform],
+  [path("packages/frontend-python/src/generated/python-async-abc.ts"), streams.asyncAbc],
+  [path("packages/frontend-python/src/generated/python-enum.ts"), streams.enum],
+  [path("packages/frontend-python/src/generated/python-socket.ts"), streams.socket],
+  [path("packages/frontend-python/src/generated/python-dispatch.ts"), streams.dispatch],
+  [path("packages/frontend-python/src/generated/python-processes.ts"), streams.processes],
+  [path("packages/frontend-python/src/generated/python-ipaddress.ts"), streams.ipaddress],
+  [path("packages/frontend-python/src/generated/python-imports.ts"), streams.imports],
+  [path("packages/frontend-python/src/generated/python-logging.ts"), streams.logging],
+  [path("packages/frontend-python/src/generated/python-threading.ts"), streams.threading],
+  [path("packages/frontend-python/src/generated/python-dataclasses.ts"), streams.dataclasses],
+  [path("packages/frontend-python/src/generated/python-functools.ts"), streams.functools],
+  [path("packages/frontend-python/src/generated/python-introspection.ts"), streams.introspection],
+  [path("packages/frontend-python/src/generated/python-opcode-tables.ts"), streams.opcode],
+  [path("packages/frontend-python/src/generated/python-dis.ts"), streams.dis],
+  [path("packages/frontend-python/src/generated/python-containers.ts"), streams.containers],
+  [path("packages/frontend-python/src/generated/python-paths.ts"), streams.paths],
+  [path("packages/frontend-python/src/generated/python-warnings.ts"), streams.warnings],
+  [path("packages/frontend-python/src/generated/python-unpickle.ts"), streams.unpickle],
+  [path("packages/frontend-python/src/generated/python-wide-utf.ts"), streams.wideUtf],
+  [path("packages/frontend-python/src/generated/python-koi8.ts"), streams.encodings],
+  [path("packages/frontend-python/src/generated/python-pickle.ts"), streams.pickle],
+  [path("packages/frontend-python/src/generated/python-streams.ts"), streams.binary],
+  [path("packages/frontend-python/src/generated/python-file-io.ts"), streams.files],
+  [path("packages/frontend-python/src/generated/python-text-io.ts"), streams.text],
 ]) {
   if (!process.argv.includes("--check")) writeFileSync(target, output);
   else if (readFileSync(target, "utf8") !== output) {

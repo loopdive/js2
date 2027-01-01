@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A Python session (`frontend/python/interactive/`) with the compiler for its hot code. */
+/** A Python session (`packages/frontend-python/src/interactive/`) with the compiler for its hot code. */
 import { emitBinary } from "../emit/binary.js";
-import type { Compile } from "../frontend/python/interactive/compiled/unit.js";
-import { PythonSession, type SessionHost } from "../frontend/python/interactive/session.js";
+import type { Compile } from "../../packages/frontend-python/src/interactive/compiled/unit.js";
+import { PythonSession, type SessionHost } from "../../packages/frontend-python/src/interactive/session.js";
 import { connectHosts, openModule } from "../runtime/platform/host-functions.js";
 import { compileSourceProgram } from "./source-program.js";
 

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
-import { parsePython } from "../src/frontend/python/parser.js";
+import { parsePython } from "../packages/frontend-python/src/parser.js";
 
 const fixture = (ext: string) =>
   readFileSync(new URL(`fixtures/python/convert-colors.${ext}`, import.meta.url), "utf8");

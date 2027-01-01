@@ -233,4 +233,13 @@ describe("#10820 moving a folder of src/ into a package", () => {
     );
     expect(read("src/late.ts")).toBe('import { a } from "../packages/x/src/a.js";\n');
   });
+
+  it("moves the files that a start of their names chooses, with their folder", () => {
+    scratch.file("src/made/x-one.ts", 'export { core } from "../core.js";\n');
+    scratch.file("src/made/other.ts", 'export { core } from "./x-one.js";\n');
+    git("add", "--all");
+    expect(moveToPackage(root, "src/made/x-*", "packages/x")).toMatchObject({ moved: 1, rewritten: 2 });
+    expect(read("packages/x/src/made/x-one.ts")).toBe('export { core } from "@scratch/core/core.js";\n');
+    expect(read("src/made/other.ts")).toBe('export { core } from "../../packages/x/src/made/x-one.js";\n');
+  });
 });

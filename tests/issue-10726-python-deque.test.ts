@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { IntegerLibrary, ObjectLibrary } from "../packages/frontend-python/src/objects/library.js";
 
 const DEQUE = "from collections import deque\n";
 

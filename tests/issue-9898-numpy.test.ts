@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
-import { residualProgram } from "../src/frontend/python/staged/program.js";
+import { residualProgram } from "../packages/frontend-python/src/staged/program.js";
 
 const run = (text: string) => runPython(compileEvaluatedPython({ name: "main.py", text }, () => undefined));
 const programs = readFileSync(new URL("fixtures/python/evaluated/numpy.txt", import.meta.url), "utf8")
