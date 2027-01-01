@@ -3,7 +3,7 @@
 // (#10218) The side of QuickJS: runs the texts of the program. Its global object has the built-ins only, all other globals
 // are the program's (quickjs.patch).
 import { type Keep, Membrane, NO_OBJECT } from "./membrane.js";
-import { type Line, RANDOM, RUN_IN_FUNCTION, RUN_JOBS, RUN_TEXTS, START } from "./wire.js";
+import { type Line, RANDOM, RUN_IN_FUNCTION, RUN_JOBS, RUN_TEXTS, SCRIPT_SCOPE, START } from "./wire.js";
 
 /** What engine.c provides. */
 interface Engine extends Omit<Line, "hasJobs" | "noteJobs"> {
@@ -50,6 +50,9 @@ export function guest(engine: Engine): () => void {
   };
   const line = Object.assign(engine, { hasJobs: () => engine.jobs(false), noteJobs() {} });
 
+  /** The `let`s, `const`s and classes of the program's script, which its global object does not have. */
+  let scriptScope: object = Object.create(null);
+
   /**
    * Makes the program's global object the engine's, but for the built-ins: those are the engine's own, since the program
    * has only the ones that it uses. The objects of the `shared` classes are of the same class on both sides.
@@ -63,20 +66,31 @@ export function guest(engine: Engine): () => void {
     // The one built-in that the engine lacks: it has no threads.
     const builtIns = new Set([...Reflect.ownKeys(realm), "Atomics"]);
     const withBuiltIns = (handler: any): object => {
+      const traps: any = {};
+      for (const trap of Object.getOwnPropertyNames(Reflect)) traps[trap] = handler[trap].bind(handler);
+      // What is told not to be configurable has to be in the engine's own global object as well, where the engine would read
+      // its old value. So nothing is, and the handler puts its copy into an object that nobody reads.
+      traps.getOwnPropertyDescriptor = (_: object, key: PropertyKey) => {
+        const descriptor = handler.getOwnPropertyDescriptor({}, key);
+        return descriptor && { ...descriptor, configurable: true };
+      };
       for (const trap of KEY_TRAPS) {
-        const ofProgram = handler[trap].bind(handler);
-        handler[trap] = (target: object, key: PropertyKey, ...rest: unknown[]) =>
-          (builtIns.has(key as string) ? (Reflect[trap] as Function) : ofProgram)(target, key, ...rest);
+        const ofProgram = traps[trap];
+        const ofEngine: Function = Reflect[trap];
+        traps[trap] = (target: object, key: PropertyKey, ...rest: unknown[]) => {
+          if (builtIns.has(key as string)) return ofEngine(target, key, ...rest);
+          return Reflect.has(scriptScope, key) ? ofEngine(scriptScope, key, ...rest) : ofProgram(target, key, ...rest);
+        };
       }
-      const { ownKeys } = handler;
-      handler.ownKeys = () => [...new Set([...builtIns, ...ownKeys.call(handler)])];
-      return new Proxy(realm, handler);
+      const { ownKeys } = traps;
+      traps.ownKeys = () => [...new Set([...builtIns, ...ownKeys()])];
+      return new Proxy(realm, traps);
     };
     realm.globalThis = membrane.replaceStandIn(program, withBuiltIns);
     engine.setGlobal(realm.globalThis);
   };
 
-  /** The variables that the function has around the call: the program reads and writes them by their places in `names`. */
+  /** Variables that code of a text finds around it: the program reads and writes them by their places in `names`. */
   const scopeOf = (names: readonly string[], writable: number, get: Function, set: Function): any => {
     const places = new Map(names.map((name, place) => [name as string | symbol, place]));
     const scope: object = new Proxy(
@@ -91,6 +105,10 @@ export function guest(engine: Engine): () => void {
           set(place, value);
           return true;
         },
+        // A text declares a `var` or a function of that name for the whole program (§19.2.1.3, step 3.a).
+        defineProperty(_, name) {
+          throw new SyntaxError(`Identifier '${String(name)}' has already been declared`);
+        },
       },
     );
     engine.markScope(scope);
@@ -99,6 +117,9 @@ export function guest(engine: Engine): () => void {
 
   const answers: Record<number, (...values: any[]) => unknown> = {
     [START]: start,
+    [SCRIPT_SCOPE]: (writable, get, set, ...names) => {
+      scriptScope = scopeOf(names, writable, get, set);
+    },
     [RUN_TEXTS]: (kind: keyof typeof own | "%eval%", ...texts: string[]) =>
       kind === "%eval%" ? evaluate(texts[0]!) : own[kind](...texts),
     [RUN_IN_FUNCTION]: (text, self, isInFunction, isStrict, writable, get, set, ...names) => {
