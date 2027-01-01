@@ -21,17 +21,20 @@ const isPlain = (value) => {
   return prototype === null || prototype === Object.prototype || Array.isArray(value);
 };
 
+const isOfClass = (value, type) => value !== null && value !== undefined && Object(value) instanceof type;
+
 /**
  * Does `value` look like `pattern`: some properties of an object, a regular expression for a text, or the value itself?
- * With `inTexts` a text also looks like a part of it.
+ * As tap has it, a text also looks like a part of it, a value like its class, and a missing property like `undefined`.
  */
-export function looksLike(value, pattern, inTexts = false) {
+export function looksLike(value, pattern, asInTap = false) {
   if (pattern instanceof RegExp) return pattern.test(String(value));
-  if (inTexts && typeof pattern === "string") return typeof value === "string" && value.includes(pattern);
+  if (asInTap && typeof pattern === "function" && value !== pattern) return isOfClass(value, pattern);
+  if (asInTap && typeof pattern === "string") return typeof value === "string" && value.includes(pattern);
   if (pattern === null || typeof pattern !== "object" || !isPlain(pattern)) return same(value, pattern);
   if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
   if (Array.isArray(pattern) && !(Array.isArray(value) && value.length === pattern.length)) return false;
-  return Object.keys(pattern).every((key) => key in value && looksLike(value[key], pattern[key], inTexts));
+  return Object.keys(pattern).every((key) => (asInTap || key in value) && looksLike(value[key], pattern[key], asInTap));
 }
 
 /** Does a thrown value fit what a test expects of it: a class, a message, a pattern, a function or some properties? */

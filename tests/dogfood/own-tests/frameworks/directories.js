@@ -26,10 +26,12 @@ function create(path, content) {
   else write.dir(path, content);
 }
 
+// Of the program, which a test may change.
+const home = resolve(".tap", "fixtures");
 let count = 0;
-/** Makes one of its own, below the working directory as tap does, until `run` is over. */
+/** Makes one of its own, below the first working directory as tap does, until `run` is over. */
 export function makeDirectory(run, entries = {}) {
-  const path = resolve(".tap", "fixtures", String(count++));
+  const path = join(home, String(count++));
   run.cleanup(() => rmSync(path, { recursive: true, force: true }));
   create(path, entries);
   return path;

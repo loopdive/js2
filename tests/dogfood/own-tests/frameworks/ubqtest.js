@@ -4,6 +4,7 @@ import {
   Mocks,
   TestRun,
   check,
+  fail,
   looksLike,
   matcher,
   mismatch,
@@ -22,6 +23,8 @@ const mocks = new Mocks();
 /** Clean-up that hooks asked for, before the test that it belongs to began. */
 let beforeTest = [];
 
+// A test that skips itself does not count: it fails in Node too.
+const context = { skip: (reason) => fail("skipped: " + reason) };
 const bodyOf = (args) => args.find((value) => typeof value === "function");
 export function test(name, ...args) {
   const body = bodyOf(args);
@@ -30,7 +33,7 @@ export function test(name, ...args) {
     run.cleanup(() => mocks.restoreAll());
     for (const hook of beforeTest) run.cleanup(hook);
     beforeTest = [];
-    return runTest(run, () => body({}));
+    return runTest(run, () => body(context));
   });
 }
 export function describe(name, ...args) {

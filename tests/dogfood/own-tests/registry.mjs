@@ -11,11 +11,24 @@ export const FILE_END = "\t";
 const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
-/** What follows belongs to this file, and the hooks of the one before do not. */
+const start = process.cwd();
+let folder = { path: start };
+function enter(path: string): void {
+  if (process.cwd() !== path) process.chdir(path);
+}
+/**
+ * What follows belongs to this file, and the hooks of the one before do not. Each file begins in the same working
+ * directory, and its tests run in the one that it leaves.
+ */
 export function beginFile(name: string): void {
   currentFile = name;
+  folder.path = process.cwd();
+  enter(start);
+  const own = { path: start };
+  folder = own;
   for (const hooks of [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll] as any[])
     hooks.length = 0;
+  beforeAll(() => enter(own.path));
 }
 export const fileName = (): string => currentFile;
 export function register(name: string, body: any): void {
