@@ -87,6 +87,18 @@ export function importCallSpecifiers(source: ts.SourceFile): Set<string> {
   return specifiers;
 }
 
+/** The names whose values a statement takes from a module, or hands on; a namespace and `export *` name none. */
+export function importedNames(statement: ts.Statement): string[] {
+  const clause = ts.isImportDeclaration(statement)
+    ? statement.importClause?.namedBindings
+    : ts.isExportDeclaration(statement)
+      ? statement.exportClause
+      : undefined;
+  if (!clause || !(ts.isNamedImports(clause) || ts.isNamedExports(clause))) return [];
+  if (ts.isTypeOnlyImportOrExportDeclaration(clause.parent)) return [];
+  return clause.elements.flatMap((each) => (each.isTypeOnly ? [] : (each.propertyName ?? each.name).text));
+}
+
 /**
  * The static requires of a variable statement. Some CommonJS bindings wrap one, e.g. `const debug =
  * require("debug")("namespace")`: no import declaration is equivalent, but the package edge is static.
