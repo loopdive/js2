@@ -9,6 +9,7 @@ import {
   unpackModule,
 } from "../../../wasm/physical/packed-code.js";
 import { booleanTests } from "./branch-truth.js";
+import { projectDirectPredicates } from "./direct-predicates.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
@@ -102,7 +103,7 @@ function runPasses<M extends ClosedProjection>(
     return pack(profileOwnDataReads(unpackModule<M>(complete), profiling));
   }
   const targetProfile = preparedCallTargets(mod.types);
-  const realm = registeredBuiltinRealm(mod.types);
+  const { direct, realm } = projectDirectPredicates(closed, registeredBuiltinRealm(mod.types));
   const populate = (module: Packed<M>) => {
     const reads = realm ? readBuiltinsInPlace(module, realm, closed.functions) : module;
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
@@ -117,7 +118,7 @@ function runPasses<M extends ClosedProjection>(
     ...request,
     fingerprint: (baseline: Packed<M>) => request.fingerprint(finish(baseline)),
   };
-  const lifted = liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile);
+  const lifted = liftInvocationContext(realm ? markBuiltinReads(direct, realm) : direct, targetProfile);
   forgetMuchCode();
   const projected = fusePropertyReads(
     mod,

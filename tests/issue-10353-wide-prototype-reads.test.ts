@@ -100,6 +100,38 @@ async function measuredReads(
   return { mod, instance, count, names: mod.functions.map((fn) => fn.name) };
 }
 
+it.each(["linear", "wasmgc"] as const)(
+  "#10923 reads the current constructor prototype from its own table (%s)",
+  async (backend) => {
+    const body =
+      setup +
+      `
+function Entry(n) { this.f0 = n; if (n < 0) return { f0: 42 }; }
+var total = 0;
+for (var j = 0; j < ${reads}; j++) {
+  total += make(j % 2 ? Entry : Row, j).f0;
+}
+var input = { get n() { calls++; Entry.prototype = {updated: 73}; return 7; } };
+out += total + ":" + make(Entry, input.n).updated + ":" + calls;
+Entry.prototype = 42;
+out += ":" + make(Entry, 9).f0 + ":" + make(Entry, -1).f0;
+Object.defineProperty(Entry, "active", { get() { calls++; return this === Entry; } });
+var proxied = new Proxy(Entry, {
+  get(target, key, receiver) { calls++; return receiver === proxied ? key : "wrong"; }
+});
+out += ":" + Entry.active + ":" + proxied.prototype + ":" + calls;`;
+    const { mod, count } = await measuredReads(
+      body,
+      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/, construct: /^__construct/ },
+      backend,
+    );
+    expect(count("construct")).toBeGreaterThanOrEqual(reads);
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
+    if (backend === "wasmgc") checkHintMiss(mod, "prototype", count("slow") + reads);
+  },
+  180_000,
+);
+
 it("reads live inherited data and keeps the receiver on misses", async () => {
   const { count } = await measuredReads(program, { literal: /__read_wide_key$/, general: /:js\.object\.get$/ });
   expect(count("literal")).toBeGreaterThanOrEqual(reads);

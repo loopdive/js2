@@ -35,7 +35,7 @@ it("reuses instrumented and plain LLVM separately but always retrains and applie
       }`,
   };
   const sources = new Map<string, string>();
-  async function check(value: number, repeats: number) {
+  async function check(value: number, repeats: number, mode: "fresh" | "fill" | "hit" | "only" = "fresh") {
     const wasm = await assemble(`(module (memory (export "memory") 1)
       (global $n (mut i32) (i32.const 0))
       (func $increment (global.set $n (i32.add (global.get $n) (i32.const 1))))
@@ -64,7 +64,8 @@ it("reuses instrumented and plain LLVM separately but always retrains and applie
       maxTrainingBodyBytes: 1200,
       control,
       controlObjects: store,
-      trainingObjects: store,
+      trainingObjects: mode === "only" ? undefined : store,
+      profileObjects: mode === "fresh" ? undefined : store,
       onProfileObjects: vi.fn(() => {
         const used = jobs.mock.calls
           .flatMap(([, args]) => args as string[])
@@ -88,14 +89,20 @@ it("reuses instrumented and plain LLVM separately but always retrains and applie
         .map((args) => basename(args.at(-3)!))
         .sort();
     const misses = ["runtime.c", ...changed].sort();
-    expect(inputs("-fprofile-generate")).toEqual(misses);
+    const training = mode === "only" ? ["runtime.c", ...sources.keys()].sort() : misses;
+    expect(inputs("-fprofile-generate")).toEqual(training);
     expect(inputs("-w")).toEqual(misses);
-    expect(inputs("-static-func-full-module-prefix=false")).toEqual([...misses, ...sources.keys(), "runtime.c"].sort());
-    expect(inputs("-fprofile-use=")).toEqual(["runtime.c", ...sources.keys()].sort());
+    const final = mode === "hit" || mode === "only" ? ["runtime.c"] : ["runtime.c", ...sources.keys()].sort();
+    expect(inputs("-static-func-full-module-prefix=false")).toEqual([...training, ...final].sort());
+    expect(inputs("-fprofile-use=")).toEqual(final);
     return changed.length;
   }
   expect(await check(5, 3)).toBeGreaterThan(1);
-  expect(await check(5, 7)).toBe(0);
+  expect(await check(5, 7, "fill")).toBe(0);
+  expect(await check(5, 7, "hit")).toBe(0);
+  expect(await check(5, 3, "fill")).toBe(0);
+  expect(await check(5, 7, "hit")).toBe(0);
+  expect(await check(5, 7, "only")).toBe(0);
   const changed = await check(6, 5);
   expect(changed).toBeGreaterThan(0);
   expect(changed).toBeLessThan(sources.size);

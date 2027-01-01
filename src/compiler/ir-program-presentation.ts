@@ -61,7 +61,7 @@ import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { lookAtBody } from "../wasm/physical/stored-body.js";
-import { defersTopLevelInit } from "../target-profile.js";
+import { defersTopLevelInit, isWasiCommand } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -158,22 +158,29 @@ export interface PreparedProfileOptions {
   isThread?: boolean;
 }
 
+/** Only the standalone collector emits probes. Linear builds can reuse its guarded value counts. */
+export function usesLinearTruthinessProfile(options: PreparedProfileOptions): boolean {
+  return options.truthinessProfiling?.mode === "use" && !options.callTargetProfiling && !options.directPage;
+}
+
 export function preparedBackendOptions(
   options: CompileOptions,
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): PreparedIrBackendOptions {
-  const native = backend === "wasmgc" && target === "standalone";
+  const standalone = target === "standalone";
+  const gc = standalone && backend === "wasmgc";
+  const linear = standalone && backend === "linear" && usesLinearTruthinessProfile(options) && !isWasiCommand(options);
   return {
-    ...(options.exceptionKindExport === true && target === "standalone" ? { exceptionKindExport: true as const } : {}),
+    ...(options.exceptionKindExport === true && standalone ? { exceptionKindExport: true as const } : {}),
     backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
     utf8Storage: options.utf8Storage === true,
     sourceMap: options.sourceMap === true,
     moduleName: options.moduleName ?? "module",
-    ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
-    ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
+    ...((gc && options.truthinessProfiling) || linear ? { mapTruthinessSites: true as const } : {}),
+    ...(gc && options.callTargetProfiling ? { mapCallTargetSites: true as const } : {}),
     ...preparedNumberFormatOptions(target),
   };
 }

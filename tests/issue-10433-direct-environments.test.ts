@@ -7,7 +7,7 @@ import {
   numberProgramSource,
   type NumberProgram,
 } from "./helpers/number-programs.js";
-import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const mixed: NumberProgram = [
   `function factory(a,b,c) {
@@ -23,6 +23,24 @@ const mixed: NumberProgram = [
 ];
 
 const programs: Readonly<Record<string, NumberProgram>> = {
+  "a version beside a function with the same captures": [
+    `function counted(l, n) {
+       let calls = 0;
+       function sum(k, n) {
+         let s = 0;
+         calls++;
+         for (let i = 0; i < l.length; i++) s = (s + l[i]) * k;
+         return n === 0 ? s : s + sum(1, n - 1);
+       }
+       return sum(2, n) * 10 + calls;
+     }
+     function chain(l, n) {
+       let calls = 0;
+       function down(k, n) { calls++; return n === 0 ? l.length * k : 1 + down(k + l[0], n - 1); }
+       return down(3, n) * 10 + calls;
+     }`,
+    `return counted([1, 2, 3], 3) * 1000 + chain([4, 5], 3) + chain([4, 7], 2);`,
+  ],
   "an exact pair, a cycle and a private member of a mixed-arity cycle": mixed,
   "different orders of mutable captures and two live activations": [
     `function factory(a,b) {
@@ -152,4 +170,11 @@ it("keeps an exact pair intact when only one member has the same holder as a thi
   expect(calls).toContain("pair__closure_0");
   expect(calls).toContain("pair__closure_1");
   expect(calls).toContain("pair__closure_2");
+});
+
+it("a version of another function with the same captures does not make a function an object", async () => {
+  const wat = await checkedWat(programs["a version beside a function with the same captures"]!);
+  expect(watFunctionNames(wat)).toContain("counted__body_0__closure_0$constant");
+  // The environment of `down` and the cell of `calls`, but no cell for `down` itself.
+  expect(watFunction(wat, "chain__body_0").match(/\bstruct\.new\b/g)).toHaveLength(2);
 });

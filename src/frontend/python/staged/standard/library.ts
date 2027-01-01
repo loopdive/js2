@@ -68,6 +68,7 @@ import { SIGNAL } from "./signal.js";
 import { SIGNAL_PY, KEYWORD, REPRLIB } from "../../../../stdlib/generated/python-introspection.js";
 import { OPCODE_METADATA, OPCODE_PY } from "../../../../stdlib/generated/python-opcode-tables.js";
 import { DIS } from "../../../../stdlib/generated/python-dis.js";
+import { NT_PATH } from "../../../../stdlib/generated/python-ntpath.js";
 import { POSIX_PATH, GENERIC_PATH, STAT } from "../../../../stdlib/generated/python-paths.js";
 import { ERRNO } from "./errno.js";
 import { IPADDRESS } from "../../../../stdlib/generated/python-ipaddress.js";
@@ -99,8 +100,6 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_pickle",
   "_testcapi",
   "_stat",
-  "posix._path_normpath",
-  "posix._path_splitroot_ex",
 ]);
 
 /** Constants used by the bundled codecs and streams on our 32-bit WASI target. */
@@ -257,6 +256,10 @@ int_info = int_info()
 export const STANDARD: StagedLibrary = {
   modules: new Map([
     ["builtins", EXCEPTIONS],
+    [
+      "_statistics",
+      '"""Accelerators for the statistics module."""\nfrom _staged import statistics_normal as _bind\n_normal_dist_inv_cdf = _bind()\ndel _bind\n',
+    ],
     ["sys", SYS],
     ["select", SELECT],
     ["_weakrefset", WEAK_SET],
@@ -347,6 +350,7 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
   ["reprlib", { name: "reprlib.py", text: REPRLIB }],
   ["genericpath", { name: "genericpath.py", text: GENERIC_PATH }],
   ["posixpath", { name: "posixpath.py", text: POSIX_PATH }],
+  ["ntpath", { name: "ntpath.py", text: NT_PATH }],
   ["stat", { name: "stat.py", text: STAT }],
   ["annotationlib", { name: "annotationlib.py", text: ANNOTATIONLIB }],
   ["linecache", { name: "linecache.py", text: LINECACHE }],

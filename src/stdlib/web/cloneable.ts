@@ -20,6 +20,9 @@ export interface Movable {
 export const isMovable = (value: unknown): value is Movable =>
   typeof value === "object" && value !== null && MOVE in value;
 
+/** (#10925) Objects that the program took out of the clones and out of `transfer` lists (`node:worker_threads`). */
+export const KEPT = { fromClones: new WeakSet<object>(), fromTransfer: new WeakSet<object>() };
+
 /** Throws: `value` has no clone. */
 export function refuse(value: unknown): never {
   const what = typeof value === "object" ? `#<${(value as object).constructor.name}>` : String(value);
@@ -51,6 +54,7 @@ export function cloneKindOf(value: object): Kind {
   if (known) return known[0];
   if (ArrayBuffer.isView(value)) return "View";
   if (WRAPPERS.some((wrapper) => value instanceof wrapper)) return "Wrapper";
+  if (KEPT.fromClones.has(value)) throw new DOMException("Cannot clone object of unsupported type.", "DataCloneError");
   return typeof value === "function" || UNCLONABLE.some((kind) => value instanceof kind) ? refuse(value) : "Object";
 }
 
