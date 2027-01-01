@@ -34,6 +34,7 @@ def umask(mask, /):
     _mask = mask & 0o777
     return previous
 class stat_result:
+    st_mtime=0.0
     st_blksize=0
     st_nlink=1
     def __init__(self, mode, size, ino=None, dev=None):

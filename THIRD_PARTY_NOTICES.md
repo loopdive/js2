@@ -680,9 +680,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/enum.py`, `Lib/contextlib.py` and `Lib/inspect.py` as well as the full
 `Lib/copy.py` and `Lib/__future__.py`. The generator adapts imports and uses the staged library's base classes.
+`src/stdlib/generated/python-ipaddress.ts` contains CPython 3.14.6's original
+`Lib/ipaddress.py`. The introspection generator also extracts `cached_property`
+from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
+of `Python/pyhash.c`, `Objects/tupleobject.c` and `Include/internal/pycore_tuple.h`
+into `src/stdlib/generated/python-hash.ts` with adapters for compact strings, byte
+buffers and precomputed tuple item hashes.
+
 `src/stdlib/generated/python-library.ts` includes CPython 3.14.6's unmodified
 `Lib/string/templatelib.py`. The Python Software Foundation license
 is in `third_party/cpython/interpreter.LICENSE`.
+
+`src/frontend/python/staged/enumeration.ts` includes the `enumerate`
+docstring from CPython 3.14.6's `Objects/enumobject.c`. See
+`third_party/cpython/interpreter.LICENSE`.
 
 `src/stdlib/generated/python-opcode-tables.ts` and
 `src/stdlib/generated/python-dis.ts` include the original
@@ -699,7 +710,7 @@ copies the populated buffer prefix in `FileIO.readall` without resizing
 the scratch buffer. See `third_party/cpython/interpreter.LICENSE`.
 
 `src/stdlib/generated/python-warnings.ts` includes adapted sections of
-CPython 3.14.6's `Lib/_py_warnings.py` and `Lib/linecache.py`. The staged
+CPython 3.14.6's `Lib/_py_warnings.py` and the full `Lib/linecache.py`. The staged
 compiler supplies frame and source lookup and warning filter patterns.
 The Python Software Foundation license is in `third_party/cpython/interpreter.LICENSE`.
 

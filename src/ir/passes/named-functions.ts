@@ -54,7 +54,7 @@ function functionsInGlobals(
       stores.set(target.binding.bindingId, (stores.get(target.binding.bindingId) ?? 0) + 1);
     const made = throughCarriers(fn, new Map(contents.ofKind("closure.new").map((make) => [make.result!, make])));
     const empty = new Set<string>();
-    for (const instr of fn.blocks[0]!.instrs) {
+    for (const instr of fromEntry(fn)) {
       if (!declares(instr)) break;
       if (instr.kind !== "global.set") continue;
       const creation = made.get(instr.value);
@@ -63,6 +63,14 @@ function functionsInGlobals(
     }
   }
   return new Map([...declared].filter(([id]) => stores.get(id) === 2 && !exported.has(id)));
+}
+
+/** What `fn` runs first, also inside of a `try`: a job queue puts the start of each module in one. */
+function* fromEntry(fn: IrFunction): Iterable<IrInstr> {
+  for (const instr of fn.blocks[0]!.instrs) {
+    if (instr.kind === "try") return yield* instr.body;
+    yield instr;
+  }
 }
 
 const declares = (instr: IrInstr): boolean =>

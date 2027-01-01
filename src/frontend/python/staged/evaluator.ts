@@ -9,6 +9,7 @@ import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { exceptionOf, isException } from "./exceptions.js";
 import { intrinsicType } from "./function-attributes.js";
+import { noteCaller } from "./tracebacks.js";
 import { forCall } from "./closures.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
@@ -21,6 +22,7 @@ import { hasClass, newObject, objectClass, scalarClass, typeClass } from "./obje
 import { descriptorBases, descriptorOf } from "./descriptors.js";
 import { complexClass } from "./complex.js";
 import { containerBase } from "./container-class.js";
+import { enumerateClass } from "./enumeration.js";
 import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
@@ -107,6 +109,7 @@ export class Evaluator {
   readonly heap: Heap;
   /** Current statement scopes, including callers that may still hold buffer views. */
   readonly frames: Scope[] = [];
+  candidates?: Set<Value>;
   weakCallbacks?: Cells;
   monitorLine?: (scope: Scope, at: Node) => void;
   inCallback = false;
@@ -203,6 +206,7 @@ export class Evaluator {
     bases.set(this.type.builtin!, this.type);
     bases.set(this.tupleBase.builtin!, this.tupleBase);
     for (const base of [
+      enumerateClass(this),
       scalarClass(this, "int"),
       complexClass(this),
       scalarClass(this, "str"),
@@ -321,6 +325,7 @@ export class Evaluator {
     try {
       return this.inFile(callee.scope.module, at, code);
     } catch (error) {
+      if (error instanceof Raised) noteCaller(error, at);
       // JavaScript's own stack can end first.
       if (live && isStackOverflow(error)) raise("RecursionError", TOO_DEEP, at);
       throw error;

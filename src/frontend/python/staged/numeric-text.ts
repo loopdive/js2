@@ -67,6 +67,43 @@ export function aligned(text: string, width: number, fill: string, side: string)
   return (fill.repeat(before) + text).padEnd(width, fill);
 }
 
+/** Group from the right, with separators counted towards the field width.
+ * If a pad digit starts a new group the result can exceed the requested width. */
+function groupedDigits(digits: string, separator: string, step: number, width: number): string {
+  const minimum = separator && width ? width - Math.floor((width - 1) / (step + 1)) : width;
+  const padded = digits.padStart(minimum, "0");
+  if (!separator || padded.length <= step) return padded;
+  const groups = [];
+  let end = padded.length;
+  for (; end > step; end -= step) groups.push(padded.slice(end - step, end));
+  groups.push(padded.slice(0, end));
+  return groups.reverse().join(separator);
+}
+
+/** Keep all integer digits, including when a prefix or sign precedes the padding. */
+export function integerText(n: bigint, spec: string, at: Node): string | undefined {
+  const match = /^(?:(.)?([<>^=]))?([+ -])?(#)?(0)?(\d+)?([,_])?([bdoxX])?$/.exec(spec);
+  if (!match) return undefined;
+  const [, fill, align, sign, alternate, zero, width, sep = "", type = "d"] = match;
+  const size = Number(width ?? 0);
+  if (size > 1000000) return refuse("numeric format is too large", at);
+  if (type !== "d" && sep === ",") return raise("ValueError", "Cannot specify ',' with '" + type + "'.", at);
+  const base = type === "b" ? 2 : type === "o" ? 8 : type === "d" ? 10 : 16;
+  const prefix =
+    (n < 0n ? "-" : sign === "+" || sign === " " ? sign : "") + (alternate && base !== 10 ? "0" + type : "");
+  const pad = fill ?? (zero ? "0" : " ");
+  const side = align ?? (zero ? "=" : ">");
+  const widthAfterPrefix = Math.max(0, size - prefix.length);
+  const digits = (n < 0n ? -n : n).toString(base);
+  const grouped = groupedDigits(
+    type === "X" ? digits.toUpperCase() : digits,
+    sep,
+    base === 10 ? 3 : 4,
+    side === "=" && pad === "0" ? widthAfterPrefix : 0,
+  );
+  return side === "=" ? prefix + grouped.padStart(widthAfterPrefix, pad) : aligned(prefix + grouped, size, pad, side);
+}
+
 export function complexText(z: Complex, spec: string, at: Node): string {
   const match = /^(?:(.)?([<>^=]))?([+ -])?(z)?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?$/.exec(spec);
   if (!match) return raise("ValueError", "Invalid format specifier '" + spec + "' for object of type 'complex'", at);

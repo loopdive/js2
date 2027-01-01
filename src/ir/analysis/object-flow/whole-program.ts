@@ -12,7 +12,7 @@ import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
-import { leavesBuiltIns, libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { leavesBuiltIns, libraryGlobals, ownSources, runsWithLibrary } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
@@ -112,12 +112,12 @@ function lastRun(
 ): ProgramTypes | undefined {
   const suppliedGlobals = libraryGlobals(sourceFiles);
   const { mostCalls } = givenUp;
-  const parts = [...sources, ...suppliedGlobals];
+  const hasLibrary = runsWithLibrary(sourceFiles);
+  const parts = [...sources, ...suppliedGlobals, hasLibrary];
   const last = runs.get(entry);
   const isSameRun = last?.isScript === isScript && last.guardsKeys === guardsKeys && last.mostCalls === mostCalls;
   if (isSameRun && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
-  const hasLibrary = sourceFiles.length > sources.length;
   const keepsBuiltIns = sourceFiles.every((source) => leavesBuiltIns(source) || sources.includes(source));
   const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary, keepsBuiltIns };
   const assumptions = { ...known, ...givenUp };

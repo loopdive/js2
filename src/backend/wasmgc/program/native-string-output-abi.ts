@@ -148,7 +148,7 @@ export function nativeStringOutputAbiBindings(
   const ownerTypes = physicalValueTypes(program, projection);
   for (const use of requirements.uses) {
     const occurrence = occurrenceAt(requirements.demands, use.occurrence)!;
-    const buffer = requirements.demands.buffers[occurrence.bufferIndex]!;
+    const buffer = requirements.demands.buffers.at(occurrence.bufferIndex)!;
     if (buffer.view !== "projection") continue;
     const instruction = occurrence.instruction;
     const reference =

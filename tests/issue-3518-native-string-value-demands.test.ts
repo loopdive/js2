@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { censusRows } from "./helpers/census-occurrences.js";
+import { censusBuffers, censusRows } from "./helpers/census-occurrences.js";
 import { describe, it, expect } from "vitest";
 import { freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
 import {
@@ -183,9 +183,9 @@ describe("genuine preparation and decoded population", () => {
             })),
           )
           .map((row, occurrence) => ({ occurrence, ...row }));
-        expect(result.buffers).toHaveLength(expectedBuffers.length);
-        expect(result.buffers).toEqual(expectedBuffers);
-        result.buffers.forEach((buffer, index) =>
+        expect(censusBuffers(result)).toHaveLength(expectedBuffers.length);
+        expect(censusBuffers(result)).toEqual(expectedBuffers);
+        censusBuffers(result).forEach((buffer, index) =>
           expect(buffer.instructions).toBe(expectedBuffers[index]!.instructions),
         );
         expect(censusRows(result)).toHaveLength(expectedOccurrences.length);
@@ -394,7 +394,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     const fn = owner([loop, leaf]),
       fixture = data([fn]);
     const r = collect(fixture.program);
-    expect(r.buffers.map((b) => bufferPathSteps(b.path))).toEqual([
+    expect(censusBuffers(r).map((b) => bufferPathSteps(b.path))).toEqual([
       [],
       [{ instructionIndex: 0, childBufferIndex: 0 }],
       [{ instructionIndex: 0, childBufferIndex: 1 }],
@@ -418,9 +418,9 @@ describe("ordered borrowed buffers and occurrences", () => {
         { instructionIndex: 0, childBufferIndex: 1 },
       ],
     ]);
-    expect(r.buffers[1]!.instructions).toBe(empty);
-    expect(r.buffers[3]!.instructions).toBe(shared);
-    expect(r.buffers[4]!.instructions).toBe(shared);
+    expect(r.buffers.at(1)!.instructions).toBe(empty);
+    expect(r.buffers.at(3)!.instructions).toBe(shared);
+    expect(r.buffers.at(4)!.instructions).toBe(shared);
     expect(censusRows(r).map((o) => o.instruction)).toEqual([
       loop,
       branch,
@@ -445,7 +445,26 @@ describe("ordered borrowed buffers and occurrences", () => {
     expect(Object.isFrozen(leaf)).toBe(false);
     expect(Object.isFrozen(r)).toBe(true);
     expect(Object.isFrozen(r.buffers)).toBe(true);
-    expect(Object.isFrozen(r.buffers[3]!.path)).toBe(true);
+    expect(Object.isFrozen(r.buffers.at(3)!.path)).toBe(true);
+  });
+  it("(#10839) nested buffers of two views asked in turn share their paths, however deep they lie", () => {
+    const depth = 1_200;
+    let body: IrInstr[] = [];
+    for (let level = 0; level < depth; level++)
+      body = [{ kind: "if.stmt", cond: asValueId(0), then: body, else: [], result: null, resultType: null } as IrInstr];
+    const { buffers } = collect(data([owner(body)]).program);
+    // Per view: the root, the `then` of each level, and the `else` of each on the way back.
+    const perView = 2 * depth + 1;
+    expect(buffers).toHaveLength(2 * perView);
+    for (let level = 2; level <= depth; level++)
+      for (const view of [0, perView]) {
+        const outer = buffers.at(view + level - 1)!.path;
+        buffers.at(perView - view + level);
+        expect(buffers.at(view + level)!.path!.within === outer).toBe(true);
+      }
+    const last = [depth, perView + depth].map((index) => buffers.at(index)!.path);
+    expect(bufferPathSteps(last[0])).toHaveLength(depth);
+    expect([depth, perView + depth].map((index) => buffers.at(index)!.path === last.shift())).toEqual([true, true]);
   });
   it("retains every intrinsic and regex operands without claiming materialization", () => {
     const intrinsic = {
@@ -497,7 +516,7 @@ describe("ordered borrowed buffers and occurrences", () => {
       r = collect(fixture.program);
     expect(r.owners.map((o) => o.unitId)).toEqual([fn.unitId, derived.unitId]);
     expect(r.owners[0]!.programFunction.asyncPlan).toBe(plan);
-    expect(r.buffers.map((b) => [b.view, b.root.kind, b.root.index, b.instructions.length])).toEqual([
+    expect(censusBuffers(r).map((b) => [b.view, b.root.kind, b.root.index, b.instructions.length])).toEqual([
       ["program", "block", 0, 0],
       ["program", "async-plan", 0, 1],
       ["program", "async-plan", 1, 1],

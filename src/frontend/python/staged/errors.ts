@@ -9,8 +9,8 @@ export class Raised extends Error {
     readonly exception: string,
     readonly text: string,
     readonly at: Node,
-    /** The exception itself, if a `raise` of the program or the library made it. */
-    readonly value?: Instance,
+    /** Materialize a builtin failure at most once, even across nested handlers. */
+    public value?: Instance,
     /** What it is made with, if that is not the text. */
     readonly args?: readonly Value[],
     /** Only uncaught Python exceptions need a display string. */

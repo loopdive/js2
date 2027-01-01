@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9832) The part of the web's type library that is true in Node too. */
+import { PERFORMANCE_CLASSES } from "../shared/contracts/performance-names.js";
 import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 import { ts } from "../ts-api.js";
 
@@ -47,14 +48,8 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
  */
 const TYPES_ONLY: ReadonlySet<string> = new Set([
   "BroadcastChannel",
-  "Performance",
-  "PerformanceEntry",
-  "PerformanceMark",
-  "PerformanceMeasure",
-  "PerformanceObserver",
-  "PerformanceObserverEntryList",
-  "PerformanceResourceTiming",
   "WebSocket",
+  ...PERFORMANCE_CLASSES,
   ...WEB_STREAM_CLASSES.lacking,
 ]);
 
