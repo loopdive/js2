@@ -117,9 +117,12 @@ async function countsInIntegers(program: NumberProgram, name: string): Promise<b
 
 it("knows an argument that no call passes", async () => {
   const first = `function first(list, from) { let s = 0; for (let i = from ?? 2; i < 9; i++) s += list[i % 3]; return s; }`;
-  const calls = (last: string): NumberProgram => [first, `return first([1, 2, 3]) + first([4, 5, 6]${last});`];
-  expect(await countsInIntegers(calls(""), "first")).toBe(true);
-  expect(await countsInIntegers(calls(", 1"), "first")).toBe(false);
+  const calls = (last: string): NumberProgram => [
+    first,
+    `return first(JSON.parse("[1,2,3]")) + first(JSON.parse("[4,5,6]")${last});`,
+  ];
+  expect(await countsInIntegers(calls(""), "first$guessed")).toBe(true);
+  expect(await countsInIntegers(calls(", 1"), "first$guessed")).toBe(false);
 });
 
 it("does not ask a function that only its versions for callbacks replace", async () => {
@@ -135,7 +138,7 @@ it("does not ask a function that only its versions for callbacks replace", async
       for (let i = 0; i < list.length; i++) { s += f(list[i]); s += helper(list, i, from); }
       return s;
     }`;
-  const body = `let t = 0; return each([1, 2, 3], (x) => { t += x; return t; }) + each([4, 5, 6], (x) => { t -= x; return t * 2; });`;
+  const body = `let t = 0; return each(JSON.parse("[1,2,3]"), (x) => { t += x; return t; }) + each(JSON.parse("[4,5,6]"), (x) => { t -= x; return t * 2; });`;
   expect(await countsInIntegers([functions, body], "helper$guessed")).toBe(true);
 });
 
