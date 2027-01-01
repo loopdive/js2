@@ -87,10 +87,27 @@ export function controlInputs(names) {
 }
 
 // The original synchronous driver remains available when comparing older compilers.
-export function requestedJobs(value) {
+export function requestedJobs(value, directory) {
+  if (directory !== undefined)
+    assert(value !== undefined && directory.trim(), "JS2_LLVM_OBJECTS needs a directory and JS2_LLVM_JOBS");
   if (value === undefined) return;
   assert(/^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)), "expected a positive JS2_LLVM_JOBS count");
   return Number(value);
+}
+
+function countedStore(store, metrics, stage) {
+  const counts = { lookups: 0, compiled: 0 };
+  metrics[stage] = counts;
+  return {
+    read(key) {
+      counts.lookups++;
+      return store.read(key);
+    },
+    write(key, bytes) {
+      counts.compiled++;
+      store.write(key, bytes);
+    },
+  };
 }
 
 async function nativePair(bytes, dir, tool, length, parallel) {
@@ -124,7 +141,14 @@ async function nativePair(bytes, dir, tool, length, parallel) {
   }
 
   if (parallel) {
-    const { jobs, build } = parallel;
+    const { jobs, build, directory } = parallel;
+    if (directory) {
+      const { openContentStore } = await import("../../src/cli-cache-directory.ts");
+      const store = openContentStore(resolve(directory));
+      metrics.objects = {};
+      options.trainingObjects = countedStore(store, metrics.objects, "training");
+      options.controlObjects = countedStore(store, metrics.objects, "control");
+    }
     const pair = await build(bytes, output, { ...options, jobs, control }, main);
     metrics.requestedJobs = jobs;
     metrics.controlMs = pair.controlMs;
@@ -157,31 +181,31 @@ async function compileLinear(program, settings, graphMs) {
 
 export async function compileModule(dir, expected, fixture, fieldOrderProfile, checkpoint) {
   const ranking = fieldOrderProfile?.wideFields === "instrument";
-  const jobs = ranking ? undefined : requestedJobs(process.env.JS2_LLVM_JOBS);
+  const directory = process.env.JS2_LLVM_OBJECTS;
+  const jobs = ranking ? undefined : requestedJobs(process.env.JS2_LLVM_JOBS, directory);
   let parallel;
   if (jobs) {
     const { buildTrainedExecutable: build } = await import("../../src/native/build-executable.ts");
     assert.equal(typeof build, "function", "this compiler lacks concurrent training");
-    parallel = { jobs, build };
+    parallel = { jobs, build, directory };
   }
   const tool = ranking ? undefined : selectClang(process.env.CC);
   const options = { ...NATIVE_COMPILE, unsupportedCode: "throw" };
   const start = performance.now();
   const program = fixture ? tinyProgram() : await fullProgram();
   const graphMs = performance.now() - start;
-  // The ranking is an input to layout selection. Compare the graph before
-  // adding either the producer's counters or the consumer's ranked fields.
-  const training = checkpoint?.training;
-  const graph = ranking || training ? workerInput(program, options) : undefined;
-  if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
   const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
   const inputs = ranking ? undefined : checkpointInputs(checkpoint, program, settings, expected, tool);
+  // Static builds already fingerprint the unranked input for the checkpoint.
+  const graph = fieldOrderProfile ? workerInput(program, options) : inputs.worker;
+  const training = checkpoint?.training;
+  if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
   const from = checkpoint?.resume;
   const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
   const profile = await checkWasm(binary, expected, ranking);
   writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
-  const metrics = { options, ...timings, graphFiles: Object.keys(program.files).length };
-  if (ranking) return { ...metrics, graph, profile };
+  const metrics = { options, graph, ...timings, graphFiles: Object.keys(program.files).length };
+  if (ranking) return { ...metrics, profile };
   checkpoint.assertCurrent();
   const raw = saveCheckpoint(dir, inputs, binary, timings);
   if (from) metrics.resume = { from, validationMs: performance.now() - start };

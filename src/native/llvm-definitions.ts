@@ -22,9 +22,10 @@ export interface LlvmVariable {
 
 /**
  * Who can name it: `internal` this module only, `hidden` all modules of the program. A `weak hidden` function gives way
- * to one that another module defines.
+ * to one that another module defines. LLVM may drop a `linkonce_odr hidden` one that nothing calls any more, but
+ * keeps its signature, and does not inline it only because it has a single call.
  */
-type Linkage = "internal" | "hidden" | "weak hidden";
+type Linkage = "internal" | "hidden" | "weak hidden" | "linkonce_odr hidden";
 
 /** Each function and variable that a text names. The `$` is from `stable-names.ts`. */
 export const SYMBOLS = /@[\w.$-]+/g;
@@ -54,7 +55,7 @@ const alignment = (align?: number) => (align ? `, align ${align}` : "");
 
 export const defineVariable = (
   { name, kind, type, value, align }: LlvmVariable,
-  linkage: Exclude<Linkage, "weak hidden">,
+  linkage: Extract<Linkage, "internal" | "hidden">,
 ): string => `${name} = ${linkage} ${kind} ${type} ${value}${alignment(align)}`;
 
 export const declareVariable = ({ name, kind, type, align }: LlvmVariable): string =>

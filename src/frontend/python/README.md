@@ -86,6 +86,14 @@ or `__eq__` only takes the class, a comparison with a value of another type is r
 declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
 other one; in any other place the name is refused.
 
+`match` takes every kind of pattern: literals, names, `_`, `|`, `as`, sequences with a `*rest`, dictionaries with a `**rest` and
+classes, whose arguments come from a dataclass or `__match_args__`. The tests follow the rules of `==`, `isinstance`
+and `in` here; a pattern for a field that the class does not have is refused, and so is one for a `deque`, and one with brackets or
+braces for a value whose type only the run knows. An AttributeError that a property raises is an error here, while Python goes
+on with the next case. Where the cases, or an `if` chain, name every type or every member of an enum, nothing has to follow them
+(`True` and `False` together do need a `case _` or a `return` behind them). If a variable of a class is None there, the program
+stops, while Python returns None.
+
 `@property` with `@x.setter`, `@staticmethod` and `@classmethod` work as in Python. `cls` is the class itself, as no class
 has another one below it, so nothing else can have its name or that of the class in such a method. A property gives a value,
 its setter takes one of the same type, and without a setter an assignment is refused. For `self.x = value` in `__init__`, also
@@ -872,6 +880,15 @@ without calling the default factory. Class patterns read `__match_args__`
 and treat a missing attribute as a failed match. Known source passed to
 `compile` in exec or eval mode uses the same parser as the caller.
 
+Python name lookup uses the frame's live builtin dictionary. Rebinding or
+deleting a name through `builtins.__dict__` affects subsequent lookups.
+`__main__.__builtins__` exposes the module, and a function's
+`__builtins__` exposes its dictionary. An explicit `__builtins__` dictionary
+in `eval` or `exec` globals belongs to that execution. Reducing a sequence iterator
+resolves the reconstruction callable before reading its cursor because
+dictionary lookup can run Python code and exhaust the iterator. Range,
+dictionary and set iterators take a snapshot before that lookup.
+
 The staged evaluator supports `iter(callable, sentinel)`. It compares the
 sentinel before returning a value, propagates other exceptions and remembers
 exhaustion across recursive calls. Sequence iterators use the same cursor for
@@ -885,7 +902,6 @@ The library includes selected CPython 3.14.6 collection, enum and inspect
 definitions. The staged enum classes cover simple values and aliases.
 The array implementation supports fixed-size numeric codes `bBhHiIlLqQfd`
 through the existing struct implementation. These are partial modules.
-The typed function subset still rejects a match statement.
 
 ### Functions and cells in evaluated programs
 
