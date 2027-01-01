@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { anyValueTruth } from "../../../runtime/wasmgc/values/primitive-layouts.js";
+import { truthHit, type TruthCarrier } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -41,9 +41,8 @@ type Carrier = {
   readonly anyValue?: number;
   readonly undefinedOnly?: true;
 };
-type FastCase = "boolean" | "ordinary" | "i31" | "anyValue";
-type TruthPath = readonly [FastCase] | readonly ["ordinary", "anyValue"] | readonly ["anyValue", "ordinary"];
-type Carriers = Readonly<Record<FastCase, number | undefined>> & Pick<Carrier, "undefinedOnly">;
+type TruthPath = readonly [TruthCarrier] | readonly ["ordinary", "anyValue"] | readonly ["anyValue", "ordinary"];
+type Carriers = Readonly<Record<TruthCarrier, number | undefined>> & Pick<Carrier, "undefinedOnly">;
 type RankedSite = { readonly unitId: string; readonly value: number; readonly hits: number; readonly path: TruthPath };
 type Options = { readonly sources: Sources; readonly ranked?: readonly RankedSite[] };
 type Types = PhysicalModuleStorage<NeutralInstr>["types"];
@@ -138,17 +137,9 @@ export const hasTruthinessProfile = (types: PhysicalModuleStorage<unknown>["type
 
 // The operand is already on the stack. Reload only its saved value on a
 // successful payload check or when trying the next carrier.
-function guard(types: Carriers, kind: FastCase | "null", get: NeutralInstr, miss: NeutralInstr[]): NeutralInstr[] {
+function guard(types: Carriers, kind: TruthCarrier | "null", get: NeutralInstr, miss: NeutralInstr[]): NeutralInstr[] {
   const type = kind === "null" ? undefined : types[kind];
-  const hit: NeutralInstr[] = [];
-  if (kind === "ordinary" || kind === "null" || (kind === "anyValue" && types.undefinedOnly))
-    hit.push({ op: "i32.const", value: Number(kind === "ordinary") });
-  else {
-    hit.push(get, { op: "object.as", type: type! });
-    if (kind === "anyValue") hit.push(...anyValueTruth(type!));
-    else if (kind === "boolean") hit.push({ op: "record.get", type: type!, field: 0 });
-    else hit.push({ op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" });
-  }
+  const hit: NeutralInstr[] = kind === "null" ? [{ op: "i32.const", value: 0 }] : truthHit(get, type!, kind, types);
   return [
     kind === "null" ? { op: "object.is_null" } : { op: "object.is", type: type! },
     { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: hit, else: miss },
@@ -235,7 +226,7 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
     // recordIfEdges visits the outer if first. Keep the optional
     // ordinary-object check fourth. Only append a fifth probe after all four.
     const get: NeutralInstr = { op: "local.get", index: 0 };
-    const probes: (FastCase | "null")[] = ["i31", "null", "boolean"];
+    const probes: (TruthCarrier | "null")[] = ["i31", "null", "boolean"];
     if (types.ordinary !== undefined) {
       probes.unshift("ordinary");
       if (types.anyValue !== undefined) probes.unshift("anyValue");
