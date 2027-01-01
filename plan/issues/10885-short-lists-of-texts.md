@@ -16,8 +16,11 @@ goal: performance
 depends_on: [10835]
 related: [10757, 9698, 9943, 10719]
 layer-budget-allow-middle:
-  count: 266
+  count: 275
   reason: "2027-01-01: types for texts, what the language's functions make of them and decided comparisons are new; step 2 of #10757"
+layer-budget-allow-output:
+  count: 26
+  reason: "2027-01-01: the bound on the steps of one search, beside the two bounds that share its parts"
 ---
 
 # #10885: The analysis knows the few texts that a value can be
@@ -44,7 +47,8 @@ For the analysis that was any key of any object. So no class of an app with anim
   at compile time where everything they get is known: `+`, templates, `replace`, `RegExp.prototype.exec` and `source`.
   That gives exactly "position", and not every name that is a part of ".position".
 - `built-ins/patterns.ts` (new): the pattern of each RegExp of the program. `compile`, code outside, the flags `g` and `y`
-  and texts of more than 24 characters end it (a pattern can take twice as long for each further character).
+  end it, and so does a search that may take more than 100,000 steps (`isSoonSearched` counts all ways through the
+  program of js2's own engine, as `(a|a|a)*b` takes three times as long for each further character).
 - `conditions.ts`: `k === "a"`, `switch (k)` and `k === undefined` are decided where no text of `k` is that one.
 - `textsOfKey` and `namesPassed` (#10719) stay: in an audit, which follows no texts, and with `guardKeys` they are all
   that tells the key.
@@ -64,3 +68,7 @@ For the analysis that was any key of any object. So no class of an app with anim
   at both states.
 - Two errors that the first version had and the tests pin: a function that stands in a clause of a `switch` which never runs
   can be called from another clause; `compile` on an instance of a class that extends RegExp.
+- A review with fresh context found that an access with several names took the last one without a test (`named-keys.ts`):
+  `p[k]` with `k` undefined read, or wrote, the field `x`. Now each name is tested and any other key is looked up; the
+  tests compare 15 such programs with Node. Known before and after: `p[k]()` with `k` `"toString"` ends in the run-time
+  abort where `p` is a struct.

@@ -10,10 +10,12 @@
 import type ts from "typescript";
 import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { namedKey, readNamed, storeNamed } from "../dynamic/named-keys.js";
+import { PROPERTY_KEY_HELPER } from "../program/dynamic-realm-calls.js";
 import { throwUnlessInstance } from "./present-values.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
@@ -116,17 +118,35 @@ export class MissingMember implements MemberSite {
   }
 }
 
-/** (#10719) An element access whose key can be several names, by the member that each of them is. */
+/** What `key` is as the key of a property, for which `undefined`, `null` and the Booleans become texts. */
+export const propertyKey = (builder: IrFunctionBuilder, key: IrValueId): IrValueId =>
+  builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [boxed(builder, key)], irDynamic())!;
+
+/** The names that a key can have without being a text. */
+const NAMES_OF_VALUES: ReadonlySet<string> = new Set(["undefined", "null", "true", "false"]);
+
+/**
+ * (#10719) An element access whose key can be several names, by the member that each of them is. (#10885) The analysis
+ * does not know of every undefined, as where an array has a hole, so another key is looked up.
+ */
 export class NamedMembers implements MemberSite {
   readonly #names: readonly string[];
 
-  constructor(private readonly members: ReadonlyMap<string, SealedMember>) {
+  constructor(
+    private readonly members: ReadonlyMap<string, SealedMember>,
+    private readonly header: IrClassShape,
+  ) {
     this.#names = [...members.keys()];
   }
 
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
-    return readNamed(builder, boxed(builder, key!), this.#names, (name) =>
-      this.members.get(name)!.readDynamic(builder, receiver),
+    const name = this.#keyOf(builder, key!);
+    return readNamed(
+      builder,
+      name,
+      this.#names,
+      (each) => this.members.get(each)!.readDynamic(builder, receiver),
+      () => builder.emitDynMemberGet(prototypeOr(builder, receiver, this.header), name),
     );
   }
 
@@ -135,9 +155,18 @@ export class NamedMembers implements MemberSite {
   }
 
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void {
-    storeNamed(builder, boxed(builder, key!), this.#names, (name) =>
-      this.members.get(name)!.write(builder, receiver, value, sloppy),
+    const name = this.#keyOf(builder, key!);
+    storeNamed(
+      builder,
+      name,
+      this.#names,
+      (each) => this.members.get(each)!.write(builder, receiver, value, sloppy),
+      () => builder.emitDynMemberSet(receiver, name, boxed(builder, value), sloppy),
     );
+  }
+
+  #keyOf(builder: IrFunctionBuilder, key: IrValueId): IrValueId {
+    return this.#names.some((name) => NAMES_OF_VALUES.has(name)) ? propertyKey(builder, key) : boxed(builder, key);
   }
 }
 

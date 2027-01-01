@@ -15,7 +15,7 @@ import {
   isNullish,
   isNumber,
   isPrimitive,
-  isText,
+  holdsText,
   join,
   keep,
   type Known,
@@ -340,7 +340,7 @@ export class BuiltIns {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
     }
-    if ([...from.types].some(isText)) this.machine.store(into, INDEX, STRING);
+    if (holdsText(from)) this.machine.store(into, INDEX, STRING);
     this.machine.leadingKeys.lose(from);
     if (from.open) this.machine.store(into, ANY, from);
   }

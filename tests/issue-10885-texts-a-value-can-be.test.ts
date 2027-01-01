@@ -65,6 +65,7 @@ const RUNS: readonly string[] = [
   "function f(k){switch(k){default:k=1;case 'a':ran()}};f('b')",
   "function f(k){switch(k){case 'a':if(k===1)break;case 'c':ran()}};f('a')",
   "function f(k){switch(k){case 'a':function g(){ran()}default:g()}};f('b')",
+  "function f(k){switch(k){case 'a':l:function g(){ran()}default:g()}};f('b')",
   "function f(k){switch(k){case (ran(),'a'):}};f('b')",
   "function f(k){if(k)ran()};f('');f('0')",
   "function f(k){if(!k)ran()};f('a');f('')",
@@ -124,6 +125,35 @@ function test() {
   return log.join() + thing.position.x + thing.position.y + thing.scale.x + thing.name + typeof Object.prototype.x;
 }`;
 
+/** `test()` joins what these give. `V` is a struct, and the key can also be something else than a name of it. */
+const OTHER_KEYS: readonly string[] = [
+  "get(v), get(v, 'x'), new V(3, 4).x",
+  "get(v, null), get(v, 'x'), get(v, 'y')",
+  "get(v, false), get(v, 'x')",
+  "get({ x: 7 }), get(v, 'x')",
+  "(V.prototype.null = 'N', get(v, null)), get(v, 'x')",
+  "(Object.prototype.undefined = 'U', get(v)), get(v, 'x'), delete Object.prototype.undefined",
+  "put(v), put(new V(1, 2), 'x'), v.y",
+  "add(v), add(new V(1, 2), 'y'), v.y",
+  "find(v, 'a'), find(v, 'a.x'), find(v, 'a.y')",
+  "late.get(v), (late.go(), late.get(v))",
+  "get(v, [, 'x'][1]), get(v, [, 'x'][0])",
+  "get(v, named[s]), get(v, named[t])",
+  "get(v, one), get(v, two)",
+  "call(v), call(v, 'sum')",
+  "call(v, 'sum'), call(v, 'none')",
+];
+const STRUCT = `
+class V { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } }
+class Late { get(p) { return p[this.k]; } go() { this.k = "x"; } }
+const v = new V(1, 2), late = new Late(), s = Symbol("s"), t = Symbol("t"), named = { [s]: "x" }, [one, two] = ["y"];
+function get(p, k) { return String(p[k]); }
+function put(p, k) { p[k] = 9; return p.x; }
+function add(p, k) { p[k] += 5; return p.x + "," + p.y; }
+function call(p, k) { try { return p[k](); } catch (error) { return error instanceof TypeError; } }
+function find(p, path) { return String(p[/^(\\w+)(?:\\.(\\w+))?$/.exec(path)[2]]); }
+function test() { return [EACH].join("|"); }`;
+
 describe("#10885 the texts that a value can be", () => {
   it.each(Object.entries(KEYS))("%s", (source, keys) => {
     expect(keysIn(`var o={a:1};${source}`)["o[k]"]).toBe(keys);
@@ -136,6 +166,14 @@ describe("#10885 the texts that a value can be", () => {
     const { wrong, calls } = await comparedWithNode(source);
     expect(wrong).toEqual([]);
     expect(calls).toBeGreaterThan(0);
+  });
+  it.each(OTHER_KEYS)("finds what Node finds in %s", async (each) => {
+    const source = STRUCT.replace("EACH", () => each);
+    await check(source, expect.anything());
+  });
+  it("leaves alone a pattern that may search for long", () => {
+    const source = `function f(k){return o[k]} f(/(a|a|a)*(b)/.exec("${"a".repeat(24)}b")[2])`;
+    expect(keysIn(`var o={a:1};${source}`)["o[k]"]).toMatch(/Symbol/);
   });
   it.each(['[".position", ".scale"]', '[".position", "a.name"]', '[".position", ".none"]', '["x.constructor"]'])(
     "animates %s",

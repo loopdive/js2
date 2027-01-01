@@ -91,6 +91,7 @@ interface Reached {
 }
 
 export class Evaluation {
+  /** (#10885) The texts that each key of the source has been, in all contexts. */
   readonly #textsAt = new Map<ts.Expression, Set<string>>();
   readonly flow: ProgramFlow;
   readonly names: Names;
@@ -264,14 +265,11 @@ export class Evaluation {
     const ofUnknown = (): readonly Key[] => [ANY, ...leadingKeys.apart()];
     const ofType = (type: Type): readonly Key[] => {
       if (typeof type !== "string") return ofUnknown();
-      const text = textOf(type);
-      if (text !== undefined) {
-        if (leadingsOf(type).some(({ share }) => share === "around")) leadingKeys.lose(only(type));
-        return node && this.#isOneOfMany(node, text) ? ofUnknown() : [text];
-      }
-      const { key, share } = leadingOf(type) ?? {};
       // Whoever goes through the names of the object gets the text, which nothing tells from others there.
-      if (share === "around") leadingKeys.lose(only(type));
+      if (leadingsOf(type).some(({ share }) => share === "around")) leadingKeys.lose(only(type));
+      const text = textOf(type);
+      if (text !== undefined) return node && this.#isOneOfMany(node, text) ? ofUnknown() : [text];
+      const { key, share } = leadingOf(type) ?? {};
       if (key && share === "all" && !names) return [...texts, ...leadingKeys.apart([key])];
       return isText(type) ? texts : keysOfType(type);
     };

@@ -3,7 +3,9 @@
  * (#10885) The pattern of each RegExp that the program makes, where that is known, and what it finds in known texts:
  * `/\.(\w+)$/.exec(".position")` gives "position" and nothing else.
  */
-import { exactly, join, type Known, keep, objectsOf, only, STRING, UNDEFINED } from "../known.js";
+import { compileStaticRegExpPair, staticRegExpPairSyntaxError } from "../../../../regexp-compiler/static-pair.js";
+import { isSoonSearched } from "../../../../runtime/contracts/regexp-step-bound.js";
+import { exactly, join, type Known, keep, NONE, objectsOf, only, STRING, UNDEFINED } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type AbstractObject, Cell } from "../objects.js";
 import { madeOfTexts } from "../texts.js";
@@ -14,18 +16,16 @@ interface Pattern {
   readonly flags: Cell;
 }
 
-/** A pattern that tries every way to split a text takes twice as long for each further character. */
-const LONGEST_SEARCHED = 24;
+/** What a search may take, as some patterns try every way to split a text. */
+const MOST_STEPS = 100_000;
 
-/** What the engine finds, or undefined where that is not asked or it does not know the pattern, being older than the program. */
+/** What the engine finds, or undefined where that is not asked: it does not know the pattern, or may search for long. */
 function found(source: string, flags: string, text: string): RegExpExecArray | null | undefined {
   // One that goes on where it ended before finds something else each time.
-  if (/[gy]/.test(flags) || text.length > LONGEST_SEARCHED) return undefined;
-  try {
-    return new RegExp(source, flags).exec(text);
-  } catch {
-    return undefined;
-  }
+  if (/[gy]/.test(flags) || staticRegExpPairSyntaxError(source, flags) !== null) return undefined;
+  const build = compileStaticRegExpPair(source, flags);
+  const isSoonDone = "program" in build && isSoonSearched(build.program, text, MOST_STEPS);
+  return isSoonDone ? new RegExp(source, flags).exec(text) : undefined;
 }
 
 export class Patterns {
@@ -66,18 +66,14 @@ export class Patterns {
     return made;
   }
 
-  /** What `make` gives for each pattern that `self` can have and, with one, each text that `given` can be. */
-  #each(
-    self: Known,
-    given: readonly Known[],
-    make: (source: string, flags: string, text: string) => Known,
-  ): Known | undefined {
+  /** What `make` gives for each pattern that `self` can have and each text that `given` can be. */
+  #each(self: Known, given: Known, make: (source: string, flags: string, text: string) => Known): Known | undefined {
     const patterns = objectsOf(self).map((object) => this.#of.get(object));
     if (self.open || patterns.length === 0 || patterns.length < self.types.size) return undefined;
     const results = patterns.map(
       (pattern) =>
         pattern &&
-        madeOfTexts([pattern.source, pattern.flags, ...given], (source, flags, text) => make(source!, flags!, text!)),
+        madeOfTexts([pattern.source, pattern.flags, given], (source, flags, text) => make(source!, flags!, text!)),
     );
     return results.includes(undefined) ? undefined : join(...(results as Known[]));
   }
@@ -91,30 +87,25 @@ export class Patterns {
         return STRING;
       }
     };
-    return this.#each(self, [], sourceOf) ?? STRING;
+    return this.#each(self, only(exactly("")), sourceOf) ?? STRING;
   }
 
   /** `self.exec(text)` for known texts. */
   exec(call: Call): Known | undefined {
     const { self, at, in: builtIns } = call;
-    let isKnown = true;
-    const matches: RegExpExecArray[] = [];
-    const result = this.#each(self, [first(call)], (source, flags, text) => {
-      const match = found(source, flags, text);
-      isKnown &&= match !== undefined;
-      if (match) matches.push(match);
-      return only(match ? "object" : "null");
+    const matches: (RegExpExecArray | null | undefined)[] = [];
+    const isKnown = this.#each(self, first(call), (source, flags, text) => {
+      matches.push(found(source, flags, text));
+      return NONE;
     });
-    if (!result || !isKnown) return undefined;
-    const isMissed = result.types.has("null") ? only("null") : undefined;
-    if (matches.length === 0) return isMissed ?? join();
-    const parts = Array.from({ length: Math.max(...matches.map(({ length }) => length)) }, (_, index) =>
-      join(
-        ...matches.map((match) =>
-          match[index] === undefined ? UNDEFINED : this.machine.leadingKeys.made(match[index]!),
-        ),
-      ),
-    );
-    return join(builtIns.match(at, parts), isMissed ?? join());
+    if (!isKnown || matches.includes(undefined)) return undefined;
+    const hits = matches.filter((match) => !!match);
+    const missed = hits.length < matches.length ? only("null") : NONE;
+    if (hits.length === 0) return missed;
+    const partOf = (text: string | undefined): Known =>
+      text === undefined ? UNDEFINED : this.machine.leadingKeys.made(text);
+    const length = Math.max(...hits.map((match) => match.length));
+    const parts = Array.from({ length }, (_, index) => join(...hits.map((match) => partOf(match[index]))));
+    return join(builtIns.match(at, parts), missed);
   }
 }

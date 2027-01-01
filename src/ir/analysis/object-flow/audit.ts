@@ -10,7 +10,7 @@ import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
 import type { FollowedTexts } from "./leading-keys.js";
 import type { CallLimit } from "./call-limit.js";
-import { From, isNullish, isText, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
+import { From, isNullish, holdsText, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
 import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
 import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
@@ -197,7 +197,7 @@ export class Audit {
   reportNew(callee: Known, args: Arguments, at: tsTypes.Node): Known {
     const from = this.#reportRun(callee, { types: new Set() }, args, at);
     // `new f.constructor("…")` makes a function that runs the text.
-    if (from & From.reached && [...argumentsFrom(args, 0).types].some(isText)) this.#add({ kind: "code", at });
+    if (from & From.reached && holdsText(argumentsFrom(args, 0))) this.#add({ kind: "code", at });
     const isPlain = !(from & (From.reached | From.code | From.made)) || (args.listed.length === 0 && !args.more);
     const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
     const own = isPlain ? From.given : From.made;
@@ -208,8 +208,7 @@ export class Audit {
     const from = callee.open?.from ?? From.reached;
     if (from & (From.code | From.made)) this.#add({ kind: "code", at });
     // The timers of a browser run a text.
-    if (from & From.host && isTimer(at) && [...(args.listed[0]?.types ?? [])].some(isText))
-      this.#add({ kind: "code", at });
+    if (from & From.host && isTimer(at) && holdsText(args.listed[0] ?? NONE)) this.#add({ kind: "code", at });
     // The caller has the objects of the language anyway: only what works on any object is a tool to change them.
     if (from & ~(From.given | From.method) || isRunBy(at)) {
       const [target = argumentsFrom(args, 0), ...others] = args.listed;

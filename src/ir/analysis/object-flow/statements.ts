@@ -81,9 +81,7 @@ export class Statements {
     const running = clausesThatRun(node, this.evaluation.valueOf(node.expression));
     // All clauses have the functions of each.
     for (const clause of clauses)
-      clause.statements
-        .filter((each) => running.includes(clause) || api.isFunctionDeclaration(each))
-        .forEach(this.statement);
+      clause.statements.filter((each) => running.includes(clause) || declaresFunction(each)).forEach(this.statement);
   }
 
   #exports(node: ts.ExportDeclaration): void {
@@ -140,6 +138,10 @@ export class Statements {
       else this.statement(node.statement);
   }
 }
+
+/** Whether it declares a function, also behind labels. */
+const declaresFunction = (node: ts.Statement): boolean =>
+  api.isLabeledStatement(node) ? declaresFunction(node.statement) : api.isFunctionDeclaration(node);
 
 /** The code waits for a promise, apart from functions in it. */
 const awaits = (node: ts.Node): boolean =>

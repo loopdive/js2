@@ -124,6 +124,7 @@ export const textOf = (type: Type): string | undefined =>
 
 export const isText = (type: Type): boolean =>
   type === "string" || LEADING_TEXTS.has(type) || textOf(type) !== undefined;
+export const holdsText = ({ types }: Known): boolean => [...types].some(isText);
 const isToldApart = (type: Type): boolean => type !== "string" && isText(type);
 /** What is known of the value, where nobody asks which text it is. */
 export const withoutTexts = (known: Known): Known =>
