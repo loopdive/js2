@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `object[index]`, and what an assignment can name. */
 import { subscriptType } from "./generics.js";
-import { indexIn, placesOf, position } from "./indices.js";
+import { indexIn, lettersOf, placesOf, position } from "./indices.js";
 import { bufferItem, writeBuffer } from "./buffers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, Node } from "../syntax.js";
@@ -52,8 +52,11 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     case "memoryview":
       return bufferItem(run, object, index, at);
     case "str": {
-      const letters = [...object.value];
-      if (index.kind === "slice") return str(sliced(letters, index, at).join(""));
+      const letters = lettersOf(object);
+      if (index.kind === "slice") {
+        const part = sliced(letters, index, at);
+        return str(typeof part === "string" ? part : part.join(""));
+      }
       return index.kind === "dynamic"
         ? itemLater(run, run.residual.of(object), "str", index)
         : str(letters[position(index, letters.length, "string", at)]!);
@@ -214,10 +217,16 @@ export function changeSlice(run: Evaluator, list: ListObject, index: Slice, at: 
 
 export { indexOf, position } from "./indices.js";
 
-function sliced<T>(items: readonly T[], slice: Slice, at: Node): readonly T[] {
+function sliced(items: readonly Value[], slice: Slice, at: Node): readonly Value[];
+function sliced(items: string | readonly string[], slice: Slice, at: Node): string | readonly string[];
+function sliced(
+  items: string | readonly (string | Value)[],
+  slice: Slice,
+  at: Node,
+): string | readonly (string | Value)[] {
   const [start, stop, by] = placesOf(slice, items.length, at);
   if (by === 1) return items.slice(start, Math.max(start, stop));
-  const taken: T[] = [];
+  const taken: (string | Value)[] = [];
   for (let index = start; by > 0 ? index < stop : index > stop; index += by) taken.push(items[index]!);
   return taken;
 }
