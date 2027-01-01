@@ -5,6 +5,7 @@ import { islice, zipLongest } from "./standard/iterator-adapters.js";
 import { pathOperation } from "./standard/fileutils.js";
 import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
+import { normalQuantile } from "./math.js";
 import { resolveAddress } from "./standard/resolver.js";
 import { SRE_CALLS } from "./standard/sre.js";
 import { sreMatch, sreParts } from "./standard/sre-parts.js";
@@ -140,6 +141,7 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 
 export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
+    statistics_normal: () => normalQuantile(run()),
     resolve_address: resolveAddress,
     ...SRE_CALLS,
     sre_match: sreMatch,

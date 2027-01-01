@@ -577,10 +577,14 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
 };
 
-export const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
+export const bind = (
+  run: () => Evaluator,
+  calls: Readonly<Record<string, Signature<Call>>>,
+  validate = checkArguments,
+): [string, Value][] =>
   Object.entries(calls).map(([name, signature]) => {
     const call: Builtin["call"] = (args, at) => {
-      checkArguments(name, signature, args, at);
+      validate(name, signature, args, at);
       return signature.call(run(), args.values, at, args.keywords);
     };
     return [name, { kind: "builtin", name, call }];
