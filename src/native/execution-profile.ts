@@ -24,14 +24,16 @@ export function profileConflict(
   if (!input?.isFile()) return `expected a merged LLVM profile at ${path}`;
 }
 
+// All units in a build have distinct basenames in one temporary folder.
+// Reusing a unit in a different folder must preserve its local function counters.
+export const stableProfileNames = ["-mllvm", "-static-func-full-module-prefix=false"];
 const generate = ["-fprofile-generate", "-DJS2_COUNTS"];
 const use = (file: string) => `-fprofile-use=${resolve(file)}`;
 
 /** Serial and parallel builds train once and reject mismatches in exactly the same way. */
 export function trainingStages(tool: Pick<ClangTool, "compiler" | "version">, folder: string) {
-  const program = join(folder, "training" + PROGRAM_SUFFIX);
   return {
-    program,
+    program: join(folder, "training" + PROGRAM_SUFFIX),
     generate,
     /** The flags of the last pass, from what the run of `program` has counted. */
     collect(profiles: readonly string[]) {
@@ -63,9 +65,7 @@ export function linkWithProfile(
     return build(output, stage.collect(train(stage.program, folder)));
   }
   if (!profile) return build(output, []);
-  // Separate invocations have different temporary directories. Match local functions by module basename.
-  const stable = ["-mllvm", "-static-func-full-module-prefix=false"];
   return profile.kind === "generate"
-    ? build(output, [...stable, ...generate])
-    : build(output, [...stable, "-Wno-override-module", use(profile.file)], join(folder, "clang.log"));
+    ? build(output, [...stableProfileNames, ...generate])
+    : build(output, [...stableProfileNames, "-Wno-override-module", use(profile.file)], join(folder, "clang.log"));
 }

@@ -67,14 +67,14 @@ export function leavesBuiltIns({ library, text }: Pick<SourceSupply, "library" |
   const { globals, members, holder, isLarge } = library;
   const supplied = [...globals, ...members];
   if (isLarge || supplied.length === 0 || !spellsGlobals(text)) return false;
-  const places = [
-    ...globals.map((name) => `globalThis.${name}`),
-    ...members.map((name) => (holder ? `${holder}.${name}` : name)),
-  ];
-  const program = places.map((place) => `\n__program(${place}); ${place} = __program();`).join("");
-  /** What stands at a place of the library before it starts is a function that the program names as well. */
+  const paths = [...globals, ...members.map((name) => (holder ? `${holder}.${name}` : name))];
+  const program = paths
+    .map((path) => (globals.includes(path) ? `globalThis.${path}` : path))
+    .map((place) => `\n__program(${place}); ${place} = __program();`)
+    .join("");
+  /** What the flow lists at a path of the library is what the program names there as well. */
   const areSupplied = ({ builtIns, from }: Shared): boolean =>
-    from.length === 0 && builtIns.every((path) => places.includes(path));
+    from.length === 0 && builtIns.every((path) => paths.includes(path));
   const isHarmless = (finding: Finding): boolean => {
     if (finding.kind === "use") return isGlobal(finding.name);
     if (finding.kind === "pass") return areSupplied(finding.of);
