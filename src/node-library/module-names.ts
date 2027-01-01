@@ -9,6 +9,8 @@ import { loaderName, type ModuleStatement, namedMembers, specifierOf, wholeNames
 export const PROCESS = "process";
 /** The module that the global `console` is. */
 export const CONSOLE = "console";
+/** The file that has the global `navigator`; no program can import it. */
+export const NAVIGATOR = "internal/navigator";
 
 /** The method of `process` that answers a module. */
 export const GET_BUILTIN = "getBuiltinModule";
