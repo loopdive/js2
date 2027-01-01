@@ -97,6 +97,11 @@ export const ordinaryKey = (key: Key): Key => (isPrivate(key) ? ANY : key);
 
 /** Whether it can be the key of an element. */
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
+
+/** (#10751) Whether the key only means elements, or names that end like one. */
+export const meansOnlyElements = (key: Key): boolean =>
+  typeof key === "string" ? isIndexName(key) : key === INDEX || key === NUMBERED;
+
 /** Whether code that spells the one and code that spells the other can mean the same property. */
 export function canMeet(one: Key, other: Key): boolean {
   if (typeof one === "string") return one === other || (typeof other !== "string" && canMeet(other, one));
@@ -221,10 +226,12 @@ export class AbstractObject {
   listed?: Pick<Open, "reason" | "at">;
   /** Something needs all of its properties, and not only those under some index. */
   enumerated = false;
-  /** The keys without a name under which the file's own accesses read and store. */
+  /** The keys without a name under which the file's own accesses store. */
   readonly #indexedBy = new Set<Key>();
-  /** Something else than such accesses needs more than its properties by name. */
+  /** Something else than such stores needs more than its properties by name. */
   #isListedOtherwise = false;
+  /** (#10751) An access of the file reads it under a key that can be any name. */
+  isReadUnderAny = false;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -450,15 +457,22 @@ export class AbstractObject {
     this.#state.changed();
   }
 
-  /**
-   * (#10187) Whether each name that it is used under is spelled or that of an element, which no spelled one of `names`
-   * can be.
-   */
-  tellsElementsFrom(names: readonly string[]): boolean {
-    return !this.#isListedOtherwise && !names.some((name) => this.isIndexedUnder(name));
+  /** (#10751) An access of the file's own code reads it under `key`, which has no name. */
+  readUnder(key: Key): void {
+    if (this.isReadUnderAny || meansOnlyElements(key)) return;
+    this.isReadUnderAny = true;
+    this.#state.changed();
   }
 
-  /** Whether an access that spells no name can mean `name`. */
+  /**
+   * (#10187) Whether each name that it is stored under is spelled or that of an element, which no spelled one of `names`
+   * can be. (#10751) A read under any name could tell where a struct has its elements.
+   */
+  tellsElementsFrom(names: readonly string[]): boolean {
+    return !this.#isListedOtherwise && !this.isReadUnderAny && !names.some((name) => this.isIndexedUnder(name));
+  }
+
+  /** Whether a store that spells no name can mean `name`. */
   isIndexedUnder(name: string): boolean {
     return [...this.#indexedBy].some((key) => canMeet(key, name));
   }
@@ -731,9 +745,11 @@ export class AbstractObject {
     return new Set([...this.#accessors.get.keys(), ...this.#accessors.set.keys()]);
   }
 
-  accessors(accessor: Accessor): Known {
+  /** All its getters or setters, or those with names that the caller uses; one without a known name can have any. */
+  accessors(accessor: Accessor, isUsed: (name: string) => boolean = () => true): Known {
     this.#state.read();
-    return join(...this.#accessors[accessor].values());
+    const found = [...this.#accessors[accessor]].filter(([name]) => name === "" || isUsed(name));
+    return join(...found.map(([, functions]) => functions));
   }
 
   /** All that is stored in its properties. */

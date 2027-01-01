@@ -3,6 +3,7 @@
 import type { PythonBody, PythonValue } from "./body.js";
 import { CollectionType, collectionCalls, type CollectionValue } from "./collection-type.js";
 import type { PythonModule } from "./module.js";
+import { plainOrNone } from "./mixed-members.js";
 import { hashOf, hashOfOptional, newParts } from "./dictionaries.js";
 import { isOptionalValue } from "./optionals.js";
 import { refuse } from "./diagnostics.js";
@@ -103,7 +104,8 @@ export const internalSetCall = internalCalls(SETS_MODULE, {
 });
 
 /** The hash that CPython has too for a number without a fraction, since it decides about the order. */
-function hashInSet(body: PythonBody, element: PythonValue, at: Node): PythonValue {
+function hashInSet(body: PythonBody, given: PythonValue, at: Node): PythonValue {
+  const element = plainOrNone(body, given);
   const { type } = element;
   if (isUnionValue(element)) return eachArm(body, element, "int", (inside) => hashInSet(body, inside, at).id);
   if (isOptionalValue(element)) return hashOfOptional(body, element, (inside) => hashInSet(body, inside, at));

@@ -66,7 +66,7 @@ import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
-import { isBinding, isFunction } from "./source-index.js";
+import { type Access, isAccess, isBinding, isFunction } from "./source-index.js";
 import { TestedValues } from "./tested-values.js";
 
 /** The code being walked. */
@@ -79,8 +79,6 @@ export interface Place {
   /** The object whose prototype `super` means. */
   readonly home?: AbstractObject;
 }
-
-type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** A property access: the object, the keys it can spell, and what it gives. */
 interface Reached {
@@ -316,7 +314,7 @@ export class Evaluation {
       );
     }
     if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
-    if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) return this.#access(node).value;
+    if (isAccess(node)) return this.#access(node).value;
     if (api.isCallExpression(node)) return this.#call(node);
     if (api.isNewExpression(node))
       return this.flow.construct(this.expression(node.expression), this.#arguments(node.arguments), node);
@@ -437,8 +435,7 @@ export class Evaluation {
   /** `node` may be the global object, which has the `var`s and the functions of a script as properties. */
   #reachGlobals(node: ts.Node): void {
     const { parent } = outermostParenthesized(node as ts.Expression);
-    const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
-    const key = isAccess ? literalFieldName(parent) : undefined;
+    const key = isAccess(parent) ? literalFieldName(parent) : undefined;
     if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
     else if (!isOperandUse(parent) && !this.names.isNeverRead(parent)) this.names.reachAsProperty(undefined, node);
   }

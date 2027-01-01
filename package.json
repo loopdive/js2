@@ -280,6 +280,7 @@
     "refresh:benchmarks:wasmtime": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-wasmtime-hot-runtime.mjs",
     "refresh:benchmarks:octane": "node benchmarks/octane/run.mjs --lanes node,ir,ir-linear,native --timeout 600 && node benchmarks/octane/publish.mjs",
     "check:speed": "node benchmarks/speed-guard/run.mjs",
+    "check:compile-time": "tsx benchmarks/compile-time/run.mts",
     "check:npm": "npx tsx scripts/npm-corpus/run.mts --guard --compare scripts/npm-corpus/guard.jsonl --out .tmp/npm-guard.jsonl --jobs 4",
     "check:npm-command": "npx tsx scripts/npm-corpus/command-line.mts",
     "check:library": "bash scripts/build-test262-bundles.sh && node scripts/library-guard/run.mjs",

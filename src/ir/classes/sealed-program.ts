@@ -49,7 +49,7 @@ import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
 import type { HomeOwner, SealedHomes } from "./sealed-members.js";
-import type { Access } from "./sealed-places.js";
+import type { Access } from "../analysis/object-flow/source-index.js";
 import { F64, sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {

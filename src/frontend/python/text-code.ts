@@ -223,7 +223,7 @@ def join(text, items) -> str:
     for each in list(items):
         if not isinstance(each, str):
             raise TypeError(f"sequence item {place}: expected str instance, {_type_name(each)} found")
-        result += each if place == 0 else text + each
+        result += _plain(each) if place == 0 else text + each
         place += 1
     return result
 

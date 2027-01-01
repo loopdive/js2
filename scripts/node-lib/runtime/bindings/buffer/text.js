@@ -4,18 +4,9 @@
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const HEX = "0123456789abcdef";
+const { charactersOf, utf8Of } = requireBuiltin.library.internalBinding("buffer/decoding");
 
 // Bytes to text.
-/** The character of each byte. To look one up costs a fraction of `String.fromCharCode`. */
-const CHARACTERS = Array.from({ length: 256 }, (_, byte) => String.fromCharCode(byte));
-
-function charactersOf(bytes, mask) {
-  const { length } = bytes;
-  let text = "";
-  for (let i = 0; i < length; i++) text += CHARACTERS[bytes[i] & mask];
-  return text;
-}
-
 function hexOf(bytes) {
   let text = "";
   for (let i = 0; i < bytes.length; i++) text += HEX[bytes[i] >> 4] + HEX[bytes[i] & 15];
@@ -39,40 +30,6 @@ function base64Of(bytes, isForUrl) {
     text += alphabet[group >> 18] + alphabet[(group >> 12) & 63];
     text += left > 1 ? alphabet[(group >> 6) & 63] : pad;
     text += left > 2 ? alphabet[group & 63] : pad;
-  }
-  return text;
-}
-
-/**
- * The code point that starts at `bytes[i]` and its length, as the Encoding Standard decodes UTF-8: an ill-formed
- * sequence is U+FFFD over its longest well-formed start.
- */
-function utf8At(bytes, i) {
-  const first = bytes[i];
-  if (first < 0x80) return { point: first, length: 1, valid: true };
-  const size =
-    first >= 0xc2 && first < 0xe0 ? 2 : first >= 0xe0 && first < 0xf0 ? 3 : first >= 0xf0 && first < 0xf5 ? 4 : 1;
-  let point = size === 1 ? 0 : first & (0x7f >> size);
-  for (let k = 1; k < size; k++) {
-    const next = i + k < bytes.length ? bytes[i + k] : 0;
-    const low = k > 1 ? 0x80 : first === 0xe0 ? 0xa0 : first === 0xf0 ? 0x90 : 0x80;
-    const high = k > 1 ? 0xbf : first === 0xed ? 0x9f : first === 0xf4 ? 0x8f : 0xbf;
-    if (next < low || next > high) return { point: 0xfffd, length: k, valid: false };
-    point = (point << 6) | (next & 0x3f);
-  }
-  return size === 1 ? { point: 0xfffd, length: 1, valid: false } : { point, length: size, valid: true };
-}
-
-function utf8Of(bytes) {
-  const end = bytes.length;
-  let text = "";
-  for (let i = 0; i < end; ) {
-    if (bytes[i] < 0x80) text += CHARACTERS[bytes[i++]];
-    else {
-      const { point, length } = utf8At(bytes, i);
-      text += String.fromCodePoint(point);
-      i += length;
-    }
   }
   return text;
 }
@@ -232,7 +189,6 @@ module.exports = {
   fitting,
   latin1BytesOf,
   ucs2BytesOf,
-  utf8At,
   utf8BytesOf,
   utf8LengthOf,
   utf8Of,
