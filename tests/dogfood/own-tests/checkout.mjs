@@ -58,9 +58,12 @@ function testDependencies() {
   return installOnce(HERE, join(cacheRoot(), `own-tests-${hash}`));
 }
 
-/** The repository at the commit of the pin, as it was there: an earlier run changed its tests. */
+/** The repository at the commit of the pin, as it was there: an earlier run changed its tests and left files. */
 function clone(root, { repo, tag, commit }) {
-  if (existsSync(root)) return git(root, "checkout", "-q", "-f", commit);
+  if (existsSync(root)) {
+    git(root, "checkout", "-q", "-f", commit);
+    return git(root, "clean", "-q", "-ffdx");
+  }
   mkdirSync(dirname(root), { recursive: true });
   const fresh = mkdtempSync(join(dirname(root), "clone-"));
   try {
@@ -110,7 +113,13 @@ function filesIn(root, directory, found = { texts: {}, links: [] }) {
 /** The module that makes the repository's symbolic links in a compiled program, which begins with texts alone. */
 export const LINKS = "links.js";
 const linksSource = (links) =>
-  `import { symlinkSync } from "node:fs";\nfor (const [target, path] of ${JSON.stringify(links)}) symlinkSync(target, path);\n`;
+  `import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname } from "node:path";
+for (const [target, path] of ${JSON.stringify(links)}) {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path);
+}
+`;
 
 /** The module that says which file's tests come next, inside the folder of frameworks. */
 export const announcementOf = (file) => `begin/${file.replaceAll("/", "__")}.js`;
