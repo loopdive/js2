@@ -82,6 +82,9 @@ helpers that esbuild has had, heirs without code), `tests/issue-10771-before-fir
 function before the class it uses is there, each in a plain function and in a module) and
 `tests/issue-10771-numbers-in-globals.test.ts` (25 ways to store a number, or something else, each in both settings).
 
+Two older tests name one more struct each: an heir without code of its own (`issue-10154`), and a class whose variable is
+set to null later (`issue-10400`), since a callee that may be undefined or null is tested now instead of refused.
+
 ## Review
 
 A reviewer without the author's context ran about 190 programs, 2027-01-01. Four faults, all fixed and in the tests:
