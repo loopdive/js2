@@ -41,6 +41,13 @@ export function sizeOf(root: IrInstr): number {
   return size;
 }
 
+/** Whether code of `fn` outside of `inside` uses a value. What is added to `inside` later counts too. */
+export function readsOutside(fn: IrFunction, inside: ReadonlySet<IrInstr>): (value: IrValueId) => boolean {
+  const { users, isPassedOn } = usersIn(fn);
+  const { sources } = readingOf(fn);
+  return (value) => isPassedOn[value] === 1 || [...users.of(value)].some((user) => !inside.has(sources[user]!));
+}
+
 /**
  * The values from `inside` a loop that code outside of it uses. The condition of a loop runs in any case, so code behind it
  * may read what that computed, but not when the loop no longer runs each time. What is `moved` leaves the loop.
@@ -50,10 +57,7 @@ export function valuesReadOutside(
   inside: ReadonlySet<IrInstr>,
   moved: ReadonlySet<IrInstr> = new Set(),
 ): readonly IrValueId[] {
-  const { users, isPassedOn } = usersIn(fn);
-  const { sources } = readingOf(fn);
-  const isRead = (value: IrValueId): boolean =>
-    isPassedOn[value] === 1 || [...users.of(value)].some((user) => !inside.has(sources[user]!));
+  const isRead = readsOutside(fn, inside);
   return [...inside].flatMap((instr) =>
     instr.result !== null && !moved.has(instr) && isRead(instr.result) ? [instr.result] : [],
   );

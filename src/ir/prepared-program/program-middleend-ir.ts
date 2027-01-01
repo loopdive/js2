@@ -49,7 +49,7 @@ import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
-import { separateUsualTurns } from "../passes/usual-turns.js";
+import { separateUsualCases } from "../passes/usual-copies.js";
 import { type BuildLimits, buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { hasUnitReferences, withoutReplacedBodies } from "./inlined-bodies.js";
@@ -212,7 +212,7 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
   const dividesLoops = controls.threads === true && backend === "linear" && standalone;
   // The tests of a copy bound its variables too, so it is made before the tested values are split.
   replaceEach(functions, (fn) =>
-    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
+    splitTestedValues(separateUsualCases(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
   );
   const ranges = narrowNumbers(functions, checkBounds(functions, pipeline), pipeline);
   if (limits.checksLoopBounds && backend === "linear" && standalone)

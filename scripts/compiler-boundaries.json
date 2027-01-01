@@ -237,6 +237,7 @@
         "src/ir/analysis/lacking-elements.ts",
         "src/ir/analysis/loop-copies.ts",
         "src/ir/analysis/usual-turns.ts",
+        "src/ir/analysis/usual-stretches.ts",
         "src/ir/analysis/steady-steps.ts",
         "src/ir/analysis/usual-arms.ts",
         "src/ir/analysis/carried-slots.ts",

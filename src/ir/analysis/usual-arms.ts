@@ -24,6 +24,13 @@ const stops = (arm: readonly IrInstr[]): boolean =>
 const rareArmOf = (branch: IrBranch): RareArm | undefined =>
   branch.rare ?? (stops(branch.then) ? "then" : stops(branch.else) ? "else" : undefined);
 
+/** The code behind `branch` runs after its rare arm too, so what the test says does not hold there. */
+export function meetsRareArm(branch: IrBranch): boolean {
+  const rare = rareArmOf(branch);
+  const arm = rare === "then" ? branch.then : branch.else;
+  return rare !== undefined && !stops(arm) && arm.at(-1)?.kind !== "br.label" && arm.at(-1)?.kind !== "early.return";
+}
+
 export const hasRareArm = (instr: IrInstr): instr is IrBranch => isBranch(instr) && rareArmOf(instr) !== undefined;
 
 /** The instructions of `buffer` and of its usual arms, each arm in front of its branch. */

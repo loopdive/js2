@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import type { IrNumberBuffer } from "../src/ir/core/number-buffers.js";
 import { type IrFunction, type IrValueId, asLabelId, forEachInstrDeep, irVal } from "../src/ir/nodes.js";
-import { separateUsualTurns } from "../src/ir/passes/usual-turns.js";
+import { separateUsualCases } from "../src/ir/passes/usual-copies.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -73,7 +73,7 @@ function carrying({ stores, keepsElement, readsCondition }: Turn): IrFunction {
 }
 
 function copied(fn: IrFunction): IrFunction | undefined {
-  const after = separateUsualTurns(fn);
+  const after = separateUsualCases(fn);
   expect([...verifyIrFunction(fn), ...verifyIrFunction(after)]).toEqual([]);
   return after === fn ? undefined : after;
 }

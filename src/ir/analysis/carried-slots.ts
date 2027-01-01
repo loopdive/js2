@@ -11,11 +11,14 @@ import { definitionsOf } from "./value-ranges.js";
 import { irValueTypes } from "./value-types.js";
 import { isArithmetic } from "./word-operations.js";
 
-export interface CarriedSlots {
+export interface WrittenSlots {
   /** The slots that a turn writes and that something reads after it, by the type that they are read with. */
   readonly kept: ReadonlyMap<number, IrType>;
   /** The slots that an arm of a branch writes, and that something reads, by the type that they are read with. */
   readonly inArms: ReadonlyMap<number, IrType>;
+}
+
+export interface CarriedSlots extends WrittenSlots {
   /** Those of `kept` that have to begin with an int32, for the sum of which only the low 32 bits count. */
   readonly carries: ReadonlySet<number>;
   /** Those of `kept` that have to begin with an integer of 31 bits, as they lead to the index of an element. */
@@ -54,27 +57,15 @@ export function carriedSlotsIn(fn: IrFunction) {
     return false;
   };
 
-  /** The first of `reads` says the type of `slot`. Without one nothing asks for what is written there. */
-  const byType = (slots: ReadonlySet<number>, readsOf: (slot: number) => readonly IrValueId[]) => {
-    const known = new Map<number, IrType>();
-    for (const slot of slots) {
-      const [read] = readsOf(slot);
-      if (read !== undefined) known.set(slot, types.get(read)!);
-    }
-    return known;
-  };
-
   const slotsOf = (turn: readonly IrInstr[]): CarriedSlots | undefined => {
-    const { written, inArms, entering, reads } = slotsOfTurn(turn);
-    const readBehind = (slot: number) => uses.readsOf(slot).filter((read) => !reads.has(read));
-    const kept = byType(written, (slot) => entering.get(slot) ?? readBehind(slot));
+    const { entering, kept, inArms } = writtenSlots(turn, types, (slot) => uses.readsOf(slot));
     const thatEnter = (asked: (read: IrValueId) => boolean) =>
       [...kept.keys()].filter((slot) => entering.get(slot)?.some(asked));
     const carries = new Set(thatEnter(isCarry).filter((slot) => uses.isPlainSlot(slot) && !growsIn(slot)));
     const leading = thatEnter(isKey);
     if (carries.size === 0 && leading.length === 0) return undefined;
     const keys = new Set(leading.filter((slot) => uses.isPlainSlot(slot) && !carries.has(slot)));
-    return { kept, inArms: byType(inArms, (slot) => uses.readsOf(slot)), carries, keys };
+    return { kept, inArms, carries, keys };
   };
   return { endsInWord, isKey, slotsOf };
 }
@@ -133,6 +124,27 @@ function wordEnds(uses: TurnUses): (number: IrValueId) => boolean {
   const reachesWord = reaching(isWordUse);
   const reachesNumber = reaching((user) => !isWordUse(user));
   return (number) => reachesWord(number) && !reachesNumber(number);
+}
+
+/** The slots that `turn` writes and that something reads, and the reads in it that see what they held before it. */
+export function writtenSlots(
+  turn: readonly IrInstr[],
+  types: ReadonlyMap<IrValueId, IrType>,
+  readsOf: (slot: number) => readonly IrValueId[],
+): WrittenSlots & { readonly entering: ReadonlyMap<number, readonly IrValueId[]> } {
+  const { written, inArms, entering, reads } = slotsOfTurn(turn);
+  /** The first of the reads says the type of a slot. Without one nothing asks for what is written there. */
+  const byType = (slots: ReadonlySet<number>, readsOfSlot: (slot: number) => readonly IrValueId[]) => {
+    const known = new Map<number, IrType>();
+    for (const slot of slots) {
+      const [read] = readsOfSlot(slot);
+      if (read !== undefined) known.set(slot, types.get(read)!);
+    }
+    return known;
+  };
+  const readBehind = (slot: number) => readsOf(slot).filter((read) => !reads.has(read));
+  const kept = byType(written, (slot) => entering.get(slot) ?? readBehind(slot));
+  return { entering, kept, inArms: byType(inArms, readsOf) };
 }
 
 /** The slots that a turn writes, and the reads that see what they held before it. */
