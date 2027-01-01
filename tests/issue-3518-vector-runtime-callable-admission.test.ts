@@ -353,6 +353,10 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "new-typed.i32": "__ir_typed_array_new_i32",
       "new-typed.f32": "__ir_typed_array_new_f32",
       "new-typed.f64": "__ir_typed_array_new_f64",
+      // (#10837) arrays of instances
+      "elem-set.instance": "__ir_vec_elem_set_instance",
+      "slice.instance": "__ir_vec_slice_instance",
+      "fill.instance": "__ir_vec_fill_instance",
     };
     const features = Object.keys(symbols).map((callable) => `js.vector.${callable}`);
     expect([...VECTOR_CALLABLE_RUNTIME_FEATURES].sort()).toEqual([...features].sort());
