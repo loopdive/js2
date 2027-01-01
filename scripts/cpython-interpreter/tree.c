@@ -71,6 +71,7 @@ void js2_release_file(struct file *file) {
   if (!file->removed || file->opened) return;
   if (!--file->inode->entries) {
     js2_truncate(file->inode, 0);
+    js2_free_xattrs(file->inode);
     free(file->inode->data);
     free(file->inode);
   }

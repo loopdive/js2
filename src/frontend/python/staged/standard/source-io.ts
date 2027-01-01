@@ -12,7 +12,7 @@ export const sourceInfo = (sources: ReadonlyMap<string, string>): Builtin => ({
   call: ({ values: [path] }, at) => {
     if (path?.kind !== "str") return refuse("stat requires a known path", at);
     const key = path.value.replace(/^\//, "");
-    const file = sources.get(path.value) ?? sources.get(key);
+    const file = sources.get(key) ?? sources.get("/" + key);
     if (file !== undefined) return tuple([int(0o100444), int(new TextEncoder().encode(file).length)]);
     if (
       !key ||
@@ -61,40 +61,14 @@ export const readSource = (sources: ReadonlyMap<string, string>): Builtin => ({
 });
 
 export const SOURCE_IO = `
-class _SourceReader(BytesIO):
-    mode = "rb"
-
-    def writable(self):
-        self._checkClosed()
-        return False
-
-    def write(self, data, /):
-        raise UnsupportedOperation("write")
-
-    def truncate(self, pos=None, /):
-        raise UnsupportedOperation("truncate")
-
-    def getbuffer(self):
-        return super().getbuffer().toreadonly()
+_open_file = open
 
 def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
-    text = _read_source(file, mode)
-    if opener is not None or buffering != -1:
-        raise UnsupportedOperation("custom openers and buffering require runtime I/O")
-    if not closefd:
-        raise ValueError("Cannot use closefd=False with file name")
-    binary = "b" in mode
-    if binary and encoding is not None:
-        raise ValueError("binary mode doesn't take an encoding argument")
-    if binary and errors is not None:
-        raise ValueError("binary mode doesn't take an errors argument")
-    if binary and newline is not None:
-        raise ValueError("binary mode doesn't take a newline argument")
-    buffer = _SourceReader(text.encode("utf-8"))
-    buffer.name = file
-    if binary:
-        return buffer
-    stream = TextIOWrapper(buffer, encoding, errors, newline)
-    stream.mode = mode
-    return stream
+    if not isinstance(file, int) and opener is None:
+        import posix
+        file = os.fspath(file)
+        key = posix._path(file, None)
+        if not posix._temporary(key):
+            _read_source(key, mode)
+    return _open_file(file, mode, buffering, encoding, errors, newline, closefd, opener)
 `;

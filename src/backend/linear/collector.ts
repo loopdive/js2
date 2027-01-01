@@ -50,7 +50,7 @@ const LEAST_AT_END = { "collects in recursion": 1 << 20, collects: 1 << 24 } as 
  * A function that is not recursive leaves its garbage while the heap is smaller than so many times what is in use in front
  * of it. Its end would mostly read and move what stays, and often no more memory is needed after it (#10793).
  */
-const SIZE_AT_END = 3;
+const SIZE_AT_END = 4;
 /** A loop's limit may stay as high as this, however small the heap is, and in a larger heap no function leaves garbage. */
 const SAFE_LIMIT = 1 << 30;
 /**

@@ -2,6 +2,7 @@
 #pragma once
 #include "sockets.h"
 
+size_t js2_next_packet_size(const struct guest_socket *socket);
 void js2_drop_datagrams(struct guest_socket *socket);
 __wasi_errno_t js2_send_packet(struct guest_socket *sender, const struct sockaddr_in *dest,
                                const __wasi_ciovec_t *parts, size_t count, __wasi_size_t *written);

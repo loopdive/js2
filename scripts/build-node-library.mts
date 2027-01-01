@@ -27,6 +27,9 @@ const OUTPUT = fileURLToPath(new URL("../src/node-library/generated/node-files.t
 
 function generated(): string {
   const library = new NodeLibrary(CHECKOUT);
+  const lacking = library.bindingNames().filter((name) => library.runtime(`bindings/${name}`) === undefined);
+  if (lacking.length > 0)
+    throw new Error(`${CHECKOUT} is old: run scripts/node-tests/fetch.mjs (${lacking.join(", ")})`);
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
   // CommonJS globals need the Web Crypto and Web Streams constructors and internal/util's lazy getter.

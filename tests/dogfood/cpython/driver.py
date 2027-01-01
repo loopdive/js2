@@ -46,7 +46,8 @@ def details(events):
 
 def run(name):
     if not name:
-        return {"modules": [abs_module_name(t, None) for t in findtests()]}
+        return {"modules": [abs_module_name(t, None) for t in findtests()],
+                "writeBytecode": not sys.dont_write_bytecode}
     module = importlib.import_module(name)
     if hasattr(module, "test_main"):
         raise ValueError("test_main is unsupported by regrtest")
