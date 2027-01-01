@@ -219,7 +219,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (!source || isView(source)) return undefined;
     const isProven = isTable(source)
       ? source.elements.length <= MAX_TABLE_LENGTH && source.elements.every(isNumber) && prototypesArePristine()
-      : isNumber(source);
+      : isNumberOrMissing(source);
     return isProven ? source : undefined;
   };
   const describe = (declaration: ts.VariableDeclaration): KnownMemory | undefined => {

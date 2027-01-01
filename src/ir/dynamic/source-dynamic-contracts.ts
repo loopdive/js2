@@ -890,7 +890,7 @@ export function programDynamicContracts<Restart = never>(
   const retry = restart?.({ declarationValues, homeSites: sites });
   if (retry !== undefined) return retry;
   const sourceObjects = analyzeObjects?.() ?? {};
-  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, keepsGlobal, needs } = sourceObjects;
+  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, keepsGlobal, needs, isPlaceKey } = sourceObjects;
   const unboundGlobal = unboundProgramGlobal(checker, sourceFiles, literalCallees);
   const keptGlobals = functionObjects && keepsGlobal ? libraryGlobals(sourceFiles).filter(keepsGlobal) : [];
   sites.push(...globalSites(initialized, keptGlobals, (name) => unboundGlobal(name) === "global-object"));
@@ -940,7 +940,15 @@ export function programDynamicContracts<Restart = never>(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts, tableMemory, keepsStringMethods, awaitsTyped, isDeadCode: needs?.isDeadCode },
+      {
+        ...input,
+        sealedFacts,
+        tableMemory,
+        keepsStringMethods,
+        awaitsTyped,
+        isDeadCode: needs?.isDeadCode,
+        isPlaceKey,
+      },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },

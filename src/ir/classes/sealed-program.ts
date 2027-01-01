@@ -16,6 +16,8 @@ import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shar
 import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { isNumberOrHole } from "../analysis/object-flow/array-uses.js";
+import { onlyHolds } from "../analysis/object-flow/known.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { OWN_PROPERTY_TESTS } from "../core/own-property-tests.js";
@@ -113,6 +115,8 @@ export interface ProgramObjectFacts {
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
   readonly needs?: RealmNeeds;
+  /** Whether the key is never a text, a symbol or an object, so that it names no member of a prototype but an element. */
+  readonly isPlaceKey?: (key: ts.Expression) => boolean;
   /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
   readonly keepsStringMethods?: boolean;
   readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
@@ -169,6 +173,8 @@ export function programObjectFacts(
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
+    isPlaceKey: (key: ts.Expression) =>
+      known.types.covers(key) && onlyHolds(known.types.expression(key), isNumberOrHole),
     keepsStringMethods: builtIns.keepsMethods("String.prototype"),
     objectMethods: {
       // Code compiled from text is outside the flow too.

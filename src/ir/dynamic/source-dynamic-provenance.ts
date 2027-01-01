@@ -182,6 +182,8 @@ interface ProgramKnowledge extends OwnCode {
   readonly awaitsTyped?: boolean;
   /** `RealmNeeds.isDeadCode`. */
   readonly isDeadCode?: (node: ts.Node) => boolean;
+  /** `ProgramObjectFacts.isPlaceKey`. */
+  readonly isPlaceKey?: (key: ts.Expression) => boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -191,13 +193,22 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 /** Which keys name no member that leads to a prototype. The flow has no types in code that nothing runs. */
 const harmlessKeys =
-  (isTypedNumber: Carries, isDeadCode: (node: ts.Node) => boolean) =>
+  (isTypedNumber: Carries, isHarmless: (key: ts.Expression) => boolean) =>
   (key: ts.Expression): boolean =>
-    isDeadCode(key) || isTypedNumber(key);
+    isHarmless(key) || isTypedNumber(key);
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, tableMemory, awaitsTyped, isDeadCode = () => false, ...own }: ProgramKnowledge,
+  {
+    checker,
+    oracle,
+    sealedFacts,
+    tableMemory,
+    awaitsTyped,
+    isDeadCode = () => false,
+    isPlaceKey = () => false,
+    ...own
+  }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -430,7 +441,7 @@ function provenanceWith(
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
     isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
-  const isHarmlessKey = harmlessKeys(typedNumbers(typeOracle, carries), isDeadCode);
+  const isHarmlessKey = harmlessKeys(typedNumbers(typeOracle, carries), (key) => isDeadCode(key) || isPlaceKey(key));
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
     return writes?.some(alwaysCarries) ? undefined : writes;

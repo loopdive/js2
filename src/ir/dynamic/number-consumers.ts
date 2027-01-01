@@ -74,6 +74,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     if (isCondition(value)) return true;
     const fn = answeringFunction(value);
     if (fn) return !answersOtherUser(fn);
+    // Either makes a typed array of no elements.
+    if (ts.isNewExpression(user)) return holdsNumbers(user);
     // A value stored into such an array: it reads it back as a number.
     if (ts.isCallExpression(user))
       return (
