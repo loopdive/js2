@@ -414,6 +414,29 @@ interface NativeAbiContext {
   readonly abi: PhysicalAbi;
 }
 
+/** Check carriers against a sealed plan of the program's own entries, before adding resources. */
+function nativeAbiContext(
+  program: PreparedIrProgram,
+  resources: NativeResourceRecipe,
+  entries?: NativeAbiContext["entries"],
+): NativeAbiContext {
+  const abi = physicalAbi(program);
+  abi.sealPlan();
+  return { program, resources, abi, entries: entries ?? abiEntryIndex(program.abi.entries).byId };
+}
+
+/** Reuse the existing ABI entry only if the recipe agrees on everything except name and order. */
+function joinRecipeBinding(
+  binding: NativeStringValueAbiBinding,
+  existing: PreparedIrAbiEntry | undefined,
+  detail: string,
+): NativeStringValueAbiBinding {
+  if (!existing) return binding;
+  const { plan } = existing;
+  nativeSame(plan, { ...binding.entry, order: plan.order, displayName: plan.displayName }, detail);
+  return { ...binding, entry: plan };
+}
+
 /** An attached carrier must name this recipe's AnyString declaration structurally. */
 function nativeStringCarrier(type: IrType, context: NativeAbiContext): Extract<IrType, { kind: "string" }> {
   const ref = type.kind === "string" ? type.carrierRef : type.kind === "val" ? type.typeRef : undefined;
@@ -516,19 +539,8 @@ function nativeStringSetup(
     assertNativeValueResourcePlanFor(input.valueRequirements, program, projection, "native-string");
   } else if (input.valueRequirements !== undefined)
     nativeInvalid("literal-only plan unexpectedly carries value requirements");
-  const abi = physicalAbi(program);
-  abi.sealPlan();
-  const context: NativeAbiContext = {
-    program,
-    resources: input.plan,
-    abi,
-    entries: abiEntryIndex(program.abi.entries).byId,
-  };
-  const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
-  let baseOrder = 0;
-  for (const row of program.abi.entries)
-    if (row.plan.order.sourceOrder === anchor.order)
-      baseOrder = Math.max(baseOrder, row.plan.order.declarationOrder + 1);
+  const context = nativeAbiContext(program, input.plan);
+  const baseOrder = nextNativeOrder(program);
   if (!Number.isSafeInteger(baseOrder) || !Number.isSafeInteger(baseOrder + input.plan.declarations.length))
     nativeInvalid("supplemental declaration order overflows safe integers");
   const bindings: NativeStringValueAbiBinding[] = [];
@@ -609,23 +621,17 @@ function nativeStringSetup(
     if (owners.has(declaration.key)) continue;
     const binding = internalNativeBinding(program, declaration, baseOrder + index);
     const previous = context.entries.get(binding.entry.id);
-    if (previous) {
-      if (
-        declaration.space === "type" &&
-        declaration.role.length === 2 &&
-        declaration.role[0] === "string-type" &&
-        declaration.role[1] === "any"
-      ) {
-        if (binding.reference.kind !== "type") nativeInvalid("AnyString recipe reference is not a type");
-        nativeStringCarrier({ kind: "string", carrierRef: binding.reference }, context);
-      } else
-        nativeSame(
-          previous.plan,
-          { ...binding.entry, order: previous.plan.order, displayName: previous.plan.displayName },
-          "existing internal declaration contradicts canonical recipe",
-        );
+    if (
+      previous &&
+      declaration.space === "type" &&
+      declaration.role.length === 2 &&
+      declaration.role[0] === "string-type" &&
+      declaration.role[1] === "any"
+    ) {
+      if (binding.reference.kind !== "type") nativeInvalid("AnyString recipe reference is not a type");
+      nativeStringCarrier({ kind: "string", carrierRef: binding.reference }, context);
       add({ ...binding, entry: previous.plan });
-    } else add(binding);
+    } else add(joinRecipeBinding(binding, previous, "existing internal declaration contradicts canonical recipe"));
   }
   if (seen.size !== owners.size || bindings.some((row) => !seen.has(row.resourceKey)))
     nativeInvalid("resource binding population does not equal complete recipe");
@@ -665,11 +671,16 @@ function sealNativeBindingPlan(program: PreparedIrProgram, bindings: readonly Na
 }
 
 /** The first declaration order after the runtime ABI anchor's own entries: where the native setups' entries begin. */
-export function nativeSupplementalOrder(program: PreparedIrProgram): number {
+function nextNativeOrder(program: PreparedIrProgram): number {
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   let order = 0;
   for (const entry of program.abi.entries)
     if (entry.plan.order.sourceOrder === anchor.order) order = Math.max(order, entry.plan.order.declarationOrder + 1);
+  return order;
+}
+
+export function nativeSupplementalOrder(program: PreparedIrProgram): number {
+  const order = nextNativeOrder(program);
   if (!Number.isSafeInteger(order)) nativeInvalid("native supplemental order overflow");
   return order;
 }
@@ -683,9 +694,7 @@ function nativeFormatterLayoutSetup(
   const scratch = planNativeNumberFormatScratch(requirements, resources.key, resources);
   const baseOrder = nativeSupplementalOrder(program);
   const entries = abiEntryIndex(program.abi.entries).byId;
-  const abi = physicalAbi(program);
-  abi.sealPlan();
-  const context: NativeAbiContext = { program, resources, entries, abi };
+  const context = nativeAbiContext(program, resources, entries);
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const [index, declaration] of resources.declarations.entries()) {
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
@@ -697,26 +706,16 @@ function nativeFormatterLayoutSetup(
         nativeInvalid("formatter layout has an independent required data root");
       bindings.push({ resourceKey: declaration.key, entry: scratch.entry, reference: scratch.reference });
       bindings.push({ ...internal, entry: scratch.entry });
-    } else {
-      if (
-        existing &&
-        declaration.space === "type" &&
-        preparedIrDataMismatch(declaration.role, ["string-type", "any"]) === undefined
-      ) {
-        if (internal.reference.kind !== "type") nativeInvalid("formatter AnyString reference is not a type");
-        nativeStringCarrier({ kind: "string", carrierRef: internal.reference }, context);
-      } else if (existing)
-        nativeSame(
-          existing.plan,
-          {
-            ...internal.entry,
-            order: existing.plan.order,
-            displayName: existing.plan.displayName,
-          },
-          "existing formatter layout entry contradicts its recipe",
-        );
-      bindings.push({ ...internal, entry: existing?.plan ?? internal.entry });
-    }
+    } else if (
+      existing &&
+      declaration.space === "type" &&
+      preparedIrDataMismatch(declaration.role, ["string-type", "any"]) === undefined
+    ) {
+      if (internal.reference.kind !== "type") nativeInvalid("formatter AnyString reference is not a type");
+      nativeStringCarrier({ kind: "string", carrierRef: internal.reference }, context);
+      bindings.push({ ...internal, entry: existing.plan });
+    } else
+      bindings.push(joinRecipeBinding(internal, existing, "existing formatter layout entry contradicts its recipe"));
   }
   return { resources, bindings, formatterScratch: requirements.batch.scratch.type };
 }
@@ -798,17 +797,7 @@ function nativeFormatterSetup(
     if (bindings.some((row) => row.resourceKey === declaration.key)) continue;
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
     const existing = entries.get(internal.entry.id);
-    if (existing)
-      nativeSame(
-        existing.plan,
-        {
-          ...internal.entry,
-          order: existing.plan.order,
-          displayName: existing.plan.displayName,
-        },
-        "formatter internal resource contradicts an existing entry",
-      );
-    bindings.push({ ...internal, entry: existing?.plan ?? internal.entry });
+    bindings.push(joinRecipeBinding(internal, existing, "formatter internal resource contradicts an existing entry"));
   }
   if (new Set(bindings.map((row) => row.resourceKey)).size !== resources.declarations.length)
     nativeInvalid("formatter ABI does not cover the complete resource recipe");
@@ -842,19 +831,7 @@ function physicalSignatureConverter(
   dynamicUnits: ReadonlySet<IrUnitId>,
   sourceClosures?: NativeSourceClosureRequirements,
 ) {
-  const abi = native ? physicalAbi(program) : undefined;
-  if (abi) {
-    abi.sealPlan();
-  }
-  const context =
-    native && abi
-      ? {
-          program,
-          resources: native.resources,
-          abi,
-          entries: abiEntryIndex(program.abi.entries).byId,
-        }
-      : undefined;
+  const context = native && nativeAbiContext(program, native.resources);
   return (types: readonly IrType[], where: string, unitId?: IrUnitId): PhysicalSignatureType[] => {
     const out: PhysicalSignatureType[] = [];
     for (const type of types) {
