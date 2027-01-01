@@ -65,3 +65,24 @@ The unchanged browser bundle suite went from 3/4 at `8a54da3b4ea0`
 to 4/4 after merging `91ba0134e259` and fixing the host imports. All
 four guest format tests passed. The 140 generated spellings matched
 Node v24.24.0's builtinModules and isBuiltin in both directions.
+
+## CommonJS loader regression check, 2027-01-01
+
+[The root tests](https://github.com/loopdive/js2/actions/runs/53132549025/job/164532219705)
+reported one failure among the 84 CommonJS cases. Compare the five
+unsupported uses on main and the PR. Check which source operation the
+prepared benchmark refuses independently of the generated function name.
+Keep the separate execution check that the compiled module traps even
+inside a JavaScript try block.
+
+Both main at `b9bfd629fe78` and this branch at `7400b3642be8` failed the
+same case. The internal name had gained a body suffix. Returning the
+benchmark refusal unchanged lets the test assert its stage directly.
+The separate compilation must report exactly one abort with the expected
+code and source operation. The rewritten graph must fail at the unsupported
+scheme, and WebAssembly instantiation must still trap.
+
+All five focused cases passed on both trees. Changing only the expected
+operation from __dirname to __filename in a temporary copy failed at the
+diagnostic check. The complete loader graph suite passed 84/84 on this
+branch and the browser and guest format suites passed 4/4 each.

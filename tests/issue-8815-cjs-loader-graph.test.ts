@@ -15,7 +15,7 @@ import { ModuleResolver } from "../src/index.ts";
 import { withNodeModules } from "../src/node-library/with-node-modules.ts";
 import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
 import type { KeyedProjectGraph } from "../src/resolve.ts";
-import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
+import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.ts";
 import { ts } from "../src/ts-api.ts";
 
 type Files = Record<string, string>;
@@ -64,7 +64,7 @@ function runGraphInNode({ files, projectResolutions }: KeyedProjectGraph, key: s
 }
 
 /** The compiled `result()`, read one character at a time. */
-async function runCompiled({ files, projectResolutions }: KeyedProjectGraph, key: string): Promise<string> {
+async function runCompiled({ files, projectResolutions }: KeyedProjectGraph, key: string) {
   const driver = `import { result } from ${JSON.stringify(key)};
 let text = "";
 export function prepare() { text = String(result()); return text.length; }
@@ -78,7 +78,7 @@ export function at(index) { return text.charCodeAt(index); }
     { files: { ...files, ...typed.files }, entry: typed.entry, projectResolutions },
     { target: "standalone" },
   );
-  if (!build.ok) return `${build.stage}: ${build.error}`;
+  if (!build.ok) return build;
   const { instance } = await WebAssembly.instantiate(build.binary, {});
   const exports = instance.exports as Record<string, (index?: number) => number>;
   exports.__module_init?.();
@@ -455,21 +455,21 @@ export default () => [major, require("./data.json").a, own].join();`,
   });
 
   it.each([
-    ["a computed name", "require('./' + name)", "require_of_a_computed_name"],
-    ["resolve", "typeof require.resolve('./b')", "require_resolve"],
-    ["parent", "module.parent.id", "module_parent"],
-    ["the module's arguments", "arguments.length", "arguments_of_the_module"],
-    ["__dirname", "[{ __dirname }]", "___dirname"],
-  ])("ends the program, uncaught, at what no loader provides: %s", { timeout: 120_000 }, async (_what, use, name) => {
+    ["require of a computed name", "require('./' + name)"],
+    ["require.resolve", "typeof require.resolve('./b')"],
+    ["module.parent", "module.parent.id"],
+    ["arguments of the module", "arguments.length"],
+    ["__dirname", "[{ __dirname }]"],
+  ])("ends the program, uncaught, at what no loader provides: %s", { timeout: 120_000 }, async (detail, use) => {
     const root = writeTree({
       ...main(`import a from "./a.js";`, `a`),
       "a.js": `var name = 'b';\nvar r;\ntry { r = ${use}; } catch (error) { r = 'caught'; }\nmodule.exports = r;`,
       "b.js": "module.exports = 'b';",
     });
     const { graph, key } = graphOf(root, "main.mjs");
-    expect(() => runGraphInNode(graph, key)).toThrow();
+    expect(() => runGraphInNode(graph, key)).toThrow(/js2-unsupported:/);
     // A CI benchmark takes no program with such a function; the compiler itself builds it, and it traps there.
-    expect(await runCompiled(graph, key)).toMatch(new RegExp(`^abort-body: .*${name}:`));
+    expect(await runCompiled(graph, key)).toMatchObject({ ok: false, stage: "abort-body" });
     const typed = typedEntryProgram(graph.files[key]!, [{ name: "result", arity: 0 }], key);
     const compiled = await compileMulti({ ...graph.files, ...typed.files }, typed.entry, {
       allowJs: true,
@@ -477,6 +477,7 @@ export default () => [major, require("./data.json").a, own].join();`,
       projectResolutions: graph.projectResolutions,
       wholeProgram: { kind: "prepared-program-required", version: 1 },
     });
+    expect(requiredPreparedAbortBodies(compiled)).toMatchObject([{ code: "body-shape-rejected", detail }]);
     const module = new WebAssembly.Module(compiled.binary as BufferSource);
     // The module runs when it is instantiated, and its `try` does not see the trap.
     expect(() => new WebAssembly.Instance(module, {})).toThrow(WebAssembly.RuntimeError);
