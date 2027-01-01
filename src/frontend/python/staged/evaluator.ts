@@ -161,7 +161,11 @@ export class Evaluator {
     const limit = this.settings.size ? this.settings.get("recursion") : undefined;
     return limit?.kind === "int" ? limit.value : 1000;
   }
-  configure(name: "gc" | "trace" | "recursion", value: Value): Value {
+  get digitLimit(): number {
+    const limit = this.settings.get("digits");
+    return limit?.kind === "int" ? limit.value : 4300;
+  }
+  configure(name: "gc" | "trace" | "recursion" | "digits", value: Value): Value {
     this.heap.set(this.settings, name, value);
     return NONE;
   }
