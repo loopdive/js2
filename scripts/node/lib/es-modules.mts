@@ -8,6 +8,8 @@ import { cjsExportNames } from "../../../src/node/commonjs/cjs-export-names.ts";
 import {
   applyEdits,
   commonJsFacade,
+  esModuleInterop,
+  esModuleLoader,
   freshName,
   replacement,
   type TextEdit,
@@ -21,6 +23,8 @@ import {
 } from "../../../src/node/library/module-statements.ts";
 import { importFailureSource, rejectionArguments } from "../../../src/node/resolve/node-dynamic-imports.ts";
 import type { LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
+import { suspendsAtAwait } from "../../../src/ir/async/generator-selection.ts";
+import { directExportNames } from "../../../src/resolve/module-specifiers.ts";
 import { typedModuleName } from "../../../src/shared/contracts/typed-module.ts";
 import { isImportMeta } from "../../../src/shared/new-target-reads.ts";
 import { ts } from "../../../src/ts-api.ts";
@@ -36,12 +40,45 @@ import type { NodeLibrary } from "./lib-source.mts";
 import { providedMembers } from "./program.mts";
 
 /** An import and a require in the same file can resolve the same text differently. */
-export interface ImportLink {
+interface ImportLink {
   readonly declaration: ModuleStatement;
   readonly target: RequireTarget;
 }
 
-type Imports = ReadonlyMap<string, readonly ImportLink[]>;
+export interface LinkedModule {
+  readonly source: ts.SourceFile;
+  readonly requests: ImportLink[];
+  required?: "sync" | "async";
+}
+
+type Imports = ReadonlyMap<string, LinkedModule>;
+
+/** The static closure of an ES module excludes dynamic import and require.
+ * Cycles share the same visited set. */
+function staticClosure(imports: Imports, root: string) {
+  const seen = new Set([root]);
+  for (const file of seen)
+    for (const { target } of imports.get(file)?.requests ?? [])
+      if ("file" in target && imports.has(target.file)) seen.add(target.file);
+  return seen;
+}
+
+/** A synchronous load must reject an async dependency before running any
+ * code. Even an import defer would start the async dependencies at startup. */
+export function markRequiredModules(imports: Imports, required: ReadonlySet<string>) {
+  const awaits = new Map<string, boolean>();
+  const asynchronous = (file: string) => {
+    if (!awaits.has(file)) awaits.set(file, suspendsAtAwait(imports.get(file)!.source));
+    return awaits.get(file);
+  };
+  let needsErrors = false;
+  for (const file of required) {
+    const async = [...staticClosure(imports, file)].some(asynchronous);
+    imports.get(file)!.required = async ? "async" : "sync";
+    needsErrors ||= async;
+  }
+  return needsErrors;
+}
 
 /** A pure createRequire import does not need the public module registry. */
 export function importsCreator(node: ModuleStatement): boolean {
@@ -187,6 +224,36 @@ function importSites(
   return { callers, wrappers, helpers: functions.join("\n") };
 }
 
+/** Defer the loader, not the namespace it returns. The first require runs
+ * the real module synchronously. An import sees the very same evaluation. */
+function requireSites(imports: Imports, modules: ReadonlyMap<string, string>, wrappers: Map<string, string>) {
+  const loaders: Record<string, string> = {};
+  const requires: string[] = [];
+  for (const [file, { required, source }] of imports) {
+    if (!required) continue;
+    if (required === "async") {
+      wrappers.set(
+        file,
+        `function(exports, require, module) {
+        const { ERR_REQUIRE_ASYNC_MODULE } = runtime.builtin("internal/errors").codes;
+        throw new ERR_REQUIRE_ASYNC_MODULE(module.filename, module.parent);
+      }`,
+      );
+      continue;
+    }
+    const key = modules.get(file)!;
+    const names = new Set(source.statements.flatMap((statement) => [...directExportNames(statement)]));
+    const loader = key + ".require.js";
+    const interop = names.has("default") && !names.has("__esModule") && !names.has("module.exports");
+    if (interop) loaders[key + ".interop.js"] = esModuleInterop(key);
+    loaders[loader] = esModuleLoader(interop ? key + ".interop.js" : key, names.has("module.exports"));
+    const binding = "__node_require_" + requires.length;
+    requires.push(`import defer * as ${binding} from ${JSON.stringify(loader)};\n`);
+    wrappers.set(file, `function(exports, require, module) { module.exports = ${binding}.__cjs_load(); }`);
+  }
+  return { loaders, requires };
+}
+
 export function modulesOnNodeLibrary(
   library: NodeLibrary,
   graph: RequireGraph,
@@ -219,17 +286,17 @@ export function modulesOnNodeLibrary(
   const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
   for (const key of modules.values()) projectResolutions[key] = Object.create(null);
   const { callers, wrappers, helpers } = importSites(dynamic, graph, modules, keyOf, projectResolutions);
+  const { loaders, requires } = requireSites(imports, modules, wrappers);
   const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
   const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
-    [START]: `${helpers}\nexport const runtime = ${start}`,
+    ...loaders,
+    [START]: `${requires.join("")}${helpers}\nexport const runtime = ${start}`,
     [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
-  for (const [file, requests] of imports) {
+  for (const [file, { source, requests }] of imports) {
     const key = modules.get(file)!;
-    const caller = callers.get(file);
-    const source = caller?.source ?? requests[0]?.declaration.getSourceFile() ?? parse(file);
-    files[key] = moduleSource(source, main, caller?.changes);
+    files[key] = moduleSource(source, main, callers.get(file)?.changes);
     const links = projectResolutions[key]!;
     for (const { declaration, target } of requests) {
       links[specifierOf(declaration)] =
@@ -239,10 +306,7 @@ export function modulesOnNodeLibrary(
   for (const [file, key] of json) files[key] = NODE + `export default runtime.commonJS(${JSON.stringify(file)});`;
   // Only the static closure reserves CommonJS records before entry. Lazy imports
   // must not populate require.cache until the guest actually imports them.
-  const eager = new Set([main]);
-  for (const file of eager)
-    for (const { target } of imports.get(file) ?? [])
-      if ("file" in target && modules.has(target.file)) eager.add(target.file);
+  const eager = staticClosure(imports, main);
   const linked = new Set<string>();
   for (const [id, { key, builtin, requests }] of facades) {
     const registry = builtin && id === "module";

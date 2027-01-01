@@ -34,7 +34,8 @@ import {
 import {
   importedFile,
   importsCreator,
-  type ImportLink,
+  type LinkedModule,
+  markRequiredModules,
   type DynamicLinks,
   modulesOnNodeLibrary,
 } from "../lib/es-modules.mts";
@@ -151,8 +152,9 @@ function collectRequests(
   const directories = new Set([root]);
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
-  const modules = new Map<string, ImportLink[]>();
+  const modules = new Map<string, LinkedModule>();
   const dynamic: DynamicLinks = new Map();
+  const requiredModules = new Set<string>();
   const withoutLoader = new Set<string>();
   const sloppy: FileOptions[] = [];
   const imports = new Set<string>();
@@ -224,7 +226,7 @@ function collectRequests(
     if (required && linkFailure(specifier, file)) return;
     if (ref.computed && files.get(file)!.written) return;
     const link = (target: RequireTarget) => {
-      if (declaration) modules.get(file)!.push({ declaration, target });
+      if (declaration) modules.get(file)!.requests.push({ declaration, target });
       else if (required) files.get(file)!.set(specifier, target);
     };
     const target = targetOf(ref, file);
@@ -256,7 +258,10 @@ function collectRequests(
       }
       link({ file: target });
       visit(target, absent);
-      if (required && modules.has(target)) unverified.add("require of an ES module");
+      if (required && modules.has(target)) {
+        requiredModules.add(target);
+        usesNode = true;
+      }
       return;
     }
     // Retain the graph's missing-module inventory. When a conditional
@@ -325,7 +330,7 @@ function collectRequests(
         if (next.startsWith(root + sep)) directories.add(next);
       }
     for (const read of facts.reads) reads.add(read);
-    if (facts.esModule) modules.set(file, []);
+    if (facts.esModule) modules.set(file, { source: facts.esModule, requests: [] });
     else if (!facts.strict) sloppy.push(resolved);
     for (const reason of facts.withoutLoader) withoutLoader.add(reason);
     for (const reason of facts.unverified) unverified.add(reason);
@@ -351,7 +356,10 @@ function collectRequests(
   const vm = context?.source;
   for (const requests of vmRequests.values()) for (const request of requests) request(!!vm);
   if (context) checkScripts(context.scripts, unverified);
-  const nodeEntry = (modules.has(start) || dynamic.size > 0) && usesNode && provides(library, "process");
+  const nodeEntry =
+    (modules.has(start) || dynamic.size > 0 || requiredModules.size > 0) && usesNode && provides(library, "process");
+  if (requiredModules.size && !nodeEntry) unverified.add("require of an ES module");
+  if (nodeEntry && markRequiredModules(modules, requiredModules)) imports.add("internal/errors");
   if (nodeEntry) {
     imports.add("process");
     // ES evaluation can reject even if the source never reads a global. As for Node globals,

@@ -58,15 +58,19 @@ export function fileWrapper(text: string, separate: boolean, helpers: readonly s
   return `Function(${JSON.stringify(parameters)},${JSON.stringify("return " + wrapper)})(${parameters})`;
 }
 
-function contentsOf(file: string, targets: Targets, modules?: ModuleFiles): [string, string] {
-  if (modules?.keys.has(file)) return ["url", JSON.stringify(pathToFileURL(file).href)];
+function contentsOf(file: string, targets: Targets, modules?: ModuleFiles): [string, string][] {
+  const wrapper = modules?.wrappers.get(file);
+  if (modules?.keys.has(file)) {
+    const url: [string, string] = ["url", JSON.stringify(pathToFileURL(file).href)];
+    return wrapper ? [url, ["compiled", wrapper]] : [url];
+  }
   if (!file.endsWith(".json"))
-    return ["compiled", modules?.wrappers.get(file) ?? fileWrapper(readFileSync(file, "utf8"), !!targets.separateBody)];
+    return [["compiled", wrapper ?? fileWrapper(readFileSync(file, "utf8"), !!targets.separateBody)]];
   const text = readFileSync(file, "utf8");
   // Initialize only on load. A retry or cache eviction must get a fresh object or SyntaxError.
   const { helpers, value } = jsonInitializer(text, file);
   const factory = wrap("", `return ${value};`);
-  return ["json", helpers ? `(function(){${helpers}return ${factory};})()` : factory];
+  return [["json", helpers ? `(function(){${helpers}return ${factory};})()` : factory]];
 }
 
 function fileRecord(file: string, targets: Targets, modules?: ModuleFiles): string {
@@ -79,7 +83,7 @@ function fileRecord(file: string, targets: Targets, modules?: ModuleFiles): stri
   });
   return table([
     ["directory", JSON.stringify(dirname(file))],
-    contentsOf(file, targets, modules),
+    ...contentsOf(file, targets, modules),
     ...(modules ? [["imports", "true"] as [string, string]] : []),
     ...(targets.runtimeLookup ? [["runtimeLookup", "true"] as [string, string]] : []),
     ...(["search", "lookupPaths", "written"] as const).flatMap((key): [string, string][] =>

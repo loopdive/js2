@@ -50,7 +50,7 @@ export interface SourceFacts {
   /** The modules the source names, in source order. */
   readonly references: readonly ModuleReference[];
   readonly unverified: ReadonlySet<string>;
-  readonly esModule: boolean;
+  readonly esModule?: ts.SourceFile;
   readonly strict: boolean;
   /** Doubts about the static links and names for which the Node module loader takes responsibility. */
   readonly withoutLoader: ReadonlySet<string>;
@@ -256,7 +256,7 @@ export function sourceFacts(
     changes,
     references,
     unverified,
-    esModule: inModule,
+    esModule: inModule ? source : undefined,
     strict: inModule || hasUseStrictPrologue(source.statements),
     withoutLoader,
   };
