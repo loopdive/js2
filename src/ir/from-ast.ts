@@ -213,7 +213,7 @@ import {
 import { remainderFastPathPlan } from "./analysis/remainder-fast-path.js";
 import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
-import { emitConstant } from "./classes/constant-reads.js";
+import { boxedNull, emitConstant } from "./objects/boxed-constants.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
 import { storeFields } from "./classes/sealed-instances.js";
 import type { SealedBodyApart } from "./classes/sealed-program.js";
@@ -4081,7 +4081,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     const dynamicNull =
       (hint.kind === "dynamic" || (!admissible && functionObjects.onPreparedDynamicLane(cx.resolver))) &&
       cx.resolver?.dynamicCarrierIsExternref?.() === true;
-    if (dynamicNull) return emitConstant(cx.builder, null);
+    if (dynamicNull) return boxedNull(cx.builder);
     if (admissible) {
       const ty = hint.kind === "extern" ? irVal({ kind: "externref" }) : hint;
       return cx.builder.emitConst({ kind: "null", ty }, ty);
@@ -4944,7 +4944,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   const constant = cx.resolver?.sealedSites?.constant(expr, cx.builder);
   if (constant !== undefined) return constant;
   const member = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
-  if (member !== undefined) return cx.builder.emitConst({ kind: "f64", value: member }, IR_F64);
+  if (member !== undefined) return emitConstant(cx.builder, member);
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
   if (ordinary !== null) return ordinary;
   // #3000 — a private field (`this.#x`) has the mangled struct-slot key that the legacy path registers

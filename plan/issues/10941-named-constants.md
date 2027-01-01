@@ -15,7 +15,7 @@ area: ir
 goal: performance
 related: [9508, 10719, 10771, 10808]
 layer-budget-allow-middle:
-  count: 46
+  count: 47
   reason: "2027-01-01: null and booleans are new answers of the same question, and a test against a name has to ask the flow for the name's value"
 ---
 
@@ -30,17 +30,21 @@ null. Richards of "Are We Fast Yet" has four such names in its inner loop.
 
 ## Implementation Plan
 
-- `src/ir/classes/constant-reads.ts` answers for null and booleans too (`Constant`), and emits what it answers
-  (`emitConstant`). `from-ast.ts` asks one question, `constant(node, builder)`, for a name and for a property, and its own arm
-  for the literal `null` uses the same emitter. An arm for `null` behind it that could not be reached goes.
+- `src/ir/classes/constant-reads.ts` answers for null and booleans too (`Constant`). `from-ast.ts` asks one question,
+  `constant(node, builder)`, for a name and for a property.
+- `emitConstant` beside the other constants of the lowering (`src/ir/objects/boxed-constants.ts`) makes the value. The literal
+  `null` on the dynamic carrier and the constant members of a namespace use it as well. An arm for `null` in `from-ast.ts` that
+  could not be reached goes.
 - `src/ir/analysis/object-flow/tested-values.ts`: a test against a name whose only value is spelled as null or undefined tells
   about the other side what the literal tells. It asks the flow for the values that it has found for the name, as the name is
   undefined before its statement. Where the flow finds more than that one value the test tells nothing.
-- `Evaluation.onlyValue` moves from `known-types.ts`, where a copy of the question lived.
+- `Evaluation.onlyValue` takes the question from `known-types.ts`, which now asks there.
 - Found on the way, same function: a key such as `o[flag]` with `flag` true or false was compared with the texts "true" and
   "false" and matched none. `namesOf` (`general-uses.ts`) leaves such an access to the general code where there are several
   keys.
-- Code quality: no second way to emit a constant, no longer functions in `from-ast.ts`.
+- Not included: what a test against a property (`Names.NONE`) or against a name for another name tells. Their reads are
+  the constant, but the test tells nothing about the other side.
+- Code quality: one emitter for constants in `from-ast.ts`, and no longer functions there.
 - Done when the named and the spelled value compile to the same number of instructions, and names that only look like
   constants answer as in the JS engine.
 
@@ -53,3 +57,14 @@ on #10771 and #10808 (without them the bundles have no structs, and the names co
 | --- | --- | --- | --- |
 | richards | 255 ms | 155 ms | 109 to 128 ms |
 | cd, deltablue, havlak, json, storage | 258, 76, 533, 149, 205 | 256, 78, 552, 150, 210 | 84, 50, 149, 64, 102 |
+
+## Review
+
+A reviewer without the author's context ran 9 long programs (339 lines), about 95 small ones on both backends, 5 of several
+modules and 440 random ones against Node and found no regression. Two programs that it found fail on main as well: a
+parameter that `var` declares again beside a function that writes `arguments[0]` traps, and a function with two conditions on
+a property that is always undefined does not compile.
+
+Its findings on quality are in: the emitter moved out of the analysis, the last second way to emit such a number is gone, a
+test reads the spelled value once and only asks the flow again, and the table of the tests says itself which names are
+expected to be as good as the literal.

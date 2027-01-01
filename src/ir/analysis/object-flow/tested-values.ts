@@ -94,25 +94,27 @@ export class TestedValues {
     if (kind === (holds ? SyntaxKind.AmpersandAmpersandToken : SyntaxKind.BarBarToken))
       return [left, right].flatMap((each) => this.#told(each, holds, declaration));
     const other = isTested(left) ? right : isTested(right) ? left : undefined;
-    if (!other || !EQUALITY_OPERATORS.has(kind) || !this.#nullishOf(other)) return [];
+    const nullish = other && EQUALITY_OPERATORS.has(kind) && this.#nullishOf(other);
+    if (!nullish) return [];
     const isLoose = kind === SyntaxKind.EqualsEqualsToken || kind === SyntaxKind.ExclamationEqualsToken;
     const isEqual = holds !== NEGATED_EQUALITIES.has(kind);
-    return [
-      (type) => {
-        const nullish = this.#nullishOf(other);
-        return !nullish || (isLoose ? isNullish(type) : type === nullish) === isEqual;
-      },
-    ];
+    return [(type) => !nullish.isAll() || (isLoose ? isNullish(type) : type === nullish.type) === isEqual];
   }
 
-  /** The same for the name of a constant, as `NONE` behind `const NONE = null`. */
-  #nullishOf(operand: ts.Expression): Nullish | undefined {
+  /**
+   * (#10941) Null or undefined where the operand or the only value of its name spells it. Whether that is all that the
+   * operand can be is for the flow to say, as it goes on: a name is undefined before its statement.
+   */
+  #nullishOf(operand: ts.Expression): { readonly type: Nullish; isAll(): boolean } | undefined {
     const node = skipOuterExpressions(operand);
     const stored = api.isIdentifier(node) ? this.found.onlyValue(node) : undefined;
-    const nullish = nullishLiteral(stored ? skipOuterExpressions(stored) : node);
-    if (!nullish || !stored) return nullish;
-    const { types, open } = this.found.valueOf(node);
-    return !open && [...types].every((type) => type === nullish) ? nullish : undefined;
+    const type = nullishLiteral(stored ? skipOuterExpressions(stored) : node);
+    const isAll = (): boolean => {
+      if (!stored) return true;
+      const { types, open } = this.found.valueOf(node);
+      return !open && [...types].every((each) => each === type);
+    };
+    return type && { type, isAll };
   }
 }
 

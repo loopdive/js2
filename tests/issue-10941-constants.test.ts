@@ -28,13 +28,14 @@ const USES: readonly (readonly [what: string, body: string])[] = [
   ["a stored value", "var n = l.next; l.next = NONE; return n === null ? 0 : n.v + walk(n);"],
 ];
 
-const DECLARED: readonly (readonly [what: string, code: string, name: string])[] = [
-  ["a const", "const NONE = null;", "NONE"],
-  ["a let", "let NONE = null;", "NONE"],
-  ["a var", "var NONE = null;", "NONE"],
-  ["a name for another", "var FIRST = null; var NONE = FIRST;", "NONE"],
-  ["a property", "function Names() {} Names.NONE = null;", "Names.NONE"],
-  ["a static field", "class Names { static NONE = null; }", "Names.NONE"],
+/** `isAsGood`: a test against the name tells as much about the other side as one against the literal (`tested-values.ts`). */
+const DECLARED: readonly (readonly [code: string, name: string, isAsGood: boolean])[] = [
+  ["const NONE = null;", "NONE", true],
+  ["let NONE = null;", "NONE", true],
+  ["var NONE = null;", "NONE", true],
+  ["var FIRST = null; var NONE = FIRST;", "NONE", false],
+  ["function Names() {} Names.NONE = null;", "Names.NONE", false],
+  ["class Names { static NONE = null; }", "Names.NONE", false],
 ];
 
 describe("#10941 a constant that is null", TIMEOUT, () => {
@@ -42,12 +43,10 @@ describe("#10941 a constant that is null", TIMEOUT, () => {
     const walk = `function walk(l) { ${body} }`;
     const ofLiteral = await sizeOf(CHAIN + walk.replaceAll("NONE", "null"));
     expect(ofLiteral).toBeGreaterThan(5);
-    for (const [, code, name] of DECLARED) {
+    for (const [code, name, isAsGood] of DECLARED) {
       const program = `${code} ${CHAIN} ${walk.replaceAll("NONE", name)}`;
       await agrees(programOf(`${program} see(walk(chain));`));
-      // Only such a name tells something about the value that is compared with it (`tested-values.ts`).
-      if (code.includes("NONE = null") && name === "NONE")
-        expect([code, await sizeOf(program)]).toEqual([code, ofLiteral]);
+      if (isAsGood) expect([code, await sizeOf(program)]).toEqual([code, ofLiteral]);
     }
   });
 
@@ -68,7 +67,7 @@ describe("#10941 a constant that is null", TIMEOUT, () => {
        see(t(() => { var { x } = NONE; })); see(t(() => [...NONE])); see(t(() => 1 in NONE)); see(t(() => 1 instanceof NONE));`,
     ],
   ])("%s", async (_, code) => {
-    for (const [, declaration, name] of DECLARED)
+    for (const [declaration, name] of DECLARED)
       await agrees(programOf(`${declaration} ${CHAIN} ${code.replaceAll("NONE", name)}`));
   });
 });
@@ -173,7 +172,7 @@ describe("#10941 a constant that is a boolean", TIMEOUT, () => {
 });
 
 describe("#10941 a constant of another module", TIMEOUT, () => {
-  it.each(["standalone", "linear"] as const)("is known on %s", (target) =>
+  it.each(["standalone", "linear"] as const)("answers as in the engine on %s", (target) =>
     checkModules(
       {
         "names.mjs":

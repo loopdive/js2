@@ -9,11 +9,6 @@ import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { onlyStored } from "../analysis/object-flow/steady.js";
-import type { IrFunctionBuilder } from "../builder.js";
-import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irVal } from "../core/types.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { BOOLEAN } from "./sealed-shapes.js";
 
 const { SyntaxKind } = api;
 
@@ -76,12 +71,4 @@ export function constantReads(
     return BINARY.get(expression.operatorToken.kind)?.(left, right);
   };
   return constantOf;
-}
-
-const EXTERNREF = irVal({ kind: "externref" });
-
-export function emitConstant(builder: IrFunctionBuilder, value: Constant): IrValueId {
-  if (typeof value === "number") return builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
-  if (value !== null) return builder.emitConst({ kind: "bool", value }, BOOLEAN);
-  return builder.emitBox(builder.emitConst({ kind: "null", ty: EXTERNREF }, EXTERNREF), irDynamic(JS_TAG_IDS.Null));
 }
