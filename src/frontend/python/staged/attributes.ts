@@ -8,6 +8,7 @@ import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
 import { isPythonBuiltin } from "./python-names.js";
+import { loaderAttribute } from "./standard/frozen.js";
 import { namespaceValue } from "./builtin-namespace.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
@@ -467,6 +468,10 @@ export function contextMethods(run: Evaluator, obj: Value, at: Node, asyncMode =
 
 /** PEP 562. Only the bundled libraries have implicit submodules here. */
 function moduleAttribute(run: Evaluator, module: ModuleObject, name: string, at: Node): Value | undefined {
+  if (name === "__spec__" || name === "__loader__") {
+    const value = loaderAttribute(run, module, name, at);
+    if (value) return value;
+  }
   const part = module.origin === "library" ? run.partOf(module, name, at) : undefined;
   const fallback = part ? undefined : module.cells.get("__getattr__");
   return part ?? (fallback && run.call(fallback, { values: [str(name)], keywords: new Map() }, at));
