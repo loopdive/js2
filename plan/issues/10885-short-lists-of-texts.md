@@ -84,5 +84,6 @@ right. `check:speed`: Acorn takes the same time on both targets, the six Octane 
 
 A review asked where the solution is narrower than it has to be. `replace` was the only method of strings that ran at
 compile time, as three.js calls that one: now one rule covers the eleven that give the same text for the same texts.
+`"CONSTRUCTOR".toLowerCase()` as a key, a gap that the tests of #9698 pinned, is known with it.
 Still open from the design in #10757: what older issues know of a key (`textsOfKey`, `Contexts.keyOf`, the share "all" of
 #9698) stands beside the exact texts and could be replaced by them.
