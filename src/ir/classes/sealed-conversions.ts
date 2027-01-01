@@ -24,11 +24,14 @@ export function convertsByPrototype(instance: AbstractObject, { flow }: KnownTyp
   const isInherited = (name: string): boolean => {
     if (instance.runsCode(name)) return false;
     const { types, open } = flow.read(only(instance), name, instance.origin.at as ts.Node);
-    const isKnown = [...types].every(
-      (type) => typeof type === "string" || !type.isBuiltIn || BUILT_IN.has(type.origin.at),
+    // (#10886) A text under a symbol can be a `Symbol.toStringTag`, which the built-in `toString` reads.
+    const isKnown = [...types].every((type) =>
+      typeof type === "string"
+        ? name !== SYMBOL || type === "undefined"
+        : !type.isBuiltIn || BUILT_IN.has(type.origin.at),
     );
     const isOnlyAbove = own?.includes(name) === false && !isBesideFields(instance, name);
     return isKnown && !open && isOnlyAbove;
   };
-  return hasNoSymbol(instance) && ["toString", "valueOf"].every(isInherited);
+  return ["toString", "valueOf", SYMBOL].every(isInherited);
 }

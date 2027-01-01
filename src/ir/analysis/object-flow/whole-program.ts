@@ -20,7 +20,8 @@ import { GivenUp } from "./given-up.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile } from "./known-types.js";
 import { ObjectStaticsAudit } from "./object-statics-audit.js";
 import { programModules } from "./program-modules.js";
-import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
+import { whileLayoutsArePossible } from "./sealed-layouts.js";
+import { isPlainLiteral } from "./start-order.js";
 
 export interface WholeProgram {
   /** All files, in the order in which they run. (#8373) Those of the realm's libraries are no part of the program. */

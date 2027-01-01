@@ -12,17 +12,19 @@ import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { namedKey, readNamed, storeNamed } from "../dynamic/named-keys.js";
-import { PROPERTY_KEY_HELPER } from "../program/dynamic-realm-calls.js";
+import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { emitThrowTypeErrorAlways } from "../realm/throw-type-error.js";
+import { holderOr, prototypeOfInstance, prototypeOr, prototypeSlot } from "./element-holders.js";
 import { throwUnlessInstance } from "./present-values.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable, SealedSource } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
+import type { SealedShapes, SealedSlot, SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -38,10 +40,17 @@ import {
 interface Slot {
   readonly shape: IrClassShape;
   readonly storage: SlotStorage;
+  readonly isReadOnly: boolean;
 }
 
 /** (#9512) Or the getter or setter that the access runs instead. */
 type Place = Slot | { readonly shape: IrClassShape; readonly accessor: SealedCallable };
+
+const slotIn = (shape: IrClassShape, { storage, field: { isReadOnly } }: SealedSlot): Slot => ({
+  shape,
+  storage,
+  isReadOnly,
+});
 
 /** A slot's content as the site's value. */
 const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
@@ -239,7 +248,7 @@ export class SealedMember implements MemberSite {
   }
 
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
-    const { key, setters } = this.access;
+    const { key, setters, receivers } = this.access;
     const set = (target: IrValueId) =>
       builder.emitDynMemberSet(target, namedKey(builder, key), boxed(builder, value), sloppy);
     if (this.isNullishOrProven()) {
@@ -252,13 +261,19 @@ export class SealedMember implements MemberSite {
       const place = places[index];
       if (!place) {
         // (#9589) An instance without a place has a getter alone, which lets nothing be stored.
-        set(this.prototypeOf(builder, receiver));
+        const isKeptBeside = receivers.some(({ layout }) => layout.beside.has(key));
+        set(isKeptBeside ? holderOr(builder, receiver, this.shapes, receivers) : this.prototypeOf(builder, receiver));
         return;
       }
       const isLast = this.isLast(index, count);
       const own = () => {
         if ("accessor" in place) {
           runBody(builder, this.bodies.get(place.accessor)!, receiver, [value]);
+          return;
+        }
+        if (place.isReadOnly && !this.access.isFirstStore) {
+          const error = `Cannot assign to read only property '${key}' of object`;
+          if (!sloppy) emitThrowTypeErrorAlways(builder, error, REALM_TYPE_ERROR);
           return;
         }
         const content = intoContent(builder, value, place.storage);
@@ -298,7 +313,7 @@ export class SealedMember implements MemberSite {
     // of an inlined getter when the loop checks its receiver (#10010).
     const common = this.shapes.commonOf(receivers);
     const shared = common.slots.get(key);
-    if (shared) return { places: [{ shape: common.shape, storage: shared.storage }], count: 1 };
+    if (shared) return { places: [slotIn(common.shape, shared)], count: 1 };
     const first = accessors.get(receivers[0]!);
     if (first && !hasOtherReceivers && receivers.every((maker) => accessors.get(maker) === first))
       return { places: [{ shape: common.shape, accessor: first }], count: 1 };
@@ -313,7 +328,7 @@ export class SealedMember implements MemberSite {
       const shape = slot?.declaredBy ?? receiver.shape;
       if (distinct.has(shape)) continue;
       const accessor = accessors.get(maker);
-      if (slot) distinct.set(shape, { shape, storage: slot.storage });
+      if (slot) distinct.set(shape, slotIn(shape, slot));
       else if (accessor) distinct.set(shape, { shape, accessor });
       else missing++;
     }
@@ -339,18 +354,3 @@ export class SealedMember implements MemberSite {
       : prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
   }
 }
-
-const prototypeOfInstance = (builder: IrFunctionBuilder, instance: IrValueId, header: IrClassShape): IrValueId =>
-  builder.emitBox(builder.emitClassGet(instance, PROTOTYPE_SLOT, header.fields[0]!.type), irDynamic());
-
-export const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
-  prototypeOfInstance(builder, instanceOf(builder, value, header), header);
-
-/** The prototype of an instance, and any other value itself: what the lookup of a key finds that no instance has. */
-export const prototypeOr = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
-  builder.emitIfElseValue(
-    builder.emitClassInstanceOf(value, header),
-    () => prototypeSlot(builder, value, header),
-    () => value,
-    irDynamic(),
-  );

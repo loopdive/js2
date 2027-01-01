@@ -70,6 +70,8 @@ export interface SealedAccess {
   /** Whether a value that is no instance of `receivers`, null and undefined aside, can reach it too. */
   readonly hasOtherReceivers: boolean;
   readonly mayBeNullish: boolean;
+  /** (#10886) It gives the property its first value, which a read-only one takes too. */
+  readonly isFirstStore?: boolean;
   /** (#9512) The getters that the read runs, by the receivers that have one. */
   readonly getters: Running;
   /** The setters that the store runs, by the receivers that have one. */
@@ -386,6 +388,7 @@ function factsWith(
     setters: NONE_RUNS,
     hasOtherReceivers: false,
     mayBeNullish: false,
+    isFirstStore: true,
   });
   /** (#9530) */
   const fieldAt = (node: ts.PropertyDeclaration): SealedAccess | undefined => {

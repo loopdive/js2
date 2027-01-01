@@ -45,16 +45,18 @@ const MOST_COMPARED = 300;
 /**
  * Whether a struct answers the access: it has a known name, or (#10187) it only means elements, those of arrays among others
  * (`indexed-instances.ts`), or (#10751) it reads those and what else its key names. An object that code indexes on
- * purpose is better off without a struct.
+ * purpose is better off without a struct. (#10886) Code that gets those of several classes does not.
  */
 function isAnswered(node: Access, known: KnownTypes, compare: (names: readonly string[]) => boolean): boolean {
   if (namesOf(node, known)) return true;
   if (!api.isElementAccessExpression(node)) return false;
   const keys = known.keysOf(node);
   const receivers = objectsOf(known.expression(node.expression));
-  if (keys.length === 0 || !receivers.some(({ isIterable }) => isIterable)) return false;
-  if (keys.every(meansOnlyElements)) return true;
   const instances = receivers.filter((object) => known.flow.canBeSealed(object));
+  const isOnPurpose =
+    instances.length === receivers.length && new Set(instances.map(({ origin }) => origin.at)).size < 2;
+  if (keys.length === 0 || isOnPurpose) return false;
+  if (keys.every(meansOnlyElements)) return true;
   return !isStoreTarget(node) && compare(instances.flatMap(ownNames));
 }
 
