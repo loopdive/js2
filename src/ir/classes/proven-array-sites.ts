@@ -15,6 +15,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { throwUnlessInstance } from "./present-values.js";
 import { visitArray } from "./proven-array-callbacks.js";
 import { concatArrays, sliceArray } from "./proven-array-copies.js";
+import { fillArray, reverseArray } from "./proven-array-changes.js";
 import { arrayElements } from "./proven-array-elements.js";
 import { growingArray, provenArray } from "./proven-array-views.js";
 import { elementKey, isNumberAlone, lengthKey, number } from "./proven-array-keys.js";
@@ -170,6 +171,8 @@ export function lowerArrayCall(
   if (isSearching(method)) return searchArray(call, method, builder, receiver, known, shapes, source);
   if (method === "concat") return concatArrays(call, builder, receiver, known, arrays, shapes, source);
   if (method === "join") return joinTexts(call, builder, receiver, known, shapes, source);
+  if (method === "fill") return fillArray(call, builder, receiver, known, shapes, source);
+  if (method === "reverse") return reverseArray(builder, receiver, known, shapes);
   if (method === "sort") return sortArray(call, builder, receiver, known, shapes, source);
   if (method === "slice") return sliceArray(call, builder, receiver, known, shapes, source);
   const elements = arrayElements(builder, known, shapes);

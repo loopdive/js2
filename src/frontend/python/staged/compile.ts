@@ -5,12 +5,11 @@ import { FUTURE_MASK, NESTED } from "../future.js";
 import type { Call } from "./builtins.js";
 import { compileSource } from "./dynamic-source.js";
 import { raise } from "./errors.js";
-import { indexOf, ssize } from "./indices.js";
+import { cInteger } from "./indices.js";
 import { isKnownTrue } from "./operators.js";
 import { takes } from "./signatures.js";
 import { decodeSource } from "./source-decoding.js";
 import { syntaxTree } from "./standard/ast.js";
-import { typeName } from "./values.js";
 
 const ONLY_AST = 0x400;
 const COMPILE_MASK = 0xf600;
@@ -31,13 +30,7 @@ export const compileBuiltin = takes<Call>(
       return refuse("compile requires the default feature version and optimization", at);
     let bits = 0;
     if (flags) {
-      const n = indexOf(run, flags, at);
-      const overflow = "Python int too large to convert to C int";
-      if (n.kind === "wide") return raise("OverflowError", overflow, at);
-      if (n.kind === "dynamic") return refuse("compile requires known flags", at);
-      if (n.kind !== "int" && n.kind !== "bool")
-        return raise("TypeError", `'${typeName(n)}' object cannot be interpreted as an integer`, at);
-      bits = ssize(Number(n.value), at, overflow);
+      bits = cInteger(run, flags, at);
       if (bits & ~(FUTURE_MASK | NESTED | COMPILE_MASK))
         return raise("ValueError", "compile(): unrecognised flags", at);
       if (bits & (COMPILE_MASK & ~ONLY_AST))

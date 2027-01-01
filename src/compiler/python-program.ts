@@ -13,7 +13,7 @@ import {
   residualProgram,
   type SourceFile,
 } from "../frontend/python/staged/program.js";
-import type { KernelOptions } from "../frontend/python/staged/kernels.js";
+import type { KernelOptions } from "../frontend/python/staged/kernel-code.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
@@ -24,6 +24,7 @@ import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 import { requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { buildImportManifest } from "./import-manifest.js";
 import { joinLibrary } from "./joined-library.js";
+import { compileKernels } from "./python-kernels.js";
 import { binaryOf, type CompletedModule, startByItself, withKernelImage } from "./kernel-image.js";
 import { failResult } from "./output.js";
 export { outcomeOf, type PythonOutcome, type PythonRun, runPython } from "../runtime/python-run.js";
@@ -72,7 +73,7 @@ function moduleWithKernels(
   residual: ResidualProgram,
   { backend = "wasmgc", ...options }: ModuleOptions = {},
 ): CompletedModule {
-  const { input, ...image } = evaluatedProgram(fileName, residual, options);
+  const { input, ...image } = evaluatedProgram(fileName, residual, compileKernels, options);
   const memory = image.compiled.length ? { size: image.memorySize, forJoinedCode: true } : undefined;
   return withKernelImage(compileSourceProgram(input, fileName, backend, memory), image);
 }

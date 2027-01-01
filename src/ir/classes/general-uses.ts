@@ -237,13 +237,13 @@ class Uses {
   }
 
   #binary({ left, right, operatorToken: { kind } }: ts.BinaryExpression): void {
-    if (kind === api.SyntaxKind.EqualsToken && isPatternLiteral(left)) {
-      this.#addAt(right);
-      this.areAll ||= hasInnerPattern(left);
-    }
-    if (api.isPrivateIdentifier(left)) this.#addAt(right);
-    if (kind === api.SyntaxKind.InstanceOfKeyword && !comparesPrototypes(this.known.expression(right), this.known))
-      this.#addAt(left);
+    const pattern = kind === api.SyntaxKind.EqualsToken && isPatternLiteral(left);
+    if (pattern || api.isPrivateIdentifier(left)) this.#addAt(right);
+    this.areAll ||= pattern && hasInnerPattern(left);
+    if (kind !== api.SyntaxKind.InstanceOfKeyword) return;
+    const target = this.known.expression(right);
+    // GetMethod reads the target itself before calling its @@hasInstance with the left operand.
+    if (!comparesPrototypes(target, this.known)) this.#add(join(target, this.known.expression(left)));
   }
 
   #pattern(node: ts.BindingPattern): void {

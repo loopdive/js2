@@ -6,6 +6,7 @@ import {
   isAssignment,
   isMemberName,
   isModuleExports,
+  isNamedBuiltin,
   ModuleNames,
   PROCESS,
   takenMember,
@@ -179,7 +180,9 @@ class Outliner {
   /** `const { a, b: { c } } = <value>`: each of `a` and `b` for itself. */
   private destructuring(statement: ts.Statement, pattern: ts.ObjectBindingPattern, value: ts.Expression): void {
     const module = this.modules.moduleOf(value);
-    const whole = this.unit(statement, module === undefined ? [value] : []);
+    // What holds the method is used as well: `const { join } = process.getBuiltinModule("path")`.
+    const asked = module === undefined ? [value] : isNamedBuiltin(value) ? [value.expression] : [];
+    const whole = this.unit(statement, asked);
     if (module !== undefined) {
       whole.uses.modules.set(module, new Set());
       // `const { a } = util`, `const { a } = lazyUtil()`
