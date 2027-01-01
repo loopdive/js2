@@ -70,6 +70,9 @@ function __upstreamSame(a, b, keysOf = Object.keys) {
   if (typeof a !== "object") return false;
   if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && +a === +b;
   if (a instanceof RegExp || b instanceof RegExp) return a instanceof RegExp && b instanceof RegExp && String(a) === String(b);
+  if (a instanceof Error || b instanceof Error) {
+    if (!(a instanceof Error && b instanceof Error) || a.name !== b.name || a.message !== b.message) return false;
+  }
   const aIsArray = Array.isArray(a);
   const bIsArray = Array.isArray(b);
   if (aIsArray || bIsArray) {
@@ -146,6 +149,7 @@ function __upstreamThrownMatches(error, expected) {
   if (expected instanceof RegExp) return expected.test(message);
   if (typeof expected === "string") return message.includes(expected);
   if (typeof expected === "function") return error instanceof expected || error.name === expected.name;
+  if (expected instanceof Error) return message === expected.message;
   return true;
 }
 function __upstreamNormalizeAnsi(value) {
@@ -251,7 +255,7 @@ function __upstreamExpect(actual) {
     toBeFalsy() { const n = ++__upstreamAssertion; if (actual) __upstreamFail("assertion " + n + " expected falsey value"); },
     toHaveLength(expected) { const n = ++__upstreamAssertion; if (actual == null || actual.length !== expected) __upstreamFail("assertion " + n + " length mismatch"); },
     toContain(expected) { const n = ++__upstreamAssertion; if (actual == null || typeof actual.includes !== "function" || !actual.includes(expected)) __upstreamFail("assertion " + n + " expected contained value"); },
-    toHaveProperty(expected) { const n = ++__upstreamAssertion; if (actual == null || !(expected in Object(actual))) __upstreamFail("assertion " + n + " missing property " + String(expected)); },
+    toHaveProperty(expected, ...value) { const n = ++__upstreamAssertion; if (actual == null || !(expected in Object(actual))) __upstreamFail("assertion " + n + " missing property " + String(expected)); if (value.length > 0 && !__upstreamSame(actual[expected], value[0])) __upstreamFail("assertion " + n + " another value of property " + String(expected)); },
     toMatchObject(expected) { const n = ++__upstreamAssertion; if (!__upstreamSubset(actual, expected)) __upstreamFail("assertion " + n + " object subset mismatch"); },
     toMatch(expected) { const n = ++__upstreamAssertion; const value = String(actual); if (expected instanceof RegExp ? !expected.test(value) : !value.includes(String(expected))) __upstreamFail("assertion " + n + " pattern mismatch"); },
     toMatchInlineSnapshot(expected) { const n = ++__upstreamAssertion; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value !== snapshot) __upstreamFail("assertion " + n + " inline snapshot mismatch: " + value + " != " + snapshot); },
@@ -261,6 +265,10 @@ function __upstreamExpect(actual) {
     toHaveBeenLastCalledWith(...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !__upstreamSame(calls[calls.length - 1], expected)) __upstreamFail("assertion " + n + " expected matching last spy call"); },
     toHaveBeenNthCalledWith(index, ...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !__upstreamSame(calls[index - 1], expected)) __upstreamFail("assertion " + n + " expected matching spy call"); },
     toHaveBeenCalledTimes(expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length !== expected) __upstreamFail("assertion " + n + " spy call count mismatch: " + (calls ? calls.length : "no spy") + " != " + expected + ""); },
+    toBeGreaterThanOrEqual(expected) { const n = ++__upstreamAssertion; if (!(actual >= expected)) __upstreamFail("assertion " + n + " expected a value of at least " + __upstreamValue(expected)); },
+    toBeLessThan(expected) { const n = ++__upstreamAssertion; if (!(actual < expected)) __upstreamFail("assertion " + n + " expected a smaller value"); },
+    toBeLessThanOrEqual(expected) { const n = ++__upstreamAssertion; if (!(actual <= expected)) __upstreamFail("assertion " + n + " expected a value of at most " + __upstreamValue(expected)); },
+    toHaveBeenCalledExactlyOnceWith(...expected) { positive.toHaveBeenCalledTimes(1); positive.toHaveBeenCalledWith(...expected); },
     toHaveBeenCalledOnce() { positive.toHaveBeenCalledTimes(1); },
     toBeCalled() { positive.toHaveBeenCalled(); },
     toBeCalledWith(...expected) { positive.toHaveBeenCalledWith(...expected); },
