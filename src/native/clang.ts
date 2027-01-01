@@ -2,6 +2,7 @@
 //
 // The machine's own clang, which turns LLVM's text into code.
 
+import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { execFile, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -50,6 +51,10 @@ export class NativeBuildError extends Error {
 /** A plain driver can take independent compile and link commands. A CC wrapper may add its own inputs. */
 export const isClangDriver = (compiler: string) =>
   (!/\s/.test(compiler) || existsSync(compiler)) && /^(?:clang|cc)(?:-\d+)?(?:\.exe)?$/i.test(basename(compiler));
+
+/** Whether objects of clang can be kept: only if it is known which program makes them. */
+export const keepsObjects = (wanted = process.env.CC?.trim()): boolean =>
+  !preparedValidationEnabled() && (!wanted || isClangDriver(wanted));
 
 function start(compiler: string, args: readonly string[], diagnostics?: string) {
   // A name may bring options along, but on Windows a folder has a space in its name.

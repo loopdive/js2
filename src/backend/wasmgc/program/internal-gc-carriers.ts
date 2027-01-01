@@ -73,8 +73,11 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
  * (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. `code`
  * gets its bodies; one that has those of its library already spares packing them again.
  */
-export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, code: PackedCode): Packed<M> =>
-  forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program))));
+export const finalizeWithoutPasses = <M extends ClosedProjection>(
+  program: M,
+  code: PackedCode,
+  writes?: ReadonlySet<number>,
+): Packed<M> => forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program)), writes));
 
 interface PassOptions extends RecordOptions {
   readonly backend?: "linear" | "wasmgc";
