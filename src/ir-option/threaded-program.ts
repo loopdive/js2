@@ -4,7 +4,7 @@
  * module of the command holds them (`compiler/worker-programs.ts`).
  */
 import type { SourceSupply } from "../compiler/realm-library-supply.js";
-import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
+import { threadedProgram, withPrograms, withThreadlessModule } from "../compiler/worker-programs.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isWasiCommand } from "../target-profile.js";
 import type { IrPathProgram } from "./compile.js";
@@ -29,7 +29,10 @@ export async function compileWithThreads(
   within: readonly string[] = [],
 ): Promise<CompileResult> {
   const isThread = within.length > 0;
-  if (!isWasiCommand(options)) return compileOne(given, options, { isThread });
+  if (!isWasiCommand(options)) {
+    const files = options.platform === "node" ? withThreadlessModule(given.files) : given.files;
+    return compileOne({ ...given, files }, options, { isThread });
+  }
   const warnings: CompileError[] = [];
   const threaded = await threadedProgram<CompileResult>(given.files, within, async (text, inner) => {
     const program = { files: { [ENTRY]: text }, entry: ENTRY };
