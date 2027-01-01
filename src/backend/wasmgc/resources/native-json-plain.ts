@@ -27,6 +27,7 @@ import {
 } from "../../../runtime/wasmgc/values/json-output-bodies.js";
 import {
   buildJsonKnownObject,
+  buildJsonFindTable,
   buildJsonKnownTable,
   buildJsonLearnTable,
   createJsonMemberType,
@@ -34,6 +35,8 @@ import {
   createJsonTableType,
   type JsonKnownTables,
   noKeptTables,
+  noMisses,
+  noSigns,
 } from "../../../runtime/wasmgc/values/json-known-tables.js";
 import { ensureBuiltinRealm } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { globalGet, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -70,6 +73,7 @@ export function reserveJsonPlainWriter(
   const globals = {
     kept: global("kept-tables", nullableRef(tables.typeIndex)),
     misses: global("table-misses", orders),
+    signs: global("table-signs", orders),
     unknown: global("unknown-tables", I32),
     order: global("kept-order", orders),
     room: global("kept-room", nullableRef(room.typeIndex)),
@@ -93,6 +97,7 @@ export function reserveJsonPlainWriter(
     object: fn("object", [out, ANYREF, I32], [I32]),
     plainPrototype: fn("plain-prototype", [out, object], [I32]),
     knownTable: fn("known-table", [object], [nullableRef(table.typeIndex)]),
+    findTable: fn("find-table", [object], [nullableRef(table.typeIndex)]),
     learnTable: fn("learn-table", [object], [nullableRef(table.typeIndex)]),
     knownObject: fn("known-object", [out, object, nullableRef(table.typeIndex), I32], [I32]),
     close: fn("close", [out, I32], [I32]),
@@ -153,7 +158,6 @@ export function fillJsonPlainWriter(
     ...handles,
     keptRoom: { type: room.typeIndex, global: tx.physicalIndex(globals.room) },
     keptOrder: tx.physicalIndex(globals.order),
-    unknownTables: tx.physicalIndex(globals.unknown),
     tableTypeIdx: known.table.typeIndex,
   };
   const tables: JsonKnownTables = {
@@ -162,17 +166,22 @@ export function fillJsonPlainWriter(
     tables: known.tables.typeIndex,
     kept: tx.physicalIndex(globals.kept),
     misses: tx.physicalIndex(globals.misses),
+    signs: tx.physicalIndex(globals.signs),
+    unknown: tx.physicalIndex(globals.unknown),
+    find: handles.findTable,
     learn: handles.learnTable,
   };
   tx.fillGlobal(globals.kept, noKeptTables(tables.tables));
-  tx.fillGlobal(globals.misses, noKeptTables(d.order));
+  tx.fillGlobal(globals.misses, noMisses(d.order));
+  tx.fillGlobal(globals.signs, noSigns(d.order));
   tx.fillGlobal(globals.unknown, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(globals.order, keptOrder(d.order));
   tx.fillGlobal(globals.room, [
     { op: "i32.const", value: 1 },
     { op: "sequence.new_default", type: room.typeIndex },
   ]);
-  tx.fillFunction(functions.knownTable, buildJsonKnownTable(d, tables));
+  tx.fillFunction(functions.knownTable, buildJsonKnownTable(tables));
+  tx.fillFunction(functions.findTable, buildJsonFindTable(d, tables));
   tx.fillFunction(functions.learnTable, buildJsonLearnTable(d, tables));
   tx.fillFunction(functions.knownObject, buildJsonKnownObject(d, tables));
   tx.fillFunction(functions.text, buildJsonPlainText(d));

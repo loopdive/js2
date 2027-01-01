@@ -15,7 +15,6 @@ import {
   counterLoopInstrs,
   equals,
   globalGet,
-  globalSet,
   i32Const as n,
   i32Local,
   i64Const,
@@ -68,8 +67,6 @@ const LARGEST_QUOTED_KEY = 64;
 const FIRST_ROOM = 64;
 /** So many places for the order of entries serve every text. One that needs more gets an array of its own. */
 const KEPT_ORDER = 64;
-/** From so many unknown objects on (`unknownTables`) only one of as many is looked up. A power of two. */
-export const MOST_UNKNOWN = 64;
 /** A buffer up to this size serves the next text too. Growing one for each text costs as much as writing it. */
 const LARGEST_KEPT_ROOM = 2 ** 16;
 
@@ -139,8 +136,6 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly keptOrder: number;
   /** What is known of an object's table, and the writer that uses it (`json-known-tables.ts`). */
   readonly tableTypeIdx: TypeHandle;
-  /** The global that counts the objects without a known table, less those that had one. */
-  readonly unknownTables: number;
   readonly knownTable: FuncHandle;
   readonly knownObject: FuncHandle;
 }
@@ -532,7 +527,6 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
     separator: i32Local("separator"),
     result: i32Local("result"),
     mayHaveToJson: i32Local("mayHaveToJson"),
-    unknown: i32Local("unknown"),
     known: { name: "known", type: nullableRef(d.tableTypeIdx) },
   });
   const order = entryOrder(d, out, at);
@@ -570,20 +564,6 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
       ...endWhere([get(out), get(at.object), call(d.plainPrototype), { op: "i32.eqz" }]),
       ...d.wrapperTypes.flatMap((type) => endWhere([get(value), objectIs(type)])),
       block([
-        // Where many objects had no known table, only some are looked up.
-        globalGet(d.unknownTables),
-        tee(at.unknown),
-        n(MOST_UNKNOWN),
-        { op: "i32.ge_u" },
-        ifEmpty<NeutralInstr>([
-          ...increment(at.unknown),
-          get(at.unknown),
-          globalSet(d.unknownTables),
-          get(at.unknown),
-          n(MOST_UNKNOWN - 1),
-          { op: "i32.and" },
-          { op: "br_if", depth: 1 },
-        ]),
         get(at.object),
         call(d.knownTable),
         tee(at.known),
@@ -631,8 +611,15 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
   };
 }
 
-const firstRoom = (d: JsonPlainOperands): NeutralInstr[] => [
-  n(FIRST_ROOM),
+/** `[] -> [i32]`: whether the buffer in local `data` may serve the next text. */
+const isKeptRoom = (data: number): NeutralInstr[] => [
+  get(data),
+  { op: "sequence.length" },
+  n(LARGEST_KEPT_ROOM),
+  { op: "i32.le_u" },
+];
+const newRoom = (d: JsonPlainOperands, size: number): NeutralInstr[] => [
+  n(size),
   { op: "sequence.new_default", type: d.strings.nativeStrDataTypeIdx },
 ];
 /** `data` pushes the buffer. */
@@ -646,19 +633,31 @@ const newOutput = (d: JsonPlainOperands, data: readonly NeutralInstr[]): Neutral
   { op: "record.new", type: d.output },
 ];
 
-/** The text that was written, as a string with units of its own. */
+/** The text that was written, as a string. It gets units of its own where the buffer serves the next text or is mostly empty. */
 function outputText(d: JsonPlainOperands, out: number, data: number): NeutralInstr[] {
   const { nativeStrTypeIdx, nativeStrDataTypeIdx: type } = d.strings;
   const length = outputField(d, out, "length");
   return [
-    ...length,
-    { op: "sequence.new_default", type },
-    tee(data),
-    n(0),
     ...outputField(d, out, "data"),
-    n(0),
+    set(data),
+    ...isKeptRoom(data),
     ...length,
-    { op: "sequence.copy", to: type, from: type },
+    n(1),
+    { op: "i32.shl" },
+    get(data),
+    { op: "sequence.length" },
+    { op: "i32.lt_u" },
+    { op: "i32.or" },
+    ifEmpty<NeutralInstr>([
+      ...length,
+      { op: "sequence.new_default", type },
+      tee(data),
+      n(0),
+      ...outputField(d, out, "data"),
+      n(0),
+      ...length,
+      { op: "sequence.copy", to: type, from: type },
+    ]),
     ...length,
     n(0),
     get(data),
@@ -755,7 +754,7 @@ export function buildJsonQuotedKey(d: JsonPlainOperands): Definition {
       ...hashOf(d.toJsonKey),
       { op: "i32.eq" },
       ifEmpty(none),
-      ...newOutput(d, firstRoom(d)),
+      ...newOutput(d, newRoom(d, FIRST_ROOM)),
       tee(out),
       ...text,
       n(0),
@@ -776,6 +775,11 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
   const notPlain: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
   const place: NeutralInstr[] = [globalGet(d.keptRoom.global), n(0)];
   const keptRoom: NeutralInstr[] = [...place, { op: "sequence.get", type: d.keptRoom.type }];
+  const keepRoom = (data: readonly NeutralInstr[]): NeutralInstr[] => [
+    ...place,
+    ...data,
+    { op: "sequence.set", type: d.keptRoom.type },
+  ];
   return {
     locals,
     body: [
@@ -790,10 +794,9 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       ...hasToJson(d),
       ifEmpty(notPlain),
       ...keptRoom,
-      tee(at.data),
       { op: "object.is_null" },
-      ifEmpty([...firstRoom(d), set(at.data)]),
-      ...newOutput(d, [get(at.data), { op: "object.non_null" }]),
+      ifEmpty(keepRoom(newRoom(d, FIRST_ROOM))),
+      ...newOutput(d, [...keptRoom, { op: "object.non_null" }]),
       tee(at.out),
       { op: "object.non_null" },
       get(value),
@@ -805,18 +808,19 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       ifEmpty(notPlain),
       // It is a new one where the last was too small.
       ...outputField(d, at.out, "data"),
+      tee(at.data),
       ...keptRoom,
       { op: "object.same" },
       { op: "i32.eqz" },
       ifEmpty<NeutralInstr>([
-        ...outputField(d, at.out, "data"),
-        { op: "sequence.length" },
-        n(LARGEST_KEPT_ROOM),
-        { op: "i32.le_u" },
-        ifEmpty<NeutralInstr>([
-          ...place,
-          ...outputField(d, at.out, "data"),
-          { op: "sequence.set", type: d.keptRoom.type },
+        ...isKeptRoom(at.data),
+        ifEmpty<NeutralInstr>(keepRoom([get(at.data)]), [
+          // One that is too large to be kept leaves the largest that is.
+          ...keptRoom,
+          { op: "sequence.length" },
+          n(LARGEST_KEPT_ROOM),
+          { op: "i32.lt_u" },
+          ifEmpty(keepRoom(newRoom(d, LARGEST_KEPT_ROOM))),
         ]),
       ]),
       ...outputText(d, at.out, at.data),

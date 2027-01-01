@@ -17,6 +17,7 @@ import {
   i32Const as n,
   i32Local,
   ifEmpty,
+  increment,
   localGet as get,
   localSet as set,
   localSlotTable,
@@ -31,21 +32,25 @@ import {
   recordGet,
 } from "./emit-idioms.js";
 import type { JsonWriterDefinition as Definition } from "./json-output-bodies.js";
-import { entryField, type JsonPlainOperands, limitText, memberValue, MOST_UNKNOWN, OPEN } from "./json-plain-bodies.js";
+import { entryField, type JsonPlainOperands, limitText, memberValue, OPEN } from "./json-plain-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD, NATIVE_STR_FIELD_DATA } from "./string-layouts.js";
 
-/**
- * So many tables are kept, a power of two. Each has its place by the hash of a key and its two sizes, or the neighbour
- * of that place, so that two forms that differ in a later key do not throw each other out.
- */
-const KEPT_TABLES = 64;
+/** A table has its place by the hash of a key and its two sizes. Both are powers of two. */
+const PLACES = 16;
+/** So many tables with the same place are kept. They differ in a later key. */
+const TABLES_PER_PLACE = 4;
+const KEPT_TABLES = PLACES * TABLES_PER_PLACE;
 /** Objects with more members are rarely built alike. */
 const LARGEST_TABLE = 32;
-/** Of so many objects that a place does not know it learns two, a power of two. */
-const MISSES_PER_TABLE = 1024;
+/** Of so many objects that a place does not know, the first {@link TABLES_PER_PLACE} teach it theirs. A power of two. */
+const MISSES_PER_ROUND = 1024;
+/** From this count of unknown objects on, less the known ones, only one of as many is looked up. A power of two. */
+const MOST_UNKNOWN = 64;
+/** An unknown object counts as much as so many known ones: to look for its table in vain costs more than one of them gains. */
+const UNKNOWN_WEIGHT = 3;
 /** A key that shares the units of a larger text is not kept. */
 const LARGEST_KEY_DATA = 1024;
 
@@ -56,9 +61,16 @@ export interface JsonKnownTables {
   readonly member: TypeHandle;
   readonly table: TypeHandle;
   readonly tables: TypeHandle;
-  /** The globals with the kept tables and, for each, how many objects it was not for. */
+  /** The global with the kept tables, those of a place side by side. Behind them stands one that says that `misses` is theirs. */
   readonly kept: number;
+  /** The global that counts for each place the objects that it did not know. An array of integers, as `order`. */
   readonly misses: number;
+  /** The global with the {@link signOf} each kept table, so that most others are told apart without a look at them. */
+  readonly signs: number;
+  /** The global that counts the unknown objects ({@link MOST_UNKNOWN}). */
+  readonly unknown: number;
+  /** {@link buildJsonFindTable}. */
+  readonly find: FuncHandle;
   /** {@link buildJsonLearnTable}. */
   readonly learn: FuncHandle;
 }
@@ -80,11 +92,13 @@ export const createJsonTablesType = (table: TypeHandle): TypeDef => ({
   ...arrayOf("$JsonTables", table),
   role: "cache",
 });
-/** The empty array of kept tables, or that of their misses. */
-export const noKeptTables = (type: TypeHandle): NeutralInstr[] => [
-  n(KEPT_TABLES),
+const newArray = (type: TypeHandle, length: number): NeutralInstr[] => [
+  n(length),
   { op: "sequence.new_default", type },
 ];
+export const noKeptTables = (tables: TypeHandle): NeutralInstr[] => newArray(tables, KEPT_TABLES + 1);
+export const noSigns = (order: TypeHandle): NeutralInstr[] => newArray(order, KEPT_TABLES);
+export const noMisses = (order: TypeHandle): NeutralInstr[] => newArray(order, PLACES);
 
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 const ret = { op: "return" } as const;
@@ -103,10 +117,115 @@ const objectField = (d: JsonPlainOperands, object: number, field: keyof typeof O
 ];
 
 /**
+ * `(object) -> table or null`: what {@link buildJsonFindTable} answers. Where most objects are unknown, it looks only some
+ * up: names that never repeat must not pay for it.
+ */
+export function buildJsonKnownTable(known: JsonKnownTables): Definition {
+  const object = 0;
+  const { at, locals } = localSlotTable(1, {
+    table: { name: "table", type: nullableRef(known.table) },
+    unknown: i32Local("unknown"),
+  });
+  const count = (unknown: readonly NeutralInstr[]): NeutralInstr[] => [...unknown, globalSet(known.unknown)];
+  const more = (by: number): NeutralInstr[] => [get(at.unknown), n(by), { op: "i32.add" }];
+  const oneLess = maximum([...minimum([get(at.unknown)], [n(MOST_UNKNOWN)]), n(1), { op: "i32.sub" }], [n(0)]);
+  return {
+    locals,
+    body: [
+      globalGet(known.unknown),
+      tee(at.unknown),
+      n(MOST_UNKNOWN),
+      { op: "i32.ge_u" },
+      get(at.unknown),
+      n(MOST_UNKNOWN - 1),
+      { op: "i32.and" },
+      n(0),
+      { op: "i32.ne" },
+      { op: "i32.and" },
+      ifEmpty([...count(more(1)), objectNull(known.table), ret]),
+      get(object),
+      call(known.find),
+      tee(at.table),
+      { op: "object.is_null" },
+      ifEmpty(count(more(UNKNOWN_WEIGHT)), [get(at.unknown), ifEmpty(count(oneLess))]),
+      get(at.table),
+    ],
+  };
+}
+
+/** Leaves the block unless the entry at local `place` of the map has the key and the age of the member, and is plain. */
+function unlessMember(
+  d: JsonPlainOperands,
+  known: JsonKnownTables,
+  at: Readonly<Record<"map" | "capacity" | "entry" | "member" | "cursor", number>>,
+  depth: number,
+): NeutralInstr[] {
+  const memberField = (field: number): NeutralInstr[] => [get(at.member), recordGet(known.member, field)];
+  return [
+    ...memberField(MEMBER.place),
+    get(at.capacity),
+    { op: "i32.ge_u" },
+    { op: "br_if", depth },
+    get(at.map),
+    ...memberField(MEMBER.place),
+    { op: "sequence.get", type: d.mapTypeIdx },
+    tee(at.entry),
+    { op: "object.is_null" },
+    { op: "br_if", depth },
+    ...entryField(d, at.entry, "key"),
+    ...memberField(MEMBER.key),
+    { op: "object.same" },
+    ...entryField(d, at.entry, "seq"),
+    get(at.cursor),
+    { op: "i32.eq" },
+    { op: "i32.and" },
+    ...isPlainEntry(d, at.entry),
+    { op: "i32.and" },
+    eqz,
+    { op: "br_if", depth },
+  ];
+}
+
+/** `[] -> [i32]`: the hash of the first key of the map in local `map`, which has one, with the sizes. Returns null where it has no hash. */
+function signOf(
+  d: JsonPlainOperands,
+  none: NeutralInstr[],
+  at: Readonly<Record<"map" | "capacity" | "entry" | "count" | "cursor", number>>,
+): NeutralInstr[] {
+  const keyType = d.strings.hashedStrTypeIdx;
+  return [
+    n(-1),
+    set(at.cursor),
+    blockLoop<NeutralInstr>([
+      get(at.map),
+      get(at.cursor),
+      n(1),
+      { op: "i32.add" },
+      tee(at.cursor),
+      { op: "sequence.get", type: d.mapTypeIdx },
+      tee(at.entry),
+      { op: "object.is_null" },
+      { op: "br_if", depth: 0 },
+    ]),
+    ...entryField(d, at.entry, "key"),
+    objectIs(keyType),
+    eqz,
+    ifEmpty(none),
+    ...entryField(d, at.entry, "key"),
+    objectAs(keyType),
+    recordGet(keyType, HASHED_STRING_HASH_FIELD),
+    get(at.count),
+    { op: "i32.add" },
+    get(at.capacity),
+    { op: "i32.xor" },
+  ];
+}
+
+/**
  * `(object) -> table or null`: the members of the object's table, if it is a kept one or is learned now. Null where the
  * writer has to look at each entry itself.
  */
-export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables): Definition {
+export function buildJsonFindTable(d: JsonPlainOperands, known: JsonKnownTables): Definition {
   const object = 0;
   const { at, locals } = localSlotTable(1, {
     map: { name: "map", type: nullableRef(d.mapTypeIdx) },
@@ -116,27 +235,24 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
     count: i32Local("count"),
     capacity: i32Local("capacity"),
     cursor: i32Local("cursor"),
+    sign: i32Local("sign"),
+    place: i32Local("place"),
     slot: i32Local("slot"),
     misses: i32Local("misses"),
-    neighbour: i32Local("neighbour"),
-    unknown: i32Local("unknown"),
   });
   const none: NeutralInstr[] = [objectNull(known.table), ret];
-  const memberField = (field: number): NeutralInstr[] => [get(at.member), recordGet(known.member, field)];
-  const keptAt = (global: number): NeutralInstr[] => [globalGet(global), get(at.slot)];
-  const keptTable: NeutralInstr[] = [...keptAt(known.kept), { op: "sequence.get", type: known.tables }];
-  const toNeighbour: NeutralInstr[] = [get(at.slot), n(1), { op: "i32.xor" }, set(at.slot)];
-  const oneMoreUnknown: NeutralInstr[] = [get(at.unknown), n(1), { op: "i32.add" }, globalSet(d.unknownTables)];
-  const entryAt = (place: readonly NeutralInstr[]): NeutralInstr[] => [
-    get(at.map),
-    ...place,
-    { op: "sequence.get", type: d.mapTypeIdx },
-    tee(at.entry),
-    { op: "object.is_null" },
-  ];
-  /** Returns the kept table if it is the object's, with every key at the same place and age. */
+  const firstSlot: NeutralInstr[] = [get(at.place), n(TABLES_PER_PLACE), { op: "i32.mul" }];
   const answerKept = block([
-    get(at.table),
+    globalGet(known.signs),
+    get(at.slot),
+    { op: "sequence.get", type: d.order },
+    get(at.sign),
+    { op: "i32.ne" },
+    miss,
+    globalGet(known.kept),
+    get(at.slot),
+    { op: "sequence.get", type: known.tables },
+    tee(at.table),
     { op: "object.is_null" },
     miss,
     get(at.table),
@@ -153,39 +269,16 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
         get(at.table),
         get(at.cursor),
         { op: "sequence.get", type: known.table },
-        tee(at.member),
-        recordGet(known.member, MEMBER.place),
-        get(at.capacity),
-        { op: "i32.ge_u" },
-        { op: "br_if", depth: 2 },
-        ...entryAt(memberField(MEMBER.place)),
-        { op: "br_if", depth: 2 },
-        ...entryField(d, at.entry, "key"),
-        ...memberField(MEMBER.key),
-        { op: "object.same" },
-        ...entryField(d, at.entry, "seq"),
-        get(at.cursor),
-        { op: "i32.eq" },
-        { op: "i32.and" },
-        ...isPlainEntry(d, at.entry),
-        { op: "i32.and" },
-        eqz,
-        { op: "br_if", depth: 2 },
+        set(at.member),
+        ...unlessMember(d, known, at, 2),
       ],
     }),
-    get(at.unknown),
-    ifEmpty([
-      ...maximum([...minimum([get(at.unknown)], [n(MOST_UNKNOWN)]), n(1), { op: "i32.sub" }], [n(0)]),
-      globalSet(d.unknownTables),
-    ]),
     get(at.table),
     ret,
   ]);
   return {
     locals,
     body: [
-      globalGet(d.unknownTables),
-      set(at.unknown),
       // Without a member, with many or with one that was deleted. 0 - 1 is large without its sign.
       ...objectField(d, object, "count"),
       tee(at.count),
@@ -204,69 +297,74 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
       tee(at.map),
       { op: "sequence.length" },
       set(at.capacity),
-      // The first entry of the table. There is one.
-      n(-1),
-      set(at.cursor),
-      blockLoop<NeutralInstr>([
-        ...entryAt([get(at.cursor), n(1), { op: "i32.add" }, tee(at.cursor)]),
-        { op: "br_if", depth: 0 },
-      ]),
-      ...entryField(d, at.entry, "key"),
-      objectIs(d.strings.hashedStrTypeIdx),
-      eqz,
-      ifEmpty(none),
-      ...entryField(d, at.entry, "key"),
-      objectAs(d.strings.hashedStrTypeIdx),
-      recordGet(d.strings.hashedStrTypeIdx, HASHED_STRING_HASH_FIELD),
-      get(at.count),
-      { op: "i32.add" },
-      get(at.capacity),
-      { op: "i32.xor" },
-      n(KEPT_TABLES - 1),
+      ...signOf(d, none, at),
+      tee(at.sign),
+      n(PLACES - 1),
       { op: "i32.and" },
+      set(at.place),
+      ...firstSlot,
       set(at.slot),
       blockLoop<NeutralInstr>([
-        ...keptTable,
-        set(at.table),
         answerKept,
-        ...toNeighbour,
-        get(at.neighbour),
-        eqz,
-        tee(at.neighbour),
+        ...increment(at.slot),
+        get(at.slot),
+        n(TABLES_PER_PLACE - 1),
+        { op: "i32.and" },
         { op: "br_if", depth: 0 },
       ]),
-      ...oneMoreUnknown,
+      ...forgetMisses(d, known),
       // Objects that share a place, and those with names of their own, must not pay for a new table each time.
-      ...keptAt(known.misses),
-      ...keptAt(known.misses),
+      globalGet(known.misses),
+      get(at.place),
+      globalGet(known.misses),
+      get(at.place),
       { op: "sequence.get", type: d.order },
       tee(at.misses),
       n(1),
       { op: "i32.add" },
-      n(MISSES_PER_TABLE - 1),
+      n(MISSES_PER_ROUND - 1),
       { op: "i32.and" },
       { op: "sequence.set", type: d.order },
       get(at.misses),
-      n(1),
-      { op: "i32.gt_u" },
+      n(TABLES_PER_PLACE),
+      { op: "i32.ge_u" },
       ifEmpty(none),
       get(object),
       call(known.learn),
       tee(at.table),
       { op: "object.is_null" },
       ifEmpty(none),
+      globalGet(known.signs),
+      ...firstSlot,
+      get(at.misses),
+      { op: "i32.add" },
+      tee(at.slot),
+      get(at.sign),
+      { op: "sequence.set", type: d.order },
       globalGet(known.kept),
       get(at.slot),
-      n(1),
-      { op: "i32.xor" },
-      ...keptTable,
-      { op: "sequence.set", type: known.tables },
-      ...keptAt(known.kept),
       get(at.table),
       { op: "sequence.set", type: known.tables },
       get(at.table),
     ],
   };
+}
+
+/** A program that begins with its start already done has no kept tables again, so the counts of then are not theirs. */
+function forgetMisses(d: JsonPlainOperands, known: JsonKnownTables): NeutralInstr[] {
+  const mark: NeutralInstr[] = [globalGet(known.kept), n(KEPT_TABLES)];
+  return [
+    ...mark,
+    { op: "sequence.get", type: known.tables },
+    { op: "object.is_null" },
+    ifEmpty([
+      ...mark,
+      ...newArray(known.table, 0),
+      { op: "sequence.set", type: known.tables },
+      ...noMisses(d.order),
+      globalSet(known.misses),
+    ]),
+  ];
 }
 
 /**

@@ -56,6 +56,13 @@ const LITERALS = `${JSON_PUT}
     if (i % 3) o.left = 1; else o.right = 2;
     out += JSON.stringify(o) + ";";
   }
+  // More forms with one place than are kept there, then texts larger than the kept buffer.
+  for (var i = 0; i < 600; i++) { var o = { type: i }; o["abcdef"[i % 6]] = i; out += JSON.stringify(o) + ";"; }
+  for (var i = 0; i < 3; i++) {
+    var long = [];
+    for (var j = 0; j < 4000 + i; j++) long.push({ id: j, name: "name " + j });
+    out += JSON.stringify(long).slice(-90) + JSON.stringify({ after: i }) + ";";
+  }
   // Many forms that are not known, so that few are looked up, then known ones again, and both in turn.
   for (var i = 0; i < 300; i++) { var o = {}; o["n" + i] = i; o.last = 1; out += JSON.stringify(o) + ";"; }
   for (var i = 0; i < 300; i++) out += JSON.stringify(i % 5 ? { again: i, name: "x" } : { ["r" + i]: i }) + ";";
