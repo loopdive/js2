@@ -6,6 +6,7 @@
  */
 import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
+import type { LexicalDeclaration } from "../analysis/object-flow/first-store.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { readSealedLocal, writeSealedLocal } from "../classes/sealed-locals.js";
@@ -15,7 +16,7 @@ import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
 import { emitBindingReferenceError, emitThrowNativeError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
-import { declaringList, entryLexicals, type LexicalDeclaration, type LexicalList } from "./entry-lexicals.js";
+import { declaringList, entryLexicals, type LexicalList } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import { asStoredNumber } from "./stores-into-proven.js";
 
@@ -27,9 +28,6 @@ export interface EntryCell {
   readonly initialized?: IrValueId;
 }
 
-type GlobalHost = Pick<LaneContext, "checker"> & {
-  readonly resolver?: Pick<IrFromAstResolver, "oneRunHome" | "sealedSites">;
-};
 export type LocalBinding = Extract<ScopeBinding, { kind: "local" }>;
 export type CellBinding = LocalBinding & { readonly type: Extract<IrType, { kind: "boxed" }> };
 export type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
@@ -92,21 +90,35 @@ export function bindInitializedCell(name: string, initialized: IrValueId, scope:
   scope.set(name, { ...(scope.get(name) as CellBinding), entry: { initialized } });
 }
 
+/** What stores in a global need. */
+interface GlobalStores extends Pick<LaneContext, "checker"> {
+  readonly resolver?: Pick<IrFromAstResolver, "oneRunHome" | "sealedSites">;
+}
+
 /**
- * Initialize `declaration`'s binding with `value` where its block's entry made it, or (#10808) where it has a global;
- * answers whether it did.
+ * Initialize the variable of `declaration` with `value` where it has a global (#10808), or a binding that its block's entry
+ * made; answers whether it did.
  */
+export function initializeLexical(
+  declaration: ts.VariableDeclaration | ts.BindingElement,
+  value: () => IrValueId,
+  cx: Pick<CaptureCellContext, "builder" | "scope"> & GlobalStores,
+): boolean {
+  const { name } = declaration as LexicalDeclaration;
+  const list = declaringList(declaration);
+  const home = list && cx.resolver?.oneRunHome?.(name.text, list);
+  if (!home) return initializeEntryLexical(declaration, value, cx);
+  cx.builder.emitGlobalSet(home.globalRef, asStoredNumber(value(), home.type, cx, name));
+  return true;
+}
+
+/** Initialize `declaration`'s binding with `value` where its block's entry made it; answers whether it did. */
 export function initializeEntryLexical(
   declaration: ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration,
   value: () => IrValueId,
-  cx: Pick<CaptureCellContext, "builder" | "scope"> & GlobalHost,
+  cx: Pick<CaptureCellContext, "builder" | "scope">,
 ): boolean {
   const { name } = declaration as LexicalDeclaration;
-  const home = cx.resolver?.oneRunHome?.(name.text, declaringList(declaration)!);
-  if (home) {
-    cx.builder.emitGlobalSet(home.globalRef, asStoredNumber(value(), home.type, cx, name));
-    return true;
-  }
   const binding = cx.scope.get(name.text);
   if (!binding || !isCell(binding) || binding.entry?.declaration !== declaration) return false;
   // The rest of a Block runs after the declaration; another clause of a switch may not.

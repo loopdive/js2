@@ -335,7 +335,7 @@ import {
   dynamicCell,
   type EntryCell,
   initializeCell,
-  initializeEntryLexical,
+  initializeLexical,
   isCell,
   readCell,
   readSlot,
@@ -3073,7 +3073,7 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
     const boxed = () => boxDynamicStoreOperand(value, leaf.name, cx);
     if (hoisting.writesExistingBinding(leaf, cx)) return assignmentTargetReference(leaf.name, cx)(boxed());
-    if (initializeEntryLexical(leaf, boxed, cx)) return;
+    if (initializeLexical(leaf, boxed, cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
     const carried = widensLocalToDynamic(leaf, cx.resolver) ? boxed() : boxedForOtherStores(leaf, leaf.name, value, cx);
@@ -3261,7 +3261,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     // (#8591) Its name is bound once the value is a resource of the scope around it (§14.3.1.2).
     const resource = lowerDynamicStoreOperand(d.initializer!, cx);
     disposal.resourceScopeOf(list, cx).add(list, resource);
-    if (initializeEntryLexical(d, () => resource, cx)) return;
+    if (initializeLexical(d, () => resource, cx)) return;
     const home = cx.moduleBindings?.get(name);
     if (home) return void storeModuleBinding(name, home, resource, cx);
     refuseRedeclaration(d, name, cx);
@@ -3286,7 +3286,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   }
   const initial = (): IrValueId =>
     d.initializer ? lowerDynamicStoreOperand(d.initializer, cx) : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-  if (initializeEntryLexical(d, initial, cx)) return;
+  if (initializeLexical(d, initial, cx)) return;
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;

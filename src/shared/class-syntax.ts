@@ -67,6 +67,10 @@ export const classDefinitionParts = (node: ts.ClassLikeDeclaration): readonly ts
   ...node.members.flatMap(definitionParts),
 ];
 
+/** Whether `node`, in the class, runs only once the class exists: it is in no part that the definition evaluates. */
+export const runsAfterDefinition = (node: ts.Node, definition: ts.ClassLikeDeclaration): boolean =>
+  !classDefinitionParts(definition).some((part) => ts.findAncestor(node, (around) => around === part));
+
 /** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
   const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];

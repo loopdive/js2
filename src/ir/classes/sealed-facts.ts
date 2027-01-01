@@ -264,11 +264,11 @@ export function sealedFacts(
   const namesItself = (node: ts.Node): boolean => api.isFunctionExpression(node) || api.isClassExpression(node);
   const isAtTop = (declaration: ts.Declaration): boolean =>
     inGlobals.has(declaration) || (!namesItself(declaration) && types.isAtTop(declaration));
-  /** (#10808) A `let`, a `const` or a class is in a global only where it is always there. */
-  const isInitialized = (name: ts.Identifier): boolean => {
-    const declaration = types.declarationOf(name);
-    return types.isInitialized(name) || (!!declaration && inGlobals.has(declaration) && isBlockScoped(declaration));
-  };
+  /** (#10808) A `let`, a `const` or a class is in a global only where nothing uses it too early. */
+  const isSteady = (declaration: ts.Declaration | undefined): boolean =>
+    !!declaration && inGlobals.has(declaration) && (api.isClassExpression(declaration) || isBlockScoped(declaration));
+  const isInitialized = (name: ts.Identifier): boolean =>
+    types.isInitialized(name) || isSteady(types.declarationOf(name));
   const known: KnownTypes = { ...types, isAtTop, isInitialized };
   const places = placesIn(...known.sources);
   const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody, oneRun };

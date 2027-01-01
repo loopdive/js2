@@ -15,7 +15,7 @@ area: ir
 goal: performance
 related: [9912, 10754, 10771]
 layer-budget-allow-middle:
-  count: 57
+  count: 62
   reason: "2027-01-01: whether a use of a name can come before its declaration is a new question; the walk of the stores that a use finds answers it"
 ---
 
@@ -59,9 +59,28 @@ Time in ms, best of three runs, 2027-01-01, on `claude/commonjs-modules` (fdaa58
 | the same with its own class `Set` in the function of the file | 912 | 241 |
 | `p = p.add(one)` 1e7 times, in a function that also has loops of its own | 128 | 16 |
 
-Tests: `tests/issue-10808-lexical-names-of-one-run.test.ts` names the structs and the globals of five programs and a
-bundle, and runs 30 programs in a strict function, a sloppy one and a module of a bundler.
+Tests: `tests/issue-10808-lexical-names-of-one-run.test.ts` names the structs and the globals of five programs, runs a
+bundle on both backends, and runs 35 programs in a strict function, a sloppy one and a module of a bundler, each with the
+names that get a global.
+
+A name that a function declaration uses has no global where something could call that function before the declaration.
+The analysis takes every function of the body as called as soon as one of them, or a class, is handed to other code.
 
 #9912 stays. With this change the eight programs of "Are We Fast Yet" are as fast without it, but a program that gets no
 structs is not (Acorn wrapped, with a clock that the analysis does not know: 44 ms opened, 66 ms wrapped), because names
 have their globals only together with structs.
+
+## Review
+
+A reviewer without the author's context ran about 190 programs, 2027-01-01. Two faults, both fixed and in the tests:
+
+1. `for (n of list)` and `for (n in object)` before `let n` ran did not throw: the walk kept no record of what the head of
+   a loop replaces. Every store is recorded now.
+2. A class statement in a block whose field uses the class's name, as in `{ class A { id = A.next++; static next = 5; } }`,
+   did not compile. The code of its fields was said to close over nothing although the name had no global.
+
+Quality: a `let` without a value gets a global too. The rule "inside the class, but in no part that defines it" was there
+three times and is `runsAfterDefinition` in `class-syntax.ts` now. The store into a global is a function of its own
+(`initializeLexical`), so the class path no longer asks twice. One type `LexicalDeclaration` instead of two, a redundant
+test and a stale comment are gone. Eight of the first 30 test programs could not fail, because nothing in them had a global:
+the test program now has a class with a struct, and each row names its globals.

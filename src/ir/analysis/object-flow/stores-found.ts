@@ -25,9 +25,10 @@ export const START = "start";
 export type Stores = ReadonlySet<Store>;
 
 /**
- * What each use in the function `code` finds. A name that `=`, an initializer or a loop's head stores in reads nothing, and
- * is not in the map. A store that also reads, as by `+=`, is in it, and so is a name in a pattern: what it found stays.
- * The name of a parameter, or in a declaration without a value, finds the start.
+ * What each use in the function `code` finds. A name that `=`, a declaration with a value or a loop's head stores in reads
+ * nothing, and is only in `replaced`. A store that also reads, as by `+=`, is in `found`, and so is a name in a pattern
+ * that assigns: what it found stays. The name of a parameter, or in a declaration without a value, finds the start; such
+ * a `let` stores undefined.
  */
 export function storesFound(code: ts.FunctionLikeDeclaration, local: Pick<Local, "uses" | "stores">): StoresFound {
   const walk = new Walk(local);
@@ -192,21 +193,20 @@ class Walk implements StoresFound {
   #declared({ name, initializer, parent }: ts.VariableDeclaration, before: Stores): Stores {
     const given = this.#after(initializer, before);
     if (!this.#isUse(name)) return this.#after(name, given);
-    if (initializer) return new Set([name]);
-    const first = this.#read(name, AT_FIRST);
+    if (initializer) return this.#store(name, given);
+    this.#read(name, AT_FIRST);
     // `var r;` keeps what `r` holds.
-    return parent.flags & api.NodeFlags.BlockScoped ? first : given;
+    return parent.flags & api.NodeFlags.BlockScoped ? new Set([name]) : given;
   }
 
   #element({ propertyName, name, initializer }: ts.BindingElement, before: Stores): Stores {
     const given = this.#after(propertyName, before);
     const taken = union(given, this.#after(initializer, given));
-    return this.#isUse(name) ? new Set([name]) : this.#after(name, taken);
+    return this.#isUse(name) ? this.#store(name, taken) : this.#after(name, taken);
   }
 
   #classDeclared(node: ts.ClassDeclaration, before: Stores): Stores {
-    this.#inOrder(node, before);
-    return new Set([node.name!]);
+    return this.#store(node.name!, this.#inOrder(node, before));
   }
 
   #store(target: ts.Identifier, before: Stores): Stores {
@@ -292,7 +292,7 @@ class Walk implements StoresFound {
   /** The head of `for … in` or `for … of` stores in each turn. */
   #eachIn(head: ts.ForInitializer, before: Stores): Stores {
     const name = api.isVariableDeclarationList(head) ? head.declarations[0]!.name : head;
-    return this.#isUse(name) ? new Set([name]) : this.#after(name, before);
+    return this.#isUse(name) ? this.#store(name, before) : this.#after(name, before);
   }
 
   #switch(node: ts.SwitchStatement, before: Stores): Stores {

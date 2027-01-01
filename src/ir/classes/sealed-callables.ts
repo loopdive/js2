@@ -349,7 +349,8 @@ function leadingSuper({ body }: Pick<ts.FunctionLikeDeclaration, "body">): ts.Ca
 /** Whether the name is bound outside the function by code that can run more than once, or only for a part of the file. */
 function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {
   const declaration = isNonReferenceName(name) ? undefined : known.declarationOf(name);
-  if (!declaration || isInside(declaration, fn)) return false;
+  // The class itself can be `fn`, with the code of its fields: its name is bound around it.
+  if (!declaration || (declaration !== fn && isInside(declaration, fn))) return false;
   const isCaught = api.findAncestor(declaration, api.isCatchClause) !== undefined;
   return isCaught || !known.isAtTop(declaration);
 }

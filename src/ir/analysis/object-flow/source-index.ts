@@ -21,7 +21,7 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isOnlyUsedBehind, isStoredBeforeRead, type LexicalDeclaration } from "./first-store.js";
-import { type Local, Locals } from "./locals.js";
+import { Locals } from "./locals.js";
 import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
 import { runsInOrder, statementAtTop } from "./start-up.js";
@@ -205,10 +205,6 @@ function indexSource(
   };
 
   const locals = new Locals(index.mentions, index.stores, checker);
-  const localOf = (declaration: ts.NamedDeclaration): Local | undefined => {
-    const symbol = checker.getSymbolAtLocation(declaration.name!);
-    return symbol && locals.of(symbol);
-  };
   /** Whether only code that spells the name can use the variable or parameter. */
   const isPrivate = (declaration: ts.Declaration): boolean =>
     !isDynamic &&
@@ -228,13 +224,13 @@ function indexSource(
       if (!isLocal) return true;
       if (!isHoistedVar(declaration, checker)) return false;
     }
-    const local = localOf(declaration);
+    const local = locals.declaredBy(declaration);
     return !local || !isStoredBeforeRead(declaration, local);
   };
 
   /** (#10808) Whether the declaration of the `let`, `const` or class in a function has run wherever code uses it. */
   const runsFirst = (declaration: LexicalDeclaration): boolean => {
-    const local = isPrivate(declaration) ? localOf(declaration) : undefined;
+    const local = isPrivate(declaration) ? locals.declaredBy(declaration) : undefined;
     return local !== undefined && isOnlyUsedBehind(declaration, local);
   };
 

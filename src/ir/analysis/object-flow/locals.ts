@@ -33,6 +33,11 @@ export class Locals {
     return uses && { symbol, uses, stores: new Set(this.stores.get(symbol)?.map(({ target }) => target)) };
   }
 
+  declaredBy({ name }: ts.NamedDeclaration): Local | undefined {
+    const symbol = this.checker.getSymbolAtLocation(name!);
+    return symbol && this.of(symbol);
+  }
+
   #usesOf(name: string): ReadonlyMap<ts.Symbol, ReadonlySet<ts.Identifier>> {
     const known = this.#uses.get(name);
     if (known) return known;

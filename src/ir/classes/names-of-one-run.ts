@@ -9,14 +9,13 @@
  * (#10808) A `let`, a `const` or a class of the body is one of them where no code can use it before its declaration has
  * run: nothing tests it then.
  */
-import { classDefinitionParts, hasDecorators, isTopLevelClass } from "../../shared/class-syntax.js";
+import { hasDecorators, runsAfterDefinition } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isLetOrConstDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { type BindingLeaf, patternLeaves } from "../bindings/binding-pattern-plan.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isInside } from "../analysis/loop-shape.js";
 import { callInPlace, isOnlyCalledInPlace } from "../analysis/object-flow/start-up.js";
 import { holdsNumber, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 
@@ -64,8 +63,7 @@ function ownName(node: ts.ClassExpression, known: KnownTypes): readonly NameOfOn
   const { name } = node;
   if (!name || hasDecorators(node) || !isInOneRun(node, known)) return [];
   const uses = nodesOf(node, (each) => api.isIdentifier(each) && each !== name && known.declarationOf(each) === node);
-  const isEarly = (use: ts.Node): boolean => classDefinitionParts(node).some((part) => isInside(use, part));
-  return uses.length > 0 && !uses.some(isEarly)
+  return uses.length > 0 && uses.every((use) => runsAfterDefinition(use, node))
     ? [{ name: name.text, scope: node, declarations: [node], holdsNumber: false }]
     : [];
 }
@@ -76,7 +74,7 @@ export const isScopeOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
 
 /** (#10754) Whether there is one class of the text. */
 export const isClassOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
-  isTopLevelClass(node) || (api.isClassLike(node) && isInOneRun(node, known));
+  api.isClassLike(node) && isInOneRun(node, known);
 
 type FunctionOfOneRun = (ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration) & { readonly body: ts.Block };
 
