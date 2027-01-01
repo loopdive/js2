@@ -10,6 +10,7 @@ import type { Scope } from "./scope.js";
 import { suspensionType } from "./suspension.js";
 import { cInteger } from "./indices.js";
 import {
+  bool,
   DictObject,
   Instance,
   int,
@@ -37,9 +38,11 @@ export function noteCaller(error: Raised, at: Node): void {
   if (entry) entry.caller = at;
 }
 
-export function crossedFrame(error: Raised, scope: Scope, statement: Node): void {
+export function crossedFrame(error: Raised, scope: Scope, statement: Node): boolean {
   const next = entries.get(error);
-  if (next?.scope !== scope) entries.set(error, { scope, at: next ? (next.caller ?? statement) : error.at, next });
+  if (next?.scope === scope) return false;
+  entries.set(error, { scope, at: next ? (next.caller ?? statement) : error.at, next });
+  return true;
 }
 
 const fields = ["tb_next", "tb_frame", "tb_lasti", "tb_lineno"];
@@ -96,8 +99,11 @@ function frameOf(run: Evaluator, scope: Scope, at: Node): Instance {
   }
   const frame = new Instance(suspensionType(run, "frame"));
   frames.set(scope, frame);
+  frame.cells.set("f_trace", NONE);
+  frame.cells.set("f_trace_lines", bool(true));
+  frame.cells.set("f_trace_opcodes", bool(false));
   // A snapshot would keep deleted references (including buffer exports) alive.
-  frame.cells.set("f_locals", scope.namespace);
+  frame.cells.set("f_locals", scope.locals);
   frame.cells.set("f_globals", scope.module.namespace);
   frame.cells.set("f_lineno", int(at.position.line));
   frame.cells.set(
@@ -121,13 +127,16 @@ function frameOf(run: Evaluator, scope: Scope, at: Node): Instance {
 }
 
 /** One Python frame per call, even when it contains several nested statement suites. */
-export function activeFrame(run: Evaluator, depth: number, at: Node): Instance {
+export function activeFrame(run: Evaluator, depth: number, at: Node, site?: Node): Instance {
   const index = run.frames.length - 1 - Math.max(depth, 0);
   if (index < 0) return raise("ValueError", "call stack is not deep enough", at);
   let parent: Value = NONE;
   for (let i = 0; i <= index; i++) {
     const scope = run.frames[i]!;
-    const frame = frameOf(run, scope, scope.statement ?? at);
+    const current = (i === index && site) || scope.statement || at;
+    const frame = frameOf(run, scope, current);
+    const code = frame.cells.get("f_code");
+    if (code?.kind === "code") run.heap.set(frame.cells, "f_lasti", int(instructionOffset(code, current)));
     if (frame.cells.get("f_back") !== parent) run.heap.set(frame.cells, "f_back", parent);
     parent = frame;
   }

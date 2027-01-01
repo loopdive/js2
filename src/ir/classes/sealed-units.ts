@@ -7,7 +7,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { codeOf } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
-import { arrayShapes, headerShape } from "./sealed-shapes.js";
+import { arrayShapes } from "./sealed-shapes.js";
 
 export type SealedIdentity = Pick<
   IrPlanningIdentityContext,
@@ -57,12 +57,6 @@ export function unitAround(node: ts.Node, identity: SealedIdentity): IrUnitId {
 
 /** The unit that the classes derive from which belong to no constructor. */
 export const unitOfShared = ({ inventory }: Pick<SealedIdentity, "inventory">): IrUnitId => inventory.allUnits[0]!.id;
-
-/** (#10199) `LegalizationProgram.convertedStructs`: the header that `sealedShapes` gives every struct. */
-export const convertedStructs = (
-  { convertsStructs }: Pick<SealedFacts, "convertsStructs">,
-  identity: SealedIdentity,
-): IrClassShape | undefined => (convertsStructs ? headerShape(unitOfShared(identity)) : undefined);
 
 /** Structs share a header, while a fixed array has only its elements. */
 export function objectCarriers(

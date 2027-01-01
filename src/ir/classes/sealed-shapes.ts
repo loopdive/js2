@@ -10,7 +10,6 @@
 import { ts } from "../../ts-api.js";
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { propertySlot } from "../../shared/contracts/property-slots.js";
-import { irClassTypeRef } from "../abi-bindings.js";
 import {
   IR_CLASS_SHAPE_CELL,
   type IrClassFieldDescriptor,
@@ -21,6 +20,7 @@ import {
   irVal,
   irVec,
 } from "../core/types.js";
+import { ANY_INSTANCE, SEALED_HEADER, sealedReference } from "../core/sealed-header.js";
 import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
 import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
@@ -142,7 +142,7 @@ export const referenceTo = (
   absent: FieldType["nullable"],
 ): ReferenceStorage => ({
   kind: "reference",
-  type: { kind: "val", val: { kind: "ref_null", typeIdx: 0 }, typeRef: irClassTypeRef(classId, "sealed instance") },
+  type: sealedReference(classId),
   absent,
   classId,
   target,
@@ -160,7 +160,13 @@ const OBJECT_OR_NULL = { kind: "object", type: CARRIER } as const;
 export const FAR_NUMBERS = { kind: "object", type: irVec(F64) } as const;
 
 /** What the vector holds for an element, by kind. */
-export const ELEMENT_TYPES: Readonly<Record<ElementKind, IrType>> = { number: F64, value: CARRIER, int32: I32 };
+export const ELEMENT_TYPES: Readonly<Record<ElementKind, IrType>> = {
+  number: F64,
+  value: CARRIER,
+  instance: ANY_INSTANCE,
+  "instance-or-null": ANY_INSTANCE,
+  int32: I32,
+};
 
 const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => ({
   shape: { ...shapeOf(classId, "FixedArray", []), elements },
@@ -210,40 +216,33 @@ interface Target {
   shape(): StructShape;
 }
 
-/** The class of the header, which derives from the unit `parentId`. */
-export const headerShape = (parentId: IrUnitId): IrClassShape =>
-  shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [HEADER]);
-
 /** Array layouts share a stable identity even in programs that keep general objects. */
 export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "arrayOf"> {
-  const header = headerShape(parentId);
-  const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const growing = (first: number) => ({
-    number: growingArrayShape(arrayId(first), "number", header),
-    value: growingArrayShape(arrayId(first + 1), "value", header),
+  const header = SEALED_HEADER;
+  let count = 0;
+  const arrayId = (): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal: count++ });
+  // Every kind has a class of its own, also where the structs look the same: a printed array is known by its class.
+  const ofEach = (shapeOfKind: (elements: ElementKind) => StructShape): Readonly<Record<ElementKind, StructShape>> => ({
+    number: shapeOfKind("number"),
+    value: shapeOfKind("value"),
+    int32: shapeOfKind("int32"),
+    instance: shapeOfKind("instance"),
+    "instance-or-null": shapeOfKind("instance-or-null"),
   });
-  const arrays = {
-    growing: {
-      ...growing(0),
-      int32: growingArrayShape(arrayId(7 + NUMBER_BUFFER_ELEMENTS.length), "int32", header),
-    },
-    fixed: {
-      number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
-      value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
-      int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
-    },
-    dense: growing(5 + NUMBER_BUFFER_ELEMENTS.length),
+  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements, header);
+  const lists = {
+    growing: ofEach(ofVector),
+    fixed: ofEach((elements) => fixedArrayShape(arrayId(), ELEMENT_TYPES[elements])),
+    dense: ofEach(ofVector),
   };
-  const typed = new Map<NumberBufferElement | "mixed", StructShape>([
-    ...NUMBER_BUFFER_ELEMENTS.map(
-      (element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)] as const,
-    ),
-    ["mixed", typedArrayShape(arrayId(8 + NUMBER_BUFFER_ELEMENTS.length), "mixed", header)],
-  ]);
-  const arrayOf = (kind: ArrayKind): StructShape => {
-    if (kind.form === "typed") return typed.get(kind.elements)!;
-    return kind.form === "dense" ? arrays.dense[kind.elements] : arrays[kind.form][kind.elements];
-  };
+  const typed = new Map(
+    ([...NUMBER_BUFFER_ELEMENTS, "mixed"] as const).map((element) => [
+      element,
+      typedArrayShape(arrayId(), element, header),
+    ]),
+  );
+  const arrayOf = (kind: ArrayKind): StructShape =>
+    kind.form === "typed" ? typed.get(kind.elements)! : lists[kind.form][kind.elements];
   return { header, arrayOf };
 }
 

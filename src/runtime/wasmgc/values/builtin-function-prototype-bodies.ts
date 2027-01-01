@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { isHeldObject } from "./emit-idioms.js";
+import { equals, eqz, ifEmpty, isHeldObject, miss, objectAs, objectIs, recordGet } from "./emit-idioms.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
+  builtinRoot,
   builtinUndefined,
   ensureBuiltinRealm,
   builtinFailure,
@@ -184,64 +185,58 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
   const firstBuiltin = d.entries[0];
   const sourcePrototype = firstBuiltin?.behavior === "function-prototype" && !d.makesRealms ? firstBuiltin : undefined;
   const [cursor, entry, next, ordinal, bag] = [2, 3, 4, 5, 6];
-  const present: NeutralInstr[] = [n(1), get(entry), { op: "return" }];
-  const probeBag = (holder: readonly NeutralInstr[], typeIdx: number): NeutralInstr[] => [
-    ...holder,
-    { op: "record.get", type: typeIdx, field: CLOSURE_BAG_FIELD_IDX },
-    { op: "local.tee", index: bag },
-    { op: "value.to_object" },
-    { op: "object.is", type: d.objectTypeIdx },
-    { op: "i32.eqz" },
-    { op: "br_if", depth: 0 },
-    ...ordinaryObject(d, bag),
-    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-    n(BUILTIN_IDENTITY_ONLY_FLAG),
-    { op: "i32.and" },
-    { op: "br_if", depth: 0 },
-    ...ordinaryObject(d, bag),
-    get(1),
-    call(d.findOrdinary),
+  const returnIfPresent = (): NeutralInstr[] => [
     { op: "local.tee", index: entry },
     { op: "object.is_null" },
     { op: "i32.eqz" },
-    { op: "if", blockType: empty, then: structuredClone(present) },
+    { op: "if", blockType: empty, then: [n(1), get(entry), { op: "return" }] },
   ];
-  // Source closures have the realm's Function.prototype as their fixed implicit parent.
-  // Read its live bag before consulting its mutable prototype link.
-  const sourceLookup: NeutralInstr[] = sourcePrototype
+  const asObject = (index: number): NeutralInstr[] => [get(index), { op: "value.to_object" }];
+  const probeBag = (holder: readonly NeutralInstr[], typeIdx: number): NeutralInstr[] => [
+    ...holder,
+    recordGet(typeIdx, CLOSURE_BAG_FIELD_IDX),
+    { op: "local.tee", index: bag },
+    { op: "value.to_object" },
+    objectIs(d.objectTypeIdx),
+    eqz,
+    miss,
+    ...objectFlags(d.objectTypeIdx, [get(bag)]),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    miss,
+    ...ordinaryObject(d, bag),
+    get(1),
+    call(d.findOrdinary),
+    ...returnIfPresent(),
+  ];
+  // Built-in bags start as ordinary null-prototype storage. A wrapper on the parent chain
+  // is handled by findInStorage on the next iteration.
+  const follow = (type: number, holder: () => NeutralInstr[]): NeutralInstr[] => [
+    ...probeBag(holder(), type),
+    ...holder(),
+    recordGet(type, BUILTIN_FUNCTION_PROTOTYPE_FIELD),
+    set(cursor),
+    { op: "br", depth: 2 },
+  ];
+  // The matcher has authenticated either a source closure or an exact built-in singleton.
+  const closureLookup: NeutralInstr[] = sourcePrototype
     ? [
-        {
-          op: "block",
-          blockType: empty,
-          body: [
-            get(ordinal),
-            n(sourceClosureOrdinal(d)),
-            { op: "i32.ne" },
-            { op: "br_if", depth: 0 },
-            ...probeBag(
-              [get(cursor), { op: "value.to_object" }, { op: "object.as", type: d.rootTypeIdx }],
-              d.rootTypeIdx,
-            ),
+        ...equals(ordinal, sourceClosureOrdinal(d)),
+        ifEmpty<NeutralInstr>(
+          [
+            ...probeBag(builtinRoot(d, cursor), d.rootTypeIdx),
             // (#8167) A derived class's constructor links to its heritage, where the lookup continues.
             ...(d.derivedConstructorBag === undefined
               ? []
-              : ([
-                  get(bag),
-                  { op: "value.to_object" },
-                  { op: "object.is", type: d.derivedConstructorBag },
-                  {
-                    op: "if",
-                    blockType: empty,
-                    then: [
-                      ...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, [
-                        get(bag),
-                        { op: "value.to_object" },
-                      ]),
-                      set(cursor),
-                      { op: "br", depth: 3 },
-                    ],
-                  },
-                ] satisfies NeutralInstr[])),
+              : [
+                  ...asObject(bag),
+                  objectIs(d.derivedConstructorBag),
+                  ifEmpty<NeutralInstr>([
+                    ...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, asObject(bag)),
+                    set(cursor),
+                    { op: "br", depth: 3 },
+                  ]),
+                ]),
             // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place ((#8138) its
             // storage alone where the realm seeded its shape whole); while its own link is unresolved, its parent is
             // Function.prototype, probed next.
@@ -249,32 +244,28 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               ? []
               : [
                   ...isGeneratorFunction(d, [get(cursor)]),
-                  {
-                    op: "if",
-                    blockType: empty,
-                    then: [
-                      { op: "global.get", index: d.generatorFunctionPrototype },
-                      set(cursor),
-                      ...(isWholeShape(d, d.generatorFunctionPrototype)
-                        ? [...ordinaryObject(d, cursor), get(1), call(d.findOrdinary)]
-                        : findInStorage(d, cursor, 1)),
-                      { op: "local.tee", index: entry },
-                      { op: "object.is_null" },
-                      { op: "i32.eqz" },
-                      { op: "if", blockType: empty, then: structuredClone(present) },
-                      ...unresolvedLink(d, cursor),
-                      { op: "i32.eqz" },
-                      { op: "br_if", depth: 3 },
-                    ],
-                  } satisfies NeutralInstr,
+                  ifEmpty<NeutralInstr>([
+                    { op: "global.get", index: d.generatorFunctionPrototype },
+                    set(cursor),
+                    ...(isWholeShape(d, d.generatorFunctionPrototype)
+                      ? [...ordinaryObject(d, cursor), get(1), call(d.findOrdinary)]
+                      : findInStorage(d, cursor, 1)),
+                    ...returnIfPresent(),
+                    ...unresolvedLink(d, cursor),
+                    eqz,
+                    { op: "br_if", depth: 3 },
+                  ]),
                 ]),
-            ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
-            { op: "global.get", index: sourcePrototype.singleton },
-            { op: "record.get", type: sourcePrototype.typeIdx, field: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
-            set(cursor),
-            { op: "br", depth: 2 }, // Continue the lookup loop.
+            ...follow(sourcePrototype.typeIdx, () => [{ op: "global.get", index: sourcePrototype.singleton }]),
           ],
-        },
+          [
+            ...asObject(cursor),
+            objectIs(sourcePrototype.typeIdx),
+            eqz,
+            miss,
+            ...follow(sourcePrototype.typeIdx, () => [...asObject(cursor), objectAs(sourcePrototype.typeIdx)]),
+          ],
+        ),
       ]
     : [];
   const missing = (status: number): NeutralInstr[] => [
@@ -309,12 +300,9 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
             op: "if",
             blockType: empty,
             then: [
-              ...findInStorage(d, 2, 1),
-              set(3),
-              // Do not follow a parent or report its incompleteness until the own entry misses.
-              get(3),
-              { op: "object.is_null" },
-              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
+              ...findInStorage(d, cursor, 1),
+              ...returnIfPresent(),
+              ...ordinaryParent(d, cursor, next, missing(2)),
             ],
             else: [
               get(2),
@@ -322,22 +310,18 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               ...(sourcePrototype ? [{ op: "local.tee", index: ordinal } as const] : []),
               { op: "i32.eqz" },
               { op: "if", blockType: empty, then: missing(3) },
-              ...sourceLookup,
+              ...closureLookup,
               get(2),
               get(1),
               call(d.findOwn),
-              set(3),
-              get(2),
+              ...returnIfPresent(),
+              get(cursor),
               call(d.getPrototypeOf),
-              set(4),
+              set(next),
             ],
           },
-          get(3),
-          { op: "object.is_null" },
-          { op: "i32.eqz" },
-          { op: "if", blockType: empty, then: [n(1), get(3), { op: "return" }] },
-          get(4),
-          set(2),
+          get(next),
+          set(cursor),
           { op: "br", depth: 0 },
         ],
       },

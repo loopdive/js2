@@ -678,11 +678,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 `src/stdlib/generated/python-collections.ts` uses selected definitions
 from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
-`Lib/enum.py`, `Lib/contextlib.py` and `Lib/inspect.py` as well as the full
+`Lib/enum.py` and `Lib/inspect.py` as well as the full
 `Lib/copy.py` and `Lib/__future__.py`. The generator adapts imports and uses the staged library's base classes.
+`src/stdlib/generated/python-contextlib.ts` contains CPython 3.14.6's original
+`Lib/contextlib.py`.
 `src/stdlib/generated/python-ipaddress.ts` contains CPython 3.14.6's original
-`Lib/ipaddress.py`. The introspection generator also extracts `cached_property`
-from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
+`Lib/ipaddress.py`. `src/stdlib/generated/python-functools.ts` contains `update_wrapper`,
+`wraps`, `cached_property` and ordering helpers from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
 of `Python/pyhash.c`, `Objects/tupleobject.c` and `Include/internal/pycore_tuple.h`
 into `src/stdlib/generated/python-hash.ts` with adapters for compact strings, byte
 buffers and precomputed tuple item hashes.
@@ -716,7 +718,8 @@ The Python Software Foundation license is in `third_party/cpython/interpreter.LI
 
 `src/stdlib/generated/python-socket.ts` contains CPython 3.14.6's unmodified
 `Lib/socket.py`. The module export helper in `src/stdlib/generated/python-platform.ts`
-comes from `Lib/os.py`. See `third_party/cpython/interpreter.LICENSE`.
+comes from `Lib/os.py`. The class helpers and `DynamicClassAttribute` in the same file
+come from `Lib/types.py`. See `third_party/cpython/interpreter.LICENSE`.
 
 The lexer and staged Python compiler use the Unicode 16.0 and 3.2 tables and algorithms from CPython 3.14.6 in
 `src/stdlib/generated/python-unicode.ts`. The inputs are `Modules/unicodedata.c`, `Objects/unicodeobject.c`,

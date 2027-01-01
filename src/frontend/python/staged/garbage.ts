@@ -3,8 +3,9 @@
 import { refuse } from "../diagnostics.js";
 import type { Evaluator } from "./evaluator.js";
 import { raise } from "./errors.js";
+import { isWeakReference, sweepWeakRefs } from "./weak-references.js";
 import { rootsOf } from "./references.js";
-import { bool, Cells, int, ModuleObject, type Builtin, type Value } from "./values.js";
+import { bool, Cells, int, ModuleObject, type Builtin, type Instance, type Value } from "./values.js";
 
 function tracked(value: Value, untracked: WeakSet<Value>): boolean {
   switch (value.kind) {
@@ -35,11 +36,14 @@ function tracked(value: Value, untracked: WeakSet<Value>): boolean {
 function collect(run: Evaluator, untracked: WeakSet<Value>): Value {
   const roots = rootsOf(run);
   for (const operand of run.operands ?? []) roots.keep(operand);
+  const refs: Instance[] = [];
   roots.reaches((value) => {
+    if (value.kind === "instance" && isWeakReference(value)) refs.push(value);
     // CPython can untrack a tuple after its members are known to be atomic.
     if (value.kind === "tuple" && value.items.every((v) => !tracked(v, untracked))) untracked.add(value);
     return false;
   });
+  sweepWeakRefs(run, roots, refs);
   let collected = 0;
   for (const object of run.candidates!) {
     if (roots.has(object)) continue;
@@ -54,6 +58,18 @@ export function gcModule(run: Evaluator): ModuleObject {
   run.candidates ??= new Set();
   run.operands ??= [];
   const cells = new Cells();
+  // Automatic cycle collection is independent of explicit collect() and reference-counted releases.
+  for (const name of ["isenabled", "enable", "disable"]) {
+    cells.set(name, {
+      kind: "builtin",
+      name,
+      call: ({ values, keywords }, at) => {
+        if (values.length || keywords.size) return raise("TypeError", "gc." + name + "() takes no arguments", at);
+        if (name === "isenabled") return run.settings.get("gc") ?? bool(true);
+        return run.configure("gc", bool(name === "enable"));
+      },
+    });
+  }
   cells.set("is_tracked", {
     kind: "builtin",
     name: "is_tracked",

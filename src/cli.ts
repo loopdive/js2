@@ -828,9 +828,17 @@ const usesLibraries = Boolean(
 );
 // (#10767) The linker adds the library's functions, which clang builds once for all programs. The linkers of other
 // systems want also those names defined that only unused functions have.
-if (native && isDevelopmentBuild && usesLibraries && cacheDirectory && process.platform === "linux") {
+// (#10862) An optimized program is slower that way, so only on request.
+if (
+  native &&
+  usesLibraries &&
+  (isDevelopmentBuild || libraryLink === "static") &&
+  cacheDirectory &&
+  process.platform === "linux"
+) {
   const { keepsObjects } = await import("./native/clang.js");
-  compileOptions.linksLibrary = !nativeOptions.webgpu && !nativeOptions.profile && keepsObjects();
+  compileOptions.linksLibrary =
+    !nativeOptions.webgpu && !nativeOptions.profile && nativeTrain === undefined && keepsObjects();
 }
 let buildStore: ReturnType<typeof import("./cli-build-store.js").openBuildStore> | undefined;
 // The store does not track the optional tools used for WIT or component builds.

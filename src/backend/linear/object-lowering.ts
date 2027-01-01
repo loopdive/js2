@@ -454,20 +454,21 @@ export class ObjectLowering {
    * `[address, index] -> [address, index]`: traps outside of the sequence. Null needs no test of its own: its length is
    * zero or lies outside of memory.
    */
-  #testIndex(type: number, width?: ByteWidth): Instr[] {
+  #testIndex(type: number, maskedIndex?: true, width?: ByteWidth): Instr[] {
     const sequence = this.#locals.scratch("i32");
     const index = this.#locals.scratch("i32", 1);
     const layout = this.#module.layouts.sequence(type);
+    const compare = maskedIndex ? [op("i32.eqz")] : [get(index), op("i32.le_u")];
     const check = width
       ? [set(sequence), ...checkRange(sequence, index, { constant: width }, layout)]
-      : [tee(sequence), ...load(layout.length), get(index), op("i32.le_u"), trapIf()];
+      : [tee(sequence), ...load(layout.length), ...compare, trapIf()];
     return [set(index), ...check, get(sequence), get(index)];
   }
 
   /** A proven index skips the check for one element only. A wider read needs the whole range. */
-  #elementBase(type: number, inBounds?: true, width?: ByteWidth): Instr[] {
+  #elementBase({ type, inBounds, maskedIndex }: Omit<ElementAccess, "op">, width?: ByteWidth): Instr[] {
     const { elementSize } = this.#module.layouts.sequence(type);
-    const check = inBounds && !width ? [] : this.#testIndex(type, width);
+    const check = inBounds && !width ? [] : this.#testIndex(type, maskedIndex, width);
     return [...check, i32(elementSize), op("i32.mul"), op("i32.add")];
   }
 
@@ -475,17 +476,17 @@ export class ObjectLowering {
   #elementAddress(type: number, stack: OperandStack): { readonly align: number; readonly offset: number } {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
-    stack.emit(this.#elementBase(type, true));
+    stack.emit(this.#elementBase({ type, inBounds: true }));
     const { elements, elementSize } = this.#module.layouts.sequence(type);
     return { align: Math.log2(elementSize), offset: elements.offset };
   }
 
-  readElement({ type, inBounds }: ElementAccess, stack: OperandStack, width?: ByteWidth): void {
+  readElement(access: ElementAccess, stack: OperandStack, width?: ByteWidth): void {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
-    const { elements } = this.#module.layouts.sequence(type);
+    const { elements } = this.#module.layouts.sequence(access.type);
     const read = width ? loadBytes(width, elements.offset) : load(elements);
-    this.#produce(stack, [...this.#elementBase(type, inBounds, width), ...read], width ? I64 : this.#element(type));
+    this.#produce(stack, [...this.#elementBase(access, width), ...read], width ? I64 : this.#element(access.type));
   }
 
   #countMatches(instr: SequenceMatches, stack: OperandStack): void {
@@ -494,27 +495,20 @@ export class ObjectLowering {
     const values = this.#locals.scratch("v128");
     for (const operand of [I32, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
-    const kept = [...keepInEachLane(values), ...this.#elementBase(type, true), set(address)];
+    const kept = [...keepInEachLane(values), ...this.#elementBase({ type, inBounds: true }), set(address)];
     const count = countMatches(instr, this.#module.layouts.sequence(type), { address, values });
     this.#produce(stack, [...kept, ...count], I32);
   }
 
-  #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
-    const element = this.#element(type);
+  #writeElement(access: ElementAccess, stack: OperandStack): void {
+    const element = this.#element(access.type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
-    const { elements } = this.#module.layouts.sequence(type);
+    const { elements } = this.#module.layouts.sequence(access.type);
     // An address inside of the sequence says as well as its own whether a region made it.
     const written = this.#module.regions.written(address, value, element);
-    stack.emit([
-      set(value),
-      ...this.#elementBase(type, inBounds),
-      tee(address),
-      ...written,
-      get(value),
-      ...store(elements),
-    ]);
+    stack.emit([set(value), ...this.#elementBase(access), tee(address), ...written, get(value), ...store(elements)]);
   }
 }

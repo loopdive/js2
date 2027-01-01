@@ -30,7 +30,7 @@ import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { DenseArrayTypes } from "./dense-array-bodies.js";
 import { exposeFilling } from "./filling-array-bodies.js";
-import { counterLoopInstrs, isHeldObject } from "./emit-idioms.js";
+import { counterLoopInstrs, ifEmpty, isHeldObject, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
@@ -401,21 +401,18 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
  * unknown and aborts unless the full constructor catalog proves it. A stored entry precedes any virtual String entry.
  */
 export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
-  const findStored = [...bag(d), get(1), call(d.findOrdinary)];
+  const [entry, storage] = [2, 3];
+  const search = [get(1), call(d.findOrdinary)];
   const guarded = holdsIdentityOnly(d);
-  if (!guarded && d.stringVirtualOwn === undefined) return { locals: [], body: findStored };
-  const onMiss: NeutralInstr[] = guarded ? abortUnknownOwnMiss(d, bag(d)) : [];
-  const entry = 2;
-  if (d.stringVirtualOwn !== undefined) onMiss.push(...bag(d), get(1), call(d.stringVirtualOwn), set(entry));
+  if (!guarded && d.stringVirtualOwn === undefined) return { locals: [], body: [...bag(d), ...search] };
+  const onMiss = guarded ? abortUnknownOwnMiss(d, [get(storage)]) : [];
+  if (d.stringVirtualOwn !== undefined) onMiss.push(get(storage), get(1), call(d.stringVirtualOwn), set(entry));
   return {
-    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
-    body: [
-      ...findStored,
-      { op: "local.tee", index: entry },
-      { op: "object.is_null" },
-      { op: "if", blockType: empty, then: onMiss },
-      get(entry),
+    locals: [
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      { name: "storage", type: { kind: "ref", typeIdx: d.objectTypeIdx } },
     ],
+    body: [...bag(d), tee(storage), ...search, tee(entry), { op: "object.is_null" }, ifEmpty(onMiss), get(entry)],
   };
 }
 export function buildBuiltinFunctionHasOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {

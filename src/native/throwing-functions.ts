@@ -8,6 +8,12 @@ import { CodeReader } from "./code-reader.js";
 import type { DecodedFunction, NativeModule } from "./decode-module.js";
 import { blockType, catchClause, walk } from "./immediates.js";
 
+/** (#10862) What is known of functions that another module has for this one. */
+export interface LinkedCode {
+  /** Whether an exception can leave the function at `place` behind the imports, if only the other module has its code. */
+  throws(place: number): boolean;
+}
+
 interface Escapes {
   readonly throws: boolean;
   readonly callees: readonly number[];
@@ -16,7 +22,12 @@ interface Escapes {
 }
 
 /** Read the instructions once for escaping exceptions, tail call conventions and numeric loop calls. */
-export function analyzeFunctions(module: NativeModule, signatures: readonly number[], readers?: LoopReaders) {
+export function analyzeFunctions(
+  module: NativeModule,
+  signatures: readonly number[],
+  readers?: LoopReaders,
+  linked?: LinkedCode,
+) {
   const changing = new Set<number>();
   const keys = module.types.map(({ key }) => key);
   const imported = module.imports.length;
@@ -36,7 +47,8 @@ export function analyzeFunctions(module: NativeModule, signatures: readonly numb
       if (caller !== callee) changing.add(caller).add(callee);
     };
     const { throws, callees, types } = escapes(module, fn, tail, imported + i, readers);
-    if (throws) pending.push(imported + i);
+    // What a call through a table reaches in the other module is not seen here.
+    if (throws || linked?.throws(i) || (linked && types.length)) pending.push(imported + i);
     for (const callee of callees) note(callee, imported + i);
     for (const type of types) note(keys[type]!, imported + i);
   });

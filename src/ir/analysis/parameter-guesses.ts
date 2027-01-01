@@ -231,7 +231,8 @@ class ParameterUses {
       }
     if (source.kind !== "call" || calledIntrinsic(source) !== "js.object.dense-length") return;
     const array = this.#origins[source.args[0]!]!;
-    if (array !== NONE) this.#asArray.add(array);
+    // Behind a failed test for a string, a plain read of `length` asks this too (#10877).
+    if (array !== NONE && !this.#failed.includes(array)) this.#asArray.add(array);
   }
 
   #noteCall(call: IrInstrCall): void {
