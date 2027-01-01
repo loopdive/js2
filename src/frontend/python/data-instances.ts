@@ -5,15 +5,14 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { textConstant } from "./constants.js";
-import { isDictValue, newDict, setItem } from "./dictionaries.js";
+import { isDictValue, isPlainDict, newDict, setItem } from "./dictionaries.js";
 import {
   checked,
   construct,
   type InstanceValue,
   isInstanceValue,
-  isNotNone,
   isPresent,
-  present,
+  mappedInstance,
   readField,
 } from "./instances.js";
 import { DATACLASSES_MODULE, internalCalls } from "./library.js";
@@ -69,13 +68,12 @@ function copied(body: PythonBody, value: PythonValue, at: Node): PythonValue {
   const none = (): IrValueId => nothing(body, any as OptionalType).id;
   if (isOptionalValue(value)) return mapped(body, value, any, copy, none);
   if (isUnionValue(value)) return eachArm(body, value, any, copy);
-  if (isInstanceValue(value) && !isPresent(body, value))
-    return body.choose(any, isNotNone(body, value), () => copy(present(body, value)), none);
+  if (isInstanceValue(value) && !isPresent(body, value)) return mappedInstance(body, value, any, copy, none);
   const call = (name: string): PythonValue =>
     adapted(body, body.callLibrary(DATACLASSES_MODULE, name, [value], at)!, any);
   if (isInstanceValue(value) && isDataInstance(value)) return call("asdict");
   if (isListValue(value)) return call("_copy_list");
-  if (isDictValue(value) && value.type.name === "dict" && value.type.keyType === "str") return call("_copy_dict");
+  if (isDictValue(value) && isPlainDict(value.type) && value.type.keyType === "str") return call("_copy_dict");
   const held = adapted(body, value, any);
   return held.type === any ? held : refuse(`asdict() with a value of type ${value.type} inside is not supported`, at);
 }

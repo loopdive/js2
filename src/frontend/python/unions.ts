@@ -6,7 +6,7 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { isInstanceValue, isNotNone, isPresent, present } from "./instances.js";
+import { isInstanceValue, isPresent, mappedInstance } from "./instances.js";
 import { isLongTuple, tupleFrom } from "./long-tuples.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { isInteger, shortInteger } from "./objects/integer-values.js";
@@ -170,8 +170,7 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   if (isOptional(type)) {
     const missing = (): IrValueId => nothing(body, type).id;
     if (isInstanceValue(value) && !isPresent(body, value)) {
-      const held = (): IrValueId => adapted(body, present(body, value), type).id;
-      return body.choose(type, isNotNone(body, value), held, missing);
+      return mappedInstance(body, value, type, (inside) => adapted(body, inside, type).id, missing);
     }
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     return mapped(body, value, type, (inside) => boxed(body, type, adapted(body, inside, type.element)).id, missing);

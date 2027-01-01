@@ -7,7 +7,7 @@ import { isInstance } from "./classes.js";
 import { textConstant } from "./constants.js";
 import { isDict } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
-import { isInstanceValue, isNotNone, isPresent, present } from "./instances.js";
+import { isInstanceValue, isPresent, mappedInstance } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { isAnyTuple } from "./long-tuples.js";
 import { isOptionalValue, mapped } from "./optionals.js";
@@ -23,8 +23,7 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node, name 
   const ofInside = (inside: PythonValue): IrValueId => nameOfType(body, inside, at, name).id;
   if (isOptionalValue(value)) return mapped(body, value, "str", ofInside, ofNone);
   if (isUnionValue(value)) return eachArm(body, value, "str", ofInside);
-  if (isInstanceValue(value) && !isPresent(body, value))
-    return body.choose("str", isNotNone(body, value), () => ofInside(present(body, value)), ofNone);
+  if (isInstanceValue(value) && !isPresent(body, value)) return mappedInstance(body, value, "str", ofInside, ofNone);
   // All exceptions are of one class here.
   if (isInstance(type) && type.module.isPrelude)
     return body.call(type.method("_get_short_name")!, [value], type.definition)!;

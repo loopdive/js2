@@ -35,3 +35,4 @@ Acceptance: the same output as CPython 3.13 on both backends and with CPython's 
 ## Result
 
 - `tests/fixtures/python/asdict.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-10796-python-asdict.test.ts` for the refusals, and 80 random programs: the same as CPython 3.13 on WasmGC, linear memory and with CPython's objects.
+- An independent review compared about 120 more programs and found no wrong result. From its findings on structure: `mappedInstance` is one helper in place of four copies, and the README names every kind of field that is refused.

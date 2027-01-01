@@ -698,8 +698,9 @@ type without these. A `default_factory` is a lambda without parameters, or the n
 of its own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of
 `__init__` and cannot use the name of another field for a variable.
 
-`asdict` ([#10796](../../../plan/issues/10796-python-asdict.md)) gives a `dict[str, Any]` that shares nothing with the instance. An `Any` holds no tuple, no set, no
-dictionary with other keys and no instance, so a field with one of these is refused there, as is a plain `Enum`. The member of an `IntEnum` or a `StrEnum` becomes its value.
+`asdict` ([#10796](../../../plan/issues/10796-python-asdict.md)) gives a `dict[str, Any]` that shares nothing with the instance. An `Any` holds only what JSON
+has, so a field is refused there that holds a tuple, a set, a `deque`, a `defaultdict`, a `Counter`, a dictionary with other keys than texts, an instance of a class that is no
+dataclass, or the member of an enum, except that of an `IntEnum` or a `StrEnum`, which becomes its value. `asdict` of a variable of the type `Any` is refused too.
 
 An `Enum` ([#10775](../../../plan/issues/10775-python-enum.md)) becomes a class with one instance for each member before any type is known (`enums.ts`). The compiler calculates the
 values itself, so it knows which names stand for one member. A member of an `IntEnum`, a `StrEnum` or an `Enum` beside `int` or `str` becomes its number or its text where an
