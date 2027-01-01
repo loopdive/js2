@@ -14,7 +14,8 @@ import {
   text,
   thrownBy,
 } from "./checks.js";
-import { group, register } from "./registry.ts";
+import { makeDirectory } from "./directories.js";
+import { afterAll, group, register } from "./registry.ts";
 export { afterAll, afterEach, beforeAll, beforeEach } from "./registry.ts";
 
 const mocks = new Mocks();
@@ -114,7 +115,8 @@ const unavailable = (what) => () => {
 };
 /** Without mocks it is an import. */
 export const mockImport = (load, mocks) => (mocks.length === 0 ? load() : unavailable("a mocked module")());
-export const testdir = unavailable("testdir");
+/** One outside of any test lasts as long as its file. */
+export const testdir = (entries) => makeDirectory(runningTest() ?? { cleanup: afterAll }, entries);
 
 export const any = {
   number: matcher((value) => typeof value === "number"),

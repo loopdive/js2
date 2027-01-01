@@ -14,7 +14,8 @@ import {
   text,
   thrownBy,
 } from "./checks.js";
-import { fileName, register } from "./registry.ts";
+import { fixture, makeDirectory } from "./directories.js";
+import { afterAll, fileName, register } from "./registry.ts";
 
 class Test extends TestRun {
   constructor(name) {
@@ -43,6 +44,12 @@ class Test extends TestRun {
   }
   teardown(hook) {
     this.cleanup(hook);
+  }
+  testdir(entries) {
+    return makeDirectory(this, entries);
+  }
+  fixture(type, content) {
+    return fixture(type, content);
   }
   beforeEach(hook) {
     this.hooksBefore.push(hook);
@@ -126,6 +133,10 @@ class FileTest extends Test {
     this.ended = true;
     this.isRegistered = false;
   }
+  /** After the last test of the file. */
+  cleanup(hook) {
+    afterAll(hook);
+  }
   attempt(assertion, isThrown) {
     if (!this.isRegistered) {
       this.isRegistered = true;
@@ -153,8 +164,8 @@ function current() {
 
 // Each of them is also a function of its own: const { test } = require("tap").
 const t = (...args) => current().test(...args);
-for (const name of [...Object.keys(names), "test", "plan", "end", "teardown", "beforeEach", "afterEach", "comment"])
-  t[name] = (...args) => current()[name](...args);
+const methods = ["test", "plan", "end", "teardown", "beforeEach", "afterEach", "comment", "testdir", "fixture"];
+for (const name of [...Object.keys(names), ...methods]) t[name] = (...args) => current()[name](...args);
 t.test.skip = t.test.todo = t.skip = t.todo = () => undefined;
 t.test.only = t.only = t;
 
