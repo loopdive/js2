@@ -3,7 +3,7 @@ id: 10967
 title: Defer private local function environments past an early return
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

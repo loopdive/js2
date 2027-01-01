@@ -2,7 +2,7 @@
 id: 9448
 title: "Prepared path: wide records for objects whose constructors are chosen at run time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

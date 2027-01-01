@@ -2,7 +2,7 @@
 id: 3398
 title: "standalone: tail-call ABI mismatch / block-result fallthru / call arity / ref.test-cast long tail — invalid Wasm (~13 tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-18
 updated: 2026-07-18
 priority: medium

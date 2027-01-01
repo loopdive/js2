@@ -2,7 +2,7 @@
 id: 10089
 title: "Octane is measured for linear memory and native too"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -2,7 +2,7 @@
 id: 8918
 title: "WASI: process.env, readStdin and crypto compile with a warning and crash at run time"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: high

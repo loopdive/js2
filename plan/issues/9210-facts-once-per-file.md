@@ -2,7 +2,7 @@
 id: 9210
 title: "Prepared path: the object flow keeps the symbols of names, and self-checks of the requirement packs run behind the switch"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

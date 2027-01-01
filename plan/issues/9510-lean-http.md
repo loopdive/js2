@@ -2,7 +2,7 @@
 id: 9510
 title: "A lean `http` with Node's functions, for servers that answer faster than Node"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

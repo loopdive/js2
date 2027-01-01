@@ -2,7 +2,7 @@
 id: 10248
 title: "The benchmark page measures code from eval with QuickJS on demand"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

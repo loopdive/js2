@@ -2,7 +2,7 @@
 id: 7240
 title: "IR claim ledger: opt-in `--wrapped` mode that compiles test262 files exactly as the standalone runner does"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-05
 completed: 2026-11-05

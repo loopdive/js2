@@ -2,7 +2,7 @@
 id: 4042
 title: "Standalone refuses a dynamic RegExp pattern — 'Unsupported dynamic regular expression pattern' plus the RegExp.prototype residual"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

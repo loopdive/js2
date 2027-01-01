@@ -2,7 +2,7 @@
 id: 9648
 title: "A server in a WASI command takes js2's lean `http` where that is enough"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

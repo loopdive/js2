@@ -2,7 +2,7 @@
 id: 7080
 title: "standalone: a callable-value dispatch arm whose closure returns `externref` drops the live result when the call reads a number/boolean (`each((e) => e.length)` answers NaN)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

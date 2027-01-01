@@ -11,7 +11,7 @@ task_type: infra
 area: ci
 language_feature: compiler-internals
 goal: dogfood
-sprint: current
+sprint: Backlog
 horizon: l
 model: opus
 related: [3008, 3954, 4551]

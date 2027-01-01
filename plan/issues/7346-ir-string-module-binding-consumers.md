@@ -3,7 +3,7 @@ id: 7346
 title: "IR: a string module binding is an ordinary string value at its uses"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-15
 updated: 2026-12-25
 priority: high

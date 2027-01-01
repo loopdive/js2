@@ -3,7 +3,7 @@ id: 5381
 title: "`Intl.NumberFormat` / `Intl.ListFormat` (and any extern-class constructor taking an options bag) receive an opaque WasmGC struct instead of their options — `new Intl.NumberFormat(\"en-US\", {minimumFractionDigits: 3}).format(1.5)` answers `\"1.5\"`; `Intl.DateTimeFormat` without `new` traps"
 status: done
 completed: 2026-09-07
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 goal: core-semantics

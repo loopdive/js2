@@ -11,7 +11,7 @@ feasibility: medium
 task_type: infrastructure
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9420, 9423, 9434, 9438, 9440, 9443, 9483]
 ---
 

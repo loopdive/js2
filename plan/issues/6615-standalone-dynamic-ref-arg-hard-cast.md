@@ -3,7 +3,7 @@ id: 6615
 title: "standalone: a DYNAMIC call/construct hard-casts every externref argument into the callee's declared ref formal, so a parameter typed only by its own default initializer (`calendar = \"iso8601\"` ⇒ `string`) TRAPS on `undefined` and on every wrong-typed value instead of running its default or throwing the callee's own TypeError"
 status: done
 completed: 2026-09-15
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

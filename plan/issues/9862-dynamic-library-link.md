@@ -11,7 +11,7 @@ feasibility: medium
 task_type: feature
 area: tooling
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8635
 related: [8635, 9366, 9482, 9580, 9595, 9828]
 loc-budget-allow:

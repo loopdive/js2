@@ -2,7 +2,7 @@
 id: 9747
 title: "Share live method and context checks across a scanner region"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

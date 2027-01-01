@@ -3,7 +3,7 @@ id: 6961
 title: "standalone: every RegExp exec result array walks the global vec integrity-bag linked list (O(n²)) — Octane regexp 34–49 s/rep vs node 76 ms"
 status: done
 completed: 2026-10-11
-sprint: current
+sprint: 79
 goal: standalone-gap
 area: compiler
 priority: high

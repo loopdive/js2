@@ -3,7 +3,7 @@ id: 4668
 title: "ES5 standalone: a property read on a number/boolean PRIMITIVE never walks the wrapper prototype chain — `(5).x` answers null (language/ bucket)"
 status: done
 completed: 2026-08-24
-sprint: current
+sprint: 79
 created: 2026-08-24
 updated: 2026-08-24
 priority: medium

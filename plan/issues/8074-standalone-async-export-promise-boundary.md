@@ -11,7 +11,7 @@ task_type: bugfix
 area: runtime, tests
 language_feature: async-functions
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 8057
 ---
 

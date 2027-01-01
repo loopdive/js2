@@ -2,7 +2,7 @@
 id: 9061
 title: "A full IR test262 run is a short burst that reuses the merge queue's results"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

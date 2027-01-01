@@ -12,7 +12,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8091, 8096, 8420, 8333]
 # 2026-12-22: the catalog holds every realm row; what grows is the list of the five ids whose selectors are appended.
 loc-budget-allow:

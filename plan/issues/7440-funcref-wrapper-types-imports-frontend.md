@@ -2,7 +2,7 @@
 id: 7440
 title: "`codegen/closures/funcref-wrapper-types.ts` imports the frontend (`ts-api`): layering violation"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-20
 updated: 2026-11-20
 priority: medium

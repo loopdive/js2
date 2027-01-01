@@ -8,7 +8,7 @@ task_type: bug
 area: test262-conformance
 goal: standalone-mode
 model: fable
-sprint: current
+sprint: Backlog
 related: [1781, 3417, 1171, 301, 2669]
 ---
 

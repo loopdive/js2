@@ -2,7 +2,7 @@
 id: 4646
 title: "structMap keyed by class NAME — same-named classes in different functions share one compiled body (silent wrong behaviour)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-28
 completed: 2026-08-28

@@ -2,7 +2,7 @@
 id: 3906
 title: "auto-enqueue: stop pre-filtering on a token-relative mergeStateStatus — attempt the enqueue and let GitHub adjudicate"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-31
 updated: 2026-07-31
 priority: medium

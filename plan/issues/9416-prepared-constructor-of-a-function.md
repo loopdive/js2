@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: function-constructor
 goal: npm-library-support
-sprint: current
+sprint: 79
 parent: 7354
 related: [7557, 8600, 9147, 9158, 9167]
 ---

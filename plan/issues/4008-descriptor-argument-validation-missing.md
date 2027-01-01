@@ -3,7 +3,7 @@ id: 4008
 title: "Descriptor-ARGUMENT validation missing in Object.create/defineProperties (ES 8.10.5) plus 8.12.9-step-1 redefine-over-inherited"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

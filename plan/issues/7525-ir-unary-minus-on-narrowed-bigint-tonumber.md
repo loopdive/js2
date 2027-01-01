@@ -3,7 +3,7 @@ id: 7525
 title: "Standalone IR: arithmetic on an `any` narrowed to bigint runs ToNumber (`String(-t)` is \"NaN\")"
 status: done
 completed: 2026-11-26
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 priority: high

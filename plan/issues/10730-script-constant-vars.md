@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: implementation
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES5
 assignee: ttraenkler/claude

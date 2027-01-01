@@ -4,7 +4,7 @@ title: "`Differential test` diffs against a baseline last refreshed 2026-07-19 a
 status: done
 completed: 2026-09-06
 assignee: ttraenkler/senior-developer
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 priority: high

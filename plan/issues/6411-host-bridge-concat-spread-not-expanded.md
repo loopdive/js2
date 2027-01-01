@@ -2,7 +2,7 @@
 id: 6411
 title: "The host Array bridges hand a SPREAD argument to the host as one item"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 completed: 2026-09-12

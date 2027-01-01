@@ -3,7 +3,7 @@ id: 3500
 title: "Carry checker-backed type evidence through recursive linear-IR call-graph closure"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-20
 updated: 2026-12-25
 priority: high

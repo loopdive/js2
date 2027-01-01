@@ -2,7 +2,7 @@
 id: 4363
 title: "spec gap: BigInt TypedArray paths reject harness `makeArray` values — 287 tests `Cannot convert N to a BigInt`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-11
 updated: 2026-08-11
 priority: high

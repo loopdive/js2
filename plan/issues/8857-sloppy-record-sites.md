@@ -2,7 +2,7 @@
 id: 8857
 title: "Prepared path: sloppy constructors allocate compact records, and a named site remembers the shape it read"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

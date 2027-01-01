@@ -2,7 +2,7 @@
 id: 9455
 title: "A new benchmark series is published with the first run that measured it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

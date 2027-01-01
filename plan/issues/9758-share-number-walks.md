@@ -2,7 +2,7 @@
 id: 9758
 title: "Share Prepared IR walks for integer ranges and signed zeros"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

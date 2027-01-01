@@ -2,7 +2,7 @@
 id: 6940
 title: "for-statement body buffer is detached while the incrementor compiles — a string-constant import added there leaves the body's module-global indices stale (Octane box2d `b2BuoyancyController.Step` reads `__argc` as `$__hole`, invalid Wasm)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-10-10
 completed: 2026-10-10

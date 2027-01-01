@@ -2,7 +2,7 @@
 id: 6509
 title: "__vec_set_elem's f64 arm coerces a non-number to NaN and reports success, so the sidecar fallback never fires"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-18
 updated: 2026-09-18
 priority: medium

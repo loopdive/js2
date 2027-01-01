@@ -2,7 +2,7 @@
 id: 4059
 title: "`__bindfn` invalid-Wasm cluster — ATTRIBUTION REFUTED: not `Function.prototype.bind`; real cause is an operand-stack miscount in `fixupExternConvertAny` (fixed by #4072)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

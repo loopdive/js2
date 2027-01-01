@@ -3,7 +3,7 @@ id: 4470
 title: "ir: adopt destructuring for-of heads — DONE, unblocked by the #5166 nested-vec element carrier"
 status: done
 completed: 2026-08-29
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-08-29
 assignee: ttraenkler/opus-4470

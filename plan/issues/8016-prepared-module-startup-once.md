@@ -11,7 +11,7 @@ feasibility: medium
 reasoning_effort: max
 task_type: bugfix
 area: compiler
-sprint: current
+sprint: 79
 goal: performance
 parent: 7998
 related: [7998, 7985, 7682]

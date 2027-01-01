@@ -2,7 +2,7 @@
 id: 9024
 title: "Linear backend: top-level code runs while compiling, and the module begins with its result"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

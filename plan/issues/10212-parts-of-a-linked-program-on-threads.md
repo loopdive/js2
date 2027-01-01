@@ -3,7 +3,7 @@ id: 10212
 title: "The parts of a linked program are compiled at the same time"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-28
 priority: high

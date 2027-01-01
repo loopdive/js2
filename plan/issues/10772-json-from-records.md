@@ -2,7 +2,7 @@
 id: 10772
 title: "JSON.stringify writes objects with fixed fields without giving them a table"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

@@ -2,7 +2,7 @@
 id: 5288
 title: "`typeof x` on a numerically-used parameter emits an INVALID module — f64 narrowing drops the undefined arm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

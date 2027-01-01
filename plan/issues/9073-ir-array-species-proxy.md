@@ -3,7 +3,7 @@ id: 9073
 title: "IR path: ArraySpeciesCreate constructs a species that is a proxy and fills a proxy it makes"
 status: done
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 priority: medium

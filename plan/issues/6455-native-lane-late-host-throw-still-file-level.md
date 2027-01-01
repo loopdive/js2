@@ -2,7 +2,7 @@
 id: 6455
 title: "The native oracle still records a stray host throw per FILE, so the two lanes now disagree about which test leaked it"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-12
 updated: 2026-09-12
 priority: low

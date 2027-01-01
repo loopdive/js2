@@ -13,7 +13,7 @@ task_type: feature
 area: runtime
 language_feature: eval
 goal: runtime-eval
-sprint: current
+sprint: 79
 parent: 1584
 depends_on: [2928, 2925, 2864]
 related: [1355, 2865]

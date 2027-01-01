@@ -9,7 +9,7 @@ feasibility: easy
 task_type: bug
 area: website
 goal: test-infrastructure
-sprint: current
+sprint: 79
 related: [9212, 9507]
 ---
 

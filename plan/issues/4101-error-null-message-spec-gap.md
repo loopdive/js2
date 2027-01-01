@@ -2,7 +2,7 @@
 id: 4101
 title: "new Error(null) renders \"Error\" where §20.5.1.1 requires \"Error: null\" — the null/undefined conflation in the Error-message guard"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: low

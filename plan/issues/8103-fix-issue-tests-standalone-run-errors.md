@@ -13,7 +13,7 @@ task_type: bugfix
 area: tests
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [8089, 8104, 8105, 8106, 1501, 2701, 2856, 3982, 4573]
 ---

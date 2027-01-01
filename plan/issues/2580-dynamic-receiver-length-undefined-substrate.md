@@ -2,7 +2,7 @@
 id: 2580
 title: "`.length` on an any/dynamically-mutated receiver returns numeric 0, not undefined (runtime property-presence)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-06-21
 priority: medium
 feasibility: hard

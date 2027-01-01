@@ -2,7 +2,7 @@
 id: 6885
 title: "JS-host lane: `[obj, \"str\"]` (object BINDING first) stores the string as null; `[obj, 1]` traps — the #6613 carrier widening is standalone-only"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-07
 updated: 2026-10-07
 completed: 2026-10-07

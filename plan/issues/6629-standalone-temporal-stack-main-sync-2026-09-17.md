@@ -2,7 +2,7 @@
 id: 6629
 title: "S42 — sync the standalone-Temporal stack (#5383) onto origin/main (4a5d5c1dfb) and fix the #6484 S1 iterator-prototype merge regression it introduced against #6609/#6625"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

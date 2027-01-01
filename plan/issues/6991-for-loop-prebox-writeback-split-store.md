@@ -3,7 +3,7 @@ id: 6991
 title: "codegen: C-style `for` loop pre-box writeback splits a value-typed captured variable into two stores — closure mutations after the loop are lost, post-loop writes are invisible to the closure (for-statement still on the #1589 writeback, not the #6960 function-wide branch)"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

@@ -3,7 +3,7 @@ id: 7671
 title: "Prepared IR path: OrdinaryToPrimitive answers \"[object Object]\" where node throws or answers otherwise"
 status: done
 completed: 2026-11-29
-sprint: current
+sprint: 79
 created: 2026-11-29
 updated: 2026-11-29
 priority: high

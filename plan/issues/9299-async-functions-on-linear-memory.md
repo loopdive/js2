@@ -2,7 +2,7 @@
 id: 9299
 title: "async function declarations on linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

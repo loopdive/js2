@@ -2,7 +2,7 @@
 id: 5205
 title: __object_fromEntries hands a compiled value straight to the host — "object is not iterable" blocks Temporal module init
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 goal: standalone-gap

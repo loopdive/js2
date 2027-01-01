@@ -2,7 +2,7 @@
 id: 6728
 title: "standalone: coercing a `Uint8Array` subview (`u.subarray(b, e)`) to the flat `$__vec_i8_byte` drops its byte offset"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-28
 updated: 2026-09-28
 priority: low

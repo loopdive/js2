@@ -2,7 +2,7 @@
 id: 7794
 title: "Group Prepared IR own data reads and writes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-05
 updated: 2026-12-08
 completed: 2026-12-08

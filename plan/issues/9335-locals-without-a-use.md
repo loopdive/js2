@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: performance
 area: backend
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1058, 8757, 9024, 9296]
 assignee: "ttraenkler/typescript-compile"
 ---

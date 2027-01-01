@@ -3,7 +3,7 @@ id: 7067
 title: "codegen (legacy lane): a class that extends a NAMED class expression bound to a variable fails to compile — `const Alias = class Named extends A {}; class B extends Alias {}` stops with `inherited class callable Alias_v is not exact child physical key Named_v` in program-abi-class-callable-planning.ts (found by the #7000 alias review)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: medium

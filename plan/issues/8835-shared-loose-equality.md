@@ -2,7 +2,7 @@
 id: 8835
 title: "Prepared path: `==` of untyped values compares Numbers in place, every other pair in one shared function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

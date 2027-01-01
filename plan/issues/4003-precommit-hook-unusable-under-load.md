@@ -2,7 +2,7 @@
 id: 4003
 title: "The pre-commit hook cannot pass under load: test:changed-root fails on a vitest RPC timeout while 31/31 tests PASS, and it selects another agent's tests"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

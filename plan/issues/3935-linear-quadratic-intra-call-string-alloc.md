@@ -11,7 +11,7 @@ task_type: bug
 area: codegen-linear
 language_feature: string-concat
 goal: performance
-sprint: current
+sprint: Backlog
 horizon: l
 es_edition: multi
 related: [3908, 3924]

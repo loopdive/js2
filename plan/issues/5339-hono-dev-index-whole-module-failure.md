@@ -2,7 +2,7 @@
 id: 5339
 title: "hono helper/dev: the whole test module fails before any test runs (0/8) — and the harness reports it with a null wasmError"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

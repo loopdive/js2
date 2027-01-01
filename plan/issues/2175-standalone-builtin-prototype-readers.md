@@ -4,7 +4,7 @@ title: "architect spec: standalone builtin-prototype object representation + nat
 status: ready
 model: fable
 fable_role: spec
-sprint: current
+sprint: Backlog
 created: 2026-06-16
 updated: 2026-12-25
 priority: high

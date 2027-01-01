@@ -2,7 +2,7 @@
 id: 9699
 title: "A program that asks its window for process or console stops at start"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

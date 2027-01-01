@@ -2,7 +2,7 @@
 id: 5340
 title: "hono utils/concurrent: `RangeError: Invalid array length` on every test (0/6)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

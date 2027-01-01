@@ -2,7 +2,7 @@
 id: 7144
 title: "IR: one spelling of operand/write admissibility — from-ast exports its typing gates and the selector calls them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-26
 completed: 2026-10-26

@@ -2,7 +2,7 @@
 id: 4663
 title: "standalone: `__array_to_primitive_string` is a hard-coded join(\",\") with no prototype consult — `\"\" + a` ignores an overridden Array.prototype.toString (FIXED: gated Array-companion consult; the recursion blocker was real only through the native-proto SEEDER)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-24
 completed: 2026-08-24

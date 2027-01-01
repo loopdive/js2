@@ -11,7 +11,7 @@ task_type: bug
 area: runtime, codegen, conformance
 language_feature: proxy
 goal: correctness
-sprint: current
+sprint: 79
 parent: 4397
 depends_on: [4397]
 required_by: [4395, 4401]

@@ -15,7 +15,7 @@ area: ir
 goal: ir-full-coverage
 parent: 7914
 related: [7354, 7661]
-sprint: current
+sprint: 79
 ---
 
 # Unicode case conversion on the Prepared path

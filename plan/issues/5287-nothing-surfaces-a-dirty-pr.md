@@ -4,7 +4,7 @@ title: "A PR that goes DIRTY is invisible — no label, no comment, and automati
 status: ready
 created: 2026-09-03
 updated: 2026-09-03
-sprint: current
+sprint: Backlog
 priority: high
 horizon: s
 feasibility: medium

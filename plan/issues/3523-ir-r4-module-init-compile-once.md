@@ -2,7 +2,7 @@
 id: 3523
 title: "IR-only R4: typed ordered module-init compile-once ownership"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-21
 updated: 2026-12-25
 priority: critical

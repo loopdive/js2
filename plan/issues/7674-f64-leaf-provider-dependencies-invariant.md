@@ -2,7 +2,7 @@
 id: 7674
 title: "Prepared IR path: planF64Leaves throws an invariant for a leaf provider with manifest dependencies"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-29
 updated: 2026-12-22
 priority: medium

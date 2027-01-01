@@ -2,7 +2,7 @@
 id: 8367
 title: "Speculative lexer ahead of the parser on a second thread: measured, no-go for now"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-12-21
 updated: 2026-12-21
 priority: low

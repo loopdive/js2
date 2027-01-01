@@ -3,7 +3,7 @@ id: 5178
 title: "Tag-dispatch cascade types every arm from the first override's struct — `HelperBase_calendarToIsoDate` fails WebAssembly.compile"
 status: done
 completed: 2026-08-29
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-08-29
 priority: high

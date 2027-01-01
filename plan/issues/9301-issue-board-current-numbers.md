@@ -9,7 +9,7 @@ feasibility: easy
 task_type: bug
 area: website
 goal: contributor-readiness
-sprint: current
+sprint: 79
 ---
 
 # #9301 — the issue board looks frozen

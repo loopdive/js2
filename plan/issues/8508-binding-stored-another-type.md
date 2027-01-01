@@ -11,7 +11,7 @@ feasibility: medium
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7687, 7831, 8049, 8391, 8413, 8466, 8503]
 assignee: "ttraenkler/session-e"
 ---

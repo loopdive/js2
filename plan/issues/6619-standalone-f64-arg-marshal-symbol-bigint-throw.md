@@ -2,7 +2,7 @@
 id: 6619
 title: "standalone: a dynamic construct/dispatch argument marshalled into an f64 formal silently unboxed a Symbol or BigInt to NaN instead of throwing TypeError (§7.1.4 ToNumber)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

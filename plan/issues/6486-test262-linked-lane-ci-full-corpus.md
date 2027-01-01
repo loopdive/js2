@@ -3,7 +3,7 @@ id: 6486
 title: "test262 CI: run the linked-harness lane on the full corpus as a shadow job with a same-run parity report — prerequisite for making it the default"
 status: done
 completed: 2026-09-16
-sprint: current
+sprint: 79
 created: 2026-09-16
 updated: 2026-09-16
 priority: high

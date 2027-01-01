@@ -8,7 +8,7 @@ priority: medium
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 parent: 7684
 related: [7684, 7689, 7693, 7694]

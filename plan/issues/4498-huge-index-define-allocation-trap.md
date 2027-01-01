@@ -2,7 +2,7 @@
 id: 4498
 title: "Uncatchable trap: defining a huge-but-legal array index grows the backing to ~2B elements (array element access out of bounds)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-08-15
 assignee: unassigned

@@ -4,7 +4,7 @@ title: "standalone: the RegExp backend refuses every RUNTIME-BUILT pattern (`Uns
 status: done
 completed: 2026-09-12
 assignee: ttraenkler/sendev-5383-s8
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 goal: standalone

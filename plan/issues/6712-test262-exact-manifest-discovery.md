@@ -3,7 +3,7 @@ id: 6712
 title: "Test262 exact-manifest selection restores omitted conformance files"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-12-25
 assignee: ttraenkler/codex-es2015-manifest

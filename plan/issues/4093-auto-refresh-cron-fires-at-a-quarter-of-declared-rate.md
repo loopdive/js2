@@ -2,7 +2,7 @@
 id: 4093
 title: "`auto-refresh-prs` fires at ~0.7/hour against a declared 3/hour — a ~1h median floor on every PR's time-to-merge, and every run reports success"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

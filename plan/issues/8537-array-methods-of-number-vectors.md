@@ -2,7 +2,7 @@
 id: 8537
 title: "Array methods of number vectors, with their callbacks put in place"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

@@ -9,7 +9,7 @@ feasibility: medium
 task_type: performance
 area: ir, runtime
 goal: performance
-sprint: current
+sprint: Backlog
 related: [9906, 9922, 10171]
 ---
 

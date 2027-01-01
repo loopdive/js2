@@ -10,7 +10,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: test262-conformance
-sprint: current
+sprint: 79
 ---
 
 # Programs on several threads: Worker and shared memory

@@ -3,7 +3,7 @@ id: 6457
 title: "standalone: `K.prototype` on a class OBJECT held in an `any` binding answers `undefined` — the whole `ZonedDateTime/prototype/*/{branding,prop-desc}` family dies on `Object.getOwnPropertyDescriptor(<class>.prototype, k)`, and `x instanceof K` through a dynamic RHS answers `false` for the same reason"
 status: done
 assignee: ttraenkler/dev-5383-s11
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

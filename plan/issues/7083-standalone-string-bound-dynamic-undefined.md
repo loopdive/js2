@@ -2,7 +2,7 @@
 id: 7083
 title: "standalone: `s.slice(a, end)` with a DYNAMIC `undefined` end reads end = 0 instead of the length (hono `getQueryParam` answers \"\")"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

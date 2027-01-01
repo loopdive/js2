@@ -2,7 +2,7 @@
 id: 6996
 title: "standalone async: `await <settled>` (`await null`, `await Promise.resolve()`, `await asyncFn()` that returned synchronously) runs the continuation synchronously — `1,3,2` instead of `1,2,3`; #6780 removed the all-static decline from the host gate only, `asyncFnNeedsDrive` still has it"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

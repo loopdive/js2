@@ -2,7 +2,7 @@
 id: 5264
 title: "Exported overload set: `direct call to \"increment\" has no exact AST-site plan in runCase` — IR-first skips the legacy body then cannot patch it (1 test skipped in issue-4267)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-01
 updated: 2026-09-01
 priority: medium

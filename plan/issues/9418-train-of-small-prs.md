@@ -11,7 +11,7 @@ feasibility: easy
 task_type: infrastructure
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9152, 9204, 9231, 9235, 9265, 9288, 9290, 9293, 9303, 9346, 9355, 9363, 9368, 9377]
 ---
 

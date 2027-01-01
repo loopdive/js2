@@ -11,7 +11,7 @@ task_type: infrastructure
 area: ci
 language_feature: n/a
 goal: performance
-sprint: current
+sprint: Backlog
 horizon: m
 es_edition: n/a
 related: [3898, 3903, 1949]

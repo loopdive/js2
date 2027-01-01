@@ -13,7 +13,7 @@ task_type: feature
 area: runtime
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9689, 8549, 10706]
 # 2026-12-31: a generated list of files; the ciphers are twelve new ones.
 loc-budget-allow:

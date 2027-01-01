@@ -2,7 +2,7 @@
 id: 9372
 title: "IR: a member access of `__proto__` runs Object.prototype's accessor"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

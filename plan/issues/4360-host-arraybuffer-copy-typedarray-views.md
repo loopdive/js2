@@ -2,7 +2,7 @@
 id: 4360
 title: "host dynamic closure bind: copying bytes between host ArrayBuffers through host TypedArray views still fails (the one live residual of #3416)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-10
 updated: 2026-08-24
 priority: medium

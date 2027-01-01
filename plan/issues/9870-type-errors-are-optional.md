@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: feature
 area: ir-option
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9018, 9818, 9854]
 # 2026-12-26: src/index.ts declares CompileOptions; the new public option and its comment take five lines there.
 loc-budget-allow:

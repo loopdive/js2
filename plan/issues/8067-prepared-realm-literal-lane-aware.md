@@ -11,7 +11,7 @@ feasibility: easy
 reasoning_effort: high
 task_type: refactor
 area: compiler
-sprint: current
+sprint: 79
 goal: backend-agnostic-ir
 parent: 8046
 related: [8052]

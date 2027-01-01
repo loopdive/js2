@@ -3,7 +3,7 @@ id: 10556
 title: Keep the proxy tag and live link test separate from the prototype walk
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2026-12-30
 updated: 2026-12-30

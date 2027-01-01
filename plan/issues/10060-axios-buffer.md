@@ -4,7 +4,7 @@ title: "Supply Node Buffer to the Axios data URI unit tests"
 status: done
 completed: 2026-12-27
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

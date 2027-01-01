@@ -8,7 +8,7 @@ priority: medium
 feasibility: medium
 reasoning_effort: medium
 horizon: s
-sprint: Current
+sprint: Backlog
 task_type: bugfix
 area: ir
 language_feature: iterators

@@ -4,7 +4,7 @@ title: "Linear owned-ASCII append: optimize the existing copy kernel"
 status: blocked
 created: 2026-10-07
 updated: 2026-10-08
-sprint: current
+sprint: Backlog
 priority: high
 task_type: performance
 area: ir, codegen-linear

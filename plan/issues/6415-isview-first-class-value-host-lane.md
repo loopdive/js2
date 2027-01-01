@@ -2,7 +2,7 @@
 id: 6415
 title: "`ArrayBuffer.isView` read as a FIRST-CLASS VALUE answers false for every carrier on the JS-host lane"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 completed: 2026-09-12

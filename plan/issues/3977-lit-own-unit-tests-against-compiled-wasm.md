@@ -2,7 +2,7 @@
 id: 3977
 title: "Run lit's own unit tests against compiled lit, and stop measuring the `lit` tarball's four-line barrel"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

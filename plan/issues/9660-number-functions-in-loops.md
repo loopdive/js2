@@ -2,7 +2,7 @@
 id: 9660
 title: "Loops on Numbers may call functions that only calculate"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

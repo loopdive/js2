@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: feature
 area: ir
 language_feature: optional-chaining
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 depends_on: [8384]
 related: [1281, 2713, 7354, 8384, 8433, 8477, 8573]

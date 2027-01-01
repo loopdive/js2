@@ -10,7 +10,7 @@ feasibility: medium
 task_type: infrastructure
 area: testing
 goal: es5
-sprint: current
+sprint: 79
 horizon: m
 related: [3876, 3880]
 ---

@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: with, annex-b
 goal: spec-completeness
-sprint: current
+sprint: 79
 related: [8589, 8135, 7372, 8477, 9180, 9738]
 ---
 

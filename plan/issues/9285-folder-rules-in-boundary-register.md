@@ -2,7 +2,7 @@
 id: 9285
 title: "Folder rules instead of one entry per file in the compiler boundary register"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

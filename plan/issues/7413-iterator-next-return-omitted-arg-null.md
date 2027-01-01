@@ -2,7 +2,7 @@
 id: 7413
 title: "An omitted iterator next(v)/return(v) argument is passed as null, not undefined (class iterators via for-of, spread, destructuring)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

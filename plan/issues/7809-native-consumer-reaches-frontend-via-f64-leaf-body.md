@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: bugfix
 area: ir, stdlib
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [3518, 7666, 7810]
 ---
 

@@ -3,7 +3,7 @@ id: 6498
 title: "A global-lexical TDZ ReferenceError caught by the script's own `try/catch` binds `null` — both lanes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-12-25
 priority: medium

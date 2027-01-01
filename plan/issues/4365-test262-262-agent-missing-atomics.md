@@ -4,7 +4,7 @@ title: "test262: `$262.agent` on the Prepared path — agents as generators over
 status: done
 completed: 2026-12-24
 assignee: ttraenkler/claude-es2017-agent
-sprint: current
+sprint: 79
 created: 2026-08-11
 updated: 2026-12-24
 priority: medium

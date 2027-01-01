@@ -12,7 +12,7 @@ task_type: implementation
 area: benchmarks
 goal: npm-library-support
 related: [10253, 10257]
-sprint: current
+sprint: 79
 ---
 
 ## Implementation Plan

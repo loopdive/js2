@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bugfix
 area: website
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [9212, 9261, 9904]
 ---
 

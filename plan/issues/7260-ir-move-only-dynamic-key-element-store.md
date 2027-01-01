@@ -3,7 +3,7 @@ id: 7260
 title: "IR move-only scan: statement-position element store on a dynamic local receiver (#7250 rule a)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-12-25
 priority: high

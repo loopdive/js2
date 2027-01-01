@@ -2,7 +2,7 @@
 id: 9989
 title: "The js2 command stops at Node's heap limit on a large bundle"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

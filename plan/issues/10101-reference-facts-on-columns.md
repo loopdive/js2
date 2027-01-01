@@ -2,7 +2,7 @@
 id: 10101
 title: "Facts about references read and write Wasm code in columns"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

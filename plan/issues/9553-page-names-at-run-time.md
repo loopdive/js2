@@ -3,7 +3,7 @@ id: 9553
 title: "Web pages on the IR path: members of the page's objects by names known only at run time"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

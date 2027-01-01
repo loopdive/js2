@@ -13,7 +13,7 @@ task_type: epic
 area: runtime, host-interop, compiler, codegen
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 4395
 depends_on: [4397, 4399, 4401]
 model: fable

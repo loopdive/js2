@@ -2,7 +2,7 @@
 id: 9044
 title: "Prepared path: a number is boxed in the arm that needs the box"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

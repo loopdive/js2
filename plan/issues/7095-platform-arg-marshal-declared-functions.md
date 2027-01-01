@@ -14,7 +14,7 @@ task_type: bug
 area: runtime
 language_feature: host-interop
 goal: architecture
-sprint: current
+sprint: 79
 parent: 6708
 related: [7091, 5385, 6979]
 loc-budget-allow:

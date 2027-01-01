@@ -10,7 +10,7 @@ feasibility: medium
 reasoning_effort: high
 task_type: refactor
 area: ci, benchmarks
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 parent: 8046
 depends_on: [8054]

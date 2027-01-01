@@ -2,7 +2,7 @@
 id: 5305
 title: "standalone: a class's static/instance method is callable but is NOT an own property of the class object — verifyProperty fails on 218 class-elements tests"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-03
 priority: high
 feasibility: medium

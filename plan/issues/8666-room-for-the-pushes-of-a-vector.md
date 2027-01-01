@@ -3,7 +3,7 @@ id: 8666
 title: "A number vector starts with room for the pushes its loops surely do"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: high

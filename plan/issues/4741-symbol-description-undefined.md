@@ -3,7 +3,7 @@ id: 4741
 title: "ES2015 standalone Symbol.prototype.description returns null for an absent description"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-12-25
 priority: high

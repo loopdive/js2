@@ -3,7 +3,7 @@ id: 4007
 title: "Array length is absent from descriptor reflection entirely in standalone (gOPD undefined, gOPN omits it) while hasOwnProperty says true"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

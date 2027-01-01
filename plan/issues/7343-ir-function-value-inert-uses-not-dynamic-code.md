@@ -4,7 +4,7 @@ title: "IR: a `Function` value in an inert position is not dynamic code"
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-11-13
 updated: 2026-12-25
 priority: high

@@ -11,7 +11,7 @@ feasibility: medium
 task_type: refactor
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8374
 related: [8374, 8635]
 ---

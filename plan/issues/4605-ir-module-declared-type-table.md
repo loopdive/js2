@@ -3,7 +3,7 @@ id: 4605
 title: "IR module-level declared-type table: give the verifier a signature/global source of truth for call/global.* rules"
 status: done
 completed: 2026-08-21
-sprint: current
+sprint: 79
 created: 2026-08-21
 priority: medium
 horizon: m

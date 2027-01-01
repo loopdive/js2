@@ -3,7 +3,7 @@ id: 3797
 title: "IR stable this-call selector preclaim"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-30
 updated: 2026-12-25
 priority: high

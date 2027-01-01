@@ -2,7 +2,7 @@
 id: 5301
 title: "A self-recursive arrow boxes its own recursion inside a conditional arm, so the other arm reads null"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

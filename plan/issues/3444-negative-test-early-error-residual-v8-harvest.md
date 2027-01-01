@@ -9,7 +9,7 @@ task_type: bug
 area: test262-conformance
 goal: test262-conformance
 model: fable
-sprint: current
+sprint: Backlog
 related: [3417, 3026, 721, 418, 2920]
 ---
 

@@ -2,7 +2,7 @@
 id: 6450
 title: "node lane: `createHash` imported from `'crypto'` compiles to null — hono `src/utils/crypto.test.ts` 'Should create hash for Buffer' reads `update is not a function`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-10-05
 completed: 2026-10-05

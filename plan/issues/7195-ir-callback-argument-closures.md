@@ -2,7 +2,7 @@
 id: 7195
 title: "IR: test-body callback closures as call arguments (closure-return-type) — plan the call-argument site"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-29
 updated: 2026-12-25
 priority: high

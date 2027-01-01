@@ -2,7 +2,7 @@
 id: 5296
 title: "`__to_primitive`'s null-hint convention is overloaded — \"default\" and \"number\" are indistinguishable"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-03
 updated: 2026-09-03
 priority: medium

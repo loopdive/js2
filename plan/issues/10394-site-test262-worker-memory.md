@@ -2,7 +2,7 @@
 id: 10394
 title: "Keep full Test262 website measurements complete when large staging tests exhaust a worker"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

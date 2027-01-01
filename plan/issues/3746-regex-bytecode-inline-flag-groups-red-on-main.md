@@ -2,7 +2,7 @@
 id: 3746
 title: '37 "red on main" regex tests were a LOCAL Node-22 artifact (green in CI on 24); 6 real failures remain in #2175/#1817'
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-28
 updated: 2026-07-28
 priority: high

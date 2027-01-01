@@ -12,7 +12,7 @@ reasoning_effort: low
 task_type: test
 area: codegen
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [7881]
 related: [7865]
 ---

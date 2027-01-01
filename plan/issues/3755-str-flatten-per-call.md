@@ -3,7 +3,7 @@ id: 3755
 title: "perf: `__str_flatten` runs per call on a receiver field that cannot change (#3753 S3)"
 status: wont-fix
 completed: 2026-07-28
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-07-28
 priority: medium

@@ -2,7 +2,7 @@
 id: 10757
 title: "A three.js app with animation has no fixed fields: design"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-31
 updated: 2026-12-31
 priority: high

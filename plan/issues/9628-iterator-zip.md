@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: feature
 area: stdlib
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8361, 8371, 9257, 9509]
 # 2026-12-26: written by scripts/build-realm-libraries.mjs. Main already has its 1,580 lines; this PR adds none.
 loc-budget-allow:

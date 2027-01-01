@@ -2,7 +2,7 @@
 id: 7877
 title: "JSON.stringify misserialises a tuple held inside an array, object or union (not tuple-typed at the top)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-06
 updated: 2026-12-06
 priority: medium

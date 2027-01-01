@@ -2,7 +2,7 @@
 id: 4560
 title: "Standalone emits INVALID Wasm: `type error in fallthru[0] (expected (ref null N), got (ref N))` in __module_init / __cb_0"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-08-19
 completed: 2026-08-19

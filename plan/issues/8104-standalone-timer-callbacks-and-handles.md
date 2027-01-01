@@ -11,7 +11,7 @@ task_type: bugfix
 area: codegen, runtime
 language_feature: timers
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 8057
 related: [8103, 1501, 4573, 6675, 3982]
 ---

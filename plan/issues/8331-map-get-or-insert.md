@@ -11,7 +11,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7933, 8126]
 assignee: "ttraenkler/sendev-builtins"
 ---

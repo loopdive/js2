@@ -2,7 +2,7 @@
 id: 5319
 title: "array.filter(Boolean) drops every element when the elements are references"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

@@ -3,7 +3,7 @@ id: 7373
 title: "Loose `b == 1n` answers `false` for a BigInt held in an `any`"
 status: done
 completed: 2026-11-19
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 priority: high

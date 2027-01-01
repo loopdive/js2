@@ -11,7 +11,7 @@ task_type: bugfix
 area: compiler, codegen, performance, strings
 language_feature: string-concat
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 horizon: s
 es_edition: multi

@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 goal: npm-library-support
 horizon: s
-sprint: current
+sprint: 79
 related: [1242, 7933, 8385, 9059, 10041]
 ---
 

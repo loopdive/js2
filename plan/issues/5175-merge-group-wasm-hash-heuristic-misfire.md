@@ -2,7 +2,7 @@
 id: 5175
 title: "Regression gate's 'wasm-hash changed ⇒ likely real' heuristic misfired on a byte-identical binary (#5194 park)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: medium

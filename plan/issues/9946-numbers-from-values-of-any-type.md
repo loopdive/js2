@@ -2,7 +2,7 @@
 id: 9946
 title: "A variable adds up what a numeric operator gives for dates, parsed JSON and other objects"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

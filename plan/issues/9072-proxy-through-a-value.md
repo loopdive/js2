@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: proxy
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 9038
 related: [8663, 8039, 9040]
 ---

@@ -2,7 +2,7 @@
 id: 7380
 title: "Prepared path: replace self-authentication (receipts, census, forgery pins, layout audits) with one validator"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-20
 priority: critical

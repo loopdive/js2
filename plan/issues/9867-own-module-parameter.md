@@ -2,7 +2,7 @@
 id: 9867
 title: "A function's own `module` parameter is not the file's: packages that export a function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

@@ -3,7 +3,7 @@ id: 6499
 title: "SCRIPT_FUNCTION_BINDING_FLAGS = 0x03 carries no presence bits — the seed creates a frozen `undefined`, not a binding"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-12-25
 priority: medium

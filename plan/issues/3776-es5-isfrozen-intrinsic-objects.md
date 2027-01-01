@@ -5,7 +5,7 @@ status: ready
 assignee: ttraenkler/codex-es5-isfrozen-residual
 created: 2026-07-28
 updated: 2026-07-28
-sprint: current
+sprint: Backlog
 goal: es5
 priority: high
 task_type: bug

@@ -2,7 +2,7 @@
 id: 4364
 title: "test262 harness: `No dependency provided for extern class` — 224 tests, 172 on the `ctor` fixture (successor to #1524)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-11
 updated: 2026-08-11
 priority: high

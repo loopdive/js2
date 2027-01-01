@@ -11,7 +11,7 @@ feasibility: easy
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8353]
 related: [8096, 8353]
 assignee: "ttraenkler/session-e"

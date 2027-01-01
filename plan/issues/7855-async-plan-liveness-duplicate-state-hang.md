@@ -3,7 +3,7 @@ id: 7855
 title: "verifyIrAsyncPlan hangs on duplicate state ids with different edges"
 status: done
 completed: 2026-12-06
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 priority: medium

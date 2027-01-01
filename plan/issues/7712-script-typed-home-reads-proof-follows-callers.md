@@ -8,7 +8,7 @@ priority: medium
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: Backlog
 task_type: implementation
 area: ir
 goal: ir-full-coverage

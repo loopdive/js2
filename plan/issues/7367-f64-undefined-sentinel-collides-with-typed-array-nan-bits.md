@@ -2,7 +2,7 @@
 id: 7367
 title: "A NaN read from a DataView or Float64Array with the f64 `undefined` sentinel's bits reads as `undefined`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-19
 priority: medium

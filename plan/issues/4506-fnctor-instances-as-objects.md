@@ -2,7 +2,7 @@
 id: 4506
 title: "standalone representation: fnctor instances become $Objects — retire the bespoke $__fnctor_<F> struct population (unlocks #4480 R1/R3/R4, isPrototypeOf, dynamic expando)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-12-25
 loc-budget-allow:

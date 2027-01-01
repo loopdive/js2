@@ -3,7 +3,7 @@ id: 7258
 title: "IR move-only scan: return a boolean-holding `var x;` carrier into a boolean result (#7250 rule c)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

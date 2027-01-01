@@ -3,7 +3,7 @@ id: 5300
 title: "from-ast: a direct call to an overloaded function has no exact AST-site plan — demotes `call-graph-closure` / `[unpatched-slot]` (the fifth masked issue-3519 test)"
 status: done
 assignee: ttraenkler/opus-5300
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

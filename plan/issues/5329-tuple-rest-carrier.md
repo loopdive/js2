@@ -2,7 +2,7 @@
 id: 5329
 title: "Tuple-typed rest parameter has no carrier: invalid module + null-deref on every call"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

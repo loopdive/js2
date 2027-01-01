@@ -4,7 +4,7 @@ title: "ES2015 standalone: Iterator.prototype.{chunks,windows,join} residue (21 
 status: done
 completed: 2026-10-02
 assignee: ttraenkler/opus-6773
-sprint: current
+sprint: 79
 created: 2026-09-30
 updated: 2026-09-30
 priority: high

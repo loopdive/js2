@@ -3,7 +3,7 @@ id: 7673
 title: "Prepared IR path: compile() throws on harness/decimalToHexString.js (charAt delegation produced no value)"
 status: done
 completed: 2026-11-29
-sprint: current
+sprint: 79
 created: 2026-11-29
 updated: 2026-11-29
 priority: high

@@ -2,7 +2,7 @@
 id: 9190
 title: "guardKeys: object[key] finds only what the program stored"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

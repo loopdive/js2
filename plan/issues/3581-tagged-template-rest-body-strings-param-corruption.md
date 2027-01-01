@@ -4,7 +4,7 @@ title: "Tagged template to a nested rest function whose body uses the rest param
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-24
 priority: medium
 feasibility: hard

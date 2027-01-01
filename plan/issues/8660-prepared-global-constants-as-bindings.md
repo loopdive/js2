@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: global-environment
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8466, 8403, 8300, 7354]
 assignee: "ttraenkler/claude-es5"
 loc-budget-allow:

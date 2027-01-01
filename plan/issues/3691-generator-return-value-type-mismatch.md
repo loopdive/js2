@@ -2,7 +2,7 @@
 id: 3691
 title: "Generator .return(value) fails to compile: 'Argument of type number is not assignable to parameter of type void'"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-07-27
 updated: 2026-07-27
 completed: 2026-07-27

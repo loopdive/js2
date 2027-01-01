@@ -2,7 +2,7 @@
 id: 9750
 title: "IR: the names of a JavaScript file's variables come from the binder's tables, not from the checker"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

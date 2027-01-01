@@ -2,7 +2,7 @@
 id: 5303
 title: "Read-only capture of a GC-reference value is forwarded as the declaring frame's ref cell (moment 0/10)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-04
 completed: 2026-09-04

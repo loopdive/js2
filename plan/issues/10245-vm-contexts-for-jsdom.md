@@ -3,7 +3,7 @@ id: 10245
 title: "Support vm context checks and foreign globals in jsdom's package graph"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

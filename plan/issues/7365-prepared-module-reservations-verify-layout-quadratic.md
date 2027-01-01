@@ -2,7 +2,7 @@
 id: 7365
 title: "Prepared: PhysicalModuleReservations re-audits every reservation on each query and fill (quadratic compile time)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 priority: high

@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bugfix
 area: checker
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8505, 8573, 8716]
 assignee: "ttraenkler/session-o"
 ---

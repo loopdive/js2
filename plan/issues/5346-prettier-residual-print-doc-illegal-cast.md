@@ -3,7 +3,7 @@ id: 5346
 title: "prettier residual (101/151): `print-doc-to-string` illegal cast, `doc-builders`' last 6, `is-empty-doc` 7/16 — and which four files are deliberate refusals"
 status: ready
 assignee: ttraenkler/senior-dev-5346
-sprint: current
+sprint: Backlog
 created: 2026-09-05
 updated: 2026-12-25
 priority: high

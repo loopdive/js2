@@ -2,7 +2,7 @@
 id: 7126
 title: "IR: value-less unannotated class methods resolve void; census of constructor/class blockers in test262 bodies"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 completed: 2026-10-22

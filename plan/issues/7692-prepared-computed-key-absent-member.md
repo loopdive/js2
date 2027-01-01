@@ -3,7 +3,7 @@ id: 7692
 title: "Prepared path: a run-time string key the receiver's chain lacks is an ordinary absent key"
 status: done
 completed: 2026-12-03
-sprint: current
+sprint: 79
 created: 2026-12-02
 updated: 2026-12-03
 priority: high

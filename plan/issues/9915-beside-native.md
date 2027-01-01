@@ -11,7 +11,7 @@ feasibility: medium
 task_type: feature
 area: cli
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [9668, 9824, 9357, 9904]
 # 2026-12-27: options and result fields of the compiler are declared in index.ts; compiler.ts collects what the
 # preparation tells and hands it on; the command line reads the option in the one place that reads all others;

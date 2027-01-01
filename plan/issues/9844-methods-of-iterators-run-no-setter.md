@@ -2,7 +2,7 @@
 id: 9844
 title: "The object flow follows setters for properties that the language creates, without end"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

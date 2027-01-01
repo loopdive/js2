@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: arrays
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8108
 related: [8441, 8070, 8100]
 ---

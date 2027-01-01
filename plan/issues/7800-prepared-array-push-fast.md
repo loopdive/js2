@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7694, 7799]
-sprint: current
+sprint: 79
 ---
 
 # Complete a proved native single-element Array.push in Prepared standalone

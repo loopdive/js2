@@ -2,7 +2,7 @@
 id: 10923
 title: Read own function properties in the first table probe
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

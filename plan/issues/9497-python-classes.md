@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9491, 8948]
 import-cycles-allow:
   - frontend->ir: 40 # 2026-12-25 (#9497): a frontend builds IR; nothing in src/ir imports src/frontend/python, so no cycle of files grows

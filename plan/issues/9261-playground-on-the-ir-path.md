@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: feature
 area: website, tests
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8059, 9167, 9168, 9177, 9181, 9195, 9212]
 ---
 

@@ -11,7 +11,7 @@ task_type: bug
 area: ir
 language_feature: arguments-object
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8334, 7934]
 ---
 

@@ -3,7 +3,7 @@ id: 4146
 title: "Object.create's dynamic descriptor route neither honours nor validates accessors in the JS-host lane (mirror gap in standalone defineProperty)"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-04
 updated: 2026-12-25
 priority: medium

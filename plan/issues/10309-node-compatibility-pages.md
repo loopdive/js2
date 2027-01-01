@@ -12,7 +12,7 @@ feasibility: high
 task_type: bugfix
 area: website
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [639, 10108, 10302]
 ---
 

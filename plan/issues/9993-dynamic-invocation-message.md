@@ -3,7 +3,7 @@ id: 9993
 title: "Use the ordinary call TypeError wording for dynamic source calls"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

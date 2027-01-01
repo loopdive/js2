@@ -2,7 +2,7 @@
 id: 9656
 title: "An index that an array always has is tested against the length at every access"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

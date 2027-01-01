@@ -2,7 +2,7 @@
 id: 5215
 title: "test262 runner silently publishes an incomplete verdict set after queued Vitest timeouts"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-30
 updated: 2026-08-30
 completed: 2026-08-30

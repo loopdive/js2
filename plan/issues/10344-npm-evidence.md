@@ -2,7 +2,7 @@
 id: 10344
 title: "Make npm comparison failures and unexecuted tests observable"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

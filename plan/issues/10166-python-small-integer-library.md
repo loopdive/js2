@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9882, 10087, 10150]
 import-cycles-allow:
   - frontend->ir: 59 # 2026-12-27 (#10166): the grant of #10087, restated; this change adds no edge

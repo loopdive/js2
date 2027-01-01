@@ -2,7 +2,7 @@
 id: 7366
 title: "An uninitialised `number | undefined` module global or class field reads `0` instead of `undefined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

@@ -3,7 +3,7 @@ id: 7272
 title: "IR: propertyHelper isWritable's first statement (dynamic isArray, dynamic mixed conditional, dynamic logical operand)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

@@ -2,7 +2,7 @@
 id: 3236
 title: "standalone: native sync generator-prototype intrinsic chain — retire env::__get_generator_function_prototype / __get_generator_prototype (13 sole leaks)"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 feasibility: hard
 reasoning_effort: max

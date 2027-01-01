@@ -2,7 +2,7 @@
 id: 7359
 title: "IR DCE dropped a value `if` whose result is unused: `a > 0 && f();` never called f"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-17
 updated: 2026-11-17
 completed: 2026-11-17

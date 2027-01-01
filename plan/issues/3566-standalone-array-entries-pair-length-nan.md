@@ -4,7 +4,7 @@ title: "standalone: arr.entries() for-of — pair.length reads NaN (value-rep ca
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-24
 priority: medium
 horizon: m

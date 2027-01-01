@@ -2,7 +2,7 @@
 id: 8884
 title: "The texts of numbers with a digit count and of dates written in JavaScript and compiled by the compiler itself"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

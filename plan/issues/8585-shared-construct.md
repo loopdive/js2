@@ -3,7 +3,7 @@ id: 8585
 title: "Prepared path: one shared function for `new` of a value instead of a copy at every site"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

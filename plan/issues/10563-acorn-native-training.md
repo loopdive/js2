@@ -2,7 +2,7 @@
 id: 10563
 title: Train Native and Linear Acorn builds on independent sample projects
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-30
 updated: 2026-12-30
 priority: high

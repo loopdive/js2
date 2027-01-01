@@ -14,7 +14,7 @@ task_type: feature
 area: ir
 language_feature: closures
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8489]
 related: [7354, 8489, 8477]
 ---

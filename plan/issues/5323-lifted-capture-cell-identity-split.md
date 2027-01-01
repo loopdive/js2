@@ -2,7 +2,7 @@
 id: 5323
 title: "A lifted frame mints a SECOND ref cell for a capture it already boxed, so reads land on the null one (moment 4/10)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

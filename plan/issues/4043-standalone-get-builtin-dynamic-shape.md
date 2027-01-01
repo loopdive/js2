@@ -2,7 +2,7 @@
 id: 4043
 title: "'__get_builtin' (dynamic-shape object/property operation) refused in standalone — 11 gap files, 121 all-official"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

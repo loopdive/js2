@@ -2,7 +2,7 @@
 id: 9576
 title: "Node's own `net` and `http` in a WASI command, on the sockets of its host"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

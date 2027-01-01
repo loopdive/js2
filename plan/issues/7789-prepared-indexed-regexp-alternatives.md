@@ -8,7 +8,7 @@ updated: 2026-12-25
 priority: high
 feasibility: medium
 horizon: s
-sprint: current
+sprint: 79
 goal: performance
 parent: 7682
 depends_on: [7699]

@@ -2,7 +2,7 @@
 id: 9007
 title: "IR path: Object.create with a function as the prototype stops the program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

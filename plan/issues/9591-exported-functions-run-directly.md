@@ -2,7 +2,7 @@
 id: 9591
 title: "Exported functions have typed bodies for direct calls"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-31
 completed: 2026-12-31

@@ -3,7 +3,7 @@ id: 4643
 title: "standalone: raw callable reaches $proto at C1-reconstructed arg-only sites — one write, three wrong answers (w.marker undefined, isPrototypeOf false, getPrototypeOf false); canonicalize at the write"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 priority: high

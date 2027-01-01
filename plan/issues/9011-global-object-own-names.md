@@ -14,7 +14,7 @@ task_type: feature
 area: ir
 language_feature: globals
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 8802
 related: [7609, 8213, 8957]
 ---

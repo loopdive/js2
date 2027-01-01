@@ -2,7 +2,7 @@
 id: 10897
 title: Compare full TypeScript checker builds only on identical resolved input
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

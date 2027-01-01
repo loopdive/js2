@@ -14,7 +14,7 @@ area: codegen
 es_edition: ES2018
 language_feature: for-await-of
 goal: core-semantics
-sprint: current
+sprint: 79
 horizon: xl
 umbrella: 3184
 related: [3184, 2940, 3086, 2669, 3021]

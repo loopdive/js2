@@ -2,7 +2,7 @@
 id: 7441
 title: "Native `Math.*` on the standalone target differs from node: up to 1.5e-8 relative, and wrong for large arguments"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-20
 updated: 2026-11-20
 priority: high

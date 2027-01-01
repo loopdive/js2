@@ -3,7 +3,7 @@ id: 9402
 title: "Branch hints without a profile: tests for null, flags and ranges, and jumps out of a block"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: high
 horizon: s

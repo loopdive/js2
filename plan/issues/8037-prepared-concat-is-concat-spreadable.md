@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: arrays
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7770, 7934, 8090]
 ---
 

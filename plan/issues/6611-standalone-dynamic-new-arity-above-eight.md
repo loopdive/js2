@@ -3,7 +3,7 @@ id: 6611
 title: "standalone: `new <runtime ctor value>(a0 … a8)` with MORE than eight arguments evaluates to null and never evaluates its arguments — the construct-driver admission ceiling was the `__call_fn_method_<N>` range"
 status: done
 completed: 2026-09-14
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

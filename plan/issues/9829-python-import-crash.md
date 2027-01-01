@@ -2,7 +2,7 @@
 id: 9829
 title: "Compiling a TypeScript program that imports Python crashes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

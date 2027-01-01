@@ -2,7 +2,7 @@
 id: 10131
 title: "The rest of the decorators proposal, and a clear error for TypeScript's older decorators"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: high

@@ -3,7 +3,7 @@ id: 4135
 title: "REGRESSION (#4013): 264 standalone async tests stop signalling completion — 121 were passing; 119 of those 121 use no dynamic code"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 4155
 title: "why acorn's types cannot be inferred: 96.6% of `this.<field>` reads are `any` — 44.8% of fnctor slots because the checker truly has nothing (#743), 4.2% because #1712 discards a type it HAS"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-06
 priority: high

@@ -2,7 +2,7 @@
 id: 6606
 title: "standalone: a class STATIC method is mis-dispatched on every dynamic path, and `Temporal.Duration.from` bottoms out below all of them"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

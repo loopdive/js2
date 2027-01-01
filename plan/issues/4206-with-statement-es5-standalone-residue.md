@@ -3,7 +3,7 @@ id: 4206
 title: "`with` statement, ES5 standalone: 73-row residue reduced to 51; first IR closure-environment slice converts 22/39 legacy gate rows"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-07
 updated: 2026-12-25
 priority: high

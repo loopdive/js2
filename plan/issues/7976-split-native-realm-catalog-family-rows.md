@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: refactor
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [7934, 7932, 7732]
 ---
 

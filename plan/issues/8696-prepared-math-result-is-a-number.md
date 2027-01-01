@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: math
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7564, 7687, 8668]
 # Not on main yet, so not in `related`: 8778 (members of a number variable), 8797 (a read by an unknown key).
 ---

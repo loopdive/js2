@@ -2,7 +2,7 @@
 id: 8790
 title: "Read the parts of a split as strings, with one check of the array in place of one per element"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: high

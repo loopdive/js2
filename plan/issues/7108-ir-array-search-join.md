@@ -2,7 +2,7 @@
 id: 7108
 title: "IR: lower Array indexOf / includes / join on number and string vecs (select:array-method-unsupported)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-10-21
 completed: 2026-10-21

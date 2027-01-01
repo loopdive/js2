@@ -2,7 +2,7 @@
 id: 8365
 title: "Prepared: SharedArrayBuffer beside ArrayBuffer, and views over it (ES2017)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

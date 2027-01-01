@@ -2,7 +2,7 @@
 id: 4612
 title: "acorn tokenizer post-claim withdrawal: abi-signature-parity IR=182 vs legacy=151 on the runtime-dynamic lane"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-21
 completed: 2026-08-22
 priority: medium

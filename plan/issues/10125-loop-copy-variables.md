@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: loops
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10125 — Loops over arrays: an integer counter in the copy on Numbers, a short write to an element

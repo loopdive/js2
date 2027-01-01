@@ -3,7 +3,7 @@ id: 4232
 title: "Standalone wrapper + String-exotic leftovers: `new Object(<primitive>)` constructor fold, `Object(null)` constructor, and §10.4.3 index/own-property semantics"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-08
 updated: 2026-12-25
 priority: high

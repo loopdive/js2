@@ -2,7 +2,7 @@
 id: 4527
 title: "axios: class rest dispatch bridge is fixed; finish the remaining dynamic callback ABI"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-12-25
 priority: high

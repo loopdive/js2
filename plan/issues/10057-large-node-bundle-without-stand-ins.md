@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: feature
 area: runtime
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9351, 9353, 9816, 9899]
 ---
 

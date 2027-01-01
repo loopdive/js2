@@ -3,7 +3,7 @@ id: 6477
 title: "Linked test262 harness: property-descriptor reads on consumer values differ from the honest lane"
 status: done
 completed: 2026-09-15
-sprint: current
+sprint: 79
 created: 2026-09-14
 updated: 2026-09-15
 # (2026-09-15, #6477 P2) The descriptor read and the two enumeration imports

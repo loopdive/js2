@@ -2,7 +2,7 @@
 id: 8886
 title: "Prepared path: typed arrays, number tables and number parameters of a module as plain numbers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

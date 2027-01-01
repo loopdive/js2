@@ -3,7 +3,7 @@ id: 2552
 title: "Annex B B.3.3 Phase 2 rework — TDZ-var outer-binding allocation perturbs hot-path codegen (-1180 test262 regression)"
 status: done
 completed: 2026-08-25
-sprint: current
+sprint: 79
 created: 2026-06-19
 priority: high
 feasibility: hard

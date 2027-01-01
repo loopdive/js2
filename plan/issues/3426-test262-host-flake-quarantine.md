@@ -3,7 +3,7 @@ id: 3426
 title: "Quarantine exact same-SHA unstable host Test262 paths from fine gates"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-18
 updated: 2026-12-25
 pr: 3367

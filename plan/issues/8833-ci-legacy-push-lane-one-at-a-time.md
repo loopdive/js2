@@ -2,7 +2,7 @@
 id: 8833
 title: "The legacy test262 lane after each merge runs one at a time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

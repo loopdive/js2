@@ -2,7 +2,7 @@
 id: 6637
 title: "Standalone: a Proxy binding that escapes to an UNTYPED call parameter loses its externref storage and every dynamic read on it misreads as null"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 feasibility: hard

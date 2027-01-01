@@ -13,7 +13,7 @@ task_type: bug
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [10090, 10110, 10146]
 ---
 

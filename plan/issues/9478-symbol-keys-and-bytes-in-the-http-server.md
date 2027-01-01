@@ -2,7 +2,7 @@
 id: 9478
 title: "The compiled HTTP server spends a sixth of a request on symbol keys and on bytes as text"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

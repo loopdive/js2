@@ -3,7 +3,7 @@ id: 10416
 title: Keep numeric typed array tables when the surrounding objects use general storage
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 assignee: ttraenkler/codex

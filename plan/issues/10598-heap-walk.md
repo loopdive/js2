@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: backend
-sprint: current
+sprint: 79
 goal: performance
 related: [9441, 10157, 10191]
 assignee: "ttraenkler/codex-astra-heap-walk"

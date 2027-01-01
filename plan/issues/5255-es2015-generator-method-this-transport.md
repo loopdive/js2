@@ -2,7 +2,7 @@
 id: 5255
 title: "ES2015 standalone: preserve generator method receiver context"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-09-01
 priority: high

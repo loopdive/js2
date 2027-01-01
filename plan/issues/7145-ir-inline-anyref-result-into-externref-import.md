@@ -2,7 +2,7 @@
 id: 7145
 title: "Native-first: inlined anyref result passed to an externref import without extern.convert_any (invalid wasm)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 completed: 2026-10-25

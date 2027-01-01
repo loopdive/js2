@@ -2,7 +2,7 @@
 id: 9001
 title: "Generators, match results and arrays with a named property are never freed, and some get slower with every one"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: high

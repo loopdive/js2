@@ -3,7 +3,7 @@ id: 5297
 title: "R4 compatibility lane: symbolize the externref dynamic support surface (`__box_number` / `__unbox_number` + the externref carrier) as Program-ABI refs — the real blocker behind `implicit-support-reference-unavailable`"
 status: done
 assignee: ttraenkler/opus-5297
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

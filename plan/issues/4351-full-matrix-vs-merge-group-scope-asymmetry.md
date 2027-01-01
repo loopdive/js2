@@ -2,7 +2,7 @@
 id: 4351
 title: "A manually dispatched full-matrix test262 run is not comparable to the merge_group-derived baseline — reports thousands of phantom regressions AND improvements"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-10
 updated: 2026-08-10
 priority: medium

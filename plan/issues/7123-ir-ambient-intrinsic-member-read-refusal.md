@@ -2,7 +2,7 @@
 id: 7123
 title: "IR: keep member reads off ambient intrinsics (`Error.prototype.x`, `TypeError.call`) on the legacy path — wrong code under #7118"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 completed: 2026-10-22

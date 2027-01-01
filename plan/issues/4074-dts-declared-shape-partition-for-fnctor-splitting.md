@@ -2,7 +2,7 @@
 id: 4074
 title: "a package's shipped `.d.ts` already declares the shape partition #3927 wants to infer — acorn ships 77 discriminated node interfaces, median 3 fields, against a 62-externref union struct"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

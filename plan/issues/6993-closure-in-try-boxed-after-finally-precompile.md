@@ -3,7 +3,7 @@ id: 6993
 title: "codegen: a closure first constructed inside a `try` block boxes its capture AFTER the `finally` body was pre-compiled, so the finally's write (`x = 5`, `x++`) lands in the dead raw slot and the closure reads the stale value (exceptions.ts pre-compiles finally before the try body; closures.ts boxes lazily)"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

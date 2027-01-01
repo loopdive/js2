@@ -9,7 +9,7 @@ horizon: s
 feasibility: medium
 task_type: bugfix
 area: compiler
-sprint: current
+sprint: Backlog
 goal: performance
 parent: 7682
 related: [7985, 7829, 7833]

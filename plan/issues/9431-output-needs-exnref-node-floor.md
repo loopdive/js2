@@ -2,7 +2,7 @@
 id: 9431
 title: "Compiled modules use try_table, which Node 22.12 and 24.0 reject without a flag, while package.json allows Node >= 20"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: medium

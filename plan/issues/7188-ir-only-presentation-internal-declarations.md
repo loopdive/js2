@@ -13,7 +13,7 @@ task_type: implementation
 area: ir, compiler
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7106
 related: [7142, 3518, 3525, 3527]
 loc-budget-allow:

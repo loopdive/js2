@@ -2,7 +2,7 @@
 id: 9977
 title: "The encoder knows the operands of each Wasm operation from a table"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

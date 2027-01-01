@@ -11,7 +11,7 @@ feasibility: medium
 reasoning_effort: high
 task_type: bugfix
 area: ir
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 8046
 depends_on: []

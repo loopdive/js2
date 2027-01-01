@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: arithmetic
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8891, 9224, 9277]
 ---
 

@@ -3,7 +3,7 @@ id: 5169
 title: "Emitted module assigns to an immutable global — `JSBI_BigInt` fails WebAssembly.compile on the temporal polyfill"
 status: done
 completed: 2026-08-29
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-29
 priority: medium

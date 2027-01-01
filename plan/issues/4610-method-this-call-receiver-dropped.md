@@ -2,7 +2,7 @@
 id: 4610
 title: "`.call(this)` inside a class method dropped the receiver — acorn finishNode's ranges writes silently skipped"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-08-21
 completed: 2026-08-21

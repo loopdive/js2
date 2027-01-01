@@ -2,7 +2,7 @@
 id: 7361
 title: "IR `typeof` answered from the hinted IR type: `typeof void 0` was \"number\""
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-18
 updated: 2026-11-19
 completed: 2026-11-18

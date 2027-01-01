@@ -2,7 +2,7 @@
 id: 9615
 title: "DateTimeFormat writes dates in all calendars that Temporal knows"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

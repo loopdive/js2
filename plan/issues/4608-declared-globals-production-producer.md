@@ -2,7 +2,7 @@
 id: 4608
 title: "Wire a production producer for IrModule.declaredGlobals (verifier global.* declaration rules end to end)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-21
 updated: 2026-08-22
 assignee: ttraenkler/codex-ir-lead

@@ -12,7 +12,7 @@ task_type: conformance
 area: codegen
 language_feature: function-dispatch
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: m
 parent: 2860
 related: [2773, 2984, 2744, 2175, 3976, 3642, 3603]

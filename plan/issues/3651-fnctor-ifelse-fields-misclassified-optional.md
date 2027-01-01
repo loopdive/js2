@@ -3,7 +3,7 @@ id: 3651
 title: "Fnctor fields assigned in both if/else arms are misclassified as optional"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-26
 updated: 2026-12-25
 priority: high

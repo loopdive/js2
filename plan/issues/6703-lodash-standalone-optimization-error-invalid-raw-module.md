@@ -2,7 +2,7 @@
 id: 6703
 title: "lodash standalone-dynamic `optimization-error` is an invalid RAW module, not a wasm-opt failure (classify + fix #6679/#6680; `--inspect-binary` keeps the unoptimized module)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 completed: 2026-09-26
 priority: high

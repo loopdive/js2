@@ -3,7 +3,7 @@ id: 3895
 title: "standalone: a variable-extracted borrowed Object.prototype.propertyIsEnumerable returns false for a plainly enumerable own property"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-31
 updated: 2026-12-25
 priority: medium

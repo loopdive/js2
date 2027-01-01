@@ -4,7 +4,7 @@ title: "JS-host: Object.keys/values/entries and propertyIsEnumerable ignore a co
 status: wont-fix
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-13
 priority: medium
 horizon: s

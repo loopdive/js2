@@ -2,7 +2,7 @@
 id: 6618
 title: "A class constructor reached through a property-access method call (`ns.C()`) silently answered null instead of throwing TypeError, across the standalone link"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

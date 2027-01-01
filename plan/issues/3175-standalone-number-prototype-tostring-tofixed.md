@@ -12,7 +12,7 @@ es_edition: multi
 language_feature: number
 goal: standalone
 umbrella: 2860
-sprint: current
+sprint: Backlog
 horizon: m
 related: [2860, 3078, 3081, 2861]
 origin: "PO groom of #2860 umbrella, 2026-07-12 lane-baseline diff"

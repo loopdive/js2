@@ -3,7 +3,7 @@ id: 7767
 title: "Reuse proven Number payloads in Prepared relational comparisons"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-25
 priority: high

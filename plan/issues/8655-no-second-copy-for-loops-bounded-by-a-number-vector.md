@@ -2,7 +2,7 @@
 id: 8655
 title: "Emit a loop bounded by the length of a proven number vector once, not twice"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

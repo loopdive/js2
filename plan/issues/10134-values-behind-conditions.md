@@ -2,7 +2,7 @@
 id: 10134
 title: "Behind a condition, a variable is what the condition leaves"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

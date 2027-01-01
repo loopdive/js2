@@ -2,7 +2,7 @@
 id: 5217
 title: "QuickJS eval membrane: a descriptor's `enumerable` value reads back as a native function, not `true` (regressed by #5202)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-30
 updated: 2026-08-31
 completed: 2026-08-31

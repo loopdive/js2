@@ -3,7 +3,7 @@ id: 6722
 title: "CI: rebalance the merge_group test262 matrix to 20 js-host / 82 standalone — the linked-harness flip made js-host ~4x cheaper and left standalone the long pole by ~11 min"
 status: done
 completed: 2026-09-28
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 goal: maintainability

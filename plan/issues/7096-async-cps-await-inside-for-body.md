@@ -14,7 +14,7 @@ task_type: bug
 area: compiler
 language_feature: async/await
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [7094, 6982, 6979, 7097, 7098]
 # 2026-10-20 (#7096): +80 lines in async-cps.ts. The single-loop shape analysis

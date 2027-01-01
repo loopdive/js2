@@ -2,7 +2,7 @@
 id: 7504
 title: "node: builtin arguments receive native string structs since native-first"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

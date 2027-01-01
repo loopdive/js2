@@ -3,7 +3,7 @@ id: 7562
 title: "Prepared IR path: `arguments.length`"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 priority: high

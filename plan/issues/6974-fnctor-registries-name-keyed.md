@@ -4,7 +4,7 @@ title: "standalone: fnctor registries are keyed by identifier text, so `new K` w
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: Backlog
 created: 2026-10-11
 priority: high
 horizon: m

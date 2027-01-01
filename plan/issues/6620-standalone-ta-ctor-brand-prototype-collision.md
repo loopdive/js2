@@ -2,7 +2,7 @@
 id: 6620
 title: "standalone: `__extern_get`'s `$__ta_ctor` receiver arm used a bare ref.test, colliding with a provider class's empty-root shape and blocking a dynamic `.prototype` read on every Temporal class once ANY unrelated dynamic `new <any>(...)` armed the module (#6617 R1)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

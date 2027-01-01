@@ -3,7 +3,7 @@ id: 9390
 title: "The Intl tests share one compiled library, and a date formatter prepares only what it uses"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

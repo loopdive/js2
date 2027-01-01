@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9529, 10856, 10867]
 # One more file of Node's in the generated library.
 loc-budget-allow:

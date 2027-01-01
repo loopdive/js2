@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: feature
 area: compiler
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 # 2026-12-22: one realm-callable row (the table every realm string callable is bound in), and the HTML method table and
 # the formatter modes beside the catalog lists they feed (the 13 hand-written legacy rows now derive from the table).

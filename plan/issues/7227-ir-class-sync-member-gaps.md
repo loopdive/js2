@@ -2,7 +2,7 @@
 id: 7227
 title: "IR class members: private static methods, private-method calls, getters and shape-less classes stay on legacy"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-04
 updated: 2026-12-25
 priority: high

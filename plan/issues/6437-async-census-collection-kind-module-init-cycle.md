@@ -2,7 +2,7 @@
 id: 6437
 title: "tests/async-census.test.ts fails at collect time with a module-init cycle: `Cannot read properties of undefined (reading 'MAP')` in collections-brand.ts"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-09-13
 completed: 2026-09-13

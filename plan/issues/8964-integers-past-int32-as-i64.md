@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: arithmetic
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8851, 8891, 8963, 8965]
 # 2026-12-24: the i64 operators are eleven new members of the two operator unions, and each needs its row in the verifier.
 # Neither file has another place for them.

@@ -2,7 +2,7 @@
 id: 8495
 title: "Run proven loops over number arrays two numbers at a time on linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-25
 completed: 2026-12-25

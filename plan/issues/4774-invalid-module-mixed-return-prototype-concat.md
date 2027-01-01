@@ -2,7 +2,7 @@
 id: 4774
 title: "invalid module: mixed boolean/number prototype method + string concat emits a binary WebAssembly.compile rejects"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 completed: 2026-08-27
 priority: high

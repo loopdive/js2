@@ -2,7 +2,7 @@
 id: 4565
 title: "WASI `writeFileSync(path, data)` must support dynamic string arguments in linear-memory lowering"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-08-20
 completed: 2026-08-20

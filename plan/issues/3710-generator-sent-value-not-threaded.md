@@ -3,7 +3,7 @@ id: 3710
 title: "Generator two-way yield: value passed to .next(x) is not threaded back into the generator body"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 blocked_on: 1687
 created: 2026-07-27
 updated: 2026-12-25

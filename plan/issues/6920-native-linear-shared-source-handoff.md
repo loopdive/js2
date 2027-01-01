@@ -2,7 +2,7 @@
 id: 6920
 title: "Native Linear numeric-vector shared source handoff and integration plan"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-08
 updated: 2026-12-25
 priority: high

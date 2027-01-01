@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: loops
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8493, 8886, 8964]
 # 2026-12-24: `buffer.matches` is a new member of the instruction union, and its operands need a rule in the verifier.
 # Neither file has another place for them.

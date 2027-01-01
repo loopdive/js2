@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: feature
 area: ir
 language_feature: regexp
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 7350
 related: [7700, 7931, 7979]

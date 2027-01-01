@@ -3,7 +3,7 @@ id: 4600
 title: "STANDALONE: a void-typed call result in ARGUMENT position arrives as a branded i32 zero — `typeof` reads \"boolean\", it stringifies \"0\", and `x === 0` is true"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-12-25
 priority: medium

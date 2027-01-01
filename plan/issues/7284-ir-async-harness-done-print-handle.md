@@ -2,7 +2,7 @@
 id: 7284
 title: "IR: async-test harness units `$DONE` / `__consolePrintHandle__` (doneprintHandle.js) — measured: blocked on a module-var closure call"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

@@ -13,7 +13,7 @@ reasoning_effort: low
 task_type: bug
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8093, 8163, 8974]
 origin: "lodash-es (`_getTag.js`) on the Prepared path"
 ---

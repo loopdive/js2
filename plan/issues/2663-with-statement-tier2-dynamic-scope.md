@@ -15,7 +15,7 @@ language_feature: with
 goal: spec-completeness
 depends_on: [1387, 2580]
 needs_arch_spec: false
-sprint: 67
+sprint: Backlog
 loc-budget-allow:
   # Slice 3 (`with` read-modify-write) needs a dispatch hook at the two places
   # the compiler decides how an identifier LHS is updated. Both are the sole

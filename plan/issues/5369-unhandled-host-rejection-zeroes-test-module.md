@@ -2,7 +2,7 @@
 id: 5369
 title: "One unobserved host-promise rejection inside a compiled module kills the dogfood worker and zeroes the whole test file — a single failing call reads as a 24-test cliff"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

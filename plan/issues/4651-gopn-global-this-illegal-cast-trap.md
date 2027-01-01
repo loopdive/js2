@@ -3,7 +3,7 @@ id: 4651
 title: "standalone: Object.getOwnPropertyNames(this) TRAPS with illegal cast at module top level — uncatchable, kills the whole module"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-12-25
 priority: high

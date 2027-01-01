@@ -4,7 +4,7 @@ title: "UMBRELLA: retire the generator/async/Promise HOST machinery in standalon
 status: ready
 # decomposition delivered 2026-07-17 (fable-3178, children #3386-#3391);
 # umbrella stays open as tracking — #3391 owns the acceptance closeout.
-sprint: current
+sprint: Backlog
 created: 2026-07-12
 updated: 2026-08-09
 priority: high

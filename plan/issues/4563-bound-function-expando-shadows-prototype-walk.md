@@ -3,7 +3,7 @@ id: 4563
 title: "STANDALONE: defining ANY own property on a bound function stops it inheriting from Function.prototype (expando bag shadows the prototype walk)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-12-25
 priority: high

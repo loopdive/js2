@@ -2,7 +2,7 @@
 id: 6698
 title: "standalone: `__extern_get` hash-bucket ladder nests one block per field-name bucket — axios overflows the codegen stack"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-26
 completed: 2026-09-26

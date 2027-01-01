@@ -2,7 +2,7 @@
 id: 9074
 title: "Prepared path: a loop that only reads arrays takes their elements as Numbers and starts over at the first that is none"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

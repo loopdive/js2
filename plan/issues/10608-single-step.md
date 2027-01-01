@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: ir
-sprint: current
+sprint: 79
 goal: performance
 related: [10084, 10588]
 assignee: "ttraenkler/codex-astra-single-step"

@@ -3,7 +3,7 @@ id: 9188
 title: "IR: functions compiled once are stored and linked before the whole-program passes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

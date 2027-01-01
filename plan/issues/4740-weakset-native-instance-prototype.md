@@ -2,7 +2,7 @@
 id: 4740
 title: "standalone: native WeakSet instances report WeakSet.prototype"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

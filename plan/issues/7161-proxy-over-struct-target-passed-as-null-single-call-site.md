@@ -2,7 +2,7 @@
 id: 7161
 title: "Native-first, standalone, wasi: a Proxy over a struct-backed target arrives as null inside a single-call-site function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 completed: 2026-10-31

@@ -2,7 +2,7 @@
 id: 8540
 title: "Prepared: Atomics over the integer TypedArrays (ES2017)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

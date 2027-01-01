@@ -6,7 +6,7 @@ completed: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27
 priority: high
-sprint: current
+sprint: 79
 feasibility: medium
 reasoning_effort: medium
 task_type: bugfix

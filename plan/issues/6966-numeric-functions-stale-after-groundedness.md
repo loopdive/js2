@@ -3,7 +3,7 @@ id: 6966
 title: "standalone: `numericFunctions` verdict is settled against the PRE-groundedness property set — a method returning an opaque-param-written field (`return this.v2`) gets an f64 twin and unboxes the object to NaN (Octane deltablue `BinaryConstraint.prototype.input`)"
 status: done
 completed: 2026-10-11
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: s

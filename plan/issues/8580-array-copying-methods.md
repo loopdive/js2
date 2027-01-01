@@ -9,7 +9,7 @@ priority: high
 feasibility: easy
 reasoning_effort: medium
 horizon: s
-sprint: Current
+sprint: 79
 task_type: implementation
 area: ir
 language_feature: array-methods

@@ -2,7 +2,7 @@
 id: 6424
 title: "An uncaught exception in the dogfood Wasm worker still zeroes the whole test file — the other half of #5369"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 completed: 2026-09-12

@@ -4,7 +4,7 @@ title: "IR: `new Object()` in a script var is the open `$Object` carrier that `{
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-11-12
 updated: 2026-12-25
 priority: medium

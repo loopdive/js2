@@ -2,7 +2,7 @@
 id: 9557
 title: "Prepared path: a built-in called through a variable traps beside the text \"parseInt\""
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

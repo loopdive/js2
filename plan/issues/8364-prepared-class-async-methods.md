@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: async-functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8333]
 related: [8333, 8124, 7840]
 # 2026-12-22 (#8364): lowerFunctionAstToIr +2: the constant `answersFrame` its three questions share and the one extra

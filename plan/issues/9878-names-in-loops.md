@@ -2,7 +2,7 @@
 id: 9878
 title: "The exports of a bundle: a loop over names that the file spells is followed name by name"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

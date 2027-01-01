@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8686, 8827, 8927]
 assignee: "ttraenkler/npm-corpus"
 ---

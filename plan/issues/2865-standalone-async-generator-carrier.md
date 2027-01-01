@@ -11,7 +11,7 @@ feasibility: hard
 task_type: feature
 area: codegen
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: xl
 related: [2860, 2864, 2867]
 umbrella: 2860

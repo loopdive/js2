@@ -3,7 +3,7 @@ id: 5116
 title: "ES2015 standalone Map/Set prototype Symbol.toStringTag"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-12-25
 assignee: codex/es2015-next-lane-g

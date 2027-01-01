@@ -4,7 +4,7 @@ title: Dynamic static-method dispatch during module init — `_wrapForHost` need
 status: done
 assignee: ttraenkler/opus-dev-5203
 completed: 2026-08-29
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone-gap

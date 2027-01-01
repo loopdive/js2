@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7739, 2856, 3053, 7589]
 loc-budget-allow:
   - src/ir/from-ast.ts

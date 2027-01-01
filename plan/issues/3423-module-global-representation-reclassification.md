@@ -12,7 +12,7 @@ area: codegen
 goal: test262-conformance
 model: gpt-5.6-luna
 reasoning_effort: max
-sprint: current
+sprint: 79
 horizon: l
 related: [3370, 3188, 3417]
 loc-budget-allow:

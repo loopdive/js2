@@ -2,7 +2,7 @@
 id: 9548
 title: "A cancelled queue run no longer parks a pull request because of its collecting jobs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

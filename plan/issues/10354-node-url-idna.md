@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [8802, 9468, 9351]
 # 2026-12-28. One generated entry (two lines) for the IDNA binding in the Node runtime table.
 loc-budget-allow:

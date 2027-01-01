@@ -14,7 +14,7 @@ task_type: bugfix
 area: api
 language_feature: n/a
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8980, 8896, 7793, 8853]
 loc-budget-allow:
   # 2026-12-24 (#9142): one line of --help under --ir.

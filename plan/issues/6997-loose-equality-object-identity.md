@@ -3,7 +3,7 @@ id: 6997
 title: "codegen: `==`/`!=` between two object-typed operands (class instances, arrays, Map, Date, `C | null`) is lowered as ToPrimitive→f64 equality instead of identity — the same instance compares `false`, two distinct `{valueOf(){return 1}}` compare `true`; §7.2.15 step 1 (same Type → IsStrictlyEqual) is never checked"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

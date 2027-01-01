@@ -2,7 +2,7 @@
 id: 9763
 title: "Share call sites across WasmGC receiver layout planning"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

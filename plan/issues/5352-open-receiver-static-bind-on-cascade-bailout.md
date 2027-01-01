@@ -4,7 +4,7 @@ title: "Open-receiver `this.m()` statically binds to candidates[0] when the tag-
 status: done
 completed: 2026-09-05
 assignee: ttraenkler/dev-5352
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

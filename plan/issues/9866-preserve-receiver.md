@@ -3,7 +3,7 @@ id: 9866
 title: "Keep the receiver visible in typed Prepared function versions"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

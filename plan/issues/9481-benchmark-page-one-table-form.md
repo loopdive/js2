@@ -2,7 +2,7 @@
 id: 9481
 title: "The benchmark page shows every series in one table form, with the trend in each row"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

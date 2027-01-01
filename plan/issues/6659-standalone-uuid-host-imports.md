@@ -2,7 +2,7 @@
 id: 6659
 title: "uuid standalone lanes retained 3 host imports (__crypto_get_random_values, __crypto_random_uuid, __unwrap_for_wasm)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-23
 completed: 2026-09-23
