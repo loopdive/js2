@@ -16,7 +16,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { type BindingLeaf, patternLeaves } from "../bindings/binding-pattern-plan.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { callInPlace, isOnlyCalledInPlace } from "../analysis/object-flow/start-up.js";
+import { type FunctionNode, isFunction } from "../analysis/object-flow/source-index.js";
 import { holdsNumber, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 
 export interface NameOfOneRun {
@@ -76,27 +76,15 @@ export const isScopeOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
 export const isClassOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
   api.isClassLike(node) && isInOneRun(node, known);
 
-type FunctionOfOneRun = (ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration) & { readonly body: ts.Block };
+type FunctionOfOneRun = FunctionNode & { readonly body: ts.Block };
 
-/** (#10771) `isCodeRunOnce`: also the code of a module that a bundler puts into a function. */
-function isFunctionOfOneRun(node: ts.Node, known: KnownTypes): node is FunctionOfOneRun {
-  if (isOnlyCalledInPlace(node)) return isInOneRun(callInPlace(node)!, known);
-  return isFunctionValue(node) && !!node.body && api.isBlock(node.body) && known.flow.isCodeRunOnce(node);
-}
+/** (#10771) Whether its code runs once, as that of a module that a bundler puts into a function. */
+const isFunctionOfOneRun = (node: ts.Node, { flow }: KnownTypes): node is FunctionOfOneRun =>
+  isFunction(node) && api.isBlock(node.body!) && flow.contexts.within(undefined, () => flow.isCodeRunOnce(node));
 
-const isFunctionValue = (node: ts.Node): node is ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration =>
-  api.isFunctionExpression(node) ||
-  api.isArrowFunction(node) ||
-  (api.isMethodDeclaration(node) && api.isObjectLiteralExpression(node.parent));
-
-/** Whether the code at `node` runs once at most: in no loop, and in no function or class but such functions. */
-function isInOneRun(node: ts.Node, known: KnownTypes): boolean {
-  const around = api.findAncestor(
-    node.parent,
-    (at) => api.isFunctionLike(at) || api.isClassLike(at) || api.isIterationStatement(at, false),
-  );
-  return around === undefined || isFunctionOfOneRun(around, known);
-}
+/** Whether the code at `node` runs once at most, whatever calls it. */
+const isInOneRun = (node: ts.Node, { flow }: KnownTypes): boolean =>
+  flow.contexts.within(undefined, () => flow.isOnlyOne(node));
 
 /** (#10771) Also a name of a pattern, as in `var { A } = load();`. */
 type SharedDeclaration = BindingLeaf | Named<Declared>;

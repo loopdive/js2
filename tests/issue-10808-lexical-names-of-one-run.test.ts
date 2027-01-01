@@ -192,7 +192,7 @@ const PROGRAMS: readonly (readonly [what: string, body: string, inGlobals: strin
     "let first, sum; const get = () => first; see(get()); first = list; sum = 4; const add = () => (sum += get()[0]); see(add()); see(add());",
     "first get sum",
   ],
-  ["a pattern that throws", "see(look(() => { const { a: { b } } = given; return () => b; }));", ""],
+  ["a pattern that throws", "see(look(() => { const { a: { b } } = given; return () => b; }));", "b"],
   [
     "functions in constants",
     "const square = (x) => x * x; const fact = (n) => (n < 2 ? 1 : n * fact(n - 1)); let sum = 0; for (const v of list) sum += square(v) + fact(v); see(sum); see(square.name + fact.name);",
