@@ -249,6 +249,7 @@
         "src/ir/analysis/called-parameters.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
+        "src/ir/analysis/unsigned-indexes.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/index-numbers.ts",
         "src/ir/analysis/search-loops.ts",
@@ -9192,6 +9193,11 @@
     },
     {
       "path": "src/ir/analysis/index-conversions.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/unsigned-indexes.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

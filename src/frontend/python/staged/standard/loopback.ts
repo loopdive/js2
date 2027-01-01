@@ -54,7 +54,7 @@ class _Endpoint:
         self.kind=kind
         self.pending=[]
 
-    def stat(self): return _os.stat_result(0o140600,0,self.ino,4)
+    def stat(self): return _os._stat(0o140600,0,self.ino,4)
 
     def bind(self,address):
         global _next_port

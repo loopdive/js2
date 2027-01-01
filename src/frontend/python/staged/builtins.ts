@@ -25,8 +25,7 @@ import { codeDirectory, functionDirectory, objectNames } from "./function-attrib
 import { compileBuiltin } from "./compile.js";
 import { chosen } from "./branches.js";
 import { type NumberConstant, summed } from "./arithmetic.js";
-import { modularPower } from "./wide-integers.js";
-import { divmod } from "./divmod.js";
+import { divmod, powerModulo } from "./numeric-operators.js";
 import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
@@ -354,10 +353,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   int: conversion("int"),
   complex: takes([0, Infinity], constructComplex, "**"),
   pow: takes([2, 3], (run, [a, b, m], at) => {
-    if (m && m.kind !== "none") {
-      if ((a && isComplex(a)) || (b && isComplex(b))) return raise("ValueError", "complex modulo", at);
-      return modularPower(a!, b!, m, at);
-    }
+    if (m && m.kind !== "none") return powerModulo(run, a!, b!, m, at);
     return operated(run, "**", a!, b!, at);
   }),
   float: conversion("float"),
@@ -560,7 +556,16 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   memoryview: VIEW_CONSTRUCTOR,
   issubclass: takes(2, (run, [type, wanted], at) => bool(isSubclassOf(run, type!, wanted!, at))),
   divmod: takes([0, Infinity], divmod, "**"),
-  format: takes([1, 2], (run, [value, spec = str("")], at) => formatted(run, value!, name(spec, at), at)),
+  format: takes([1, 2], (run, [value, spec = str("")], at) => {
+    const text = spec.kind === "instance" && spec.strValue ? spec.strValue : spec;
+    if (typeName(text) !== "str")
+      return raise(
+        "TypeError",
+        "format() argument 2 must be str, not " + (text.kind === "none" ? "None" : typeName(text)),
+        at,
+      );
+    return formatted(run, value!, name(text, at), at);
+  }),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),
@@ -577,10 +582,14 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
 };
 
-export const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
+export const bind = (
+  run: () => Evaluator,
+  calls: Readonly<Record<string, Signature<Call>>>,
+  validate = checkArguments,
+): [string, Value][] =>
   Object.entries(calls).map(([name, signature]) => {
     const call: Builtin["call"] = (args, at) => {
-      checkArguments(name, signature, args, at);
+      validate(name, signature, args, at);
       return signature.call(run(), args.values, at, args.keywords);
     };
     return [name, { kind: "builtin", name, call }];

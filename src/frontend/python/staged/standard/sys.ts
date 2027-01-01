@@ -47,11 +47,27 @@ export function installSys(run: Evaluator, cells: Cells): void {
     return run.identities.intern(values[0]!, node);
   });
   installTracing(run, cells);
-  define("getrecursionlimit", ({ values, keywords }, at) => {
-    if (keywords.size) return raise("TypeError", "sys.getrecursionlimit() takes no keyword arguments", at);
-    if (values.length)
-      return raise("TypeError", `sys.getrecursionlimit() takes no arguments (${values.length} given)`, at);
-    return int(run.recursionLimit);
+  for (const [name, get] of [
+    ["getrecursionlimit", () => run.recursionLimit],
+    ["get_int_max_str_digits", () => run.digitLimit],
+  ] as const) {
+    define(name, ({ values, keywords }, at) => {
+      if (keywords.size) return raise("TypeError", "sys." + name + "() takes no keyword arguments", at);
+      if (values.length)
+        return raise("TypeError", "sys." + name + "() takes no arguments (" + values.length + " given)", at);
+      return int(get());
+    });
+  }
+  define("set_int_max_str_digits", ({ values, keywords }, at) => {
+    const count = values.length + keywords.size;
+    if (count > 1)
+      return raise("TypeError", "set_int_max_str_digits() takes at most 1 argument (" + count + " given)", at);
+    const digits = values[0] ?? keywords.get("maxdigits");
+    if (!digits)
+      return raise("TypeError", "set_int_max_str_digits() missing required argument 'maxdigits' (pos 1)", at);
+    const limit = cInteger(run, digits, at);
+    if (limit !== 0 && limit < 640) return raise("ValueError", "maxdigits must be >= 640 or 0 for unlimited", at);
+    return run.configure("digits", int(limit));
   });
   define("setrecursionlimit", ({ values, keywords }, at) => {
     if (keywords.size) return raise("TypeError", "sys.setrecursionlimit() takes no keyword arguments", at);

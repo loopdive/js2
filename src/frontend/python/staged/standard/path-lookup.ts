@@ -11,14 +11,20 @@ def _stat_key(key,filename):
     if key not in _source_inodes:
         _source_inodes[key]=_next_ino
         _next_ino+=1
-    return stat_result(info[0],info[1],_source_inodes[key],1)
+    return _stat(info[0],info[1],_source_inodes[key],1,gid=0)
 
-def _filename(value):
+def _filename(value,operation):
     name=fspath(value)
-    if isinstance(name,bytes): name=name.decode("utf-8","surrogateescape")
+    if isinstance(name,bytes):
+        raw=name
+        name=raw.decode("utf-8","surrogateescape")
+    else:
+        raw=name if name.isascii() else name.encode("utf-8","surrogateescape")
     if not name: _failure(FileNotFoundError,44,value)
-    if "\\x00" in name: raise ValueError("embedded null byte")
-    if len(name)>=1024 and len(name.encode("utf-8","surrogateescape"))>=4096: _failure(OSError,37,value)
+    if "\\x00" in name:
+        if operation: raise ValueError(operation+": embedded null character in path")
+        raise ValueError("embedded null byte")
+    if len(raw)>=4096: _failure(OSError,37,value)
     return name
 
 def _is_link(key):
@@ -29,8 +35,8 @@ def _directory(key,filename):
     if not mode & 0o40000: _failure(NotADirectoryError,54,filename)
     if not _allowed(mode,X_OK): _failure(PermissionError,2,filename)
 
-def _path(filename,dir_fd,follow=True,entry=False,mkdir=False):
-    name=_filename(filename)
+def _path(filename,dir_fd,follow=True,entry=False,mkdir=False,operation=None):
+    name=_filename(filename,operation)
     if name.startswith("/"): base=""
     elif dir_fd is None: base=_cwd.lstrip("/")
     else:
@@ -43,6 +49,7 @@ def _path(filename,dir_fd,follow=True,entry=False,mkdir=False):
     if trailing: name=name.rstrip("/") or "/"
     pending=name.split("/")
     pending.reverse()
+    entering=True
     hops=0
     while pending:
         part=pending.pop()
@@ -51,6 +58,12 @@ def _path(filename,dir_fd,follow=True,entry=False,mkdir=False):
             base=base.rpartition("/")[0]
             continue
         key=base+"/"+part if base else part
+        # Like js2_resolve, validate the entire remaining path on entry
+        # to a UTF-8 tree, including a return to the root through a link.
+        if (entering or not base) and not name.isascii() and key!="tmp" and not key.startswith("tmp/"):
+            try: (part+"/" + "/".join(pending[::-1])).encode("utf-8")
+            except UnicodeEncodeError: _failure(OSError,25,filename)
+        entering=False
         if _is_link(key) and (pending or follow):
             hops+=1
             if hops>40: _failure(OSError,32,filename)
@@ -71,13 +84,14 @@ def stat(filename, *, dir_fd=None, follow_symlinks=True):
             import warnings
             warnings.warn("bool is used as a file descriptor",RuntimeWarning,stacklevel=2)
         return fstat(filename)
-    return _stat_key(_path(filename,dir_fd,follow_symlinks),filename)
+    return _stat_key(_path(filename,dir_fd,follow_symlinks,operation='stat'),filename)
 
-def lstat(filename, *, dir_fd=None): return stat(filename,dir_fd=dir_fd,follow_symlinks=False)
+def lstat(filename, *, dir_fd=None):
+    return _stat_key(_path(filename,dir_fd,False,operation='lstat'),filename)
 
 def readlink(path, *, dir_fd=None):
     filename=fspath(path)
-    key=_path(filename,dir_fd,False)
+    key=_path(filename,dir_fd,False,operation="readlink")
     if not _is_link(key):
         _stat_key(key,path)
         _failure(OSError,28,path)
@@ -91,7 +105,8 @@ def _new_entry(path,dir_fd,directory=False):
     return key
 
 def symlink(src,dst,target_is_directory=False,*,dir_fd=None):
-    try: target=_filename(src).encode("utf-8")
+    name=_filename(src,"symlink")
+    try: target=name.encode("utf-8")
     except UnicodeError: _failure(OSError,25,src)
     key=_new_entry(dst,dir_fd)
     node=_create(key,dst,0,False)

@@ -34,7 +34,7 @@ class _Node:
     def replace(self,data):
         global _mtime
         _mtime+=1
-        self.mtime=_mtime/1000000
+        self.micros=_mtime
         self.data=data
     def __init__(self,mode,ino=None,data=None):
         self.mode=mode
@@ -42,10 +42,8 @@ class _Node:
         self.ino=ino
         self.replace(data)
     def stat(self):
-        result=stat_result(self.mode,len(self.data) if self.data is not None else 0,self.ino,1)
-        result.st_nlink=self.links
-        result.st_ctime=result.st_atime=result.st_mtime=self.mtime
-        return result
+        size=len(self.data) if self.data is not None else 0
+        return _stat(self.mode,size,self.ino,1,self.links,self.micros)
 
 _nodes={"tmp":_Node(0o40777,1)}
 _next_ino=2
@@ -156,7 +154,7 @@ def chmod(path,mode,*,dir_fd=None,follow_symlinks=True):
     _chmod(_nodes[key],mode)
 
 def _remove(path,dir_fd,directory):
-    name=_filename(path)
+    name=_filename(path,"rmdir" if directory else "unlink")
     if directory and name.rstrip("/").rpartition("/")[2] in (".",".."): _failure(OSError,28,path)
     key=_path(name,dir_fd,False,True)
     info=_stat_key(key,path)
