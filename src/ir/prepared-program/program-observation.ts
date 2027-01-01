@@ -7,20 +7,8 @@ import { subscribers } from "../core/subscribers.js";
 export interface PreparedIrProgramObservation {
   readonly phase: "prepared" | "accepted" | "emission-started" | "emitted";
   readonly program: PreparedIrProgram;
-  readonly programId: string;
   readonly backend: RuntimeBackend;
   readonly target: RuntimeTarget;
-}
-
-const observationIds = new WeakMap<PreparedIrProgram, string>();
-let nextObservationId = 0;
-
-export function preparedIrProgramObservationId(program: PreparedIrProgram): string {
-  const prior = observationIds.get(program);
-  if (prior !== undefined) return prior;
-  const id = `prepared-ir-observation:${++nextObservationId}`;
-  observationIds.set(program, id);
-  return id;
 }
 
 const observers = subscribers<PreparedIrProgramObservation>();
@@ -29,6 +17,6 @@ const observers = subscribers<PreparedIrProgramObservation>();
 export const subscribePreparedIrProgram = observers.subscribe;
 
 /** Call at the real preparation/acceptance/emission boundary, never from telemetry row repair. */
-export function observePreparedIrProgram(event: Omit<PreparedIrProgramObservation, "programId">): void {
-  observers.tell(Object.freeze({ ...event, programId: preparedIrProgramObservationId(event.program) }));
+export function observePreparedIrProgram(event: PreparedIrProgramObservation): void {
+  observers.tell(Object.freeze({ ...event }));
 }

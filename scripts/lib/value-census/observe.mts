@@ -24,18 +24,18 @@ export interface ObservedCompile {
  */
 export function observeCompiles(): { stop(): readonly ObservedCompile[] } {
   const seen: ObservedCompile[] = [];
-  const analysisOf = new Map<string, ObjectAnalysis | undefined>();
+  const analysisOf = new Map<PreparedIrProgram, ObjectAnalysis | undefined>();
   let latest: ObjectAnalysis | undefined;
   const stops = [
     subscribeObjectAnalysis((analysis) => {
       latest = analysis;
     }),
-    subscribePreparedIrProgram(({ phase, program, programId }) => {
+    subscribePreparedIrProgram(({ phase, program }) => {
       if (phase === "prepared") {
-        analysisOf.set(programId, latest);
+        analysisOf.set(program, latest);
         latest = undefined;
       }
-      if (phase === "emission-started") seen.push({ analysis: analysisOf.get(programId), program });
+      if (phase === "emission-started") seen.push({ analysis: analysisOf.get(program), program });
     }),
   ];
   return {

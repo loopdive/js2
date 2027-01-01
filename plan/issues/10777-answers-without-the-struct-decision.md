@@ -68,14 +68,14 @@ budgeted layers, until the answers carry. One concern per module, all under
 | `time-command.mts`, `times.mts` | where a compile spends its time |
 | `checks.mts` | what each check says of a program, and which of them fail the command |
 | `scripts/lib/run-values.mts`, `scripts/lib/wrapped-source.mts`, `scripts/lib/erased-types.mts` | shared with the tests and the type view: whether a value of a run is what the analysis states of it; a text with calls around its expressions; a text without its type annotations |
-| `tests/issue-10777-value-census.test.ts`, `-census-run`, `-census-facts`, `-census-spellings`, `-census-command`, `tests/helpers/value-census.ts` | the criteria below on small programs: the census and the seam, the run against true and false answers, the facts against true and false statements, the spellings, the command and its statuses |
+| `tests/issue-10777-value-census.test.ts`, `-census-run`, `-census-run-limits`, `-census-facts`, `-census-spellings`, `-census-command`, `tests/helpers/value-census.ts` | the criteria below on small programs: the census and the seam, the run against true and false answers, a run that shows less than all, the facts against true and false statements, the spellings, the command and its statuses |
 
 Under `src/`:
 
 | file | change |
 | --- | --- |
-| `src/ir/classes/sealed-program.ts` | the seam `subscribeObjectAnalysis`: every compile that asks for the facts of its objects tells a listener the known types, the vector test and the facts (also where the program is not worth structs), or that it has none. `homesOfOneRun` builds its global as its sibling `homesOfProperties` does |
-| `src/ir/core/subscribers.ts`, `src/ir/prepared-program/program-observation.ts` | the list of listeners behind this seam and behind `subscribePreparedIrProgram`, which had its own |
+| `src/ir/classes/sealed-program.ts` | the seam `subscribeObjectAnalysis`: every compile that asks for the facts of its objects tells a listener the known types, the vector test and the facts (also where the program is not worth structs), or that it has none |
+| `src/ir/core/subscribers.ts`, `src/ir/prepared-program/program-observation.ts` | the list of listeners behind this seam and behind `subscribePreparedIrProgram`, which had its own. The number that an observation gave its program (`programId`, `preparedIrProgramObservationId`) had no reader and is gone: a listener has the program itself |
 | `src/ir/classes/sealed-instance-tests.ts` | `sealedInstanceTests` takes what counts as an object that a class test tells from the rest, so that the census asks it for every object with a form; two lazy values use `lazily`; the strict comparison is spelled as in its siblings |
 | `src/ir/analysis/object-flow/functions.ts`, `src/ir/classes/general-uses.ts` | `runsReceiver` says whether a built-in runs its receiver (`call`, `apply`); `general-uses.ts` asks it instead of a pattern of its own |
 | `src/compiler/typed-operations.ts` | `EQUALITIES` and `LOGICAL` are exported instead of being spelled a second time in the tool |
@@ -148,8 +148,8 @@ wrong.
 
 ### Steps
 
-1. The seam, the three front doors and the code proofs: the tool reproduces
-   the scratch census (same counts on the nine Octane programs).
+1. The seam, the front doors and the code proofs: the tool reproduces the
+   scratch census (same counts on the nine Octane programs).
 2. The answers, with objects that exist once and calls with several targets,
    which the scratch census did not cover.
 3. The run-time check on Octane and the bundles.
