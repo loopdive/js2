@@ -250,6 +250,35 @@ out += selected(a) + ":" + calls;`;
   180_000,
 );
 
+it.each(["linear", "wasmgc"] as const)(
+  "#10880 wraps a literal table probe to zero and falls back past two colliding keys (%s)",
+  async (backend) => {
+    for (const key of ["key3039", "key10570", "key19177"]) expect(nativeStringLiteralHash(key) & 0xfff).toBe(0xfff);
+    const body =
+      setup +
+      `
+a.extra = 41; Object.setPrototypeOf(a, null);
+function lookup(o) { return o.key10570; }
+function show(o) { out += String(lookup(o)) + ";"; }
+var second = {key3039: 11}, third = {key3039: 23, key19177: 29};
+Object.defineProperty(second, "key10570", {configurable: true, value: 13});
+Object.defineProperty(third, "key10570", {value: 31});
+for (var j = 0; j < 12; ++j) show(j % 3 === 0 ? a : j % 3 === 1 ? second : third);
+Object.defineProperty(second, "key10570", {
+  configurable: true, get() {
+    calls++;
+    delete this.key10570;
+    return this === second ? 17 : -1;
+  }
+});
+show(second); show(second); show(third); show(new Proxy(third, {}));
+out += calls;`;
+    const { count } = await measuredReads(body, { literal: /__read_wide_key$/ }, backend);
+    expect(count("literal")).toBeGreaterThanOrEqual(12);
+  },
+  180_000,
+);
+
 const tableReads =
   setup +
   `
