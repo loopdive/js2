@@ -927,20 +927,20 @@ export interface IrInstrClassNew extends IrInstrBase {
 }
 
 /**
- * Read a named field from a class instance. `value` must be `IrType.class`
- * with a shape containing `fieldName`. Lowering emits:
+ * Read a named field from a class instance. `value` must be `IrType.class` with a shape containing `fieldName`.
+ * Lowering emits:
  *   <emit value>
  *   struct.get $<className> <wasmFieldIdx>
  *
  * The wasm field index accounts for the legacy `__tag` prefix at field 0
- * — see `IrLowerResolver.resolveClass`.
- *
- * Result type: the field's IrType (also placed in `resultType`).
+ * — see `IrLowerResolver.resolveClass`. The result has the field's IrType.
  */
 export interface IrInstrClassGet extends IrInstrBase {
   readonly kind: "class.get";
   readonly value: IrValueId;
   readonly fieldName: string;
+  /** (#10899) Nothing writes the field once the instance is there (`passes/steady-fields.ts`). */
+  readonly isSteady?: true;
 }
 
 /**

@@ -16,6 +16,17 @@ export function rewriteBuffer(buffer: readonly IrInstr[], rewrite: RewriteInstr)
   return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
 }
 
+/** `fn` with each of its buffers rewritten, nested ones before those around them; the same one where all stay. */
+export function withBuffers(fn: IrFunction, rewrite: (buffer: readonly IrInstr[]) => readonly IrInstr[]): IrFunction {
+  const inside = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+    rewrite(mapArray(buffer, (instr) => mapNestedBuffers(instr, inside)));
+  const blocks = mapArray(fn.blocks, (block) => {
+    const instrs = inside(block.instrs);
+    return instrs === block.instrs ? block : { ...block, instrs };
+  });
+  return blocks === fn.blocks ? fn : { ...fn, blocks };
+}
+
 /** The blocks of a function rewritten; the same ones where every instruction stays. */
 export const rewriteBlocks = ({ blocks }: IrFunction, rewrite: RewriteInstr): readonly IrBlock[] =>
   mapArray(blocks, (block) => {
