@@ -174,14 +174,14 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__dict__") return dictOf(object.cells);
       if (name === "__annotate__" && object !== run.object) return annotationProvider(run, object);
       if (name === "__annotations__" && object !== run.object) return classAnnotations(run, object, at);
-      if (name === "__bases__")
-        return tuple(
-          object.bases.length
-            ? object.bases.map((base) => base.builtin ?? base)
-            : object === run.object
-              ? []
-              : [run.object],
-        );
+      if (name === "__bases__" || name === "__base__") {
+        const bases = object.bases.length
+          ? object.bases.map((base) => base.builtin ?? base)
+          : object === run.object
+            ? []
+            : [run.object];
+        return name === "__bases__" ? tuple(bases) : (bases[0] ?? NONE);
+      }
       if (name === "__abstractmethods__") return object.cells.get(name);
       const found =
         object.find(name) ??
