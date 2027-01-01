@@ -38,6 +38,7 @@ import {
   type Range,
   type Scalar,
   sliceParts,
+  str,
   tuple,
   typeName,
   type Value,
@@ -631,7 +632,8 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (!own && value.kind === "instance" && value.sequenceValue) return lengthOf(run, value.sequenceValue, at);
     }
   }
-  return raise("TypeError", `object of type '${typeName(value)}' has no len()`, at);
+  const message = str(`object of type '${typeName(value)}' has no len()`);
+  return run.raiseText("TypeError", message, at, { args: [message] });
 }
 
 function rangeLength(run: Evaluator, range: Range, at: Node): Scalar {

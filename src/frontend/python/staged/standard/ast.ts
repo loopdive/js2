@@ -59,6 +59,7 @@ export function syntaxTree(
   const { body } = compileSource(run, text, filename, mode, at, flags, ends);
   const offset = byteOffset(text);
   function end(e: Expression): PythonPosition | undefined {
+    if (e.kind === "comprehension") return e.end;
     const known = endOf(e);
     if (known) return known;
     if ("operand" in e) return end(e.operand);
@@ -121,6 +122,18 @@ export function syntaxTree(
           new ListObject(e.entries.map((pair) => optional(pair.key))),
           many(e.entries.map((pair) => pair.value)),
         );
+      case "comprehension": {
+        const clauses = new ListObject(
+          e.clauses.map(({ target, iterable, conditions, isAsync }) =>
+            make("comprehension", expr(target, true), expr(iterable), many(conditions), int(isAsync ? 1 : 0)),
+          ),
+        );
+        if (e.key) return make("DictComp", expr(e.key), expr(e.element), clauses);
+        const kind = e.result === "list" ? "ListComp" : e.result === "set" ? "SetComp" : "GeneratorExp";
+        return make(kind, expr(e.element), clauses);
+      }
+      case "await":
+        return make("Await", expr(e.operand));
       case "starred":
         return make("Starred", expr(e.value, store), ctx());
       case "named":

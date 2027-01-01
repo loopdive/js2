@@ -139,14 +139,51 @@ print("done")
       "released [1, 2]\ndel\ndone\n",
     );
   });
-  it("refuses a disconnected cycle and a suspended loop with hidden references", () => {
+  it("releases an unrelated object while a list iterator is suspended", async () => {
+    await check(
+      `class X:
+    def __del__(self): print("released")
+x = X()
+def gen():
+    for item in [0]:
+        yield
+it = gen()
+next(it)
+del x
+print("after")
+`,
+      "released\nafter\n",
+    );
+  });
+  it("keeps the unseen items of a suspended iterator until close", async () => {
+    await check(
+      `events=[]
+class X:
+    def __init__(self, value): self.value=value
+    def __del__(self): events.append(self.value)
+def gen():
+    for item in [0,held]:
+        yield
+x=X("free")
+held=X("held")
+it=gen()
+next(it)
+del x, held
+print(events)
+it.close()
+print(events)
+`,
+      "['free']\n['free', 'held']\n",
+    );
+  });
+  it("refuses a disconnected cycle and a suspended loop with an opaque iterator", () => {
     const make = "class X:\n    def __del__(self): pass\nx=X()\n";
     expect(() => compile(make + "x.link=x\ndel x")).toThrow(/finalizer lifetime/);
     expect(() =>
       compile(
         make +
           `def gen():
-    for item in [0]:
+    for item in map(str, [0]):
         yield
 it = gen()
 next(it)

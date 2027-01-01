@@ -37,6 +37,46 @@ class ReferenceType:
 
 ref = ReferenceType
 
+def _target(proxy):
+    value = _staged.weak_target(proxy)
+    if value is None:
+        raise ReferenceError("weakly-referenced object no longer exists")
+    return value
+
+class ProxyType:
+    __slots__ = ()
+    __hash__ = None
+    def __getattr__(self, name):
+        return getattr(_target(self), name)
+    def __iter__(self):
+        return iter(_target(self))
+    def __next__(self):
+        return next(_target(self))
+    def __bool__(self):
+        return bool(_target(self))
+    def __len__(self):
+        return len(_target(self))
+    def __getitem__(self, key):
+        return _target(self)[key]
+    def __str__(self):
+        return str(_target(self))
+    def __eq__(self, other):
+        return _target(self) == other
+
+class CallableProxyType(ProxyType):
+    __slots__ = ()
+    def __call__(self, /, *args, **kwargs):
+        return _target(self)(*args, **kwargs)
+
+ProxyTypes = (ProxyType, CallableProxyType)
+
+def proxy(object, callback=None, /):
+    cls = CallableProxyType if callable(object) else ProxyType
+    result = _staged.weak_reference(cls, object, callback)
+    if result is None:
+        raise TypeError(f"cannot create weak reference to '{type(object).__name__}' object")
+    return result
+
 class _WeakMapping:
     def __init__(self, other=None):
         self._entries = {}

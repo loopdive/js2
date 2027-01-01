@@ -541,10 +541,6 @@ export interface Builtin {
 export class ModuleObject {
   readonly kind = "module";
   private namespace?: DictObject;
-  /** A missing export is known to be absent in these namespaces. */
-  get hasKnownExports(): boolean {
-    return this.origin === "program" || this.name === "_stat";
-  }
   get dict(): DictObject {
     return (this.namespace ??= new DictObject("dict", this.cells));
   }
@@ -554,7 +550,17 @@ export class ModuleObject {
     /** Of a module that nobody has, the first use of a name is refused. */
     readonly origin: "program" | "library" | "absent",
     readonly fileName = "unknown location",
+    /** A missing export is known to be absent in complete namespaces. */
+    readonly hasKnownExports = origin === "program",
   ) {}
+}
+
+export function extensionModule(name: string, doc: string): ModuleObject {
+  const cells = new Cells([
+    ["__name__", str(name)],
+    ["__doc__", str(doc)],
+  ]);
+  return new ModuleObject(name, cells, "library", undefined, true);
 }
 
 export interface GenericAlias {

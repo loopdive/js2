@@ -23,6 +23,7 @@ import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
 import { marshalModule } from "./standard/marshal.js";
+import { bisectModule } from "./standard/bisect.js";
 import { statModule } from "./standard/stat.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
@@ -106,6 +107,7 @@ const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
   ["gc", gcModule],
   ["unicodedata", () => unicodeModule()],
   ["marshal", marshalModule],
+  ["_bisect", bisectModule],
   ["_stat", statModule],
 ]);
 

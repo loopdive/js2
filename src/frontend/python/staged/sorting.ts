@@ -62,7 +62,7 @@ function closedKey(expr: Expression, parameter: string): boolean {
   }
 }
 
-function keyExpression(run: Evaluator, key: Value, sequence: Sequence, at: Node): Expression | undefined {
+export function keyExpression(run: Evaluator, key: Value, sequence: Sequence, at: Node): Expression | undefined {
   const { residual } = run;
   const unary = (name: string, body: Expression) =>
     residual.make({
