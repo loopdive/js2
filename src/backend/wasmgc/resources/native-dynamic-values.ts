@@ -308,6 +308,9 @@ export function reserveNativeDynamicValueResources(
   return pack;
 }
 
+// Only the undefined singleton uses AnyValue here. The profiled and general tests must agree.
+export const preparedTruthLayout = { undefinedOnly: true, schedule: "boolean-first" } as const;
+
 /**
  * `closureRoot` is the source closures' wrapper root, when the program has a closure; (#7732) `bigints` the realm's
  * BigInt carriers, which strict equality's BigInt arm and ToBoolean read. The reserved ordinary object root
@@ -397,9 +400,8 @@ export function fillNativeDynamicValueResources(
       pack.toBoolean,
       buildToBooleanDefinition({
         anyValueTypeIdx: values.types.anyValue.typeIndex,
-        undefinedOnly: true,
+        ...preparedTruthLayout,
         ordinaryObjectTypeIdx: ordinaryObject && tx.physicalIndex(ordinaryObject),
-        schedule: "boolean-first",
         boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
         boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
         bigIntTypeIdx: bigIntArms?.type.typeIndex,
