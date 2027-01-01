@@ -14,12 +14,14 @@ export type SealedIdentity = Pick<
   "unitIdByDeclaration" | "classInitializersByDeclaration" | "moduleInitUnitIdBySourceFile" | "inventory"
 >;
 
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-export const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: SealedIdentity,
-): IrUnitId =>
-  ts.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
+/**
+ * The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own, (#10754) or that of
+ * the code around a class expression.
+ */
+export const unitOfCode = (code: ts.Node, identity: SealedIdentity): IrUnitId =>
+  ts.isClassLike(code)
+    ? (identity.classInitializersByDeclaration.get(code)?.instance ?? unitAround(code.parent, identity))
+    : identity.unitIdByDeclaration.get(code)!;
 
 /** The unit of the constructor, or the one around the literal. */
 export const unitOfMaker =
@@ -28,6 +30,24 @@ export const unitOfMaker =
     const own = isLiteral ? undefined : codeOf(declaration);
     return own ? unitOfCode(own, identity) : unitAround(declaration, identity);
   };
+
+/** A unit, and a number that tells apart what belongs to it. */
+export interface UnitPlace {
+  readonly unitId: IrUnitId;
+  readonly ordinal: number;
+}
+
+/** The unit of each, and which one there it is. (#10754) The classes of several expressions can belong to one unit. */
+export function placesInUnits<T>(all: Iterable<T>, unitOf: (each: T) => IrUnitId): ReadonlyMap<T, UnitPlace> {
+  const counts = new Map<IrUnitId, number>();
+  const placeOf = (each: T): UnitPlace => {
+    const unitId = unitOf(each);
+    const ordinal = counts.get(unitId) ?? 0;
+    counts.set(unitId, ordinal + 1);
+    return { unitId, ordinal };
+  };
+  return new Map([...all].map((each) => [each, placeOf(each)]));
+}
 
 /** The unit of the innermost code that has `node` in it. */
 export function unitAround(node: ts.Node, identity: SealedIdentity): IrUnitId {

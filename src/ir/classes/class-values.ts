@@ -159,8 +159,8 @@ export interface ClassValueHost
     Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
   /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
   memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
-  /** (#8329) A host over a scope of its own, inside this one. */
-  classScope(): ClassValueHost;
+  /** (#8329) A host over a scope of its own, inside this one, without the outer binding `hidden`. */
+  classScope(hidden?: string): ClassValueHost;
   /** (#8329) Binds `name` in scope to `value`, a cell of a dynamic value or (#8336) an instance initializer. */
   bindLocal(name: string, value: IrValueId): void;
   /** (#8336) The closure of an initializer of a nested class over the bindings in scope, as a callable. */
@@ -169,7 +169,7 @@ export interface ClassValueHost
     ClassValueResolver &
     LaneResolver &
     Pick<ModuleInitResolver, "declarationHome"> &
-    Pick<IrFromAstResolver, "siteHome">;
+    Pick<IrFromAstResolver, "siteHome" | "oneRunHome">;
 }
 
 /**
@@ -223,11 +223,14 @@ function instanceInitializer(cx: ClassValueHost, node: ts.ClassLikeDeclaration):
 
 /**
  * The class's value (ClassDefinitionEvaluation, §15.7.14). (#8329) A class expression's name is bound in a scope of
- * the class's own (steps 2–4), initialized with the value.
+ * the class's own (steps 2–4), initialized with the value. (#10754) Or it has a global (`names-of-one-run.ts`).
  */
 export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
   if (!ts.isClassExpression(node) || !node.name) return defineClass(cx, node, name);
-  return defineNamedClass(cx.classScope(), node, name);
+  const { text } = node.name;
+  const home = cx.resolver?.oneRunHome?.(text, node);
+  if (!home) return defineNamedClass(cx.classScope(), node, name);
+  return defineClass(cx.classScope(text), node, name, (value) => cx.builder.emitGlobalSet(home.globalRef, value));
 }
 
 /**
