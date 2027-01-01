@@ -147,6 +147,8 @@ function finishClass(
     if (!isLibrary && /^__\w+__$/.test(name) && !SPECIAL_NAMES.has(name))
       refuse(`${name} in a class is not supported`, at);
   }
+  // A class without a docstring masks its base's __doc__ on instances too.
+  if (!type.cells.has("__doc__")) type.cells.set("__doc__", NONE);
   if (type.cells.has("__eq__") && !type.cells.has("__hash__")) type.cells.set("__hash__", NONE);
   const slots = type.cells.get("__slots__");
   if (slots) installSlots(run, type, slots, at);

@@ -74,7 +74,7 @@ export function ofFunction(run: Evaluator, fn: FunctionObject, name: string, at:
     case "__defaults__":
       return fn.positionalDefaults;
     case "__module__":
-      return fn.properties.get(name) ?? scope.module.cells.get("__name__");
+      return fn.properties.get(name);
     case "__name__":
       return fn.properties.get(name) ?? str(fn.name);
     case "__qualname__":

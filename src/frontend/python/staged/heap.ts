@@ -7,8 +7,8 @@ interface Write {
   readonly cells: Cells;
   readonly name: string;
   readonly before: Stored | undefined;
-  /** All values before a deletion: their order is that of a dict. */
-  readonly all?: readonly (readonly [string, Stored])[];
+  /** A deletion needs only its original index. A permutation needs the original keys. */
+  readonly order?: number | readonly string[];
 }
 
 export interface Change extends Write {
@@ -47,7 +47,9 @@ export class Heap {
   }
 
   delete(cells: Cells, name: string, ordered = true): void {
-    this.writes.push({ cells, name, before: cells.peek(name), all: ordered ? [...cells] : undefined });
+    const before = cells.peek(name);
+    if (!before) return;
+    this.writes.push({ cells, name, before, order: ordered ? indexOfKey(cells, name) : undefined });
     cells.delete(name);
   }
 
@@ -61,18 +63,19 @@ export class Heap {
 
   /** Give a dict's keys the order of `names`. */
   reorder(cells: Cells, names: readonly string[]): void {
-    const all = [...cells];
-    if (all.every(([name], index) => name === names[index])) return;
-    this.writes.push({ cells, name: "", before: undefined, all });
-    const values = new Map(all);
-    cells.clear();
-    for (const name of names) store(cells, name, values.get(name)!);
+    const order = [...cells.keys()];
+    if (order.every((name, index) => name === names[index])) return;
+    this.writes.push({ cells, name: "", before: undefined, order });
+    arrange(cells, names);
   }
 
   /** Whether the keys of a dict are those that it had at `mark`, in the same order. */
   hasOrderOf(cells: Cells, { writes }: Mark): boolean {
-    const later = this.writes.slice(writes).filter((write) => write.cells === cells);
-    return later.every(({ before, all }) => before && !all);
+    for (let i = writes; i < this.writes.length; i++) {
+      const w = this.writes[i]!;
+      if (w.cells === cells && (!w.before || w.order !== undefined)) return false;
+    }
+    return true;
   }
 
   mark(): Mark {
@@ -108,13 +111,34 @@ export class Heap {
   }
 
   undoTo({ writes, nextObject }: Mark): void {
-    for (const { cells, name, before, all } of this.writes.splice(writes).reverse()) {
+    for (const { cells, name, before, order } of this.writes.splice(writes).reverse()) {
       if (cells.born >= nextObject) continue;
-      if (all) {
-        cells.clear();
-        for (const [each, value] of all) store(cells, each, value);
-      } else if (before) store(cells, name, before);
-      else cells.delete(name);
+      if (order !== undefined && typeof order !== "number") arrange(cells, order);
+      else if (!before) cells.delete(name);
+      else {
+        store(cells, name, before);
+        if (order !== undefined && order < cells.size - 1) {
+          const keys = [...cells.keys()];
+          keys.pop();
+          keys.splice(order, 0, name);
+          arrange(cells, keys);
+        }
+      }
     }
   }
+}
+
+function indexOfKey(cells: Cells, name: string): number {
+  let index = 0;
+  for (const key of cells.keys()) {
+    if (key === name) break;
+    index++;
+  }
+  return index;
+}
+
+function arrange(cells: Cells, names: readonly string[]): void {
+  const values = new Map(cells);
+  cells.clear();
+  for (const name of names) store(cells, name, values.get(name)!);
 }
