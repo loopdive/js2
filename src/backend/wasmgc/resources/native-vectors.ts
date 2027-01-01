@@ -9,9 +9,9 @@ import {
   elementOfCallable,
   VECTOR_CALLABLE_ELEMENTS,
   vectorElementOf,
-  type VectorCallable,
   type VectorCallableElement,
 } from "../../../ir/runtime/vector-callables.js";
+import type { VectorCallable, VectorHelper } from "../../../ir/runtime/contracts/manifest.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { HOLE_F64_BITS, NO_WORD } from "../../../shared/contracts/f64-value-markers.js";
@@ -32,6 +32,7 @@ import {
   createVectorCarrierType,
 } from "../../../runtime/wasmgc/values/vector-grow-store.js";
 import {
+  filledVectorBody,
   type VectorTypeIndices,
   vectorAppendBody,
   vectorFillBody,
@@ -303,38 +304,29 @@ export function fillNativeVectorHelper(
   transaction.fillFunction(helper.function, helperBody(callable, types, tagIndex));
 }
 
+/** What a store behind the end leaves in the places before it. */
+const gapFillOf = (element: VectorCallableElement) =>
+  element === "f64"
+    ? ({ kind: "f64-hole", bits: HOLE_F64_BITS } as const)
+    : element === "i32"
+      ? ({ kind: "word", value: NO_WORD } as const)
+      : ({ kind: "default" } as const);
+
 function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptionTagIndex: number): NeutralFunction {
-  switch (callable) {
-    case "elem-set.f64":
-      return buildVectorGrowStoreBody({
-        ...types,
-        exceptionTagIndex,
-        gapFill: { kind: "f64-hole", bits: HOLE_F64_BITS },
-      });
-    case "elem-set.externref":
-    case "elem-set.instance":
-      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "default" } });
-    case "elem-set.i32":
-      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "word", value: NO_WORD } });
-    case "append.f64":
+  switch (callable.split(".")[0] as VectorHelper) {
+    case "elem-set":
+      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: gapFillOf(elementOfCallable(callable)) });
+    case "append":
       return vectorAppendBody(types);
-    case "slice.f64":
-    case "slice.i32":
-    case "slice.externref":
-    case "slice.instance":
+    case "slice":
       return vectorSliceBody(types);
-    case "fill.f64":
-    case "fill.i32":
-    case "fill.externref":
-    case "fill.instance":
+    case "fill":
       return vectorFillBody(types);
-    case "new-typed.i8":
-    case "new-typed.i16":
-    case "new-typed.i32":
-    case "new-typed.f32":
-    case "new-typed.f64":
+    case "new-filled":
+      return filledVectorBody(types);
+    case "new-typed":
       return typedVectorBody(types);
-    case "reverse.f64":
+    case "reverse":
       return vectorReverseBody(types, { kind: "f64" });
   }
 }

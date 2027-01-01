@@ -86,6 +86,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 import { changedPaths, conflictChecker, firstConflict, reportConflict, sharedFiles } from "./lib/queue-conflicts.mjs";
 import { priorityFirst, priorityGate } from "./lib/queue-priority.mjs";
 
@@ -462,25 +463,30 @@ function ghMaybe(args) {
     };
   }
 }
-function graphql(query, vars = {}) {
+function graphql(query, vars = {}, run = gh) {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [k, v] of Object.entries(vars)) args.push("-f", `${k}=${v}`); // -f = raw string field
-  return JSON.parse(gh(args));
+  return JSON.parse(run(args));
 }
 
 /**
  * (#8465) Every node of a GraphQL connection. `queryPage` gets the page arguments and returns the connection, which
  * must select `pageInfo { hasNextPage endCursor }`: GitHub serves at most 100 nodes per page and does not say so.
  */
-export function connectionNodes(queryPage) {
+export function connectionNodes(queryPage, size = 100) {
   const nodes = [];
-  let page = "first:100";
-  while (page) {
+  const seen = new Set();
+  const first = `first:${size}`;
+  let page = first;
+  for (;;) {
     const { nodes: found = [], pageInfo } = queryPage(page) ?? {};
     nodes.push(...found);
-    page = pageInfo?.hasNextPage ? `first:100,after:"${pageInfo.endCursor}"` : null;
+    if (!pageInfo?.hasNextPage) return nodes;
+    const cursor = pageInfo.endCursor;
+    assert(typeof cursor === "string" && cursor && !seen.has(cursor), "missing or repeated GraphQL cursor");
+    seen.add(cursor);
+    page = `${first},after:${JSON.stringify(cursor)}`;
   }
-  return nodes;
 }
 
 /**
@@ -699,29 +705,36 @@ export function enqueueMutationVariables(pullRequestId, expectedHeadOid) {
   return { id: pullRequestId, expectedHeadOid };
 }
 
-// `gh pr list` returns the NEWEST PRs up to `--limit`, so a limit below the open count hides the oldest for good (#8465).
-const OPEN_PR_LIMIT = "1000";
-
-export function openPrs(run = gh) {
-  return JSON.parse(
-    run([
-      "pr",
-      "list",
-      "--repo",
-      REPO,
-      "--state",
-      "open",
-      "--limit",
-      OPEN_PR_LIMIT,
-      "--json",
-      // author.login + headRepositoryOwner.login feed the #2550 fork-allowlist
-      // layer of the author-trust gate (both fields ARE supported by gh 2.23's
-      // `pr list --json`, unlike authorAssociation which needs GraphQL).
-      // (#4094) `mergeable` added: conflicting-ness now comes from this field,
-      // never from the stale `mergeStateStatus` summary.
-      "number,mergeStateStatus,mergeable,isDraft,labels,id,title,headRefName,headRefOid,baseRefName,author,headRepositoryOwner",
-    ]),
-  );
+// #10981: requesting merge state for a full page repeatedly hit HTTP 502. Retry only
+// the failed read, before the sweep processes any PR. Never retry a mutation here.
+export function openPrs(options) {
+  const read = (args) => ghWithRetry(args, options);
+  return connectionNodes((page) => {
+    const query = `query($owner:String!,$name:String!) {
+      repository(owner:$owner,name:$name) {
+        pullRequests(${page},states:OPEN,orderBy:{field:CREATED_AT,direction:DESC}) {
+          nodes {
+            number mergeStateStatus mergeable isDraft id title headRefName headRefOid baseRefName
+            author { __typename login } headRepositoryOwner { login }
+            labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }`;
+    const result = graphql(query, { owner: OWNER, name: NAME }, read);
+    const { nodes, pageInfo } = result.data.repository.pullRequests;
+    assert(
+      !result.errors?.length && Array.isArray(nodes) && typeof pageInfo?.hasNextPage === "boolean",
+      "incomplete open PR page",
+    );
+    return { nodes, pageInfo };
+  }, 25).map(({ author, labels, ...pr }) => {
+    // Match `gh pr list` for the trust gate's fallback login. The primary authorAssociations read stays raw.
+    const login = author?.__typename === "Bot" ? `app/${author.login}` : author?.login;
+    assert(Array.isArray(labels?.nodes) && labels.pageInfo?.hasNextPage === false, "incomplete open PR labels");
+    return { ...pr, author: author && { login }, labels: labels.nodes };
+  });
 }
 
 function freshPrForEnqueue(number) {

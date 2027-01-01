@@ -19,13 +19,22 @@ interface Pattern {
 /** What a search may take, as some patterns try every way to split a text. */
 const MOST_STEPS = 100_000;
 
+/** The pattern, where the engine that runs the compiler has its syntax: js2 knows more, as `\z`. */
+function patternOf(source: string, flags: string): RegExp | undefined {
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return undefined;
+  }
+}
+
 /** What the engine finds, or undefined where that is not asked: it does not know the pattern, or may search for long. */
 function found(source: string, flags: string, text: string): RegExpExecArray | null | undefined {
   // One that goes on where it ended before finds something else each time.
   if (/[gy]/.test(flags) || staticRegExpPairSyntaxError(source, flags) !== null) return undefined;
   const build = compileStaticRegExpPair(source, flags);
   const isSoonDone = "program" in build && isSoonSearched(build.program, text, MOST_STEPS);
-  return isSoonDone ? new RegExp(source, flags).exec(text) : undefined;
+  return isSoonDone ? patternOf(source, flags)?.exec(text) : undefined;
 }
 
 export class Patterns {
@@ -81,11 +90,8 @@ export class Patterns {
   /** `self.source`. */
   sourceOf(self: Known): Known {
     const sourceOf = (source: string, flags: string): Known => {
-      try {
-        return this.machine.leadingKeys.made(new RegExp(source, flags).source);
-      } catch {
-        return STRING;
-      }
+      const pattern = patternOf(source, flags);
+      return pattern ? this.machine.leadingKeys.made(pattern.source) : STRING;
     };
     return this.#each(self, only(exactly("")), sourceOf) ?? STRING;
   }

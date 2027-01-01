@@ -18,7 +18,7 @@ import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
 import { Evaluator, type Live, type LoopMemory, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
-import { packageOf, parentOf } from "./imports.js";
+import { moduleLocation, packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
@@ -93,6 +93,7 @@ interface Setting {
   readonly find: FindModule;
   readonly accelerator?: Accelerator;
   readonly findForeign?: FindForeign;
+  readonly textFiles?: ReadonlyMap<string, string>;
   /** The code runs for good while it is evaluated, and leaves no program. */
   readonly live?: Live;
   readonly hasLaterLists?: boolean;
@@ -109,6 +110,7 @@ const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
 ]);
 
 export function evaluation({
+  textFiles,
   find,
   accelerator,
   findForeign,
@@ -122,6 +124,8 @@ export function evaluation({
   const imports = new FrozenImports();
   const sources = new Map<string, string>();
 
+  for (const [path, text] of textFiles ?? []) sources.set(path.replace(/^\//, ""), text);
+
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const packageName = packageOf(name === "__main__" ? "" : name, fileName);
     const cells: Cells = new Cells([
@@ -130,9 +134,7 @@ export function evaluation({
     ]);
     if (!isLibrary && run.builtinNamespace)
       cells.set("__builtins__", name === "__main__" ? run.builtinNamespace : run.builtinNamespace.dict);
-    // Supplied files live under the virtual root. Their paths survive chdir.
-    if (!isLibrary && fileName && !fileName.startsWith("<"))
-      cells.set("__file__", str(fileName.startsWith("/") ? fileName : "/" + fileName));
+    if (!isLibrary) moduleLocation(cells, fileName, name === packageName);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", fileName);
     return { module, scope: new FileScope(cells, fileName, isLibrary, packageName, module) };
   };
@@ -290,8 +292,9 @@ export function residualProgram(
   find: FindModule,
   accelerator?: Accelerator,
   findForeign?: FindForeign,
+  textFiles?: ReadonlyMap<string, string>,
 ): ResidualProgram {
-  const setting = { find, accelerator, findForeign };
+  const setting = { find, accelerator, findForeign, textFiles };
   try {
     return evaluatedWith(main, { ...setting, hasLaterLists: true });
   } catch (error) {

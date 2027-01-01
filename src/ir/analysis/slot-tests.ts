@@ -105,6 +105,15 @@ function testsOfComparison(instr: IrInstrBinary, holds: boolean, defs: Definitio
   ].filter((test): test is SlotTest => "slot" in test);
 }
 
+/** (#10028) How many elements a vector or a text has, an i32 below 2^31. The length of a text comes as a number. */
+export function isLength(value: IrValueId, defs: DefinitionOf): boolean {
+  const def = defs.get(value);
+  return (
+    def?.kind === "vec.len" ||
+    (def?.kind === "unary" && def.op === "i32.trunc_sat_f64_s" && defs.get(def.rand)?.kind === "string.len")
+  );
+}
+
 /**
  * (#9479) An index below a length: the i32 is the number without its fraction, and that is below the length too. The i32 of
  * NaN is 0, which can be below it as well.
@@ -113,7 +122,7 @@ function testsBelowLength({ lhs: index, rhs: length, result }: IrInstrBinary, de
   const conversion = defs.get(index);
   if (conversion?.kind !== "unary" || conversion.op !== "i32.trunc_sat_f64_s") return [];
   const read = defs.get(conversion.rand);
-  if (read?.kind !== "slot.read" || defs.get(length)?.kind !== "vec.len") return [];
+  if (read?.kind !== "slot.read" || !isLength(length, defs)) return [];
   const tested = { slot: read.slotIndex, reads: [read.result!], power: 1 } as const;
   return [{ ...tested, comparison: result!, relation: "lt", bound: length, excludesNaN: false }];
 }

@@ -56,6 +56,7 @@ harness and file list. Record failures as well as improvements.
 - Keep changes focused.
 - Add regression tests for bug fixes where practical.
 - Slim down and modularize the code your change touches, without regressions in functionality or performance.
+- Prefer one general rule, implemented once, over a special case for each situation. A review checks this before the merge, and a solution that is too specific is generalized first.
 - Do not mix cleanup of code you do not otherwise touch into a compiler change.
 - Preserve the current compiler architecture and repo conventions unless the change explicitly aims to refactor them.
 

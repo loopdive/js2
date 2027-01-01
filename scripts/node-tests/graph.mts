@@ -25,7 +25,7 @@ import {
 import { importedFile, importsCreator, type ImportLink, modulesOnNodeLibrary } from "../node-lib/es-modules.mts";
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
 import { provides, unknownOfProcess } from "../node-lib/program.mts";
-import { startupOptions } from "../node-lib/startup-options.mts";
+import { STREAM_ITER, type StartupOptions, startupOptions } from "../node-lib/startup-options.mts";
 import { fixturesOf, givenFiles } from "./given-files.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
 import { lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedInProgram } from "./unverified.mts";
@@ -73,6 +73,8 @@ function nodeFilename(specifier: string, file: string, root: string): string | u
   }
 }
 
+const iteratorModules = new Set(["stream/iter", "zlib/iter"]);
+
 /** A Node module's name without its scheme; a missing file keeps its specifier. */
 const moduleName = (specifier: string): string => specifier.replace(/^node:/, "");
 
@@ -117,7 +119,7 @@ function collectRequests(
   root: string,
   library: NodeLibrary,
   resolver: ModuleResolver,
-  exposesInternals: boolean,
+  { values }: StartupOptions,
 ) {
   const missing: Absent = new Map();
   const conditional: Absent = new Map();
@@ -131,8 +133,18 @@ function collectRequests(
   const sloppy = new Set<string>();
   const imports = new Set<string>();
   const vmRequests = new Map<ts.SourceFile, ((linked: boolean) => void)[]>();
-  const isBuiltin = (specifier: string): boolean =>
-    isNodeModule(specifier) || (exposesInternals && specifier.startsWith("internal/"));
+  // The host running the compiler can have different flags from this test.
+  const isPublic = (name: string): boolean =>
+    iteratorModules.has(moduleName(name)) ? values[STREAM_ITER] === true : isNodeModule(name);
+  const isInternal = (name: string): boolean => values["--expose-internals"] === true && name.startsWith("internal/");
+  const requestedFile = (name: string, file: string, required: boolean) => {
+    if (name === COMPUTED_SPECIFIER) return;
+    // The compiler excludes entire packages named after builtins (stream, zlib).
+    // For disabled subpaths Node may still find an ordinary local package.
+    if (required && iteratorModules.has(name)) return isPublic(name) ? undefined : nodeFilename(name, file, root);
+    const target = resolver.resolve(name, file);
+    if (target?.startsWith(root + sep) && (!required || nodeFilename(name, file, root) === target)) return target;
+  };
   let usesNode = false;
   const follow = (
     { specifier, required, declaration, vmSource }: ModuleReference,
@@ -143,13 +155,9 @@ function collectRequests(
       if (declaration) modules.get(file)!.push({ declaration, target });
       else if (required) files.get(file)!.set(specifier, target);
     };
-    const target = declaration
-      ? importedFile(file, specifier)
-      : specifier === COMPUTED_SPECIFIER
-        ? null
-        : resolver.resolve(specifier, file);
+    const target = declaration ? importedFile(file, specifier) : requestedFile(specifier, file, required);
     if (!declaration && !required) unverified.add(`dynamic import: ${specifier}`);
-    if (target?.startsWith(root + sep) && (!required || nodeFilename(specifier, file, root) === target)) {
+    if (target?.startsWith(root + sep)) {
       if (declaration && (target.endsWith(".json") || declaration.attributes))
         unverified.add(`unverified ES request: ${specifier}`);
       link({ file: target });
@@ -172,7 +180,7 @@ function collectRequests(
       creator ||
       (builtin !== "module" &&
         (required || declaration !== undefined) &&
-        isBuiltin(specifier) &&
+        (isPublic(specifier) || isInternal(specifier)) &&
         provides(library, builtin));
     if (declaration?.attributes) unverified.add(`import attributes on ${specifier}`);
     if (provided) {
@@ -190,7 +198,7 @@ function collectRequests(
     const facts = sourceFacts(file, readFileSync(file, "utf8"), fixturesOf(root));
     // Fill these first. A real require of the same name replaces the path with a loadable target.
     for (const name of facts.lookups) {
-      const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
+      const builtin = isPublic(name) || (isInternal(name) && library.ids().includes(name));
       const pathOnly = builtin ? name : nodeFilename(name, file, root);
       if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
       else resolved.set(name, { pathOnly });
@@ -248,7 +256,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
     root,
     library,
     resolver,
-    startup.values["--expose-internals"] === true,
+    startup,
   );
   if (plain) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
   for (const flag of unsupported) unverified.add(`unsupported Node argument: ${flag}`);

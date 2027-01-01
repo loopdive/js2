@@ -39,6 +39,8 @@ const KEYS: Record<string, string> = {
 };
 /** Programs in which the analysis must not tell. */
 const UNTOLD: readonly string[] = [
+  // Syntax that js2 knows, and not each engine that runs it.
+  "function f(k){return o[k]} f(/a\\z/u.exec('a')[0])",
   "function f(k){return o[k]} f('a'.concat(...[1,2]))",
   "function f(k){return o[k]} f('a'.concat(1))",
   `function f(k){return o[k]} ${names(9)}`,

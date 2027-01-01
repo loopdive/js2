@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions at compile time. */
+import { isConstant } from "../constant-expressions.js";
+import { requireKnownIdentity } from "./identity.js";
 import { deprecate } from "./standard/warnings.js";
 import { localNamespace } from "./closures.js";
 import { executeSource } from "./dynamic-source.js";
@@ -16,6 +18,7 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { enter, keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
+import { lettersOf } from "./indices.js";
 import { itemOf } from "./items.js";
 import { literalOrder } from "./set-order.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
@@ -43,7 +46,6 @@ import {
   str,
   tuple,
   type Tuple,
-  isSame,
   typeName,
   type Value,
 } from "./values.js";
@@ -75,7 +77,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   none: () => NONE,
   ellipsis: (run) => run.builtins.get("Ellipsis")!,
   bytes: (_, __, { value }) => bytes(value),
-  str: (_, __, { value }) => str(value),
+  str: (run, scope, { value }) => run.identities.literal(scope.module, value),
   name: (run, scope, at) => {
     if (at instanceof Captured) return at.value;
     const local = scope.find(at.name, at);
@@ -179,8 +181,15 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       typeName(value) === "float" ? undefined : calculated(run.residual, "-", int(-1), value, at),
     ),
   not: (run, scope, { operand }) => negation(run, truthOf(run, scope, operand)),
-  arithmetic: (run, scope, at) =>
-    operated(run, at.operator, evaluate(run, scope, at.left), evaluate(run, scope, at.right), at),
+  arithmetic: (run, scope, at) => {
+    const value = operated(run, at.operator, evaluate(run, scope, at.left), evaluate(run, scope, at.right), at);
+    return value.kind === "str" &&
+      isConstant(at) &&
+      // CPython flowgraph.c limits folded repetitions to 4096 code points.
+      (at.operator === "+" || (at.operator === "*" && lettersOf(value).length <= 4096))
+      ? run.identities.literal(scope.module, value.value)
+      : value;
+  },
   and: (run, scope, at) => {
     const left = evaluate(run, scope, at.left);
     return chosen(
@@ -311,18 +320,6 @@ function itemComparison(left: Expression, right: Expression): left is Expression
       return operand.kind === "name" && other?.kind === "name" && operand.name === other.name;
     })
   );
-}
-
-/** Python has one object for each of these numbers. */
-const isSmall = (value: number): boolean => value >= -5 && value <= 256;
-
-/** For the library, `is` asks what surely is the same at compile time. In a program it has Python's meaning. */
-function requireKnownIdentity(left: Value, right: Value, at: Node): void {
-  const isLater = left.kind === "dynamic" || right.kind === "dynamic";
-  const isShared = ["none", "bool", "ellipsis"].includes(left.kind) || (left.kind === "int" && isSmall(left.value));
-  const isCopy = left !== right && !isShared && isSame(left, right);
-  if (isCopy || (isLater && typeName(left) === typeName(right) && !isSame(left, right)))
-    refuse("whether these are the same object is not supported", at);
 }
 
 export function evaluate(run: Evaluator, scope: Scope, expression: Expression, discard = false): Value {

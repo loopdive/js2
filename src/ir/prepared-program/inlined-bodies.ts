@@ -5,6 +5,7 @@
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitKind } from "../../shared/contracts/ir-unit-inventory.js";
+import { isVersionRole } from "../../shared/contracts/identity-values.js";
 import { rememberedByFunction } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -36,8 +37,8 @@ function candidatesOf(input: PreparedIrProgramProducerInput, exported: ReadonlyS
   );
   for (const { id, kind, sourceId } of input.inventory.allUnits)
     if (NAMED_BY_CALLS.has(kind) && sources.has(sourceId)) candidates.add(id);
-  // (#10795) Only direct calls name the body that they run.
-  for (const { id, role } of input.derivedUnits) if (role === "sealed-body") candidates.add(id);
+  // (#10795) Only direct calls name the body that they run, and so it is with a version.
+  for (const { id, role } of input.derivedUnits) if (role === "sealed-body" || isVersionRole(role)) candidates.add(id);
   if (exported.size && input.abi.entries) {
     for (const { id, intent } of input.abi.entries()) {
       if (intent.kind !== "callable" || !exported.has(id)) continue;

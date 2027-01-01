@@ -23,7 +23,7 @@ import { get, i32, op, trapIf } from "./emit.js";
  * `string-length` is the length of a `JSString`, whose top bit says that the characters are 16 bits wide.
  * `string-start` is the start of a slice: a number of characters in the program, of bytes in memory.
  */
-type Storage = "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "string-length" | "string-start";
+type Storage = keyof typeof ACCESS;
 export interface FieldLayout {
   readonly offset: number;
   readonly storage: Storage;
@@ -52,16 +52,23 @@ export interface SequenceLayout {
 /** The most bytes of elements: `__alloc` takes less than 2 GiB. */
 const MAX_ELEMENT_BYTES = 0x7ffffff8;
 
-const SIZES: Readonly<Record<Storage, number>> = {
-  i8: 1,
-  i16: 2,
-  i32: 4,
-  i64: 8,
-  f32: 4,
-  f64: 8,
-  "string-length": 4,
-  "string-start": 4,
-};
+const WORD = { align: 2, read: "i32.load", write: "i32.store" } as const;
+const ACCESS = {
+  i8: { align: 0, read: "i32.load8_u", write: "i32.store8" },
+  i16: { align: 1, read: "i32.load16_u", write: "i32.store16" },
+  i32: WORD,
+  i64: { align: 3, read: "i64.load", write: "i64.store" },
+  f32: { align: 2, read: "f32.load", write: "f32.store" },
+  f64: { align: 3, read: "f64.load", write: "f64.store" },
+  "string-length": {
+    ...WORD,
+    decode: () => [i32(JS_STRING_LENGTH_MASK), op("i32.and")],
+    encode: () => [i32(JS_STRING_WIDE), op("i32.or")],
+  },
+  "string-start": { ...WORD, decode: () => [i32(1), op("i32.shr_u")], encode: () => [i32(1), op("i32.shl")] },
+  i31: { ...WORD, decode: () => [op("i64.extend_i32_u")], encode: () => [op("i32.wrap_i64")] },
+} as const;
+const width = (storage: Storage) => 1 << ACCESS[storage].align;
 export const align = (offset: number, size: number): number => (offset + size - 1) & -size;
 
 /** The words of the block header, seen from the payload a reference addresses. */
@@ -109,7 +116,7 @@ export class Layouts {
 
   sequence(type: number): SequenceLayout {
     const storage = this.#storage(this.#types.sequence(type).element);
-    const elementSize = SIZES[storage];
+    const elementSize = width(storage);
     const characters = this.#types.role(type) === "string-data";
     return {
       elements: { storage, offset: characters ? JS_STRING.size : 0 },
@@ -130,7 +137,9 @@ export class Layouts {
     const { fields } = this.record(type);
     return this.#types
       .record(type)
-      .fields.flatMap(({ type }, index) => (this.#types.isReference(type) ? [{ type, at: fields[index]! }] : []));
+      .fields.flatMap(({ type }, index) =>
+        fields[index]!.storage !== "i31" && this.#types.isReference(type) ? [{ type, at: fields[index]! }] : [],
+      );
   }
 
   #plan(type: number): RecordLayout {
@@ -141,67 +150,41 @@ export class Layouts {
     const parent = parentType === undefined ? undefined : this.record(parentType);
     const placement = role && PLACEMENTS[role];
     const fields: FieldLayout[] = [...(parent?.fields ?? [])];
-    const own = this.#types.record(type).fields.slice(fields.length);
+    const declared = this.#types.record(type).fields;
+    if (fields.some((f, i) => f.storage === "i31" && declared[i]?.type.kind !== "eqref"))
+      throw new Error("linear backend: incompatible inherited i31");
+    const own = declared.slice(fields.length);
     const missing = Object.keys(placement?.at ?? {}).filter((name) => own.every((field) => field.name !== name));
     if (missing.length) throw new Error(`linear backend: a ${role} has no field ${missing.join(" and no field ")}`);
     let size = placement?.end ?? parent?.size ?? 0;
+    const small = this.#types.smallFields(type);
     for (const field of own) {
-      const storage = this.#storage(field.type);
-      const offset = align(size, SIZES[storage]);
+      const storage = small?.includes(fields.length) ? "i31" : this.#storage(field.type);
+      const offset = align(size, width(storage));
       const placed = placement?.at[field.name];
-      if (!placed) size = offset + SIZES[storage];
+      if (!placed) size = offset + width(storage);
       fields.push(placed ?? { offset, storage });
     }
     const plan = { fields, words: placement?.words ?? parent?.words ?? [] };
     if (role !== "cache") return { ...plan, size };
-    const offset = align(size, SIZES.i32);
-    return { ...plan, size: offset + SIZES.i32, link: { offset, storage: "i32" } };
+    const offset = align(size, width("i32"));
+    return { ...plan, size: offset + width("i32"), link: { offset, storage: "i32" } };
   }
 }
 
 /** `[address] -> [value]`. A negative offset addresses the block header. */
 export function load({ storage, offset }: FieldLayout): Instr[] {
   if (offset < 0) return [i32(-offset), op("i32.sub"), ...load({ storage, offset: 0 })];
-  switch (storage) {
-    case "i8":
-      return [{ op: "i32.load8_u", align: 0, offset }];
-    case "i16":
-      return [{ op: "i32.load16_u", align: 1, offset }];
-    case "i32":
-      return [{ op: "i32.load", align: 2, offset }];
-    case "f32":
-      return [{ op: "f32.load", align: 2, offset }];
-    case "i64":
-      return [{ op: "i64.load", align: 3, offset }];
-    case "f64":
-      return [{ op: "f64.load", align: 3, offset }];
-    case "string-length":
-      return [{ op: "i32.load", align: 2, offset }, i32(JS_STRING_LENGTH_MASK), op("i32.and")];
-    case "string-start":
-      return [{ op: "i32.load", align: 2, offset }, i32(1), op("i32.shr_u")];
-  }
+  const access = ACCESS[storage];
+  const value = { op: access.read, align: access.align, offset };
+  return "decode" in access ? [value, ...access.decode()] : [value];
 }
 
 /** `[address, value] -> []`, not for the block header. */
 export function store({ storage, offset }: FieldLayout): Instr[] {
-  switch (storage) {
-    case "i8":
-      return [{ op: "i32.store8", align: 0, offset }];
-    case "i16":
-      return [{ op: "i32.store16", align: 1, offset }];
-    case "i32":
-      return [{ op: "i32.store", align: 2, offset }];
-    case "f32":
-      return [{ op: "f32.store", align: 2, offset }];
-    case "i64":
-      return [{ op: "i64.store", align: 3, offset }];
-    case "f64":
-      return [{ op: "f64.store", align: 3, offset }];
-    case "string-length":
-      return [i32(JS_STRING_WIDE), op("i32.or"), { op: "i32.store", align: 2, offset }];
-    case "string-start":
-      return [i32(1), op("i32.shl"), { op: "i32.store", align: 2, offset }];
-  }
+  const access = ACCESS[storage];
+  const save = { op: access.write, align: access.align, offset };
+  return "encode" in access ? [...access.encode(), save] : [save];
 }
 
 /**

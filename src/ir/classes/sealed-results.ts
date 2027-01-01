@@ -8,16 +8,28 @@ import { ts } from "../../ts-api.js";
 import { isOneOfSeveral, tailCallsOf } from "../../shared/function-returns.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
-import { DYNAMIC, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
+import { DYNAMIC, NUMBER, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
 import { valueType } from "./sealed-values.js";
+
+/**
+ * What holds numbers of several forms: an f64, with a hole where all that some give besides is undefined, or is null. The
+ * general form where one result is no number.
+ */
+function commonNumber(results: readonly (SlotStorage | undefined)[]): SlotStorage {
+  const optional = results.filter((each) => each?.kind === "optional-f64");
+  const plain = results.filter((each) => each?.kind === "int32" || each?.kind === "f64");
+  const areNumbers = optional.length + plain.length === results.length;
+  return areNumbers && new Set(optional.map(({ absent }) => absent)).size < 2 ? (optional[0] ?? NUMBER) : DYNAMIC;
+}
 
 /** What holds a result of any of them: a type of its own where all agree, up to null and undefined. */
 export function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
   const [first, ...others] = results;
   if (!first || first.kind === "dynamic") return DYNAMIC;
-  if (first.kind === "optional-f64")
-    return others.every((other) => other?.kind === first.kind && other.absent === first.absent) ? first : DYNAMIC;
-  if (first.kind !== "reference") return others.every((other) => other?.kind === first.kind) ? first : DYNAMIC;
+  if (first.kind !== "reference") {
+    const areAlike = first.kind !== "optional-f64" && others.every((other) => other?.kind === first.kind);
+    return areAlike ? first : commonNumber(results);
+  }
   const isOneClass = (each: SlotStorage | undefined): each is ReferenceStorage =>
     each?.kind === "reference" && each.classId === first.classId;
   if (!others.every(isOneClass)) return DYNAMIC;
@@ -73,10 +85,10 @@ export function chainedResults(
   }
   const formOf = ({ members, isOpen, isJoined }: Chain): SlotStorage => {
     const storage = isOpen ? DYNAMIC : commonStorage([...members].map(resultOf));
-    // The site's value of an int32 is an f64, so that handing it on converts it. A reference is handed on as it is, but
-    // not when it is one of several values.
-    const isConverted = storage.kind === "int32" || (isJoined && valueType(storage).kind === "dynamic");
-    return isConverted ? DYNAMIC : storage;
+    // The site's value of an int32 is an f64, so that handing it on would convert it.
+    if (storage.kind === "int32") return NUMBER;
+    // A reference is handed on as it is, but not when it is one of several values.
+    return isJoined && valueType(storage).kind === "dynamic" ? DYNAMIC : storage;
   };
   const forms = new Map([...new Set(chains.values())].map((chain) => [chain, formOf(chain)]));
   return new Map([...chains].map(([callable, chain]) => [callable, forms.get(chain)!]));

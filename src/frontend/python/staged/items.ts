@@ -25,6 +25,7 @@ import { compared } from "./scalars.js";
 import { reprOf } from "./text.js";
 import {
   bool,
+  bytes,
   type DictObject,
   type Dynamic,
   int,
@@ -54,7 +55,10 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     case "str": {
       const letters = lettersOf(object);
       if (index.kind === "slice") {
-        const part = sliced(letters, index, at);
+        const bounds = placesOf(index, letters.length, at);
+        // Only a full forward slice can reuse the original text object.
+        if (bounds[0] === 0 && bounds[1] === letters.length && bounds[2] === 1) return object;
+        const part = sliced(letters, bounds);
         return str(typeof part === "string" ? part : part.join(""));
       }
       return index.kind === "dynamic"
@@ -90,7 +94,7 @@ function itemOfSequence(run: Evaluator, object: Sequence, index: Value, at: Node
   const items = knownItems(object);
   if (index.kind === "slice") {
     if (items && ![index.start, index.stop, index.step].some(({ kind }) => kind === "dynamic")) {
-      const part = sliced(items, index, at);
+      const part = sliced(items, placesOf(index, items.length, at));
       return object.kind === "tuple" ? { ...object, items: part } : new ListObject(part);
     }
     if (object.kind === "tuple") return refuse("a slice of a tuple with a bound known only at run time", at);
@@ -183,8 +187,48 @@ export function setItem(run: Evaluator, object: Value, given: Value, value: Valu
   }
 }
 
+export function deleteItem(run: Evaluator, object: Value, index: Value, target: Node): void {
+  if (object.kind === "memoryview") {
+    raise(
+      "TypeError",
+      object.check(target).readOnly ? "cannot modify read-only memory" : "cannot delete memory",
+      target,
+    );
+  }
+  if (object.kind === "bytearray") {
+    const key = indexIn(run, index, target);
+    if (key.kind === "slice") {
+      writeBuffer(run, object, key, bytes(""), target);
+      return;
+    }
+    if (key.kind === "dynamic") refuse("deleting a byte needs a known index", target);
+    const i = position(key, object.value.length, "bytearray", target);
+    object.replace(run, object.value.slice(0, i) + object.value.slice(i + 1), target);
+    return;
+  }
+  if (object.kind === "list") {
+    const key = indexIn(run, index, target);
+    if (key.kind === "slice") {
+      changeSlice(run, object, key, target);
+      return;
+    }
+    if (!object.known || key.kind === "dynamic")
+      refuse("deleting an item of a list needs a known index and list", target);
+    const place = position(key, object.known.length, "list assignment", target);
+    run.heap.change(object, (items) => items.splice(place, 1));
+    return;
+  }
+  if (object.kind !== "dict") {
+    if (!run.special(object, "__delitem__", [index], target)) refuse("'del' of this is not supported", target);
+    return;
+  }
+  const key = lookupName(run, object, index, target);
+  if (!object.cells.has(key)) missingKey(run, index, target);
+  run.heap.delete(object.cells, key);
+}
+
 /** Materialize the replacement before changing the list, including assignments from itself. */
-export function changeSlice(run: Evaluator, list: ListObject, index: Slice, at: Node, value?: Value): void {
+function changeSlice(run: Evaluator, list: ListObject, index: Slice, at: Node, value?: Value): void {
   const prior = list.known ?? refuse("changing a list slice requires known items", at);
   const [start, stop, step] = placesOf(index, prior.length, at);
   const replacement = value ? run.iterate(value, at) : [];
@@ -217,14 +261,13 @@ export function changeSlice(run: Evaluator, list: ListObject, index: Slice, at: 
 
 export { indexOf, position } from "./indices.js";
 
-function sliced(items: readonly Value[], slice: Slice, at: Node): readonly Value[];
-function sliced(items: string | readonly string[], slice: Slice, at: Node): string | readonly string[];
+type Bounds = ReturnType<typeof placesOf>;
+function sliced(items: readonly Value[], bounds: Bounds): readonly Value[];
+function sliced(items: string | readonly string[], bounds: Bounds): string | readonly string[];
 function sliced(
   items: string | readonly (string | Value)[],
-  slice: Slice,
-  at: Node,
+  [start, stop, by]: Bounds,
 ): string | readonly (string | Value)[] {
-  const [start, stop, by] = placesOf(slice, items.length, at);
   if (by === 1) return items.slice(start, Math.max(start, stop));
   const taken: (string | Value)[] = [];
   for (let index = start; by > 0 ? index < stop : index > stop; index += by) taken.push(items[index]!);

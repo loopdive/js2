@@ -210,7 +210,7 @@ const accessorsIn = ({ accesses, choices, indexed }: SealedView): readonly Seale
   ].flatMap(({ getters, setters }) => [...getters.values(), ...setters.values()]);
 
 export interface SealedFacts extends SealedView {
-  readonly fixedElements: ProvenArrays["fixedElements"];
+  readonly arrayKinds: ProvenArrays["kinds"];
   readonly constructors: readonly SealedConstructor[];
   /** The code that a direct call, `new`, the read of a getter or the store of a setter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
@@ -550,7 +550,7 @@ function factsWith(
   const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
-    fixedElements: arrays.fixedElements,
+    arrayKinds: arrays.kinds,
     constructors: constructors.all,
     bodies,
     oneRun,

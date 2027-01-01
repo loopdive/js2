@@ -6,7 +6,7 @@ import type { Node, StatementOf } from "../syntax.js";
 import { attributeOf, isInstanceOf } from "./attributes.js";
 import { Raised, raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { exceptionOf, handle, isException } from "./exceptions.js";
+import { exceptionOf, handle, handlerTypes, isException, whileHandling } from "./exceptions.js";
 import { evaluate } from "./expressions.js";
 import type { Scope } from "./scope.js";
 import { textOf } from "./text.js";
@@ -16,29 +16,30 @@ export function handleGroups(run: Evaluator, scope: Scope, at: StatementOf<"try"
   const group = run.builtins.get("BaseExceptionGroup")!;
   const isGroup = (v: Value) => isInstanceOf(run, v, group, at);
   const wrap = (items: Instance[]) =>
-    instance(run.call(group, { values: [str(""), new ListObject(items)], keywords: new Map() }, at), at);
+    instance(run, run.call(group, { values: [str(""), new ListObject(items)], keywords: new Map() }, at), at);
   const asError = (e: Instance) => new Raised(e.type.name, "", at, e, undefined, () => textOf(run, e, at));
   const root = exceptionOf(run, original);
   let rest: Instance | undefined = root;
   const raised: Raised[] = [];
   const repeated: Instance[] = [];
   for (const handler of at.handlers) {
-    const type = evaluate(run, scope, handler.type!);
-    for (const entry of type.kind === "tuple" ? type.items : [type]) {
-      if (entry.kind !== "class" || !isException(entry))
-        raise("TypeError", "catching classes that do not inherit from BaseException is not allowed", handler);
-      if (group.kind === "class" && entry.order.includes(group))
-        raise("TypeError", "catching ExceptionGroup with except* is not allowed. Use except instead.", handler);
-    }
+    const type = whileHandling(run, original, () => {
+      const target = evaluate(run, scope, handler.type!);
+      for (const entry of handlerTypes(run, target, handler)) {
+        if (group.kind === "class" && entry.order.includes(group))
+          raise("TypeError", "catching ExceptionGroup with except* is not allowed. Use except instead.", handler);
+      }
+      return target;
+    });
     if (!rest) continue;
     let selected: Instance;
     if (isGroup(rest)) {
       const pair = run.callMethod(rest, "split", [type], handler);
       if (pair.kind !== "tuple" || pair.items.length !== 2)
         raise("TypeError", "split() must return a 2-tuple", handler);
-      rest = pair.items[1] === NONE ? undefined : instance(pair.items[1]!, handler);
+      rest = pair.items[1] === NONE ? undefined : instance(run, pair.items[1]!, handler);
       if (pair.items[0] === NONE) continue;
-      selected = instance(pair.items[0]!, handler);
+      selected = instance(run, pair.items[0]!, handler);
     } else {
       if (!isInstanceOf(run, rest, type, handler)) continue;
       selected = wrap([rest]);
@@ -67,8 +68,10 @@ export function handleGroups(run: Evaluator, scope: Scope, at: StatementOf<"try"
   if (raised.length) throw asError(wrap(raised.map((error) => exceptionOf(run, error))));
 }
 
-function instance(value: Value, at: Node): Instance {
-  return value.kind === "instance" && isException(value.type) ? value : raise("TypeError", "expected an exception", at);
+function instance(run: Evaluator, value: Value, at: Node): Instance {
+  return value.kind === "instance" && isException(run, value.type)
+    ? value
+    : raise("TypeError", "expected an exception", at);
 }
 
 /** Bare reraises retain the shape and order of the original tree. */
@@ -76,7 +79,7 @@ function rejoin(run: Evaluator, root: Instance, parts: Instance[], group: (v: Va
   const keep = new Set<Instance>();
   function children(value: Instance) {
     const items = attributeOf(run, value, "exceptions", at);
-    return run.iterate(items, at).map((item) => instance(item, at));
+    return run.iterate(items, at).map((item) => instance(run, item, at));
   }
   function collect(value: Instance): void {
     if (group(value)) children(value).forEach(collect);
@@ -88,7 +91,7 @@ function rejoin(run: Evaluator, root: Instance, parts: Instance[], group: (v: Va
     const items = children(value)
       .map(visit)
       .filter((v) => v !== undefined);
-    return items.length ? instance(run.callMethod(value, "_portion", [new ListObject(items)], at), at) : undefined;
+    return items.length ? instance(run, run.callMethod(value, "_portion", [new ListObject(items)], at), at) : undefined;
   }
   return visit(root);
 }

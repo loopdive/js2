@@ -22,15 +22,17 @@ function translated(name: string): string | undefined {
   if (!folder || !existsSync(path)) return undefined;
   const options = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext };
   const script = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: options }).outputText;
-  // `export const [FIRST, SECOND] = …` exports two.
-  const exported = [...script.matchAll(/^export (?:const|class|function\*?) (?:(\w+)|\[([\w, ]+)\])/gm)].map(
-    ([, member, members]) => member ?? members,
-  );
-  // TypeScript writes `export {};` for a file of types.
-  const all = script.match(/^export (?!\{\})/gm) ?? [];
-  if (exported.length !== all.length) throw new Error(`${path} exports in a way unknown here`);
+  const exported: string[] = [];
   const text = script
-    .replace(/^export (?=const|class|function)/gm, "")
+    .replace(/^export (.*)$/gm, (_, declaration: string) => {
+      // TypeScript marks a module whose exports were all types with `export {};`.
+      if (declaration === "{};") return "";
+      // `export const [FIRST, SECOND] = …` exports two.
+      const match = /^(?:const|class|function\*?) (?:(\w+)|\[([\w, ]+)\])/.exec(declaration);
+      if (!match) throw new Error(`${path} exports in a way unknown here`);
+      exported.push(match[1] ?? match[2]!);
+      return declaration;
+    })
     .replace(
       /^import (\{.*\}) from "(\.\.?\/.+)\.js";$/gm,
       (_, members, file) => `const ${members} = requireBuiltin.library.internalBinding("${posix.join(folder, file)}");`,
