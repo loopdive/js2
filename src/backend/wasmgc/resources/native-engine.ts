@@ -14,4 +14,9 @@ const request: NativeSourceObjectRow = {
   body: () => ({ locals: [], body: [{ op: "local.get", index: 1 }, { op: "unreachable" }] }),
 };
 // Neither an engine nor a component adapter can answer during compile-time initialization.
-export const ENGINE_ROWS = { [CODEC]: request, [ENGINE]: request, [COMPONENT_INVOKE]: request } as const;
+type Engine = typeof CODEC | typeof ENGINE | typeof COMPONENT_INVOKE;
+export const ENGINE_ROWS: Readonly<Record<Engine, NativeSourceObjectRow>> = {
+  [CODEC]: request,
+  [ENGINE]: request,
+  [COMPONENT_INVOKE]: request,
+};

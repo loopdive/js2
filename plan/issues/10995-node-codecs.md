@@ -19,6 +19,9 @@ loc-budget-allow:
 layer-budget-allow-middle:
   count: 3
   reason: "2027-01-01: Register the private codec feature, its provider and its two-number signature. The three closed lists are checked independently."
+layer-budget-allow-built-ins:
+  count: 3
+  reason: "2027-01-01: Add the typed codec key and compiler call to the existing shared engine row. The explicit row type keeps private implementation types out of declaration output."
 layer-budget-allow-output:
   count: 4
   reason: "2027-01-01: Redirect a stored function while writing the library. Filtering and skipping imported slots now share one pass. The original bulk copy remains available for an unchanged library."
