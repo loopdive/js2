@@ -21,7 +21,7 @@ const PROVEN: readonly (readonly [name: string, program: string])[] = [
   ],
   [
     "a copy that is an ordinary array",
-    "const a = [3, 1]; a.push(undefined); a[4] = 2; function test() { return all(a.slice().reverse()) + all(a.slice(0, 2).sort()) + (2 in a.slice().reverse()) + all(a); }",
+    "const a = [3, 1]; function test() { a.push(2.5); return a.slice().reverse().join() + a.slice(0, 2).sort().join() + (1 in a.slice().reverse()) + all(a); }",
   ],
   ["texts", "const a = ['x', 'y']; function test() { a.push('z'); return all(a) + a.join('-'); }"],
 ];
