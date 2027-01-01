@@ -4,7 +4,7 @@ import { typeText } from "./generics.js";
 import { machineOf } from "./suspension.js";
 import { escapedCode } from "../escapes.js";
 import { refuse } from "../diagnostics.js";
-import { aligned, complexText, floatText, fixed, integerText, numericText } from "./numeric-text.js";
+import { aligned, complexText, decimalDigits, floatText, fixed, integerText, numericText } from "./numeric-text.js";
 import { FORMATS_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
@@ -137,6 +137,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string)
         ]),
       );
     case "wide":
+      return str(decimalDigits(value.value, run.digitLimit, at));
     case "int":
       return str(String(value.value));
     case "float":
@@ -293,7 +294,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (!spec) return textOf(run, value, at);
   if (value.kind === "instance" && value.scalarValue) value = value.scalarValue;
   if (value.kind === "wide" || value.kind === "int" || value.kind === "bool") {
-    const rendered = integerText(BigInt(value.value), spec, at);
+    const rendered = integerText(BigInt(value.value), spec, at, run.digitLimit);
     if (rendered !== undefined) return str(rendered);
   }
   if (value.kind === "later complex") return complexLater(run, value, spec);

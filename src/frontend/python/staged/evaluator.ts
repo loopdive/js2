@@ -3,7 +3,7 @@
 import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.js";
 import { RAISED } from "../exceptions.js";
 import type { ClassDefinition, Node, StatementOf } from "../syntax.js";
-import { attributeOf, metaclassMethod } from "./attributes.js";
+import { attributeOf, instanceCall, metaclassMethod } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
@@ -161,7 +161,11 @@ export class Evaluator {
     const limit = this.settings.size ? this.settings.get("recursion") : undefined;
     return limit?.kind === "int" ? limit.value : 1000;
   }
-  configure(name: "gc" | "trace" | "recursion", value: Value): Value {
+  get digitLimit(): number {
+    const limit = this.settings.get("digits");
+    return limit?.kind === "int" ? limit.value : 4300;
+  }
+  configure(name: "gc" | "trace" | "recursion" | "digits", value: Value): Value {
     this.heap.set(this.settings, name, value);
     return NONE;
   }
@@ -268,8 +272,8 @@ export class Evaluator {
       }
       case "descriptor":
       case "instance": {
-        if (callee.kind === "instance" && callee.type.find("__call__"))
-          return this.callMethod(callee, "__call__", args.values, at, args.keywords);
+        const hook = instanceCall(this, callee, at);
+        if (hook) return this.call(hook, args, at, discard);
         const descriptor = descriptorOf(callee);
         if (descriptor?.role === "staticmethod") return this.call(descriptor.callee, args, at);
         break;

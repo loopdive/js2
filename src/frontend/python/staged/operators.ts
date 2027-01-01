@@ -4,6 +4,7 @@ import { isSetOperation, setOperation, setPayload } from "./sets.js";
 import { exactRange, rangeKey } from "./ranges.js";
 import { lettersOf, MAX_SSIZE } from "./indices.js";
 import { SPECIAL } from "./special-names.js";
+import { sameObject } from "./identity.js";
 import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js";
 import { percentFormatted } from "./percent.js";
@@ -259,7 +260,7 @@ function scalarOperand(run: Evaluator, value: Value, method: string): Value {
 
 export function comparison(run: Evaluator, operator: ComparisonOperator, left: Value, right: Value, at: Node): Value {
   const isNegated = operator === "!=" || operator === "is not" || operator === "not in";
-  if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
+  if (operator === "is" || operator === "is not") return bool(sameObject(left, right) !== isNegated);
   if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
   if (left.kind === "slice" && right.kind === "slice")
     return comparison(run, operator, tuple(sliceParts(left)), tuple(sliceParts(right)), at);

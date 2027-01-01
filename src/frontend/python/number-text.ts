@@ -52,11 +52,14 @@ def _prefix(code: int) -> int:
     return 0
 
 def _int_of_text(text: str, base: int) -> int:
+    return _limited_int(text, base, 4300)
+
+def _limited_int(text: str, base: int, limit: int) -> int:
     if base != 0 and not 2 <= base <= 36:
         raise ValueError("int() base must be >= 2 and <= 36, or 0")
-    return _parse_int(text, _decimal_text(text), base)
+    return _parse_int(text, _decimal_text(text), base, limit)
 
-def _parse_int(text: str, digits: str, base: int) -> int:
+def _parse_int(text: str, digits: str, base: int, limit: int) -> int:
     start = _after_sign(digits, 0)
     size = len(digits)
     radix = base if base else 10
@@ -72,6 +75,15 @@ def _parse_int(text: str, digits: str, base: int) -> int:
             radix = 1
     if start == size or _digits_end(digits, start, radix) != size:
         raise ValueError("invalid literal for int() with base " + str(base) + ": " + repr(text))
+    # Validate the full grammar before reporting the size. Power-of-two
+    # conversions are linear and exempt. Radix 1 means unprefixed zeroes.
+    if limit and size - start > limit and (radix == 1 or radix & (radix - 1)):
+        count = size - start
+        for position in range(start, size):
+            if _code_at(digits, position) == 95:
+                count -= 1
+        if count > limit:
+            raise ValueError("Exceeds the limit (" + str(limit) + " digits) for integer string conversion: value has " + str(count) + " digits; use sys.set_int_max_str_digits() to increase the limit")
     number = 0
     for place in range(start, size):
         code = _code_at(digits, place)

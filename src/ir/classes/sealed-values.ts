@@ -314,7 +314,10 @@ export function newStruct(
   return builder.emitClassNew(shape, [prototype, ...identity, ...contents], isTemporary);
 }
 
-/** The struct of a proven array, as a dynamic value. Nothing reads its prototype. */
+/**
+ * The struct of a proven array, as a dynamic value. Nothing reads its prototype, but null is the mark of
+ * {@link undefinedInstance}.
+ */
 export function newArrayStruct(
   builder: IrFunctionBuilder,
   shape: IrClassShape,
