@@ -9,15 +9,14 @@
  * other caller, as §17.1 and the proposal "legacy function reflection" have it for strict code. The call of a generator, an async or an arrow function and one that a built-in makes stand for
  * nothing, so the answer is the function around them.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
 import { isDeleteOperand, isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictFunction } from "../../shared/is-strict-function.js";
 import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
-import { insertion, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, insertion, ownTextMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
-import { collectFunctionOwnLocals } from "../analysis/ast-scope.js";
+import { bindingOf, collectFunctionOwnLocals } from "../analysis/ast-scope.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { WRITTEN_NAME_PREFIX } from "../eval/written-names.js";
 
@@ -67,30 +66,49 @@ const CALLS = `
 
 type Member = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
-/** The edits that give the functions of the only script `file` their callers and arguments. */
-export function callerFrameEdits(file: ts.SourceFile, oracle: TypeOracle): readonly TextEdit[] {
+/** What declares the value that a name, or the name of a member, stands for. */
+type DeclarationOf = (name: ts.Identifier) => ts.Node | undefined;
+
+/**
+ * `text`, the declaration of a function that is a script of its own, where its functions know their callers: the program
+ * around it has none of its calls. A function in it answers the text it had.
+ */
+export function withCallerFrames(text: string): string {
+  const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const { body } = file.statements[0] as Called;
+  // Which reads count is a guess: the readers ask for the value.
+  const functions = new Map(nodesOf(body, ts.isFunctionDeclaration).map((fn) => [fn.name?.text, fn]));
+  const frames = callerFrameEdits(file, (name) => bindingOf(name) ?? functions.get(name.text), body);
+  if (frames.length === 0) return text;
+  return applyEdits(text, [...frames, ...nodesOf(body, ts.isFunctionLike).flatMap((fn) => ownTextMark(fn) ?? [])]);
+}
+
+/** The edits that give the functions of a script their callers and arguments; `holder` has its statements. */
+export function callerFrameEdits(
+  file: ts.SourceFile,
+  declarationOf: DeclarationOf,
+  holder: ts.SourceFile | ts.Block = file,
+): readonly TextEdit[] {
   if (!/\bcaller\b|\barguments\b/.test(file.text)) return [];
   const reads = nodesOf(file, isLegacyRead);
-  if (!reads.some(({ expression }) => isFunctionBySight(expression, oracle))) return [];
-  return [
-    insertion(startOf(file.statements)!, CALLS),
-    ...nodesOf(file, hasCall).flatMap(callEdits),
-    ...reads.flatMap(readEdits),
-  ];
+  const start = startOf(holder.statements);
+  if (start === undefined || !reads.some(({ expression }) => isFunctionBySight(expression, declarationOf))) return [];
+  return [insertion(start, CALLS), ...nodesOf(file, hasCall).flatMap(callEdits), ...reads.flatMap(readEdits)];
 }
 
 /** Whether `value` is spelled as a function: `f`, `object.method`, `arguments.callee`, `Function.prototype`. */
-function isFunctionBySight(value: ts.Expression, oracle: TypeOracle): boolean {
+function isFunctionBySight(value: ts.Expression, declarationOf: DeclarationOf): boolean {
   const node = skipOuterExpressions(value);
   if (ts.isFunctionLike(node) || ts.isClassLike(node)) return true;
   const isMember = ts.isPropertyAccessExpression(node);
   if (isMember && ts.isIdentifier(node.expression)) {
     const member = `${node.expression.text}.${node.name.text}`;
     if (member === "arguments.callee" || member === "Function.prototype") return true;
-    if (holdsFunction(oracle.valueDeclarationOf(node.expression), node.name.text)) return true;
+    if (holdsFunction(declarationOf(node.expression), node.name.text)) return true;
   }
   if (!isMember && !ts.isIdentifier(node)) return false;
-  const declared = oracle.valueDeclarationOf(isMember ? node.name : node);
+  const name = isMember ? node.name : node;
+  const declared = ts.isIdentifier(name) ? declarationOf(name) : undefined;
   if (!declared) return false;
   const holds =
     ts.isVariableDeclaration(declared) || ts.isPropertyAssignment(declared) ? declared.initializer : declared;
@@ -98,7 +116,7 @@ function isFunctionBySight(value: ts.Expression, oracle: TypeOracle): boolean {
 }
 
 /** A mutable binding can hide an object literal's property declaration from the checker. */
-function holdsFunction(owner: ts.Declaration | undefined, key: string): boolean {
+function holdsFunction(owner: ts.Node | undefined, key: string): boolean {
   if (!owner || !ts.isVariableDeclaration(owner) || !owner.initializer) return false;
   const object = skipOuterExpressions(owner.initializer);
   return (

@@ -150,5 +150,5 @@ it("#9733 a script that reads neither of a function pays nothing", () => {
     "function f() { return arguments.length; } var o = { caller: 1 }; o.caller; f();",
     "test.js",
   );
-  expect(callerFrameEdits(sourceFile, checkerOracleOf(checker))).toEqual([]);
+  expect(callerFrameEdits(sourceFile, (name) => checkerOracleOf(checker).valueDeclarationOf(name))).toEqual([]);
 });
