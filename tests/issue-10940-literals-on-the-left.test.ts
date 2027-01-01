@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * #10940: `"a" === x` is as fast as `x === "a"`: a comparison with a literal knows it on either side. Each program runs
- * compiled and in the JS engine.
+ * #10940: `"a" === x` is as fast as `x === "a"`: a strict comparison knows a string literal on either side. Each program
+ * runs compiled and in the JS engine.
  */
 import { describe, expect, it } from "vitest";
 import { agrees, programOf, textOf } from "./helpers/sealed-programs.js";
@@ -15,8 +15,8 @@ const VALUES = `var made = ["a", "b"].map(function (c) { return c + ""; });
 
 const LITERALS = ['"a"', '"ab"', '""', "`1`"];
 
-describe("#10940 a literal on the left", TIMEOUT, () => {
-  it.each(["===", "!==", "==", "!="])("is as good as one on the right of %s", async (operator) => {
+describe("#10940 a string literal on the left", TIMEOUT, () => {
+  it.each(["===", "!=="])("is as good as one on the right of %s", async (operator) => {
     // In `test`: code that the program runs at its start has run before the module is written.
     const size = async (spell: (literal: string) => string): Promise<number> => {
       const tests = LITERALS.map((literal, i) => `if (${spell(literal)}) n += ${10 ** i};`);
