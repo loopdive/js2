@@ -7,7 +7,8 @@ import { setTimeout } from "node:timers/promises";
 import { compile } from "../../src/index.ts";
 import { buildCompiledImports, wrapCompiledExports } from "../../src/runtime.ts";
 
-const result = await compile(await text(process.stdin), { ir: true, fileName: "main.js", allowJs: true });
+const [, , platform] = process.argv;
+const result = await compile(await text(process.stdin), { ir: true, fileName: "main.js", allowJs: true, platform });
 if (!result.success || result.errors.length > 0)
   throw new Error(result.errors.map(({ message }) => message).join("\n"));
 const imports = buildCompiledImports(result, { dateNow: Date.now });

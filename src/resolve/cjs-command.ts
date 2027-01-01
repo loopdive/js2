@@ -20,7 +20,7 @@ export interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
 
 /** Node modules available without resolving a file on disk. */
 export const supplies = (specifier: string, { hasSystem, privateFs, hasProcess }: ProgramKind): boolean =>
-  (hasSystem === true && isWorkerThreadsModule(specifier)) ||
+  ((hasSystem || hasProcess) === true && isWorkerThreadsModule(specifier)) ||
   shippedModule(specifier, hasSystem === true, privateFs, hasProcess) !== undefined;
 
 /** A lone Node command has no file graph. Direct worker imports were linked by threadedProgram. */

@@ -1,6 +1,6 @@
 {
   "acornVersion": "8.16.0",
-  "measuredAt": "2027-01-01T08:53:29.557Z",
+  "measuredAt": "2027-01-01T13:53:50.869Z",
   "nodeVersion": "v25.7.0",
   "wasmtimeVersion": "wasmtime 46.0.1",
   "compilerPath": "prepared-ir",
@@ -16,17 +16,20 @@
         "reserveText",
         "__js2b_release"
       ],
-      "sharedCompileMs": 21575.238901,
+      "sharedCompileMs": 21146.697388,
       "omittedSteps": [],
       "standalone": {
-        "bytes": 762700,
-        "sha256": "c1fa4bcbc565c95f062988e04602ccae110d7457a3b0e2c0ed22b7c4889fac5d"
+        "bytes": 763218,
+        "sha256": "3179c6ac9f75924617622fcb0720a0d55ea04ee1c1ef022c28bbda21b7039c23"
       },
       "linear": {
-        "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n"
+        "bytes": 1367825,
+        "sha256": "6a3fc292813483aa166ff6cdde0a28c4a7bd4bd1eaf246ab9f51ef947ed1c63a"
       },
       "native": {
-        "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n"
+        "bytes": 1367825,
+        "sha256": "6a3fc292813483aa166ff6cdde0a28c4a7bd4bd1eaf246ab9f51ef947ed1c63a",
+        "executableSha256": "5c80d308adebd9be495cd54901a11a680bdd42823d50aa101893f7d44649da0c"
       }
     },
     "trained": {
@@ -42,7 +45,7 @@
       "training": {
         "guarded": 0,
         "callbacks": 0,
-        "conditions": 79,
+        "conditions": 75,
         "hotReads": 2,
         "callbackTargets": [
           "wasmgc",
@@ -65,238 +68,245 @@
           }
         ]
       },
-      "sharedCompileMs": 21105.892795,
+      "sharedCompileMs": 21458.653951,
       "omittedSteps": [],
       "standalone": {
-        "bytes": 866959,
-        "sha256": "a423637802670b4f63c3dfc16947e794dfe806565c46b3be37925c7fa2136f66"
+        "bytes": 867725,
+        "sha256": "041f6786ecca0730307fae65da034efabf428743059a44b28f306aae40e4ec59"
       },
       "linear": {
-        "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n"
+        "bytes": 1286435,
+        "sha256": "8c29683486b1aa1b3e5736010aab73844b5593a4cde6ecd7eccf3e34ef0cec14"
       },
       "native": {
-        "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n"
+        "bytes": 1286435,
+        "sha256": "8c29683486b1aa1b3e5736010aab73844b5593a4cde6ecd7eccf3e34ef0cec14",
+        "executableSha256": "4f7a0e7ca99c091a3c21e34590964f788978ff9cc940eb4c4ad47a29e1581bcc"
       }
     }
   },
   "wasmBytes": {
-    "standalone": 762700,
-    "trained": 866959
+    "standalone": 763218,
+    "linear": 1367825,
+    "native": 1367825,
+    "trained": 867725,
+    "linear-trained": 1286435,
+    "native-trained": 1286435
   },
   "benchmarks": [
     {
       "name": "JavaScript, Node.js",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "wasmUs": 7993.727,
-      "label": "8.0 ms",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 7561.834999999998,
+      "label": "7.6 ms",
       "inputPath": "javascript-string"
     },
     {
       "name": "JavaScript, Node.js",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "wasmUs": 50861.27999999999,
-      "label": "51 ms",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 48414.20000000001,
+      "label": "48 ms",
       "inputPath": "javascript-string"
     },
     {
       "name": "JavaScript, Node.js",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "wasmUs": 7192.358000000013,
-      "label": "7.2 ms",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 7073.307999999997,
+      "label": "7.1 ms",
       "inputPath": "javascript-string"
     },
     {
       "name": "Native",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 559.163,
+      "label": "0.6 ms",
       "inputPath": "utf16-copy"
     },
     {
       "name": "Native",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 14140.818,
+      "label": "14 ms",
       "inputPath": "utf16-copy"
     },
     {
       "name": "Native",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 8180.348,
+      "label": "8.2 ms",
       "inputPath": "utf16-copy"
     },
     {
       "name": "Native, trained on sample runs",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 568.037,
+      "label": "0.6 ms",
       "inputPath": "utf16-copy"
     },
     {
       "name": "Native, trained on sample runs",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 10859.459,
+      "label": "11 ms",
       "inputPath": "utf16-copy"
     },
     {
       "name": "Native, trained on sample runs",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 5476.86,
+      "label": "5.5 ms",
       "inputPath": "utf16-copy"
     },
     {
       "name": "Linear memory, Wasmtime",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 747.248,
+      "label": "0.7 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "Linear memory, Wasmtime",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 26099.195,
+      "label": "26 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "Linear memory, Wasmtime",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 18318.099,
+      "label": "18 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "Linear memory, Wasmtime, trained on sample runs",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 752.064,
+      "label": "0.8 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "Linear memory, Wasmtime, trained on sample runs",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 33114.195999999996,
+      "label": "33 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "Linear memory, Wasmtime, trained on sample runs",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-blocks-32"
-    },
-    {
-      "name": "Linear memory, Node.js",
-      "path": "acorn",
-      "scenario": "start",
-      "jsUs": 7993.727,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-copy"
-    },
-    {
-      "name": "Linear memory, Node.js",
-      "path": "acorn",
-      "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-copy"
-    },
-    {
-      "name": "Linear memory, Node.js",
-      "path": "acorn",
-      "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-copy"
-    },
-    {
-      "name": "Linear memory, Node.js, trained on sample runs",
-      "path": "acorn",
-      "scenario": "start",
-      "jsUs": 7993.727,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-copy"
-    },
-    {
-      "name": "Linear memory, Node.js, trained on sample runs",
-      "path": "acorn",
-      "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-copy"
-    },
-    {
-      "name": "Linear memory, Node.js, trained on sample runs",
-      "path": "acorn",
-      "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "error": "NativeBuildError: clang failed:\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\nerror: <unknown>:0:0: in function fn__module_init_closure_637.0 void (i32): WebAssembly tail call requires caller and callee return types to match\n\n2 errors generated.\n",
-      "label": "failed",
-      "inputPath": "utf16-copy"
-    },
-    {
-      "name": "WasmGC, Node.js",
-      "path": "acorn",
-      "scenario": "start",
-      "jsUs": 7993.727,
-      "wasmUs": 19055.643999999997,
+      "jsUs": 7073.307999999997,
+      "wasmUs": 18626.014000000003,
       "label": "19 ms",
+      "inputPath": "utf16-blocks-32"
+    },
+    {
+      "name": "Linear memory, Node.js",
+      "path": "acorn",
+      "scenario": "start",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 16900.111,
+      "label": "17 ms",
+      "inputPath": "utf16-copy"
+    },
+    {
+      "name": "Linear memory, Node.js",
+      "path": "acorn",
+      "scenario": "first",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 103748.884,
+      "label": "104 ms",
+      "inputPath": "utf16-copy"
+    },
+    {
+      "name": "Linear memory, Node.js",
+      "path": "acorn",
+      "scenario": "warm",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 10787.72099999992,
+      "label": "11 ms",
+      "inputPath": "utf16-copy"
+    },
+    {
+      "name": "Linear memory, Node.js, trained on sample runs",
+      "path": "acorn",
+      "scenario": "start",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 15725.97,
+      "label": "16 ms",
+      "inputPath": "utf16-copy"
+    },
+    {
+      "name": "Linear memory, Node.js, trained on sample runs",
+      "path": "acorn",
+      "scenario": "first",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 87682.502,
+      "label": "88 ms",
+      "inputPath": "utf16-copy"
+    },
+    {
+      "name": "Linear memory, Node.js, trained on sample runs",
+      "path": "acorn",
+      "scenario": "warm",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 8138.545000000022,
+      "label": "8.1 ms",
+      "inputPath": "utf16-copy"
+    },
+    {
+      "name": "WasmGC, Node.js",
+      "path": "acorn",
+      "scenario": "start",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 20402.352000000003,
+      "label": "20 ms",
       "inputPath": "utf16-blocks-64"
     },
     {
       "name": "WasmGC, Node.js",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "wasmUs": 111911.906,
-      "label": "112 ms",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 110977.07500000001,
+      "label": "111 ms",
       "inputPath": "utf16-blocks-64"
     },
     {
       "name": "WasmGC, Node.js",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "wasmUs": 10768.119999999954,
+      "jsUs": 7073.307999999997,
+      "wasmUs": 10661.810999999943,
       "label": "11 ms",
       "inputPath": "utf16-blocks-64"
     },
@@ -304,71 +314,71 @@
       "name": "WasmGC, Node.js, trained on sample runs",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "wasmUs": 26680.207000000002,
-      "label": "27 ms",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 25176.893999999997,
+      "label": "25 ms",
       "inputPath": "utf16-blocks-64"
     },
     {
       "name": "WasmGC, Node.js, trained on sample runs",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "wasmUs": 113939.84900000002,
-      "label": "114 ms",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 114552.28100000002,
+      "label": "115 ms",
       "inputPath": "utf16-blocks-64"
     },
     {
       "name": "WasmGC, Node.js, trained on sample runs",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "wasmUs": 9413.524000000052,
-      "label": "9.4 ms",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 9214.768999999933,
+      "label": "9.2 ms",
       "inputPath": "utf16-blocks-64"
     },
     {
       "name": "WasmGC, Wasmtime",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "wasmUs": 5508.1669999999995,
-      "label": "5.5 ms",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 5981.191,
+      "label": "6.0 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "WasmGC, Wasmtime",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "wasmUs": 81309.307,
-      "label": "81 ms",
+      "jsUs": 48414.20000000001,
+      "wasmUs": 82392.424,
+      "label": "82 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "WasmGC, Wasmtime",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "wasmUs": 38406.924000000006,
-      "label": "38 ms",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 38589.655,
+      "label": "39 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "WasmGC, Wasmtime, trained on sample runs",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 7993.727,
-      "wasmUs": 5546.133,
-      "label": "5.5 ms",
+      "jsUs": 7561.834999999998,
+      "wasmUs": 6383.318,
+      "label": "6.4 ms",
       "inputPath": "utf16-blocks-32"
     },
     {
       "name": "WasmGC, Wasmtime, trained on sample runs",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 50861.27999999999,
-      "wasmUs": 79329.809,
+      "jsUs": 48414.20000000001,
+      "wasmUs": 79190.51400000001,
       "label": "79 ms",
       "inputPath": "utf16-blocks-32"
     },
@@ -376,9 +386,9 @@
       "name": "WasmGC, Wasmtime, trained on sample runs",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7192.358000000013,
-      "wasmUs": 34841.358,
-      "label": "35 ms",
+      "jsUs": 7073.307999999997,
+      "wasmUs": 35532.805,
+      "label": "36 ms",
       "inputPath": "utf16-blocks-32"
     }
   ]

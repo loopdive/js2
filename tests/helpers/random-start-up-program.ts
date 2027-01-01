@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9658) Random programs of functions that are called where they stand, whose names functions inside use early and late. */
 
-export function randomStartUpProgram(seed: number): string {
+/** `withBlocks`: statements also stand in blocks, and names get their value behind their declaration more often. */
+export function randomStartUpProgram(seed: number, withBlocks = false): string {
   let state = seed * 2654435761 + 1;
   const random = (count: number): number => {
     state = (Math.imul(state ^ (state >>> 15), 2246822519) + 3266489917) | 0;
@@ -54,6 +55,12 @@ export function randomStartUpProgram(seed: number): string {
   };
   const statement = (depth: number): string => {
     const [turn, inner] = [`i${++count}`, (): string => (depth > 0 ? statement(depth - 1) : use())];
+    const inBlock = (): string => `{ ${store()} ${inner()} ${store()} ${use()} }`;
+    const late = (): string => {
+      const name = `v${++count}`;
+      const read = `later.push(function () { return ${name}; });`;
+      return `var ${name}; ${pick([read, use(), `{ ${read} }`])} ${pick(["", `${pick(NAMES)} = `])}${name} = ${value()}; see(${name}); ${read}`;
+    };
     return pick([
       use,
       use,
@@ -66,6 +73,7 @@ export function randomStartUpProgram(seed: number): string {
       () => `for (var ${pick(NAMES)} in { x: 1 }) { ${use()} }`,
       () => `try { ${inner()} if (chance()) throw ${value()}; } catch (${pick(["e", pick(NAMES)])}) { ${use()} }`,
       () => `{ let ${pick(NAMES)} = 7; ${use()} }`,
+      ...(withBlocks ? [inBlock, inBlock, late, late] : []),
     ])();
   };
   function body(depth: number): string {

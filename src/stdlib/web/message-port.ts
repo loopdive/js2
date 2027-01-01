@@ -24,6 +24,9 @@ interface MessageOptions {
   readonly ports?: Iterable<MessagePort>;
 }
 
+/** (#10925) The method of a port that takes its next message without waiting, for `receiveMessageOnPort`. */
+export const TAKE = Symbol("take");
+
 class MessageEvent extends Event {
   readonly #options: MessageOptions;
   readonly #ports: readonly MessagePort[];
@@ -75,14 +78,21 @@ class End {
     this.#deliverSoon();
   }
 
+  /** The next message. The end of the other port closes this one. */
+  take(): Clone | undefined {
+    const message = this.#arrived.shift();
+    if (message !== "closed") return message;
+    this.close();
+    return undefined;
+  }
+
   /** Each message in a turn of its own, in the order of all that wait for a turn. */
   #deliverSoon(): void {
     runNext(() => {
       // The end of the other port needs no listener.
       if (!this.isStarted && this.#arrived[0] !== "closed") return;
-      const message = this.#arrived.shift();
-      if (message === "closed") this.close();
-      else if (message)
+      const message = this.take();
+      if (message)
         this.port?.dispatchEvent(new MessageEvent("message", { data: message.value, ports: message.moved as never }));
     });
   }
@@ -188,6 +198,10 @@ class MessagePort extends EventTarget implements Movable {
     return wrapper;
   }
 
+  [TAKE](): Clone | undefined {
+    return this.#end?.take();
+  }
+
   [MOVE](): { readonly moved: MessagePort; finish(): void } {
     const end = this.#end;
     if (!end?.other) throw new DOMException("MessagePort in transfer list is already detached", "DataCloneError");
@@ -221,3 +235,5 @@ class MessageChannel {
 Object.defineProperty(globalThis, "MessageEvent", globalClass(MessageEvent));
 Object.defineProperty(globalThis, "MessagePort", globalClass(MessagePort));
 Object.defineProperty(globalThis, "MessageChannel", globalClass(MessageChannel));
+
+export { MessageChannel, MessagePort };

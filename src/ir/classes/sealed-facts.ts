@@ -36,9 +36,11 @@ import {
 } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
+import { absentKey } from "./absent-reads.js";
 import { type KeptProperty, keptReads } from "./kept-properties.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { type KnownCallees, knownCallees } from "./known-callees.js";
+import { calleesOf, instanceMadeWith, makerOf, runsDirectly } from "./constructed-instances.js";
 import { generalConstruction } from "./general-constructions.js";
 import { generalUses, mayCallBuiltIn, namesOf, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
@@ -57,7 +59,7 @@ import {
   sealedCallables,
   type SealedFunction,
 } from "./sealed-callables.js";
-import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
@@ -176,6 +178,7 @@ export interface SealedView {
    * hold each of them twice, and it spells the name: elsewhere `general-uses.ts` makes the instances ordinary objects.
    */
   readonly mixedCalls: ReadonlySet<ts.CallExpression>;
+  /** By the callee, or (#10835) by each of the two that it chooses from. */
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
   /** (#9698) The code that a `new` runs directly on a general object. */
   readonly generalConstructions: ReadonlyMap<ts.Node, SealedCallable>;
@@ -193,6 +196,8 @@ export interface SealedView {
   typeOf(expression: ts.Expression): FieldType;
   /** (#9690) The reads that a global answers. */
   readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
+  /** (#10835) The reads that find nothing, and the name that they ask for. */
+  readonly absentReads: ReadonlyMap<ts.Node, string>;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name or the property gives, where it is a constant of the program. */
@@ -309,20 +314,7 @@ function factsWith(
   );
   const holdsOnlyNumbers = (name: ts.Identifier): boolean => inNumberGlobals.has(known.declarationOf(name));
 
-  const spreads = (node: ts.NewExpression): boolean => node.arguments?.some(api.isSpreadElement) === true;
-
-  /** The function that makes the instance; the object of a literal has none. */
-  const makerOf = (object: AbstractObject): AbstractObject | undefined => flow.madeWith(object, "function");
-  /**
-   * What `node` makes, where it is always an instance of the one function that it calls, unless that is missing. (#9150) A
-   * class runs in no other way than a direct call: its function object throws where `new` does not call it itself.
-   */
-  const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
-    const made = known.expression(node);
-    const [instance] = objectsOf(made);
-    if (!isOnly(made, instance) || !isOnly(known.expression(node.expression), makerOf(instance!))) return undefined;
-    return hasGenericCall(instance!) || !spreads(node) ? instance : undefined;
-  };
+  const instanceAt = (callee: ts.Expression) => instanceMadeWith(callee, known);
   /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
   const literalAt = (node: ts.ObjectLiteralExpression): AbstractObject | undefined => {
     const made = known.expression(node);
@@ -330,7 +322,10 @@ function factsWith(
     return isOnly(made, object) ? object : undefined;
   };
   const madeOtherwise = new Set([
-    ...places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
+    ...places.constructions.flatMap((node) => {
+      const made = calleesOf(node).map(instanceAt);
+      return objectsOf(known.expression(node)).filter((object) => !made.includes(object));
+    }),
     ...places.literals.flatMap((node) => (literalAt(node) ? [] : objectsOf(known.expression(node)))),
   ]);
   const uses = generalUses(known, privateNames);
@@ -451,28 +446,28 @@ function factsWith(
     hasDirectText(instance, known, layouts, code),
   );
 
-  const constructionAt = (node: ts.NewExpression): SealedConstruction | undefined => {
-    const instance = instanceAt(node);
+  const constructionAt = (callee: ts.Expression): SealedConstruction | undefined => {
+    const instance = instanceAt(callee);
     const maker = instance && constructors.of(instance);
     if (!maker) return undefined;
-    const fn = makerOf(instance)!;
+    const fn = makerOf(instance, known)!;
     const { context, at } = fn.origin;
-    const callable = spreads(node) ? undefined : callables.of(fn);
+    const callable = runsDirectly(callee) ? callables.of(fn) : undefined;
     const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedFunction));
     return {
       maker,
       callable,
-      mayBeNullish: mayBeNullish(known.expression(node.expression)),
-      isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
+      mayBeNullish: mayBeNullish(known.expression(callee)),
+      isSteady: callable !== undefined && steadyObject(callee, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
       isTemporary: temporary.has(instance),
     };
   };
 
   const generalConstructionAt = (node: ts.NewExpression): SealedCallable | undefined => {
-    const instance = spreads(node) ? undefined : instanceAt(node);
+    const instance = runsDirectly(node.expression) ? instanceAt(node.expression) : undefined;
     if (!instance || constructors.of(instance)) return undefined;
-    return generalConstruction(node, instance, makerOf(instance)!, known, callables);
+    return generalConstruction(node, instance, makerOf(instance, known)!, known, callables);
   };
 
   const makerAt = (node: ts.ObjectLiteralExpression): SealedConstructor | undefined => {
@@ -518,7 +513,7 @@ function factsWith(
         here((call) => sealedPrintAt(call, known, constructors, arrays)),
       ),
       isFixed: privateNames.isFixed,
-      constructions: found(constructions, here(constructionAt)),
+      constructions: found(constructions.flatMap(calleesOf), here(constructionAt)),
       generalConstructions: found(constructions, here(generalConstructionAt)),
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
@@ -526,6 +521,10 @@ function factsWith(
       instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: sealedArraysAt({ known, arrays, layouts }, places, here),
       keptReads: found(accesses, here(keptRead)),
+      absentReads: found(
+        accesses,
+        here((node) => absentKey(node, known)),
+      ),
       typeOf,
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),

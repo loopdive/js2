@@ -133,7 +133,11 @@ export class Evaluation {
       audit,
     );
     this.names = names(this.flow);
-    this.tested = new TestedValues(this.names.prior, (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
+    this.tested = new TestedValues(
+      this.names.prior,
+      (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name),
+      this.valueOf,
+    );
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
     this.stores = new Stores(this, entry);

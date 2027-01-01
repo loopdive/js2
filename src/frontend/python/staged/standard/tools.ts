@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Small modules of Python's library, each with the part that libraries ask for. */
 import { COPY_MODULE } from "../../../../stdlib/generated/python-collections.js";
+import { GROUPBY_API } from "./groupby.js";
 import { WEAKREF } from "./weakref.js";
+import { SINGLE_DISPATCH } from "../../../../stdlib/generated/python-dispatch.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
 import { CACHED_PROPERTY, ORDERING, WRAPPERS } from "../../../../stdlib/generated/python-functools.js";
@@ -47,10 +49,15 @@ def reduce(function, iterable, *initial):
     for value in values:
         result = function(result, value)
     return result
+
+from types import MappingProxyType, UnionType
+from abc import get_cache_token
+${SINGLE_DISPATCH}
 `;
 
 const ITERTOOLS = `
 from _staged import islice, zip_longest
+${GROUPBY_API}
 
 def count(start=0, step=1):
     while True:
@@ -180,16 +187,9 @@ def accumulate(iterable):
 def repeat(value, times):
     return iter([value] * times)
 
-
-def product(*iterables, repeat=1):
-    found = [()]
-    for values in [tuple(values) for values in iterables] * repeat:
-        found = [(*one, value) for one in found for value in values]
-    return iter(found)
-
 `;
 
-const NUMBERS = `
+export const NUMBERS = `
 class _Question(type):
     def __instancecheck__(self, value):
         return isinstance(value, self._types)
@@ -237,10 +237,15 @@ class _Sample:
         pass
 MethodType = type(_Sample().method)
 MemberDescriptorType = type(_Sample.member)
+class _Storage: pass
+GetSetDescriptorType = type(_Storage.__dict__["__dict__"])
+del _Storage
 del _Sample
 
 class MappingProxyType:
     def __init__(self, names, /):
+        if isinstance(names, (list, tuple)) or not (isinstance(names, (dict, str, bytes, bytearray, range, memoryview)) or hasattr(type(names), "__getitem__")):
+            raise TypeError("mappingproxy() argument must be a mapping, not " + type(names).__name__)
         self._mapping = names
 
     def __getitem__(self, key):
@@ -286,6 +291,5 @@ class SimpleNamespace:
   ["inspect", INSPECT],
   ["copy", COPY_MODULE],
   ["itertools", ITERTOOLS],
-  ["numbers", NUMBERS],
   ["weakref", WEAKREF],
 ];
