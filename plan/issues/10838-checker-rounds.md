@@ -38,6 +38,9 @@ timed calls could move garbage collection or other work between samples.
 
 ## Verification
 
+`tests/issue-10838.test.ts` changes the high byte of an embedded NUL in
+each of the twelve answers separately and checks the reported round.
+
 On macOS arm64 with Node 25.9.0 and clang 22.1.8, the 12 default driver
 tests and both Bun AOT command and build-ID tests passed. The optional
 Bun executable test passed separately on Bun 1.5.0. The small native fixture with
