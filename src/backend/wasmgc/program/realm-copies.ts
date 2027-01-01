@@ -13,6 +13,7 @@
  * A held function is reached only through calls and function references in bodies: the pass refuses a module that
  * names one in a table, the start function or a global of no realm.
  */
+import { lookAtBody } from "../../../wasm/physical/stored-body.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import {
   equals,
@@ -397,8 +398,8 @@ function markSourceFunctions(space: ModuleSpace, realms: readonly Realm[], closu
 /** The positions of the functions the module makes closures of. */
 function closureFunctions({ mod, position }: ModuleSpace): ReadonlySet<number> {
   const taken = new Set<number>();
-  for (const { body } of mod.functions)
-    walkInstructionDag(body, (op) => void (op.op === "function.value" && taken.add(position(op.function))));
+  for (const fn of mod.functions)
+    walkInstructionDag(lookAtBody(fn), (op) => void (op.op === "function.value" && taken.add(position(op.function))));
   return taken;
 }
 
@@ -547,7 +548,7 @@ function heldFunctions(mod: Module, slots: RealmCopySlots, position: (handle: nu
   const callees = mod.functions.map(() => new Set<number>());
   const reaches = new Set((slots.unmodelled?.stops ?? []).map(position));
   mod.functions.forEach((fn, f) =>
-    walkInstructionDag(fn.body, (op) => {
+    walkInstructionDag(lookAtBody(fn), (op) => {
       const callee = calleeOf(op);
       const target = callee === undefined ? -1 : position(callee);
       if (target >= 0) {
