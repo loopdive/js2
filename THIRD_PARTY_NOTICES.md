@@ -235,7 +235,7 @@ SPDX-License-Identifier: Unicode-3.0
 
 ## Node.js `lib/`
 
-Used by: `src/node-library/generated/node-files.ts` — files of Node's own
+Used by: `src/node/library/generated/node-files.ts` — files of Node's own
 JavaScript library, without comments and cut down to what the modules that js2
 offers reach. They are compiled into every program that imports one of those modules (`node:path`).
 

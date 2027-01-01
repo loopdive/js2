@@ -4,8 +4,8 @@
 
 import * as os from "node:os";
 import { describe, expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 describe("#9533 what a program holds", () => {

@@ -10,7 +10,7 @@
 // The scan descended into nested blocks without tracking shadowing, so every
 // mention of `x` inside the `if` looked like a use-before-declaration of the
 // outer `const x`. This is correct code — `src/import-resolver.ts` (two sibling
-// `const replacementText`) and `src/cjs-rewrite.ts` (two sibling `const
+// `const replacementText`) and `src/node/commonjs/cjs-rewrite.ts` (two sibling `const
 // imports`) both hit it, and it blocked compiling the compiler with itself.
 //
 // Every test pins BOTH directions: the shadowed shape must be silent, and the
@@ -141,7 +141,7 @@ describe("#4453 the reporting files are clean", () => {
     expect(tdzOfFile("../src/import-resolver.ts")).toEqual([]);
   });
 
-  it("src/cjs-rewrite.ts — no 'Cannot access imports'", () => {
-    expect(tdzOfFile("../src/cjs-rewrite.ts")).toEqual([]);
+  it("src/node/commonjs/cjs-rewrite.ts — no 'Cannot access imports'", () => {
+    expect(tdzOfFile("../src/node/commonjs/cjs-rewrite.ts")).toEqual([]);
   });
 });

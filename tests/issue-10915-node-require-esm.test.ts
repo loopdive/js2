@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
+import { startupOptions } from "../scripts/node/lib/startup-options.mts";
+import { loadTestGraph } from "../scripts/node/tests/graph.mts";
+import { ES_LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "js2 require esm ")));
+function write(name: string, text: string) {
+  const file = join(root, name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
+for (const [file, text] of Object.entries(ES_LIBRARY)) write(file, text);
+write("lib/internal/v8/startup_snapshot.js", "");
+// The shared library does not expose a constructor. Link the formatter
+// from its original declaration just as the runner does with Node's file.
+write(
+  "lib/internal/errors.js",
+  `
+  E("ERR_REQUIRE_ASYNC_MODULE", function(file, parent, locations) {
+    if (arguments.length !== 3 || locations !== undefined) throw Error("wrong arguments");
+    this.requireStack = require("internal/modules/helpers").getRequireStack(parent);
+    if (this.requireStack.length !== 1 || this.requireStack[0] !== parent.filename) throw Error("wrong require stack");
+    return file;
+  }, Error);
+`,
+);
+write(
+  "test/value.mjs",
+  `
+  globalThis.runs++;
+  export let value = 1;
+  export function inc() { value++; }
+`,
+);
+write("test/forward.mjs", 'export { value } from "./value.mjs";');
+write("test/default.mjs", "export default 7;");
+write("test/custom.mjs", "export const __esModule = false; export default 8;");
+write("test/direct.mjs", 'const x = {}; export {x as "module.exports"}; export default 1;');
+write("test/later.mjs", "globalThis.started = true; export const value = await Promise.resolve(3);");
+write("test/async.mjs", 'export * from "./later.mjs";');
+write("test/fail.mjs", 'throw new Error("load failed");');
+
+write("test/node_modules/shared/package.json", JSON.stringify({ type: "module", main: "value.js" }));
+write("test/node_modules/shared/value.js", "export const key = {};");
+write(
+  "test/node_modules/choice/package.json",
+  JSON.stringify({ exports: { import: "./for-import.mjs", require: "./for-require.cjs" } }),
+);
+write("test/node_modules/choice/for-import.mjs", "export const kind='import';");
+write("test/node_modules/choice/for-require.cjs", "exports.kind='require';");
+write("test/forward-package.mjs", 'export * from "shared"; export {kind} from "choice";');
+
+const library = new NodeLibrary(root);
+const graph = (source: string) => loadTestGraph(write("test/entry.cjs", source), root, library);
+
+it("distinguishes resolve, disabled require and explicitly re-enabled require", () => {
+  const args = ["--no-require-module", "--experimental_require_module"];
+  expect(startupOptions(args)).toEqual({
+    startup: { execArgv: args, values: { "--require-module": true } },
+    unsupported: [],
+  });
+  const lookup = graph("require.resolve('./value.mjs');");
+  expect(lookup.sources).not.toContain(join(root, "test/value.mjs"));
+  const off = graph("// Flags: --no-experimental-require-module\nrequire('./value.mjs');");
+  expect(off.sources).not.toContain(join(root, "test/value.mjs"));
+  const on = graph("// Flags: " + args.join(" ") + "\nrequire('./value.mjs');");
+  expect(on.unverified).toEqual([]);
+  expect(on.modules?.onLibrary().files["./start.js"]).toContain("import defer");
+});
+
+let runner: Awaited<ReturnType<typeof nodeTestRunner>>;
+beforeAll(async () => {
+  runner = await nodeTestRunner(root, "process", "timers", "internal/process/task_queues");
+}, 600_000);
+afterAll(() => {
+  runner?.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function compare(file: string, source: string) {
+  write("test/" + file, source);
+  const observed = await runner.compare(root, file);
+  expect(observed, observed.stderr || observed.row.reason).toMatchObject({
+    exitCode: 0,
+    phases: ["compile", "run"],
+    row: { status: "pass", unverified: [] },
+  });
+}
+
+it("runs a direct require once and shares live bindings with later imports across cache eviction", async () => {
+  await compare(
+    "load.cjs",
+    `'use strict';
+    const pkg = require("shared");
+    const forwarded = require("./forward-package.mjs");
+    if (forwarded.key !== pkg.key || forwarded.kind !== "import" || require("choice").kind !== "require") throw Error("package");
+    globalThis.runs = 0;
+    const file = require.resolve("./value.mjs");
+    if (require.cache[file]) throw Error("early");
+    const via = require("./forward.mjs");
+    if (via.value !== 1 || globalThis.runs !== 1 || require.cache[file]) throw Error("indirect");
+    const ns = require("./value.mjs");
+    const record = require.cache[file];
+    if (!record.loaded || record.exports !== ns) throw Error("cache");
+    ns.inc();
+    delete require.cache[file];
+    if (require("./value.mjs") !== ns || require.cache[file] === record || via.value !== 2) throw Error("eviction");
+    if (require("./default.mjs").__esModule !== true || require("./custom.mjs").__esModule !== false) throw Error("marker");
+    if (require("./direct.mjs") !== require("./direct.mjs") || "default" in require("./direct.mjs")) throw Error("override");
+    import("./value.mjs").then(other => { if (other !== ns || other.value !== 2 || globalThis.runs !== 1) throw Error("identity"); });
+  `,
+  );
+}, 300_000);
+
+it("keeps a failed require out of the cache and rejects nested top-level await before evaluation", async () => {
+  await compare(
+    "retry.mjs",
+    `
+    import {createRequire} from "node:module";
+    const load = createRequire(import.meta.url);
+    const file = load.resolve("./async.mjs");
+    for (let i=0; i<2; ++i) {
+      try { load("./async.mjs"); throw Error("accepted"); }
+      catch (e) {
+        // Node v24.24 exposes requireStack. v25.9 reports the caller in the message.
+        const caller = e.requireStack ? e.requireStack[0] === import.meta.filename : e.message.includes(import.meta.filename);
+        if(e.code !== "ERR_REQUIRE_ASYNC_MODULE" || !caller) throw e;
+      }
+      if (globalThis.started || load.cache[file]) throw Error("early evaluation");
+    }
+    try { load("./fail.mjs"); throw Error("missed throw"); }
+    catch (e) { if (e.message !== "load failed" || load.cache[load.resolve("./fail.mjs")]) throw e; }
+    const later = await import("./async.mjs");
+    if (!globalThis.started || later.value !== 3 || load.cache[file]) throw Error("retry");
+  `,
+  );
+}, 300_000);

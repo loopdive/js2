@@ -666,8 +666,15 @@ const worker = new Worker(
 worker.on("message", (value) => console.log(value)); // 42
 ```
 
-- js2 compiles the program of a `Worker` too, so it must know its text: a constant, or what the program puts together
-  from constants before it reads any input. It warns of each other `Worker`, and starting one throws. Files are not supported yet.
+- The compiler discovers constant eval strings and strings assembled before the program reads input.
+- For WASI projects run by Node's `runCommand`, `compileProject` also links file entries such as
+  `new Worker("./jobs/task.cjs", { workerData: 21 })`. Each embedded command has its own CommonJS cache.
+  A relative filename starts at the guest working directory, initially `/`. For a program that calls
+  `process.chdir("jobs")`, add `resolve: { workerDirectories: ["/jobs"] }` to link relative entries there too.
+  An absolute filename starts at the guest root. Worker entries must stay inside the project after resolving symlinks.
+- File Workers use the project's loader settings at build time. Their `env`, `argv` and `execArgv` are runtime data.
+  Changing these values cannot relink dependencies. Files created only at runtime, URL objects and nested file
+  launches are unsupported. Starting a Worker that has no embedded program throws.
 - There are `Worker`, `parentPort`, `workerData`, `isMainThread`, `threadId` and `MessagePort`, with `postMessage`,
   `terminate`, `ref`, `unref` and the events `message`, `error` and `exit`. A `SharedArrayBuffer` is shared, other data copied.
   What a worker throws arrives as an `Error` with the same name and message, whatever it was.

@@ -10,10 +10,10 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
-import { cjsExportNames } from "../src/cjs-export-names.ts";
+import { cjsExportNames } from "../src/node/commonjs/cjs-export-names.ts";
 import { ModuleResolver } from "../src/index.ts";
-import { withNodeModules } from "../src/node-library/with-node-modules.ts";
-import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
+import { withNodeModules } from "../src/node/library/with-node-modules.ts";
+import { resolveCjsLoaderGraph } from "../src/node/commonjs/cjs-loader-graph.ts";
 import type { KeyedProjectGraph } from "../src/resolve.ts";
 import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
 import { ts } from "../src/ts-api.ts";
@@ -612,6 +612,10 @@ describe("#8815 the names of a CommonJS file", () => {
   }
 
   it.each([
+    "exports['\\u{D83C}']=1;exports['\\u{D83C}\\u{DF10}']=2;exports['\\u{DF10}']=3;",
+    "exports['\\ud83c']=1;exports['\\ud83c\\udf10']=2;exports['a\\udf10b']=3;",
+    "Object.defineProperty(exports,'x\\udfff',{value:1});Object.defineProperty(exports,'x\\ud83c\\udf10',{value:2});",
+    "const x=1;module.exports={'\\ud83c':x,after:x,'z\\ud83c\\udf10':x};",
     "exports.a = exports.b = 1; module.exports.c = 2; exports['d-e'] = 3;",
     "(function (exports) { exports.inner = 1; })({}); (function (e) { e.renamed = 1; })(exports);",
     "var x = 1; module.exports = { a: x, 'b': x, x, c: x.y, d: x };",

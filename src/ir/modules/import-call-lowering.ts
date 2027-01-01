@@ -4,7 +4,7 @@
  * holds such a call, since a specifier is relative to it, and one per deferred module, which runs its initializer once.
  *
  * EvaluateImportCall runs up to the host's load before the call returns, and every throw of it rejects the promise, so
- * its body is a coroutine as an async function's is. Its one `await` puts the evaluation of the module into a job.
+ * its body is a coroutine as an async function's is. Its first `await` starts the import job.
  */
 import type { ts } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
@@ -97,6 +97,7 @@ export interface SourceImports {
   /** (#9089) The modules the program holds and does not prepare for these calls (`answerUnloadable`). */
   readonly unloadable: readonly ModuleNames[];
   readonly takeOptions: boolean;
+  readonly nodeLoader?: boolean;
 }
 
 export interface ImportCallPlan extends AsyncModulePlan {
@@ -149,9 +150,13 @@ const REQUEST = [
   ["type", STRING],
 ] as const;
 
+function waitsForEvaluation({ evaluates }: ImportedModule, nodeLoader?: boolean): boolean {
+  return "graphFrom" in evaluates || (!!nodeLoader && evaluates.length > 0);
+}
+
 function liftImportCall(host: LiftedFunctionHost, imports: SourceImports, phase: ImportPhase): IrFuncRef {
   // (#9209) Only the call's own coroutine can wait for an evaluation.
-  const waits = imports.modules.some(({ evaluates }) => "graphFrom" in evaluates);
+  const waits = imports.modules.some((module) => waitsForEvaluation(module, imports.nodeLoader));
   const load =
     !waits &&
     liftFunction(host, "__load_module", REQUEST, [DYNAMIC], (builder, [specifier, type]) => [
@@ -163,6 +168,9 @@ function liftImportCall(host: LiftedFunctionHost, imports: SourceImports, phase:
     const name = builder.emitDynToString(specifier!);
     const type = imports.takeOptions ? emitRequestedModuleType(builder, options!) : builder.emitStringConst("");
     builder.emitGenYield(builder.emitDynUndefined());
+    // Node schedules module evaluation after the loader job. Reactions
+    // already queued by the importing script run before the module body.
+    if (imports.nodeLoader) builder.emitGenYield(builder.emitDynUndefined());
     return [load ? builder.emitCall(load, [name, type], DYNAMIC)! : loadModule(builder, name, type, imports, phase)];
   });
   return liftFunction(host, "__import", PARAMETERS, [DYNAMIC], (builder, args) => [
@@ -184,7 +192,7 @@ function loadModule(
   builder: IrFunctionBuilder,
   specifier: IrValueId,
   requestedType: IrValueId,
-  { modules, unloadable }: SourceImports,
+  { modules, unloadable, nodeLoader }: SourceImports,
   phase: ImportPhase,
 ): IrValueId {
   const where = ({ specifiers, type }: ModuleNames, answer: () => void): void => {
@@ -201,6 +209,10 @@ function loadModule(
   for (const module of modules)
     where(module, () => {
       const { evaluates } = module;
+      if (nodeLoader && waitsForEvaluation(module, nodeLoader)) {
+        // A newly linked graph starts evaluation in its own job.
+        builder.emitGenYield(builder.emitDynUndefined());
+      }
       if ("graphFrom" in evaluates) {
         const evaluation = emitGraphEvaluation(builder, evaluates.graphFrom);
         if (evaluates.deferred)

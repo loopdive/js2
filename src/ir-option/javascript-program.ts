@@ -3,7 +3,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
-import { filesOfProgram, isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-files.js";
+import { filesOfProgram, isNodeLibraryFile, moduleFile } from "../node/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
