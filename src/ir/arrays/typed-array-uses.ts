@@ -20,19 +20,34 @@ export interface ArrayCopy {
   readonly offset?: ts.Expression;
 }
 
-/** The statement that stores into `array` by a method. A `fill` answers the array, so any other place gives it another name. */
-export function writeStatement(call: ts.Node): ArrayFill | ArrayCopy | undefined {
-  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || !ts.isExpressionStatement(call.parent))
-    return undefined;
+/** (#10846) A `fill` anywhere, whose value is `array` itself, or a `set` statement. */
+export const arrayWrite = (call: ts.Node): ArrayFill | ArrayCopy | undefined =>
+  fillCall(call) ?? (ts.isExpressionStatement(call.parent) ? copyCall(call) : undefined);
+
+/** Such a call as a statement, so that not even a `fill` gives the array another name. */
+export const writeStatement = (call: ts.Node): ArrayFill | ArrayCopy | undefined =>
+  ts.isExpressionStatement(call.parent) ? arrayWrite(call) : undefined;
+
+/** Whether `member`, read from `array`, is its length or the method of such a statement. */
+export const isLengthOrWrite = (member: ts.PropertyAccessExpression, array: ts.Expression): boolean =>
+  member.name.text === "length" || writeStatement(member.parent)?.array === array;
+
+function fillCall(call: ts.Node): ArrayFill | undefined {
+  const [array, value, start, end, ...rest] = partsOf(call, "fill");
+  return array && value && !rest.length ? { method: "fill", array, value, start, end } : undefined;
+}
+
+function copyCall(call: ts.Node): ArrayCopy | undefined {
+  const [array, source, offset, ...rest] = partsOf(call, "set");
+  return array && source && !rest.length ? { method: "set", array, source, offset } : undefined;
+}
+
+/** The object of the call of `method` and its arguments; none for any other node. */
+function partsOf(call: ts.Node, method: string): readonly ts.Expression[] {
+  if (!ts.isCallExpression(call) || ts.isOptionalChain(call)) return [];
   const { expression: callee, arguments: args } = call;
-  if (!ts.isPropertyAccessExpression(callee) || args.some(ts.isSpreadElement)) return undefined;
-  const array = callee.expression;
-  const [first, second, third] = args;
-  if (!first) return undefined;
-  if (callee.name.text === "fill" && args.length <= 3)
-    return { method: "fill", array, value: first, start: second, end: third };
-  if (callee.name.text === "set" && args.length <= 2) return { method: "set", array, source: first, offset: second };
-  return undefined;
+  const isCallOf = ts.isPropertyAccessExpression(callee) && callee.name.text === method;
+  return isCallOf && !args.some(ts.isSpreadElement) ? [callee.expression, ...args] : [];
 }
 
 /** (#9978) The array into which a `set` statement copies the elements of `source`. */

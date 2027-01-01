@@ -38,6 +38,12 @@ export function checked(body: PythonBody, value: InstanceValue, failure: string,
 /** Whether `type` is a class of the prelude, whose members the program does not have. */
 const isHidden = (body: PythonBody, { module }: InstanceType): boolean => module.isPrelude && body.module !== module;
 
+/** The field that the argument `index` of a pattern for the class of `object` stands for. */
+export function argumentOf({ type }: PythonValue, index: number, at: Node): string {
+  const names = isInstance(type) ? type.matched : [];
+  return names[index] ?? refuse(`${type}() accepts ${names.length} positional sub-patterns`, at);
+}
+
 /** The type of the field, or a refusal: for a value of another type, or for a field that `__init__` does not assign. */
 function fieldOf(
   body: PythonBody,

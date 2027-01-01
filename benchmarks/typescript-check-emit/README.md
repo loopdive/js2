@@ -63,7 +63,12 @@ node "$driver" compare .tmp/ts-report .tmp/ts-pair
 ```
 
 To compare several commits, repeat `build` with these same benchmark files
-in each checkout. Supply all output directories to one comparison, for example
+in each checkout. Every `build.json` must carry the same `graph` fingerprint.
+It covers resolved sources, import edges, guest files and compiler options
+before field ranking. Static and ranked builds can therefore be compared
+even though their layout inputs differ. A missing fingerprint or a changed
+resolution stops the comparison before timing. Supply all output directories
+to one comparison, for example
 
 ```sh
 node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integrated-pair
@@ -99,6 +104,11 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   `summary["0-trained"].vs.Node` is the median of matched V8 time divided by
   trained time. Above 1 means faster. `vs.Bun` compares with a fresh
   `bun build --compile --aot` executable. `0-plain` is the corresponding control.
+  The primary score uses all eight warm calls. To see whether performance
+  still shifts during that window, compare `warmMs` with `lateMs` and
+  `vs.Node` with `vsLate.Node` (or `vsLate.Bun`). The late diagnostic uses
+  the mean of calls 9–12 in each of the same processes, with the same
+  paired ratios. Neither window discards spikes.
   Times are milliseconds. Native `init` measures `js2_prepare`. The process
   residual includes startup, harness and output, plus imports for JS.
   `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot
@@ -186,6 +196,25 @@ share the same program order and the same prebuilt objects for large bodies.
 Their compilation and timing are separate. More jobs can increase peak
 memory. Keep the measurement machine idle for the comparison.
 
+### Reuse unchanged LLVM units between builds
+
+With `JS2_LLVM_JOBS`, optionally set `JS2_LLVM_OBJECTS` to a trusted local
+directory outside the output folders. For a small repeatable check run
+
+```sh
+JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-first
+JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-next
+```
+
+In `build.json`, `native.objects.training` and `native.objects.control`
+count eligible LLVM units (`lookups`) and successful compilations
+(`compiled`) separately. Their difference counts reused units.
+Zero lookups means no units were eligible or the store was inactive,
+for example when clang could not be identified. Writes are best effort.
+Start with an empty directory for a cold build and report repeat builds
+separately. Each build links fresh executables, compiles the C driver,
+runs training, merges its own counters and applies that new profile.
+
 ## Retry after an interrupted native build
 
 A fresh `build` always compiles the program. It writes `checkpoint.json`
@@ -207,7 +236,8 @@ the checkout, dependencies, host, Node and clang unchanged. The retry
 replays any field training and checks the compiler commit, benchmark files,
 resolved worker input including options, reference answer, module bytes
 and recorded timings. It repeats the full Wasm checks, then builds and
-checks both executables from scratch. No partial native output is reused.
+checks both executables. By default all native units are rebuilt. Only
+the opt-in object store above can supply matching units across builds.
 Only trusted local files may be used. The checks detect accidental changes.
 
 `build.json` retains the original graph and compile times. On a retry,

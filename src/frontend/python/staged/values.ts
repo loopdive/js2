@@ -48,6 +48,8 @@ export interface Slice {
   readonly step: Value;
 }
 
+export const sliceParts = ({ start, stop, step }: Slice) => [start, stop, step] as const;
+
 export type Wide = { readonly kind: "wide"; readonly value: bigint };
 export interface Range {
   readonly kind: "range";
@@ -434,7 +436,9 @@ export class FunctionObject {
     readonly scope: Scope,
     readonly definition: FunctionDefinition | Node,
     readonly qualifiedName: string,
-  ) {}
+  ) {
+    this.properties.set("__module__", scope.module.cells.get("__name__") ?? NONE);
+  }
 
   get isAsync(): boolean {
     return "isAsync" in this.definition && this.definition.isAsync === true;

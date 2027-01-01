@@ -22,6 +22,8 @@ interface Compilation {
   readonly folder: string;
   readonly store: NativeObjectStore;
   readonly output?: string;
+  /** (#10862) The library that the program is linked with. */
+  readonly library?: Uint8Array;
 }
 
 export interface ObjectTask {
@@ -32,17 +34,18 @@ export interface ObjectTask {
 interface Plan {
   /** A null slot is the separate data object. Its key changes independently of this plan. */
   readonly modules: (string | null)[];
-  readonly runtime: string;
+  /** A library has none. Then it has no data either: both are the program's. */
+  readonly runtime?: string;
 }
 
 /** The runtime needs today's headers. LLVM inputs have no includes, so their keys suffice on a repeat build. */
 export function nativeObjects(
-  { compiler, system, invocation, flags, folder, store, output }: Compilation,
+  { compiler, system, invocation, flags, folder, store, output, library }: Compilation,
   binary: Uint8Array,
   sources: (translate: BodyTranslation) => Record<string, string>,
 ) {
   const pending: ObjectTask[] = [];
-  const tool = hash(JSON.stringify([invocation, flags]));
+  const tool = hash(JSON.stringify([invocation, flags, ...(library ? [hash(library)] : [])]));
   const inputs = commandInputs(binary, system);
   const question = `plan:${tool}:${inputs.code}`;
   const data = `${tool}:data.ll:${inputs.data}`;
@@ -82,7 +85,7 @@ export function nativeObjects(
       prepare(key ?? data, name, () => text);
       return key;
     });
-    plan = { modules: keys, runtime: runtime! };
+    plan = { modules: keys, runtime };
   }
   const modules = plan.modules.map((key) => object(key ?? data));
   return {
@@ -91,7 +94,7 @@ export function nativeObjects(
     runtime() {
       const runtime = join(folder, "runtime.c");
       const input = runtime + ".i";
-      writeFileSync(runtime, plan.runtime);
+      writeFileSync(runtime, plan.runtime!);
       run(compiler, [...flags, "-E", "-P", runtime, "-o", input]);
       const key = `${tool}:runtime:${hash(readFileSync(input))}`;
       if (!restore(key)) {
@@ -101,12 +104,13 @@ export function nativeObjects(
       }
       return object(key);
     },
-    inputs(runtime: string) {
+    /** Without `runtime` the modules alone. */
+    inputs(runtime?: string) {
       // Large modules can embed data in code objects. Only a separate data slot
       // lets a plan keyed by layout survive edits to the payload.
-      if (!previous && (!inputs.hasData || plan.modules.includes(null)))
+      if (!previous && (plan.runtime === undefined || !inputs.hasData || plan.modules.includes(null)))
         write(store, question, Buffer.from(JSON.stringify(plan)));
-      return [...modules, runtime];
+      return runtime ? [...modules, runtime] : modules;
     },
   };
 }

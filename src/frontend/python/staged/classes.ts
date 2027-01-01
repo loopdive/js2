@@ -13,13 +13,15 @@ import { installSlots } from "./slots.js";
 import { SPECIAL_NAMES } from "./special-names.js";
 import { runStatements } from "./statements.js";
 import { descriptorOf } from "./descriptors.js";
-import { type Arguments, ClassObject, DictObject, NONE, str, tuple, typeName, type Value } from "./values.js";
+import { PreparedScope, classDictionary, preparedMapping, staticAttributes } from "./class-namespace.js";
+import { type Arguments, ClassObject, DictObject, int, NONE, str, tuple, typeName, type Value } from "./values.js";
 
 function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassObject[] {
   const classes: ClassObject[] = [];
   for (const value of bases) {
     if (value.kind === "builtin" && value.name === "TypeAliasType")
       return raise("TypeError", "type 'typing.TypeAliasType' is not an acceptable base type", at);
+    if (value === run.builtins.get("bool")) return raise("TypeError", "type 'bool' is not an acceptable base type", at);
     if (value === run.object || value.kind === "annotation") continue;
     const base = value.kind === "class" ? value : run.builtinBases.get(value);
     if (!base) return refuse("only a class of the program can be extended", at);
@@ -29,15 +31,6 @@ function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassOb
   const layouts = new Set(classes.flatMap((base) => base.order.filter((part) => part.builtin && part !== run.type)));
   if (layouts.size > 1) return raise("TypeError", "multiple bases have instance lay-out conflict", at);
   return classes;
-}
-
-class ClassNamespace extends DictObject {
-  constructor(
-    readonly statement: ClassDefinition,
-    readonly isLibrary: boolean,
-  ) {
-    super();
-  }
 }
 
 export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Value {
@@ -60,33 +53,48 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   // exec(code, {}) resolves __name__ in builtins when defining a class.
   const moduleName = scope.module.cells.get("__name__") ?? run.builtins.get("__name__") ?? str("builtins");
   const maker = meta?.find("__new__");
-  const body = (cells: Scope["cells"]) => {
-    const frame = new Scope(cells, outer.inside, scope.module, "class", qualified);
+  const body = (frame: Scope) => {
+    const put = (name: string, value: Value) => frame.assign(run.heap, name, value);
     if (at.body) frame.declare(at.body);
     if (at.typeParameters) {
       const params = tuple([...outer.cells.values()]);
-      cells.set("__type_params__", params);
-      cells.set("__parameters__", tuple(params.items.map((param) => unpackedParameter(run, param, at))));
+      put("__type_params__", params);
+      put("__parameters__", tuple(params.items.map((param) => unpackedParameter(run, param, at))));
     }
     const first = at.body?.[0];
-    if (first?.kind === "expression" && first.value.kind === "str") cells.set("__doc__", str(first.value.value));
+    if (first?.kind === "expression" && first.value.kind === "str") put("__doc__", str(first.value.value));
     runStatements(run, frame, at.body ?? []);
-    if (bases.some((base, i) => base !== resolved[i])) cells.set("__orig_bases__", tuple(bases));
+    if (bases.some((base, i) => base !== resolved[i])) put("__orig_bases__", tuple(bases));
     return frame;
   };
-  if (meta && maker && (maker !== run.type.find("__new__") || meta.find("__init__"))) {
-    const namespace = new ClassNamespace(at, isLibrary);
-    namespace.cells.set("__module__", moduleName);
-    namespace.cells.set("__qualname__", str(qualified));
-    const frame = body(namespace.cells);
-    const made = run.construct(meta, { values: [str(name), tuple(resolved), namespace], keywords }, at);
+  const prepare = meta?.find("__prepare__");
+  const custom = prepare && prepare !== run.type.find("__prepare__");
+  if (meta && (custom || (maker && maker !== run.type.find("__new__")) || meta.find("__init__"))) {
+    const args = [str(name), tuple(resolved)];
+    const namespace = custom
+      ? preparedMapping(run.callMethod(meta, "__prepare__", args, at, keywords), meta.name, at)
+      : new DictObject();
+    const frame = new PreparedScope(run, namespace, outer.inside, qualified, at);
+    frame.assign(run.heap, "__module__", moduleName);
+    frame.assign(run.heap, "__qualname__", str(qualified));
+    frame.assign(run.heap, "__firstlineno__", int(at.position.line));
+    body(frame);
+    frame.assign(run.heap, "__static_attributes__", staticAttributes(at));
+    const enclosing = run.buildingClass;
+    run.buildingClass = { name, statement: at, isLibrary };
+    let made: Value;
+    try {
+      made = run.call(meta, { values: [...args, namespace], keywords }, at);
+    } finally {
+      run.buildingClass = enclosing;
+    }
     frame.bindClass(made);
     if (made.kind === "class") made.annotationScope = frame;
     return made;
   }
   const type = new ClassObject(name, classes, at, isLibrary, qualified, meta);
   if (!isLibrary) type.cells.set("__module__", moduleName);
-  type.annotationScope = body(type.cells);
+  type.annotationScope = body(new Scope(type.cells, outer.inside, scope.module, "class", qualified));
   type.annotationScope.bindClass(type);
   return finishClass(run, type, at, isLibrary, keywords);
 }
@@ -94,17 +102,22 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
 /** A metaclass can change the namespace or delegate construction to a different metaclass. */
 export function classFromNamespace(
   run: Evaluator,
-  [cls, name, bases, namespace]: readonly Value[],
+  [cls, name, bases, mapping]: readonly Value[],
   at: Node,
   keywords: Arguments["keywords"],
 ): ClassObject {
-  if (!cls || name?.kind !== "str" || bases?.kind !== "tuple" || namespace?.kind !== "dict")
+  const namespace = mapping && classDictionary(mapping);
+  if (!cls || name?.kind !== "str" || bases?.kind !== "tuple" || !namespace)
     return refuse("type.__new__() needs a metaclass, name, bases and namespace", at);
-  const statement: ClassDefinition =
-    namespace instanceof ClassNamespace
-      ? namespace.statement
-      : { kind: "class", name: name.value, fields: [], methods: [], position: at.position };
-  const isLibrary = namespace instanceof ClassNamespace && namespace.isLibrary;
+  const context = run.buildingClass?.name === name.value ? run.buildingClass : undefined;
+  const statement: ClassDefinition = context?.statement ?? {
+    kind: "class",
+    name: name.value,
+    fields: [],
+    methods: [],
+    position: at.position,
+  };
+  const isLibrary = context?.isLibrary ?? false;
   const classes = baseClasses(run, bases.items, at);
   const meta = metaclassOf(run, classes, cls, statement);
   if (meta && meta !== cls && meta.find("__new__") !== run.type.find("__new__"))
@@ -135,6 +148,8 @@ function finishClass(
     if (!isLibrary && /^__\w+__$/.test(name) && !SPECIAL_NAMES.has(name))
       refuse(`${name} in a class is not supported`, at);
   }
+  // A class without a docstring masks its base's __doc__ on instances too.
+  if (!type.cells.has("__doc__")) type.cells.set("__doc__", NONE);
   if (type.cells.has("__eq__") && !type.cells.has("__hash__")) type.cells.set("__hash__", NONE);
   const slots = type.cells.get("__slots__");
   if (slots) installSlots(run, type, slots, at);
@@ -199,7 +214,5 @@ function metaclassOf(
       );
     found = metaclass;
   }
-  if (!found) return undefined;
-  const other = ["__call__", "__setattr__", "__getattr__"].find((name) => found.find(name));
-  return other ? refuse(`a metaclass with ${other} is not supported`, at) : found;
+  return found;
 }

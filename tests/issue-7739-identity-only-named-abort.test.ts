@@ -24,33 +24,28 @@ afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 180_000;
 
-it.each([
-  ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
-  ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  [
-    "a static the realm leaves out, by a key known at run time",
-    'function read(o, k) { return o[k]; } var f = read(Object, "group" + "By");',
-    "%Object%",
-  ],
-  // The test of an integrity level needs every own key, Symbols included, and the attributes of each. (An extensible
-  // receiver answers isFrozen and isSealed false before any walk.)
-  [
-    "Object.isSealed of a non-extensible partial Array prototype",
-    "Object.preventExtensions(Array.prototype); var f = Object.isSealed(Array.prototype);",
-    "%Array.prototype%",
-  ],
-])(
-  "%s ends at the named abort of its row",
-  async (_, source, row) =>
-    // A fresh realm for node: a row may write a built-in, which must not reach this worker.
-    expect(await abortsAtRunTime(source, preparedOptions(), undefined, (body) => runInNewContext(body, {}))).toMatch(
-      new RegExp(`:builtins:unmodelled:${row}$`),
-    ),
+it(
+  "names the missing row when freezing Date.prototype with unmodelled symbol keys",
+  async () => {
+    const name = await abortsAtRunTime("Object.freeze(Date.prototype);", preparedOptions(), undefined, (body) =>
+      runInNewContext(body, {}),
+    );
+    expect(name).toMatch(/:builtins:unmodelled:%Date\.prototype%$/);
+  },
   SLOW,
 );
 
-// Rows of the table above until the realm modelled them.
 it.each([
+  // The two engines install these built-in names in different orders.
+  ["RegExp.prototype's own names", "var out = Object.getOwnPropertyNames(RegExp.prototype).sort().join();"],
+  [
+    "a static by a key known at run time",
+    'function read(o, k) { return o[k]; } var f = read(Object, "group" + "By"); var out = f.name + "/" + f.length;',
+  ],
+  [
+    "Object.isSealed of a non-extensible Array prototype",
+    "Object.preventExtensions(Array.prototype); var out = String(Object.isSealed(Array.prototype));",
+  ],
   [
     "a call through a constructor value",
     `function id(x) { return x; } var out = String(id(Number).call(undefined, 7));`,

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Truth, comparisons and operators between any two values. */
-import { exactRange } from "./ranges.js";
+import { differenceOrder } from "./set-order.js";
+import { exactRange, rangeKey } from "./ranges.js";
 import { MAX_SSIZE } from "./indices.js";
 import { SPECIAL } from "./special-names.js";
 import { refuse } from "../diagnostics.js";
@@ -13,7 +14,8 @@ import { asFloat, wideOperation } from "./wide-integers.js";
 import { chosen } from "./branches.js";
 import { complexComparison, complexOperation } from "./complex-arithmetic.js";
 import { raise } from "./errors.js";
-import type { Evaluator } from "./evaluator.js";
+import { recursionError } from "./exceptions.js";
+import { type Evaluator, isStackOverflow } from "./evaluator.js";
 import { allKeysIn, namesIn, enter, lookupName, memberName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength, iteratorOf, MAX_PASSES } from "./iteration.js";
@@ -35,6 +37,7 @@ import {
   type Builtin,
   type Range,
   type Scalar,
+  sliceParts,
   tuple,
   typeName,
   type Value,
@@ -124,6 +127,7 @@ export function operated(
     const result = new DictObject(left.kind);
     for (const key of left.inOrder())
       if (right.cells.has(lookupName(run, right, key, at)) === (operator === "&")) enter(result, key, NONE, at, run);
+    if (operator === "-") differenceOrder(left, right, result);
     if (operator === "^")
       for (const key of right.inOrder())
         if (!left.cells.has(lookupName(run, left, key, at))) enter(result, key, NONE, at, run);
@@ -241,17 +245,11 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
   if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
   if (left.kind === "slice" && right.kind === "slice")
-    return comparison(
-      run,
-      operator,
-      tuple([left.start, left.stop, left.step]),
-      tuple([right.start, right.stop, right.step]),
-      at,
-    );
+    return comparison(run, operator, tuple(sliceParts(left)), tuple(sliceParts(right)), at);
   if (left.kind === "cell" && right.kind === "cell") {
     const seen = new Set<Value>();
     while (left.kind === "cell" && right.kind === "cell") {
-      if (seen.has(left)) return raise("RecursionError", "maximum recursion depth exceeded in comparison", at);
+      if (seen.has(left)) return recursionError(run, at, "maximum recursion depth exceeded in comparison");
       seen.add(left);
       const a: Value | undefined = left.bindings.get(left.key),
         b: Value | undefined = right.bindings.get(right.key);
@@ -368,7 +366,7 @@ function itemsCompared(
     return !other || !isKnownTrue(run, isItem(run, item, other, at), at);
   };
   const index = left.findIndex(differs);
-  if (index >= 0 && index < right.length) return comparison(run, operator, left[index]!, right[index]!, at);
+  if (index >= 0 && index < right.length) return compareItems(run, operator, left[index]!, right[index]!, at);
   return comparison(run, operator, int(left.length), int(right.length), at);
 }
 
@@ -418,14 +416,7 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
     return bool(left === right);
   }
   if (left.kind === "code" && left === right) return bool(true);
-  if (left.kind === "range" && right.kind === "range") {
-    const a = knownLength(left),
-      b = knownLength(right);
-    if (a !== undefined && b !== undefined)
-      return bool(
-        a === b && (a === 0 || (isSame(left.start, right.start) && (a === 1 || isSame(left.step, right.step)))),
-      );
-  }
+  if (left.kind === "range" && right.kind === "range") return bool(isSame(rangeKey(left, at), rangeKey(right, at)));
   if (isSequence(left) && isSequence(right) && right.kind === left.kind) {
     const [one, two] = [knownItems(left), knownItems(right)];
     if (!one || !two) return comparedLater(run, "==", left, right, at);
@@ -454,9 +445,21 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
 
+/** Nested builtin containers recurse without entering a Python function.
+ * Do not assume a repeated pair is a cycle: __eq__ may mutate either side. */
+function compareItems(run: Evaluator, op: ComparisonOperator, left: Value, right: Value, at: Node): Value {
+  try {
+    return comparison(run, op, left, right, at);
+  } catch (error) {
+    if (isStackOverflow(error) && (left.kind === "dict" || isSequence(left)))
+      return recursionError(run, at, "maximum recursion depth exceeded in comparison");
+    throw error;
+  }
+}
+
 /** Whether `value` is this item: the same object is, also a NaN. */
 export const isItem = (run: Evaluator, item: Value, value: Value, at: Node): Value =>
-  item === value ? bool(true) : comparison(run, "==", item, value, at);
+  item === value ? bool(true) : compareItems(run, "==", item, value, at);
 
 const allEqual = (run: Evaluator, left: readonly Value[], right: readonly Value[], at: Node): Scalar =>
   left.reduce<Scalar>((all, item, index) => {
@@ -514,7 +517,7 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     if (!items || [value, ...items].some(({ kind }) => kind === "dynamic"))
       return comparedLater(run, "in", value, container, at);
   }
-  if (container.kind === "iterator" || container.kind === "instance") {
+  if (container.kind === "iterator" || container.kind === "instance" || container.kind === "class") {
     const it = iteratorOf(run, container, at);
     for (let i = 0; i < MAX_PASSES; i++) {
       const item = it.next(at);
@@ -523,17 +526,45 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     }
     return refuse("membership scan exceeds the iteration limit", at);
   }
-  if (container.kind === "range" && (value.kind === "int" || value.kind === "wide" || value.kind === "bool")) {
-    const r = exactRange(container);
-    if (r) {
-      const offset = BigInt(value.value) - r.first;
-      const i = offset / r.by;
-      return bool(offset % r.by === 0n && i >= 0n && i < r.count);
-    }
-  }
-  if (!["tuple", "list", "view", "range"].includes(container.kind))
+  if (container.kind === "range") return bool(searchRange(run, container, value, "contains", at) >= 0n);
+  if (!["tuple", "list", "view"].includes(container.kind))
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, isItem(run, item, value, at), at)));
+}
+
+/** Only exact integers bypass equality callbacks. A non-integer can equal multiple elements. */
+export function searchRange(
+  run: Evaluator,
+  range: Range,
+  value: Value,
+  mode: "index" | "contains" | "count",
+  at: Node,
+): bigint {
+  let matches = 0n;
+  const integral = value.kind === "int" || value.kind === "wide" || value.kind === "bool";
+  if (integral) {
+    const r = exactRange(range) ?? refuse("search of a range with dynamic bounds is not supported", at);
+    const offset = BigInt(value.value) - r.first;
+    const i = offset / r.by;
+    if (offset % r.by === 0n && i >= 0n && i < r.count) return mode === "count" ? 1n : i;
+  } else {
+    const it = iteratorOf(run, range, at);
+    for (let i = 0; ; i++) {
+      const item = it.next(at);
+      if (!item) break;
+      if (i >= MAX_PASSES) refuse("range search exceeds the iteration limit", at);
+      if (!isKnownTrue(run, isItem(run, item, value, at), at)) continue;
+      if (mode !== "count") return BigInt(i);
+      matches++;
+    }
+  }
+  if (mode === "index")
+    return raise(
+      "ValueError",
+      integral ? "range.index(x): x not in range" : "sequence.index(x): x not in sequence",
+      at,
+    );
+  return mode === "count" ? matches : -1n;
 }
 
 /** The truth of `value`, of the type `bool`. */
@@ -553,9 +584,10 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
   if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
   if (isScalar(value)) return truth(run, lengthOf(run, value, at), at);
   if (value.kind === "none") return bool(false);
-  if (value.kind === "instance") {
+  if (value.kind === "instance" || value.kind === "class") {
     const own = run.special(value, "__bool__", [], at) ?? run.special(value, "__len__", [], at);
-    return own ? truth(run, own, at) : value.scalarValue ? truth(run, value.scalarValue, at) : bool(true);
+    if (own) return truth(run, own, at);
+    return value.kind === "instance" && value.scalarValue ? truth(run, value.scalarValue, at) : bool(true);
   }
   return ["tuple", "list", "dict", "set", "frozenset", "view", "range"].includes(value.kind)
     ? truth(run, lengthOf(run, value, at), at)
@@ -592,10 +624,11 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
       return run.residual.once(`len(${value.name})`, () =>
         run.residual.hold("int", run.residual.call("len", [run.residual.of(value)])),
       );
+    case "class":
     case "instance": {
       const own = run.special(value, "__len__", [], at);
       if (own && isScalar(own)) return own;
-      if (!own && value.sequenceValue) return lengthOf(run, value.sequenceValue, at);
+      if (!own && value.kind === "instance" && value.sequenceValue) return lengthOf(run, value.sequenceValue, at);
     }
   }
   return raise("TypeError", `object of type '${typeName(value)}' has no len()`, at);

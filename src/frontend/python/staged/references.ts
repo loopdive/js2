@@ -10,6 +10,7 @@ export function rootsOf(run: Evaluator): References {
   const refs = new References();
   for (const frame of run.frames) refs.cells(frame.cells);
   refs.cells(run.modules);
+  refs.cells(run.settings);
   for (const err of run.handled) {
     refs.keep(err.value);
     for (const arg of err.args ?? []) refs.keep(arg);
@@ -17,14 +18,14 @@ export function rootsOf(run: Evaluator): References {
   return refs;
 }
 
-/** A bare yield at top level or in a try body retains just the locals.
- * A loop, with statement or pending expression can also own hidden operands. */
+/** Ordinary statements have tracked operands. Between statements only a bare
+ * yield retains just locals. Loops and managers can own additional operands. */
 function localsOnly(body: readonly Statement[], point: Node): boolean {
   return body.some((stmt) => stmt === point || (stmt.kind === "try" && localsOnly(stmt.body, point)));
 }
 
 /** Trace the roots iteratively so cycles and deeply nested tuples are safe. */
-class References {
+export class References {
   private readonly seen = new Set<Stored>();
   private readonly visited = new Set<Cells>();
   private readonly pending: Stored[] = [];
@@ -143,10 +144,10 @@ class References {
         else {
           const machine = machineOf(value);
           if (machine?.finished) break;
+          const point = machine?.running ? machine.scope?.statement : machine?.bareYield;
           if (
             !machine?.scope ||
-            machine.running ||
-            (machine.started && !(machine.bareYield && machine.fn && localsOnly(machine.fn.body, machine.bareYield)))
+            ((machine.running || machine.started) && !(point && machine.fn && localsOnly(machine.fn.body, point)))
           )
             this.uncertain = true;
           else {

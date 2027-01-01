@@ -275,7 +275,14 @@ export function sealedFacts(
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
-  return facts;
+  if (!arrays.exist || facts.constructors.length === 0) return facts;
+  // (#10837) The arrays of structs hold references, which only this tells. They were arrays of values before, and these take
+  // part in the same places, so the arrays and the structs stay the same ones.
+  const structs = new Set<unknown>(facts.constructors.map(({ layout }) => layout));
+  const isStruct = (object: AbstractObject): boolean => structs.has(layouts.ofInstance.get(object));
+  const lists = provenArrays(types, isVector, isStruct);
+  if (!lists.haveReferences) return facts;
+  return factsWith({ ...analysis, arrays: lists, layouts: sealedLayouts(types, lists) }, privateNames);
 }
 
 /** What the facts are read from, whichever private names are fixed. */

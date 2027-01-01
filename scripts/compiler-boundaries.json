@@ -129,6 +129,7 @@
         "src/ir/core/callable-bindings.ts",
         "src/ir/core/async-callables.ts",
         "src/ir/core/vector-runtime.ts",
+        "src/ir/core/sealed-header.ts",
         "src/ir/core/type-references.ts",
         "src/ir/core/type-binding-keys.ts",
         "src/ir/core/type-key.ts",
@@ -1575,9 +1576,10 @@
         "src/ir/core/intrinsics.ts",
         "src/ir/core/callable-bindings.ts",
         "src/ir/core/async-callables.ts",
-        "src/ir/core/vector-runtime.ts"
+        "src/ir/core/vector-runtime.ts",
+        "src/ir/core/sealed-header.ts"
       ],
-      "minModules": 17
+      "minModules": 18
     },
     {
       "layer": "ir-runtime",
@@ -3633,6 +3635,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/event-handler.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/events.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3650,6 +3660,14 @@
     },
     {
       "path": "src/stdlib/web/headers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/message-port.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

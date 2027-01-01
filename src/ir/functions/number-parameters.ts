@@ -27,7 +27,7 @@ import { answersNumber } from "../analysis/number-operations.js";
 import { holdsIntegers } from "../core/number-buffers.js";
 import { TYPED_ARRAYS } from "../dynamic/number-memory-allocations.js";
 import { isInitializedLexical } from "../dynamic/proven-numbers.js";
-import { copyTarget, isOnlyConstructed, writeStatement } from "../arrays/typed-array-uses.js";
+import { copyTarget, isLengthOrWrite, isOnlyConstructed } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
@@ -146,8 +146,7 @@ export function provenNumbers(
   ): boolean => {
     const isKnownUse = (use: ts.Identifier): boolean => {
       const member = use.parent;
-      if (ts.isPropertyAccessExpression(member))
-        return member.name.text === "length" || writeStatement(member.parent)?.array === use;
+      if (ts.isPropertyAccessExpression(member)) return isLengthOrWrite(member, use);
       const target = copyTarget(use);
       if (target) return isPlainTypedArray(target);
       if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === array.name;
