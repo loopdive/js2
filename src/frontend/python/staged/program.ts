@@ -12,6 +12,7 @@ import { PythonCompileError, PythonSyntaxError, refuse } from "../diagnostics.js
 import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
 import { gcModule, getRefcount } from "./garbage.js";
+import { installBuiltins } from "./builtin-namespace.js";
 import { builtins } from "./builtins.js";
 import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
@@ -103,6 +104,8 @@ export function evaluation({
       ["__name__", str(name)],
       ["__package__", str(packageName)],
     ]);
+    if (!isLibrary && run.builtinNamespace)
+      cells.set("__builtins__", name === "__main__" ? run.builtinNamespace : run.builtinNamespace.dict);
     // Supplied files live under the virtual root. Their paths survive chdir.
     if (!isLibrary && fileName && !fileName.startsWith("<"))
       cells.set("__file__", str(fileName.startsWith("/") ? fileName : "/" + fileName));
@@ -219,9 +222,7 @@ export function evaluation({
   names.set("object", run.object);
   names.set("open", openSource(run));
   names.set("NotImplemented", { kind: "NotImplementedType" });
-  const inPython = run.importModule("builtins", START).cells;
-  for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
-  for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
+  const published = installBuiltins(run, names, START);
   modules.set("_struct_ops", structOps(run));
   modules.set("_codecs", codecModule(run));
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
@@ -248,7 +249,7 @@ export function evaluation({
     run.inFile(scope, START, () => runStatements(run, scope, libraryCode(TEXT_METHODS)));
     return (textMethods = module.cells);
   };
-  return { run, names, kernels, open, load };
+  return { run, names: published, kernels, open, load };
 }
 
 /** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */

@@ -7,6 +7,8 @@ import { aliasAttribute, aliasType } from "./generics.js";
 import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
+import { isPythonBuiltin } from "./python-names.js";
+import { namespaceValue } from "./builtin-namespace.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
@@ -235,7 +237,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return annotationAttribute(run, object, name, at);
     case "module":
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      if (name === "__dict__" && (object.origin === "program" || object.name === "errno")) return object.dict;
+      if (name === "__dict__" && (object.origin === "program" || object.name === "errno" || object.name === "builtins"))
+        return object.dict;
+      if (object.name === "builtins")
+        return namespaceValue(run, object.dict, name, at) ?? moduleAttribute(run, object, name, at);
       return object.cells.get(name) ?? moduleAttribute(run, object, name, at);
     case "class": {
       if (!object.metaclass?.find("__getattr__")) return classAttribute(run, object, name, at);
@@ -481,6 +486,7 @@ export function pythonType(run: Evaluator, object: Value): Value | undefined {
       return run.intrinsicType(typeName(object));
     case "generic":
       return aliasType;
+    case "module":
     case "cell":
     case "code":
     case "function":
@@ -565,6 +571,13 @@ export function requirePresent(run: Evaluator, found: Value, at: Node): void {
 export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   const found = findAttribute(run, object, name, at);
   if (found) requirePresent(run, found, at);
+  if (
+    !found &&
+    object.kind === "module" &&
+    object.name === "builtins" &&
+    (run.builtins.has(name) || !isPythonBuiltin(name))
+  )
+    return undefined;
   if (
     !found &&
     object.kind === "module" &&
