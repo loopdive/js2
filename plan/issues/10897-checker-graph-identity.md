@@ -41,3 +41,6 @@ On 2027-01-01 the fixture ranking, static and ranked builds agreed on the
 5.9.3 workload to the same 30 files and 13,743,107 serialized bytes
 (d61ec56149448f26f7b1dc1b6ff87371d46272a09c273726048b91acda001ab9).
 These are input checks and do not establish throughput.
+
+The separate tests/issue-10897.test.ts checks a guest-file change between
+a static build and a ranked one with the same entry and byte count.
