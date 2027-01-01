@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+export const STREAM_ITER = "--experimental-stream-iter";
+
 /** Node command line arguments whose effects the CommonJS environment can supply. */
 const SWITCHES = new Set([
   "--warnings",
@@ -8,6 +10,7 @@ const SWITCHES = new Set([
   "--throw-deprecation",
   "--pending-deprecation",
   "--expose-internals",
+  STREAM_ITER,
   // js2 speaks no TLS before 1.2.
   "--tls-min-v1.2",
   "--tls-min-v1.3",

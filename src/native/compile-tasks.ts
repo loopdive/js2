@@ -1,19 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { execFile } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { llvmObjectStore, objectHash, type NativeObjectStore } from "./llvm-objects.js";
 import { clangFailure, NativeBuildError, type ClangTool, type LlvmObjects } from "./clang.js";
 import type { ObjectTask } from "./object-store.js";
 
-type Task = { args: string[]; save?(): void };
+type Task = { args: string[]; input?: { path: string; text: string }; save?(): void };
 
-function compile(compiler: string, args: string[]) {
+export function compileUnit(compiler: string, args: string[]) {
   return new Promise<void>((resolve, reject) => {
     execFile(compiler, args, (error, _stdout, stderr) => {
       if (!error) resolve();
-      else if (typeof error.code === "number") reject(clangFailure(compiler, stderr));
+      else if (stderr || typeof error.code === "number") reject(clangFailure(compiler, stderr || error.message));
       else reject(new NativeBuildError(`cannot run ${compiler}: ${error.message}`));
     });
   });
@@ -26,7 +26,11 @@ export async function compileTasks(compiler: string, tasks: readonly Task[], lim
     try {
       while (next < tasks.length) {
         const task = tasks[next++]!;
-        await compile(compiler, task.args);
+        // Preserve the usual source path for clang and LLVM's profile names.
+        if (task.input) writeFileSync(task.input.path, task.input.text, { flag: "wx" });
+        await compileUnit(compiler, task.args).finally(() => {
+          if (task.input) unlinkSync(task.input.path);
+        });
         task.save?.();
       }
     } catch (error) {
@@ -67,6 +71,7 @@ export function profileLinker(
   files: string[],
   link: (files: string[], output: string, extra: string[]) => void,
   jobs: number,
+  deferred?: ReadonlyMap<string, string>,
 ) {
   const object = (path: string) => (path.endsWith(".o") ? path : path + ".o");
   const sources = files.filter((path) => !path.endsWith(".o"));
@@ -75,9 +80,14 @@ export function profileLinker(
     const options = [...flags, ...names, ...extra, "-c"];
     const cache = store && llvmObjectStore(store, { ...chosen, flags: options });
     const tasks = sources.flatMap<Task>((source) => {
-      if (!cache || !source.endsWith(".ll")) return { args: [...options, source, "-o", object(source)] };
-      // Hash each stage's actual input. The training callback may have changed a file.
-      return llvmTask(cache, source, phase + ":" + basename(source), objectHash(readFileSync(source))) ?? [];
+      const text = deferred?.get(source);
+      // A file-backed input may have changed during training. Never cache C sources with system headers.
+      const task =
+        cache && source.endsWith(".ll")
+          ? llvmTask(cache, source, phase + ":" + basename(source), objectHash(text ?? readFileSync(source)))
+          : { args: [...options, source, "-o", object(source)] };
+      if (!task) return [];
+      return text === undefined ? task : { ...task, input: { path: source, text } };
     });
     await compileTasks(chosen.compiler, tasks, jobs);
     link(objects, output, extra);

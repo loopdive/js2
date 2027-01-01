@@ -2,7 +2,7 @@
 id: 6431
 title: "prettier `print-doc-to-string` 1/3 after #5375: `hardline` emits nothing — `printDocToString(['   ', hardline, 'Prettier', hardline])` returns `'   Prettier'` (no newline, no trim)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-12
 updated: 2026-09-12
 priority: medium

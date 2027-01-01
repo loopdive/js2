@@ -2,7 +2,7 @@
 id: 5220
 title: "#5193 init-marshal helpers are emitted only when the module needs them elsewhere — a module without vec-producing calls still marshals vec args as [object Object] at init"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: s
 goal: standalone-gap

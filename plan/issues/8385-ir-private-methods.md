@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: private-methods
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [8336, 8356, 8480]
 related: [7961, 8124, 8421]

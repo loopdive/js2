@@ -3,7 +3,7 @@ id: 9998
 title: "Drop the unelided checker before compiling replacement sources"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

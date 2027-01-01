@@ -2,12 +2,12 @@
 /** The same suspension mechanism drives def with yield, async def and asynchronous generators. */
 import { refuse } from "../diagnostics.js";
 import type { Node, Statement, StatementOf } from "../syntax.js";
-import { contextMethods, isInstanceOf } from "./attributes.js";
+import { contextMethods } from "./attributes.js";
 import type { Completion } from "./completions.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { crossedFrame, tracebackOf } from "./tracebacks.js";
-import { contained, exceptionOf } from "./exceptions.js";
+import { catches, contained, exceptionOf, whileHandling } from "./exceptions.js";
 import { iteratorOf, MAX_PASSES } from "./iteration.js";
 import { matcher } from "./patterns.js";
 import { isKnownTrue, operated } from "./operators.js";
@@ -18,16 +18,30 @@ import { awaitValue } from "./delegation.js";
 import { Captured } from "./expressions.js";
 import { Machine, type Steps, type Within } from "./suspension.js";
 import { assign, reference } from "./targets.js";
-import { type FunctionObject, NONE, type Value } from "./values.js";
+import { type FunctionObject, ListObject, NONE, type Value } from "./values.js";
 
-export function generatorOf(run: Evaluator, scope: Scope, fn: FunctionObject, within: Within): Value {
+export function generatorOf(
+  run: Evaluator,
+  scope: Scope,
+  fn: FunctionObject,
+  within: Within,
+  expression?: { collect: () => ListObject; freshTuple: boolean },
+): Value {
   const flavor = fn.isAsync ? (fn.facts.isGenerator ? "async_generator" : "coroutine") : "generator";
   function* execute(): Steps {
     const end = yield* block(machine, scope, fn.body);
     return typeof end === "object" && end.kind === "return" ? end.value : NONE;
   }
   const machine = new Machine(run, flavor, execute(), within, fn, scope);
-  return machine.object();
+  if (!expression) return machine.object();
+  const all = (node: Node): ListObject => {
+    if (machine.started) return new ListObject(run.iterate(iterator, node));
+    const result = machine.advance(node, NONE, undefined, expression.collect);
+    if (!result.done || result.value.kind !== "list") return refuse("incomplete generator collection", node);
+    return result.value;
+  };
+  const iterator = machine.iterator(flavor, all, expression.freshTuple);
+  return iterator;
 }
 
 type Code = Steps<Completion>;
@@ -56,7 +70,7 @@ function* statement(machine: Machine, scope: Scope, at: Statement): Code {
   const { run } = machine;
   switch (at.kind) {
     case "expression":
-      if (at.value.kind === "yield" && !at.value.value && !at.value.isFrom) machine.bareYield = at;
+      if (at.value.kind === "yield" && !at.value.isFrom && !suspends(at.value.value)) machine.standaloneYield = at;
       yield* resolving(machine, scope, at.value);
       return;
     case "assert": {
@@ -120,17 +134,23 @@ function* statement(machine: Machine, scope: Scope, at: Statement): Code {
       const async = at.kind === "for" && at.isAsync;
       const iterator = iterable && !async ? iteratorOf(run, iterable, at) : undefined;
       const source = iterable && async ? asyncIterator(run, iterable, at) : undefined;
-      for (let i = 0; ; i++) {
-        if (!run.live && i > MAX_PASSES) return refuse("too many passes of a suspended loop", at);
-        run.live?.proceed(at);
-        if (at.kind === "for") {
-          const value = source ? yield* asyncNext(machine, source, at) : iterator!.next(at);
-          if (!value) break;
-          assign(run, scope, at.target, value);
-        } else if (!isKnownTrue(run, yield* resolving(machine, scope, at.condition), at.condition)) break;
-        const end = yield* block(machine, scope, at.body);
-        if (end === "break") return;
-        if (typeof end === "object") return end;
+      const retained = source ?? iterator;
+      if (retained) machine.retained.push(retained);
+      try {
+        for (let i = 0; ; i++) {
+          if (!run.live && i > MAX_PASSES) return refuse("too many passes of a suspended loop", at);
+          run.live?.proceed(at);
+          if (at.kind === "for") {
+            const value = source ? yield* asyncNext(machine, source, at) : iterator!.next(at);
+            if (!value) break;
+            assign(run, scope, at.target, value);
+          } else if (!isKnownTrue(run, yield* resolving(machine, scope, at.condition), at.condition)) break;
+          const end = yield* block(machine, scope, at.body);
+          if (end === "break") return;
+          if (typeof end === "object") return end;
+        }
+      } finally {
+        if (retained) machine.retained.pop();
       }
       return yield* block(machine, scope, at.otherwise);
     }
@@ -198,8 +218,11 @@ function* guarded(machine: Machine, scope: Scope, at: StatementOf<"try">): Code 
       if (!(error instanceof Raised)) throw error;
       const instance = exceptionOf(run, error);
       for (const handler of at.handlers) {
-        if (handler.type && !isInstanceOf(run, instance, yield* resolving(machine, scope, handler.type), handler.type))
-          continue;
+        const type = handler.type;
+        if (type) {
+          const value = yield* handling(run, error, resolving(machine, scope, type));
+          if (!whileHandling(run, error, () => catches(run, instance, value, type))) continue;
+        }
         tracebackOf(run, error, instance, scope);
         if (handler.name) scope.assign(run.heap, handler.name, instance);
         try {
@@ -240,11 +263,11 @@ function* managed(machine: Machine, scope: Scope, at: StatementOf<"with">, index
   let end: Completion;
   try {
     if (item.target) assign(run, scope, item.target, value);
-    machine.exits.push(exit);
+    machine.retained.push(exit);
     try {
       end = yield* protectedBody(run, managed(machine, scope, at, index + 1), at);
     } finally {
-      machine.exits.pop();
+      machine.retained.pop();
     }
   } catch (e) {
     if (!(e instanceof Raised)) throw e;

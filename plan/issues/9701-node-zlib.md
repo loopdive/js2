@@ -2,7 +2,7 @@
 id: 9701
 title: "Node's own `zlib` in WASI commands: gzip and deflate on js2's own code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

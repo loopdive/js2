@@ -3,7 +3,7 @@ id: 4406
 title: "return-type unboxing ABI: i32/f64-returning callee twins so booleans and numbers cross calls unboxed"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 created: 2026-08-14
 priority: high
 horizon: xl

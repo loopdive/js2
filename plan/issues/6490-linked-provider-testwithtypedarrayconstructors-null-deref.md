@@ -2,7 +2,7 @@
 id: 6490
 title: "Linked harness provider: testWithTypedArrayConstructors dereferences null on every call — ~1,340 TypedArray rows differ"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-16
 updated: 2026-09-16
 completed: 2026-09-16

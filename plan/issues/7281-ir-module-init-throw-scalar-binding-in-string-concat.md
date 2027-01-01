@@ -3,7 +3,7 @@ id: 7281
 title: "IR module-init: throw new X('…' + x) where x is a scalar module binding"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-07
 priority: medium

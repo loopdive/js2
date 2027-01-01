@@ -2,7 +2,7 @@
 id: 4275
 title: "ES2015 IR: evaluate for-of ArrayAssignmentPattern with the iterator protocol (45 files)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-12-25
 priority: high

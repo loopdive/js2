@@ -3,7 +3,7 @@ id: 3783
 title: "IR: adopt semantically local var declarations used by Acorn"
 status: ready
 assignee: ttraenkler/codex-ir-var
-sprint: current
+sprint: Backlog
 created: 2026-07-29
 updated: 2026-08-09
 priority: high

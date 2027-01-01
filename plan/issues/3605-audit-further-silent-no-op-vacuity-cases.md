@@ -10,7 +10,7 @@ model: fable
 task_type: investigation
 area: codegen, runtime, testing
 goal: standalone-mode
-sprint: current
+sprint: Backlog
 horizon: m
 related: [3592, 3603, 3468, 3606]
 ---

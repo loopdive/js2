@@ -2,7 +2,7 @@
 id: 6847
 title: "async for-of over an awaiting body: `continue` guards, for-of-only bodies and destructured heads all miscompile — hono `parseSigned` answers `false` for valid signatures"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

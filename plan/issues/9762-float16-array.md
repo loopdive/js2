@@ -2,7 +2,7 @@
 id: 9762
 title: "Float16Array, @@species of any constructor, and $262 in a second realm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

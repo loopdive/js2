@@ -2,7 +2,7 @@
 id: 3029
 title: "Clean compiler architecture umbrella: layered module map, five-part backend contract, reviewability ratchets"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-04
 updated: 2026-07-04
 priority: high

@@ -3,7 +3,7 @@ id: 10367
 title: "Avoid redundant LLVM local slots and repeat work after successful O4 retries"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: medium

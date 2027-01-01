@@ -2,7 +2,7 @@
 id: 9934
 title: "A queued pull request that conflicts with main no longer holds others back"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

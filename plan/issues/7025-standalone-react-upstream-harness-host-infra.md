@@ -3,7 +3,7 @@ id: 7025
 title: "dogfood: React upstream suite scores 0/180 in the standalone unit lane — the compiled-in React test shim reaches jsdom (`document.implementation.createHTMLDocument` → `env.DOMImplementation_createHTMLDocument`) and the host-installed `globalThis.__js2ReactUpstreamInfrastructure` (renderers, scheduler mock, jsx runtimes), so every batch is refused by the zero-import check"
 status: done
 completed: 2026-10-18
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-18
 priority: medium

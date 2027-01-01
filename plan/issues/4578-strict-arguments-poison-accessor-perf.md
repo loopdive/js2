@@ -11,7 +11,7 @@ task_type: performance
 area: codegen, standalone, npm-compat
 language_feature: strict arguments object
 goal: performance
-sprint: current
+sprint: 79
 depends_on: [4555]
 assignee: ttraenkler/codex
 horizon: s

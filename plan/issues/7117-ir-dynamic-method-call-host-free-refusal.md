@@ -4,7 +4,7 @@ title: "IR: dynamic method calls answer `undefined` off the host lane — keep t
 status: done
 completed: 2026-10-25
 pr: 6845
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-25
 priority: high

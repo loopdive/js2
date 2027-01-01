@@ -3,7 +3,7 @@ id: 6652
 title: "standalone: the spread-literal return-carrier mismatch survives in every callable shape that is not a top-level function declaration"
 status: done
 completed: 2026-09-21
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

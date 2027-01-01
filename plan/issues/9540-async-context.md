@@ -2,7 +2,7 @@
 id: 9540
 title: "The async context reaches the jobs of promises, for Node's `AsyncLocalStorage`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

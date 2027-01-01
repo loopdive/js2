@@ -11,7 +11,7 @@ feasibility: medium
 task_type: bugfix
 area: codegen
 goal: compilable
-sprint: current
+sprint: 79
 related: [3672, 3687, 2620, 3798]
 origin: "2026-07-31 dev-eslint-ir, reducing the ESLint linter-graph compile abort"
 ---

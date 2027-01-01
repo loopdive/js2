@@ -14,7 +14,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: Intl
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6978, 6708, 6979, 6809]
 loc-budget-allow:

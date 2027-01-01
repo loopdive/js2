@@ -5,6 +5,7 @@ import { ts } from "../ts-api.js";
 import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
 import { freeNames } from "../ir/realm/realm-script-names.js";
 import { isDeleteOperand, isStoreTarget, skipOuterExpressions } from "../shared/binding-writes.js";
+import { hasUseStrictPrologue } from "../shared/is-strict-function.js";
 import { takenMember } from "./module-names.js";
 
 /** A value expression whose only references are to the new realm's intrinsics.
@@ -37,31 +38,54 @@ function closedValue(node: ts.Expression, constructors: boolean): boolean {
   );
 }
 
+/** Globals that a static script can read in the new realm. */
+const intrinsic = (key: string) =>
+  realmConstructorId(key) !== undefined || ["Infinity", "NaN", "undefined", "Math", "JSON", "Reflect"].includes(key);
+
+/** A statically named property of the Script's global, never the caller's this. */
+function globalProperty(expr: ts.Expression): string | undefined {
+  if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return;
+  if (skipOuterExpressions(expr.expression).kind !== ts.SyntaxKind.ThisKeyword || expr.questionDotToken) return;
+  if (ts.isPropertyAccessExpression(expr)) return ts.isIdentifier(expr.name) ? expr.name.text : undefined;
+  if (ts.isStringLiteralLike(expr.argumentExpression)) return expr.argumentExpression.text;
+}
+
+function destination(left: ts.Expression): string | undefined {
+  const target = skipOuterExpressions(left);
+  if (ts.isIdentifier(target)) return realmGlobalMayHold(target.text) ? undefined : target.text;
+  const key = globalProperty(target);
+  if (key !== undefined && (!realmGlobalMayHold(key) || realmConstructorId(key) !== undefined)) return key;
+}
+
 /** A terminal global assignment has the RHS as its completion value, even
  * when an ordinary read-only property ignores this non-strict write. */
 function singleValue(file: ts.SourceFile, explicit: boolean): string | undefined {
-  if (file.statements.length !== 1) return undefined;
   const [statement] = file.statements;
-  if (!statement || !ts.isExpressionStatement(statement)) return undefined;
+  if (file.statements.length !== 1 || !statement || !ts.isExpressionStatement(statement)) return;
   const expr = skipOuterExpressions(statement.expression);
-  // No name is looked up in the caller's lexical scope. In an explicit
-  // sandbox even a constructor name can denote the sandbox's own property.
-  if (explicit && ts.isIdentifier(expr) && !realmGlobalMayHold(expr.text)) {
-    const key = JSON.stringify(expr.text);
-    return `if (!(${key} in sandbox)) return ${REALM_CODE_STOP}; return sandbox[${key}];`;
+  const assignment = explicit && ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  const key = assignment ? destination(expr.left) : undefined;
+  if (assignment && key === undefined) return;
+  const right = assignment ? skipOuterExpressions(expr.right) : expr;
+  const name = explicit ? (ts.isIdentifier(right) ? right.text : globalProperty(right)) : undefined;
+  let value: string;
+  if (name !== undefined) {
+    const property = JSON.stringify(name);
+    if (!intrinsic(name)) {
+      if (assignment || realmGlobalMayHold(name)) return;
+      return `if (!(${property} in sandbox)) return ${REALM_CODE_STOP}; return sandbox[${property}];`;
+    }
+    // A sandbox may shadow a constructor even with undefined. A literal
+    // realm.eval lets the compiler include the intrinsic in that realm.
+    value = `${property} in sandbox ? sandbox[${property}] : realm.eval(${JSON.stringify(`(${name})`)})`;
+  } else {
+    if (!closedValue(right, !explicit)) return;
+    value = `realm.eval(${JSON.stringify(`(${right.getText(file)})`)})`;
   }
-  let right: ts.Expression = expr,
-    write = "";
-  if (explicit && ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-    if (!ts.isIdentifier(expr.left) || realmGlobalMayHold(expr.left.text)) return undefined;
-    right = expr.right;
-    write = `setGlobal(sandbox, ${JSON.stringify(expr.left.text)}, value);`;
-  }
-  if (!closedValue(right, !explicit)) return undefined;
-  const text = JSON.stringify(`(${right.getText(file)})`);
+  const write = key === undefined ? "" : `setGlobal(sandbox, ${JSON.stringify(key)}, value);`;
   // The dispatcher is otherwise reachable only from the IR runtime, after module shaking.
   return `if (typeof ${REALM_CODE} !== "function") return ${REALM_CODE_STOP};
-    const value = realm.eval(${text}); ${write} return value;`;
+    const value = ${value}; ${write} return value;`;
 }
 
 /** A fresh object with data properties has no alias in the caller. Its input bindings
@@ -97,10 +121,7 @@ function scriptInputs(file: ts.SourceFile, available: Set<string>): string[] | u
     if (resolvesToSourceBinding(name)) continue;
     if (isStoreTarget(name) || isDeleteOperand(name)) return;
     const key = name.text;
-    if (
-      realmConstructorId(key) !== undefined ||
-      ["Infinity", "NaN", "undefined", "Math", "JSON", "Reflect"].includes(key)
-    ) {
+    if (intrinsic(key)) {
       if (available.has(key)) return;
     } else if (available.has(key)) inputs.add(key);
     else return;
@@ -130,6 +151,59 @@ function scriptBody(file: ts.SourceFile): string | undefined {
   // A trailing declaration can propagate a preceding expression's value.
   if (!ts.isExpressionStatement(last)) return;
   return `${file.text.slice(0, last.getStart(file))}\nreturn (${last.expression.getText(file)}\n);`;
+}
+
+/** In an existing context a read must see the preceding writes, even through
+ * accessors. Keep the order and allocation of array literals in the realm.
+ * Only literal operands and statically named sandbox bindings cross the boundary. */
+function operand(node: ts.Expression, file: ts.SourceFile): string | undefined {
+  const expr = skipOuterExpressions(node);
+  if (closedValue(expr, false)) return expr.getText(file);
+  if (ts.isIdentifier(expr) && !realmGlobalMayHold(expr.text)) return `read(${JSON.stringify(expr.text)})`;
+  if (ts.isArrayLiteralExpression(expr)) {
+    const elements = expr.elements.map((element) => operand(element, file));
+    if (elements.every((text) => text !== undefined)) return `[${elements.join(",")}]`;
+  }
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    const target = skipOuterExpressions(expr.left);
+    const value = operand(expr.right, file);
+    if (value && ts.isIdentifier(target) && !realmGlobalMayHold(target.text))
+      return `write(${JSON.stringify(target.text)}, ${value})`;
+  }
+}
+
+/** No lexical bindings copied from a reusable sandbox or from the caller. */
+export function contextExecution(file: ts.SourceFile): string | undefined {
+  const [first] = file.statements;
+  if (file.statements.length === 1 && first && ts.isExpressionStatement(first) && closedValue(first.expression, false))
+    return singleValue(file, true);
+  const lines: string[] = [];
+  const strict = hasUseStrictPrologue(file.statements);
+  for (const statement of file.statements) {
+    if (ts.isEmptyStatement(statement)) continue;
+    if (!ts.isExpressionStatement(statement)) return;
+    const value = operand(statement.expression, file);
+    if (!value) return;
+    lines.push(value);
+  }
+  const result = lines.pop() ?? "undefined";
+  // A read of an absent name and a failed strict write throw in the Script's
+  // realm. An accessor's own exception passes through unchanged.
+  const body = `((get, set, has) => {
+    const requireName = key => { if (!has(key)) throw new ReferenceError(key + " is not defined"); };
+    const read = key => { requireName(key); return get(key); };
+    const write = (key, value) => {
+      ${strict ? `requireName(key); if (!set(key, value)) throw new TypeError("Cannot redefine property: " + key);` : "set(key, value);"}
+      return value;
+    };
+    ${lines.map((line) => "(" + line + ");").join(" ")}
+    return (${result});
+  })`;
+  return `if (typeof ${REALM_CODE} !== "function") return ${REALM_CODE_STOP};
+    const run = realm.eval(${JSON.stringify(body)});
+    const own = globalsOf(sandbox);
+    return run(key => key in sandbox ? sandbox[key] : own[key],
+               (key, value) => setGlobal(sandbox, key, value), key => key in sandbox || key in own);`;
 }
 
 /** Keep all source expressions, including functions handed to the caller, in the new realm.

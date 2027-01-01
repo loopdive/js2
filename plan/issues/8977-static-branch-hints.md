@@ -3,7 +3,7 @@ id: 8977
 title: "Branch hints from the code itself when there is no trained profile"
 status: done
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-24
 priority: high
 horizon: m

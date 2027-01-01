@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8374
 related: [8374, 8635, 8606, 8167, 8645, 8661]
 ---

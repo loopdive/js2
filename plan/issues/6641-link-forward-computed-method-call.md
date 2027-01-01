@@ -3,7 +3,7 @@ id: 6641
 title: "standalone: a COMPUTED-KEY method call on a linked-provider-owned externref receiver returns null (`api[k](3,4)` → `null` where `api.add(3,4)` → `7`)"
 status: done
 assignee: ttraenkler/senior-dev-s58
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 goal: standalone

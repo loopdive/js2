@@ -4,7 +4,7 @@ title: "Standalone: a dynamic `ctor.prototype = v` write lands in the closure's 
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 priority: high
 horizon: l

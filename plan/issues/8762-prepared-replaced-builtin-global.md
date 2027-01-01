@@ -8,7 +8,7 @@ created: 2026-12-23
 updated: 2026-12-24
 priority: medium
 horizon: m
-sprint: current
+sprint: 79
 feasibility: medium
 task_type: implementation
 area: ir

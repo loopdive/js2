@@ -3,7 +3,7 @@ id: 5349
 title: "ES2015 standalone species — r5: ArrayBuffer.slice SpeciesConstructor, Array constructor-null and defineProperty arming, TypedArray species this/validation/inherited ctor"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 priority: high

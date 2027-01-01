@@ -3,7 +3,7 @@ id: 9555
 title: "IR: stored functions are found again when an error message names another line"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 priority: medium

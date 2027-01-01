@@ -11,7 +11,7 @@ task_type: bugfix
 area: ir
 language_feature: classes
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7838
 related: [8336]
 ---

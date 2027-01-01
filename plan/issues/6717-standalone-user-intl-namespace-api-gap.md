@@ -4,7 +4,7 @@ title: "Standalone user-visible Intl namespace/API gap: proof-first host-free se
 status: ready
 assignee: ttraenkler/codex-6717-intl-locale-data-foundation
 requested_by: ttraenkler/codex-es2015-manifest
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

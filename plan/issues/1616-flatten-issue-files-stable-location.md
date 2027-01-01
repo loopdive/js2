@@ -11,7 +11,7 @@ task_type: infrastructure
 area: tooling
 language_feature: n/a
 goal: process
-sprint: current
+sprint: Backlog
 ---
 # Issue #1616 — Flatten issue files into a stable location; sprint membership via frontmatter only
 

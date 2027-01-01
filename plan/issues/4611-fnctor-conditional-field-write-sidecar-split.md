@@ -3,7 +3,7 @@ id: 4611
 title: "fnctor: conditional ctor field write lands in the host sidecar while reads take the struct-field fast path — acorn ranges/comments families (24 tests)"
 status: done
 completed: 2026-08-22
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-08-21
 priority: high

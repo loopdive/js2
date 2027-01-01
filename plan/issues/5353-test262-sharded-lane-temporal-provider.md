@@ -4,7 +4,7 @@ title: "Wire the SHARDED test262 CI lane to the compile-once Temporal provider s
 status: done
 completed: 2026-09-05
 assignee: ttraenkler/dev-5353
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 goal: dogfood

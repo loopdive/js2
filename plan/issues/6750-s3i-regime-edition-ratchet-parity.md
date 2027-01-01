@@ -12,7 +12,7 @@ task_type: bug
 area: codegen, testing
 language_feature: conformance
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 5385
 depends_on: [6710]
 related: [3468, 3178, 4394, 6708, 6709]

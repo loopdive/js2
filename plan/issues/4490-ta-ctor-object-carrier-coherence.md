@@ -2,7 +2,7 @@
 id: 4490
 title: "standalone: builtin ctor own-property coherence — delete/gOPD disagree on synthetic meta arms; needs D7 ctor-value-as-real-$Object (one ctor per PR)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-12-25
 loc-budget-allow:

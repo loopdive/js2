@@ -16,7 +16,8 @@ import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
-import { shareDirectEnvironments } from "../passes/direct-environments.js";
+import { withSameArguments } from "../passes/same-arguments.js";
+import { settleEnvironments, shareDirectEnvironments } from "../passes/direct-environments.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
@@ -228,7 +229,7 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
   if (standalone)
-    replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate, derived.originOf));
+    replaceFunctions(functions, settleEnvironments(functions, allocations, passes.validate, derived.originOf));
 }
 
 /** Puts `next` into `functions` in the place of what it holds. */
@@ -254,15 +255,17 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
   if (pipeline.standalone && !input.wholeRuntime) replaceFunctions(functions, steadyFields(functions));
   if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
+  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
+  const truthTells = !functions.some(makesUndefinedEmulation);
+  const tidy = (made: readonly IrFunction[]) =>
+    nativeNumbers && truthTells ? passes.withKnownNumbers(made, unboxesBooleans) : made.map(passes.hygiene);
+  if (pipeline.standalone) replaceFunctions(functions, withSameArguments(functions, tidy, allocations));
   if (allowsDirectSpecialization(pipeline)) {
     const constant = constantArgumentVersions(functions, passes.hygiene, allocations);
     replaceFunctions(functions, constant.functions);
     for (const unit of constant.derivedUnits) derived.add(unit);
   }
-  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
-  const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
-    const tidy = (made: readonly IrFunction[]) => passes.withKnownNumbers(made, unboxesBooleans);
     const guessed = guessParameters(
       functions,
       tidy,
@@ -318,7 +321,14 @@ function withInlinedCalls(
     : { functions };
   assertPreparedIrProgramPopulation({ ...input, derivedUnits: derived.records, ir: { ...input.ir, ...inlined } });
   const bodies = standalone
-    ? withoutReplacedBodies(input, exported, functions, inlined.functions, allocations)
+    ? withoutReplacedBodies(
+        { ...input, derivedUnits: derived.records },
+        exported,
+        // A version has only calls among `spared`, and its original only ones in front of that.
+        spared === functions ? functions : [...functions, ...spared],
+        inlined.functions,
+        allocations,
+      )
     : inlined.functions;
   const expanded = standalone && copies ? localCallbacks(bodies, allocations, direct?.callbacks) : undefined;
   const queries = new Map(

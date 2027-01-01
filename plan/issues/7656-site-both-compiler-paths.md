@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: feature
 area: website, test262
 goal: ci-hardening
-sprint: current
+sprint: 79
 horizon: s
 related: [7616, 7537, 7207]
 ---

@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7687, 9074, 9099, 9173, 10125]
 assignee: "ttraenkler/npm-speed"
 # 2026-12-27: `lowerUninitializedVar` binds such a local as one with an initializer. The rule itself is in

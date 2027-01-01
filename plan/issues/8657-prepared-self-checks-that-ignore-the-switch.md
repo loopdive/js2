@@ -2,7 +2,7 @@
 id: 8657
 title: "Prepared path: five self-checks ignore the switch and cost 4 to 12 % of the compile time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

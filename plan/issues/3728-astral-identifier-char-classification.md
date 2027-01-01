@@ -2,7 +2,7 @@
 id: 3728
 title: "Astral (surrogate-pair) Unicode identifier characters misclassified in a few edge positions — acorn official suite"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-28
 updated: 2026-07-28
 priority: low

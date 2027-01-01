@@ -11,7 +11,7 @@ feasibility: medium
 reasoning_effort: high
 task_type: bug
 area: compiler
-sprint: current
+sprint: 79
 goal: backend-agnostic-ir
 parent: 8046
 ---

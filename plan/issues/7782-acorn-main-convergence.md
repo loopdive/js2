@@ -9,7 +9,7 @@ priority: high
 feasibility: hard
 reasoning_effort: high
 horizon: m
-sprint: current
+sprint: 79
 task_type: implementation
 area: compiler, ir, dogfood
 goal: ir-full-coverage

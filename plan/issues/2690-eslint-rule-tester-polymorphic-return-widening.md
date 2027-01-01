@@ -11,7 +11,7 @@ task_type: bugfix
 area: codegen
 language_feature: allowjs-param-inference
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 model: fable
 fable_role: spec
 es_edition: ES5

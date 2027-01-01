@@ -2,7 +2,7 @@
 id: 6730
 title: "prettier standalone-dynamic lane: `Ce` (printDocToString) emits invalid Wasm — `struct.get[0] expected type (ref null N), found if of type f64`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-09-29
 completed: 2026-09-29

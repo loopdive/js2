@@ -2,7 +2,7 @@
 id: 6981
 title: "Native regime in a JS environment: IR-path Error.message / Map-Set / typeof tags + five direct-path compile failures"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-14
 updated: 2026-10-15
 completed: 2026-10-14

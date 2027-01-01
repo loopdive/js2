@@ -3,7 +3,7 @@ id: 9921
 title: "The checks before the output and the Wasm output read the columns of a function"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

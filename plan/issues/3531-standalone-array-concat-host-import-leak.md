@@ -2,7 +2,7 @@
 id: 3531
 title: "standalone: retire __array_concat_any / __js_array_new / __js_array_push host-import leak (216 tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-21
 updated: 2026-07-23
 priority: high

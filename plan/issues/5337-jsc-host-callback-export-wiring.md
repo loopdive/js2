@@ -3,7 +3,7 @@ id: 5337
 title: "Compiled modules break on JavaScriptCore: host-callback dispatch finds no exports"
 status: done
 completed: 2026-09-05
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 loc-budget-allow:

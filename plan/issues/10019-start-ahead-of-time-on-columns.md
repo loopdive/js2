@@ -2,7 +2,7 @@
 id: 10019
 title: "The start ahead of time works on the columns of a module's code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

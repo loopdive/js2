@@ -2,7 +2,7 @@
 id: 4125
 title: "MISCOMPILE: three sibling escape positions still classify keep-static — `[new K()]`, `{ v: new K() }` and `return new K()` all lose the prototype chain (one returns null, one traps)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-03
 updated: 2026-08-03
 priority: high

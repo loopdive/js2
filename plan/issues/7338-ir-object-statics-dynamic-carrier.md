@@ -2,7 +2,7 @@
 id: 7338
 title: "IR: `Object.<static>(…)` calls through the dynamic carrier, one table (defineProperty, defineProperties, getOwnPropertyDescriptor, create)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-11
 updated: 2026-12-25
 priority: high

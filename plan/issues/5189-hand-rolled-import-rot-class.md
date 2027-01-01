@@ -2,7 +2,7 @@
 id: 5189
 title: "21 test files with hand-rolled import objects rot on every import-surface change — 117 tests failing on main (string_constants, #4157), plus 2 genuine defect suspects"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: medium

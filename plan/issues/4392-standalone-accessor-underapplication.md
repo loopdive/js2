@@ -14,7 +14,7 @@ area: codegen-standalone
 language_feature: property-descriptors
 goal: es5
 es_edition: 5
-sprint: current
+sprint: Backlog
 related: [1888, 2668, 3592]
 ---
 

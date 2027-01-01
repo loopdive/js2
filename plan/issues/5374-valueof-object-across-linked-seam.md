@@ -3,7 +3,7 @@ id: 5374
 title: "A consumer object with `valueOf` handed to a linked provider coerces to 0 / no throw — `valueOf` is never called across the seam (`toPrimitiveObserver` rows; `infinity-throws-rangeerror` ×3)"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 goal: core-semantics

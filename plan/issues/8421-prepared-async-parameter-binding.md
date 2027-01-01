@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: async-functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8401]
 related: [7926, 7928, 8333, 8364]
 # 2026-12-22 (#8421): the two entries of from-ast.ts hand their parameter binding to `bindFrameEntry`.

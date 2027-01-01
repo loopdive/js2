@@ -3,7 +3,7 @@ id: 6736
 title: "standalone: `.length` of a function's `prototype` object reads a number, so lodash's `isArrayLike(LazyWrapper.prototype)` is true and module init throws"
 status: done
 completed: 2026-10-05
-sprint: current
+sprint: 79
 created: 2026-09-28
 priority: high
 horizon: m

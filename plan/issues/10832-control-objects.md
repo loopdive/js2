@@ -3,7 +3,7 @@ id: 10832
 title: Reuse untrained LLVM control objects in repeat training comparisons
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

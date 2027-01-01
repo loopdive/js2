@@ -3,7 +3,7 @@ id: 6439
 title: "An OBJECT default for an absent array-destructuring element still reads back `undefined`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-12-25
 priority: medium

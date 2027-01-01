@@ -2,7 +2,7 @@
 id: 9650
 title: "The sandbox page shows every kind of accessor, with times"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

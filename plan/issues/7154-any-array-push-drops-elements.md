@@ -2,7 +2,7 @@
 id: 7154
 title: "Native-first and host lanes: an any[] literal that later receives an array via push loses its earlier elements"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 completed: 2026-10-27

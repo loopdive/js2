@@ -9,7 +9,7 @@ feasibility: easy
 task_type: bug
 area: website
 goal: test-infrastructure
-sprint: current
+sprint: 79
 ---
 
 # #9340 — the pages declare their colour scheme

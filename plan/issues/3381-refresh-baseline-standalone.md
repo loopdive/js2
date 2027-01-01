@@ -3,7 +3,7 @@ id: 3381
 title: "refresh-baseline.yml refreshes HOST only, never standalone — public standalone number strands stale"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-17
 updated: 2026-12-25
 priority: high

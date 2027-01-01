@@ -3,7 +3,7 @@ id: 4164
 title: "fix(standalone): borrowed String.prototype.<m> on a non-string receiver — case-conversion family + slice, and the transferred-closure dispatch arm"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

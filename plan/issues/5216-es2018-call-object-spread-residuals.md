@@ -2,7 +2,7 @@
 id: 5216
 title: "ES2018 call rows — object spread descriptors, observation, and Symbol keys"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-08-30
 updated: 2026-08-30
 priority: high

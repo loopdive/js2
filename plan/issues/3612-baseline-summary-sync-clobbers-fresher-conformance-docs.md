@@ -2,7 +2,7 @@
 id: 3612
 title: "baseline-summary-sync clobbers fresher conformance docs — read-then-write race re-applies a stale README snapshot over a newer main tip"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: s
 task_type: ci

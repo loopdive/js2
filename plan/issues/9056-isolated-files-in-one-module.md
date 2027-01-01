@@ -14,7 +14,7 @@ task_type: implementation
 area: linker
 language_feature: modules
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [904, 1046, 1840, 1841, 7354]
 ---
 

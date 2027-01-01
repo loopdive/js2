@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: regexp
 goal: npm-library-support
-sprint: current
+sprint: 79
 parent: 7369
 related: [6677, 7699, 8847]
 ---

@@ -3,7 +3,7 @@ id: 7184
 title: "Reads of a widened binding still use the initializer's checker type"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-28
 updated: 2026-12-25
 priority: medium

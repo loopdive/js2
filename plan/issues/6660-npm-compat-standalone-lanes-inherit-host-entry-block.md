@@ -2,7 +2,7 @@
 id: 6660
 title: "npm-compat: standalone perf lanes inherit the JS-host package-entry compile failure, hiding their real blockers (axios #3587, lodash/prettier TS8017)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-24
 completed: 2026-09-24

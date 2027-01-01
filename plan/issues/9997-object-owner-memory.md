@@ -3,7 +3,7 @@ id: 9997
 title: "Bound object requirement workspace by one function"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

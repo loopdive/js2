@@ -2,7 +2,7 @@
 id: 6654
 title: "standalone: a computed-key method call on an instance of a subclass of a linked provider class loses the receiver and collapses a spread"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

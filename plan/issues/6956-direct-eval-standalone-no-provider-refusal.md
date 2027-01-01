@@ -4,7 +4,7 @@ title: "standalone with `runtimeEvalProvider: false`: a direct `eval(nonConstant
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 priority: high
 horizon: s

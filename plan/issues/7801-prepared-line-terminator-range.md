@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7699, 7795, 7800]
-sprint: current
+sprint: 79
 ---
 
 # Search the original string for a proved RegExp line-terminator range

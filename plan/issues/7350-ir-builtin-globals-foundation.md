@@ -2,7 +2,7 @@
 id: 7350
 title: "IR foundation: built-in globals as values — one admission on the realm"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-15
 updated: 2026-11-16
 priority: high

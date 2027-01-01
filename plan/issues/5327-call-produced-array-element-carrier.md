@@ -2,7 +2,7 @@
 id: 5327
 title: "An array literal whose element zero is a CALL keys the whole vec to that call's closed struct, trapping at module init (prettier doc-builders 0/46)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

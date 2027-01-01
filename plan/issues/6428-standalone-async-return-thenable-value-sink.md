@@ -2,7 +2,7 @@
 id: 6428
 title: "Standalone / WASI: `return <thenable>` from a never-suspending async function still reads NaN through the #1727 raw-value sink"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-13

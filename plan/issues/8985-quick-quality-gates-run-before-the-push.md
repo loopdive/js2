@@ -2,7 +2,7 @@
 id: 8985
 title: "The quick quality gates run before the push, not only in the queue"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

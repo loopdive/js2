@@ -4,7 +4,7 @@ title: "Specialize ArraySetLength when exactly one index can be deleted"
 status: done
 completed: 2026-12-07
 pr: 7826
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-04
 priority: high

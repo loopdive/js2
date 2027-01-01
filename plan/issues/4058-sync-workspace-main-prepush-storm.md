@@ -2,7 +2,7 @@
 id: 4058
 title: "`sync-workspace-main.sh` fires the full `.husky/pre-push` chain on every fork-main fast-forward with no mutual exclusion — 14 processes observed, one stuck 69 min"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

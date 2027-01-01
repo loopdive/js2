@@ -2,7 +2,7 @@
 id: 9377
 title: "Lay out new Array(n).fill(0) as a vector of numbers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

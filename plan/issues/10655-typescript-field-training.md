@@ -3,7 +3,7 @@ id: 10655
 title: Measure profile-guided fields in the native TypeScript checker
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-30
 updated: 2026-12-30
 assignee: ttraenkler/codex

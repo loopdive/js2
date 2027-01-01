@@ -11,7 +11,7 @@ feasibility: hard
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8381
 related: [8531, 8944, 8948, 9150, 9183]
 assignee: "ttraenkler/claude-acorn-memory"

@@ -6,7 +6,7 @@ created: 2026-03-30
 updated: 2026-12-25
 priority: medium
 goal: spec-completeness
-sprint: current
+sprint: Backlog
 ---
 # Benchmark: compare all JS-to-Wasm engines on standard performance benchmarks
 

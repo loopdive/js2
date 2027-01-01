@@ -4,7 +4,7 @@ title: "A builtin prototype method reached by property TRANSFER (not `.call`) sk
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/W28
-sprint: current
+sprint: 79
 created: 2026-08-07
 updated: 2026-12-25
 priority: high

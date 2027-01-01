@@ -14,7 +14,7 @@ area: codegen
 language_feature: number-formatting
 es_edition: 2015
 goal: standalone-mode
-sprint: current
+sprint: 79
 assignee: "ttraenkler/es2015-next-bounded-fix-7"
 related: [3175, 3181]
 loc-budget-allow:

@@ -2,7 +2,7 @@
 id: 10340
 title: "Keep public compiler and export checks in the required issue-test selection"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

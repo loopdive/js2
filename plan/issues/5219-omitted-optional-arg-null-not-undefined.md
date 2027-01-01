@@ -4,7 +4,7 @@ title: An omitted optional argument is lowered to null, not undefined — n.sort
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 goal: core-semantics

@@ -2,7 +2,7 @@
 id: 3730
 title: "acorn onComment array option: writes from a compiled-acorn-internal closure don't propagate back to the caller's array"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-28
 updated: 2026-07-28
 priority: medium

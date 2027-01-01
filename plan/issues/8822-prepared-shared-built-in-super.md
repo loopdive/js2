@@ -3,7 +3,7 @@ id: 8822
 title: "Prepared path: one shared function for `super(…)` of a built-in parent instead of a copy at every class"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: high

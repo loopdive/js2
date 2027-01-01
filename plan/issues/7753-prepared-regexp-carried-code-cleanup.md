@@ -2,7 +2,7 @@
 id: 7753
 title: "Prepared RegExp: clean up the code #7722 landed through the #7761 stack (RV-7761 findings)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-03
 updated: 2026-12-03
 priority: medium

@@ -2,7 +2,7 @@
 id: 8038
 title: "Prepared IR path: generator objects as realm objects, with suspension-free `if`s in generator bodies (#7848 child C)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-16
 updated: 2026-12-16
 completed: 2026-12-16

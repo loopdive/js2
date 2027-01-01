@@ -11,7 +11,7 @@ task_type: bug
 area: runtime
 language_feature: promises
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 8057
 related: [2929, 8089]
 ---

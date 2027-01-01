@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7487, 8679, 8762, 8907]
 assignee: "ttraenkler/npm-corpus"
 import-cycles-allow:

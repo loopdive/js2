@@ -2,7 +2,7 @@
 id: 7690
 title: "Prepared path: member update and compound assignment used as a value"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-02
 updated: 2026-12-03
 completed: 2026-12-03

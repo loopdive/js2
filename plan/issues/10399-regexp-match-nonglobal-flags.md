@@ -13,7 +13,7 @@ task_type: performance
 area: compiler
 language_feature: regexp
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10399 — Use the guarded global flag in RegExp.prototype[@@match]

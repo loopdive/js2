@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: destructuring
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [8129, 8347, 8600]
 ---
 

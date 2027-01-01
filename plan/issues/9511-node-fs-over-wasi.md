@@ -2,7 +2,7 @@
 id: 9511
 title: "Node's own `fs` in a WASI command, on the files of its host"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

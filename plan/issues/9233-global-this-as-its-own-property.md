@@ -13,7 +13,7 @@ area: ir
 language_feature: globalThis
 es_edition: ES2020
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8897]
 related: [8551, 9304]
 ---

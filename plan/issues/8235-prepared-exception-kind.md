@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7453, 7459]
 loc-budget-allow:
   # Forward the existing harness option into the standalone WasmGC backend snapshot.

@@ -3,7 +3,7 @@ id: 4639
 title: "ES5 standalone: String/RegExp constructor+prototype surface — new String(obj) ToPrimitive, proto.constructor as ctor, RegExp flags as proto accessors, builtin static expando CE (~37 rows)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-12-25
 assignee: dev-4639

@@ -3,7 +3,7 @@ id: 10754
 title: "Structs: a class expression that runs once is known as well as a declaration"
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 priority: high

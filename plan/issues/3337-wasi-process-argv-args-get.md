@@ -11,7 +11,7 @@ task_type: bugfix
 area: codegen, runtime, wasi
 language_feature: process-argv
 goal: standalone-mode
-sprint: current
+sprint: Backlog
 horizon: m
 es_edition: n/a
 complexity: M

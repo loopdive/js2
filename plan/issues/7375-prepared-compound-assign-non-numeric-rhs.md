@@ -3,7 +3,7 @@ id: 7375
 title: "Prepared path: compound assignment with a non-numeric right-hand side"
 status: done
 completed: 2026-11-26
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 priority: medium

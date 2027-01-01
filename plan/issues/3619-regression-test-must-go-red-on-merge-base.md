@@ -2,7 +2,7 @@
 id: 3619
 title: 'Mechanise "the test must go red without the fix": re-run a PR''s new regression test against the merge-base compiler and require FAIL'
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: m
 feasibility: hard

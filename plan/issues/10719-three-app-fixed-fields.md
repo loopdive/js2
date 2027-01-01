@@ -2,7 +2,7 @@
 id: 10719
 title: "No class of a three.js app has fixed fields"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

@@ -3,7 +3,7 @@ id: 4519
 title: "standalone: the member-access RECEIVER guard answers a fallback instead of TypeError for an `undefined` receiver — nullness-means-unset consumer #2 from #4489"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-23
 priority: medium

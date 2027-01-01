@@ -3,7 +3,7 @@ id: 7111
 title: "IR: `var x;` (no initializer) as the dynamic undefined; a planned member closure's own var proof"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-12-25
 priority: high

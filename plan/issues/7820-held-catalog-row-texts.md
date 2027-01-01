@@ -9,7 +9,7 @@ priority: high
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 3518
 related: [7813, 7823, 7354, 7463]

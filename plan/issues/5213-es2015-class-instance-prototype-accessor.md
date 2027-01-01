@@ -2,7 +2,7 @@
 id: 5213
 title: "ES2015 class instance accessors named prototype stay on C.prototype"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-30
 updated: 2026-08-30
 completed: 2026-08-30

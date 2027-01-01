@@ -2,7 +2,7 @@
 id: 8627
 title: "IR path: a local created as a number is refused where a later store reads a member of a new object or calls a getter"
 status: backlog
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: low

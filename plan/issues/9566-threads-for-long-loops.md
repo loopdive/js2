@@ -2,7 +2,7 @@
 id: 9566
 title: "Run the passes of long loops on several threads, on linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-27
 completed: 2026-12-26

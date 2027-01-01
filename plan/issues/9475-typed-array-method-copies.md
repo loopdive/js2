@@ -2,7 +2,7 @@
 id: 9475
 title: "Prepared path: set, slice, copyWithin and the constructors of typed arrays copy bytes at once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

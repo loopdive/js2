@@ -2,7 +2,7 @@
 id: 4163
 title: "UMBRELLA: es5 standalone → 90% — TARGET MET at 94.2% (2026-08-19); residue is a 523-row long tail, re-partitioned into 6 lanes"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-19
 priority: high

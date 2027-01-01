@@ -2,7 +2,7 @@
 id: 10004
 title: "A small program is refused when a function reads a variable before its `let` and none is a value"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

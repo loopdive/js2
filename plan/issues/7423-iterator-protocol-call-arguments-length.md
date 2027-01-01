@@ -2,7 +2,7 @@
 id: 7423
 title: "arguments.length is 1, not 0, in a class iterator's next()/return() called by for-of / spread / destructuring / Array.from"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 completed: 2026-11-26

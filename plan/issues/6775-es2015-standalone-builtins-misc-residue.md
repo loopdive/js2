@@ -2,7 +2,7 @@
 id: 6775
 title: "ES2015 standalone: built-ins misc residue (70 rows) — Error.prototype.stack accessor pair, bound-fn new.target, Reflect.construct NewTarget on builtin carriers, ArrayBuffer/DataView reflective surface, JSON/Symbol/Map/Date/RegExp protocol gaps"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-30
 updated: 2026-12-25
 priority: high

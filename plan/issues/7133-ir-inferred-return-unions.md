@@ -3,7 +3,7 @@ id: 7133
 title: "IR: seed homogeneous literal return unions with their primitive kind"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-12-25
 priority: medium

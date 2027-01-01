@@ -2,7 +2,7 @@
 id: 8843
 title: "Intl library, first part: Intl, getCanonicalLocales, Intl.Locale, supportedValuesOf"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

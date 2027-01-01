@@ -3,7 +3,7 @@ id: 9792
 title: "Prepared path: a site reads the usual typed array elements without a call, and writes convert the index once"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: medium

@@ -13,7 +13,7 @@ task_type: feature
 area: website, frontend
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9261, 9491, 9504, 9518, 9520, 9550]
 ---
 

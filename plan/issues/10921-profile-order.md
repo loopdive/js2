@@ -2,7 +2,7 @@
 id: 10921
 title: Measure profile-guided function order in the native TypeScript checker
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

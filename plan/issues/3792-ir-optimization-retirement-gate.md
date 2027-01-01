@@ -2,7 +2,7 @@
 id: 3792
 title: "Fail-closed optimization parity gate before direct codegen retirement"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-30
 updated: 2026-12-25
 priority: critical

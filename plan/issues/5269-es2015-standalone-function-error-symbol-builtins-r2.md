@@ -2,7 +2,7 @@
 id: 5269
 title: "ES2015 standalone: Function / Error / Symbol / String / JSON / Number built-ins — r2 residual pass"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-01
 updated: 2026-12-25
 priority: high

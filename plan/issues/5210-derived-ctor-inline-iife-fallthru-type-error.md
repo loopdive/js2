@@ -2,7 +2,7 @@
 id: 5210
 title: Wasm validation error when a derived-class constructor field is assigned from an inlined IIFE result — "type error in fallthru[0] (expected externref, got (ref null N))"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 goal: core-semantics

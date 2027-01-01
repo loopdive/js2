@@ -2,7 +2,7 @@
 id: 8902
 title: "IR: the elements of a typed array are its own properties"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

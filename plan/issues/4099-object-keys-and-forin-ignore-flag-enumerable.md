@@ -2,7 +2,7 @@
 id: 4099
 title: "standalone: __object_keys and __object_keys_forin ignore FLAG_ENUMERABLE — every non-enumerable own property is enumerated"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

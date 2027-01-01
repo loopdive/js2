@@ -4,7 +4,7 @@ title: Resolve private CommonJS filenames and relative worker paths without load
 status: done
 completed: 2026-12-28
 assignee: ttraenkler/codex
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

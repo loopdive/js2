@@ -2,7 +2,7 @@
 id: 8993
 title: "IR: a typed array indexed by a number out of another array stays a general object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

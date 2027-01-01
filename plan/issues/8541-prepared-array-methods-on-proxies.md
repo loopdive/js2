@@ -2,7 +2,7 @@
 id: 8541
 title: "IR path: Array.prototype methods on a proxy, through one shared function per object operation"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

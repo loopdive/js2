@@ -11,7 +11,7 @@ feasibility: easy
 task_type: performance
 area: cli
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [9027, 9316, 9338, 8538]
 ---
 

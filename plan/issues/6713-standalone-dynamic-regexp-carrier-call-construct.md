@@ -3,7 +3,7 @@ id: 6713
 title: "standalone: calling or constructing a builtin constructor carrier held as a dynamic value (RegExp, Error, TypeError) does not yield an instance (lodash `reIsNative`)"
 status: done
 completed: 2026-09-28
-sprint: current
+sprint: 79
 created: 2026-09-27
 priority: high
 horizon: m

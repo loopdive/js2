@@ -11,7 +11,7 @@ feasibility: easy
 reasoning_effort: medium
 task_type: feature
 area: ir
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 8046
 depends_on: [8162]

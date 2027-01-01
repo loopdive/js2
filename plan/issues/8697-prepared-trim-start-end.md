@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: strings
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7914
 related: [7693, 8056, 8517]
 # One row per method in the table of realm callables with the maker the three trim rows share, and the two names in the catalog.

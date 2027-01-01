@@ -3,7 +3,7 @@ id: 10875
 title: Share the append proof and separate full search from literal record writes
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2027-01-01
 updated: 2027-01-01

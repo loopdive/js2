@@ -2,7 +2,7 @@
 id: 3451
 title: "Test262: compile and statically link reusable Wasm harness objects in both lanes"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-19
 updated: 2026-12-25
 priority: high

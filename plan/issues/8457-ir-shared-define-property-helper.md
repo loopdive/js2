@@ -11,7 +11,7 @@ task_type: performance
 area: ir
 language_feature: object-define-property
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7838
 related: [8336, 8356, 8404]
 ---

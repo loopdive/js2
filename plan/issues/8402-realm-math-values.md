@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: builtins
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7566, 7666, 7895, 7896, 8193, 8289]
 assignee: "ttraenkler/claude-es5"
 loc-budget-allow:

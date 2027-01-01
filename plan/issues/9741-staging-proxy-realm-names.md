@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: cross-realm
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 9218
 related: [9007, 9218, 9401, 8547]
 ---

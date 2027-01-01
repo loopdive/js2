@@ -2,7 +2,7 @@
 id: 9799
 title: "IR: a chain of strict tail calls has one frame again where the compiler proves a result"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

@@ -3,7 +3,7 @@ id: 10527
 title: "Let simple JS host operations run without the Wasm realm"
 status: done
 completed: 2026-12-29
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-29
 priority: high

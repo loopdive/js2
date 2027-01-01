@@ -4,7 +4,7 @@ title: "CE: `v instanceof F` with a parameter `F` shadowing a top-level `functio
 status: done
 completed: 2026-10-22
 created: 2026-10-22
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 feasibility: medium

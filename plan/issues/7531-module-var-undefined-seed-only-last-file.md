@@ -2,7 +2,7 @@
 id: 7531
 title: "Only the last compiled file's top-level vars get their undefined seed"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

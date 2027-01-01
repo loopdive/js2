@@ -2,7 +2,7 @@
 id: 10835
 title: "Array.isArray narrows a variable, new (a ? A : B)() makes structs, and absent properties need no search"
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

@@ -2,7 +2,7 @@
 id: 10657
 title: "CPython's tests run every day on GitHub, for the pass rate graph of /python/"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

@@ -3,7 +3,7 @@ id: 4421
 title: "Object literal mixing a spread with a method fails: Missing __make_getter_callback import"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-14
 updated: 2026-12-25
 priority: high

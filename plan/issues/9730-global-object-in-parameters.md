@@ -2,7 +2,7 @@
 id: 9730
 title: "Built-ins reached through the global object behind a parameter or by a computed name"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

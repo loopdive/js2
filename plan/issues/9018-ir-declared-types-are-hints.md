@@ -2,7 +2,7 @@
 id: 9018
 title: "IR: a declared type is a hint, so a program with a wrong one does what its JavaScript does"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

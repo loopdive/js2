@@ -2,7 +2,7 @@
 id: 4118
 title: "Close benchmark parity gaps with proof-driven string, array, and numeric-loop specialization"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-03
 updated: 2026-12-25
 assignee: ttraenkler/Codex

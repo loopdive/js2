@@ -3,7 +3,7 @@ id: 3455
 title: "CI publish: auto-publish the GitHub release on tag push (was stuck draft)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-19
 updated: 2026-12-25
 priority: high

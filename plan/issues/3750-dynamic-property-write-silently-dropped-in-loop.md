@@ -3,7 +3,7 @@ id: 3750
 title: "Object property assigned dynamically inside a loop/switch (a shape NOT present in the object's initial literal) is silently dropped — compiles clean, runs clean, property just never appears"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-12-25
 priority: high

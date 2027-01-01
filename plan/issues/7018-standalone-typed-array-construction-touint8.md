@@ -2,7 +2,7 @@
 id: 7018
 title: "standalone: TypedArray construction from values saturates instead of wrapping (`Uint8Array.of(0xda39a3ee)` → 255, `new Uint8Array([big])` → 255) and `Uint8Array.of(...u8)` emits invalid Wasm (`array.get` on a packed i8 array) — uuid's sha1/v5 and every v1 test fail"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-16
 updated: 2026-10-17
 priority: medium

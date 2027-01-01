@@ -12,7 +12,7 @@ task_type: refactor
 area: ir, runtime, capabilities, dom, modules
 language_feature: dom-events-date-snapshots-module-state
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 3518
 depends_on: [3523, 4398, 4576]
 required_by: [4585]

@@ -2,7 +2,7 @@
 id: 4301
 title: "Hono router methods lose the private #routes brand at runtime"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-11
 priority: high

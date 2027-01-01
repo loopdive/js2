@@ -2,7 +2,7 @@
 id: 4041
 title: "standalone RegExp constructor write/species leaks env::Object_set_constructor (7 ES2015 rows)"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-09-01
 priority: high

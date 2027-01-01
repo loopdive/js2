@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: bug
 area: testing
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6881, 6723, 3451]
 loc-budget-allow:

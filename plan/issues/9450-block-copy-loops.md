@@ -2,7 +2,7 @@
 id: 9450
 title: "Prepared path: a loop that copies the elements of a typed array is one copy of memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

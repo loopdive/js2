@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: performance
 area: checker, ir-option
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7363, 7354, 9363, 9554, 9801]
 ---
 

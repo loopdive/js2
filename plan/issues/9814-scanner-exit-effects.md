@@ -3,7 +3,7 @@ id: 9814
 title: "Reuse the scanner parent proof across exceptional exits"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

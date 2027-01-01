@@ -2,7 +2,7 @@
 id: 9352
 title: "Linear memory never gives back a string or object that crossed the boundary"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

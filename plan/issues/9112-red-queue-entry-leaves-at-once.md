@@ -2,7 +2,7 @@
 id: 9112
 title: "A red queue entry leaves the queue as soon as the entry ahead of it is green"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

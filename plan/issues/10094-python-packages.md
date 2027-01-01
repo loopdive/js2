@@ -2,7 +2,7 @@
 id: 10094
 title: "Python programs import packages from PyPI"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

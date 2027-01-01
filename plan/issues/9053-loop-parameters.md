@@ -3,7 +3,7 @@ id: 9053
 title: "IR: loops carry number variables as parameters instead of in slots"
 status: done
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 priority: high

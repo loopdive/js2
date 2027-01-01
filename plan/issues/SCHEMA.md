@@ -26,7 +26,9 @@ Current layout (flat, #1616):
   budget window — see below), `sprint: <N>` (a frozen numbered window),
   `sprint: 0` (pre-sprint history), `sprint: Backlog` (unscheduled); wont-fix is a
   `status: wont-fix`, not a sprint value.
-- **`sprint: current` — the rolling budget window (#2751).** All live work carries
+- **Since 2027-01-01 `sprint: current` marks only the tasks of an open goal on the board** (`plan/STRATEGY.md`, "Goals"); a new
+  issue starts as `sprint: Backlog`. What follows describes the model before that.
+- **`sprint: current` — the rolling budget window (#2751), until 2026.** All live work carries
   `sprint: current`; the TaskList is a long, priority-ordered, over-provisioned
   queue auto-synced from these issues (`scripts/sync-current-tasklist.mjs`, wired
   into the `post-file-edit` + SessionStart hooks). At token-budget rollover

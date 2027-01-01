@@ -2,7 +2,7 @@
 id: 9743
 title: "Train combined Wasm profiles on the standalone Prepared parser"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

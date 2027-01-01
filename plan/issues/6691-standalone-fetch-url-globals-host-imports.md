@@ -2,7 +2,7 @@
 id: 6691
 title: "standalone: Web/Fetch globals (URL, Request, Response, Headers, addEventListener) emitted env:: host imports (hono)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-26
 completed: 2026-09-26

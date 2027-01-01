@@ -3,7 +3,7 @@ id: 10713
 title: Offer tiny helpers with a rare call to LLVM across units
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 assignee: ttraenkler/claude-b2

@@ -8,7 +8,7 @@ priority: medium
 feasibility: hard
 reasoning_effort: max
 goal: compiler-architecture
-sprint: current
+sprint: Backlog
 horizon: xl
 parent: null
 required_by: [1058]

@@ -2,7 +2,7 @@
 id: 4613
 title: "5 stale assertions in #2949's own suites fail on current main (bucket expectations moved by later work)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-21
 completed: 2026-08-22
 priority: low

@@ -12,7 +12,7 @@ task_type: bugfix
 area: codegen
 language_feature: arrays
 goal: spec-completeness
-sprint: current
+sprint: 79
 horizon: s
 loc-budget-allow:
   # 2026-08-26 — +4 lines in src/compiler.ts for `diagnosticSeverity`, a helper

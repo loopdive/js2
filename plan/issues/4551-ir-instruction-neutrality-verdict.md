@@ -12,7 +12,7 @@ task_type: analysis
 area: ir
 language_feature: compiler-internals
 goal: backend-agnostic-ir
-sprint: current
+sprint: 79
 parent: 3954
 horizon: m
 model: fable

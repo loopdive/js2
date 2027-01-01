@@ -2,7 +2,7 @@
 id: 4544
 title: "Native binary emission: size/startup baseline, and pay-for-what-you-use elision of the dynamic tier"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-17
 updated: 2026-12-25
 priority: high

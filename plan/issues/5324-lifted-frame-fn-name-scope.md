@@ -2,7 +2,7 @@
 id: 5324
 title: "A lifted arrow/function-expression frame never pops the function names it hoists"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

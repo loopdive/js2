@@ -18,7 +18,7 @@ import type { NumberMemory } from "../dynamic/source-number-buffers.js";
 import { throwIfNullish } from "./present-values.js";
 import type { SealedMemory } from "./sealed-facts.js";
 import { ELEMENTS_SLOT, I32, KIND_SLOT, type SealedShapes, type StructShape } from "./sealed-shapes.js";
-import { provenInstance } from "./sealed-values.js";
+import { newArrayStruct, provenInstance } from "./sealed-values.js";
 
 export interface TypedArrayStructs {
   /** The typed array of the numbers in `vector`, which `new` makes. */
@@ -72,13 +72,8 @@ export function typedArrayStructs(
   return {
     make(builder, vector, { element, struct }) {
       const { kinds } = struct!;
-      // No null prototype: that is the mark of an instance that stands for undefined.
-      const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
-      const parts = [prototype, vector, ...(kinds ? [kindNumber(builder, kinds[0]!)] : [])];
-      return builder.emitBox(
-        builder.emitClassNew(typedArrayShapeOf({ element, kinds }, shapes).shape, parts),
-        irDynamic(),
-      );
+      const parts = [vector, ...(kinds ? [kindNumber(builder, kinds[0]!)] : [])];
+      return newArrayStruct(builder, typedArrayShapeOf({ element, kinds }, shapes).shape, parts);
     },
     open(builder, array, memory, operation) {
       const present = memory.struct!.mayBeNullish ? throwIfNullish(builder, array, operation) : array;

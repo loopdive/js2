@@ -2,7 +2,7 @@
 id: 6692
 title: "standalone: closure installed via computed this[key] in a class constructor does not run when called as instance.key(...) (hono app.get)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-26
 completed: 2026-09-26

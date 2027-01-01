@@ -151,7 +151,7 @@ const method = (
     });
     const call = residual.callMethod(residual.of(list), name, given);
     // Insertion clamps a validated static index for every possible list length.
-    if (name === "insert" && args[0]?.kind === "int") residual.checkedInsertions.add(call);
+    if (name === "insert" && args[0]?.kind === "int") residual.checkedCalls.add(call);
     if (gives === "list") return new ListObject(residual.holdList(list.element, call));
     if (gives) return residual.hold(gives === "item" ? list.element : "int", call);
     residual.emit({ kind: "expression", value: call });

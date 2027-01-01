@@ -13,7 +13,7 @@ task_type: bugfix
 area: compiler
 language_feature: syntax-errors
 goal: core-semantics
-sprint: current
+sprint: 79
 related: [9363, 9177, 9870, 9863]
 assignee: "ttraenkler/claude-typescript-parser"
 ---

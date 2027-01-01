@@ -2,7 +2,7 @@
 id: 6454
 title: "A shard that collects ZERO tests reports only `did not reach afterAll`, and docs-only PRs keep `main` green while it happens"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: medium

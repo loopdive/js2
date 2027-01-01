@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: regexp
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8541, 8552, 8868]
 ---
 

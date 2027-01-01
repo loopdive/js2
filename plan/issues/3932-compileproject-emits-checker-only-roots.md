@@ -11,7 +11,7 @@ task_type: performance
 area: compiler, module-resolution
 language_feature: multi-module-compilation
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 horizon: s
 es_edition: n/a
 related: [1400, 3654, 3672, 3687]

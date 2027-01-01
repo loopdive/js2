@@ -11,7 +11,7 @@ feasibility: hard
 reasoning_effort: max
 task_type: refactor
 area: compiler, ir, capabilities, dom
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 8053
 depends_on: [8156]

@@ -2,7 +2,7 @@
 id: 9237
 title: "A local that holds an array element keeps its number type"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

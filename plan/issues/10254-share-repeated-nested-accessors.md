@@ -3,7 +3,7 @@ id: 10254
 title: Share repeated nested accessor implementations after dynamic legalization
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

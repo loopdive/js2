@@ -77,6 +77,14 @@ export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, oth
   return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
 }
 
+/** Iteration failed in Python itself. Keep the arguments when crossing a library frame. */
+function invalidIterator(value: Value, at: Node, returned?: Value): never {
+  const message = returned
+    ? `iter() returned non-iterator of type '${typeName(returned)}'`
+    : `'${typeName(value)}' object is not iterable`;
+  throw new Raised("TypeError", message, at, undefined, [str(message)]);
+}
+
 /** Keep Python's object identity for iter(), adapting it only where a loop consumes it. */
 export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObject | Instance {
   if (value.kind !== "instance" && value.kind !== "class") return iteratorOf(run, value, at);
@@ -97,9 +105,8 @@ export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObjec
       value,
     );
   }
-  if (!own) return raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
-  if (own.kind === "iterator" || (own.kind === "instance" && own.type.find("__next__"))) return own;
-  return raise("TypeError", `iter() returned non-iterator of type '${typeName(own)}'`, at);
+  if (own?.kind === "iterator" || (own?.kind === "instance" && own.type.find("__next__"))) return own;
+  return invalidIterator(value, at, own);
 }
 
 function matchesError(run: Evaluator, error: unknown, name: string): boolean {
@@ -358,7 +365,7 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
   }
   return value.kind === "range" || (value.kind === "dynamic" && !isNumber(value))
     ? refuse("values whose number is known only at run time are not supported here", at)
-    : raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
+    : invalidIterator(value, at);
 }
 
 const UNKNOWN_ORDER = "the order of this set is not supported: use sorted()";

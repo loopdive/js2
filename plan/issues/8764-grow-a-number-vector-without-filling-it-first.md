@@ -2,7 +2,7 @@
 id: 8764
 title: "A number vector that grows is not filled with holes first"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

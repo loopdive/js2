@@ -4,7 +4,7 @@ title: "ES5 standalone: smalls sweep — regexp-literal lexing code-units, stric
 status: done
 completed: 2026-08-25
 assignee: ttraenkler/dev-4621
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-25
 priority: medium

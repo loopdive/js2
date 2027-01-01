@@ -12,7 +12,7 @@ es_edition: multi
 language_feature: json
 goal: standalone
 umbrella: 2860
-sprint: current
+sprint: Backlog
 horizon: m
 related: [2860, 2671, 3046, 1353, 1636]
 origin: "PO groom of #2860 umbrella, 2026-07-12 lane-baseline diff; slices the JSON area of tracking issue #2671"

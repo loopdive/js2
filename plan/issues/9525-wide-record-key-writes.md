@@ -2,7 +2,7 @@
 id: 9525
 title: "Prepared path: an assignment to a literal key of a wide record looks at the last shape and slots first"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

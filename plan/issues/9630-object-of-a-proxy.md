@@ -2,7 +2,7 @@
 id: 9630
 title: "Object(proxy), String(proxy), Array(proxy) and new Date(proxy) end the program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-26
 completed: 2026-12-26

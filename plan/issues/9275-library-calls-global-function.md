@@ -2,7 +2,7 @@
 id: 9275
 title: "A program that prints objects and writes computed keys loses parseInt and parseFloat"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 completed: 2026-12-25
 priority: high

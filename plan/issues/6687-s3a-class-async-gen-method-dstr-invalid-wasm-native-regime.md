@@ -14,7 +14,7 @@ task_type: bug
 area: codegen
 language_feature: destructuring
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6685]
 related: [2039, 2043, 2868, 6686]

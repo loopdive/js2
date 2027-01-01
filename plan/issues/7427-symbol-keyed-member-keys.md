@@ -3,7 +3,7 @@ id: 7427
 title: "A built-in member read through its TypeScript symbol is keyed by the escaped name (`__@iterator@<id>`), not the native-prototype key `@@<id>`"
 status: done
 completed: 2026-11-26
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 priority: high

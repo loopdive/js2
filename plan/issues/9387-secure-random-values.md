@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: feature
 area: runtime, security
 goal: npm-library-support
-sprint: current
+sprint: 79
 depends_on: [9351, 9287]
 related: [4569, 8918, 9346]
 ---

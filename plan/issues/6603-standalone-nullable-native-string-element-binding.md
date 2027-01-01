@@ -3,7 +3,7 @@ id: 6603
 title: "standalone: `const c = m[7]` binds a NULL native string to a non-null slot, so every later read of the binding asserts non-null (truthiness, `||`, `??`, concat all trap)"
 slug: 6603-standalone-nullable-native-string-element-binding
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

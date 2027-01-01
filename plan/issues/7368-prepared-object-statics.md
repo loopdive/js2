@@ -2,7 +2,7 @@
 id: 7368
 title: "Prepared path: Object.defineProperty / defineProperties / getOwnPropertyDescriptor through the Object statics table"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 priority: high

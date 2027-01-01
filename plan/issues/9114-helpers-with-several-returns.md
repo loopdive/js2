@@ -2,7 +2,7 @@
 id: 9114
 title: "Prepared path: callers take over a small function with several returns, and its numbers get no box"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

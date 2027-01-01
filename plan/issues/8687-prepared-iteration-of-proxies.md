@@ -3,7 +3,7 @@ id: 8687
 title: "IR path: a proxy is iterated and read as an array-like by its traps"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: high

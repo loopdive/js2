@@ -11,7 +11,7 @@ task_type: bug
 area: ir, runtime, test262
 language_feature: typed-arrays
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [3518]
 origin: "Actual PR 5751 merge-group regression gate; GitHub issue 5807"
 ---

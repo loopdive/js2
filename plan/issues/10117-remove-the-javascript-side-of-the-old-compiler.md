@@ -2,7 +2,7 @@
 id: 10117
 title: "Remove what the old compiler needed from JavaScript: host imports, live objects, boundary policies"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -2,7 +2,7 @@
 id: 9194
 title: "Source maps on the IR path, for WasmGC and linear memory, also after wasm-opt"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

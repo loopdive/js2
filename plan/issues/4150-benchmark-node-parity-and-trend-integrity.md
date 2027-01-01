@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: performance
 area: compiler
 goal: performance
-sprint: current
+sprint: Backlog
 horizon: m
 es_edition: n/a
 related: [3898, 3899, 3900, 3902, 3904, 3929]

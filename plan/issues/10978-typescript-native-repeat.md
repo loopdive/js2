@@ -3,7 +3,7 @@ id: 10978
 title: Rebuild the TypeScript LLVM pair from a completed Linear module
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: string-replace
 goal: npm-library-support
-sprint: current
+sprint: 79
 parent: 7354
 related: [7931, 8429, 8395, 8928, 9010]
 ---

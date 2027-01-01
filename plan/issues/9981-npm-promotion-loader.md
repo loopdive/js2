@@ -2,7 +2,7 @@
 id: 9981
 title: "Let plain Node load the npm report merger with the current parser"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: high

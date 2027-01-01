@@ -3,7 +3,7 @@ id: 10900
 title: LLVM refuses Acorn when no caller reads the result of a function that returns by a call
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/bench-speed

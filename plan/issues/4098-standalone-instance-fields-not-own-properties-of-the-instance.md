@@ -4,7 +4,7 @@ title: "standalone: class instance fields are invisible to getOwnPropertyDescrip
 status: ready
 assignee: ttraenkler/dev-4098-g1
 blocked_by: []
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-12-25
 # (#4098 G1 stage 1) The three screen call sites live in `object-runtime.ts`

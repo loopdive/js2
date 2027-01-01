@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 loc-budget-allow:
   # 2026-12-24 (#8994): one selector row of the one positional list, with its import.
   - src/runtime/contracts/native-realm-catalog.ts

@@ -3,7 +3,7 @@ id: 8920
 title: "IR path: a compiled program has no input or output, so linear memory programs can only return numbers"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 priority: high

@@ -3,7 +3,7 @@ id: 9146
 title: "test262: `Atomics.waitAsync` inside `$262.agent` agents on the Prepared path"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 priority: medium

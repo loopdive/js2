@@ -4,7 +4,7 @@ title: "runtime-eval: provider-minted Function(...).call/.apply lose this-bindin
 status: done
 completed: 2026-12-25
 assignee: dev-4647
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-12-25
 priority: high

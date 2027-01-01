@@ -3,7 +3,7 @@ id: 6427
 title: "A compiled closure has no `name` carrier in gc/host mode — and no exact §15.1.5 `length` for a defaulted parameter"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-12-25
 priority: high

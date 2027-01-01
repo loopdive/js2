@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9071, 9075, 9221, 9222, 9306, 9343]
 ---
 

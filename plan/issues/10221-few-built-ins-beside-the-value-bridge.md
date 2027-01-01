@@ -2,7 +2,7 @@
 id: 10221
 title: "Programs that export functions with strings or arrays hold only the built-ins they reach"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

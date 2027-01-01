@@ -2,7 +2,7 @@
 id: 9666
 title: "A default inside a parameter pattern reads the enclosing function's variables"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

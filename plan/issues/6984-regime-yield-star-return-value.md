@@ -2,7 +2,7 @@
 id: 6984
 title: "regime: the value of a `yield*` expression is the delegate's return value in every position (native generator lowering)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-14
 updated: 2026-10-15
 completed: 2026-10-15

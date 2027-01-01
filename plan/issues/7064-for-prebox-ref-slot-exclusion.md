@@ -3,7 +3,7 @@ id: 7064
 title: "codegen: `for` loops still do not pre-box a captured NON-NULL `ref` slot (objects on both lanes, strings on standalone), so a closure built in a `for` body that captures an object/string variable written in the loop keeps a stale copy — measured: dropping the `ref` exclusion in `preBoxLoopCapturedBindings` fixes the remaining object/standalone-string post-loop cases (#6991 leftover)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: medium

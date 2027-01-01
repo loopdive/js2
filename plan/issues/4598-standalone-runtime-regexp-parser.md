@@ -2,7 +2,7 @@
 id: 4598
 title: "STANDALONE: runtime RegExp compilation covers only the Acorn keyword shape + literal patterns — `new RegExp(s)` with a NON-CONSTANT string refuses on groups and escapes (runtime Wasm parser needed, XL)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-21
 updated: 2026-08-21
 priority: medium

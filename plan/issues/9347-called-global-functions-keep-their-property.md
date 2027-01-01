@@ -2,7 +2,7 @@
 id: 9347
 title: "A script that calls parseInt can also read it as a value, whatever keys it writes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -2,7 +2,7 @@
 id: 7086
 title: "standalone: `s.concat(x)` on an `any` string throws \"called value is not a function\" (hono `getFilePath`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

@@ -13,7 +13,7 @@ task_type: bugfix
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [8853, 10440, 10445]
 # The generated inventory mirrors the updated process prototype.
 loc-budget-allow:

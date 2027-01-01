@@ -3,7 +3,7 @@ id: 3625
 title: "CI: merge the compilation of the two test262 lanes so the corpus is compiled once, not twice"
 status: wont-fix
 assignee: ttraenkler/opus-3622
-sprint: current
+sprint: 79
 priority: medium
 horizon: l
 feasibility: hard

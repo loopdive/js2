@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7773, 7106]
 assignee: "ttraenkler/claude-es5"
 ---

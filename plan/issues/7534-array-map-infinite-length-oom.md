@@ -3,7 +3,7 @@ id: 7534
 title: "Array.prototype.map on `{ length: \"Infinity\" }` exhausts the heap instead of throwing a catchable RangeError"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

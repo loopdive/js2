@@ -4,7 +4,7 @@ title: "ES5 standalone: per-function meta carrier — `name` as an own property 
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/claude-es5-standalone
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-12-25
 priority: high

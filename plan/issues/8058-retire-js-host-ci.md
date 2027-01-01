@@ -13,7 +13,7 @@ task_type: refactor
 area: ci
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [7551, 7537, 3451, 6706, 6786]
 assignee: "ttraenkler/claude-js-host-ci"

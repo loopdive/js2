@@ -3,7 +3,7 @@ id: 6614
 title: "standalone: an object literal with a `get`/`set` accessor is NULL-DROPPED when it crosses a function's RETURN slot — the existing widening reaches only a source-file-level `function` declaration, so every other spelling (method, arrow, function expression, class method, nested function) traps"
 status: done
 completed: 2026-09-15
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

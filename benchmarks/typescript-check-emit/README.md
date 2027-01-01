@@ -202,6 +202,26 @@ share the same program order and the same prebuilt objects for large bodies.
 Their compilation and timing are separate. More jobs can increase peak
 memory. Keep the measurement machine idle for the comparison.
 
+### Limit temporary LLVM source files
+
+Set `JS2_LLVM_BOUNDED_INPUTS=1` with an explicit `JS2_LLVM_JOBS` to keep
+each temporary `.ll` file only while clang compiles it. Leave the variable
+unset for the default behavior. To compare both modes on the same module, run
+
+```sh
+JS2_LLVM_JOBS=2 node --import tsx "$driver" fixture .tmp/ts-files
+JS2_LLVM_JOBS=2 JS2_LLVM_BOUNDED_INPUTS=1 node --import tsx "$driver" fixture-rebuild .tmp/ts-bounded .tmp/ts-files
+```
+
+In `build.json`, check that the second build reports `native.boundedInputs`
+as true and that `native.inputs` matches in name, order and SHA-256 digest.
+Both modes hash the precompiled object for each large unit. Compare
+`native.pairMs` for the overall cost. Only bounded mode hashes the inputs
+before training, so its `native.instrumentedMs` includes that work.
+The driver rejects an older compiler that ignores the input callback. The job limit
+applies to temporary LLVM sources. Object files, profiles, executables
+and in-memory source text still need space.
+
 ### Reuse unchanged LLVM units between builds
 
 With `JS2_LLVM_JOBS`, optionally set `JS2_LLVM_OBJECTS` to a trusted local

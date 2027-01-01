@@ -2,7 +2,7 @@
 id: 4066
 title: "`tests/issue-2161-b1-boxed-string.test.ts` fails on unmodified upstream/main — a red test on main is a broken signal for every branch"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

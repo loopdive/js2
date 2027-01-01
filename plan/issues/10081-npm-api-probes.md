@@ -2,7 +2,7 @@
 id: 10081
 title: "Run the npm API probes with the declared standalone clock and verify every clsx operation"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

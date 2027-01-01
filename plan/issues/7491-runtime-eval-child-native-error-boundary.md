@@ -2,7 +2,7 @@
 id: 7491
 title: "runtime-eval shims leak a child module's native error struct instead of a JS SyntaxError/TypeError/…"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7831, 8049, 8303]
 loc-budget-allow:
   - src/ir/modules/module-bindings.ts

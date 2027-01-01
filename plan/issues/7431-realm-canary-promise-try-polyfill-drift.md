@@ -2,7 +2,7 @@
 id: 7431
 title: "test262 worker: on Node < 23 the realm canary recycles after almost every test (`Promise.try:added`)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-19
 priority: medium

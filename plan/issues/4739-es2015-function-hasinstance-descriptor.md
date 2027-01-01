@@ -2,7 +2,7 @@
 id: 4739
 title: "ES2015 standalone Function.prototype @@hasInstance descriptor"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

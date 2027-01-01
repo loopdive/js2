@@ -2,7 +2,7 @@
 id: 4036
 title: "dead-elim's double-remap WeakSet is scoped per body, so an Instr object aliased across two functions is remapped twice"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

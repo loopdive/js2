@@ -3,7 +3,7 @@ id: 7537
 title: "test262 after #7551: legacy ES5 on every push with label-and-alarm attribution, compile timeouts gated only when repeated, daily full run, IR as the site's default view"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-27
 priority: high

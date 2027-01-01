@@ -2,7 +2,7 @@
 id: 9066
 title: "Prepared path: a local variable of unknown type holds its number without a box"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

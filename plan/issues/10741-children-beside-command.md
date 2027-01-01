@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [10434, 10445, 9576]
 # The generated inventory holds the bindings of child_process.
 loc-budget-allow:

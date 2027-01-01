@@ -3,7 +3,7 @@ id: 4494
 title: "IR: claim-widening breaks prepared-component partitioning — restore selector-claim ⇔ PREPARABILITY parity"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-12-25
 assignee: ttraenkler/opus-4494

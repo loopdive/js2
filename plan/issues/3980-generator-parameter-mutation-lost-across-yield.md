@@ -3,7 +3,7 @@ id: 3980
 title: "A generator PARAMETER mutated in the body reverts to `undefined` after the first `yield` — locals survive, parameters do not"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

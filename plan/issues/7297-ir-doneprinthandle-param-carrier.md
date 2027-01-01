@@ -2,7 +2,7 @@
 id: 7297
 title: "IR: doneprintHandle pair ($DONE / __consolePrintHandle__) param-dynamic-carrier refusal — measured, carrier covered by #7277"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-07
 updated: 2026-11-07
 priority: medium

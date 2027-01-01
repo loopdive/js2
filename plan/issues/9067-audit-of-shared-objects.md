@@ -11,7 +11,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8837
 related: [8869, 8944, 8986, 8906]
 ---

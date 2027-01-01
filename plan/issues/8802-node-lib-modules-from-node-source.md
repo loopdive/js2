@@ -12,7 +12,7 @@ task_type: infrastructure
 area: testing
 language_feature: node-builtin-modules
 goal: node-compatibility
-sprint: current
+sprint: 79
 horizon: l
 es_edition: n/a
 related: [1575, 4567, 4568, 4570, 4572, 7842, 8167, 8549, 8573]

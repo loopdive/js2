@@ -2,7 +2,7 @@
 id: 10162
 title: "Option experimentalDecorators: run TypeScript's older decorators"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: medium

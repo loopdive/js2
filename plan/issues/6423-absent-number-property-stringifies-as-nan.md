@@ -2,7 +2,7 @@
 id: 6423
 title: "An ABSENT number-typed property stringifies as `\"NaN\"` instead of `\"undefined\"` — the f64 absence sentinel leaks through `String()`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-13

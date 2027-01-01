@@ -6,18 +6,29 @@ import { argument } from "../objects.js";
 import { type Call, each, element, elementsOf, first, insert, type Row } from "./calls.js";
 
 /** The key of what a Map or WeakMap is asked for. */
-export const KEYS = "@@keys";
+const KEYS = "@@keys";
 
 const keysOf = ({ self, at, in: { machine } }: Call): Known => machine.stored(self, KEYS, at);
 
+export function insertEntry(call: Call, key: Known, value: Known): void {
+  const { machine } = call.in;
+  machine.collectionKeys.add(key);
+  machine.define(call.self, KEYS, key);
+  insert(call, value);
+}
+
+export function insertKey(call: Call, key: Known): void {
+  call.in.machine.collectionKeys.add(key);
+  insert(call, key);
+}
+
 const set: Row = (call) => {
-  call.in.machine.define(call.self, KEYS, first(call));
-  insert(call, argument(call.args, 1));
+  insertEntry(call, first(call), argument(call.args, 1));
   return call.self;
 };
 
 const add: Row = (call) => {
-  insert(call, first(call));
+  insertKey(call, first(call));
   return call.self;
 };
 

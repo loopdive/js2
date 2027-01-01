@@ -4,7 +4,7 @@ title: "Annex B RegExp non-Unicode p/P identity escapes"
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/codex-regexp-identity-escape
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-12-25
 priority: medium

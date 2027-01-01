@@ -4,7 +4,7 @@ title: "Consumer-module object literals are opaque to a linked provider — Temp
 status: done
 completed: 2026-08-31
 assignee: ttraenkler/dev-5225
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

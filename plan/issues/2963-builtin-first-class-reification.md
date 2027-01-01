@@ -2,7 +2,7 @@
 id: 2963
 title: "Reify builtins as first-class values: retire the `__get_builtin` dynamic-shape CE cluster (~400 compile errors)"
 status: ready
-sprint: current
+sprint: Backlog
 model: fable
 fable_role: spec
 created: 2026-07-02

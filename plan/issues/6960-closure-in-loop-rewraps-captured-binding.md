@@ -4,7 +4,7 @@ title: "codegen: a closure constructed INSIDE a while/do-while/for body that cap
 status: done
 completed: 2026-10-11
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: s

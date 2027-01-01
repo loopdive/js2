@@ -12,7 +12,7 @@ task_type: performance
 area: codegen
 language_feature: objects
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10178 — Object fields that nothing reads leave the module

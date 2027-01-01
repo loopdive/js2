@@ -2,7 +2,7 @@
 id: 6944
 title: "Prototype chain through a constructor-instance prototype (`Derived.prototype = new Inheriter()`) dead-ends: host `_fnctorProtoLookup` walks with native getPrototypeOf, standalone `__extern_get` stops at a non-`$Object` node (Octane deltablue)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-10-10
 completed: 2026-10-10

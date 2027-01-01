@@ -45,7 +45,7 @@ class _End:
         if writer: pipe.writable+=1
     def stat(self):
         if self.node is not None: return self.node.stat()
-        return stat_result(0o10600,0,self.pipe.ino,3)
+        return _stat(0o10600,0,self.pipe.ino,3)
     def close(self):
         if self.reader: self.pipe.readable-=1
         if self.writer: self.pipe.writable-=1

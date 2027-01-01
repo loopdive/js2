@@ -2,7 +2,7 @@
 id: 5224
 title: "Temporal.Now.timeZoneId() traps with a null deref only through the linked provider — the residual is the host Intl path it reaches, not the value crossing"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 goal: core-semantics

@@ -6,10 +6,16 @@ This file holds the rules. Detail, rationale and incident history are in
 [docs/agent-handbook.md](docs/agent-handbook.md) (same section names), CI detail
 in [docs/ci-policy.md](docs/ci-policy.md), agent commit rules in `AGENTS.md`.
 
-## Coordination across sessions
+## Strategy and coordination across sessions
 
-Read the latest comments in [coordination PR #8775](https://github.com/loopdive/js2/pull/8775)
-at session start. Sync there after each task and before restructuring a shared
+**Read [plan/STRATEGY.md](plan/STRATEGY.md) first.** It sets the goal, the target
+structure, the rules and the way sessions work together. Where an older plan
+says something else, it wins. The goals, the tasks and the folders each one
+holds are on the **board**, the description of
+[coordination PR #8775](https://github.com/loopdive/js2/pull/8775). Write your row
+there before you start, and set it to `free` when you stop.
+
+Read the latest comments in that PR at session start. Sync there after each task and before restructuring a shared
 module, changing CI or merge policy, or updating, closing or releasing another
 lane's PR. The coordination PR stays open as a draft.
 
@@ -56,6 +62,27 @@ regression in functionality or performance.
 - **Say it in the PR body:** what was simplified and how the absence of
   regressions was checked, or in one line why there was nothing to simplify
   (e.g. a docs-only PR).
+
+## ⚠ General rules before special cases (project-lead rule, 2027-01-01)
+
+**Applies to every session, agent and PR.** The project prefers one abstract
+rule, implemented once, over a special case for each situation: for example
+one rule for what a constructor stores, in place of one for each way to write
+a class.
+
+- **The author asks first.** Is the new case, arm, flag or special path an
+  instance of a rule that the code already has, or should have? Then the PR
+  builds or extends that rule, and removes the cases that it replaces.
+- **Before the merge, a reviewer asks again** whether the solution can be
+  generalized into a more abstract rule. Under `src/ir/` and `src/backend/`
+  this is part of the adversarial review below. Every other PR that changes
+  code gets the question from a reviewer who did not write it (a review agent
+  with fresh context, or a person), before it is opened as ready or its `hold`
+  is released.
+- **A solution that the review finds too specific is generalized before it is
+  merged.**
+- **Say it in the PR body:** the general rule that the change states or
+  extends, or that the review found nothing more general.
 
 ## ⚠ The compiler's layers do not grow (project-lead decision, 2026-12-31)
 
@@ -125,8 +152,9 @@ How it is enforced:
    with fresh context. Give it the diff and the plan, not the author's
    conclusion, and ask it to prove the quality goal was **not** met:
    duplication, misplaced code, oversized units, inconsistent structure,
-   needless branches. Every finding is fixed or rebutted in the PR before
-   release. Record the review verdict in the PR body.
+   needless branches, a special case where one general rule would do. Every
+   finding is fixed or rebutted in the PR before release. Record the review
+   verdict in the PR body.
 3. **Leave it better.** The rule above (every PR refactors the code it touches)
    applies: fold a duplicate you touch into the shared helper in the same PR.
 

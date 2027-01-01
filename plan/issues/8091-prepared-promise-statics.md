@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8071, 8040, 7933, 8083, 7354, 8095]
 loc-budget-allow:
   # 2026-12-16 (#8091): the Promise constructor row lists its native statics (`identityOnly`) and NATIVE_MEMBERS

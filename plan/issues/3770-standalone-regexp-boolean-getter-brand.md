@@ -4,7 +4,7 @@ title: "Standalone RegExp flag getters lose the boolean value brand"
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/codex-es5-regexp-boolean-getters
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-12-25
 priority: high

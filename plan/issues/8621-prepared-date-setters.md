@@ -2,7 +2,7 @@
 id: 8621
 title: "Prepared path: Date.prototype's component setters (setFullYear to setMilliseconds, local and UTC)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

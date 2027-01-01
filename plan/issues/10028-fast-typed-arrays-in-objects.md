@@ -2,7 +2,7 @@
 id: 10028
 title: "Typed arrays in fields and in parameters of methods keep their fast memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

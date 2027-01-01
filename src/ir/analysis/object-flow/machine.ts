@@ -63,6 +63,8 @@ export interface Machine {
   readonly at: ts.Node;
   readonly audit?: Audit;
   readonly limit: CallLimit;
+  /** (#10890) What becomes a key of a Map, Set, WeakMap or WeakSet. */
+  readonly collectionKeys: { add(value: Known): void };
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "giveTexts">;

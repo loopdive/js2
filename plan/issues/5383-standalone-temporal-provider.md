@@ -4,7 +4,7 @@ title: "standalone: a real `Temporal` global for `--target standalone` — link 
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/dev-5383
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 goal: standalone

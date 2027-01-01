@@ -2,7 +2,7 @@
 id: 4678
 title: "ES2015 standalone: private class-field NamedEvaluation loses the initializer function name"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

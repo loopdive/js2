@@ -3,7 +3,7 @@ id: 7683
 title: "IR: SSA view over slots, and counter narrowing decided on the IR instead of on syntax"
 status: done
 completed: 2026-12-03
-sprint: current
+sprint: 79
 created: 2026-12-02
 updated: 2026-12-03
 priority: high

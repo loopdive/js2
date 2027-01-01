@@ -2,7 +2,7 @@
 id: 6732
 title: "standalone axios: the #4586 O4 `--skip-pass=flatten` retry runs far past wasm-opt's 600 s timeout, and the retry's failure text is truncated away"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-09-29
 completed: 2026-09-29

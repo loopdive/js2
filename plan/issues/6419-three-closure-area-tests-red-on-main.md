@@ -3,7 +3,7 @@ id: 6419
 title: "Eleven closure-area tests across ten files are red on current main — found by an A/B sweep, every one identical on both arms"
 status: done
 completed: 2026-09-12
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 priority: high

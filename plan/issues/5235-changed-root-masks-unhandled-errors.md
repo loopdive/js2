@@ -2,7 +2,7 @@
 id: 5235
 title: "Required changed-root test gate masks real unhandled rejections"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-31
 updated: 2026-08-31
 priority: high

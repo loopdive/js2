@@ -9,7 +9,7 @@ priority: high
 feasibility: hard
 reasoning_effort: max
 horizon: s
-sprint: current
+sprint: 79
 task_type: performance
 area: ir
 goal: ir-full-coverage

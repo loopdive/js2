@@ -13,7 +13,7 @@ area: codegen
 es_edition: multi
 language_feature: array-methods
 goal: builtin-methods
-sprint: current
+sprint: 79
 horizon: m
 related: [3200, 1917, 2831, 5166]
 origin: "2026-07-24 #3200 Slice-2 (flatMap) — routed out; the depth-always-one illegal-cast trap"

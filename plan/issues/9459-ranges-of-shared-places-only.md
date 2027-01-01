@@ -2,7 +2,7 @@
 id: 9459
 title: "Prepared path: only functions with a shared number keep their ranges for the whole program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

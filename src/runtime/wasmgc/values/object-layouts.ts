@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { IDENTITY_HASH } from "../../../wasm/model/record-roles.js";
 import type { NativeDeclaredType } from "./native-resource-declaration-types.js";
 
 /** Canonical open-object fields, kept in the legacy storage order. */
@@ -43,7 +44,7 @@ export const OBJECT_FIELD = Object.freeze({
  */
 export const OPTIONAL_OBJECT_FIELD = Object.freeze({
   privateElements: "[[PrivateElements]]",
-  identityHash: "[[IdentityHash]]",
+  identityHash: IDENTITY_HASH,
 } as const);
 export type OptionalObjectField = keyof typeof OPTIONAL_OBJECT_FIELD;
 

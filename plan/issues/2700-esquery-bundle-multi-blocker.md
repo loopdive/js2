@@ -11,7 +11,7 @@ task_type: bugfix
 area: codegen
 language_feature: transpiled-bundle, peg-parser
 goal: real-eslint-runs
-sprint: current
+sprint: Backlog
 horizon: l
 assignee: ""
 model: fable

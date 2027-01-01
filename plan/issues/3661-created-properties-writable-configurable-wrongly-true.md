@@ -2,7 +2,7 @@
 id: 3661
 title: "Created properties report writable/configurable TRUE when the spec requires FALSE (202 + 134 tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-31
 priority: high

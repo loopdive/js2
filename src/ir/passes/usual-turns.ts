@@ -29,6 +29,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrSlotRead,
+  type IrInstrVecGet,
   type IrLabelId,
   type IrSlotDef,
   type IrValueId,
@@ -194,7 +195,10 @@ class TurnCopy extends LoopCopy {
       if (hasRareArm(instr))
         this.copyUsualArm(instr, this.placeOf(instr, place), place, (instrs) => this.copy(instrs, place));
       else if (instr.kind === "slot.write") this.held.set(instr.slotIndex, this.valueOf(instr.value));
-      else this.copyWithArms(instr, this.placeOf(instr, place));
+      else {
+        if (instr.kind === "vec.get" && this.turns.steady.has(instr)) this.askForElement(instr);
+        this.copyWithArms(instr, this.placeOf(instr, place));
+      }
       if (instr.result !== null && this.turns.factors.steady.has(instr.result)) this.asInteger(instr.result);
     }
   }
@@ -207,6 +211,14 @@ class TurnCopy extends LoopCopy {
     const integer = this.integerOf(number, loop, inFront.instrs);
     this.leaveUnless(added.haveSameBits(integer, number, loop, inFront.instrs), true, loop, inFront);
     this.values.set(factor, integer);
+  }
+
+  /** (#11006) Leaves in front of the first turn unless the array has the element, which the turns read once. */
+  private askForElement(read: IrInstrVecGet): void {
+    const { added, inFront } = this;
+    const length = added.word({ kind: "vec.len", vec: this.valueOf(read.vec), integer: true }, read, inFront.instrs);
+    const isElement = { kind: "binary", op: "i32.lt_u", lhs: this.valueOf(read.index), rhs: length } as const;
+    this.leaveUnless(added.word(isElement, read, inFront.instrs), true, read, inFront);
   }
 
   /** What an arm writes to a slot is held for the rest of the turn too, so it goes through a slot of its own. */

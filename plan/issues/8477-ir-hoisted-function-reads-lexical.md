@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: lexical-bindings
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8489, 8490]
 related: [7554, 8137, 8244, 8385]
 ---

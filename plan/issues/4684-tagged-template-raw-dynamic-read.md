@@ -2,7 +2,7 @@
 id: 4684
 title: "Standalone tagged-template calls to inline function expressions are dropped"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

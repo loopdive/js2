@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #10373. Exercise Node's own options and warning modules without a checkout or network access.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { constants, createContext, runInContext } from "node:vm";
@@ -26,6 +26,8 @@ class Library extends NodeLibrary {
   }
 
   protected override text(id: string, standIn: boolean): string | undefined {
+    // The reduced distribution lists the iterator modules but omits their source.
+    if (!standIn && (id === "stream/iter" || id === "zlib/iter")) return `module.exports = '${id}';`;
     return (standIn ? STAND_INS : FILES)[id];
   }
 }
@@ -240,5 +242,59 @@ describe("#10373 Node startup options", () => {
     );
     expect(JSON.parse(log[0]!)).toEqual([true, true, true, true, true, true]);
     expect(log[1]).toBe("ERR_INVALID_THIS");
+  });
+});
+
+describe("#10993 iterable stream modules", () => {
+  const enable = "--experimental-stream-iter";
+  const disable = "--no-experimental-stream-iter";
+  const ids = ["stream/iter", "zlib/iter"];
+
+  it("uses the last switch for CommonJS, ES imports and resolution-only requests", () => {
+    const body = "require('stream/iter'); require('node:zlib/iter');";
+    const imports = "import 'node:stream/iter'; import 'zlib/iter';";
+    for (const source of [body, imports]) {
+      for (const flags of ["", enable + " " + disable, "--disable-warning=" + enable])
+        expect(graph(flags, source).missingModules).toEqual(ids);
+      const enabled = graph(disable + " --experimental_stream_iter", source);
+      expect(enabled.missingModules).toEqual([]);
+      expect(enabled.unverified).toEqual([]);
+    }
+    const lookups = "console.log(require.resolve('node:stream/iter') + ' ' + require.resolve('zlib/iter'));";
+    expect(graph(disable, lookups).unverified).toHaveLength(2);
+    expect(whole(enable, lookups).log).toEqual(["node:stream/iter zlib/iter"]);
+  });
+
+  it("keeps the enabled names local to the launch and preserves scheme rules", () => {
+    const inspect = `
+      const { Module } = require('internal/modules/cjs/loader');
+      console.log(JSON.stringify(['stream/iter', 'zlib/iter', 'node:stream/iter', 'node:zlib/iter',
+        'quic', 'node:test', 'test'].map(id => [Module.isBuiltin(id), Module.builtinModules.includes(id)])));`;
+    for (const enabled of [true, false]) {
+      const flags = "--expose-internals " + (enabled ? enable : disable);
+      expect(JSON.parse(whole(flags, inspect).log[0]!)).toEqual([
+        [enabled, enabled],
+        [enabled, enabled],
+        [enabled, false],
+        [enabled, false],
+        [false, false],
+        [true, true],
+        [false, false],
+      ]);
+    }
+  });
+
+  it("takes precedence over a local package only while enabled", () => {
+    const pkg = join(root, "node_modules/stream");
+    mkdirSync(pkg, { recursive: true });
+    const file = join(pkg, "iter.js");
+    writeFileSync(file, "'use strict'; module.exports = 'local';");
+    try {
+      const source = "console.log(require('stream/iter'));";
+      expect(whole(disable, source).log).toEqual(["local"]);
+      expect(whole(enable, source).log).toEqual(["stream/iter"]);
+    } finally {
+      rmSync(file);
+    }
   });
 });

@@ -3,7 +3,7 @@ id: 3591
 title: "Native generator fn-expr: .next() dispatch tests a stale pass-1 state-struct type (4 silent regressions from #3032 W6)"
 status: done
 completed: 2026-09-01
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone-gap

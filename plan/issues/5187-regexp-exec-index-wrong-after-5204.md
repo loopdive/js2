@@ -4,7 +4,7 @@ title: "A WasmGC carrier names a receiver for members it does not have — array
 status: done
 completed: 2026-12-25
 pr: 5237
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 priority: high

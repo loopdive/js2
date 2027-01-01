@@ -2,7 +2,7 @@
 id: 7850
 title: "IR generator plan contract and producer profile (B2a)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 completed: 2026-12-06

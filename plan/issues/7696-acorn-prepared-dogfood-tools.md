@@ -2,7 +2,7 @@
 id: 7696
 title: "acorn on the Prepared path: the M1 driver generator and the wall census as dogfood tools"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-02
 updated: 2026-12-02
 completed: 2026-12-02

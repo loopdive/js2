@@ -2,7 +2,7 @@
 id: 8476
 title: "Helpers that several program passes repeat exist once"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: low

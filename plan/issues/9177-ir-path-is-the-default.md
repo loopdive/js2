@@ -14,7 +14,7 @@ task_type: feature
 area: api
 language_feature: n/a
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8896
 related: [8980, 9142, 8896, 9157]
 loc-budget-allow:

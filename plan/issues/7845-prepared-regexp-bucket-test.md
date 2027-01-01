@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: compiler, runtime
 goal: performance
-sprint: current
+sprint: 79
 parent: 7682
 depends_on: [7789]
 assignee: "ttraenkler/codex"

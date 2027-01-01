@@ -14,7 +14,7 @@ task_type: bug
 area: codegen, runtime
 language_feature: linked-providers
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6748, 5383, 6750, 6880, 6894]
 ---

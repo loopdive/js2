@@ -2,7 +2,7 @@
 id: 4640
 title: "ES5 standalone: statements/expressions smalls round 3 — undefined()/null() TypeError identity, named-funcexpr scope, nested-loop labels, object-literal getters, boxed-primitive receivers (~52 rows)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

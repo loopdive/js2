@@ -2,7 +2,7 @@
 id: 7539
 title: "Legacy codegen: native `Promise.all` over an ordinary array needs the retired `env::Promise_all` host import"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

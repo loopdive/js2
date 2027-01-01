@@ -12,7 +12,7 @@ task_type: implementation
 area: ir
 language_feature: tagged-template
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES2015
 related: [7372, 8093, 8217, 8906]

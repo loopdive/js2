@@ -14,7 +14,7 @@ task_type: bugfix
 area: codegen
 language_feature: string-to-number
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [2654, 3518, 7697, 7771, 8908]
 ---
 

@@ -13,7 +13,7 @@ es_edition: 5
 language_feature: array-methods
 goal: spec-completeness
 related: [2177, 2151, 473, 2580]
-sprint: current
+sprint: Backlog
 ---
 # #2670 — ES2015 Array.prototype iteration-method semantics residual
 

@@ -2,7 +2,7 @@
 id: 9391
 title: "Prepared path: the calls and operations of a function are read once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

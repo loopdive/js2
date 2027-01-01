@@ -4,7 +4,7 @@ title: "standalone: the link boundary is ONE-DIRECTIONAL — a consumer-owned ob
 status: done
 completed: 2026-09-14
 assignee: ttraenkler/dev-5383-s17
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 parent: 5383

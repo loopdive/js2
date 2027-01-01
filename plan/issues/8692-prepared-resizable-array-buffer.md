@@ -3,7 +3,7 @@ id: 8692
 title: "Prepared: resizable ArrayBuffers and views that follow their length (ES2024)"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: high

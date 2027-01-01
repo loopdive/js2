@@ -4,7 +4,7 @@ title: "Redux: 55/82 — remaining observable, lexical-shadowing, and dynamic-ca
 status: done
 completed: 2026-10-05
 done_scope: "Clusters A-E of the 2026-10-05 wave-10 slice (Redux 67/82 -> 76/82). Remaining rows routed: F -> #6852, G -> #6853, H wont-fix (#5347); an element-access-call trap found while reducing D -> #6854."
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-10-05
 priority: high

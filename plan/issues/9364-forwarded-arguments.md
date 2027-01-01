@@ -2,7 +2,7 @@
 id: 9364
 title: "Prepared path: f.apply(x, arguments) builds an arguments object only to read it back"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

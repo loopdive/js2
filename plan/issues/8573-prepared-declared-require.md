@@ -2,7 +2,7 @@
 id: 8573
 title: "Prepared IR path: `const { x } = require(\"id\")` binds what the program's own `require` answers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

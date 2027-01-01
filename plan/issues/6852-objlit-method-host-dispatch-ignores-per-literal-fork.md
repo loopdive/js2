@@ -3,7 +3,7 @@ id: 6852
 title: "Host `__call_<method>` dispatch on an object-literal struct calls the shared shape method, not the instance's per-literal fork — its promoted captures read null"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-12-25
 priority: medium

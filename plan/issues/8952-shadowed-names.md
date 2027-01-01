@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: block-scoping
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [3783, 7909, 8244, 8477, 8269]
 assignee: "ttraenkler/npm-shadow"
 ---

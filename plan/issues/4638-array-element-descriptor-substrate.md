@@ -3,7 +3,7 @@ id: 4638
 title: "ES5 standalone: array element/descriptor substrate — defineProperty on array indexes & length, holes vs undefined, concat/filter/toString element semantics, arguments length descriptor (~56 rows)"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 assignee: ttraenkler/dev-4638

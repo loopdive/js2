@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: arrays, equality
 goal: performance
-sprint: current
+sprint: 79
 related: [9598, 10313, 10455, 10747, 7682]
 assignee: "ttraenkler/claude-octane"
 ---

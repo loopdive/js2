@@ -2,7 +2,7 @@
 id: 9030
 title: "Prepared path: the variables of an escaped global object are reached through their entries"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

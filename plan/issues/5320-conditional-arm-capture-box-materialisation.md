@@ -2,7 +2,7 @@
 id: 5320
 title: A mutable capture's ref cell minted inside a conditional arm silently drops writes and reads null on every other path
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

@@ -12,7 +12,7 @@ feasibility: medium
 task_type: performance
 area: codegen
 goal: performance
-sprint: current
+sprint: 79
 related: [9685, 9597, 10713]
 assignee: "loopdive/claude-tsc"
 layer-budget-allow-output:

@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 es_edition: ES2022
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8722, 8894, 9042]
 ---
 

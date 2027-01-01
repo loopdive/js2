@@ -9,7 +9,7 @@ feasibility: medium
 task_type: process
 area: ci
 goal: ci-hardening
-sprint: current
+sprint: Backlog
 related: [3474, 2048, 2093]
 ---
 

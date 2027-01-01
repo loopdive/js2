@@ -2,7 +2,7 @@
 id: 6938
 title: "Octane richards: `next.link = this` throws/traps on a non-null receiver — a JSDoc `@param {Packet}` on a function declaration mints a phantom `__anon_N` struct for the fnctor instance type, and the member-store path pins to it"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 updated: 2026-12-25
 priority: high

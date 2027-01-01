@@ -11,7 +11,7 @@ task_type: research+architecture
 area: host-interop, runtime, deno
 language_feature: modules, typescript
 goal: deno-runtime
-sprint: current
+sprint: Backlog
 assignee: ttraenkler/codex-v8x-js2wasm
 horizon: xl
 related: [1584, 1662, 1772, 2525, 2658, 2928, 2997, 3571, 3731, 4377, 4378, 4380]

@@ -2,7 +2,7 @@
 id: 7848
 title: "IR standalone native generators on the Prepared path"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-06
 updated: 2026-12-25
 priority: high

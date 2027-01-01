@@ -2,7 +2,7 @@
 id: 6417
 title: "axios residual round 2: 23 failures across eight files after the under-applied `.call` receiver fix"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-10-05
 completed: 2026-10-05

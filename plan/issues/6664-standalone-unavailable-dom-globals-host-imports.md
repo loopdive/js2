@@ -2,7 +2,7 @@
 id: 6664
 title: "standalone: lib.dom-only globals with no Wasm provider (performance, MessageChannel, window.ErrorEvent, queueMicrotask via a parameter) still emit env:: host imports"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-24
 completed: 2026-09-24

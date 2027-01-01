@@ -2,7 +2,7 @@
 id: 6848
 title: "host lane: `Object.entries(o).forEach(cb)` whose callback captures an `any` binding is silently DROPPED — the callback never runs (hono `parseBody({ dot: true })`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

@@ -14,7 +14,7 @@ task_type: performance
 area: codegen
 language_feature: compiler-internals
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [10007, 10839, 10868]
 ---
 

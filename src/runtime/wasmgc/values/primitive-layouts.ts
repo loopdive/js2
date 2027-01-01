@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { LocalDef } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import { asEq, i32Const, localGet } from "./emit-idioms.js";
 
@@ -103,11 +103,6 @@ export interface ToBooleanLayout {
   readonly emulatesUndefinedIdx?: number;
 }
 
-/** ToBoolean after checking and casting the carrier. Its tag determines the result. */
-export function anyValueTruth(type: number): NeutralInstr[] {
-  return [{ op: "record.get", type, field: 0 }, { op: "i32.const", value: 1 }, { op: "i32.gt_u" }];
-}
-
 /** Ordered comparison rejects both signs of zero and every NaN. */
 export function numberTruth(booleanFirst: boolean): NeutralInstr[] {
   return booleanFirst
@@ -123,14 +118,25 @@ export function numberTruth(booleanFirst: boolean): NeutralInstr[] {
       ];
 }
 
-/** Only a payload-dependent result needs to reload and cast the tested carrier. */
-function arm(type: number, result: NeutralInstr[] | 0 | 1): NeutralInstr[] {
-  const hit: NeutralInstr[] =
-    typeof result === "number" ? [i32Const(result)] : [localGet(1), { op: "object.as", type }, ...result];
-  return [
-    { op: "object.is", type },
-    { op: "if", blockType: { kind: "empty" }, then: [...hit, { op: "return" }] },
-  ];
+export type TruthCarrier = "boolean" | "ordinary" | "i31" | "anyValue";
+/** An instruction list consumes the payload in field zero. */
+type TruthResult = TruthCarrier | NeutralInstr[] | 1;
+
+/** After a successful type test, only a payload-dependent result needs the saved operand. */
+export function truthHit(
+  get: NeutralInstr,
+  type: number,
+  result: TruthResult,
+  layout: Pick<ToBooleanLayout, "undefinedOnly">,
+): NeutralInstr[] {
+  if (result === "ordinary" || result === 1) return [i32Const(1)];
+  if (result === "anyValue" && layout.undefinedOnly) return [i32Const(0)];
+  const read: NeutralInstr[] = [get, { op: "object.as", type }];
+  if (result === "i31") return [...read, { op: "integer.unbox" }, i32Const(0), { op: "i32.ne" }];
+  read.push({ op: "record.get", type, field: 0 });
+  if (Array.isArray(result)) return [...read, ...result];
+  if (result === "anyValue") read.push(i32Const(1), { op: "i32.gt_u" });
+  return read;
 }
 
 /**
@@ -141,22 +147,17 @@ function arm(type: number, result: NeutralInstr[] | 0 | 1): NeutralInstr[] {
 export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { anyValueTypeIdx, boxNumberTypeIdx, boxBooleanTypeIdx, bigIntTypeIdx, anyStringTypeIdx } = layout;
   const any = () => localGet(1);
+  const arm = (type: number, result: TruthResult): NeutralInstr[] => [
+    { op: "object.is", type },
+    { op: "if", blockType: { kind: "empty" }, then: [...truthHit(any(), type, result, layout), { op: "return" }] },
+  ];
   const internalize = (): NeutralInstr[] => [localGet(0), { op: "value.to_object" }, { op: "local.tee", index: 1 }];
   const booleanFirst = layout.schedule === "boolean-first";
   const locals: LocalDef[] = [{ name: "$any_temp", type: { kind: "anyref" } }];
   if (!booleanFirst) locals.push({ name: "$f64_temp", type: { kind: "f64" } });
-  const bool = arm(boxBooleanTypeIdx, [{ op: "record.get", type: boxBooleanTypeIdx, field: 0 }]);
+  const bool = arm(boxBooleanTypeIdx, "boolean");
   const string =
-    anyStringTypeIdx === undefined
-      ? []
-      : [
-          any(),
-          ...arm(anyStringTypeIdx, [
-            { op: "record.get", type: anyStringTypeIdx, field: 0 },
-            i32Const(0),
-            { op: "i32.ne" },
-          ]),
-        ];
+    anyStringTypeIdx === undefined ? [] : [any(), ...arm(anyStringTypeIdx, [i32Const(0), { op: "i32.ne" }])];
   // A non-null Boolean test rejects null as well as every other carrier. A miss
   // continues with the same value, even if a mutable field changed its type.
   const body: NeutralInstr[] = [
@@ -166,28 +167,22 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
     { op: "if", blockType: { kind: "empty" }, then: [i32Const(0), { op: "return" }] },
   ];
   if (anyValueTypeIdx !== undefined)
-    body.push(
-      ...(booleanFirst ? [any()] : internalize()),
-      ...arm(anyValueTypeIdx, layout.undefinedOnly ? 0 : anyValueTruth(anyValueTypeIdx)),
-    );
+    body.push(...(booleanFirst ? [any()] : internalize()), ...arm(anyValueTypeIdx, "anyValue"));
   // An ordinary object may be the realm's falsy HTMLDDA. In that case keep the identity test below.
   if (booleanFirst && layout.ordinaryObjectTypeIdx !== undefined && layout.emulatesUndefinedIdx === undefined)
-    body.push(any(), ...arm(layout.ordinaryObjectTypeIdx, 1));
+    body.push(any(), ...arm(layout.ordinaryObjectTypeIdx, "ordinary"));
   if (booleanFirst) body.push(...string);
   const converted = booleanFirst || (layout.schedule === "tag-first" && anyValueTypeIdx !== undefined);
   body.push(
     ...(converted ? [any()] : internalize()),
     // (#3673) An i31 small int cannot be NaN.
-    ...arm(-20, [{ op: "integer.unbox" }, i32Const(0), { op: "i32.ne" }]),
+    ...arm(SMALL_INTEGER, "i31"),
     any(),
-    ...arm(boxNumberTypeIdx, [{ op: "record.get", type: boxNumberTypeIdx, field: 0 }, ...numberTruth(booleanFirst)]),
+    ...arm(boxNumberTypeIdx, numberTruth(booleanFirst)),
   );
   if (!booleanFirst) body.push(any(), ...bool);
   if (layout.wideBigIntTypeIdx !== undefined) body.push(any(), ...arm(layout.wideBigIntTypeIdx, 1));
-  if (bigIntTypeIdx !== undefined) {
-    const low: NeutralInstr = { op: "record.get", type: bigIntTypeIdx, field: 0 };
-    body.push(any(), ...arm(bigIntTypeIdx, [low, { op: "i64.eqz" }, { op: "i32.eqz" }]));
-  }
+  if (bigIntTypeIdx !== undefined) body.push(any(), ...arm(bigIntTypeIdx, [{ op: "i64.eqz" }, { op: "i32.eqz" }]));
   if (!booleanFirst) body.push(...string);
   if (layout.emulatesUndefinedIdx === undefined) body.push(i32Const(1));
   else body.push(localGet(0), { op: "call", funcIdx: layout.emulatesUndefinedIdx }, { op: "i32.eqz" });

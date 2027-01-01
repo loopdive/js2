@@ -9,7 +9,7 @@ priority: medium
 feasibility: easy
 reasoning_effort: low
 goal: test262-conformance
-sprint: current
+sprint: 79
 es_edition: es2015
 language_feature: computed-property-names
 task_type: bug

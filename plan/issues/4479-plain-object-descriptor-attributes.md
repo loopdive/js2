@@ -3,7 +3,7 @@ id: 4479
 title: "ES5 standalone: plain-object property-descriptor attribute semantics — defineProperty/defineProperties/create/gOPD on $Object receivers (~90 rows)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-12-25
 loc-budget-allow:

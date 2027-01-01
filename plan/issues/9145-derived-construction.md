@@ -2,7 +2,7 @@
 id: 9145
 title: "Prepared path: `new` of a class with `extends` makes one object, a compact record"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

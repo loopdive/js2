@@ -2,7 +2,7 @@
 id: 9120
 title: "Calculations that every pass of a loop repeats move in front of it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

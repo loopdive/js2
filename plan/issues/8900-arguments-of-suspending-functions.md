@@ -2,7 +2,7 @@
 id: 8900
 title: "Prepared IR path: the arguments object of async functions and generators, and of arrows"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

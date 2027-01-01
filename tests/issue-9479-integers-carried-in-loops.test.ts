@@ -165,7 +165,9 @@ describe("#9479 integers that a loop carries", { timeout: 240_000 }, () => {
   };
 
   it("keeps the counters in i32 and the carry in i64", () => {
-    const copy = copyIn(callOf(CALLS["limbs that are full"]!, 0));
+    // A factor that nobody knows: a call with constants has a version of its own, whose products can fit in 32 bits.
+    const calls = callOf([FULL, FULL, '0, JSON.parse("268435455"), w, 0, 0, 6'], 0);
+    const copy = copyIn(calls);
     expect(copy).toMatch(/i32 = loop\.param name=i#turn/);
     expect(copy).toMatch(/i32 = loop\.param name=j#turn/);
     expect(copy).toMatch(/i64 = slot\.read \$c#turn/);

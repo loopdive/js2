@@ -2,7 +2,7 @@
 id: 9588
 title: "Another realm in a small program, a var of a name read off it, and Date.prototype as an operand"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

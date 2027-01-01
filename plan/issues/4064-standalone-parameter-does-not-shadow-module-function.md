@@ -3,7 +3,7 @@ id: 4064
 title: "A parameter does not shadow a module-level function of the same name in standalone — silently infinite-recurses"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-02
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 5325
 title: "Object.getPrototypeOf answers Object.prototype for a Date and null for an Array when the receiver arrives as a parameter"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

@@ -3,7 +3,7 @@ id: 7524
 title: "A typeof-narrowed wide BigInt still loses its bits in a template literal, `[t]`, `t ? t : 0` and `k = t`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

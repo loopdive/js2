@@ -10,7 +10,7 @@ model: fable
 task_type: feature
 area: codegen
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: l
 related: [2860, 1326]
 loc-budget-allow:

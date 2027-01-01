@@ -2,7 +2,7 @@
 id: 10017
 title: "Linear memory: a recursive function frees what is no longer in use when it ends"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8096, 8091, 8071, 7354]
 loc-budget-allow:
   # 2026-12-17 (#8108): the species accessor joins each species constructor's row (`withSpecies`) and the seven getter

@@ -4,7 +4,7 @@ title: "perf-gate: route-c devirtualization has no floor — a 27.8x regression 
 status: done
 completed: 2026-08-27
 assignee: ttraenkler/opus-4780
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-08-27
 priority: medium

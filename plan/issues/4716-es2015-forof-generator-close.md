@@ -13,7 +13,7 @@ func-budget-allow:
 priority: medium
 feasibility: medium
 goal: iterator-protocol
-sprint: current
+sprint: 79
 ---
 # #4716 — ES2015 for-of generator close via break/return
 

@@ -2,7 +2,7 @@
 id: 4536
 title: "stylelint arrayEqual + webpack groupBy/formatSize residuals: illegal casts on mixed-element compares and NaN branch — 5 tests"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-24
 priority: low

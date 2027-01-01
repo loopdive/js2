@@ -3,7 +3,7 @@ id: 6744
 title: "`s.length` inside arithmetic folds to the initializer's length when `s` is written only by a closure (wrong value, both targets)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-29
 updated: 2026-12-25
 priority: high

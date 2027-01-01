@@ -2,7 +2,7 @@
 id: 6872
 title: "marked Hooks residual (18/30 → 30/30): foreign `this`, shadowed method params, shared class struct field names, closure-owned `let`, sibling-write boxing"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-06
 updated: 2026-10-07
 completed: 2026-10-07

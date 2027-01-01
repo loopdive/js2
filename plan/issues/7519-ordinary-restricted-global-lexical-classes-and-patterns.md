@@ -2,7 +2,7 @@
 id: 7519
 title: "Ordinary pipeline: a Script's restricted global lexical class or binding pattern does not throw SyntaxError"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

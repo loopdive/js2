@@ -12,7 +12,7 @@ task_type: bugfix
 area: stdlib
 language_feature: math
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: m
 es_edition: ES2015
 related: [7566, 8402, 8906]

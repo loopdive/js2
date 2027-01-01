@@ -2,7 +2,7 @@
 id: 3510
 title: "Publish js2 standalone on test262.fyi"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-21
 updated: 2026-07-21
 priority: high

@@ -2,7 +2,7 @@
 id: 6945
 title: "A function declaration nested in a helper is ONE shared function object across calls — `function Inheriter(){}; Inheriter.prototype = p; new Inheriter()` inside `inherits()` aliases every caller's prototype (Octane deltablue)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-10-10
 priority: high

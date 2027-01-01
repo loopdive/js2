@@ -2,7 +2,7 @@
 id: 7150
 title: "Native-first: `#x in v` must throw TypeError when v is not an object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 completed: 2026-10-25

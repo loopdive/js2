@@ -11,7 +11,7 @@ task_type: performance
 area: ir
 language_feature: builtin-constructors
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7557
 related: [8663, 8694]
 ---

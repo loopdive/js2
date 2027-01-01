@@ -2,7 +2,7 @@
 id: 7152
 title: "Native-first: Array.prototype.filter with a narrowing predicate on a mixed externref-element array dereferences null in the predicate"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-26
 completed: 2026-10-26

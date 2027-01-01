@@ -2,7 +2,7 @@
 id: 9791
 title: "Share call discovery across Prepared IR analyses before Wasm emission"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

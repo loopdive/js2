@@ -7,6 +7,7 @@ import { eachStatement } from "../names.js";
 import { parsePython } from "../parser.js";
 import type { Node, Statement } from "../syntax.js";
 import { tokenize } from "../tokens.js";
+import { utf8Length } from "./code-positions.js";
 import { localNamespace } from "./closures.js";
 import { decodeSource } from "./source-decoding.js";
 import { raise, Raised } from "./errors.js";
@@ -121,7 +122,11 @@ export function sourceError(
   const { end } = error;
   const multiline = !error.declaration && end.line !== line;
   const content = raw + (!multiline && (mode === "exec" || line < lines.length) ? "\n" : "");
-  const offset = (row: number, index: number) => int(1 + Array.from((lines[row - 1] ?? "").slice(0, index - 1)).length);
+  const offset = (row: number, index: number) => {
+    const prefix = (lines[row - 1] ?? "").slice(0, index - 1);
+    // The symbol table reports AST byte offsets, the tokenizer reports characters.
+    return int(1 + (error.declaration ? utf8Length(prefix) : Array.from(prefix).length));
+  };
   const details = tuple([
     str(filename),
     int(line),
@@ -222,15 +227,6 @@ export function executeSource(
       }
     }
     frame.declarations(body);
-    if (program.sourceMode === "single") {
-      for (const stmt of body) {
-        if (stmt.kind === "expression") {
-          const value = evaluate(run, frame, stmt.value);
-          run.callMethod(run.importModule("sys", at), "displayhook", [value], at);
-        } else if (runStatements(run, frame, [stmt])) return refuse("unexpected control flow at module scope", at);
-      }
-      return NONE;
-    }
     if (runStatements(run, frame, body)) return refuse("unexpected control flow at module scope", at);
     return NONE;
   });

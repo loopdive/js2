@@ -2,7 +2,7 @@
 id: 10431
 title: "Respect conversion and write order for strict addition to a function name"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-29
 updated: 2026-12-29
 priority: high

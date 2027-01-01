@@ -2,7 +2,7 @@
 id: 8847
 title: "Prepared path: newer RegExp pattern syntax (repeated names, identifier names, match indices, v flag, escape)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

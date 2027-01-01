@@ -2,7 +2,7 @@
 id: 5160
 title: "includes()/startsWith()/search() with no argument are wrong in the gc lane — the same padsUndefined omission #5155 fixed for indexOf"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 completed: 2026-08-28

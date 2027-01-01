@@ -2,7 +2,7 @@
 id: 4294
 title: "codegen: pack JavaScript arguments for source closure rest parameters"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-12-25
 priority: high

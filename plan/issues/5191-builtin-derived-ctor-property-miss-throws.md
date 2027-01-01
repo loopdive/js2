@@ -2,7 +2,7 @@
 id: 5191
 title: "A class extending a builtin has NO class-object singleton, so its own name evaluates to null (C == null is true; blocks the Temporal polyfill's module init)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-08-29
 completed: 2026-08-29

@@ -2,7 +2,7 @@
 id: 9290
 title: "Prepared path: a stage releases the prepared program, its analyses and the instruction list once nothing reads them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

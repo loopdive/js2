@@ -2,7 +2,7 @@
 id: 9432
 title: "24 rows in 13 root test files fail on main (2026-12-25), the same on Node 22 and Node 25"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: medium

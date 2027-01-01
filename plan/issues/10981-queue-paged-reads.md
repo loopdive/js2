@@ -2,7 +2,7 @@
 id: 10981
 title: "Read open pull requests in small pages after repeated queue timeouts"
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

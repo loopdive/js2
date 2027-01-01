@@ -14,7 +14,7 @@ task_type: bugfix
 area: compiler
 language_feature: exports
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8980
 related: [8391, 8823, 8932, 9018]
 ---

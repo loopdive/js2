@@ -12,7 +12,7 @@ task_type: bugfix
 area: codegen
 goal: test262-conformance
 model: opus
-sprint: current
+sprint: Backlog
 horizon: xl
 related: [3422, 3328]
 loc-budget-allow:

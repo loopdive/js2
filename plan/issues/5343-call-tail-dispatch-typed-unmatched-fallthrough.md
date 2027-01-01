@@ -2,7 +2,7 @@
 id: 5343
 title: "call-tail-dispatch: a callee with a checker signature but no registered closure falls through to a silent `undefined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

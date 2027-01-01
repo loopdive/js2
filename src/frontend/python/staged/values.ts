@@ -130,18 +130,18 @@ export class DictObject {
   constructor(
     readonly kind: "dict" | "set" | "frozenset" = "dict",
     /** Those of the instance whose `__dict__` it is. */
-    private readonly ofInstance?: DictCells,
+    ofInstance?: DictCells,
     /** Of an `OrderedDict`, which can have attributes. */
     readonly attributes?: Cells,
     /** The mutable default_factory descriptor of collections.defaultdict. */
     readonly factory?: Cells,
   ) {
     this.cells = ofInstance ?? new DictCells();
+    this.isOfInstance = ofInstance !== undefined;
   }
 
-  get isOfInstance(): boolean {
-    return this.ofInstance !== undefined;
-  }
+  /** A dictionary which has served as an object namespace can escape with aliases. */
+  isOfInstance: boolean;
 
   keyOf(name: string): Value {
     return this.keys.get(name) ?? str(name);
@@ -307,9 +307,15 @@ function merged(
 
 export class Instance {
   readonly kind = "instance";
-  readonly cells = new DictCells();
-  /** `__dict__`, which is the attributes themselves. */
-  readonly dict = new DictObject("dict", this.cells);
+  private readonly original = new DictObject("dict", new DictCells());
+  /** Dictionary replacement must roll back with the other heap writes. */
+  namespace?: Cells;
+  get dict(): DictObject {
+    return (this.namespace?.get("__dict__") as DictObject | undefined) ?? this.original;
+  }
+  get cells(): DictCells {
+    return this.dict.cells;
+  }
   slotValues?: Cells;
   container?: ListObject | DictObject;
   iteratorValue?: IteratorObject;
@@ -535,10 +541,6 @@ export interface Builtin {
 export class ModuleObject {
   readonly kind = "module";
   private namespace?: DictObject;
-  /** A missing export is known to be absent in these namespaces. */
-  get hasKnownExports(): boolean {
-    return this.origin === "program" || this.name === "_stat";
-  }
   get dict(): DictObject {
     return (this.namespace ??= new DictObject("dict", this.cells));
   }
@@ -548,7 +550,17 @@ export class ModuleObject {
     /** Of a module that nobody has, the first use of a name is refused. */
     readonly origin: "program" | "library" | "absent",
     readonly fileName = "unknown location",
+    /** A missing export is known to be absent in complete namespaces. */
+    readonly hasKnownExports = origin === "program",
   ) {}
+}
+
+export function extensionModule(name: string, doc: string): ModuleObject {
+  const cells = new Cells([
+    ["__name__", str(name)],
+    ["__doc__", str(doc)],
+  ]);
+  return new ModuleObject(name, cells, "library", undefined, true);
 }
 
 export interface GenericAlias {

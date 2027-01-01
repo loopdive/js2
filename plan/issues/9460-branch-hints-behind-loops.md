@@ -3,7 +3,7 @@ id: 9460
 title: "Branch hints: the code behind a loop is not rare, and an array element is there"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: high
 horizon: s

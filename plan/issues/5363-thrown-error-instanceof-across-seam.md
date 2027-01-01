@@ -3,7 +3,7 @@ id: 5363
 title: "`assert.throws(RangeError, …)` fails on errors thrown through the linked Temporal provider — `instanceof` on a THROWN error across the seam (22 of 123 rows)"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: error-model

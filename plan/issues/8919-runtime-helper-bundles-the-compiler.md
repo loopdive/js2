@@ -2,7 +2,7 @@
 id: 8919
 title: "The JavaScript helper for compiled modules pulls the whole compiler into the bundle and does not start in a Worker"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
