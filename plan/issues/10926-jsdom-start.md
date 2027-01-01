@@ -27,3 +27,7 @@ the parts that the compatibility page tests: undici 8.9 and the window read name
 
 - `process.versions.icu`: "js2 does not provide" at the load of undici (`lib/web/websocket/util.js`). js2's Node is one
   without ICU (`hasIntl` is false), and such a Node has no `cldr`, `icu`, `tz` and `unicode`. They are `undefined` now.
+- `import * as ns` of a CommonJS file lacks Node's name `module.exports`: jsdom has 7 names in Node and 6 here.
+  `commonJsFacade` can add it for the run of Node's own tests. `CjsLoaderGraph.importTarget` asks for it for programs made
+  for Node too.
+- `MessagePort` (PR 10642) and `node:worker_threads` without threads (issue 10925) come from the lane of the Node library.

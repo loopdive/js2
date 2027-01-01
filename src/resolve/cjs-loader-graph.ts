@@ -224,7 +224,7 @@ class CjsLoaderGraph {
     const file = this.visit(filePath, importedAs);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
-      commonJsFacade(MADE_FOR, this.exportNames(filePath)),
+      commonJsFacade(MADE_FOR, this.exportNames(filePath), (this.kind.hasSystem || this.kind.hasProcess) === true),
     );
   }
 
