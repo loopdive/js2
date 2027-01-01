@@ -21,4 +21,17 @@ function calleePhase(callee: ts.Node): ImportPhase | undefined {
 export const isImportExpression = (node: ts.Node): node is ImportCall =>
   ts.isCallExpression(node) && calleePhase(node.expression) !== undefined;
 
+/** Every such call of a source, in source order. */
+export function importExpressions(source: ts.SourceFile): readonly ImportCall[] {
+  const calls: ImportCall[] = [];
+  // Most files have none, and their text tells it.
+  if (!/\bimport\s*[.(/]/.test(source.text)) return calls;
+  const visit = (node: ts.Node): void => {
+    if (isImportExpression(node)) calls.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return calls;
+}
+
 export const importPhase = ({ expression }: ImportCall): ImportPhase => calleePhase(expression)!;

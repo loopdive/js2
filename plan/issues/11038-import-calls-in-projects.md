@@ -1,0 +1,55 @@
+---
+id: 11038
+title: "import() finds the files of a project"
+status: done
+created: 2027-01-01
+updated: 2027-01-01
+completed: 2027-01-01
+priority: high
+feasibility: medium
+reasoning_effort: high
+task_type: bugfix
+area: resolve
+goal: npm-library-support
+sprint: Backlog
+---
+
+# #11038 — import() finds the files of a project
+
+## Problem
+
+`compileProject` and the command line read a project by following its `import` declarations and `require` calls. A file
+that only an `import()` names was not in the program:
+
+```js
+// main.mjs
+import("./later.mjs").then(({ a }) => console.log(a));
+```
+
+`js2 main.mjs` refused that with "js2 does not support the module "./later.mjs" yet"; with unsupported code allowed the
+call rejected with "Cannot find module". The IR path already runs such modules on their first `import()` (#8894), for
+callers that supply all files themselves. Found with the own tests of `color-name` (#11039), whose one test file is
+loaded by `import()`.
+
+## Implementation Plan
+
+- `src/shared/import-calls.ts`: `importExpressions(source)` lists the `import()` calls of a file. `dynamic-imports.ts` had
+  that walk for itself and now uses it.
+- `src/resolve/cjs-loader-graph.ts`: each file keeps the literal specifiers of its `import()` calls. When the graph of
+  the declarations is complete, each of them adds its module in the same way as a declaration (`linkImport`, split from
+  `linkImports`), but takes no part in the order in which startup loads CommonJS files. The IR path sees that the entry
+  does not request such a module and defers it.
+- A project supplies a JSON file as one module, which an `import` declaration reaches with and without
+  `with { type: "json" }`. `import()` now does so too (`requestableTypesOf`).
+
+Left as it was: a computed specifier adds no files, which is the subject of #10270 (PR 10054), and a specifier that names
+no file is still reported.
+
+### Acceptance criteria
+
+- Programs of several files print the same as in Node: a module that runs once and late, errors, packages, CommonJS, JSON.
+- One walk over `import()` calls, one way to link an imported file.
+
+## Result
+
+`tests/issue-11038-import-calls-in-projects.test.ts`, four programs compared with Node.

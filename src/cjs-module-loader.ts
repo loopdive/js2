@@ -47,8 +47,8 @@ export interface MainModule {
 
 /** Which modules a CommonJS file's text is linked to. */
 export interface CommonJsLinks {
-  /** The specifiers the graph has a module for. */
-  readonly linked: ReadonlySet<string>;
+  /** What the file requires and the graph has: a specifier to the one under which the file imports its loader. */
+  readonly linked: ReadonlyMap<string, string>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
   /** This file starts in an unmodified realm before any other user module can run. */
@@ -167,7 +167,7 @@ function requireEdit(call: ts.CallExpression, loader: string): TextEdit {
 
 /**
  * The calls of `requires` linked to the loaders of their modules, one with no module to the function `require`.
- * `linked`: a specifier to the one under which the file imports its loader.
+ * `linked`: as in {@link CommonJsLinks}.
  */
 export function linkRequireCalls(
   source: ts.SourceFile,
@@ -270,7 +270,7 @@ export function withMainAnswered(source: ts.SourceFile, main: MainModule | undef
 function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
-  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
+  const calls = linkRequireCalls(source, names.requires, linked, "require");
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
