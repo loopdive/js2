@@ -3,12 +3,12 @@
 // (#8839) The type of every declared name, function result and expression of a file, and how far it is proven. Three
 // preparations of the same text tell the sources of a type apart: as written, with its annotations erased, and with
 // them erased and none of TypeScript's types.
-import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { type SealedLayouts, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { isNumber, type Known, map } from "../../../src/ir/analysis/object-flow/known.ts";
 import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
+import { erasedTypes, hasAnnotations } from "../erased-types.mts";
 import { type Observation, observeTypes, typeIn } from "./observe.mts";
 import {
   type Binding,
@@ -53,10 +53,9 @@ export interface TypeView {
 }
 
 export function viewTypes(fileName: string, text: string): TypeView {
-  const hasAnnotations = /\.[cm]?ts$/.test(fileName);
-  const erased = hasAnnotations ? stripTypeScriptTypes(text) : text;
+  const erased = erasedTypes(fileName, text);
   const written = observeTypes(fileName, text);
-  const inferred = hasAnnotations ? observeTypes(fileName, erased) : written;
+  const inferred = hasAnnotations(fileName) ? observeTypes(fileName, erased) : written;
   const bare = observeTypes(fileName, erased, withoutTypeScriptTypes);
   const known = knownTypes(bare.source, bare.checker, { proven: (node) => typeIn(bare, node) });
   const annotations = annotationsOf(fileName, text);

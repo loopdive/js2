@@ -1,5 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { ts } from "../../src/ts-api.ts";
+import { isStoreTarget } from "../../src/shared/binding-writes.ts";
+import { ts } from "../../src/ts-api.ts";
+
+/** Whether the link of the chain is one with `?.`: `a?.b` in `a?.b.c`. */
+const startsChain = (link: ts.OptionalChain): boolean =>
+  "questionDotToken" in link && link.questionDotToken !== undefined;
+
+/** Whether a call around the expression keeps what it means: `o.m()` would lose `this`, and `x = 1` its target. */
+export function canWrap(node: ts.Expression): boolean {
+  const { parent } = node;
+  // Only a name can be wrapped where it is called, but not where it means a direct `eval`.
+  const isCalledName =
+    ts.isCallExpression(parent) && !parent.questionDotToken && ts.isIdentifier(node) && node.text !== "eval";
+  const isCallee =
+    (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node && !isCalledName;
+  const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !startsChain(parent);
+  const isTemplate = ts.isTaggedTemplateExpression(parent);
+  const isName =
+    ts.isShorthandPropertyAssignment(parent) ||
+    ts.isHeritageClause(parent) ||
+    ts.isClassLike(parent) ||
+    (ts.isFunctionLike(parent) && parent.name === node);
+  const isPlace = ts.isDeleteExpression(parent) || ts.isTypeOfExpression(parent) || isStoreTarget(node);
+  const isDirective = ts.isStringLiteral(node) && ts.isExpressionStatement(parent);
+  const isNoValue =
+    node.kind === ts.SyntaxKind.SuperKeyword ||
+    ts.isSpreadElement(node) ||
+    ts.isOmittedExpression(node) ||
+    ts.isPrivateIdentifier(node);
+  return !(isCallee || isInChain || isTemplate || isName || isPlace || isDirective || isNoValue);
+}
 
 export interface Wrap {
   readonly node: ts.Node;

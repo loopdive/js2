@@ -3,9 +3,10 @@
 // (#10777) The file of a program as a run in Node has it: its own text, without what only the compiler reads. The
 // compiler's tree of the file is not that of the text: it splits `export function f` in two and gives the parts places
 // of their own. So each node is matched with one of a parse of the text, and only such a node gets a probe.
-import { canWrap } from "../../../tests/helpers/type-claims.ts";
 import { isValueBridgeFile } from "../../../src/shared/contracts/value-bridge-abi.ts";
 import { ts } from "../../../src/ts-api.ts";
+import { erasedTypes } from "../erased-types.mts";
+import { canWrap } from "../wrapped-source.mts";
 import type { Realm } from "./probes.mts";
 
 /** What the file gives to the realm of a run; the rest is of the engine that runs it. */
@@ -25,16 +26,11 @@ const isHostImport = (node: ts.Node): boolean =>
 const isLinked = (node: ts.Node): boolean =>
   (ts.isImportDeclaration(node) && !isHostImport(node)) || ts.isExportDeclaration(node) || ts.isExportAssignment(node);
 
-/**
- * What only the compiler reads in a file of the benchmarks: type annotations, the `export` of a declaration, and the
- * import of what the host of the run has itself.
- */
-function compilerOnly(file: ts.SourceFile): Range[] {
+/** What makes a file of the benchmarks a module: the `export` of a declaration, and the import of what the host has itself. */
+function moduleOnly(file: ts.SourceFile): Range[] {
   const ranges: Range[] = [];
   const visit = (node: ts.Node): void => {
     if (isHostImport(node)) ranges.push([node.getStart(file), node.end]);
-    const { type } = node as { type?: ts.Node };
-    if (type && ts.isTypeNode(type) && file.text[type.pos - 1] === ":") ranges.push([type.pos - 1, type.end]);
     const modifiers = ts.canHaveModifiers(node) ? (ts.getModifiers(node) ?? []) : [];
     for (const modifier of modifiers)
       if (modifier.kind === ts.SyntaxKind.ExportKeyword || modifier.kind === ts.SyntaxKind.DefaultKeyword)
@@ -52,6 +48,15 @@ const blanked = (text: string, ranges: readonly Range[]): string =>
     text,
   );
 
+/** The text as a script of JavaScript; undefined where it is none without its types. */
+function scriptText(parsed: ts.SourceFile): string | undefined {
+  try {
+    return blanked(erasedTypes(parsed.fileName, parsed.text), moduleOnly(parsed));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Both trees are of one parser, so a kind is the same number in them. */
 const keyOf = ({ kind, pos, end }: Pick<ts.Node, "kind" | "pos" | "end">): string => `${kind}:${pos}:${end}`;
 
@@ -59,7 +64,8 @@ const keyOf = ({ kind, pos, end }: Pick<ts.Node, "kind" | "pos" | "end">): strin
 export function runSourceOf(file: ts.SourceFile): RunSource | string {
   const parsed = ts.createSourceFile(file.fileName, file.text, ts.ScriptTarget.Latest, true);
   if (parsed.statements.some(isLinked)) return "the program imports or exports by a statement of its own";
-  const text = blanked(file.text, compilerOnly(parsed));
+  const text = scriptText(parsed);
+  if (text === undefined) return "the program is no JavaScript without its types";
   const inText = new Map<string, ts.Node>();
   const note = (node: ts.Node): void => {
     inText.set(keyOf(node), node);

@@ -19,7 +19,7 @@ import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
 import { classHeritage, isDerivedConstructor } from "../../src/shared/class-syntax.ts";
 import { ts } from "../../src/ts-api.ts";
-import { fits } from "./type-claims.ts";
+import { fits } from "../../scripts/lib/run-values.mts";
 
 export interface CheckedStructs {
   /** The names of the constructors whose instances are structs. */

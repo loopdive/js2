@@ -5,11 +5,12 @@ import type { ts } from "../../../src/ts-api.ts";
 
 /**
  * Where the run hands a value over: that of the expression `at`, or of the name `read` where the statement `at` begins
- * or (`isAfter`) ends.
+ * or (`isAfter`) ends. `first`: an expression that the run evaluates just before `at`, whose value comes with it.
  */
-interface Where {
+export interface Where {
   readonly at: ts.Node;
   readonly read?: { readonly name: string; readonly isAfter: boolean };
+  readonly first?: ts.Expression;
 }
 
 /** The claim holds of the value. */
@@ -22,16 +23,15 @@ export const UNTOLD: unique symbol = Symbol("untold");
 /** What a value says of a claim; a text says what is wrong. */
 export type Seen = typeof HOLDS | typeof UNTOLD | string;
 
-/** A value that a claim of the analysis is checked with. */
+/** A value that a claim of the analysis is checked with. `about`: what a line of the result names, where not `at`. */
 export interface Probe extends Where {
-  /** An expression that the run evaluates just before `at`: its value comes with that of `at`. */
-  readonly first?: ts.Expression;
+  readonly about?: ts.Node;
   see(value: unknown, first?: unknown): Seen;
 }
 
 /** A value that the run only notes, for what a claim needs later. */
 export interface Recorder extends Where {
-  note(value: unknown): void;
+  note(value: unknown, first?: unknown): void;
 }
 
 export type Watch = Probe | Recorder;
@@ -63,3 +63,9 @@ export interface Realm {
 /** The function that the run hands each value to, and the one for a value that comes with a later one. */
 export const SEE = "__census";
 export const SEE_FIRST = `${SEE}First`;
+
+export const isNullish = (value: unknown): value is null | undefined => value === undefined || value === null;
+export const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+/** A value in the words of a line of the result. */
+export const named = (value: unknown): string =>
+  Array.isArray(value) ? "an array" : value === null ? "null" : typeof value;

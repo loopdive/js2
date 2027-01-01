@@ -49,35 +49,42 @@ the same way.
 ### Where it lives
 
 The prototype and the census are a tool under `scripts/`, outside the three
-budgeted layers, until the answers carry. One concern per module:
+budgeted layers, until the answers carry. One concern per module, all under
+`scripts/lib/value-census/` unless a path says otherwise:
 
-| file | concern |
+| files | concern |
 | --- | --- |
-| `scripts/value-census.mts` | the command: programs in; the table, the checks, the spellings and JSON out; the status |
-| `scripts/lib/value-census/front-door.mts`, `benchmark-door.mts` | one program through its own front door, in a process of its own: the compiler's command line for a file, the harness of the benchmarks for Acorn of the speed guard and for Octane |
-| `…/hook.mts`, `asked.mts` | loaded into that process: the census of the program that the command compiled, written when the command ends; what the command and the hook say to each other |
-| `…/observe.mts` | each compile as the census sees it: the analysis that it lowered with and the IR that it handed to its backend |
-| `…/answers.mts` | the prototype: `typeOf`, `layoutOf`, `accessOf`, `targetsOf`, with `keysOf`, `instanceTest` and `whyNoForm` |
-| `…/questions.mts` | which question each typed operation asks |
-| `…/place-answers.mts` | whether the answer to a question is one form, and the reason where it is not |
-| `…/places.mts`, `code-proofs.mts` | the places of a program's own files; what the finished code does at each, read by the report's own `provenOperations` |
-| `…/census.mts` | one row for each place |
-| `…/table.mts` | rows to sums, to the table and to the reasons behind its differences |
-| `…/spellings.mts` | the census of one spelling of a program against another |
-| `…/todays-facts.mts` | whether today's facts follow from the answers |
-| `…/run-check.mts`, `run-source.mts`, `probes.mts`, `claims.mts`, `births.mts` | the check on a real run: the program as Node runs it, a probe at each value that an answer makes a claim of, what has to hold of it, and which object of the run stands for one of the analysis |
-| `…/times.mts` | where a compile spends its time |
-| `…/checks.mts` | what each check says of a program, and which of them fail the command |
-| `tests/issue-10777-value-census.test.ts` | the criteria below on small programs, and the statuses of the command |
+| `scripts/value-census.mts`, `options.mts` | the command: programs in; the table, the checks, the spellings and JSON out; the status; what its command line asks for and refuses |
+| `front-door.mts`, `benchmark-door.mts` | one program through its own front door, in a process of its own: the compiler's command line for a file, the harness of the benchmarks for Acorn of the speed guard and for Octane |
+| `hook.mts`, `asked.mts`, `observe.mts` | loaded into that process: the census of the program that the command compiled, written when the command ends; what the command and the hook say to each other; each compile as the census sees it (the analysis that it lowered with, the IR that it handed to its backend) |
+| `answers.mts`, `object-forms.mts`, `property-places.mts`, `property-holders.mts`, `call-targets.mts` | the prototype: `typeOf`, `layoutOf`, `accessOf`, `targetsOf`, with `keysOf` and `instanceTest`. What is known of the objects that one place makes, where an access finds its property and in which object a lookup ends, which functions a call can run |
+| `questions.mts`, `place-answers.mts` | which questions each typed operation asks, and whether the answers name one form for all that reaches it, with the reason where they do not |
+| `places.mts`, `code-proofs.mts`, `stated-facts.mts`, `census.mts` | the places of a program's own files; what the finished code does at each, read by the report's own `provenOperations`; where today's facts state something; one row for each place |
+| `table.mts`, `spellings.mts` | rows to sums, to the table and to the reasons behind its differences; the census of one spelling of a program against another |
+| `todays-facts.mts`, `todays-accesses.mts`, `todays-calls.mts`, `todays-structs.mts` | whether today's facts follow from the answers: each part of the facts held against them, or named as only counted |
+| `run-check.mts`, `run-source.mts`, `run-realm.mts`, `run-watch.mts`, `probes.mts` | the check on a real run: the program as Node runs it, the realm that it runs in, and how a value of the run reaches the check |
+| `claims.mts`, `value-claims.mts`, `access-claims.mts`, `call-claims.mts`, `run-members.mts` | what each answer claims of a run: of a value, of a member access, of a call, and what the run has at an access |
+| `births.mts`, `instances.mts` | which object of a run stands for one of the analysis, which code made an object, and the objects that a claim took for those of a layout |
+| `time-command.mts`, `times.mts` | where a compile spends its time |
+| `checks.mts` | what each check says of a program, and which of them fail the command |
+| `scripts/lib/run-values.mts`, `scripts/lib/wrapped-source.mts`, `scripts/lib/erased-types.mts` | shared with the tests and the type view: whether a value of a run is what the analysis states of it; a text with calls around its expressions; a text without its type annotations |
+| `tests/issue-10777-value-census.test.ts`, `-census-run`, `-census-facts`, `-census-spellings`, `-census-command`, `tests/helpers/value-census.ts` | the criteria below on small programs: the census and the seam, the run against true and false answers, the facts against true and false statements, the spellings, the command and its statuses |
 
 Under `src/`:
 
 | file | change |
 | --- | --- |
-| `src/ir/classes/sealed-program.ts` | the seam `subscribeProgramObjects`: every compile that asks for the facts of its objects tells a listener the known types, the vector test and the facts (also where the program is not worth structs), or that it has none |
-| `src/shared/subscribers.ts` | the list of listeners behind this seam and behind `subscribePreparedIrProgram`, which had its own |
-| `src/ir/classes/sealed-instance-tests.ts` | `sealedInstanceTests` takes what counts as an object that a class test tells from the rest, so that the census asks it for every object with a form; two lazy values use `lazily` |
-| `src/compiler/typed-operations.ts`, `src/ir/analysis/object-flow/functions.ts` | `EQUALITIES`, `LOGICAL` and `CALL_OR_APPLY` are exported instead of being spelled a second time in the tool |
+| `src/ir/classes/sealed-program.ts` | the seam `subscribeObjectAnalysis`: every compile that asks for the facts of its objects tells a listener the known types, the vector test and the facts (also where the program is not worth structs), or that it has none. `homesOfOneRun` builds its global as its sibling `homesOfProperties` does |
+| `src/ir/core/subscribers.ts`, `src/ir/prepared-program/program-observation.ts` | the list of listeners behind this seam and behind `subscribePreparedIrProgram`, which had its own |
+| `src/ir/classes/sealed-instance-tests.ts` | `sealedInstanceTests` takes what counts as an object that a class test tells from the rest, so that the census asks it for every object with a form; two lazy values use `lazily`; the strict comparison is spelled as in its siblings |
+| `src/ir/analysis/object-flow/functions.ts`, `src/ir/classes/general-uses.ts` | `runsReceiver` says whether a built-in runs its receiver (`call`, `apply`); `general-uses.ts` asks it instead of a pattern of its own |
+| `src/compiler/typed-operations.ts` | `EQUALITIES` and `LOGICAL` are exported instead of being spelled a second time in the tool |
+
+Outside `src/`, in files of other lanes: `benchmarks/speed-guard/programs.mjs`
+gets `benchmarkNamed` (a benchmark of Octane by its name),
+`scripts/lib/type-view/spots.mts` reads its texts through `erased-types.mts`,
+and `tests/helpers/type-claims.ts` and `tests/helpers/sealed-claims.ts` ask
+`run-values.mts` and `wrapped-source.mts` instead of holding these helpers.
 
 The answers move into `src/ir/analysis/object-flow/` in the next child, in the
 change that makes `sealed-facts.ts` ask them and deletes its closures.
@@ -96,34 +103,48 @@ change that makes `sealed-facts.ts` ask them and deletes its closures.
 - The finished IR of a real compile: `subscribePreparedIrProgram`.
 - Layouts and arrays: `sealedLayouts`, `provenArrays`
   (`src/ir/analysis/object-flow/`). The answers add no second description of a
-  layout.
-- What an instance inherits: `inheritedValue`, `keepsInherited`
-  (`sealed-constructors.ts`), `accessorsAbove`.
+  layout: a field of an answer names the flow's `SealedLayout`, and an array
+  its `ArrayKind`.
+- What an instance inherits: `inheritedValue` (`sealed-constructors.ts`),
+  `accessorsAbove`, `settledPrototypes`.
 - The class test: `sealedInstanceTests`.
+- The names that a computed key can mean: `KnownTypes.keysOf`, and
+  `spelledKey` of `general-uses.ts`.
 - The run-time check: what a value of a run must be to have a type (`fits`)
-  and what an object has that its layouts do not say (`differsFromAll`) come
-  from `tests/helpers/type-claims.ts`, which `tests/helpers/sealed-claims.ts`
-  now asks too instead of having a second copy.
+  and what an object has that its layouts do not say (`differsFromAll`) are in
+  `scripts/lib/run-values.mts`, which `tests/helpers/type-claims.ts` and
+  `tests/helpers/sealed-claims.ts` ask too instead of each having a copy.
 
 ### The answers
 
-- `typeOf(expression)`: the flow's `Known`, unchanged.
+The interface is `Answers` in `answers.mts`. Each answer is asked with a value
+of the flow (`Known`), so that a consumer can ask it of a narrower value than
+the one at a node.
+
+- `typeOf(value)`: the flow's type of the value as a field would hold it
+  (`FieldType`), with the kinds of value that an operation has to tell apart.
 - `layoutOf(object)`: the fields of an instance or a literal
-  (`sealedLayouts`), and for an object that exists once (a function at top
-  level with static members, a prototype, a namespace literal, a built-in such
-  as `Math`) each property with the one value or the one home it has; or the
-  reason for none.
-- `accessOf(receiver, key, isRead)`: for the receivers that the flow gives, a field at one
-  place of every layout, a value that every receiver inherits unchanged, an
-  accessor with one body, an element of an array of one kind, a member of a
-  text or number; or the reason for none. Whether the receivers are structs is
-  no input.
-- `targetsOf(call)`: the functions that the callee can be, with whether it can
-  also be missing. One target and a few targets both count as one form, as the
-  finished code proves both today.
+  (`sealedLayouts`), the kind of a proven array, a member of the language by
+  its path, or an object that exists once and whose properties the file names
+  (a function at top level with static members, a prototype, a namespace
+  literal); undefined where the object has no form.
+- `accessOf(receiver, key, isRead)`: every place that the access can find the
+  property in, over all that reaches it: a field of a layout, a property or an
+  accessor of one object, what every such value finds above itself for good,
+  an element of an array of one kind or of a text, a member of the language;
+  with the reasons for the values that have no place, whether null or
+  undefined gets there, and whether the access can run code of the program.
+  Whether the receivers are structs is no input.
+- `targetsOf(callee, isNew)`: the functions that the call can run, whether it
+  can also run one that nothing names, and whether it can throw.
+- `keysOf(access)`: the names that a computed key can mean, with one name for
+  all elements; `instanceTest(test)`: `sealedInstanceTests` for every object
+  with a form.
 
 Nothing in the answers tests how a class or a function is spelled, whether
-code runs once, or what a bundler is called.
+code runs once, or what a bundler is called. A verdict of the census
+(`place-answers.mts`) rests on an answer alone, so that a run can show it
+wrong.
 
 ### Steps
 

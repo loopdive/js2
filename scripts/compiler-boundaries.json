@@ -4507,14 +4507,6 @@
       "nextBoundary": "It imports nothing; it moves with the checker, its only user."
     },
     {
-      "path": "src/shared/subscribers.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "10777",
-      "nextBoundary": "It imports nothing: the list of listeners behind the two seams through which tools and tests watch a compile (the prepared programs and the object analysis), both under src/ir; it moves with them."
-    },
-    {
       "path": "src/shared/js-source-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

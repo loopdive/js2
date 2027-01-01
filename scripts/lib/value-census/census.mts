@@ -4,17 +4,19 @@
 // what the answers of the analysis alone say, and whether today's facts state anything.
 import { typedOperations } from "../../../src/compiler/typed-operations.ts";
 import type { SealedFacts, SealedView } from "../../../src/ir/classes/sealed-facts.ts";
-import type { ProgramObjects } from "../../../src/ir/classes/sealed-program.ts";
+import type { ObjectAnalysis } from "../../../src/ir/classes/sealed-program.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
-import { ts } from "../../../src/ts-api.ts";
+import type { ts } from "../../../src/ts-api.ts";
 import type { Answers } from "./answers.mts";
 import { type CodeProof, codeProofs } from "./code-proofs.mts";
 import { placeAnswers, type Verdict, worst } from "./place-answers.mts";
-import { ownFiles, placeOf } from "./places.mts";
+import { ownFiles, placeOf, shortText } from "./places.mts";
 import { answering, type Question, questionsOf } from "./questions.mts";
+import { statesAt } from "./stated-facts.mts";
 
 export interface CensusRow {
-  /** File, line, column from 0, and end. */
+  readonly file: string;
+  /** The file, and in it line, column from 0, and end. */
   readonly place: string;
   readonly text: string;
   readonly code: CodeProof;
@@ -29,40 +31,45 @@ export interface CensusRow {
   readonly facts: "all" | "body" | "none";
 }
 
-const states = (view: SealedView): ((question: Question) => boolean) =>
-  answering({
-    access: ({ access }) =>
-      view.accesses.has(access) || view.choices.has(access) || view.indexed.has(access) || view.keptReads.has(access),
-    call: ({ call }) =>
-      ts.isNewExpression(call)
-        ? view.constructions.has(call) || view.generalConstructions.has(call)
-        : view.calls.has(call) || view.mixedCalls.has(call),
-    instance: ({ test }) => view.instanceTests.has(test),
-    value: () => false,
-  });
+/** The node that today's facts would state something at. */
+const statedAt = answering<ts.Node | undefined>({
+  access: ({ access }) => access,
+  call: ({ call }) => call,
+  instance: ({ test }) => test,
+  value: () => undefined,
+});
 
 function factsAt(facts: SealedFacts, questions: readonly Question[]): CensusRow["facts"] {
-  if (questions.some(states(facts))) return "all";
-  return [...facts.bodies.values()].some((view) => questions.some(states(view))) ? "body" : "none";
+  const nodes = questions.flatMap((question) => statedAt(question) ?? []);
+  const states = (view: SealedView): boolean => nodes.some((node) => statesAt(view, node));
+  if (states(facts)) return "all";
+  return [...facts.bodies.values()].some(states) ? "body" : "none";
+}
+
+interface Asked {
+  readonly file: string;
+  readonly text: string;
+  readonly questions: readonly Question[];
 }
 
 /** `answers`: those of the analysis of the compile. One row for each place. */
 export function censusOf(
-  { types, facts }: ProgramObjects,
+  { known, facts }: ObjectAnalysis,
   program: PreparedIrProgram,
   answers: Answers,
 ): readonly CensusRow[] {
-  const asked = new Map<string, { readonly text: string; readonly questions: readonly Question[] }>();
-  for (const file of ownFiles(types.sources))
+  const asked = new Map<string, Asked>();
+  for (const file of ownFiles(known.sources))
     for (const { node, operands } of typedOperations(file)) {
       const place = placeOf(node, file);
-      const { text = node.getText(file).replace(/\s+/g, " ").slice(0, 70), questions = [] } = asked.get(place) ?? {};
-      asked.set(place, { text, questions: [...questions, ...questionsOf(types, node, operands)] });
+      const { text = shortText(node.getText(file)), questions = [] } = asked.get(place) ?? {};
+      asked.set(place, { file: file.fileName, text, questions: [...questions, ...questionsOf(known, node, operands)] });
     }
   const proofAt = codeProofs(program, (place) => asked.has(place));
-  const answerTo = placeAnswers(types, answers);
-  return [...asked].map(([place, { text, questions }]): CensusRow => {
+  const answerTo = placeAnswers(known, answers);
+  return [...asked].map(([place, { file, text, questions }]): CensusRow => {
     const { ask, verdict, why } = worst(questions.map((question) => ({ ask: question.ask, ...answerTo(question) })));
-    return { place, text, code: proofAt(place), answer: verdict, asks: ask, why, facts: factsAt(facts, questions) };
+    const code = proofAt(place);
+    return { file, place, text, code, answer: verdict, asks: ask, why, facts: factsAt(facts, questions) };
   });
 }

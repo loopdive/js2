@@ -9,6 +9,7 @@ import { ts as api } from "../../ts-api.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isInside } from "../analysis/loop-shape.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
+import { runsReceiver } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, isPrimitive, join, type Known, objectsOf, only, onlyHolds } from "../analysis/object-flow/known.js";
 import { type AbstractObject, canNameSlot, meansOnlyElements, SYMBOL } from "../analysis/object-flow/objects.js";
@@ -71,7 +72,6 @@ const LOOKS_INTO =
 /** (#10751) These keep, look up or compare what they get, and call none of it. */
 const CALLS_NO_ARGUMENT =
   /^Array\.prototype\.(at|includes|indexOf|lastIndexOf|pop|push|shift|unshift)$|^(Weak)?(Map|Set)\.prototype\.(add|delete|get|has|set)$/;
-const CALL_OR_APPLY = /^Function\.prototype\.(call|apply)$/;
 
 const pathsOf = (known: Known): string[] =>
   objectsOf(known).flatMap(({ origin, isBuiltIn }) => (isBuiltIn ? [String(origin.at)] : []));
@@ -276,7 +276,7 @@ class Uses {
     const self = isAccess(callee);
     const receiver = self ? this.known.expression(callee.expression) : only();
     this.#add(self ? this.#givenToBuiltIn(callee, receiver) : receiver);
-    const isPassedOn = paths.some((path) => CALL_OR_APPLY.test(path)) && pathsOf(receiver).length > 0;
+    const isPassedOn = paths.some(runsReceiver) && pathsOf(receiver).length > 0;
     const callsNoArgument = !called.open && paths.every((path) => CALLS_NO_ARGUMENT.test(path));
     // What a built-in calls back gets values that no expression has.
     const isTakenApart = isPassedOn || node.arguments?.some(api.isSpreadElement);

@@ -12,8 +12,7 @@ import { MANIFEST } from "../octane/fetch.mjs";
 /** The rest of Octane is left out for its compile time, or because it does not run on this path yet. */
 const OCTANE = ["crypto", "richards", "deltablue", "raytrace", "navier-stokes", "splay"];
 
-/** Any benchmark of Octane, also one that the guard leaves out. */
-export const octaneProgram = (bench) => ({
+const octaneProgram = (bench) => ({
   name: bench,
   octane: true,
   compile: (compiler) =>
@@ -53,6 +52,10 @@ const acornProgram = (backend) => ({
 export const PROGRAMS = [acornProgram("wasmgc"), acornProgram("linear"), ...OCTANE.map(octaneProgram)];
 
 export const programNamed = (name) => PROGRAMS.find((program) => program.name === name);
+
+/** (#10777) A program of the guard, or any benchmark of Octane, also one that the guard leaves out; undefined for another name. */
+export const benchmarkNamed = (name) =>
+  programNamed(name) ?? (Object.hasOwn(MANIFEST.benchmarks, name) ? octaneProgram(name) : undefined);
 
 /** Reject a typo even if another name in the list would have matched. */
 export function selectPrograms(only) {

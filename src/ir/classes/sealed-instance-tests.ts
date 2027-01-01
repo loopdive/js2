@@ -37,12 +37,12 @@ export interface SealedInstanceTest<Struct = SealedConstructor> {
 }
 
 /**
- * What is known at an `instanceof`; undefined where the walk finds no less. `constructors` says which objects a test of
- * their class tells from the rest: the instances of the structs, or (#10777) for the census every object with a form.
+ * What is known at an `instanceof`; undefined where the walk finds no less. (#10777) `structs` names the objects that a
+ * test of their class tells from the rest, each by what the caller tests it with.
  */
 export function sealedInstanceTests<Struct = SealedConstructor>(
   known: KnownTypes,
-  constructors: { of(instance: AbstractObject): Struct | undefined },
+  structs: { of(instance: AbstractObject): Struct | undefined },
 ): (node: ts.BinaryExpression) => SealedInstanceTest<Struct> | undefined {
   const { flow } = known;
   const objectsThat = (are: (object: AbstractObject) => boolean): Known => only(...[...flow.objects()].filter(are));
@@ -78,7 +78,7 @@ export function sealedInstanceTests<Struct = SealedConstructor>(
     const fn = oneObject(target);
     if (!fn || !comparesPrototypes(target, known) || !keepsOwnPrototype(fn)) return undefined;
     const passes = (instance: AbstractObject): boolean => {
-      if (!constructors.of(instance) || fn.lastStore("prototype") >= instance.born) return false;
+      if (!structs.of(instance) || fn.lastStore("prototype") >= instance.born) return false;
       const prototype = flow.clock.at(instance.born, () => flow.read(target, "prototype", right));
       return alwaysInherits(instance, oneObject(prototype));
     };
@@ -94,8 +94,8 @@ export function sealedInstanceTests<Struct = SealedConstructor>(
     // Where no value gets there at all, nothing is known either.
     if (passing.size === 0 && others !== "fail") return undefined;
     return {
-      passing: objectsOf({ types: passing }).map((instance) => constructors.of(instance)!),
-      areAllStructs: !objectsOf(rest).some((object) => constructors.of(object) || object.isIterable),
+      passing: objectsOf({ types: passing }).map((instance) => structs.of(instance)!),
+      areAllStructs: !objectsOf(rest).some((object) => structs.of(object) || object.isIterable),
       others,
     };
   };
@@ -175,11 +175,7 @@ function walkPrototypes(
     return builder.emitIfElseValue(
       inherits,
       () => inherits,
-      () =>
-        builder.emitDynEq(prototype, readPrototype(), {
-          loose: false,
-          negate: false,
-        }),
+      () => builder.emitDynEq(prototype, readPrototype(), { loose: false, negate: false }),
       builder.typeOf(inherits),
     );
   };

@@ -4,7 +4,7 @@
 // or any benchmark of Octane by its name. The compiler's own report of the compile goes to a file, as the command line
 // writes it beside a module.
 import { writeFileSync } from "node:fs";
-import { octaneProgram, programNamed } from "../../../benchmarks/speed-guard/programs.mjs";
+import { benchmarkNamed } from "../../../benchmarks/speed-guard/programs.mjs";
 import * as compiler from "../../../src/test262/test262-prepared-entry.ts";
 
 type Compile = typeof compiler.compile;
@@ -20,9 +20,11 @@ const withPositions = {
     compiler.compileMulti(files, entry, { ...options, performanceReport: true })) as CompileMulti,
 };
 
-const [name, reportFile] = process.argv.slice(2);
-if (!name || !reportFile) throw new Error("usage: benchmark-door.mts <program> <file for the report>");
-const result = await (programNamed(name) ?? octaneProgram(name)).compile(withPositions);
+const [name = "", reportFile] = process.argv.slice(2);
+const program = benchmarkNamed(name);
+if (!program || !reportFile)
+  throw new Error("usage: benchmark-door.mts <program of the benchmarks> <file for the report>");
+const result = await program.compile(withPositions);
 if (result.success) writeFileSync(reportFile, JSON.stringify(compiler.requiredPreparedPerformanceReport(result)));
 else {
   console.error(result.errors.map((error: { message: string }) => error.message).join("\n"));

@@ -68,8 +68,10 @@ export interface Activation {
 /** An object that is made to be a prototype. Its place tells it apart from the other objects of its constructor. */
 export const HEIR = "heir";
 
-/** The members of the language that run their receiver: `m.call(self)` and `m.apply(self, list)` are calls of `m`. */
-export const CALL_OR_APPLY: ReadonlySet<unknown> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
+const CALL_OR_APPLY: ReadonlySet<ts.Node | string> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
+
+/** Whether a call of the built-in runs its receiver: `m.call(self)` and `m.apply(self, list)` are calls of `m`. */
+export const runsReceiver = (at: ts.Node | string | undefined): boolean => at !== undefined && CALL_OR_APPLY.has(at);
 
 /** Runs to its end when it is called, with a `this` of its own. */
 const isPlainFunction = (node: ts.Node): boolean => isFunction(node) && !api.isArrowFunction(node) && !suspends(node);
@@ -357,7 +359,7 @@ export class Functions {
   #isCallOrApply(callee: ts.Expression): boolean {
     const { types, open: unknown } = this.flow.valueAt(callee);
     const isEither = (type: Type): boolean =>
-      type === "undefined" || (typeof type !== "string" && CALL_OR_APPLY.has(type.origin.at));
+      type === "undefined" || (typeof type !== "string" && runsReceiver(type.origin.at));
     return !unknown && [...types].every(isEither);
   }
 

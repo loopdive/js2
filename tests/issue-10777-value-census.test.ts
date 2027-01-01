@@ -1,82 +1,63 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10777) The census of values on small programs, by the criteria of the issue: the answers of the analysis name one
-// form wherever the finished code proves one, they hold on a real run, each check reports an answer that is changed by
-// hand, a class gets the same answers however it is spelled, and the command fails where a check does.
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { type Answers, answersOf } from "../scripts/lib/value-census/answers.mts";
-import { type CensusRow, censusOf } from "../scripts/lib/value-census/census.mts";
-import { factsSaid, reportSaid, runSaid } from "../scripts/lib/value-census/checks.mts";
-import { observeCompiles } from "../scripts/lib/value-census/observe.mts";
-import { checkAnswers } from "../scripts/lib/value-census/run-check.mts";
-import { sameAnswers } from "../scripts/lib/value-census/spellings.mts";
-import { todaysFacts } from "../scripts/lib/value-census/todays-facts.mts";
-import { compile, requiredPreparedPerformanceReport } from "../src/test262/test262-prepared-entry.js";
+// (#10777) The census of values on small programs: the answers of the analysis name one form wherever the finished
+// code proves one, a place gets the worst answer to what it asks, and every compile is told the analysis of its own
+// program. The run of a program, today's facts, the spellings and the command have files of their own.
+import { describe, expect, it } from "vitest";
+import { reportSaid } from "../scripts/lib/value-census/checks.mts";
+import { sumsOf, tableOf } from "../scripts/lib/value-census/table.mts";
+import { type ObjectAnalysis, subscribeObjectAnalysis } from "../src/ir/classes/sealed-program.js";
+import { analysed, CONSTRUCTORS, moved, OPTIONS, observed, rowAt, SLOW, said } from "./helpers/value-census.js";
 
-/** As the harness of the benchmarks compiles. `performanceReport` keeps the places of the operations in the code. */
-const OPTIONS = {
-  fileName: "program.ts",
-  allowJs: true,
-  skipSemanticDiagnostics: true,
-  validate: false,
-  inferModuleStrictArguments: false,
-  target: "standalone",
-  wholeProgram: { kind: "prepared-program-required", version: 1 },
-  performanceReport: true,
-} as const;
-
-const DRIVE = "run(2);";
-const SLOW = 120_000;
-
-/** The compiles of `sources`, in their order, as one observer sees them. */
-async function observed(sources: readonly string[]) {
-  const watch = observeCompiles();
-  const results: Awaited<ReturnType<typeof compile>>[] = [];
-  for (const source of sources) results.push(await compile(source, OPTIONS));
-  const compiles = watch.stop();
-  expect(results.map(({ success, errors }) => success || errors)).toEqual(sources.map(() => true));
-  expect(compiles).toHaveLength(sources.length);
-  return compiles.map((compiled, at) => ({ ...compiled, result: results[at]! }));
-}
-
-function analysisOf({ objects, program, result }: Awaited<ReturnType<typeof observed>>[number]) {
-  const { types, isVector, facts } = objects!;
-  const answers = answersOf(types, isVector);
-  return {
-    answers,
-    rows: censusOf(objects!, program, answers),
-    reported: requiredPreparedPerformanceReport(result)!.types,
-    run: (changed: Answers = answers) => checkAnswers(types, changed, { drive: DRIVE }),
-    facts: (changed: Answers = answers) => todaysFacts(types, facts, changed),
-  };
-}
-
-const analysed = async (source: string) => analysisOf((await observed([source]))[0]!);
-
-const CONSTRUCTORS = `
+/** Each use of an object that is more than a look at one property, and a key that the file does not spell. */
+const USES = `
 function Point(x, y) { this.x = x; this.y = y; }
-Point.prototype.norm = function () { return this.x * this.x + this.y * this.y; };
-function Circle(center, radius) { this.center = center; this.radius = radius; }
-Circle.prototype.area = function () { return 3 * this.radius * this.radius; };
-function sum(points) {
-  var total = 0;
-  for (var i = 0; i < points.length; i++) total += points[i].norm();
-  return total;
-}
+var Settings = {};
+Settings.slop = 0.5;
 export function run(reps: number): number {
-  var points = [new Point(1, 2), new Point(3, 4)];
-  var circle = new Circle(points[0], 2);
+  var p = new Point(1, 2);
+  var nums = [1, 2, 3];
   var total = 0;
-  for (var r = 0; r < reps; r++) total += sum(points) + circle.area() + (circle instanceof Circle ? 1 : 0);
-  return total;
+  for (var k in p) total += k.length;
+  for (var n of nums) total += n;
+  if ("x" in p) total += 1;
+  var copy = [...nums];
+  var text = p + "";
+  var key = reps % 2 ? "x" : "y";
+  return total + p[key] + copy.length + text.length + Settings.slop;
 }
 `;
 
-const USES = `
+/** One read that two kinds of receiver get to: the prototype has the property itself, and an instance finds it there. */
+const TWO_PLACES = `
+function A() { this.v = 1; }
+A.prototype.tag = 5;
+function read(o) { return o.tag; }
+export function run(reps: number): number {
+  var t = read(A.prototype);
+  var a = new A();
+  return t + read(a) + reps;
+}
+`;
+
+/** A read that comes before the class has the property itself finds the one of its parent. */
+const BEFORE_ITS_STORE = `
+function Point(x) { this.x = x; }
+class Base {}
+Base.tag = 1;
+class Sub extends Base {}
+function tagOf() { return Sub.tag; }
+export function run(reps: number): number {
+  var before = tagOf();
+  Sub.tag = 2;
+  return before + tagOf() + reps + new Point(1).x;
+}
+`;
+
+const BY_CALL = `
+function Shape(name) { this.name = name; }
+function Square(name, side) { Shape.call(this, name); this.side = side; }
+Square.prototype.area = function () { return this.side * this.side; };
 export function run(reps: number): number {
   var shapes = [new Square("a", 2), new Square("b", 3)];
   var total = 0;
@@ -84,91 +65,62 @@ export function run(reps: number): number {
   return total;
 }
 `;
-const CLASSES = `
-class Shape { constructor(name) { this.name = name; } area() { return 0; } }
-class Square extends Shape { constructor(name, side) { super(name); this.side = side; } area() { return this.side * this.side; } }
-`;
-/** The three spellings that the bundles of "Are We Fast Yet" have, and that the finished code proves differently. */
-const SPELLINGS = {
-  declared: `${CLASSES}${USES}`,
-  expressed: `${CLASSES.replace(/class (\w+)/g, "var $1 = class").replace(/\}\n/g, "};\n")}${USES}`,
-  wrapped: `
-var __commonJS = (cb, mod) => function __require() { return mod || (0, cb[Object.keys(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports; };
-var require_shapes = __commonJS({ "shapes.js"(exports, module) {${CLASSES}module.exports = { Square };
-} });
-var { Square } = require_shapes();
-${USES}`,
-};
-
-const said = (rows: readonly CensusRow[]): string[] =>
-  rows.map(({ text, answer, why }) => `${text}: ${answer} ${why}`).sort();
 
 describe("#10777 the census of values", () => {
   it(
-    "names one form wherever the finished code proves one, counts as the compiler's report does, and holds on a run",
+    "names one form wherever the finished code proves one, and counts as the compiler's report does",
     async () => {
-      const { rows, reported, run, facts } = await analysed(CONSTRUCTORS);
+      const { rows, reported } = await analysed(CONSTRUCTORS);
       const proven = rows.filter(({ code }) => code === "proven");
       expect(proven.length).toBeGreaterThan(20);
       // What comes in through a typed export is the one value that only the finished code knows.
       expect(proven.filter(({ answer }) => answer !== "direct").map(({ why }) => why)).toEqual([
         "value from outside the file",
       ]);
+      expect(new Set(rows.map(({ file }) => file))).toEqual(new Set([OPTIONS.fileName]));
       expect(reportSaid(rows, reported)).toEqual({ lines: [expect.stringContaining(`${proven.length} proven`)] });
-      const checked = run();
-      expect(runSaid(checked).failure).toBeUndefined();
-      expect(checked).toMatchObject({ reached: checked.probes, wrong: [], errors: [], stopped: false });
-      expect(checked.probes).toBeGreaterThan(40);
-      expect(checked.checked).toBeGreaterThan(40);
-      const compared = facts();
-      expect(factsSaid(compared).failure).toBeUndefined();
-      expect(compared.different).toEqual([]);
-      expect(compared.stated).toBeGreaterThan(10);
+      const { proven: count, guessed } = reported;
+      expect(reportSaid(rows, { ...reported, proven: count - 1, guessed: guessed + 1 }).failure).toBe(
+        `the census and the compiler's report count differently: proven ${count} against ${count - 1}, guessed ${guessed} against ${guessed + 1}`,
+      );
     },
     SLOW,
   );
 
   it(
-    "reports each answer that is changed by hand, in the run and against today's facts",
+    "gives a place the worst answer to what it asks, and says which use of an object has no form",
     async () => {
-      const { answers, run, facts } = await analysed(CONSTRUCTORS);
-      const changed: Record<string, Partial<Answers>> = {
-        type: { typeOf: () => ({ kind: "string", nullable: "never" }) },
-        access: { accessOf: () => ({ found: [{ in: "element", at: "String" }], unknown: [], mayBeNullish: false }) },
-        targets: { targetsOf: () => ({ functions: [], hasUnnamed: false, mayThrow: false }) },
-        test: { instanceTest: () => ({ passing: [], areAllStructs: true, others: "fail" }) },
-      };
-      for (const [name, change] of Object.entries(changed)) {
-        const checked = run({ ...answers, ...change });
-        expect(checked.wrong, name).not.toEqual([]);
-        expect(checked.errors, name).toEqual([]);
-        expect(runSaid(checked).failure, name).toContain("claims broken");
-      }
-      // Today's facts say where a property is and what a call runs: they notice those two.
-      for (const name of ["access", "targets"]) {
-        const compared = facts({ ...answers, ...changed[name] });
-        expect(compared.different, name).not.toEqual([]);
-        expect(factsSaid(compared).failure, name).toContain("differ from today's facts");
-      }
+      const answers = said((await analysed(USES)).rows);
+      for (const line of [
+        "for (var k in p) total += k.length;: closed properties that are listed",
+        '"x" in p: closed properties that are listed',
+        'p + "": closed object that is converted',
+        "p[key]: closed key that is not spelled",
+        // The loop over its names costs every instance its layout.
+        "this.x = x: closed refused: for-in",
+        "for (var n of nums) total += n;: direct array",
+        "[...nums]: direct array",
+        "copy.length: direct element",
+        "Settings.slop: direct field",
+      ])
+        expect(answers).toContain(line);
     },
     SLOW,
   );
 
   it(
-    "fails a run that is stopped, throws or makes the check throw, and a count that is not the report's",
+    "names every place that an access finds its property in",
     async () => {
-      const { rows, reported, run } = await analysed(CONSTRUCTORS);
-      const checked = run();
-      expect(runSaid({ ...checked, stopped: true }).failure).toBe("the run was stopped at its time limit");
-      expect(runSaid({ ...checked, thrown: "Error: no" }).failure).toBe("Error: no");
-      expect(runSaid({ ...checked, errors: ["program.ts:1:0:3: the check threw"] }).failure).toBe(
-        "the check threw at 1 places",
-      );
-      const { proven, guessed } = reported;
-      const other = reportSaid(rows, { ...reported, proven: proven - 1, guessed: guessed + 1 });
-      expect(other.failure).toBe(
-        `the census and the compiler's report count differently: proven ${proven} against ${proven - 1}, guessed ${guessed} against ${guessed + 1}`,
-      );
+      const two = await analysed(TWO_PLACES);
+      expect(said(two.rows)).toContain("o.tag: several 2 places");
+      const checked = two.run();
+      expect(checked).toMatchObject({ reached: checked.probes, wrong: [], errors: [] });
+      // The prototype has the property itself: it does not find it above, as its instances do.
+      const aboveOnly = moved((found) => found.filter((place) => place.in !== "slot"));
+      expect(two.run(aboveOnly(two)).wrong.join("\n")).toContain("o is object with tag in none of: prototype");
+      const before = await analysed(BEFORE_ITS_STORE);
+      expect(said(before.rows)).toContain("Sub.tag: several 2 slots");
+      expect(before.run()).toMatchObject({ wrong: [], errors: [] });
     },
     SLOW,
   );
@@ -176,156 +128,56 @@ describe("#10777 the census of values", () => {
   it(
     "asks a call through `call` for the function that runs",
     async () => {
-      const { rows, run, facts } = await analysed(`
-function Shape(name) { this.name = name; }
-function Square(name, side) { Shape.call(this, name); this.side = side; }
-Square.prototype.area = function () { return this.side * this.side; };
-${USES}`);
+      const { rows, run, compare } = await analysed(BY_CALL);
       expect(said(rows)).toContain("Shape.call(this, name): direct target");
       expect(run().wrong).toEqual([]);
-      expect(facts().different).toEqual([]);
+      expect(compare().different).toEqual([]);
     },
     SLOW,
   );
 
   it(
-    "gives a class the same answers however it is spelled",
+    "tells each compile the analysis of its own program, and a program without one that it has none",
     async () => {
-      const [declared, expressed, wrapped] = (await observed(Object.values(SPELLINGS))).map(analysisOf);
-      const answers = said(declared!.rows);
-      expect(answers).toContain("this.side = side: direct field");
-      expect(answers).toContain("shapes[i].area(): direct target");
-      for (const other of [expressed!, wrapped!]) {
-        const { pairs, unpaired, different } = sameAnswers(declared!.rows, other.rows);
-        expect({ unpaired, different }).toEqual({ unpaired: 0, different: [] });
-        expect(pairs).toBe(answers.length);
-      }
-      for (const each of [declared, expressed, wrapped]) {
-        expect(each!.run().wrong).toEqual([]);
-        expect(each!.facts().different).toEqual([]);
-      }
-    },
-    SLOW,
-  );
-
-  it("pairs the places of two spellings by their text, and lists those with another answer", () => {
-    const row = (place: string, text: string, answer: CensusRow["answer"], code: CensusRow["code"]): CensusRow => ({
-      place,
-      text,
-      code,
-      answer,
-      asks: "access",
-      why: answer === "direct" ? "field" : "no layout",
-      facts: "none",
-    });
-    const first = [
-      row("a:1", "p.x", "direct", "proven"),
-      row("a:2", "p.x", "direct", "proven"),
-      row("a:3", "q()", "direct", "proven"),
-      row("a:4", "s.z", "direct", "removed"),
-    ];
-    const second = [
-      row("b:5", "p.x", "direct", "dynamic"),
-      row("b:6", "p.x", "closed", "proven"),
-      row("b:7", "r.y", "direct", "proven"),
-      row("b:8", "s.z", "direct", "proven"),
-    ];
-    // The code proves `p.x` at a:1 and not at b:5. It has no `s.z` at a:4, so that pair says nothing of the code.
-    expect(sameAnswers(first, second)).toEqual({
-      pairs: 3,
-      unpaired: 1,
-      different: ["a:2 p.x: direct field, and at b:6: closed no layout"],
-      codeDiffers: 1,
-    });
-    // A text that the two do not have equally often has no pair.
-    expect(sameAnswers(first, second.slice(1))).toMatchObject({ pairs: 1, unpaired: 3 });
-  });
-
-  it(
-    "gives each compile the analysis of its own program",
-    async () => {
-      const [first, second, third] = await observed([
-        CONSTRUCTORS,
-        "export function run(reps: number): number { return reps + 1; }",
-        SPELLINGS.declared,
+      const told: (ObjectAnalysis | undefined)[] = [];
+      const stop = subscribeObjectAnalysis((analysis) => void told.push(analysis));
+      const NO_OBJECTS = "export function run(reps: number): number { return reps + 1; }";
+      const [first, second, third] = await observed([CONSTRUCTORS, NO_OBJECTS, BY_CALL]);
+      stop();
+      // A compile can ask more than once. What it is told last is its own, and never that of the compile before.
+      const inTurn = told.filter(
+        (analysis, at) => at === 0 || (analysis === undefined) !== (told[at - 1] === undefined),
+      );
+      expect(inTurn.map((analysis) => analysis !== undefined)).toEqual([true, false, true]);
+      expect([first!.analysis === told[0], second!.analysis, third!.analysis === told.at(-1)]).toEqual([
+        true,
+        undefined,
+        true,
       ]);
-      const filesOf = (compiled: typeof first) => [...compiled!.objects!.types.sources].map(({ fileName }) => fileName);
-      expect(filesOf(first)).toContain(OPTIONS.fileName);
-      // No object of the second program can have a layout: it is told that it has no facts, not those of the first.
-      expect(second!.objects).toBeUndefined();
-      expect(third!.objects).not.toBe(first!.objects);
-      expect(third!.objects!.facts).not.toBe(first!.objects!.facts);
+      const layouts = ({ facts }: ObjectAnalysis) => facts.constructors.map(({ layout }) => layout.name);
+      expect([layouts(told[0]!), layouts(told.at(-1)!)]).toEqual([["Point", "Circle"], ["Square"]]);
+      const files = [...told[0]!.known.sources].map(({ fileName }) => fileName);
+      expect(files).toContain(OPTIONS.fileName);
+      // A listener that has stopped hears no more.
+      const heard = told.length;
+      await observed([CONSTRUCTORS]);
+      expect(told).toHaveLength(heard);
     },
     SLOW,
   );
-});
 
-describe("#10777 the command of the census", () => {
-  const COMMAND = resolve(import.meta.dirname, "../scripts/value-census.mts");
-  const folder = mkdtempSync(join(tmpdir(), "value-census-test-"));
-  afterAll(() => rmSync(folder, { recursive: true, force: true }));
-  const fileWith = (name: string, text: string): string => {
-    const file = join(folder, name);
-    writeFileSync(file, text);
-    return file;
-  };
-  const census = (...args: string[]) =>
-    spawnSync(process.execPath, ["--import", "tsx", COMMAND, ...args], { encoding: "utf8" });
-  const good = fileWith(
-    "good.js",
-    `
-function Point(x, y) { this.x = x; this.y = y; }
-Point.prototype.norm = function () { return this.x * this.x + this.y * this.y; };
-var points = [new Point(1, 2), new Point(3, 4)];
-var total = 0;
-for (var i = 0; i < points.length; i++) total += points[i].norm();
-console.log(total);
-`,
-  );
-  const COUNTED = `${good}\n  the census and the compiler's report both count`;
-
-  it("ends with status 2 for arguments that it does not know", () => {
-    const misuses = [
-      ["--nope", good],
-      [good, "--json"],
-      [good, "--most", "3"],
-      [good, "--run", "--most", "none"],
-      [good, "--spellings"],
-      [],
-    ];
-    for (const args of misuses) {
-      const { status, stderr } = census(...args);
-      expect({ args, status }).toEqual({ args, status: 2 });
-      expect(stderr).toContain("usage:");
-    }
+  it("counts the places by what the code proves and what the answers name, without the code that was left out", () => {
+    const sums = sumsOf([
+      rowAt("a:1", "p.x", "direct", "proven"),
+      rowAt("a:2", "p.y", "direct", "dynamic"),
+      rowAt("a:3", "q.z", "closed", "proven"),
+      rowAt("a:4", "r()", "several", "guessed"),
+      rowAt("a:5", "s.w", "direct", "removed"),
+    ]);
+    expect(sums).toMatchObject({ places: 4, code: 2, direct: 2, several: 1, closed: 1, onlyCode: 1, onlyAnswer: 2 });
+    const [head, program, all] = tableOf(new Map([["one.js", sums]])).split("\n");
+    expect(head).toMatch(/^program +places +code +one form/);
+    expect(program).toMatch(/^one\.js +4 +2 \(50 %\) +2 \(50 %\)/);
+    expect(all!.replace(/^all {3}/, "one.js")).toBe(program);
   });
-
-  it(
-    "ends with status 0 for a program whose checks hold, and writes what it found",
-    () => {
-      const json = join(folder, "census.json");
-      const { status, stdout } = census(good, "--run", "--json", json);
-      expect(status).toBe(0);
-      expect(stdout).toMatch(/^program +places +code/);
-      expect(stdout).toContain(COUNTED);
-      expect(stdout).toMatch(/run: (\d+) of \1 values with a claim were reached/);
-      const written = JSON.parse(readFileSync(json, "utf8"));
-      expect(Object.keys(written)).toEqual([good]);
-      expect(written[good].observed.census.rows.length).toBeGreaterThan(10);
-      expect(written[good].reported.proven).toBeGreaterThan(5);
-    },
-    SLOW,
-  );
-
-  it(
-    "ends with status 1 for a program that does not compile, and still counts the others",
-    () => {
-      const broken = fileWith("broken.js", "function (");
-      const { status, stdout, stderr } = census(broken, good);
-      expect(stderr).toContain(`${broken}: Error: the compile failed`);
-      expect(status).toBe(1);
-      expect(stdout).toContain(COUNTED);
-    },
-    SLOW,
-  );
 });

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync }
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { benchmarkNamed } from "../../../benchmarks/speed-guard/programs.mjs";
 import type { PerformanceReport } from "../../../src/ir/text/performance-report.ts";
 import { ASKED, type Asked, type Observed } from "./asked.mts";
 import type { RunOptions } from "./run-check.mts";
@@ -23,11 +24,15 @@ const HARNESS_DRIVE = "octane_run(1);octane_teardown();";
 /** How the command line ends the name of the report that it writes beside a module. */
 const REPORT = ".performance.json";
 
+/** The front door of a program; undefined where it is neither a file nor a benchmark by its name. */
+export const doorOf = (program: string): "command line" | "harness" | undefined =>
+  existsSync(program) ? "command line" : benchmarkNamed(program) ? "harness" : undefined;
+
 export interface DoorOptions {
   /** For a file: the flags of the command line. */
   readonly flags: readonly string[];
   /** With it, the program is also run in Node. */
-  readonly run?: Pick<RunOptions, "most">;
+  readonly run?: Omit<RunOptions, "drive">;
   readonly times: boolean;
 }
 
@@ -37,7 +42,7 @@ export interface Compiled {
   readonly reported: PerformanceReport["types"];
 }
 
-/** Throws where the front door fails, with the end of what it wrote, and where it leaves no report. */
+/** Throws where the front door fails, with the end of what it wrote, where the census fails, and where no report is left. */
 export function compileThrough(program: string, { flags, run, times }: DoorOptions): Compiled {
   const scratch = mkdtempSync(join(tmpdir(), "value-census-"));
   try {
@@ -45,21 +50,29 @@ export function compileThrough(program: string, { flags, run, times }: DoorOptio
     // The folder that the command line writes the module and its report to; the harness writes only a report.
     const written = join(scratch, "written");
     mkdirSync(written);
-    const isFile = existsSync(program);
+    const isFile = doorOf(program) === "command line";
     const command = isFile
       ? [COMMAND_LINE, resolve(program), ...flags, "-o", written]
       : [BENCHMARK_DOOR, program, join(written, `program${REPORT}`)];
     const asked: Asked = { out, run: run && { ...run, drive: isFile ? "" : HARNESS_DRIVE }, times };
-    const { status, stderr } = spawnSync(process.execPath, [MEMORY, "--import", "tsx", "--import", HOOK, ...command], {
-      env: { ...process.env, [ASKED]: JSON.stringify(asked) },
-      encoding: "utf8",
-      maxBuffer: 1 << 28,
-    });
-    if (status !== 0 || !existsSync(out)) throw new Error(`the compile failed\n${stderr.slice(-2000)}`);
+    const { status, signal, stderr } = spawnSync(
+      process.execPath,
+      [MEMORY, "--import", "tsx", "--import", HOOK, ...command],
+      {
+        env: { ...process.env, [ASKED]: JSON.stringify(asked) },
+        encoding: "utf8",
+        maxBuffer: 1 << 28,
+      },
+    );
+    const ended = signal ? `was killed (${signal})` : `failed (status ${status})`;
+    if (status !== 0) throw new Error(`the compile ${ended}\n${stderr.slice(-2000)}`);
+    if (!existsSync(out)) throw new Error("the compile ended without a census");
+    const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
+    const observed = read(out) as Observed;
+    if (observed.failure) throw new Error(`the census failed: ${observed.failure}`);
     const report = readdirSync(written).find((name) => name.endsWith(REPORT));
     if (!report) throw new Error("the compile wrote no report of its own, which the census is held against");
-    const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
-    return { observed: read(out) as Observed, reported: (read(join(written, report)) as PerformanceReport).types };
+    return { observed, reported: (read(join(written, report)) as PerformanceReport).types };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

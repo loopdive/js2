@@ -26,9 +26,9 @@ export interface CheckedCensus {
 }
 
 export interface Observed {
-  /** How many programs the command handed to a backend. The last one is the program: one before it is a library that it was built on. */
-  readonly compiles: number;
-  /** Of the program; undefined where its compile got no facts of its objects. */
+  /** Of the program that the command compiled last; undefined where its compile got no facts of its objects. */
   readonly census?: CheckedCensus;
   readonly times?: Times;
+  /** What the census itself threw, where it did: then it has nothing else. */
+  readonly failure?: string;
 }

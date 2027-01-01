@@ -2,7 +2,7 @@
 
 import type { PreparedIrProgram } from "./program.js";
 import type { RuntimeBackend, RuntimeTarget } from "../runtime-manifest.js";
-import { subscribers } from "../../shared/subscribers.js";
+import { subscribers } from "../core/subscribers.js";
 
 export interface PreparedIrProgramObservation {
   readonly phase: "prepared" | "accepted" | "emission-started" | "emitted";

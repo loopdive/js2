@@ -3,8 +3,8 @@
 // (#10777) Compares, for each operation of a program that needs a type, what the finished code of a compile proves with
 // what the analysis of the same compile knows, asked through the four answers of `lib/value-census/answers.mts`.
 //
-// Usage: pnpm run census:values -- <program>... [--why] [--run] [--most <n>] [--times] [--spellings] [--json <file>]
-//                                  [--flags <flags of the command line>]
+// Usage: pnpm run census:values -- <program>... [--why] [--run] [--most <n>] [--seconds <n>] [--times] [--spellings]
+//                                  [--json <file>] [--flags <flags of the command line>]
 //
 // A program is one of the speed guard (`acorn-wasmgc`), a benchmark of Octane by its name, or a file. A file goes
 // through the command line of the compiler, with the flags that the website compiles its bundles with unless `--flags`
@@ -14,124 +14,96 @@
 // Every program is asked whether the facts that the compiler lowers with are these answers
 // (`lib/value-census/todays-facts.mts`), and whether the census counts the finished code as the compiler's own report
 // does. `--run` also runs the program in Node and compares the answers with the values of the run
-// (`lib/value-census/run-check.mts`), at most `--most` values at each place. `--times` adds where each compile spent
-// its time (`lib/value-census/times.mts`). `--spellings` takes the programs as spellings of the first one and lists the
-// places with another answer (`lib/value-census/spellings.mts`). `--why` lists the reasons behind the differences of
-// the table. `--json` writes all of it to a file.
+// (`lib/value-census/run-check.mts`), at most `--most` values at each place and for at most `--seconds`. `--times`
+// adds where each compile spent its time (`lib/value-census/time-command.mts`). `--spellings` takes the programs as
+// spellings of the first one and lists the places with another answer (`lib/value-census/spellings.mts`). `--why`
+// lists the reasons behind the differences of the table. `--json` writes all of it to a file.
 //
-// The status is 1 where a program does not compile or gets no analysis of its objects, where a run breaks a claim,
-// throws, is stopped or makes the check throw, where the answers differ from today's facts, and where the census and
-// the report count differently. It is 2 for arguments that the command does not know.
+// The status is 1 where a program does not compile or gets no analysis of its objects, where the census itself fails,
+// where a run breaks a claim, throws, is stopped, makes the check throw or looks at no value that could break a claim,
+// where the answers differ from today's facts, where the census and the report count differently, and where a spelling
+// has another answer or no place in common with the first. It is 2 for arguments that the command does not take.
 import { writeFileSync } from "node:fs";
 import type { CensusRow } from "./lib/value-census/census.mts";
-import { factsSaid, listed, reportSaid, runSaid, timesLine } from "./lib/value-census/checks.mts";
-import { type Compiled, compileThrough } from "./lib/value-census/front-door.mts";
-import { sameAnswers, type Spelling } from "./lib/value-census/spellings.mts";
-import { DIFFERENCES, reasonsOf, type Sums, sumsOf, tableOf } from "./lib/value-census/table.mts";
+import { factsSaid, reportSaid, runSaid } from "./lib/value-census/checks.mts";
+import { type Compiled, compileThrough, type DoorOptions } from "./lib/value-census/front-door.mts";
+import { Misuse, type Options, optionsOf, USAGE } from "./lib/value-census/options.mts";
+import { sameAnswers, type Spelling, spellingSaid } from "./lib/value-census/spellings.mts";
+import { DIFFERENCES, listed, reasonsOf, type Sums, sumsOf, tableOf } from "./lib/value-census/table.mts";
+import { timesLine } from "./lib/value-census/times.mts";
 
-const USAGE =
-  "usage: pnpm run census:values -- <program>... [--why] [--run] [--most <n>] [--times] [--spellings] [--json <file>] [--flags <flags of the command line>]";
-const SITE_FLAGS = ["--target", "wasi", "-O", "--ir", "--skip-semantic-diagnostics"];
-const SWITCHES = ["--why", "--run", "--times", "--spellings"];
-const VALUED = ["--most", "--json"];
-
-function misused(why: string): never {
-  console.error(`${why}\n${USAGE}`);
-  process.exit(2);
+/** One program: what its compile left, what its checks say, and why the command fails with it. */
+interface Checked {
+  readonly compiled?: Compiled;
+  readonly rows: readonly CensusRow[];
+  readonly lines: readonly string[];
+  readonly failures: readonly string[];
 }
 
-function options(args: readonly string[]) {
-  const flagsAt = args.indexOf("--flags");
-  const own = flagsAt < 0 ? args : args.slice(0, flagsAt);
-  const programs: string[] = [];
-  const given = new Map<string, string>();
-  for (let at = 0; at < own.length; at++) {
-    const arg = own[at]!;
-    if (!arg.startsWith("--")) programs.push(arg);
-    else if (SWITCHES.includes(arg)) given.set(arg, "");
-    else if (VALUED.includes(arg) && at + 1 < own.length) given.set(arg, own[++at]!);
-    else misused(`${arg}: not known, or without its value`);
-  }
-  const most = given.has("--most") ? Number(given.get("--most")) : undefined;
-  if (most !== undefined && !(Number.isInteger(most) && most > 0)) misused("--most takes a count of values");
-  if (most !== undefined && !given.has("--run")) misused("--most is for --run");
-  if (programs.length < (given.has("--spellings") ? 2 : 1)) misused("too few programs");
-  return {
-    programs,
-    door: {
-      flags: flagsAt < 0 ? SITE_FLAGS : args.slice(flagsAt + 1),
-      run: given.has("--run") ? { most } : undefined,
-      times: given.has("--times"),
-    },
-    why: given.has("--why"),
-    spellings: given.has("--spellings"),
-    json: given.get("--json"),
-  };
-}
-
-const fileOf = ({ place }: CensusRow): string => place.slice(0, place.indexOf(":"));
-
-/** One line of the table for each file of a program's own; a program of one file is named as it was given. */
-function sumsByFile(program: string, rows: readonly CensusRow[]): (readonly [string, Sums])[] {
-  const files = [...new Set(rows.map(fileOf))];
-  return files.map((file) => [
-    files.length === 1 ? program : `${program}: ${file}`,
-    sumsOf(rows.filter((row) => fileOf(row) === file)),
-  ]);
-}
-
-const { programs, door, why, spellings, json } = options(process.argv.slice(2));
-const sums = new Map<string, Sums>();
-const compiledOf = new Map<string, Compiled>();
-const rowsOf = new Map<string, readonly CensusRow[]>();
-const checks: string[] = [];
-const failures: string[] = [];
-for (const program of programs) {
+function check(program: string, door: DoorOptions): Checked {
   let compiled: Compiled;
   try {
     compiled = compileThrough(program, door);
   } catch (error) {
-    failures.push(`${program}: ${String(error)}`);
-    continue;
+    return { rows: [], lines: [], failures: [String(error)] };
   }
-  compiledOf.set(program, compiled);
   const { census, times } = compiled.observed;
-  if (!census) {
-    failures.push(`${program}: the compile ran no analysis of its objects`);
-    continue;
-  }
+  if (!census) return { compiled, rows: [], lines: [], failures: ["the compile ran no analysis of its objects"] };
   const { rows, facts, run } = census;
   const said = [reportSaid(rows, compiled.reported), factsSaid(facts), ...(run ? [runSaid(run)] : [])];
-  const lines = [...said.flatMap((each) => each.lines), ...(times ? [timesLine(times)] : [])];
-  checks.push(program, ...lines.map((line) => `  ${line}`));
-  failures.push(...said.flatMap(({ failure }) => (failure ? [`${program}: ${failure}`] : [])));
-  for (const [name, each] of sumsByFile(program, rows)) sums.set(name, each);
-  rowsOf.set(program, rows);
+  return {
+    compiled,
+    rows,
+    lines: [...said.flatMap((each) => each.lines), ...(times ? [timesLine(times)] : [])],
+    failures: said.flatMap(({ failure }) => failure ?? []),
+  };
 }
 
-console.log(tableOf(sums));
-if (checks.length > 0) console.log(`\n${checks.join("\n")}`);
-const reference = programs[0]!;
-const first = spellings ? rowsOf.get(reference) : undefined;
-const spellingOf = new Map<string, Spelling>();
-if (first)
-  for (const [program, rows] of rowsOf) if (program !== reference) spellingOf.set(program, sameAnswers(first, rows));
-for (const [program, { pairs, unpaired, different, codeDiffers }] of spellingOf) {
-  const head = `${program} against ${reference}: ${pairs} places paired by their text, ${unpaired} without a pair`;
-  const differs = `${different.length} with another answer, ${codeDiffers} where the finished code proves only one of the two`;
-  console.log(`\n${listed(`${head}; ${differs}`, different).join("\n")}`);
+/** One line of the table for each file of a program's own; a program of one file is named as it was given. */
+function sumsByFile(program: string, rows: readonly CensusRow[]): (readonly [string, Sums])[] {
+  const files = [...new Set(rows.map(({ file }) => file))];
+  return files.map((file) => [
+    files.length === 1 ? program : `${program}: ${file}`,
+    sumsOf(rows.filter((row) => row.file === file)),
+  ]);
 }
-if (why)
-  for (const [title, pick] of Object.entries(DIFFERENCES))
-    console.log(`\n${title}\n${reasonsOf([...rowsOf.values()].flat(), pick)}`);
-if (json) {
-  const written = [...compiledOf].map(([program, compiled]) => [
+
+/** Every other program against the first, where both have a census. */
+function spellingsOf(checked: ReadonlyMap<string, Checked>): Map<string, Spelling> {
+  const [[, first], ...others] = [...checked] as [[string, Checked], ...[string, Checked][]];
+  const paired = others.filter(([, { rows }]) => first.rows.length > 0 && rows.length > 0);
+  return new Map(paired.map(([program, { rows }]) => [program, sameAnswers(first.rows, rows)]));
+}
+
+function main({ programs, door, why, spellings, json }: Options): void {
+  const checked = new Map(programs.map((program) => [program, check(program, door)]));
+  const failures = [...checked].flatMap(([program, each]) => each.failures.map((failure) => `${program}: ${failure}`));
+  console.log(tableOf(new Map([...checked].flatMap(([program, { rows }]) => sumsByFile(program, rows)))));
+  for (const [program, { lines }] of checked)
+    if (lines.length > 0) console.log(`\n${listed(program, lines).join("\n")}`);
+  const spellingOf = spellings ? spellingsOf(checked) : new Map<string, Spelling>();
+  for (const [program, spelling] of spellingOf) {
+    const { head, failure } = spellingSaid(spelling, [programs[0]!, program]);
+    console.log(`\n${listed(head, spelling.different).join("\n")}`);
+    if (failure) failures.push(failure);
+  }
+  const rows = [...checked.values()].flatMap((each) => each.rows);
+  if (why) for (const [title, pick] of Object.entries(DIFFERENCES)) console.log(`\n${title}\n${reasonsOf(rows, pick)}`);
+  const written = [...checked].map(([program, { compiled }]) => [
     program,
     { ...compiled, spelling: spellingOf.get(program) },
   ]);
-  writeFileSync(json, JSON.stringify(Object.fromEntries(written)));
+  if (json) writeFileSync(json, JSON.stringify(Object.fromEntries(written)));
+  if (failures.length > 0) console.error(`\n${failures.join("\n")}`);
+  process.exitCode = failures.length > 0 ? 1 : 0;
 }
-if (failures.length > 0) {
-  console.error(`\n${failures.join("\n")}`);
-  process.exitCode = 1;
+
+try {
+  const options = optionsOf(process.argv.slice(2));
+  if (options) main(options);
+  else console.log(USAGE);
+} catch (error) {
+  if (!(error instanceof Misuse)) throw error;
+  console.error(`${error.message}\n${USAGE}`);
+  process.exitCode = 2;
 }

@@ -65,7 +65,7 @@ const COLUMNS: readonly (readonly [keyof Sums, string])[] = [
   ["onlyAnswer", "form only"],
 ];
 
-export const totalOf = (all: readonly Sums[]): Sums =>
+const totalOf = (all: readonly Sums[]): Sums =>
   Object.fromEntries(COLUMNS.map(([key]) => [key, all.reduce((sum, sums) => sum + sums[key], 0)])) as unknown as Sums;
 
 /** ` (12 %)`, and nothing of nothing. */
@@ -79,8 +79,19 @@ export function tableOf(programs: ReadonlyMap<string, Sums>): string {
   ]);
   const cells = [["program", ...COLUMNS.map(([, title]) => title)], ...lines];
   const widths = cells[0]!.map((_, column) => Math.max(...cells.map((line) => line[column]!.length)));
-  return cells.map((line) => line.map((cell, column) => cell.padEnd(widths[column]!)).join("  ")).join("\n");
+  const padded = (line: readonly string[]): string =>
+    line.map((cell, column) => cell.padEnd(widths[column]!)).join("  ");
+  return cells.map((line) => padded(line).trimEnd()).join("\n");
 }
+
+/** How many lines of one list are printed; `--json` writes all. */
+const MOST_LISTED = 40;
+
+/** A head with the first lines of what it counts below it. */
+export const listed = (head: string, lines: readonly string[]): string[] => [
+  head,
+  ...lines.slice(0, MOST_LISTED).map((line) => `  ${line}`),
+];
 
 /** How many reasons of one kind of difference are listed. */
 const MOST_REASONS = 12;

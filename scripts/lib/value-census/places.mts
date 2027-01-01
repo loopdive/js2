@@ -17,3 +17,6 @@ export const placeKey = (file: string, operationKey: string): string => `${file}
 /** `file`: that of a node which the compiler made, and which has none above it. */
 export const placeOf = (node: ts.Node, file: ts.SourceFile = node.getSourceFile()): string =>
   placeKey(file.fileName, keyOfOperation(file, node));
+
+/** A text of the program in one line, cut to what a table can show. */
+export const shortText = (text: string): string => text.replace(/\s+/g, " ").slice(0, 70);

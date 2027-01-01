@@ -1,20 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10777) What the answers say to one question of an operation that needs a type: whether they name one form for all
-// that reaches it, one for each, or none.
+// that reaches it, one for each, or none. Every verdict rests on an answer, so that a run can show it wrong
+// (`claims.mts`): nothing here reads the flow but to ask whether a value is known at all.
 import type { KnownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
-import {
-  isNullish,
-  isPrimitive,
-  type Known,
-  objectsOf,
-  PROTOTYPE_OWNERS,
-} from "../../../src/ir/analysis/object-flow/known.ts";
+import type { Known } from "../../../src/ir/analysis/object-flow/known.ts";
 import { type Access, isAccess } from "../../../src/ir/analysis/object-flow/source-index.ts";
-import { spelledKey } from "../../../src/ir/classes/general-uses.ts";
 import { isStoreOnlyTarget } from "../../../src/shared/binding-writes.ts";
 import { ts } from "../../../src/ts-api.ts";
 import type { Answers } from "./answers.mts";
+import { OBJECT_KIND } from "./object-forms.mts";
 import { answering, askedOf, type Question, type Use } from "./questions.mts";
 
 /**
@@ -41,41 +36,32 @@ const direct = (why: string): PlaceAnswer => ({ verdict: "direct", why });
 const closed = (why: string): PlaceAnswer => ({ verdict: "closed", why });
 /** `forms`: how many of the values have one. */
 const lacking = (forms: number, why: string): PlaceAnswer => ({ verdict: forms > 0 ? "partly" : "closed", why });
-
-/** `none`: what the operation does where nothing has a form to be told apart by. */
-const counted = (forms: number, what: string, none: string): PlaceAnswer => {
-  if (forms <= 1) return direct(forms === 0 ? none : what);
-  return { verdict: "several", why: `${forms} ${what}s` };
-};
+/** `forms`: how many there are to tell apart, at least one; `what`: each of them. */
+const told = (forms: number, what: string): PlaceAnswer =>
+  forms > 1 ? { verdict: "several", why: `${forms} ${what}s` } : direct(what);
 
 /** The answer where the analysis does not know every value that gets there, or knows that none does. */
 const whereNotKnown = ({ types, open }: Known): PlaceAnswer | undefined =>
   open ? { verdict: "open", why: open.reason } : types.size === 0 ? UNREACHED : undefined;
 
 const ITERATED_AS_IT_IS: ReadonlySet<string> = new Set(["array", "string"]);
-const OBJECT = "Object";
-
-/** What an operation that takes a value as it is has to tell apart: the kinds of primitive value, and any object. */
-const kindsOf = ({ types }: Known): ReadonlySet<string> =>
-  new Set(
-    [...types].filter((type) => !isNullish(type)).map((type) => (isPrimitive(type) ? PROTOTYPE_OWNERS[type]! : OBJECT)),
-  );
 
 export function placeAnswers(known: KnownTypes, answers: Answers): (question: Question) => PlaceAnswer {
   const ofValue = (operand: ts.Expression, use: Use): PlaceAnswer => {
-    const value = known.expression(operand);
-    const { kind } = answers.typeOf(value);
+    // The answers name the places of properties by their names, and not which of them an object has.
+    if (use === "listed") return closed("properties that are listed");
+    const { kind, kinds } = answers.typeOf(known.expression(operand));
     if (use === "iterated" && !ITERATED_AS_IT_IS.has(kind)) return closed(`${kind} that is iterated`);
-    const kinds = kindsOf(value);
-    if (use === "converted" && kinds.has(OBJECT)) return closed("object that is converted");
-    return kind === "dynamic" ? counted(kinds.size, "kind of value", "nothing") : direct(kind);
+    if (use === "converted" && kinds.includes(OBJECT_KIND)) return closed("object that is converted");
+    if (kind !== "dynamic") return direct(kind);
+    return kinds.length === 0 ? direct("nothing") : told(kinds.length, "value kind");
   };
 
   const ofInstanceTest = (node: ts.BinaryExpression): PlaceAnswer => {
     const test = answers.instanceTest(node);
     if (!test || test.others === "maybe")
       return lacking(test?.passing.length ?? 0, "prototypes that have to be walked");
-    return counted(test.others === "none" || test.passing.length === 0 ? 1 : 2, "answer", "");
+    return told(test.others === "none" || test.passing.length === 0 ? 1 : 2, "answer");
   };
 
   const ofAccess = (node: Access): PlaceAnswer => {
@@ -84,25 +70,28 @@ export function placeAnswers(known: KnownTypes, answers: Answers): (question: Qu
     if (!keys) return closed("key that is not spelled");
     if (keys.length === 0) return UNREACHED;
     const places = keys.map((key) => answers.accessOf(receiver, key, !isStoreOnlyTarget(node)));
+    // The same object under two names is two places.
     const found = places.flatMap((place) => place.found);
     const [unknown] = places.flatMap((place) => place.unknown);
     if (unknown) return lacking(found.length, unknown);
-    const kinds = new Set(found.map((each) => each.in));
-    return counted(new Set(found.map((each) => each.at)).size, kinds.size === 1 ? found[0]!.in : "place", "throws");
+    if (found.length === 0) return direct("throws");
+    return told(found.length, new Set(found.map((each) => each.in)).size === 1 ? found[0]!.in : "place");
   };
 
   /** Whether reading the callee can run a getter, so that the read is more than naming the function. */
   const readRunsCode = (callee: ts.Expression): callee is Access => {
     if (!isAccess(callee)) return false;
-    const key = spelledKey(callee);
-    return key === undefined || objectsOf(known.expression(callee.expression)).some((object) => object.runsCode(key));
+    const receiver = known.expression(callee.expression);
+    const keys = answers.keysOf(callee);
+    return !keys || keys.some((key) => answers.accessOf(receiver, key, true).canRunCode);
   };
 
   const ofCall = (node: ts.CallExpression | ts.NewExpression, callee: ts.Expression): PlaceAnswer => {
     const { functions, hasUnnamed } = answers.targetsOf(known.expression(callee), ts.isNewExpression(node));
     // Two functions of one text are one target: the call runs the same code with what each has closed over.
     const codes = new Set(functions.map(({ origin }) => origin.at)).size;
-    const targets = hasUnnamed ? lacking(codes, "function that nothing names") : counted(codes, "target", "throws");
+    const named = codes === 0 ? direct("throws") : told(codes, "target");
+    const targets = hasUnnamed ? lacking(codes, "function that nothing names") : named;
     return readRunsCode(callee) ? worst([targets, answer({ ask: "access", access: callee })]) : targets;
   };
 

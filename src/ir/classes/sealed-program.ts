@@ -15,12 +15,12 @@ import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shared/intrinsic-prototype-writes.js";
 import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
-import { subscribers } from "../../shared/subscribers.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { OWN_PROPERTY_TESTS } from "../core/own-property-tests.js";
+import { subscribers } from "../core/subscribers.js";
 import { leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
@@ -129,22 +129,22 @@ type WholeProgramInput = Pick<
   "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
 >;
 
-/** (#10777) What a tool is told of the analysis that one compile lowers with. */
-export interface ProgramObjects {
-  readonly types: KnownTypes;
+/** (#10777) The analysis of its objects that one compile lowers with, as a tool is told of it. */
+export interface ObjectAnalysis {
+  readonly known: KnownTypes;
   /** As `sealedFacts` takes it. */
   readonly isVector: (allocation: ts.NewExpression) => boolean;
   /** Stated also where the program is not worth structs. */
   readonly facts: SealedFacts;
 }
 
-const watchers = subscribers<ProgramObjects | undefined>();
+const watchers = subscribers<ObjectAnalysis | undefined>();
 
 /**
  * Internal seam for the tools that compare what a compile knows with the code that it writes. Every compile that asks
  * for the facts of its objects tells: one that gets none tells that, so that no listener takes an earlier answer for it.
  */
-export const subscribeProgramObjects = watchers.subscribe;
+export const subscribeObjectAnalysis = watchers.subscribe;
 
 /**
  * `sourceFiles` as one program for the object flow; undefined for a library (#8635), and for a program on one that may
@@ -212,7 +212,7 @@ export function programObjectFacts(
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
   const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody, hasGlobals);
-  watchers.tell({ types: known.types, isVector, facts });
+  watchers.tell({ known: known.types, isVector, facts });
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
@@ -379,13 +379,8 @@ function homesOfOneRun(
 ): ReadonlyMap<ts.Node, ReadonlyMap<string, FunctionValueGlobal>> {
   const homes = new Map<ts.Node, Map<string, FunctionValueGlobal>>();
   for (const { name, body, declarations } of names) {
-    const unitId = identity.unitIdByDeclaration.get(body.parent)!;
-    const home = addGlobal(
-      unitId,
-      { name, role: `one-run:${name}`, ordinal: 0, span: declarations[0]! },
-      identity,
-      storage,
-    );
+    const spec = { name, role: `one-run:${name}`, ordinal: 0, span: declarations[0]! };
+    const home = addGlobal(identity.unitIdByDeclaration.get(body.parent)!, spec, identity, storage);
     if (!home) continue;
     homes.set(body, (homes.get(body) ?? new Map()).set(name, home));
     for (const declaration of declarations) storage.globalByDeclaration.set(declaration, home);

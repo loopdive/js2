@@ -9,17 +9,17 @@ import { ASKED, type Asked, type CheckedCensus, type Observed } from "./asked.mt
 import { censusOf } from "./census.mts";
 import { type ObservedCompile, observeCompiles } from "./observe.mts";
 import { checkAnswers, type RunOptions } from "./run-check.mts";
-import { timeCommand } from "./times.mts";
+import { timeCommand } from "./time-command.mts";
 import { todaysFacts } from "./todays-facts.mts";
 
-function checked({ objects, program }: ObservedCompile, run: RunOptions | undefined): CheckedCensus | undefined {
-  if (!objects) return undefined;
-  const { types, isVector, facts } = objects;
-  const answers = answersOf(types, isVector);
+function checked({ analysis, program }: ObservedCompile, run: RunOptions | undefined): CheckedCensus | undefined {
+  if (!analysis) return undefined;
+  const { known, isVector, facts } = analysis;
+  const answers = answersOf(known, isVector);
   return {
-    rows: censusOf(objects, program, answers),
-    run: run && checkAnswers(types, answers, run),
-    facts: todaysFacts(types, facts, answers),
+    rows: censusOf(analysis, program, answers),
+    run: run && checkAnswers(known, answers, run),
+    facts: todaysFacts(known, facts, answers),
   };
 }
 
@@ -28,12 +28,21 @@ if (asked) {
   const { out, run, times } = JSON.parse(asked) as Asked;
   const observed = observeCompiles();
   const timed = times ? timeCommand() : undefined;
-  process.on("exit", () => {
+  /** The last compile is the program: one before it is a library that it was built on. */
+  const observedAtEnd = (): Observed => {
     // The times are those of the command: the census comes after them.
     const measured = timed?.stop();
-    const compiles = observed.stop();
-    const last = compiles.at(-1);
-    const result: Observed = { compiles: compiles.length, census: last && checked(last, run), times: measured };
+    const last = observed.stop().at(-1);
+    return { census: last && checked(last, run), times: measured };
+  };
+  process.on("exit", () => {
+    let result: Observed;
+    // What the census throws is its own failure, and not one of the command that it watched.
+    try {
+      result = observedAtEnd();
+    } catch (error) {
+      result = { failure: error instanceof Error ? (error.stack ?? error.message) : String(error) };
+    }
     writeFileSync(out, JSON.stringify(result));
   });
 }
