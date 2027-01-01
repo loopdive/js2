@@ -27,7 +27,7 @@ import type { Access } from "../analysis/object-flow/source-index.js";
 import { chainedResults, commonStorage } from "./sealed-results.js";
 import { DYNAMIC, type SealedShapes, type SlotStorage, type StructShape } from "./sealed-shapes.js";
 import type { InPlaceFunction } from "../functions/in-place-callback.js";
-import { fromContent, intoContent, isInstance, unboxed } from "./sealed-values.js";
+import { either, fromContent, intoContent, isInstance, unboxed } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import { throwUnlessInstance } from "./present-values.js";
@@ -173,10 +173,7 @@ export function isOneOf(
   { of }: SealedShapes,
 ): IrValueId {
   const [first, ...others] = makers.map((maker) => () => isInstance(builder, value, of.get(maker)!.shape));
-  return others.reduce(
-    (found, test) => builder.emitIfElseValue(found, () => found, test, builder.typeOf(found)),
-    first!(),
-  );
+  return others.reduce((found, test) => either(builder, found, test), first!());
 }
 
 /** `methodAt`: the value that a method's access finds on a receiver that is there. */

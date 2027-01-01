@@ -57,6 +57,13 @@ describe("#9582 typed results in chains of returned calls", { timeout: 240_000 }
       Walk.prototype.two = function (n, node) { return n < 0 || this.one(n - 1, node); };
       function test() { var walk = new Walk(); return typeof walk.one(DEPTH - 1, new Node(3, null)) + "," + walk.steps; }`));
 
+  it("gives an integer that is one of several values", () =>
+    agreesAtAnyDepth(`${NODE}
+      function Walk(own) { this.own = own; this.steps = 0; }
+      Walk.prototype.one = function (n) { this.steps++; return this.own ?? this.two(n - 1); };
+      Walk.prototype.two = function (n) { return n <= 0 ? this.steps & 0 : this.one(n - 1); };
+      function test() { var walk = new Walk(undefined), result = walk.one(DEPTH); return typeof result + result + "," + walk.steps + new Walk(5).one(3); }`));
+
   it("keeps the general form where one of them returns a call of an unknown function", async () => {
     const source = `${NODE}
       function Walk(steps) { this.steps = steps; }

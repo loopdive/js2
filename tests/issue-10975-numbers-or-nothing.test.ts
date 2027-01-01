@@ -25,16 +25,19 @@ function test() { const all = []; let s = "";
   for (const x of [1, 2.5, NaN, undefined, -0, 0]) for (const y of [0, NaN, undefined]) all.push(new Point(x, y));
   for (const a of all) for (const b of all) s += a.compareTo(b) + 1; return s; }`;
 
-const SLOW = ["$__js_strict_eq", "$__js_loose_eq", "$__box_number", "$__unbox_number"];
+/** What boxes the values or asks about a boxed one. */
+const SLOW = ["$__js_strict_eq", "$__extern_is_undefined", "$__box_number", "$__unbox_number"];
 
-/** How the code that direct calls of the functions `names` run gives its results. */
-const resultsOf = (wat: string, names: RegExp): readonly string[] => [
-  ...new Set(
-    [...wat.matchAll(/\n {2}\(func \$(\S+) .*\(result ([^)]*)\)/g)].flatMap(([, name, type]) =>
-      names.test(name!) ? [type!] : [],
-    ),
-  ),
-];
+/** How each of the functions `names` that direct calls run gives its result, in order. */
+function resultsOf(wat: string, names: RegExp): readonly (string | undefined)[] {
+  const types = [...wat.matchAll(/^\s*\(type \$\S+ (.*)$/gm)].map(([, text]) => text!);
+  const functions = [...wat.matchAll(/\n {2}\(func \$(\S+) (?:\(type (\d+)\))?(.*)\n(.*)/g)];
+  return functions.flatMap(([, name, type, signature, start]) => {
+    if (!names.test(name!)) return [];
+    expect(start, `${name} is code that never runs`).not.toContain("unreachable");
+    return [/\(result ([^)]*)\)/.exec(type ? types[Number(type)]! : signature!)?.[1]];
+  });
+}
 
 describe("#10975 numbers or nothing", TIMEOUT, () => {
   it.each([
@@ -50,24 +53,27 @@ describe("#10975 numbers or nothing", TIMEOUT, () => {
     expect((await run(source, "real", { target: "linear" })).answer).toBe(expected);
   });
 
-  it("gives what another function returns as a number", async () => {
+  it("gives int32s that another function returns without a box", async () => {
     const { binary, wat } = await compiled(ORDER, "real", { emitWat: true });
     expect(await answerIn(binary)).toBe(engineAnswerOf(ORDER));
-    expect(resultsOf(wat, /^(order|Point_compareTo)__/)).toEqual(["i32"]);
+    expect(resultsOf(wat, /^Point_compareTo__of_call/)).toEqual(["i32"]);
   });
 
   it.each([
-    ["an int32 as another number", "f64", "if (v > 2) return this.half(v); return 0.5;", "return v > 3 ? 1 : 0;"],
-    ["a number beside undefined", "f64", "if (v > 2) return this.half(v);", "return v / 2;"],
-    ["an int32 beside null", "f64", "if (v > 2) return this.half(v); return null;", "return v > 4 ? 1 : 0;"],
-    ["a number beside undefined and null", "eqref", "if (v > 2) return this.half(v);", "return v > 3 ? null : v;"],
-  ])("gives %s through two functions", async (_, type, first, second) => {
-    const source = `"use strict"; class N { constructor(v) { this.v = v; } pick(v) { ${first} } half(v) { ${second} } }
-      function test() { const n = new N(0), s = []; for (let v = 0; v < 6; v++) { const r = n.pick(v); s.push(typeof r + r, r === null, r === undefined, r + n.v); } return s.join(); }`;
+    ["an int32 as another number", ["f64", "i32"], "return 0.5;", "return v > 3 ? 1 : 0;"],
+    ["a number beside undefined", ["f64", "f64"], "", "return v / 2;"],
+    ["an int32 beside null", ["f64", "i32"], "return null;", "return v > 4 ? 1 : 0;"],
+    ["a number beside undefined and null", ["eqref", "eqref"], "", "return v > 3 ? null : v;"],
+  ])("gives %s through two functions", async (_, types, first, second) => {
+    // Each calls itself too, so that no copy of it takes its place.
+    const source = `"use strict"; class N { constructor(v) { this.v = v; }
+      pick(v) { if (v > 9) return this.pick(v - 7); if (v > 2) return this.half(v); ${first} }
+      half(v) { if (v > 6) return this.half(v - 2); ${second} } }
+      function test() { const n = new N(0), s = []; for (let v = 0; v < 30; v++) { const r = n.pick(v); s.push(typeof r + r, r === null, r === undefined, r + n.v); } return s.join(); }`;
     const expected = engineAnswerOf(source);
     const { binary, wat } = await compiled(source, "real", { emitWat: true });
     expect(await answerIn(binary)).toBe(expected);
-    expect(resultsOf(wat, /^N_(pick|half)__/)).toEqual([type]);
+    expect(resultsOf(wat, /^N_(pick|half)__of_call/)).toEqual(types);
     expect((await run(source, "real", { target: "linear" })).answer).toBe(expected);
   });
 });
