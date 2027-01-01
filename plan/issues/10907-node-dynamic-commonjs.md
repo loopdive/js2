@@ -46,3 +46,20 @@ same fresh compiled library. The new graph test failed on the parent.
 Twenty control graphs retained identical programs and diagnostics.
 Their median thread CPU per batch was 6.35 ms before and 6.32 ms after
 over 31 alternating pairs. See the PR for the checks and open limits.
+
+## Default imports of request builders
+
+Use the module statement helpers to find relative CommonJS default imports
+and their aliases. Resolve them through the same candidate analysis as a
+require call. A shadowing parameter must not add another candidate.
+The expression and the check against linked choices still run. The old
+negative test assigned a known method directly, which now links correctly.
+It now changes the method through a parameter to exercise an unknown choice
+and retains the original expected failure.
+
+The CommonJS dynamic-import .js and .mjs controls and test-esm-tla.mjs
+also passed natively. The parent failed the first and could not link the
+other two. All three passed with the candidate resolver. Both new WASI
+and resolution tests passed. Of 138 in-scope es-module .mjs graphs,
+134 were identical and four lost a dynamic import diagnostic. The
+require-cache control still reports require of an ES module.

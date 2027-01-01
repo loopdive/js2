@@ -9,6 +9,7 @@ import {
   lexicalVariableDeclarationOf,
   resolvesToSourceBinding,
 } from "../../ir/analysis/ast-scope.js";
+import { elementMember, namedElements, specifierOf } from "../library/module-statements.js";
 import { ts } from "../../ts-api.js";
 
 export function requestInitializer(use: ts.Identifier) {
@@ -181,12 +182,33 @@ export function requestReceiver(callee: ts.Expression) {
   return { object, key };
 }
 
+/** Default imports of local CommonJS files receive module.exports. Only inspect
+ * paths for which URL and require resolution see the same file name. */
+function builderId(receiver: ts.Expression) {
+  const required = importedId(receiver);
+  if (required || !ts.isIdentifier(receiver)) return required;
+  const source = receiver.getSourceFile();
+  if (!ts.isExternalModule(source) || bindsBelow(receiver, source)) return;
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    const id = specifierOf(statement);
+    if (!/^\.{1,2}\/[^%?#\\\0\r\n\t]+\.c?js$/.test(id)) continue;
+    if (
+      statement.importClause?.name?.text === receiver.text ||
+      namedElements(statement).some(
+        (item) => !item.isTypeOnly && elementMember(item) === "default" && item.name.text === receiver.text,
+      )
+    )
+      return id;
+  }
+}
+
 export function* requestBuilders(callee: ts.Expression, context: BuilderContext) {
   const receiver = requestReceiver(callee);
   if (!receiver) return;
   const { object, key } = receiver;
   const source = callee.getSourceFile();
-  const id = importedId(object);
+  const id = builderId(object);
   if (id) {
     const module = context.source(source.fileName, id);
     if (!module) return;
@@ -201,7 +223,7 @@ export function* requestBuilders(callee: ts.Expression, context: BuilderContext)
   for (const { owner, value } of assignments(source).get(key) ?? []) {
     const receiver = origin(owner);
     if (receiver !== object) {
-      const other = id && importedId(receiver);
+      const other = id && builderId(receiver);
       if (!other) continue;
       if (other !== id) {
         const target = context.resolve(source.fileName, other);

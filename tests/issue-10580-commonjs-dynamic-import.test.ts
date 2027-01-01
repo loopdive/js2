@@ -214,3 +214,32 @@ it("ignores shadowed loader parameters and excludes unrelated package branches",
   const linked = [...result.fileKeys.keys()].filter((file) => file.includes("/node_modules/dual/"));
   expect(linked).toEqual([join(root, "lib/node_modules/dual/sync.js")]);
 });
+
+write("paths.cjs", 'exports.pick = name => "./" + name + ".mjs";');
+
+it("uses relative CommonJS default imports to compute requests at runtime", { timeout: 240000 }, async () => {
+  await compare(
+    "computed.mjs",
+    61,
+    `
+ import process from "node:process";
+ import paths from "./paths.cjs";
+ import {default as alias} from "./paths.cjs";
+ const first=await import(paths.pick("local"));
+ if(first.branch==="here" && first===await import(alias.pick("local")) &&
+    (await import(alias.pick("other"))).branch==="other")process.exitCode=61;
+ `,
+  );
+});
+
+it("does not read a default import through a shadowing parameter", () => {
+  const entry = write(
+    "shadow-builder.mjs",
+    `import paths from "./paths.cjs";
+     function load(paths) { return import(paths.pick("other")); }
+     import(paths.pick("local"));`,
+  );
+  const result = resolveProject(entry, command);
+  expect(result.fileKeys.has(join(root, "local.mjs"))).toBe(true);
+  expect(result.fileKeys.has(join(root, "other.mjs"))).toBe(false);
+});

@@ -394,7 +394,9 @@ describe("ES entry on the same compiled Node library", () => {
   it("reports an unexpected computed import even if the caller handles the rejection", async () => {
     const observation = await common(`
       const names = require("./names.cjs");
-      names.get = () => "./entry.cjs";
+      // Direct assignments to names.get are linked candidates. Change the method through a parameter.
+      function replace(target) { target.get = () => "./entry.cjs"; }
+      replace(names);
       import(names.get()).catch(() => {});
     `);
     expect(observation).toMatchObject({
