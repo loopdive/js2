@@ -3,7 +3,7 @@ id: 4670
 title: "ES5 standalone: element PRESENCE, not value — __hasOwnProperty has no dense-element arm, #4638's absent-concat marker survives `===` but not a boxing boundary, and the grow-gap marker breaks under a different receiver spelling"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-24
 updated: 2026-12-25
 priority: medium

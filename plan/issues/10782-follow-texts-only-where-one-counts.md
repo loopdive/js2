@@ -3,7 +3,7 @@ id: 10782
 title: "Compile time: follow texts through built-ins only where one of them counts"
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 priority: high

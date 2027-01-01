@@ -2,7 +2,7 @@
 id: 8617
 title: "`const [x] = [1]` ignores a changed array iterator on the Prepared path"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: low

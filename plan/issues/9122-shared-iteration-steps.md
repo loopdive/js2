@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: iterators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8109, 8374, 8635, 8979, 9009, 9023]
 ---
 

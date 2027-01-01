@@ -1,7 +1,7 @@
 ---
 id: 7166
 title: "Native-first and standalone: a.sort() === a and a.reverse() === a are false for a module-level externref vec"
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 completed: 2026-10-27

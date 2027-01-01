@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: generators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8038, 8386, 9227]
 ---
 

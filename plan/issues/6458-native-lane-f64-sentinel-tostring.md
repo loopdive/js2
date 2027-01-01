@@ -2,7 +2,7 @@
 id: 6458
 title: "The f64 absence sentinel still stringifies as `\"NaN\"` in the native-strings and standalone lanes"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: medium

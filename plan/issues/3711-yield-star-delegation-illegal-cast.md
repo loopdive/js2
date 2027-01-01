@@ -3,7 +3,7 @@ id: 3711
 title: "yield* delegation to an inner generator traps with 'illegal cast'"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 blocked_on: 1687
 created: 2026-07-27
 updated: 2026-12-25

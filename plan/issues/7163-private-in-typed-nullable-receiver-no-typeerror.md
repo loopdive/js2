@@ -3,7 +3,7 @@ id: 7163
 title: "Native-first and standalone: `#x in o` with o typed `C | null` returns false for null instead of throwing TypeError"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-12-25
 priority: low

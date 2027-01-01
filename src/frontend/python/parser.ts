@@ -286,8 +286,10 @@ class StatementParser extends PatternParser {
     if (this.accept(";")) {
       if (this.atA("newline")) this.take();
     } else if (token.kind === "newline") this.take();
-    else if (this.at(":=")) invalid("invalid syntax", token);
-    else refuse(`'${token.text}' is not supported here`, token);
+    else {
+      this.rejectTrailingClause();
+      refuse(`'${token.text}' is not supported here`, token);
+    }
     return statement;
   }
 
@@ -507,11 +509,15 @@ class StatementParser extends PatternParser {
     };
   }
 
-  protected override annotation(): Annotation {
+  protected override annotation(variadic = false): Annotation {
     const { position } = this.token;
-    if (this.ends) {
+    if (this.at("*") && !variadic) invalid("invalid syntax", this.token);
+    if (this.ends || this.at("*")) {
       const node: Annotation = { kind: "other", detail: "unevaluated annotation", position };
-      this.ends.annotations.set(node, this.expression());
+      const expr = variadic ? this.element() : this.expression();
+      if (expr.kind === "starred" && this.at("=")) invalid("invalid syntax", this.token);
+      if (this.ends) this.ends.annotations.set(node, expr);
+      else deferred.set(node, () => expr);
       return node;
     }
     let load = this.deferredExpression();
@@ -648,7 +654,8 @@ const isDocstring = (statement: Statement | undefined): boolean =>
   statement?.kind === "expression" && statement.value.kind === "str";
 
 export function parsePython(source: string, ends?: AstPositions, flags = 0): readonly Statement[] {
-  const body = new StatementParser(tokenize(source), undefined, false, ends, flags).program();
+  const parser = new StatementParser(tokenize(source), undefined, false, ends, flags);
+  const body = parser.finishScopes(parser.program());
   if (source.includes(":=")) checkAssignments(body);
   return body;
 }

@@ -3,7 +3,7 @@ id: 7254
 title: "IR: nested expression statements refused as `body-exprstmt-other` — measure the hidden value refusals"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-12-25
 priority: high

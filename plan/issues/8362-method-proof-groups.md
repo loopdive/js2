@@ -3,7 +3,7 @@ id: 8362
 title: "Reuse guarded method targets across a Prepared receiver region"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-21
 priority: high
 horizon: m

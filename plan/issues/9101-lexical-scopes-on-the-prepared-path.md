@@ -14,7 +14,7 @@ area: ir
 language_feature: block-scoping
 es_edition: ES2015
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8477, 8490, 8952, 6836]
 assignee: "ttraenkler/lane-scopes"
 ---

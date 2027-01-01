@@ -2,7 +2,7 @@
 id: 8954
 title: "Prepared path: a site whose key is a Number reads the element of an object itself"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

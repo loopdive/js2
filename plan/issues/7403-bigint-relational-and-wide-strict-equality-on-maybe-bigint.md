@@ -3,7 +3,7 @@ id: 7403
 title: "`<` / `>` against a BigInt and `=== 2n ** 70n` on a maybe-BigInt operand answer false"
 status: done
 completed: 2026-11-26
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 priority: medium

@@ -3,7 +3,7 @@ id: 4614
 title: "namespace-import member calls of compiled sibling modules compile to a null receiver — cookie vitest harness 65/63740"
 status: done
 completed: 2026-08-22
-sprint: current
+sprint: 79
 created: 2026-08-22
 updated: 2026-08-22
 priority: high

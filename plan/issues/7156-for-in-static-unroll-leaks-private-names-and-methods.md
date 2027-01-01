@@ -2,7 +2,7 @@
 id: 7156
 title: "Native-first and standalone: static for-in unroll over a class instance enumerates private names and prototype methods"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 completed: 2026-10-27

@@ -2,7 +2,7 @@
 id: 9076
 title: "IR: a size written `1 << 11`, or a constant named `window`, makes a typed array a general object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

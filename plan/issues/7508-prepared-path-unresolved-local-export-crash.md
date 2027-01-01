@@ -2,7 +2,7 @@
 id: 7508
 title: "Prepared path crashes on a local export of a name that is not a top-level var or function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

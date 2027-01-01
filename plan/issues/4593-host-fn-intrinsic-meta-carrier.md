@@ -3,7 +3,7 @@ id: 4593
 title: "JS-HOST: mint the `$__fn_instance_meta` carrier in host mode so `gOPD(fn,'length'/'name')` stops returning undefined — the host half of #4562, a representation change"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-12-25
 priority: medium

@@ -2,7 +2,7 @@
 id: 10785
 title: "Linear memory: what a library asks of a program is data, not code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

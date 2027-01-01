@@ -5,7 +5,7 @@ status: ready
 created: 2026-07-17
 updated: 2026-12-25
 reopened: 2026-09-01
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

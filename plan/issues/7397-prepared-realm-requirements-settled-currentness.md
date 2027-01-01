@@ -2,7 +2,7 @@
 id: 7397
 title: "Prepared: realm-requirements currentness re-derived at every check (per string literal)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 priority: high

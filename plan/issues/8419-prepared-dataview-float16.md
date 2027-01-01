@@ -12,7 +12,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7932, 7978]
 # 2026-12-22: two method ids appended to the selector list, which lives in the catalog.
 loc-budget-allow:

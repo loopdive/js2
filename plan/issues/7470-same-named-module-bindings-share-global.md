@@ -3,7 +3,7 @@ id: 7470
 title: "Same-named top-level bindings in different files share one module global"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-27
 priority: medium

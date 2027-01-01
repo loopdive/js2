@@ -2,7 +2,7 @@
 id: 4501
 title: "Whole-program self-compile times out in codegen (>20 min for src/index.ts) — the last blocker after the front-end fixes"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-08-15
 priority: high

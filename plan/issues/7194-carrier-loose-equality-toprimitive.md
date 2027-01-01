@@ -4,7 +4,7 @@ title: "Carrier loose ==/!= skips ToPrimitive on object operands (standalone and
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/opus-dev
-sprint: current
+sprint: 79
 created: 2026-10-29
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 9589
 title: "A setter keeps the instances of a class general objects"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -3,7 +3,7 @@ id: 10652
 title: Train and use an explicit LLVM execution profile from the CLI
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-30
 updated: 2026-12-30
 priority: high

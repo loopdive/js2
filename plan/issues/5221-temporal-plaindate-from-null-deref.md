@@ -4,7 +4,7 @@ title: "Temporal.PlainDate.from(…) traps with a null-pointer deref — polyfil
 status: done
 completed: 2026-08-30
 assignee: ttraenkler/dev-5221
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: core-semantics

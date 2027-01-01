@@ -10,7 +10,7 @@ reasoning_effort: medium
 task_type: performance
 area: compiler
 goal: standalone-mode
-sprint: current
+sprint: 79
 related: [4431, 4432, 8372]
 ---
 

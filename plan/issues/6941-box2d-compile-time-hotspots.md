@@ -2,7 +2,7 @@
 id: 6941
 title: "Compile time on large JS (Octane box2d 229 KB: 88 s gc / 325 s standalone): per-site whole-file AST walks (`bindingHasWrites`, descriptor scans, capture analysis) and 1,055 full-module global-index rewalks from host property-key imports"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 updated: 2026-12-23
 priority: high

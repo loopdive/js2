@@ -13,7 +13,7 @@ task_type: bug
 area: codegen
 language_feature: npm-compat
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 6749
 related: [5385, 6749, 6875, 6876]
 loc-budget-allow:

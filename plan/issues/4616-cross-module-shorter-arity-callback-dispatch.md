@@ -3,7 +3,7 @@ id: 4616
 title: "typed callback call sites throw for shorter-arity callbacks compiled in later modules — jest diff-sequences cluster"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-22
 updated: 2026-12-25
 priority: high

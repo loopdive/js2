@@ -3,7 +3,7 @@ id: 6485
 title: "ES2015 standalone: Array.prototype.concat never performs the @@isConcatSpreadable Get"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-16
 updated: 2026-12-25
 priority: high

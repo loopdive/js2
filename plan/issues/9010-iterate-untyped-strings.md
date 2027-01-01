@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: iterators
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES2015
 related: [8129, 8906, 9023, 9122]

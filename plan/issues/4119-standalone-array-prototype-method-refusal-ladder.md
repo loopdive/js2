@@ -2,7 +2,7 @@
 id: 4119
 title: "standalone: `Array.prototype.<m>` refuses in value position (265) and `Object.prototype.toString` is unimplemented (76) — 341 files behind two adjacent refusal sites in array-object-proto.ts"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-08-03
 updated: 2026-09-01
 priority: high

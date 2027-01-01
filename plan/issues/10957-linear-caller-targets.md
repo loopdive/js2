@@ -3,7 +3,7 @@ id: 10957
 title: Measure guarded early method targets in the linear TypeScript checker
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

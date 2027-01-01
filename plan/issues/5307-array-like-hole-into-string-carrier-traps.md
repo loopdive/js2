@@ -3,7 +3,7 @@ id: 5307
 title: "Standalone: an array-like hole reaching a string-typed element position traps `illegal cast` instead of throwing"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-12-25
 priority: medium

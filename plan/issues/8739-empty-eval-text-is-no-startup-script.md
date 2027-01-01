@@ -2,7 +2,7 @@
 id: 8739
 title: "Prepared path: a Script beside an eval of an empty text does not compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

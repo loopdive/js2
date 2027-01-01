@@ -2,7 +2,7 @@
 id: 9609
 title: "Calls of plain functions by their names go to typed bodies"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 completed: 2026-12-27
 priority: medium

@@ -2,7 +2,7 @@
 id: 4184
 title: "Eval-consumer mode: top-level bindings widened to externref while consumers still expect `ref_null $AnyValue` — stack-balance papers over it with a blind cast (traps, or mis-tags as \"string\")"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-06
 updated: 2026-08-06
 priority: high

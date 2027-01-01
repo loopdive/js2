@@ -2,7 +2,7 @@
 id: 10369
 title: "Avoid repeating source analysis for rewrites independent of the global eval binding"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

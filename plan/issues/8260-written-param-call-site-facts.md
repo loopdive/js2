@@ -11,7 +11,7 @@ feasibility: medium
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [6958, 4177, 743, 7306]
 assignee: "claude/laughing-rubin"
 ---

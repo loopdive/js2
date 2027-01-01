@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: generators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8348]
 related: [8123, 8190, 8318, 8333, 8415]
 ---

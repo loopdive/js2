@@ -2,7 +2,7 @@
 id: 6832
 title: "ES2015 standalone: direct TypedArray HOFs read internal array length"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-02
 updated: 2026-10-02
 priority: high

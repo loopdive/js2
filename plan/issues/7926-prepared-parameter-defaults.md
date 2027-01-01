@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7350, 7689]
 # 2026-12-08: src/ir/from-ast.ts +51. The TDZ refusal, the dynamic default and the all-dynamic signature test live
 # in src/ir/parameter-defaults.ts; what stays is wiring in from-ast's own functions (lowerFunctionAstToIr's

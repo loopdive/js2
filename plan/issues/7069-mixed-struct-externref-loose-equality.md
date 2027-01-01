@@ -3,7 +3,7 @@ id: 7069
 title: "codegen: loose `==` between a class instance and an `any` holding the SAME instance is still `false` on both lanes (mixed struct/externref arm); on standalone an IR-claimed `same(a: any, b: any)` traps `illegal cast` for `same({valueOf(){…}}, 1)` (#6997 leftovers)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: medium

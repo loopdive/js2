@@ -14,7 +14,7 @@ task_type: bug
 area: host-interop, compiler, linking
 language_feature: host-imports
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6706]
 related: [4401, 5226, 5247, 5353, 6706]

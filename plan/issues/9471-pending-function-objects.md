@@ -2,7 +2,7 @@
 id: 9471
 title: "Prepared path: a function's own object is made when something first reads it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

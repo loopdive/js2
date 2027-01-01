@@ -2,7 +2,7 @@
 id: 8881
 title: "Prepared path: ToNumber of an untyped value tests for a Number alone at the site"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

@@ -12,7 +12,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7434, 7354]
 # 2026-12-22: the write target's third kind (+24 lines) and the storage rule's exception (+2) belong at the switches they
 # extend; the reference itself is in lowering/immutable-binding.ts, and the refusals at four write sites are gone.

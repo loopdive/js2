@@ -3,7 +3,7 @@ id: 4626
 title: "Standalone test262 harness/ self-test gaps — symbol keys, typeof symbol, realm shim"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-22
 updated: 2026-12-25
 priority: medium

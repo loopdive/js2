@@ -28,6 +28,7 @@ import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
 import { splitVariables } from "../passes/split-variables.js";
 import { splitNumbers } from "../passes/split-numbers.js";
+import { unrollShortLoops } from "../passes/unroll-short-loops.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { unwrapNumbers } from "../passes/unwrap-numbers.js";
 import { widenLoops } from "../passes/widen-loops.js";
@@ -123,7 +124,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   const unrolled = stage("unrolled", (fn) => {
     const plain = hygiene(plainSlotsToValues(fn));
     const clean = choices.bulkElements === undefined ? plain : hygiene(storeInBulk(plain, choices.bulkElements));
-    return groupsIterations ? hygiene(unrollAndJam(clean)) : clean;
+    return groupsIterations ? hygiene(unrollShortLoops(hygiene(unrollAndJam(clean)), allocations)) : clean;
   });
   /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
   const afterInlining = stage("after inlining", (fn) => {

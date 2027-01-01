@@ -2,7 +2,7 @@
 id: 7148
 title: "Native-first: object spread loses insertion order of enumerable keys"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 completed: 2026-10-25

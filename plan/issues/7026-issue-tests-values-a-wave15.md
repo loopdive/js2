@@ -3,7 +3,7 @@ id: 7026
 title: "tests: issue-tests backlog, value-assertion class (lower half) — stale host wiring, stale interim pins, three real regressions (hole join, dynamic-new spread, IR const writes)"
 status: done
 completed: 2026-10-17
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-17
 priority: high

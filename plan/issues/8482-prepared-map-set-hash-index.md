@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 language_feature: keyed-collections
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [8385, 8480]
 related: [7933, 8126, 8407, 8331, 8458, 8481, 8506]

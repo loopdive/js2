@@ -3,7 +3,7 @@ id: 10940
 title: '`"a" === x` is as fast as `x === "a"`'
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: medium

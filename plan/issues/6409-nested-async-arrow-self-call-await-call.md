@@ -2,7 +2,7 @@
 id: 6409
 title: "A nested async arrow that calls itself (through its own captured `const` binding) while its body awaits a call never enters the recursive activation — hono `createPool`'s pool-full retry strands"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-12
 updated: 2026-09-12
 priority: high

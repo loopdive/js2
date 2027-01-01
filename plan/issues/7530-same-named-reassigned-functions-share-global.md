@@ -3,7 +3,7 @@ id: 7530
 title: "Same-named reassigned functions in different files share one live-binding global"
 status: done
 completed: 2026-11-28
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-28
 priority: medium

@@ -3,7 +3,7 @@ id: 9900
 title: "Probe computed own string reads before general key conversion"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

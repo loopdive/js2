@@ -10,7 +10,7 @@ feasibility: hard
 task_type: bug
 area: codegen
 goal: standalone
-sprint: current
+sprint: 79
 horizon: m
 related: [3468, 2043, 1177, 2029]
 ---

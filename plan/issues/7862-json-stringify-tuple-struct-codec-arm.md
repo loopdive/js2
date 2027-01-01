@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1599, 5269, 5367, 7020, 6651, 7869, 7871]
 import-cycles-allow:
   - largestSccSize: 704 # 2026-12-06 (#7862): json-stringify-operand.ts is split out of call-namespace-static.ts, which is already in the SCC; it adds no edge between existing files.

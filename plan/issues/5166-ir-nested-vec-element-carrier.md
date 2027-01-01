@@ -3,7 +3,7 @@ id: 5166
 title: "IR: nested-vec element carrier — `number[][]` claims via concrete-ref elements; unblocks #4470 destructuring for-of heads"
 status: done
 completed: 2026-08-29
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-29
 priority: high

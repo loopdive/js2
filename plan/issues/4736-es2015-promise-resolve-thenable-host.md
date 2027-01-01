@@ -3,7 +3,7 @@ id: 4736
 title: "ES2015 Promise.resolve thenable host fulfillment"
 status: done
 completed: 2026-08-25
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 priority: medium

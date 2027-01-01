@@ -14,7 +14,7 @@ area: codegen
 language_feature: weakmap
 es_edition: 2015
 goal: standalone-mode
-sprint: current
+sprint: 79
 assignee: "ttraenkler/es6-next-bounded-fix-5"
 related: [2162, 4740]
 loc-budget-allow:

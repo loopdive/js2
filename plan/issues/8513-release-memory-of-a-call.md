@@ -2,7 +2,7 @@
 id: 8513
 title: "Linear memory: give back at the end of a call what it allocated"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

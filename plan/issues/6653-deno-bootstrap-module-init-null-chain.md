@@ -2,7 +2,7 @@
 id: 6653
 title: "deno_core bootstrap __module_init: destructure-null / in-fold / inline-class-prototype chain"
 status: done
-sprint: current
+sprint: 79
 assignee: ttraenkler/claude
 created: 2026-09-20
 updated: 2026-09-20

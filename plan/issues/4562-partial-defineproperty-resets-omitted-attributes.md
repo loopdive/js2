@@ -2,7 +2,7 @@
 id: 4562
 title: "STANDALONE + HOST: a function's intrinsic `length`/`name` are not materialised as property records, so the first partial define over them loses every omitted field"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-19
 updated: 2026-12-25
 priority: medium

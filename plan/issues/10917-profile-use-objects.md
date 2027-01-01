@@ -2,7 +2,7 @@
 id: 10917
 title: Reuse LLVM objects only for identical merged training profiles
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

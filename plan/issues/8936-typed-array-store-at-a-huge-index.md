@@ -13,7 +13,7 @@ task_type: bug
 area: runtime
 language_feature: typed-arrays
 goal: core-semantics
-sprint: current
+sprint: Backlog
 related: [8891]
 ---
 

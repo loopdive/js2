@@ -3,7 +3,7 @@ id: 4738
 title: "ES2015 standalone String.prototype.repeat throws a bare string for invalid counts"
 status: done
 assignee: codex/4738-es2015-string-repeat-rangeerror
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

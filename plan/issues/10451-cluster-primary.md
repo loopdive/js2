@@ -13,7 +13,7 @@ task_type: bug
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [8549, 9576, 10434]
 # Generated exports follow the shipped module list.
 loc-budget-allow:

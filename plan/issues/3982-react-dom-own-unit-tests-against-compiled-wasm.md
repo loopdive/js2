@@ -2,7 +2,7 @@
 id: 3982
 title: "Run react-dom's own unit tests against compiled react-dom"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

@@ -3,7 +3,7 @@ id: 9179
 title: "An operator beside a variable that only holds Numbers asks for no BigInt"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: high
 horizon: s

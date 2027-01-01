@@ -3,7 +3,7 @@ id: 8418
 title: "Check property identity and live data status with a single field load"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

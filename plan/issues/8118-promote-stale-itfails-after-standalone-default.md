@@ -11,7 +11,7 @@ feasibility: easy
 task_type: test
 area: tests
 goal: architecture
-sprint: current
+sprint: 79
 parent: 7707
 related: [8089, 8200, 7740]
 ---

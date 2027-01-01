@@ -2,7 +2,7 @@
 id: 6658
 title: "compiler-boundaries `--mode complete` is stale after the prepared-async-frame-adapter move — `bound-unresolved` on clean main"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-23
 updated: 2026-09-23
 priority: low

@@ -13,7 +13,7 @@ task_type: bugfix
 area: compiler
 language_feature: syntax-errors
 goal: core-semantics
-sprint: current
+sprint: 79
 related: [9177, 8980, 9004, 1931]
 ---
 

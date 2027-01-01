@@ -2,7 +2,7 @@
 id: 3671
 title: Non-empty object literal slots are still monomorphic (residual of #3669)
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 area: codegen

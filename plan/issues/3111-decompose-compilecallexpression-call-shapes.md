@@ -2,7 +2,7 @@
 id: 3111
 title: "Decompose the five call-shape god functions (#742 residue) into per-family probe modules"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-09
 updated: 2026-07-18
 priority: medium

@@ -2,7 +2,7 @@
 id: 6854
 title: "`o[k]()` traps (`dereferencing a null pointer`) when the typed element is a host callable rather than a compiled closure struct"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: medium

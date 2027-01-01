@@ -3,7 +3,7 @@ id: 10011
 title: "Restore JavaScript lookup in erased single-file projects"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

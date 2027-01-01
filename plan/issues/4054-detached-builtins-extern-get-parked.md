@@ -2,7 +2,7 @@
 id: 4054
 title: "PARKED — detached builtins: the `__extern_get` fix is a measured no-op and reaches ≤382 tests, not 1,038"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

@@ -2,7 +2,7 @@
 id: 9907
 title: "The queue's conflict comment no longer advises to merge the other pull request"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -2,7 +2,7 @@
 id: 9771
 title: "The merged gate of the root suite starts again"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

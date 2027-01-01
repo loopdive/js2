@@ -2,7 +2,7 @@
 id: 6503
 title: "Registering ANY late import in emitClosureCallExportN silently moves 13 test262 rows — the shift is not fully remapped"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-09-18
 updated: 2026-09-18
 priority: high

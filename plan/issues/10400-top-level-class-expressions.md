@@ -2,7 +2,7 @@
 id: 10400
 title: "Keep instance layouts for plain class expressions bound at the top level"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

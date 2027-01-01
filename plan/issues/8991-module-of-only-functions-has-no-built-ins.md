@@ -15,7 +15,7 @@ task_type: bug
 area: ir
 language_feature: modules
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8937, 8992]
 ---
 

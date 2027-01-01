@@ -2,7 +2,7 @@
 id: 5298
 title: "check:ir-kind-neutrality baselines derived `file:line` cites, so any edit above a quote breaks `quality` on unrelated PRs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

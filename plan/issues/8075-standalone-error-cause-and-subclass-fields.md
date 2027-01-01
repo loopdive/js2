@@ -11,7 +11,7 @@ task_type: bugfix
 area: runtime, codegen
 language_feature: error-objects
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 8057
 ---
 

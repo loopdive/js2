@@ -12,7 +12,7 @@ reasoning_effort: max
 task_type: feature
 area: ir
 language_feature: uint8array-base64
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [7978, 8070, 8098, 8168]
 assignee: "ttraenkler/senior-dev-8332"

@@ -3,7 +3,7 @@ id: 3623
 title: "The `collectDeclarations` allow-list is a vacuity generator: make the silent fall-through loud, and enumerate what it still drops"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

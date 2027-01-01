@@ -7,7 +7,7 @@ updated: 2026-12-03
 completed: 2026-12-03
 priority: high
 horizon: s
-sprint: current
+sprint: 79
 feasibility: easy
 reasoning_effort: medium
 goal: ir-full-coverage

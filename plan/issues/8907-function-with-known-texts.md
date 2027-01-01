@@ -2,7 +2,7 @@
 id: 8907
 title: "IR: a Function call whose texts are known from the calls around it runs them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

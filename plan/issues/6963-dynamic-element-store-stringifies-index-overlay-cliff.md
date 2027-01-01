@@ -2,7 +2,7 @@
 id: 6963
 title: "standalone: `x[i] = v` on an untyped array receiver stringifies the index and stores through the descriptor overlay, making every later indexed read a string-keyed hash lookup (Octane navier-stokes 2 s/rep vs node 8 ms)"
 status: ready
-sprint: current
+sprint: Backlog
 goal: standalone-gap
 area: compiler
 priority: high

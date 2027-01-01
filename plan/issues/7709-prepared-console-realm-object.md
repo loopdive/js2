@@ -2,7 +2,7 @@
 id: 7709
 title: "Prepared path: `console` resolves to the standalone realm console object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 completed: 2026-12-03

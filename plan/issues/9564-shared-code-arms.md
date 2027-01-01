@@ -2,7 +2,7 @@
 id: 9564
 title: "Code that many places repeat is compiled once per place, so a first run waits for V8"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-31
 completed: 2026-12-31

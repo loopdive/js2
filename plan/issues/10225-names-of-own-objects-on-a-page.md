@@ -3,7 +3,7 @@ id: 10225
 title: "A page program that looks up names in its own objects doesn't hold the names of all page members"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

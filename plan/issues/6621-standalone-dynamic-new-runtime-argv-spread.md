@@ -2,7 +2,7 @@
 id: 6621
 title: "standalone: `new construct(...constructArgs)` on a linked/foreign class value answered null (or a field-less placeholder) whenever the spread's length was only known at runtime — R-construct from #6620"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

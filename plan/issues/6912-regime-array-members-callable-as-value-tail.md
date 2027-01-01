@@ -14,7 +14,7 @@ task_type: feature
 area: codegen
 language_feature: array-methods
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6709, 6651, 6750, 6708, 3098]
 loc-budget-allow:

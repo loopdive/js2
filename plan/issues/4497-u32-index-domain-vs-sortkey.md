@@ -2,7 +2,7 @@
 id: 4497
 title: "Array index domain [2^31, 2^32-2]: __obj_index_of_key's i32 result conflates is-index with index-value (blocks 7 ES5 MOP tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-08-15
 assignee: unassigned

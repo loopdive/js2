@@ -2,7 +2,7 @@
 id: 9038
 title: "Node's built-in modules: run Node's own library over a thin layer of bindings, also on WASI"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: high

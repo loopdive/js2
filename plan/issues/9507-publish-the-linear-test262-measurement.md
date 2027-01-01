@@ -2,7 +2,7 @@
 id: 9507
 title: "The website shows no test262 figures for linear memory although CI measures them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

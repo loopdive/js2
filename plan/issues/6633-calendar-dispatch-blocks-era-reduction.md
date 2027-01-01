@@ -3,7 +3,7 @@ id: 6633
 title: "standalone: interface-typed Calendar dispatch (any-return method, mixed object-literal/class-instance impls) blocks reduction of the era undefined→null mismatch"
 status: done
 assignee: ttraenkler/sendev-s48
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

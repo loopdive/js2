@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7805, 7811]
-sprint: current
+sprint: 79
 ---
 
 # Guard single-unit token completions in Prepared WasmGC

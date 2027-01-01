@@ -2,7 +2,7 @@
 id: 6863
 title: "async: two `await`s in one statement (`expect(await a).not.toEqual(await b)`) send the whole function to the synchronous pass-through"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: medium

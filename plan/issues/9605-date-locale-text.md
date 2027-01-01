@@ -2,7 +2,7 @@
 id: 9605
 title: "Date.prototype.toLocaleString and its two parts have no text on the Prepared path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

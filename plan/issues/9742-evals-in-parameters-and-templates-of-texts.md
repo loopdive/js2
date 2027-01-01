@@ -2,7 +2,7 @@
 id: 9742
 title: "Evals in parameters, reads of later parameters, and templates in texts run as code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

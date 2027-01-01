@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: async-generators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8333, 8364]
 related: [8038, 8139, 8333, 8364, 8368, 8401, 8412]
 # 2026-12-22 (#8386): from-ast.ts holds the language's `yield`, `await` and `return`: a `yield` that awaits its operand

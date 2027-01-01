@@ -227,15 +227,6 @@ export function executeSource(
       }
     }
     frame.declarations(body);
-    if (program.sourceMode === "single") {
-      for (const stmt of body) {
-        if (stmt.kind === "expression") {
-          const value = evaluate(run, frame, stmt.value);
-          run.callMethod(run.importModule("sys", at), "displayhook", [value], at);
-        } else if (runStatements(run, frame, [stmt])) return refuse("unexpected control flow at module scope", at);
-      }
-      return NONE;
-    }
     if (runStatements(run, frame, body)) return refuse("unexpected control flow at module scope", at);
     return NONE;
   });

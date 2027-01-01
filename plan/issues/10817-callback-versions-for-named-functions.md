@@ -12,7 +12,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 related: [10790, 10780, 9805, 10433]
 assignee: "loopdive/claude-tsc"
 layer-budget-allow-middle:

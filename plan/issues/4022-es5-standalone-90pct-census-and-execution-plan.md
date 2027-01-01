@@ -2,7 +2,7 @@
 id: 4022
 title: "UMBRELLA: es5 standalone → 90% — census on fresh data (66.3%, not the published 59%), reachability ceiling 92.4%, and the prioritised lever list"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

@@ -4,7 +4,7 @@ title: "Cross-module decoder registry is process-global — a second linked proj
 status: done
 completed: 2026-09-06
 assignee: ttraenkler/dev-5364
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

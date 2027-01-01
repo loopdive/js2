@@ -2,7 +2,7 @@
 id: 4657
 title: "js-host: wellKnownIntrinsicObjects harness self-test — new Function(dynamic source) cannot obtain %Array%"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

@@ -2,7 +2,7 @@
 id: 4049
 title: "Cross-environment parser discipline — test any string-parsing verifier against every producer's grammar"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

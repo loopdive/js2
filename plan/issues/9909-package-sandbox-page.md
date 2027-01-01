@@ -2,7 +2,7 @@
 id: 9909
 title: "Demo page: packages in JavaScript and Python, what they reach, and what stops a bad update"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

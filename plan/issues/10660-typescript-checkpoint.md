@@ -3,7 +3,7 @@ id: 10660
 title: Resume TypeScript check and emit from verified Linear Wasm
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 assignee: ttraenkler/codex

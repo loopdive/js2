@@ -2,7 +2,7 @@
 id: 10153
 title: "Temporary files in Python programs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

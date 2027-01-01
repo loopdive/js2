@@ -3,7 +3,7 @@ id: 5408
 title: "standalone: through the linked Temporal provider `Temporal.PlainDate.from(\"1976-11-18\")` throws and `PlainDate.from(date, options).year` is not a number, while `new Temporal.PlainDate(…)`, `.calendarId` and `PlainDate.compare` are all correct (124 `assert.sameValue` rows sit behind this class)"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 goal: standalone

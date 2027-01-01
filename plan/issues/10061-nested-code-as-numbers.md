@@ -2,7 +2,7 @@
 id: 10061
 title: "Nested code and fixed parts as numbers, so that another thread can read Wasm code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

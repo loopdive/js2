@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bug
 area: website
 goal: performance
-sprint: current
+sprint: 79
 related: [9171, 9435, 8054]
 ---
 

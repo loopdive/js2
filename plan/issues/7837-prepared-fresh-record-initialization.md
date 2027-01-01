@@ -3,7 +3,7 @@ id: 7837
 title: "perf(ir): batch initial writes to fresh ordinary records"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-25
 priority: high

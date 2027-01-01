@@ -3,7 +3,7 @@ id: 6433
 title: "`ArrayBuffer.isView(new DataView(...))` answers false on the JS-host lane"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-12-25
 priority: low

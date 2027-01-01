@@ -3,7 +3,7 @@ id: 7113
 title: "IR: throw-only member closures (void plan) and dynamic-arm conditional values"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-12-25
 priority: high

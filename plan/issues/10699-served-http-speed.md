@@ -2,7 +2,7 @@
 id: 10699
 title: "The lean `http` as a program gets it answers about as fast as Node"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

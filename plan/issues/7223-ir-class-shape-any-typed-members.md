@@ -2,7 +2,7 @@
 id: 7223
 title: "IR class shapes drop every member whose parameter or return type is `any`, so untyped JS classes never reach the IR"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-04
 updated: 2026-11-04
 completed: 2026-11-04

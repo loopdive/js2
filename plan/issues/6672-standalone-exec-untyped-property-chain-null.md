@@ -2,7 +2,7 @@
 id: 6672
 title: "standalone: RegExp exec reached through an untyped property chain returns null — marked's lexer throws `Infinite loop on byte: 35`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-24
 completed: 2026-09-24

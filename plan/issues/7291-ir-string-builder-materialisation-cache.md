@@ -2,7 +2,7 @@
 id: 7291
 title: "IR string-builder loop is 6–10× slower than legacy's #1210/#1580 buffer (`$text$buf`/`$text$mat`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-07
 completed: 2026-11-07

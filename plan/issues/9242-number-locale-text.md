@@ -11,7 +11,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8803, 9147, 9149]
 assignee: "ttraenkler/npm-corpus"
 ---

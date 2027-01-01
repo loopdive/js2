@@ -2,7 +2,7 @@
 id: 4533
 title: "lodash: expand original QUnit fixture adapter and track remaining modular parity failures"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-12-25
 priority: medium

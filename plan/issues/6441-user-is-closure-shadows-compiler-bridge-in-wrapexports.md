@@ -2,7 +2,7 @@
 id: 6441
 title: "A user-declared `__is_closure` turns a returned class instance into a callable FUNCTION through wrapExports"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-09-13
 completed: 2026-09-13

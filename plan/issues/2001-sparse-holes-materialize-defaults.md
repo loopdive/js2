@@ -3,7 +3,7 @@ id: 2001
 title: "sparse arrays: holes materialize as element-type defaults and HOFs visit them — [1,,3].forEach runs 3×, b[5]=9 join shows zeros"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-06-10
 updated: 2026-12-25
 priority: medium

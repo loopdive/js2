@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // Linux x64, as `internalBinding("constants")` of Node 24.24 has them, in its order.
-module.exports.os = {
+const os = {
   __proto__: null,
   UV_UDP_REUSEADDR: 4,
   dlopen: {
@@ -140,7 +140,7 @@ module.exports.os = {
     PRIORITY_HIGHEST: -20,
   },
 };
-module.exports.fs = {
+const fs = {
   __proto__: null,
   UV_FS_SYMLINK_DIR: 1,
   UV_FS_SYMLINK_JUNCTION: 2,
@@ -204,9 +204,9 @@ module.exports.fs = {
   COPYFILE_FICLONE_FORCE: 4,
 };
 // Of OpenSSL 3.5, by which Node's `crypto` and its callers name what they want.
-module.exports.crypto = {
+const crypto = {
   __proto__: null,
-  OPENSSL_VERSION_NUMBER: 810549392,
+  OPENSSL_VERSION_NUMBER: 810549408,
   SSL_OP_ALL: 2147485776,
   SSL_OP_ALLOW_NO_DHE_KEX: 1024,
   SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION: 262144,
@@ -263,5 +263,57 @@ module.exports.crypto = {
   POINT_CONVERSION_UNCOMPRESSED: 4,
   POINT_CONVERSION_HYBRID: 6,
 };
-module.exports.zlib = requireBuiltin.library.internalBinding("zlib/constants");
-absentValues(module.exports, ["internal", "trace"]);
+const zlib = requireBuiltin.library.internalBinding("zlib/constants");
+const trace = {
+  __proto__: null,
+  TRACE_EVENT_PHASE_BEGIN: 66,
+  TRACE_EVENT_PHASE_END: 69,
+  TRACE_EVENT_PHASE_COMPLETE: 88,
+  TRACE_EVENT_PHASE_INSTANT: 73,
+  TRACE_EVENT_PHASE_ASYNC_BEGIN: 83,
+  TRACE_EVENT_PHASE_ASYNC_STEP_INTO: 84,
+  TRACE_EVENT_PHASE_ASYNC_STEP_PAST: 112,
+  TRACE_EVENT_PHASE_ASYNC_END: 70,
+  TRACE_EVENT_PHASE_NESTABLE_ASYNC_BEGIN: 98,
+  TRACE_EVENT_PHASE_NESTABLE_ASYNC_END: 101,
+  TRACE_EVENT_PHASE_NESTABLE_ASYNC_INSTANT: 110,
+  TRACE_EVENT_PHASE_FLOW_BEGIN: 115,
+  TRACE_EVENT_PHASE_FLOW_STEP: 116,
+  TRACE_EVENT_PHASE_FLOW_END: 102,
+  TRACE_EVENT_PHASE_METADATA: 77,
+  TRACE_EVENT_PHASE_COUNTER: 67,
+  TRACE_EVENT_PHASE_SAMPLE: 80,
+  TRACE_EVENT_PHASE_CREATE_OBJECT: 78,
+  TRACE_EVENT_PHASE_SNAPSHOT_OBJECT: 79,
+  TRACE_EVENT_PHASE_DELETE_OBJECT: 68,
+  TRACE_EVENT_PHASE_MEMORY_DUMP: 118,
+  TRACE_EVENT_PHASE_MARK: 82,
+  TRACE_EVENT_PHASE_CLOCK_SYNC: 99,
+  TRACE_EVENT_PHASE_ENTER_CONTEXT: 40,
+  TRACE_EVENT_PHASE_LEAVE_CONTEXT: 41,
+  TRACE_EVENT_PHASE_LINK_IDS: 61,
+};
+const internal = {
+  __proto__: null,
+  EXTENSIONLESS_FORMAT_JAVASCRIPT: 0,
+  EXTENSIONLESS_FORMAT_WASM: 1,
+};
+
+// Node protects the constants themselves. The groups remain extensible and replaceable.
+function protectValues(group) {
+  for (const name of Object.keys(group)) {
+    const value = group[name];
+    if (typeof value === "object") protectValues(value);
+    else
+      Object.defineProperty(group, name, {
+        __proto__: null,
+        value,
+        enumerable: true,
+        writable: false,
+        configurable: false,
+      });
+  }
+}
+
+module.exports = { __proto__: null, os, fs, crypto, zlib, trace, internal };
+protectValues(module.exports);

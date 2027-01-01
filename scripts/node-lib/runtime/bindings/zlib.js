@@ -7,7 +7,7 @@ const { BitReader } = library.internalBinding("compression/bit-reader");
 const { Compressor } = library.internalBinding("compression/compressor");
 const { DataError, DictionaryNeeded } = library.internalBinding("compression/data-error");
 const { Decompressor } = library.internalBinding("compression/decompressor");
-const constants = library.internalBinding("zlib/constants");
+const constants = library.internalBinding("constants").zlib;
 const { Z_NO_FLUSH, Z_FINISH, Z_NEED_DICT, Z_STREAM_ERROR, Z_DATA_ERROR, Z_BUF_ERROR } = constants;
 
 /** The container that each mode writes. */

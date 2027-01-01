@@ -13,7 +13,7 @@ task_type: bug
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [8802, 9626, 10451]
 # 2026-12-29 — regenerate the embedded library from the process and entry sources.
 loc-budget-allow:

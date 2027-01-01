@@ -2,7 +2,7 @@
 id: 9908
 title: "The columns of a function are views on larger buffers, and passes can add instructions to them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

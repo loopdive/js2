@@ -2,7 +2,7 @@
 id: 4525
 title: "Moment: every generated upstream module fails validation — closure struct.new receives i32 where a ref-typed capture field is expected"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-08-16
 priority: high

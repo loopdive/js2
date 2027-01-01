@@ -14,7 +14,7 @@ task_type: bug
 area: optimizer, codegen
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6983, 6708, 4586]
 ---

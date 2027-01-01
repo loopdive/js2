@@ -4,6 +4,11 @@
  * below no length, so it needs no saturating conversion.
  */
 import { describe, expect, it } from "vitest";
+import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
+import type { IrInstr, IrUnop } from "../src/ir/core/nodes.js";
+import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
+import { asValueId, type IrType } from "../src/ir/nodes.js";
+import { bin, BOOL, F64, fn, num, write } from "./helpers/slot-ir.js";
 import { describeNumberPrograms, loopOf, type ProgramWithFunctions } from "./helpers/integer-programs.js";
 
 const LIST = `function List() { this.items = []; }
@@ -37,6 +42,38 @@ describe("#10986 the index of a loop over a list", () => {
     const loop = loopOf(body, functions);
     expect(loop).toContain("i32.lt_u");
     expect(loop).not.toContain("2147483647");
+  });
+});
+
+const unary = (id: number, op: IrUnop, rand: number, resultType: IrType): IrInstr => ({
+  kind: "unary",
+  op,
+  rand: asValueId(rand),
+  result: asValueId(id),
+  resultType,
+});
+
+describe("#10986 the test that a number is an int32", () => {
+  it("asks for the sign of the word where it stands alone", () => {
+    const number = { ...bin(2, "js.shr_u", 90, 1), resultType: F64 };
+    const length: IrInstr = { kind: "const", value: { kind: "i32", value: 8 }, result: asValueId(6), resultType: BOOL };
+    const f = fn([
+      num(1, 0),
+      number,
+      unary(3, "i32.trunc_sat_f64_s", 2, BOOL),
+      unary(4, "f64.convert_i32_s", 3, F64),
+      bin(5, "f64.eq", 4, 2),
+      length,
+      bin(7, "i32.lt_u", 3, 6),
+      bin(8, "i32.or", 5, 7),
+      write(8),
+    ]);
+    const [narrowed] = narrowIntegers([f], new ProgramRanges([f]));
+    const operators = new Map(
+      narrowed!.blocks[0]!.instrs.map((instr) => [instr.result, instr.kind === "binary" ? instr.op : instr.kind]),
+    );
+    expect(operators.get(asValueId(5))).toBe("i32.ge_s");
+    expect(operators.get(asValueId(7))).toBe("i32.lt_u");
   });
 });
 

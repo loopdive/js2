@@ -3,7 +3,7 @@ id: 6759
 title: "perf(codegen): the post-codegen repair passes walk every function body and cost ~31 % of a standalone test262 compile"
 status: done
 completed: 2026-09-29
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: maintainability

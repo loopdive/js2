@@ -14,7 +14,7 @@ task_type: refactor
 area: codegen, runtime, host-interop
 language_feature: wasm-js-interop
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6685]
 related: [4397, 4399, 4401]

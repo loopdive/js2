@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8053, 8980, 9059, 9177, 9181, 9195]
 loc-budget-allow:
   # 2026-12-25: one import line; the call itself replaces the one of the job run.

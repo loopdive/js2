@@ -3,7 +3,7 @@ id: 10901
 title: The packages page does not load because a script imports a moved file
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/bench-speed

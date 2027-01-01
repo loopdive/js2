@@ -3,7 +3,7 @@ id: 6714
 title: "standalone: `TextEncoder.encode` returns an f64 vec, but `Uint8Array` lowers to the packed-i8 vec — invalid Wasm when the result flows through a typed slot"
 status: done
 completed: 2026-09-28
-sprint: current
+sprint: 79
 created: 2026-09-27
 updated: 2026-09-28
 priority: medium

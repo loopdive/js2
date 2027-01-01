@@ -3,7 +3,7 @@ id: 7174
 title: "Native-first: reading a property after delete o.a prints NaN instead of undefined (diff-test object/06-delete)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-26
 updated: 2026-12-25
 priority: medium

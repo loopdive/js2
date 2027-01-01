@@ -13,7 +13,7 @@ task_type: bug
 area: codegen
 language_feature: arrays
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 es_edition: n/a
 related: [1282, 4001, 4018]
 ---

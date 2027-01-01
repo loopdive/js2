@@ -2,7 +2,7 @@
 id: 6422
 title: "`Array.from(new Uint8Array(<host ArrayBuffer>))` traps with `illegal cast`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-12

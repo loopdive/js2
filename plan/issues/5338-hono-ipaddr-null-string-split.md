@@ -2,7 +2,7 @@
 id: 5338
 title: "hono ipaddr: a compiled string-producing function answers null to the host — `Cannot read properties of null (reading 'split')` (10 tests)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

@@ -3,7 +3,7 @@ id: 10561
 title: "Compile the native runtime alongside the LLVM program"
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-30
 updated: 2026-12-30
 priority: medium

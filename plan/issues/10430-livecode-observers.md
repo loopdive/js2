@@ -2,7 +2,7 @@
 id: 10430
 title: "Exercise indirect calls and weak roots with the current LiveCode interface"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-29
 updated: 2026-12-29
 priority: medium

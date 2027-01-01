@@ -3,7 +3,7 @@ id: 4731
 title: "ES2015 standalone Set iterator methods and non-constructor semantics"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-12-25
 assignee: codex/4731-es2015-set-iterator-not-constructor

@@ -9,7 +9,7 @@ priority: high
 feasibility: medium
 reasoning_effort: max
 horizon: s
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 7838
 assignee: ttraenkler/L7711

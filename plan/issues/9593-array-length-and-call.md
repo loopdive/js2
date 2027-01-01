@@ -2,7 +2,7 @@
 id: 9593
 title: "Prepared path: the length of an array comes from the array, and `call` of a built-in from Function.prototype"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

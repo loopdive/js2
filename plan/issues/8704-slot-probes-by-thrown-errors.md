@@ -2,7 +2,7 @@
 id: 8704
 title: "Prepared self-checks: three quarters of the time goes to thrown slot probes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

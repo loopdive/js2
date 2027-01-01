@@ -3,7 +3,7 @@ id: 9819
 title: "Share Prepared value flow across test folding and number specialization"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

@@ -2,7 +2,7 @@
 id: 7290
 title: "Standalone JSON codec: `__json_parse_text` number scan does not round correctly"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

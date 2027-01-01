@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [10064, 10245, 10475]
 # 2026-12-31: the generated inventory holds two more of Node's modules and the stand-ins for what they load.
 loc-budget-allow:

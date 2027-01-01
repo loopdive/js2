@@ -2,7 +2,7 @@
 id: 4212
 title: "A missing argument is filled with the ZERO VALUE of the parameter's unified wasm type, not `undefined` — and a second, unrelated call site silently changes the first call site's answer"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-07
 priority: high
 horizon: m

@@ -2,7 +2,7 @@
 id: 9752
 title: "Predict WasmGC reference checks in optimized standalone programs"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

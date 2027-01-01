@@ -2,7 +2,7 @@
 id: 8765
 title: "Room for the pushes of a loop whose bound is known only at run time"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

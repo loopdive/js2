@@ -10,7 +10,7 @@ horizon: s
 feasibility: easy
 task_type: performance
 area: compiler
-sprint: current
+sprint: 79
 goal: performance
 parent: 7682
 related: [7979, 7557]

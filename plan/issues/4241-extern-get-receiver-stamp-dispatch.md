@@ -2,7 +2,7 @@
 id: 4241
 title: "perf: collapse __extern_get/__extern_set's receiver ref.test ladder into one stamp br_table — the dynamic-lookup residual after #3926's key dispatch"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-08
 updated: 2026-08-08
 priority: high

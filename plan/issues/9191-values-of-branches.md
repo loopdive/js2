@@ -2,7 +2,7 @@
 id: 9191
 title: "An `if` that changes a number variable gives its value"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

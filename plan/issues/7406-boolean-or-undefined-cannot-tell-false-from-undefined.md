@@ -3,7 +3,7 @@ id: 7406
 title: "A `boolean | undefined` value cannot tell `false` from `undefined` (`===`, `??`, `typeof`, `String`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-12-25
 priority: high

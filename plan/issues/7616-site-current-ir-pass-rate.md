@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: ci
 area: ci, test262, website
 goal: ci-hardening
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES5
 related: [7551, 7207, 7568]

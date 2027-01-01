@@ -12,7 +12,7 @@ task_type: bugfix
 area: codegen
 language_feature: n/a
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7453, 7984, 8235]
 ---

@@ -2,7 +2,7 @@
 id: 6859
 title: "async: an identifier parameter assigned before an `await` reads its ARGUMENT after it — the param frame field is an immutable activation snapshot"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

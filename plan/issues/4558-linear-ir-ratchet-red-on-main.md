@@ -2,7 +2,7 @@
 id: 4558
 title: "check:linear-ir is RED on main: IR-compiled function count regressed 8 → 6, unowned"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-08-21
 completed: 2026-08-21

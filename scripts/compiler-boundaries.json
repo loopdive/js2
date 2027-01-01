@@ -250,7 +250,6 @@
         "src/ir/analysis/called-parameters.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
-        "src/ir/analysis/unsigned-indexes.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/index-numbers.ts",
         "src/ir/analysis/search-loops.ts",
@@ -5950,6 +5949,14 @@
       "nextBoundary": "The pass uses inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that one to the core node module first."
     },
     {
+      "path": "src/ir/passes/unroll-short-loops.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "11009",
+      "nextBoundary": "The pass uses iteration-groups.ts, which reads the mixed src/ir/nodes.ts aliases. Move that one to the core node module first."
+    },
+    {
       "path": "src/ir/passes/unroll-and-jam.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9162,11 +9169,6 @@
     },
     {
       "path": "src/ir/analysis/index-conversions.ts",
-      "state": "clean",
-      "layer": "ir-analysis"
-    },
-    {
-      "path": "src/ir/analysis/unsigned-indexes.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

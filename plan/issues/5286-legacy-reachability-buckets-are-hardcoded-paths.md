@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-25
 created: 2026-09-03
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

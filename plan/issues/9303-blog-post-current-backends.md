@@ -9,7 +9,7 @@ feasibility: easy
 task_type: bug
 area: website
 goal: test-infrastructure
-sprint: current
+sprint: 79
 ---
 
 # #9303 — the blog post still splits the results by JS host and standalone

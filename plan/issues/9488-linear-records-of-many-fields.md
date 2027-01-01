@@ -2,7 +2,7 @@
 id: 9488
 title: "Linear memory: a record of more than 1,000 fields makes a module that V8 refuses"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -3,7 +3,7 @@ id: 7003
 title: "ir: `closure.call` trusts the TS callable annotation as the exact Wasm func type — `apply(f: (x: number) => number)` called with `function h(x: number, y: number = 5)` / `(x, y?) => …` (legal TS assignments) hits `ref.cast` → `RuntimeError: illegal cast`; legacy is correct; verify skips `closure.call`"
 status: done
 completed: 2026-10-18
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-18
 priority: medium

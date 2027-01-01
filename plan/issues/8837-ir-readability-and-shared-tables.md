@@ -10,7 +10,7 @@ feasibility: medium
 task_type: refactor
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [3030, 8838, 8839, 8840]
 ---
 

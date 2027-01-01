@@ -2,7 +2,7 @@
 id: 6638
 title: "Standalone Temporal stack (#5383): S54 main sync — merge origin/main into the S13-S54 branch ahead of PR #5978"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

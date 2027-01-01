@@ -2,7 +2,7 @@
 id: 4644
 title: "Compiler-emitted call thunks push one operand fewer than the callee's declared arity → invalid Wasm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-28
 completed: 2026-08-28

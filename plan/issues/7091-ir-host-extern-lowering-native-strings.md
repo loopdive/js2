@@ -14,7 +14,7 @@ task_type: feature
 area: ir, compiler
 language_feature: compiler-internals
 goal: backend-agnostic-ir
-sprint: current
+sprint: 79
 parent: 5385
 related: [6708, 6979, 3214, 1376]
 # 2026-10-19 (#7091): the platform-extern lane threads one predicate through

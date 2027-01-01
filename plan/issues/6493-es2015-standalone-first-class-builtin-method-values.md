@@ -3,7 +3,7 @@ id: 6493
 title: "ES2015 standalone: a first-class builtin method value refuses instead of working (Function.prototype.call and friends)"
 status: done
 completed: 2026-09-17
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-09-17
 priority: high

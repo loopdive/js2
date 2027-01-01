@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: feature
 area: ir
 language_feature: nullish-coalescing
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [1820, 1131, 7354, 8341, 8383]
 assignee: "ttraenkler/session-e"

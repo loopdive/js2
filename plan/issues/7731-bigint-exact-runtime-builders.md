@@ -2,7 +2,7 @@
 id: 7731
 title: "Exact BigInt parse and format as shared runtime builders (BigInt on the Prepared path, part 1)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 completed: 2026-12-03

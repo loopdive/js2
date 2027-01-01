@@ -2,7 +2,7 @@
 id: 8756
 title: "Temporal constructors read newTarget.prototype too early and fall back to Object.prototype"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: low

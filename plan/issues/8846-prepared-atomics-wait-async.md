@@ -2,7 +2,7 @@
 id: 8846
 title: "Prepared: Atomics.waitAsync, its waiters and timeouts, and Atomics.pause (ES2024, ES2027)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-23

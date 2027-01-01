@@ -2,7 +2,7 @@
 id: 6973
 title: "standalone perf: generic property lookup on fnctor instances walks the prototype chain recursively in `__extern_get` (deltablue ~1000× node; needs ~2× to fit the Octane run cap)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-11
 completed: 2026-10-11
 assignee: ttraenkler/senior-dev

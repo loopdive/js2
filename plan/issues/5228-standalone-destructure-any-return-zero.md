@@ -4,7 +4,7 @@ title: "Standalone: destructuring the any-typed return of a call answers 0 for e
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 goal: standalone-gap

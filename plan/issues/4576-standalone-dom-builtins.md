@@ -11,7 +11,7 @@ task_type: refactor
 area: ir, runtime, capabilities, dom
 language_feature: DOM calls, Number.toFixed, String.indexOf
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 3518
 depends_on: [3522, 4398, 4574]
 assignee: ttraenkler/codex

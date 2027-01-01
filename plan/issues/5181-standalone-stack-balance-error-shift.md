@@ -2,7 +2,7 @@
 id: 5181
 title: "#5204's selfhost commit shifted 2,580 standalone failures to the stack-balance shared-body refusal — 24 fell outside every root-cause bucket and blocked the merge queue"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: critical

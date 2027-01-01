@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: functions
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8167, 8327, 8841]
 ---
 

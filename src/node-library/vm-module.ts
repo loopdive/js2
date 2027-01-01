@@ -12,7 +12,7 @@ import { ModuleNames, takenMember } from "./module-names.js";
 import { importsVm } from "./shipped-modules.js";
 import { SCRIPTS_VM, VM_FILE } from "../shared/contracts/node-library-files.js";
 import { vmSource, type VmUses } from "./vm-context.js";
-import { execution } from "./vm-script.js";
+import { contextExecution, execution } from "./vm-script.js";
 import { moduleUsesOf } from "./outline.js";
 import { elementMember, namedElements, wholeNames } from "./module-statements.js";
 
@@ -63,10 +63,6 @@ function isCreationToken(node: ts.Node): boolean {
   );
 }
 
-function contextCheck(arg: ts.Expression): boolean {
-  return sandboxArgument(arg) || ts.isElementAccessExpression(arg) || ts.isPropertyAccessExpression(arg);
-}
-
 function supportedOptions(arg: ts.Expression): boolean {
   return (
     ts.isObjectLiteralExpression(arg) &&
@@ -80,13 +76,14 @@ function supportedOptions(arg: ts.Expression): boolean {
 
 function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<ts.Node>): Unsupported | undefined {
   const [arg, sandbox, options] = call.arguments;
-  if (name === "isContext" && arg && contextCheck(arg) && call.arguments.length === 1) {
+  if (name === "isContext" || name === "createContext") {
+    if (call.arguments.length > 1 || (arg && ts.isSpreadElement(arg)))
+      return { what: "unsupported vm arguments", at: call };
     uses.methods.add(name);
-    return;
-  }
-  if (name === "createContext" && arg && directGlobal(arg) && call.arguments.length === 1) {
-    sites.add(call);
-    uses.methods.add(name).add("constants");
+    if (name === "createContext") {
+      sites.add(call);
+      if (arg && directGlobal(arg)) uses.methods.add("constants");
+    }
     return;
   }
   if (
@@ -94,13 +91,14 @@ function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<t
     arg &&
     (ts.isIdentifier(arg) || ts.isStringLiteralLike(arg)) &&
     sandbox &&
-    contextCheck(sandbox) &&
+    !ts.isSpreadElement(sandbox) &&
     call.arguments.length <= 3 &&
     (!options || supportedOptions(options))
   ) {
     uses.methods.add(name);
     uses.readers.push(call);
-    return;
+    if (ts.isIdentifier(arg) || arg.text === "this") return;
+    return addScript(uses, arg, sandbox, true);
   }
   if (
     name !== "runInNewContext" ||
@@ -110,16 +108,26 @@ function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<t
     (sandbox && !sandboxArgument(sandbox))
   )
     return { what: "an unsupported vm call", at: call };
+  uses.methods.add(name);
+  sites.add(call);
+  return addScript(uses, arg, sandbox, false);
+}
+
+function addScript(
+  uses: Plan,
+  arg: ts.StringLiteralLike,
+  sandbox: ts.Expression | undefined,
+  reuse: boolean,
+): Unsupported | undefined {
   const script = sloppyScriptOrError(arg.text);
   if (!script || script === "error") return { what: "an invalid vm Script", at: arg };
-  const body = execution(script, sandbox);
+  const body = reuse ? contextExecution(script) : execution(script, sandbox);
+  // A direct global can also answer intrinsic names at runtime.
+  if (!body && reuse && /^[A-Za-z_$][\w$]*$/.test(arg.text)) return;
   if (!body) return { what: "an unsupported vm Script or sandbox binding", at: arg };
-  uses.methods.add(name);
   uses.scripts.push(script);
-  uses.bodies.add(
-    `if (arguments.length === ${call.arguments.length} && code === ${JSON.stringify(arg.text)}) { ${body} }`,
-  );
-  sites.add(call);
+  const arity = reuse ? "" : `arguments.length === ${sandbox ? 2 : 1} && `;
+  (reuse ? uses.reused : uses.bodies).add(`if (${arity}code === ${JSON.stringify(arg.text)}) { ${body} }`);
 }
 
 function callsIn(source: ts.SourceFile, imports: Methods, uses: Plan, requireName: string): number | Unsupported {
@@ -221,7 +229,15 @@ export function vmForRequires(sources: readonly ts.SourceFile[]) {
 }
 
 function planVm(files: ReadonlyMap<ts.SourceFile, VmFile>, requireName: string): Plan | Unsupported {
-  const uses: Plan = { count: 0, scripts: [], bodies: new Set(), methods: new Set(), readers: [], loaded: false };
+  const uses: Plan = {
+    count: 0,
+    scripts: [],
+    bodies: new Set(),
+    reused: new Set(),
+    methods: new Set(),
+    readers: [],
+    loaded: false,
+  };
   for (const [source, { names, members }] of files) {
     uses.loaded ||= [...names.values()].includes(LOADER_EXPORT);
     const methods = new Set<string>();

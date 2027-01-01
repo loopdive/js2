@@ -2,7 +2,7 @@
 id: 8405
 title: "The IR lowering writes neutral object operations: one emitter for WasmGC and linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

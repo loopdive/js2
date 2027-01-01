@@ -2,7 +2,7 @@
 id: 4016
 title: "standalone: String.prototype search-value methods refuse the spec's plain-ToString path"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

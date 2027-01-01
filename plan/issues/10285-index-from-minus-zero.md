@@ -2,7 +2,7 @@
 id: 10285
 title: "`indexOf` that starts at -0 answers -0"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 completed: 2026-12-28
 priority: critical

@@ -3,7 +3,7 @@ id: 7063
 title: "codegen: a module global read BEFORE a nested block that shadows it with `let`/`const` still reads the block's pre-hoisted slot (0) — `const b = f; { let f = 7 }` gives 0 (node 1); a closure built AFTER the block that reads the module global also returns 0 (#6994 leftovers)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: medium

@@ -2,7 +2,7 @@
 id: 4209
 title: "Census: how many currently-PASSING standalone tests pass only because a not-yet-implemented refusal throws TypeError? (decisive experiment: swap the refusal to RangeError)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-07
 priority: high
 horizon: m

@@ -3,7 +3,7 @@ id: 4537
 title: "merge_group gate admitted PR #4629 carrying a −42/−44 per-lane regression, then parked the two innocent PRs behind it — determine the admission hole"
 status: ready
 created: 2026-08-16
-sprint: current
+sprint: Backlog
 priority: high
 horizon: m
 feasibility: medium

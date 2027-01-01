@@ -2,7 +2,7 @@
 id: 9092
 title: "IR: `SRC[i] = text.charCodeAt(i)` sends every Math call of the program through the generic lookup"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

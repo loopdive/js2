@@ -2,7 +2,7 @@
 id: 5265
 title: "CI residual: a source change can regress `tests/issue-*.test.ts` files it does not touch, and NO required check runs them — 5 such regressions measured in one PR"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-01
 updated: 2026-09-01
 priority: high

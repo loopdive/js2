@@ -3,7 +3,7 @@ id: 4208
 title: "Operator abstract-ops are lowered from the STATIC type: ToNumber / ToPrimitive / Type() are skipped for string, wrapper and `{valueOf}` operands — 59 ES5 files, `1 === true` answers true"
 status: ready
 completed_slice: "S1, S2, the first S3/S7 OrdinaryToPrimitive slice, and S4 wrapper loose equality — 2026-08-13"
-sprint: current
+sprint: Backlog
 created: 2026-08-07
 updated: 2026-12-25
 priority: high

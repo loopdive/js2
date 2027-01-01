@@ -3,7 +3,7 @@ id: 4559
 title: "JS-HOST lane: Object MOP descriptor fidelity — 7 landed commits, host lane 0/101 → 68/101 (parked out of the standalone push)"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-12-25
 assignee: ttraenkler/es5-standalone-push

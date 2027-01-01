@@ -2,7 +2,7 @@
 id: 5127
 title: "diff-test262 #1222 wasm-unchanged noise filter is dead: baseline carries no wasm_sha, so every flake reads as a hard wasm-hash-changed regression"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-28
 updated: 2026-08-28
 priority: high

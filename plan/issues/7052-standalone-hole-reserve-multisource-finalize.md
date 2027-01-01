@@ -2,7 +2,7 @@
 id: 7052
 title: "standalone multi-source: a runtime-keyed store as the only array-hole trigger fails to compile — `dynamic array length fill requires a pre-reserved Hole global` (multi-source runs `emitVecAccessExports` after `fillVecLengthDynamicArms`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-17
 completed: 2026-10-17

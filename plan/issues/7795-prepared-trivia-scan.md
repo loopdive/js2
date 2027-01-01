@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7754, 7755]
-sprint: current
+sprint: 79
 ---
 
 # Scan proved whitespace and comments in Prepared standalone

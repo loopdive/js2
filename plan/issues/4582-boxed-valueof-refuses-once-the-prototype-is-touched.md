@@ -3,7 +3,7 @@ id: 4582
 title: "STANDALONE: `Object(true).valueOf()` works — until the module also mentions `Boolean.prototype`, which switches it onto the refusing reflective glue"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-20
 updated: 2026-12-25
 priority: high

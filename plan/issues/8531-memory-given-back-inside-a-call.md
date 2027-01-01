@@ -2,7 +2,7 @@
 id: 8531
 title: "Linear memory: give back inside a call what the passes of a loop allocated"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

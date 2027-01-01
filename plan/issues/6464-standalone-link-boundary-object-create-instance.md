@@ -4,7 +4,7 @@ title: "standalone: `Object.create(<value>.prototype)` produces a plain object, 
 status: done
 completed: 2026-09-13
 assignee: ttraenkler/dev-5383-s13
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 parent: 5383

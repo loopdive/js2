@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: modules
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES2015
 related: [8093, 8722, 8906]

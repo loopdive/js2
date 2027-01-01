@@ -2,7 +2,7 @@
 id: 8769
 title: "IR path: a function that returns a top-level string const or let stops at run time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

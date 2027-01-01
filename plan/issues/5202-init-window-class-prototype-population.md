@@ -4,7 +4,7 @@ title: Compiled class prototypes are empty during module init — the #5193 wind
 status: done
 assignee: ttraenkler/opus-dev-5202
 completed: 2026-08-29
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone-gap

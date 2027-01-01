@@ -10,7 +10,7 @@ horizon: s
 feasibility: easy
 task_type: bugfix
 area: ci
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 ---
 

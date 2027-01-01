@@ -20,6 +20,8 @@ import {
   Instance,
   int,
   IteratorObject,
+  type ListObject,
+  tuple,
   NONE,
   str,
   typeName,
@@ -45,6 +47,7 @@ export function suspensionType(run: Evaluator, name: string): ClassObject {
   if (!cls) {
     cls = new ClassObject(name, []);
     cls.slots = new Set(["__name__", "__qualname__"]);
+    cls.cells.set("__module__", str("builtins"));
     classes.set(name, cls);
     if (name === "traceback") cls.cells.set("__new__", tracebackNew(run, cls));
   }
@@ -59,9 +62,9 @@ export class Machine {
   private count = 0;
   private refused?: PythonCompileError;
   private handled: Raised[] = [];
-  /** Bound exit methods on the suspended frame's value stack. */
-  readonly exits: Value[] = [];
-  bareYield?: Node;
+  /** Active iterators and bound exit methods on the suspended value stack. */
+  readonly retained: Value[] = [];
+  standaloneYield?: Node;
   running = false;
   finished = false;
   delegate?: Value;
@@ -98,15 +101,29 @@ export class Machine {
     }
     return this.iterator(this.flavor);
   }
-  iterator(name: string): IteratorObject {
-    const obj = new IteratorObject(name, (at) => {
-      const result = this.advance(at, NONE);
-      return result.done ? undefined : result.value.value;
-    });
+  iterator(name: string, all?: (at: Node) => ListObject, freshTuple = false): IteratorObject {
+    let scratch: Value[] | undefined;
+    let borrowedTuple: Value | undefined;
+    const obj = new IteratorObject(
+      name,
+      (at, borrowed) => {
+        const result = this.advance(at, NONE);
+        if (result.done) return;
+        const item = result.value.value;
+        if (!borrowed || !freshTuple || item.kind !== "tuple") return item;
+        if (!scratch || scratch.length !== item.items.length) {
+          scratch = [...item.items];
+          borrowedTuple = tuple(scratch);
+        } else for (let i = 0; i < scratch.length; i++) scratch[i] = item.items[i]!;
+        return borrowedTuple;
+      },
+      undefined,
+      all,
+    );
     machines.set(obj, this);
     return obj;
   }
-  advance(at: Node, send: Value, error?: Raised): Output {
+  advance(at: Node, send: Value, error?: Raised, collect?: () => ListObject): Output {
     const { run, flavor } = this;
     const pos = this.progress.get("step");
     if (pos?.kind !== "int" || pos.value !== this.count)
@@ -128,7 +145,7 @@ export class Machine {
     }
     if (!this.started && send.kind !== "none" && !error)
       raise("TypeError", "can't send non-None value to a just-started " + flavor.replace("_", " "), at);
-    this.bareYield = undefined;
+    this.standaloneYield = undefined;
     this.running = true;
     const base = run.handled.length;
     run.handled.push(...this.handled);
@@ -143,7 +160,9 @@ export class Machine {
         this.initialThrow = error;
         error = undefined;
       }
-      const result = this.within(at, () => (error ? this.steps.throw(error) : this.steps.next(send)));
+      const result = this.within<Output>(at, () =>
+        collect ? { done: true, value: collect() } : error ? this.steps.throw(error) : this.steps.next(send),
+      );
       this.finished = !!result.done;
       return result;
     } catch (e) {

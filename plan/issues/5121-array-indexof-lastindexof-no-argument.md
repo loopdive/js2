@@ -2,7 +2,7 @@
 id: 5121
 title: "Array.prototype.indexOf()/lastIndexOf() with NO argument return 0, not -1 (same degraded-fallback collapse as #5095)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-28
 updated: 2026-12-25
 # S1 landed 2026-08-28; S2 (below) stays open, so this issue is NOT done.

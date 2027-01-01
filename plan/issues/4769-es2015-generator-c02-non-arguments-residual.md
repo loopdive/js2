@@ -14,7 +14,7 @@ area: codegen
 language_feature: generators
 es_edition: 2015
 goal: standalone-mode
-sprint: current
+sprint: 79
 related: [2864, 4444, 2175, 2906]
 loc-budget-allow:
   - src/codegen/generators-native.ts

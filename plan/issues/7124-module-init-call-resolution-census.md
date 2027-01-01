@@ -2,7 +2,7 @@
 id: 7124
 title: "IR: unmasked module-init census — where `call-resolution-unsupported` actually blocks test262 bodies"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 completed: 2026-10-22

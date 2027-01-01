@@ -2,7 +2,7 @@
 id: 6982
 title: "Native regime in a JS environment: Symbol.toPrimitive, indexOf(undefined), await-settled yield, import.meta.url"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-14
 updated: 2026-10-14
 completed: 2026-10-14

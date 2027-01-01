@@ -2,7 +2,7 @@
 id: 9457
 title: "Cold bars are blue on the left, warm bars red on the right"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

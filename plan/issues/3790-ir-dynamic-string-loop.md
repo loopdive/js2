@@ -3,7 +3,7 @@ id: 3790
 title: "IR dynamic method calls and numeric loop coercion"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-30
 updated: 2026-12-25
 priority: high

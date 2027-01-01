@@ -2,7 +2,7 @@
 id: 8921
 title: "CLI: `-o <dir>` fails with a stack trace when the directory does not exist"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: low

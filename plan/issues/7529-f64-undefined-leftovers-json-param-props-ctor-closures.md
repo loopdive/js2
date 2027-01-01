@@ -3,7 +3,7 @@ id: 7529
 title: "f64 `undefined` leftovers: JSON writes null, parameter properties, omitted constructor args, captured vars, template literals"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

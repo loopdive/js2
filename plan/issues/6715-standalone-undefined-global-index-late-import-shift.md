@@ -3,7 +3,7 @@ id: 6715
 title: "standalone: shift the cached undefined singleton global index after a late host import"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-28
 updated: 2026-12-25
 priority: high

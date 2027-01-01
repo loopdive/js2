@@ -2,7 +2,7 @@
 id: 3032
 title: "Lazy-first-resume generator thunks: stop running eager-buffer generator bodies at creation (unblocks #2141 S3 / #2626 classifier)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-04
 priority: high
 feasibility: hard

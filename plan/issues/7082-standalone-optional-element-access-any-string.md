@@ -2,7 +2,7 @@
 id: 7082
 title: "standalone: `s?.[i]` on an `any` string answers undefined — `__extern_get_idx` has no String exotic arm (hono `mergePath` builds `//book`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

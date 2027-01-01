@@ -2,7 +2,7 @@
 id: 7663
 title: "Prepared IR path: test rows that are red on main are brought in line with the compiler's node-checked behaviour"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-28
 updated: 2026-11-28
 completed: 2026-11-28

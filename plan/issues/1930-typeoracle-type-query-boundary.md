@@ -2,7 +2,7 @@
 id: 1930
 title: "TypeOracle — one type-query boundary between the TS checker and codegen (unblocks TS7, kills suppression heuristics)"
 status: ready
-sprint: current
+sprint: Backlog
 model: fable
 fable_role: spec
 created: 2026-06-10

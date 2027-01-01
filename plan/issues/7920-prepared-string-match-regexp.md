@@ -9,7 +9,7 @@ priority: high
 feasibility: high
 reasoning_effort: medium
 horizon: s
-sprint: current
+sprint: 79
 goal: acorn-dogfood
 parent: 7684
 related: [7700, 7783, 7826]

@@ -2,7 +2,7 @@
 id: 10395
 title: "Report Codex PRs that failed in the merge queue, and take them over after a week"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

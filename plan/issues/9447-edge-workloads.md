@@ -2,7 +2,7 @@
 id: 9447
 title: "Typical edge programs on Cloudflare Workers and Shopify Functions, measured against JavaScript"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

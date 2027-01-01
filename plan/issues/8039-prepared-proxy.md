@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7979, 8005, 7933, 7934]
 loc-budget-allow:
   # 2026-12-16 (#8039): the Proxy constructor's rows (`proxyRows`, in `collectionRows`' shape) sit beside the other

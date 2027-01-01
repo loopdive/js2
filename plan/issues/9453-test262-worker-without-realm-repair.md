@@ -11,7 +11,7 @@ feasibility: easy
 task_type: refactor
 area: ci
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [1153, 1957, 3426, 4758, 4762, 6492, 9306]
 ---
 

@@ -2,7 +2,7 @@
 id: 7667
 title: "Prepared IR path: a JSDoc annotation in a JavaScript source is not a static contract"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-29
 updated: 2026-11-29
 completed: 2026-11-29

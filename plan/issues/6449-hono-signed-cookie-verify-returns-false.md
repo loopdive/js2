@@ -2,7 +2,7 @@
 id: 6449
 title: "hono `getSignedCookie` answers `false` for a VALID signature — the eight remaining `cookie.test.ts` parse rows, now that signing itself is correct"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-10-05
 completed: 2026-10-05

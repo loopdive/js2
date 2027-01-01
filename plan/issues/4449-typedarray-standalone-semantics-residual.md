@@ -2,7 +2,7 @@
 id: 4449
 title: "standalone: TypedArray.prototype ES6 semantics residual (~556 non-reflection tests) — species protocol, detached-buffer checks, custom-ctor paths"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-09-01
 completed: 2026-09-01

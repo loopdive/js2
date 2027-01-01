@@ -2,7 +2,7 @@
 id: 8726
 title: "Prepared compile: the program input is copied twice and nobody writes to it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

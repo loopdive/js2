@@ -4,7 +4,7 @@ title: Keep Stylelint's dynamic imports inside its installed package in npm comp
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 feasibility: medium

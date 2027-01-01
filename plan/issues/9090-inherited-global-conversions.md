@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: global-object
 goal: npm-library-support
-sprint: current
+sprint: 79
 parent: 7586
 related: [7574, 8004, 8600]
 ---

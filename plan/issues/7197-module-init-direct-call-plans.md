@@ -3,7 +3,7 @@ id: 7197
 title: "IR: `<module-init>` direct calls to same-source functions withdraw after the claim — plan them in the lowering projection"
 status: done
 completed: 2026-10-29
-sprint: current
+sprint: 79
 created: 2026-10-29
 updated: 2026-10-29
 priority: high

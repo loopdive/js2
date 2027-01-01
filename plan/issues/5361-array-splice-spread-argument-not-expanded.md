@@ -2,7 +2,7 @@
 id: 5361
 title: "Array.prototype.splice inserts a SPREAD argument as one element instead of expanding it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

@@ -8,7 +8,8 @@ import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic } from "../core/types.js";
+import { IDENTITY_SLOT } from "../core/sealed-header.js";
+import { type IrClassFieldDescriptor, irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
@@ -52,7 +53,7 @@ import {
 } from "./sealed-members.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
+import { emptyContent, instanceOf, intoContent, isInstance, newStruct } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
 function initialContent(
@@ -117,8 +118,9 @@ export function allocateSealedInstance(
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const own = new Map([...given].map(([key, content]) => [propertySlot(key), content]));
-  const contents = shape.fields.map(({ name, type }) => own.get(name) ?? builder.emitClassGet(model, name, type));
-  return builder.emitBox(builder.emitClassNew(shape, contents, site.isTemporary), irDynamic());
+  const copied = ({ name, type }: IrClassFieldDescriptor) => own.get(name) ?? builder.emitClassGet(model, name, type);
+  const [prototype, ...contents] = shape.fields.filter(({ name }) => name !== IDENTITY_SLOT).map(copied);
+  return builder.emitBox(newStruct(builder, shape, prototype!, contents, site.isTemporary), irDynamic());
 }
 
 /** An instance with what it finds on `prototype`. */
@@ -130,10 +132,8 @@ function firstInstance(
 ): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots].map(([key, slot]) => given.get(key) ?? initialContent(builder, slot, inherited));
-  return builder.emitBox(
-    builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents], isTemporary),
-    irDynamic(),
-  );
+  const made = newStruct(builder, shape, builder.emitCoerceToExternref(prototype), contents, isTemporary);
+  return builder.emitBox(made, irDynamic());
 }
 
 /** (#9530) Gives the fields of a class their first values on the object `readThis` gives. */
@@ -190,7 +190,8 @@ export interface SealedSites {
   isInt32(expr: ts.Expression): boolean;
   /**
    * Whether only the dynamic value fits a local that starts with a value of one proven type: it gets another type later,
-   * or it is a string that is stored again, for which there is no slot.
+   * or it is a string that is stored again, for which there is no slot. A missing element of a number vector is no other
+   * type where the local only holds numbers.
    */
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
@@ -229,6 +230,8 @@ export function sealedSites(
   bodies: SealedBodies,
   /** Whether the console asks for a view of the structs that it prints. */
   showsStructs: boolean,
+  /** (#11011) Every value of the local is a number. Its uses cannot tell a missing element of a number vector from NaN. */
+  onlyHoldsNumbers: (local: ts.VariableDeclaration) => boolean,
 ): SealedSites {
   const { accesses, choices, constructions, arrays } = facts;
   const memberOf = (access: SealedAccess) => new SealedMember(access, shapes, homes, bodies);
@@ -324,11 +327,17 @@ export function sealedSites(
       return kind === "int32" && nullable === "never";
     },
     changesType(local) {
+      if (onlyHoldsNumbers(local)) return false;
       const first = local.initializer && primitiveOf(facts.typeOf(local.initializer));
       if (first === "string") return declarationBindingWritten(local);
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
-    localStorage: (local) => localStorage(local, facts, shapes),
+    localStorage(local) {
+      const storage = localStorage(local, facts, shapes);
+      // Only the slot that also holds `undefined` is given up: an int32 slot stays one.
+      const isNumber = storage?.kind === "optional-f64" && ts.isVariableDeclaration(local) && onlyHoldsNumbers(local);
+      return isNumber ? undefined : storage;
+    },
     storageAfterDefault: (parameter) => passedStorage(facts.typeOfLocal(parameter), shapes),
     joinStorage: (expr) => joinStorage(expr, facts, shapes),
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),

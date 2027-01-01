@@ -6,7 +6,7 @@ assignee: ttraenkler/claude-es5-standalone
 updated: 2026-12-25
 loc-budget-allow:
   - src/codegen/expressions/identifiers.ts
-sprint: current
+sprint: Backlog
 created: 2026-07-01
 priority: medium
 horizon: l

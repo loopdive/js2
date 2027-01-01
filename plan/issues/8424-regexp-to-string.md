@@ -2,7 +2,7 @@
 id: 8424
 title: "RegExp.prototype.toString and the conversion of a RegExp"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

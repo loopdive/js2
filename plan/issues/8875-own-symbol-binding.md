@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 language_feature: symbols
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7934, 7980, 8037]
 ---

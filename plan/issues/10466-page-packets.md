@@ -3,7 +3,7 @@ id: 10466
 title: "Read page errors and callback arguments without loading the iterator runtime"
 status: done
 completed: 2026-12-29
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-29
 priority: high

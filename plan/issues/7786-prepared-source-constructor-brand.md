@@ -8,7 +8,7 @@ updated: 2026-12-25
 priority: high
 feasibility: easy
 horizon: s
-sprint: current
+sprint: 79
 goal: performance
 parent: 7682
 related: [7354, 7557, 7560, 7688]

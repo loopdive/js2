@@ -2,7 +2,7 @@
 id: 6467
 title: "#2747 multi-level `__proto__` for-in drops the grandparent's keys, and #2836's two vec round-trip cases are red — both on main, neither a boundary artifact"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 requested_by: ttraenkler/sendev-6438

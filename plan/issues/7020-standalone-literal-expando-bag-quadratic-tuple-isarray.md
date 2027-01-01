@@ -2,7 +2,7 @@
 id: 7020
 title: "standalone: cookie's 63,528-test stringify file times out — expando writes on closed object literals (`positive.not = {…}` in every expect()) land in the slotless `$ClosurePropEntry` registry, a never-pruned list walked by `ref.eq` (≈60% of runtime, quadratic); and once it runs, `Array.isArray` is false for tuple-typed rows read through `any`, so `it.each(Array<[string,string,string]>)` passes the whole tuple as `%s`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-16
 updated: 2026-10-18
 completed: 2026-10-18

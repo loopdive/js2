@@ -2,7 +2,17 @@
 //
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
@@ -276,6 +286,8 @@ export async function buildCommand(
 
 interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "callWeights"> {
   readonly train: (...run: Parameters<Train>) => ReturnType<Train> | Promise<ReturnType<Train>>;
+  /** Opt into transient LLVM files. Observe each link input here instead of reading or changing sources in train. */
+  readonly onImmutableInput?: (name: string, data: string | Uint8Array) => void | Promise<void>;
   /** 32 MB if it is left out. */
   readonly maxTrainingBodyBytes?: number;
   /** All processors but one if it is left out. */
@@ -300,7 +312,8 @@ export async function buildTrainedExecutable(
   main: ProgramMain = COMMAND,
 ) {
   const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
-  const { train, control, trainingObjects, controlObjects, profileObjects, onProfileObjects } = options;
+  const { train, control, trainingObjects, controlObjects, profileObjects, onProfileObjects, onImmutableInput } =
+    options;
   if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
@@ -318,7 +331,11 @@ export async function buildTrainedExecutable(
   try {
     if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
     const limit = Math.min(jobs, availableParallelism());
-    const link = profileLinker(chosen, flags, build.inputs(), linkFiles, limit);
+    const inputs = onImmutableInput ? new Map<string, string>() : undefined;
+    const files = build.inputs(false, inputs);
+    if (onImmutableInput)
+      for (const file of files) await onImmutableInput(basename(file), inputs?.get(file) ?? readFileSync(file));
+    const link = profileLinker(chosen, flags, files, linkFiles, limit, inputs);
     const stage = trainingStages(chosen, folder);
     const names = trainingObjects || profileObjects ? stableProfileNames : [];
     await link(stage.program, stage.generate, { phase: "generate", names, objects: trainingObjects });
@@ -372,19 +389,15 @@ function checkOutput(output: string) {
     );
 }
 
+/** Both the command and training drivers must make the same target choices. */
+function targetOptions({ cpu = "native", compiler = process.env.CC?.trim(), optimize = true }: NativeOptions) {
+  return { cpu, wanted: compiler, optimize };
+}
+
 function prepare(program: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
   const binary = withMemoryImage(program);
-  const {
-    cpu = "native",
-    compiler: wanted = process.env.CC?.trim(),
-    webgpu,
-    library,
-    objects,
-    train,
-    profile,
-    maxTrainingBodyBytes: budget,
-    optimize = true,
-  } = options;
+  const { cpu, wanted, optimize } = targetOptions(options);
+  const { webgpu, library, objects, train, profile, maxTrainingBodyBytes: budget } = options;
 
   if (profile && train) throw new NativeBuildError("choose either automatic training or a manual profile");
   const conflict = profileConflict(profile, [output], optimize);
@@ -422,11 +435,8 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
     folder,
     linkFiles,
     unfinished,
-    runtime() {
-      return compileRuntime(tool, runtime, parts["runtime.c"]);
-    },
-    inputs(parallel = false) {
-      // Training and profile use both require the original LLVM and C sources.
+    runtime: () => compileRuntime(tool, runtime, parts["runtime.c"]),
+    inputs(parallel = false, deferred?: Map<string, string>) {
       const cache = !train && !profile && objects ? llvmObjectStore(objects, tool) : undefined;
       return Object.entries(parts).map(([name, text]) => {
         const source = join(folder, name);
@@ -436,9 +446,10 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
           writeFileSync(source, text);
           const object = source + ".o";
           run(compiler, [...flags, "-O0", "-c", source, "-o", object]);
+          if (deferred) unlinkSync(source);
           return object;
         }
-        return nativeInput(source, name, text, cache);
+        return nativeInput(source, text, cache, deferred);
       });
     },
     link(files: string[]) {
@@ -456,12 +467,14 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
 }
 
 /** The runtime depends on system headers. Only LLVM files are self-contained. */
-function nativeInput(source: string, name: string, text: string, cache?: LlvmObjects): string {
-  if (!cache || !name.endsWith(".ll")) {
-    writeFileSync(source, text);
+function nativeInput(source: string, text: string, cache?: LlvmObjects, deferred?: Map<string, string>): string {
+  const llvm = source.endsWith(".ll");
+  if (!cache || !llvm) {
+    if (llvm && deferred) deferred.set(source, text);
+    else writeFileSync(source, text);
     return source;
   }
-  const task = llvmTask(cache, source, name, text);
+  const task = llvmTask(cache, source, basename(source), text);
   if (task) {
     writeFileSync(source, text);
     run(cache.tool.compiler, task.args);
@@ -472,18 +485,12 @@ function nativeInput(source: string, name: string, text: string, cache?: LlvmObj
 function executable(
   program: Uint8Array,
   output: string,
-  {
-    cpu = "native",
-    compiler: wanted = process.env.CC?.trim(),
-    webgpu,
-    library,
-    onLibrary,
-    objects,
-    optimize = true,
-  }: NativeOptions = {},
-  main: ProgramMain = COMMAND,
+  options: NativeOptions,
+  main: ProgramMain,
   answer?: DriverAnswer,
 ) {
+  const { cpu, wanted, optimize } = targetOptions(options);
+  const { webgpu, library, onLibrary, objects } = options;
   const binary = withMemoryImage(program);
   checkOutput(output);
   const { compiler, system, invocation } = nativeToolchain(
@@ -535,7 +542,7 @@ function executable(
         ...(linked ? [WITHOUT_UNUSED] : []),
       ];
       const written = (texts: Record<string, string>, into: string) =>
-        Object.entries(texts).map(([name, text]) => nativeInput(join(into, name), name, text));
+        Object.entries(texts).map(([name, text]) => nativeInput(join(into, name), text));
       const inputs = compiled ?? [...written(sources(), folder), ...written(linked?.sources() ?? {}, libraryFolder)];
       inputs.push(...(library?.link ?? []));
       runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);

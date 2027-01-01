@@ -4,7 +4,7 @@ title: Run find-up against the pinned npm manifests in private Node storage
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

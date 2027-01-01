@@ -2,7 +2,7 @@
 id: 8485
 title: "ToInt32 converts in hardware below 2^63, and a bitwise operand keeps the sum around it in i32"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

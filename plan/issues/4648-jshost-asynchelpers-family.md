@@ -20,7 +20,7 @@ func-budget-allow:
   - src/codegen/expressions/identifiers.ts::compileIdentifierCore
   - src/codegen/index.ts::generateModule
   - src/codegen/index.ts::generateMultiModule
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-12-25
 priority: high

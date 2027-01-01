@@ -11,7 +11,7 @@ feasibility: medium
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8459]
 related: [3231, 1433, 7933, 8071]
 assignee: "ttraenkler/explicit-resource-management"

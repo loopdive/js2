@@ -1,7 +1,7 @@
 ---
 id: 7164
 title: "Native-first and standalone: growing an externref vec via `length =` fills the new slots with null instead of holes"
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 task_type: bugfix

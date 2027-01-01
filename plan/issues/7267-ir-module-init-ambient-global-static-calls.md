@@ -3,7 +3,7 @@ id: 7267
 title: "IR: ambient global object statics (`Object`, `String`, `Date`, `JSON`, `Reflect`, `Function`, `Array`) refused as `expr-ident-not-in-scope` — slice 1: `JSON.parse(<string>)`"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

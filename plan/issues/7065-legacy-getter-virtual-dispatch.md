@@ -3,7 +3,7 @@ id: 7065
 title: "codegen (legacy lane): a getter read on a base-typed receiver is statically bound to the declared class's accessor, skipping the subclass override — `a.g` with `a: A` holding a `B` returns A's value (100 instead of 200); the IR half was refused by #7000, the direct path still miscompiles"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-12-25
 priority: medium

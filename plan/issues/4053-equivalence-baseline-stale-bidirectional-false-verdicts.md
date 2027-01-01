@@ -2,7 +2,7 @@
 id: 4053
 title: "`scripts/equivalence-baseline.json` is stale and produces bidirectional false verdicts — needs a `--update` ratchet"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

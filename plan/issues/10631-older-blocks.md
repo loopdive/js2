@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: backend
-sprint: current
+sprint: 79
 goal: performance
 related: [9441, 10191, 10598]
 assignee: "codex/astra-old-blocks"

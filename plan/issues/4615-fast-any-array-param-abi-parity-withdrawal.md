@@ -2,7 +2,7 @@
 id: 4615
 title: "fast-mode `any[]` param: the IR resolves a different vec/result ABI than legacy → abi-signature-parity withdrawal (was a silently-shipped ABI divergence pre-#3536)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-22
 priority: medium
 horizon: m

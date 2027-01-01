@@ -4,7 +4,7 @@ title: "`.apply(thisArg)` DROPS the receiver — no `this`-binding thunk is emit
 status: wont-fix
 # 2026-08-16 lead sweep: PHANTOM DUPLICATE of #4025 (identical defect), which
 # is `done` since 2026-08-04. Do not dispatch.
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-08-07
 # assignee cleared 2026-08-07 (W22): `ttraenkler/claude-harvest` is a dead lane

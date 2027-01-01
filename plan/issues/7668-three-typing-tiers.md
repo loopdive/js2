@@ -2,7 +2,7 @@
 id: 7668
 title: "Prepared IR path: three typing tiers (proven, guessed with a guard, dynamic) instead of refusing"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-29
 updated: 2026-11-29
 priority: critical

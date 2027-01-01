@@ -2,7 +2,7 @@
 id: 5350
 title: "ES2015 standalone super property access — r1: class [[HomeObject]] read, dynamic-key base-before-key, extends null, uninitialised this, object-literal super calls"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-05
 updated: 2026-12-25
 priority: high

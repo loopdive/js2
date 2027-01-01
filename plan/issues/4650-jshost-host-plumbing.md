@@ -2,7 +2,7 @@
 id: 4650
 title: "js-host: host-plumbing harness self-tests — fnGlobalObject, detachArrayBuffer, testTypedArray"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

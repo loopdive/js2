@@ -2,7 +2,7 @@
 id: 7497
 title: "Standalone: String(n) on a wide BigInt narrowed by typeof drops the upper limbs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

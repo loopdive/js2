@@ -3,7 +3,7 @@ id: 7282
 title: "IR module-init: small sole-blocker families (operand coercion, RegExp constructor, call resolution)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: medium

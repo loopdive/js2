@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: class-static-blocks
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [8336, 8458]
 related: [7446, 8329, 8385]

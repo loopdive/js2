@@ -2,7 +2,7 @@
 id: 3021
 title: "spec gap: class elements — static/private field & method placement residual (~1,522 default-lane fails)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-03
 updated: 2026-07-05
 priority: high

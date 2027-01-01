@@ -3,7 +3,7 @@ id: 6853
 title: "Redux combineReducers 13/16: a TS `state: number` param receiving undefined reads NaN, and a method's `return undefined` in a `number | undefined` slot reads NaN"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-12-25
 priority: medium

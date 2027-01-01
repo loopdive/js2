@@ -114,6 +114,7 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
+  readonly collectionKeys = new Cell(this.growth);
   readonly #runningThen: { elements: Cell; object: AbstractObject }[] = [];
   readonly leadingKeys: LeadingKeys;
   readonly #cells = new Map<object, Map<string, Cell>>();

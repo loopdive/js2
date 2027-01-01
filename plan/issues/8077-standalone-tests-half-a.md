@@ -13,7 +13,7 @@ task_type: refactor
 area: tests
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [8081, 8082]
 assignee: "ttraenkler/claude-js-host-tests-a"

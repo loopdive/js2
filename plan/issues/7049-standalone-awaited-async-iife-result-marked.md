@@ -2,7 +2,7 @@
 id: 7049
 title: "standalone: awaited async results never arrive in marked's async Hooks tests (`await marked.parse(…)` → null; 15 of 30) and a minimal `out = await Promise.resolve('v')` never resumes after `__drain_microtasks`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-17
 updated: 2026-10-17
 priority: medium

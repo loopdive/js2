@@ -2,7 +2,7 @@
 id: 9315
 title: "lockdown and harden: freeze the built-ins when the program says so, and any object with all it leads to"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

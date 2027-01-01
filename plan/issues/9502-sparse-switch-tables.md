@@ -2,7 +2,7 @@
 id: 9502
 title: "Prepared path: a switch over integers that lie far apart asks tables instead of every case"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

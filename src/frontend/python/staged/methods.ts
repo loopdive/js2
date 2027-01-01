@@ -72,6 +72,10 @@ function textCodec(method: "encode" | "decode"): Signature<MethodOf<Value>> {
 }
 
 const TEXT: TextMethods = {
+  __eq__: takes(1, (run, self, [other]) => {
+    const value = other?.kind === "instance" ? other.strValue : other;
+    return value?.kind === "str" ? bool(self.value === value.value) : run.builtins.get("NotImplemented")!;
+  }),
   ...Object.fromEntries(
     CASE_METHODS.map((name) => [
       name,
@@ -349,5 +353,6 @@ export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Valu
     checkArguments(name, signature, args, at);
     return signature.call(run, self, args.values, at, args.keywords);
   };
-  return { kind: "builtin", name, call, self };
+  const doc = name === "__next__" && self.kind === "iterator" ? "Implement next(self)." : undefined;
+  return { kind: "builtin", name, call, self, doc };
 }

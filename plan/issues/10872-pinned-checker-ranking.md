@@ -3,7 +3,7 @@ id: 10872
 title: Pin one verified TypeScript field ranking across compiler comparisons
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

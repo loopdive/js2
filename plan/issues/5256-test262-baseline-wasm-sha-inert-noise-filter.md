@@ -2,7 +2,7 @@
 id: 5256
 slug: test262-baseline-wasm-sha-inert-noise-filter
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: s
 goal: ci-infra

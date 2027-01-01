@@ -2,7 +2,7 @@
 id: 7079
 title: "standalone: `atob` / `btoa` are retained as `env.atob` / `env.btoa` host imports — every module that reaches hono `utils/encode` is not instantiable"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

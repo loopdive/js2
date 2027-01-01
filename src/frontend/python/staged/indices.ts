@@ -5,7 +5,7 @@ import type { Node } from "../syntax.js";
 import { deprecate } from "./standard/warnings.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { int, type Slice, typeName, type Value } from "./values.js";
+import { int, str, type Slice, typeName, type Value } from "./values.js";
 
 type Text = Extract<Value, { kind: "str" }>;
 const indexed = new WeakMap<Text, string | readonly string[]>();
@@ -99,9 +99,9 @@ export function position(index: Value, length: number, what: string, at: Node): 
   }
   const wanted = Number(index.value);
   const place = wanted < 0 ? wanted + length : wanted;
-  return place >= 0 && place < length
-    ? place
-    : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
+  if (place >= 0 && place < length) return place;
+  const message = what === "byte" ? "index out of range" : what + " index out of range";
+  return raise("IndexError", message, at, [str(message)]);
 }
 
 /** slice.indices() and range slicing keep arbitrary precision and convert the step first. */

@@ -2,7 +2,7 @@
 id: 6624
 title: "standalone: `Object.isExtensible(<provider-owned value>)` answers `false` across the wasm<->wasm link boundary (class object AND instance), blocking every `built-ins/Temporal/*/builtin.js` first assertion"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

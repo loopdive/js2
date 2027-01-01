@@ -2,7 +2,7 @@
 id: 7360
 title: "`x ?? 7` with `x: number | undefined` returns NaN for `undefined` on the ordinary pipeline"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-17
 updated: 2026-11-19
 completed: 2026-11-19

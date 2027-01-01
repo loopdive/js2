@@ -3,7 +3,7 @@ id: 5137
 title: "ES2015 standalone DataView setter undefined result carrier"
 status: done
 pr: 5274
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-30
 completed: 2026-08-30

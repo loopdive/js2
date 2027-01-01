@@ -2,7 +2,7 @@
 id: 10103
 title: "Python that js2 cannot compile runs in CPython's interpreter, and the compiler says so"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

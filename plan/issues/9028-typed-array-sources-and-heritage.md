@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8120, 8168, 8441, 8593, 8653, 8692]
 ---
 

@@ -3,7 +3,7 @@ id: 6998
 title: "standalone: AnyValue→f64 tag dispatch in `coerceType` falls string (tag 5) and object (tag 6) payloads through to `f64val` (= 0) instead of ToNumber — `(a as string|number) * 2` with `"9"` gives 0, `"abc"` gives 0 instead of NaN, `a < 10` with `"90"` is true"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

@@ -2,7 +2,7 @@
 id: 5332
 title: "REGRESSION on main: `export default <identifier>;` in a multi-file project fails to compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

@@ -14,7 +14,7 @@ task_type: refactor
 area: codegen, testing
 language_feature: host-capabilities
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [5385]
 related: [3469, 4397, 4398, 6671]

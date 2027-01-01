@@ -2,7 +2,7 @@
 id: 7465
 title: "Array HOF callback `arguments` extras are null instead of the index when `__box_number` is registered after the call site"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

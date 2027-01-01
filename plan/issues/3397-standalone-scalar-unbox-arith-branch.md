@@ -2,7 +2,7 @@
 id: 3397
 title: "standalone: boxed value used directly in scalar op (f64.ne/i32 cmp/ref.is_null) without unbox — invalid Wasm (~27 tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-18
 updated: 2026-07-18
 priority: medium

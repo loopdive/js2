@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: compiler-internals
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9997, 10839]
 ---
 

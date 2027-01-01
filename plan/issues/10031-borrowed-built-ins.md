@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: function-call
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10031 — Call a built-in method held in a variable directly

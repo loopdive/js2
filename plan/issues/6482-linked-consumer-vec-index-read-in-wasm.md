@@ -2,7 +2,7 @@
 id: 6482
 title: "Linked test262 harness: a provider reading a consumer array by index is lowered in-wasm and misses the consumer's vec type"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-15
 updated: 2026-12-25
 priority: medium

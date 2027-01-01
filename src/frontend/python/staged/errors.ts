@@ -20,8 +20,8 @@ export class Raised extends Error {
   }
 }
 
-export function raise(exception: string, text: string, at: Node): never {
-  throw new Raised(exception, text, at);
+export function raise(exception: string, text: string, at: Node, args?: readonly Value[]): never {
+  throw new Raised(exception, text, at, undefined, args);
 }
 
 /** What only a pass of `loop` sets is used behind it: evaluated again, the first pass has to run ahead of the loop. */

@@ -2,7 +2,7 @@
 id: 9268
 title: "IR: a function that stores an element plus a number into its parameter aborts at run time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -3,7 +3,7 @@ id: 6640
 title: "standalone: `class S extends <linked-provider class>` has NO real inheritance at all — no super()-threaded construction, no inherited method dispatch, no instanceof — root-causing the PlainDate/PlainDateTime `compare` use-internal-slots pair"
 status: done
 completed: 2026-09-19
-sprint: current
+sprint: 79
 priority: high
 horizon: xl
 feasibility: hard

@@ -2,7 +2,7 @@
 id: 9108
 title: "IR path: SpeciesConstructor reads @@species by readProxySpecies instead of an inline copy"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: low

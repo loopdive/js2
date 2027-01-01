@@ -2,7 +2,7 @@
 id: 4158
 title: "Reference-layer abrupt completions never fire — GetValue/PutValue/ToObject on an undefined or unresolvable base returns null instead of throwing (138 ES5+untagged)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-04
 updated: 2026-08-04
 priority: high

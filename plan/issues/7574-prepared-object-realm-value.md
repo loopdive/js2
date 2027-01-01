@@ -3,7 +3,7 @@ id: 7574
 title: "Prepared path: `Object` as a realm value (the constructor, `Object.prototype`, `Object(v)` / `new Object(v)`)"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 priority: high

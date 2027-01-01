@@ -2,7 +2,7 @@
 id: 7447
 title: "test262 runner: a Wasm trap counts as the expected throw of a runtime-negative row (standalone and JS-environment lanes)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-21
 updated: 2026-11-21
 priority: high

@@ -2,7 +2,7 @@
 id: 6508
 title: "#6504 Defect A split: the four residual rows are THREE unrelated defects, none of them the call-argument await erasure"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-18
 updated: 2026-09-18
 priority: medium

@@ -2,7 +2,7 @@
 id: 9186
 title: "Node's own library runs as a compiled library"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 completed: 2026-12-25
 priority: medium

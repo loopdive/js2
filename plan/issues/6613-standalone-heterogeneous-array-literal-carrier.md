@@ -3,7 +3,7 @@ id: 6613
 title: "standalone: a heterogeneous array literal traps at CONSTRUCTION — element zero's closed struct carrier is guard-cast onto a string/number/boolean/vec sibling, and `ref.as_non_null` on the null answer dereferences a null pointer"
 status: done
 completed: 2026-09-15
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

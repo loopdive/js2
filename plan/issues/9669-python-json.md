@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [9491, 9651, 9657]
 loc-budget-allow:
   # 2026-12-26: dryRun needs the private body and allocation sites of the builder.

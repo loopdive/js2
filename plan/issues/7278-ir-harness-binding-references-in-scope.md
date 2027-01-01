@@ -3,7 +3,7 @@ id: 7278
 title: "IR: harness-defined bindings referenced from harness functions and test bodies (`expr-ident-not-in-scope`)"
 status: wont-fix
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

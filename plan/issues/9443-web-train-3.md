@@ -2,7 +2,7 @@
 id: 9443
 title: "Land quick builds, smaller programs on compiled libraries and Intl together (train 3)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

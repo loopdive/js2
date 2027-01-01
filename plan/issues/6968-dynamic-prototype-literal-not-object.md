@@ -3,7 +3,7 @@ id: 6968
 title: "standalone: `<non-fnctor expr>.prototype = { … }` (closure returned from a call / member-held `Class.create()` ctor) stores a CLOSED-struct literal; the native construct driver's `__object_create(proto)` then seeds `$proto = null` → instances get `%Object.prototype%` (Octane raytrace `Flog.RT.Color.prototype = {…}`)"
 status: done
 completed: 2026-10-11
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: s

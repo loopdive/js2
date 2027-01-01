@@ -3,7 +3,7 @@ id: 3749
 title: "for...in over an array element throws 'dereferencing a null pointer' when the array holds object literals of DIFFERENT shapes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-12-25
 priority: high

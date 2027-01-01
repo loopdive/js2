@@ -2,7 +2,7 @@
 id: 7286
 title: "IR: `string + <dynamic>` concatenation — measured: only `$DONE`, blocked behind #7284"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

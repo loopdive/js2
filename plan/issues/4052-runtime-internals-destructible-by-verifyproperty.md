@@ -2,7 +2,7 @@
 id: 4052
 title: "`src/runtime.ts` internals are destructible by test262's own harness — `verifyProperty` deletes realm intrinsics and call-time method resolution breaks for the rest of the worker"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

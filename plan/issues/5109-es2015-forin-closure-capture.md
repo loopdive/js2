@@ -2,7 +2,7 @@
 id: 5109
 title: "ES2015 standalone for-in let closures retain each iteration's key"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 priority: high

@@ -13,7 +13,7 @@ task_type: bugfix
 area: codegen
 language_feature: generators
 goal: spec-completeness
-sprint: current
+sprint: 79
 horizon: l
 loc-budget-allow:
   - src/codegen/destructuring-params.ts

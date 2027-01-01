@@ -13,7 +13,7 @@ task_type: feature
 area: website
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [9898, 9890, 9886]
 related: [9877, 9550]
 ---

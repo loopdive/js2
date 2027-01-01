@@ -3,7 +3,7 @@ id: 6642
 title: "standalone: a BigInt value does not survive a consumer↔provider link (typeof/===/Object.is/String/arithmetic all answer as if it were not a BigInt)"
 status: done
 assignee: ttraenkler/senior-dev-s62
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

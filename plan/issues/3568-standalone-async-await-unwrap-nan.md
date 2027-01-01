@@ -2,7 +2,7 @@
 id: 3568
 title: "standalone/wasi: await of a sync-fulfilled local promise unwraps to NaN (async-carrier regression, #2865 guard red)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-24
 priority: medium
 horizon: m

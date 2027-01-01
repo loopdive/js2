@@ -3,7 +3,7 @@ id: 6632
 title: "standalone: a `T | undefined` slot (class field / dynamic member-get read) resurrects as `null`, not `undefined`, in two codegen sites"
 status: done
 assignee: ttraenkler/sendev-s46
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

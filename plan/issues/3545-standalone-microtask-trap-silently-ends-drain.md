@@ -2,7 +2,7 @@
 id: 3545
 title: "Standalone: an uncaught trap inside a microtask job silently ends __drain_microtasks — async scoring INTEGRITY defect"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: m
 feasibility: hard

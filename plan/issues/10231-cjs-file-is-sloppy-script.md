@@ -11,7 +11,7 @@ task_type: bug
 area: compiler
 language_feature: commonjs
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 ---
 
 # #10231 — `.cjs` files and sloppy mode

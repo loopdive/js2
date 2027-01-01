@@ -2,7 +2,7 @@
 id: 10728
 title: "A command exchanges texts with its host as blocks"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

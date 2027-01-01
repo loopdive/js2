@@ -2,7 +2,7 @@
 id: 10370
 title: "Keep constant Boolean fields in wide record constructor fills"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

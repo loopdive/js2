@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-25
 pr: 4423
 assignee: ttraenkler/codex-es5-array-cluster
-sprint: current
+sprint: 79
 created: 2026-08-12
 updated: 2026-12-25
 priority: high

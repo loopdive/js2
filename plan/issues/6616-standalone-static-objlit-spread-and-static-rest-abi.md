@@ -2,7 +2,7 @@
 id: 6616
 title: "A spread call into a STATIC or OBJECT-LITERAL method bound the spread source as one argument — and a static `...rest` formal arrived null"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 feasibility: hard

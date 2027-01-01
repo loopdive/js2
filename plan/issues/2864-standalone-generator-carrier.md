@@ -12,7 +12,7 @@ reasoning_effort: max
 task_type: feature
 area: codegen
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: xl
 related: [2860, 680, 2865]
 umbrella: 2860

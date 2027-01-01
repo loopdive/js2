@@ -3,7 +3,7 @@ id: 9889
 title: "Reuse bound module object values across Prepared functions"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

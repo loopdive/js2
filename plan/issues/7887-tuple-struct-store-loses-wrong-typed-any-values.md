@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 depends_on: [7862]
 related: [7862, 7871, 7877]
 ---

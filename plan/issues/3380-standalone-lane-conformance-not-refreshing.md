@@ -2,7 +2,7 @@
 id: 3380
 title: "Standalone-lane test262 dashboard number appears frozen — promote-pipeline fragility + single-scalar visibility gap masks real churn (not a cache/skip bug)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-17
 priority: high
 horizon: m

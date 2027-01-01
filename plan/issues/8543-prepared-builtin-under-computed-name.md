@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: built-in-functions
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 depends_on: [8511]
 related: [7557, 8501]
 ---

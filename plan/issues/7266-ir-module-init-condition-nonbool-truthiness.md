@@ -3,7 +3,7 @@ id: 7266
 title: "IR module-init: admit truthiness tests of non-boolean module values"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

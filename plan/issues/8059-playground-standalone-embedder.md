@@ -13,7 +13,7 @@ task_type: refactor
 area: website, tests
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [8061, 8062, 8063, 4035, 5384, 3469]
 ---

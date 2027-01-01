@@ -2,7 +2,7 @@
 id: 10924
 title: Verify every TypeScript checker diagnostic outside the timed interval
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 language_feature: private-names
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [8385, 8458, 8468]
 ---

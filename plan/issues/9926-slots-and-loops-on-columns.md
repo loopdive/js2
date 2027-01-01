@@ -3,7 +3,7 @@ id: 9926
 title: "The passes on slots and loops change a function in its columns"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

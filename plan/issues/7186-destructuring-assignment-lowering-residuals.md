@@ -3,7 +3,7 @@ id: 7186
 title: "Destructuring-assignment lowering residuals: pattern defaults, TS wrapper targets, tuple rest"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-28
 updated: 2026-12-25
 priority: medium

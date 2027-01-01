@@ -2,7 +2,7 @@
 id: 10755
 title: "Numbers with few decimals become text without the general algorithm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

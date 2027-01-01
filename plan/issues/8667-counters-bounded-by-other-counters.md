@@ -2,7 +2,7 @@
 id: 8667
 title: "Loop counters whose start, step or bound is another counter are stored as integers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

@@ -3,7 +3,7 @@ id: 10473
 title: Use an existing string key directly in shared ordinary writes
 status: done
 completed: 2026-12-29
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-29
 assignee: ttraenkler/codex

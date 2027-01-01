@@ -2,7 +2,7 @@
 id: 5227
 title: "Temporal provider artifact cache is not invalidated by compiler changes — a stale artifact silently reproduces old bugs after a codegen fix"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: s
 goal: dogfood

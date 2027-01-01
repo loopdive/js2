@@ -2,7 +2,7 @@
 id: 4561
 title: "STANDALONE: `break` inside a `for-in` body is a NO-OP — the loop runs to completion and statements after the break execute"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-19
 updated: 2026-08-19
 completed: 2026-08-19

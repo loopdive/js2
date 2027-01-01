@@ -4,7 +4,7 @@ title: "IR: `x.hasOwnProperty(k)` / `x.propertyIsEnumerable(k)` on any dynamic m
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-11-12
 updated: 2026-12-25
 priority: medium

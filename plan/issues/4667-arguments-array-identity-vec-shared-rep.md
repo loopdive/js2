@@ -3,7 +3,7 @@ id: 4667
 title: "ES5 standalone: arguments and arrays share $Vec, so Array.isArray(arguments) answers true and arr[\"length\"] answers arr[0] — and the first fix REGRESSES 10.6-6-2 unless the second lands with it"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-24
 updated: 2026-12-25
 priority: medium

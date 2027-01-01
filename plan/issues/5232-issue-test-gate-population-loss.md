@@ -2,7 +2,7 @@
 id: 5232
 title: "Issue-test regression gate lets files and assertions disappear without a verdict"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-31
 updated: 2026-08-31
 priority: high

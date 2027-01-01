@@ -2,7 +2,7 @@
 id: 9586
 title: "Intl knows 22 more locales, and a program gets those it names"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -3,7 +3,7 @@ id: 6634
 title: "standalone: a named interface's Wasm carrier is aliased to its object-literal-shaped struct even when a CLASS also implements it — class instances silently null out (wrong answer or null-pointer trap) through every interface-typed slot"
 status: done
 assignee: ttraenkler/sendev-s48
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

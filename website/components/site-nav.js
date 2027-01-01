@@ -45,7 +45,7 @@ class SiteNav extends HTMLElement {
 
   _render() {
     const base = this.getAttribute("base") ?? "./";
-    const isLanding = !this.hasAttribute("base") || base === "./";
+    const isLanding = !this.hasAttribute("base");
     const logo = this.getAttribute("logo") ?? "js2logo-squaring-the-circle-white.svg";
     let customLinks = null;
     try {

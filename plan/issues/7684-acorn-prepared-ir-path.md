@@ -2,7 +2,7 @@
 id: 7684
 title: "Compile acorn with the IR path only (Prepared whole-program path, standalone)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-02
 updated: 2026-12-25
 priority: high
