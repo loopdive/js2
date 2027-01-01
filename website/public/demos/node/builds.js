@@ -1,4 +1,4 @@
-// Runs the programs of this page. scripts/node-demo/build.mts compiles them and lists them in index.json.
+// Runs the programs of this page. scripts/node/demo/build.mts compiles them and lists them in index.json.
 import { runCommand } from "../../shared/system.js";
 
 /** `read` gives a file of the folder `builds` as a response. */

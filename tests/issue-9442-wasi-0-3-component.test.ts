@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { componentWit, parse } from "@bytecodealliance/jco";
 import { afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error — plain .mjs helper, no type declarations.
-import { toPreview3Component } from "../scripts/wasi-p3-component.mjs";
+import { toPreview3Component } from "../scripts/component-model/wasi-p3-component.mjs";
 import { type CompileOptions, compile } from "../src/index.js";
 import { WASI_CALLS_PROBE } from "./helpers/wasi-calls-probe.js";
 

@@ -38,11 +38,11 @@ python3 -m venv .tmp/wasi-venv
 python3 -m pip install colorama requests
 revision=de056c60895ff589996da758c91200cda41feebe
 curl -fL "https://codeload.github.com/WebAssembly/wasi-testsuite/tar.gz/$revision" -o .tmp/wasi-testsuite.tar.gz
-node --import tsx scripts/wasi-compat.mjs .tmp/wasi-testsuite.tar.gz
+node --import tsx scripts/wasi/compat.mjs .tmp/wasi-testsuite.tar.gz
 pnpm exec vitest run tests/issue-9442-wasi-website.test.ts
 ```
 
-The [measurement script](../scripts/wasi-compat.mjs) verifies the archive SHA-256 before extraction.
+The [measurement script](../scripts/wasi/compat.mjs) verifies the archive SHA-256 before extraction.
 It refuses incomplete runs and writes the CSV only after all six targets finish. The upstream
 console counts only programs that linked and includes the three TypeScript cases. When updating
 the snapshot, review the CSV diff and update the homepage figures, date and versions together.

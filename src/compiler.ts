@@ -69,7 +69,7 @@ import { resolveCompileTargetProfile } from "./target-profile.js";
 import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
-import { renderPreparedWit } from "./wit-generator.js";
+import { renderPreparedWit } from "./component-model/wit-generator.js";
 
 const HARD_TS_DIAG_CODES = new Set([
   2322, // "Type 'X' is not assignable to type 'Y'"

@@ -3,8 +3,8 @@
 // #9626 — Node's `process` in a WASI command: its events, its end, its streams and its clock.
 
 import { describe, expect, it } from "vitest";
-import { providedModule } from "../src/ir-option/system-program.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
+import { providedModule } from "../src/wasi/system-program.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 describe("#9626 whose `process` a command gets", () => {

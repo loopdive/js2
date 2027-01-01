@@ -1,6 +1,6 @@
 {
   "description": "Top-level scripts/ files referenced by nothing that runs or documents them (#6799). Maintained by scripts/check-orphaned-scripts.mjs; the gate fails on any orphan not listed here.",
-  "count": 26,
+  "count": 25,
   "orphans": [
     "scripts/analyze-wat-patterns.ts",
     "scripts/assign-issue-goals.mjs",
@@ -26,7 +26,6 @@
     "scripts/standalone-highwater-transition-manifest.mjs",
     "scripts/sync-reverse-deps.mjs",
     "scripts/test-and-merge.sh",
-    "scripts/verdict-once.mjs",
-    "scripts/wasi-p2-component.mjs"
+    "scripts/verdict-once.mjs"
   ]
 }

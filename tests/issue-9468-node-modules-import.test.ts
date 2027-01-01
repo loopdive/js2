@@ -4,9 +4,9 @@
 
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { libraryText, shippedFiles } from "../src/node-library/library-text.js";
-import { moduleUsesOf } from "../src/node-library/outline.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { libraryText, shippedFiles } from "../src/node/library/library-text.js";
+import { moduleUsesOf } from "../src/node/library/outline.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9468 what comes with a member", () => {

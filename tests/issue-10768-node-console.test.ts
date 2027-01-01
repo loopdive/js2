@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10768) Node's `console` as a module and for a program that names what js2's own lacks, and the other public modules. */
 import { describe, expect, it } from "vitest";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { LIBRARY_FILE } from "../src/node/contracts/node-library-files.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const CONSOLE = `

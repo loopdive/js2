@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderHarnessThrownText } from "../scripts/lib/wasm-exn-render.mjs";
-import { hoistStandaloneNestedRequires } from "../src/cjs-standalone-nested-require.ts";
+import { hoistStandaloneNestedRequires } from "../src/node/commonjs/cjs-standalone-nested-require.ts";
 import { compile, compileProject } from "../src/index.ts";
 
 let dir = "";

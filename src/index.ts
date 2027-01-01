@@ -28,7 +28,7 @@
  */
 
 import type { RuntimeGroupFingerprint } from "./emit/canonical-recgroup.js";
-import type { WasiVersion } from "./shared/contracts/wasi-version.js";
+import type { WasiVersion } from "./wasi/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
@@ -53,7 +53,7 @@ export interface ImportDescriptor {
   intent: ImportIntent;
 }
 
-export type { WasiVersion } from "./shared/contracts/wasi-version.js";
+export type { WasiVersion } from "./wasi/contracts/wasi-version.js";
 export type { ExportBoundaryKind, ExportSignature } from "./ir/types.js";
 export type {
   HostImportInventoryEntry,
@@ -460,28 +460,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   enforceJsEarlyErrors?: boolean;
   /** Virtual file name for the source (controls language: use ".js" for JS input) */
   fileName?: string;
-  /** Module resolution options for npm packages */
-  resolve?: {
-    /** Directories to search for modules (default: ["node_modules"]) */
-    modules?: string[];
-    /** File extensions to try during resolution (default: [".ts", ".tsx", ".d.ts"]) */
-    extensions?: string[];
-    /**
-     * Opt in to consumer-driven expansion of declaration-free barrel modules.
-     *
-     * When a module contains only imports and re-exports, named consumers only
-     * pull the re-export providers for the names they request. Namespace
-     * imports are narrowed only when every use is a static property read;
-     * dynamic namespace uses and side-effect imports retain the complete
-     * graph. This is intended for
-     * source trees generated for bundlers (for example TypeScript's
-     * `_namespaces/ts.ts`) where unused import/re-export targets and unreachable
-     * declaration bodies are declared side-effect-free by the caller. Default
-     * false preserves exact ESM module evaluation semantics and the historical
-     * graph.
-     */
-    consumerDrivenBarrels?: boolean;
-  };
+  /** Module resolution options for disk projects and npm packages */
+  resolve?: ProjectResolutionOptions;
   /** Packages to keep as host imports (not resolved/bundled) */
   externals?: string[];
   /** Enable hardened mode: reject eval, Function constructor, with, __proto__ at compile time */
@@ -663,6 +643,7 @@ export interface CompileOptions extends PreparedProfileOptions {
   strictNoHostImports?: boolean;
 }
 
+import type { ProjectResolutionOptions } from "./project-resolution.js";
 import { buildProgram, buildProject } from "./ir-option/project-build.js";
 import { buildCompiledImports } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
@@ -809,9 +790,9 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
-export { bindComponentJspi } from "./runtime/component-jspi.js";
-export { generateWit } from "./wit-generator.js";
-export type { WitGeneratorOptions } from "./wit-generator.js";
+export { bindComponentJspi } from "./component-model/runtime/component-jspi.js";
+export { generateWit } from "./component-model/wit-generator.js";
+export type { WitGeneratorOptions } from "./component-model/wit-generator.js";
 // (#4420) The single engine-validation primitive. Exported so scoreboards
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.

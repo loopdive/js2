@@ -3,7 +3,7 @@
 // #9636 — Node's `node:test` in a WASI command.
 
 import { describe, expect, it } from "vitest";
-import { shippedModule } from "../src/node-library/shipped-modules.js";
+import { shippedModule } from "../src/node/library/shipped-modules.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const PROGRAM = `import test, { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
