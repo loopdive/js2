@@ -3,8 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "codex/native-shared-image-jan01",
-  "claimed_at": "2027-01-01T02:11:55Z",
-  "updated_at": "2027-01-01T02:11:55Z",
-  "write_id": "39689-0hhd8ht2"
+  "branch": "codex/10824-native-worker-shared-segments",
+  "claimed_at": "2027-01-01T02:16:51Z",
+  "updated_at": "2027-01-01T02:16:51Z",
+  "write_id": "45202-y952q54x"
 }
