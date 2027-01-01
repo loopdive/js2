@@ -20,13 +20,17 @@ const unlessDelegated =
     );
   };
 
-/** The same for two texts in place of a pattern and a function, where all three are known. */
-const replaceKnown =
-  (method: "replace" | "replaceAll"): Row =>
-  (call) =>
-    madeOfTexts([call.self, argument(call.args, 0), argument(call.args, 1)], (text, from, to) =>
-      call.in.machine.leadingKeys.made(text![method](from!, to!)),
-    ) ?? unlessDelegated(replace)(call);
+/** The methods that make a text of nothing but texts, and always the same one. */
+const OF_TEXTS =
+  /^String\.prototype\.(concat|replace(All)?|to(LowerCase|String|UpperCase|WellFormed)|trim(End|Start)?|valueOf)$/;
+
+/** (#10885) What such a method gives for the few texts that it can get. */
+export function madeByMethod(path: string, { self, args, in: { machine } }: Call): Known | undefined {
+  const name = OF_TEXTS.exec(path)?.[1] as "concat" | undefined;
+  if (!name || args.more) return undefined;
+  const make = (text: string, ...others: string[]): Known => machine.leadingKeys.made(text[name](...others));
+  return madeOfTexts([self, ...args.listed], make);
+}
 
 const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
 
@@ -49,8 +53,8 @@ export const STRINGS: Record<string, Row> = {
   "String.prototype.search": unlessDelegated(() => WHOLE),
   "String.prototype.match": unlessDelegated(matches),
   "String.prototype.matchAll": unlessDelegated(({ at, in: builtIns }) => builtIns.iterator(at, builtIns.match(at))),
-  "String.prototype.replace": replaceKnown("replace"),
-  "String.prototype.replaceAll": replaceKnown("replaceAll"),
+  "String.prototype.replace": unlessDelegated(replace),
+  "String.prototype.replaceAll": unlessDelegated(replace),
   "String.raw": (call) => {
     call.in.readAll(first(call), call.at);
     call.in.machine.convert(argumentsFrom(call.args, 1), "part of a text", call.at);

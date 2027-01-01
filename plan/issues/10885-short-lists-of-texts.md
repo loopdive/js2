@@ -16,7 +16,7 @@ goal: performance
 depends_on: [10835]
 related: [10757, 9698, 9943, 10719]
 layer-budget-allow-middle:
-  count: 275
+  count: 276
   reason: "2027-01-01: types for texts, what the language's functions make of them and decided comparisons are new; step 2 of #10757"
 layer-budget-allow-output:
   count: 26
@@ -44,7 +44,8 @@ For the analysis that was any key of any object. So no class of an app with anim
   (`MOST_TEXTS`) and for an access over all its calls. What is more, or stands beside any other text, is "string" as before
   and keeps only what #9698 asks for (has to do with "constructor" or `__proto__`).
 - **Changed against #10757:** instead of a second kind of type ("cut out of one of these") the language's own functions run
-  at compile time where everything they get is known: `+`, templates, `replace`, `RegExp.prototype.exec` and `source`.
+  at compile time where everything they get is known: `+`, templates, every method of strings that makes a text of texts
+  alone (`madeByMethod`), `RegExp.prototype.exec` and `source`.
   That gives exactly "position", and not every name that is a part of ".position".
 - `built-ins/patterns.ts` (new): the pattern of each RegExp of the program. `compile`, code outside, the flags `g` and `y`
   end it, and so does a search that may take more than 100,000 steps (`isSoonSearched` counts all ways through the
@@ -80,3 +81,8 @@ object it is read off as one of those that an unspelled key reaches. `issue-1057
 Compile times side by side, both steps together against PR 10639's head, in s: moment 73.1 and 74.7 (same module), uuid
 67.7 and 68.4, react 67.3 and 69.1, qs 85.4 and 91.5. Every call of the seven packages that were compared answers
 right. `check:speed`: Acorn takes the same time on both targets, the six Octane programs have the same code.
+
+A review asked where the solution is narrower than it has to be. `replace` was the only method of strings that ran at
+compile time, as three.js calls that one: now one rule covers the eleven that give the same text for the same texts.
+Still open from the design in #10757: what older issues know of a key (`textsOfKey`, `Contexts.keyOf`, the share "all" of
+#9698) stands beside the exact texts and could be replaced by them.
