@@ -4,9 +4,16 @@
 // `__filename`, `__dirname` and the wrapper's own `arguments`. A name means the wrapper's parameter where no scope
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
-import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import {
+  argumentsObjectOwner,
+  bindsBelow,
+  isInitializedAt,
+  lexicalVariableDeclarationOf,
+  resolvesToSourceBinding,
+} from "./ir/analysis/ast-scope.js";
 import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/modules/cjs-closed-module-alias.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
+import { constantStringValue } from "./shared/literal-string-value.js";
 import { ts } from "./ts-api.js";
 
 type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
@@ -39,6 +46,7 @@ export interface UnsupportedUse {
 export interface WrapperNames {
   /** `require("x")` and `module.require("x")` on the wrapper's names: calls of a known module. */
   readonly requires: readonly RequireCall[];
+  readonly computed: readonly ts.CallExpression[];
   /** `require` is a value or is called with a computed name, so it can be called with any name. */
   readonly passesRequire: boolean;
   /** A guarded alias needs the loader, but all its calls have known names. */
@@ -72,9 +80,29 @@ export function memberName(node: ts.Node): string | undefined {
   return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
 
+export function isAccess(node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
+export function pathsAccess(access: ts.Node) {
+  const member = access.parent;
+  if (isAccess(member) && member.expression === access && memberName(member) === "paths" && !ts.isOptionalChain(member))
+    return member;
+}
+
+/** A direct paths call reads resolve without escaping or replacing it. */
+export function searchAccess({ what, node, isCallee }: UnsupportedUse) {
+  if (what !== "require.resolve") return;
+  if (isCallee) return ts.isCallExpression(node.parent) && node.parent.arguments.length === 2 ? node : undefined;
+  const member = pathsAccess(node.parent);
+  if (member && isComputedCall(member)) return node.parent;
+}
+
 /** Whether `node` is the wrapper's `name`, or the file's own `var` for it. */
 export function isWrapperName(node: ts.Node, name: WrapperName, source: ts.SourceFile): node is ts.Identifier {
   if (!ts.isIdentifier(node) || node.text !== name || isNonReferenceName(node)) return false;
+  // A destructuring key selects a property. A computed key still reads its expression.
+  if (ts.isBindingElement(node.parent) && node.parent.propertyName === node) return false;
   return name === "arguments" ? argumentsObjectOwner(node) === undefined : !bindsBelow(node, source);
 }
 
@@ -101,8 +129,29 @@ export function passedSpecifier(node: ts.Node): string | undefined {
 /** The call of `callee`, a `require`, by the name of a module. */
 export function requireCall(callee: ts.Expression): RequireCall | undefined {
   const call = callee.parent;
-  const specifier = ts.isCallExpression(call) && call.expression === callee ? literalArgument(call) : undefined;
-  return specifier === undefined ? undefined : { specifier, call: call as ts.CallExpression };
+  if (!ts.isCallExpression(call) || call.expression !== callee || !call.arguments.length) return;
+  const specifier =
+    literalArgument(call) ??
+    constantStringValue(call.arguments[0]!, (use) => {
+      if (!ts.isIdentifier(use)) return;
+      const binding = lexicalVariableDeclarationOf(use);
+      if (!binding?.initializer || (binding.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
+      if (!isInitializedAt(binding, use) || ts.findAncestor(use, ts.isWithStatement)) return;
+      return constantStringValue(binding.initializer);
+    });
+  return specifier === undefined ? undefined : { specifier, call };
+}
+
+/** A direct call whose first argument still needs a runtime dispatch. */
+export function isComputedCall(use: ts.Expression): use is ts.Expression & { parent: ts.CallExpression } {
+  const parent = use.parent;
+  return (
+    ts.isCallExpression(parent) &&
+    parent.expression === use &&
+    !ts.isOptionalChain(parent) &&
+    !!parent.arguments.length &&
+    !ts.isSpreadElement(parent.arguments[0]!)
+  );
 }
 
 /** The use of a member of `require` or `module` that the loaders do not provide. */
@@ -118,6 +167,7 @@ export const isEqualityTest = (node: ts.Node): node is ts.BinaryExpression =>
 
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
+  readonly computed: ts.CallExpression[] = [];
   readonly passedSpecifiers = new Set<string>();
   readonly unsupported: UnsupportedUse[] = [];
   readonly replaced = new Set<string>();
@@ -196,7 +246,7 @@ class WrapperNamesReader implements WrapperNames {
 
   private readModule(name: ts.Identifier, member: string | undefined): void {
     const isReplaced = this.replaced.has("module");
-    this.passesModule ||= isReplaced || member === undefined;
+    this.passesModule ||= isReplaced || (member === undefined && !isEqualityTest(name.parent));
     if (!isReplaced && member !== undefined && MODULE_MEMBERS.has(member))
       this.unsupported.push(memberUse(name, `module.${member}`));
   }
@@ -213,7 +263,7 @@ class WrapperNamesReader implements WrapperNames {
       this.unsupported.push(memberUse(name, `require.${member}`));
     else {
       this.keepsRequire = true;
-      this.passesRequire ||= !ts.isTypeOfExpression(name.parent);
+      this.passesRequire ||= !ts.isTypeOfExpression(name.parent) && !isEqualityTest(name.parent);
     }
   }
 
@@ -228,6 +278,7 @@ class WrapperNamesReader implements WrapperNames {
     const isDirect = ts.isIdentifier(callee) || !this.declared.has("require");
     const call = isDirect ? requireCall(callee) : undefined;
     if (call) this.requires.push(call);
+    else if (isDirect && isComputedCall(callee)) this.computed.push(callee.parent);
     return call !== undefined;
   }
 }

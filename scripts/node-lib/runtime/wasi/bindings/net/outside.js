@@ -68,8 +68,13 @@ function listenOutside(server, makeSocket, copies) {
   sockets.find(({ isFree }) => isFree)?.serve(server, makeSocket, copies);
 }
 
+// The descriptor is installed when the command reads its environment, after some modules have loaded.
+function family() {
+  if (library.familyDescriptor !== undefined) return library.internalBinding("net/family");
+}
 module.exports = {
   listenOutside,
+  family,
   /** Makes the stream that the host has under `descriptor` the other end of `end`. */
   openOutside(descriptor, end) {
     new HostStream(descriptor, end);

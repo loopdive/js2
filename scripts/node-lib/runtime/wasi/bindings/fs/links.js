@@ -7,6 +7,15 @@ const { MOST_LINKS, refuse, isDirectory, isLink, textOf, namesIn } = library.int
 const { RESULT, loadNode } = library.internalBinding("fs/descriptors");
 const { calls, check, locate, storePath, textAt, WORDS, BYTES, BYTES_SIZE, loadWord } = library.internalBinding("wasi");
 
+// Anchor operation paths before resolving links. A symlink's target is stored verbatim.
+// At startup keep relative preopens distinct from absolute ones, including "." versus "/".
+function guestPath(path) {
+  const text = textOf(path);
+  if (!text || text.startsWith("/")) return text;
+  if (library.cwd === "/") return text === ".." || text.startsWith("../") ? "/" + text : text;
+  return library.cwd + "/" + text;
+}
+
 /** What ends with `..` behind a name, or with `.`: only the directory there says what that is. */
 const UP_TO_DOTS = /^.*\/\.$|^.*\/\.\.(?=\/|$)/s;
 /** `path` without `..` behind a link, which the host would take back in the text before it follows the link. */
@@ -17,13 +26,13 @@ function direct(path) {
 
 /** Calls `call` with where `path` leads. */
 function at(path, call, isFollowed = false) {
-  const text = direct(textOf(path));
+  const text = direct(guestPath(path));
   const place = locate(isFollowed ? following(text) : text, "");
   check(call(place.directory, place.at, place.length), "");
 }
 /** The same for two paths. */
 function atBoth(path, other, call) {
-  const [source, target] = [direct(textOf(path)), direct(textOf(other))];
+  const [source, target] = [direct(guestPath(path)), direct(guestPath(other))];
   const from = locate(source, "");
   const to = locate(target, "", from.at + from.length);
   check(call(from.directory, from.at, from.length, to.directory, to.at, to.length), "");
@@ -91,7 +100,8 @@ function symlink(target, path) {
     location = linkLocation(path, true);
     const resolved = direct(guest);
     const grant = locate(resolved, "").directory;
-    if (locate(location.name, "").directory !== grant || locate(textOf(path), "").directory !== grant) refuse("EXDEV");
+    if (locate(location.name, "").directory !== grant || locate(guestPath(path), "").directory !== grant)
+      refuse("EXDEV");
     host = requireBuiltin("path").relative(location.parent, resolved) || ".";
     if (guest.endsWith("/")) host += "/";
   }
@@ -147,11 +157,11 @@ function follow(path) {
 }
 
 function realpath(path) {
-  const text = textOf(path) || refuse("ENOENT");
+  const text = guestPath(path) || refuse("ENOENT");
   const real = follow(text);
   // `a/` and `a/.` are directories only.
   if (/\/\.?$/.test(text)) stat(`${real}/`);
-  return real.startsWith("/") ? real : `/${namesIn(`${requireBuiltin.library.process.cwd()}/${real}`).join("/")}`;
+  return real.startsWith("/") ? real : real === "." ? "/" : "/" + real;
 }
 
 function unlink(path) {

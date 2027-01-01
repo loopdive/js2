@@ -28,6 +28,16 @@ export function isImportMeta(node: ts.Node): node is ts.MetaProperty {
   return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === "meta";
 }
 
+/** The same guest URL is used for static request discovery and the runtime meta object. */
+export function importMetaURL(filename: string, evalModule = false): string {
+  // Node appends the eval label to a directory URL, without encoding its brackets.
+  if (evalModule) {
+    const start = filename.lastIndexOf("/") + 1;
+    return importMetaURL(filename.slice(0, start)) + filename.slice(start);
+  }
+  return "file://" + encodeURI(filename).replaceAll("#", "%23").replaceAll("?", "%3F");
+}
+
 const ownNewTargetCache = new WeakMap<ts.Node, boolean>();
 
 /**

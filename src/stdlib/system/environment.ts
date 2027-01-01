@@ -35,7 +35,14 @@ let heldEnvironment: Record<string, string> | undefined;
 export const programArguments = (): string[] => (heldArguments ??= readArguments());
 
 /** The environment; what the program writes into it is for itself. */
-export const programEnvironment = (): Record<string, string> => (heldEnvironment ??= readEnvironment());
+export function programEnvironment(launcher = false): Record<string, string> {
+  if (heldEnvironment === undefined) {
+    heldEnvironment = readEnvironment();
+    // The full Node library consumes this at startup. The small process module has no os binding.
+    if (!launcher) Reflect.deleteProperty(heldEnvironment, "JS2_WASI_TOTAL_MEMORY");
+  }
+  return heldEnvironment;
+}
 
 function readArguments(): string[] {
   const [script = "", ...rest] = hostTexts("argv", __js2b_args_sizes_get(WORDS, WORDS + 4), (places, bytes) =>
