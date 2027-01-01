@@ -88,9 +88,14 @@ function indexRead(
   const p = positions(b.fresh, body);
   const length = p.length(text);
   const { at, isIndex } = index(p, length);
-  // Only a valid index reaches the substring. Its successor is at most the length.
-  const end = p.add(at, p.constant(1));
-  const slice: Arm = (r) => [realmCall("js.object.string-substring", [ref, at, end], r)];
+  // Only a valid index reaches the substring. Its successor is at most the length. Outside of the
+  // arm this sum would be a use for which the index has to stay an f64 (`index-uses.ts`).
+  const slice: Arm = (r) => {
+    const instrs: IrInstr[] = [];
+    const inArm = positions(b.fresh, instrs);
+    const end = inArm.add(at, inArm.constant(1));
+    return [...instrs, realmCall("js.object.string-substring", [ref, at, end], r)];
+  };
   // At index zero a nonempty string shorter than two UTF-16 units is its own answer.
   const single = first ? p.below(length, p.constant(2)) : undefined;
   const unit: Arm =

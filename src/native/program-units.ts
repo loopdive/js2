@@ -13,6 +13,7 @@ import {
   declareVariable,
   defineFunction,
   defineVariable,
+  SYMBOLS,
 } from "./llvm-definitions.js";
 import { type TranslatedModule, wholeModule } from "./module-to-llvm.js";
 import { type NativeCallWeight, trainedImports } from "./trained-imports.js";
@@ -82,7 +83,7 @@ function programUnits(
     references(body);
   }
   function references(body: string) {
-    for (const match of body.matchAll(/@[\w.$-]+/g)) {
+    for (const match of body.matchAll(SYMBOLS)) {
       const symbol = match[0];
       const direct = body[match.index + symbol.length] === "(";
       referenced.set(symbol, (referenced.get(symbol) ?? 0) + Number(direct));

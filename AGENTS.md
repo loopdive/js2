@@ -14,6 +14,14 @@ performance. State in the PR body what was simplified and how that was checked.
 Scope and proof: [CLAUDE.md](CLAUDE.md), section "Every PR refactors the code
 it touches".
 
+## General rules before special cases
+
+Project-lead rule, 2027-01-01, for every agent and every PR: prefer one abstract
+rule, implemented once, over a special case for each situation. Before a PR is
+merged, a reviewer checks whether its solution can be generalized; one that is
+too specific is generalized first. State the verdict in the PR body. How:
+[CLAUDE.md](CLAUDE.md), section "General rules before special cases".
+
 ## Test262 scope in every PR
 
 Include `Test262-Editions: default` in every PR body, even when skipping the

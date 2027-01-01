@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Compile and run entire CPython test modules on the direct Python frontend.
  * Only an exact match to a completed reference run earns a pass. */
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -28,7 +29,12 @@ if (!root || !report || !["wasmgc", "linear"].includes(backend))
 const rows = referenceRows(JSON.parse(readFileSync(report, "utf8")), VERSION, selected);
 const raw = readLibrary(root);
 const files = new Map();
-for (const [path, data] of raw) if (path.endsWith(".py")) files.set(path, data.toString("latin1"));
+// Supply read-only UTF-8 data from the same pinned snapshot as the Python sources.
+const textFiles = new Map();
+for (const [path, data] of raw) {
+  if (path.endsWith(".py")) files.set(path, data.toString("latin1"));
+  else if (path.endsWith(".txt") && isUtf8(data)) textFiles.set(path, data.toString("utf8"));
+}
 const find = finderFor(files);
 const readDriver = (name) => readFileSync(new URL("../tests/dogfood/cpython/" + name + ".py", import.meta.url), "utf8");
 const subject = "import MODULE as subject";
@@ -50,7 +56,7 @@ async function execute(row) {
   };
   const sourceSHA256 = createHash("sha256").update(raw.get(source.name)).digest("hex");
   try {
-    const binary = compileEvaluatedPython(main, resolve, { backend });
+    const binary = compileEvaluatedPython(main, resolve, { backend, textFiles });
     for (const file of [
       source.name,
       "unittest/__init__.py",

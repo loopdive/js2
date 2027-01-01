@@ -27,8 +27,19 @@ export interface LlvmVariable {
  */
 type Linkage = "internal" | "hidden" | "weak hidden" | "linkonce_odr hidden";
 
-// Even a musttail call can be inlined, putting the slow path's frame back on every hit.
-export const outlined = (head: string) => head.includes("@fn__module_cold_chunk_");
+/** Each function and variable that a text names. The `$` is from `stable-names.ts`. */
+export const SYMBOLS = /@[\w.$-]+/g;
+
+export const symbolOf = ({ head }: LlvmFunction): string => head.match(SYMBOLS)![0];
+
+/**
+ * Even a musttail call can be inlined, putting the slow path's frame back on every hit. The version of a function for all
+ * that its guess does not fit (`function-versions.ts`) has one caller, its entry, and in there it would keep the entry from
+ * being inlined itself.
+ */
+const OUTLINED = /@fn__module_cold_chunk_|@fn_\w*\$general\.\d/;
+
+export const outlined = (head: string) => OUTLINED.test(head);
 
 export const canImportBody = ({ head, body }: LlvmFunction, limit: number) => body.length <= limit && !outlined(head);
 

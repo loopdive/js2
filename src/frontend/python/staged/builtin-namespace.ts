@@ -1,6 +1,7 @@
 // Copyright (c) 2027 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python code resolves names through the frame's builtins. The evaluator
  * keeps its original intrinsic identities even when these entries change. */
+import { builtinMetadata } from "./builtin-metadata.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { lookupName } from "./dicts.js";
@@ -16,7 +17,14 @@ export function installBuiltins(run: Evaluator, names: Map<string, Value>, at: N
   names.set("None", NONE);
   const module = run.importModule("builtins", at);
   for (const [name, value] of module.cells) if (value.kind === "class") names.set(name, value);
-  for (const [name, value] of names) if (!module.cells.has(name)) module.cells.set(name, value);
+  for (const [name, value] of names) {
+    if (!module.cells.has(name)) module.cells.set(name, value);
+    // Instances resolve __doc__ through their class after checking their own cells.
+    if (value.kind === "class") {
+      const doc = builtinMetadata(run, value, "__doc__");
+      if (doc) value.cells.set("__doc__", doc);
+    }
+  }
   run.builtinNamespace = module;
   return module.cells;
 }

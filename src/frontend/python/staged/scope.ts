@@ -168,7 +168,7 @@ export class FileScope extends Scope {
     readonly isLibrary: boolean,
     /** Where `from .` looks for a module. */
     readonly packageName: string,
-    private readonly source?: ModuleObject | DictObject,
+    readonly source?: ModuleObject | DictObject,
     readonly builtinDict?: DictObject,
   ) {
     super(cells, undefined, undefined);

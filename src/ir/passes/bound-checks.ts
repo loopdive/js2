@@ -44,9 +44,9 @@ export function fitsString(width: number): EmitCheck {
 }
 
 /** Require bit equality so that uses in the copy can still distinguish -0 from 0. */
-function checkedIntegers(small: boolean): EmitCheck {
+function checkedIntegers(greatest?: number): EmitCheck {
   return (bounds, loop, values, out) => {
-    const mask = small ? values.constantWord(GREATEST_SIZE, loop, out) : undefined;
+    const mask = greatest === undefined ? undefined : values.constantWord(greatest, loop, out);
     const replaced = new Map<IrValueId, IrValueId>();
     const tests = bounds.map((bound) => {
       const whole =
@@ -69,6 +69,8 @@ function checkedIntegers(small: boolean): EmitCheck {
 }
 
 /** A size from 0 to GREATEST_SIZE keeps y * n + x within int32 too. */
-export const areWhole = checkedIntegers(true);
+export const areWhole = checkedIntegers(GREATEST_SIZE);
 /** Signed offsets and linear loop limits can be much larger than the sides of a square. */
-export const areWords = checkedIntegers(false);
+export const areWords = checkedIntegers();
+/** What a binary search starts from: behind its last turn it is at most one past this, or one below 0. */
+export const areIndexes = checkedIntegers(MAX_CHECKED_BOUND - 1);

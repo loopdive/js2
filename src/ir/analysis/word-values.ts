@@ -15,6 +15,7 @@ import type { Definitions } from "../packed/definitions.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
 import type { Users } from "../packed/users.js";
+import { int32Range } from "./integer-range.js";
 import { NumberedQuestions } from "./numbered-questions.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import type { WordCalls, WordSignature } from "./word-calls.js";
@@ -47,7 +48,7 @@ export class WordValues extends NumberedQuestions {
 
   constructor(
     fn: IrFunction,
-    ranges: IntegerRanges,
+    private readonly ranges: IntegerRanges,
     private readonly calls: WordCalls,
   ) {
     const { range } = ranges.defs;
@@ -131,6 +132,12 @@ export class WordValues extends NumberedQuestions {
     const number = this.defs.operandUnder(Op["i32.trunc_sat_f64_s"], value);
     if (number === undefined) return false;
     return this.divisorOf(number) !== undefined || (this.isWord(number) && this.operations.isInWord(number));
+  }
+
+  /** A word conversion saturates where its number is past int32, as a uint32 can be. */
+  canSaturate(conversion: IrValueId): boolean {
+    const number = this.defs.operandOf(conversion, 0);
+    return this.divisorOf(number) === undefined && int32Range(this.ranges.rangeOf(number)) === undefined;
   }
 
   divisorOf(number: IrValueId): IrValueId | undefined {

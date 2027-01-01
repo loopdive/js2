@@ -5,7 +5,9 @@ import { methodOfBuiltin } from "./methods.js";
 import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
-import { classAttribute, instanceAttribute } from "./attributes.js";
+import { storeKey } from "./dicts.js";
+import { classAttribute, instanceAttribute, interceptsWrite } from "./attributes.js";
+import { pythonHash } from "./number-hash.js";
 import { reprOf } from "./text.js";
 import { reduceObject } from "./reduce.js";
 import { raiseInstance } from "./exceptions.js";
@@ -15,7 +17,7 @@ import { checkArguments, type Signature, takes } from "./signatures.js";
 import { annotationsOf } from "./deferred.js";
 import { writeSlot } from "./slots.js";
 import { Slot } from "./values.js";
-import { changeDescriptor, descriptorOf } from "./descriptors.js";
+import { changeDescriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { replaceBases } from "./class-bases.js";
 import {
@@ -151,21 +153,26 @@ const OF_OBJECT: Methods = {
     "**",
   ),
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
-    const name = nameIn(attribute, at);
+    // A str subclass can run Python at type lookup and again at dictionary insertion.
+    const key = attribute?.kind === "instance" && attribute.strValue ? attribute : undefined;
+    const name = nameIn(key?.strValue ?? attribute, at);
+    if (key) pythonHash(run, key, at);
     if (self?.kind === "class" && name === "__bases__") return replaceBases(run, self, value!, at);
     if (changeSpecial(run, self!, name, value, at)) return NONE;
     const found = descriptorOn(self!, name);
+    if (key && self?.kind === "instance" && !interceptsWrite(found)) {
+      // Retain the str subclass itself as the key. Only exact strings are interned.
+      cellsOf(self, name, at);
+      pythonHash(run, key, at);
+      storeKey(self.dict, name, key, value!, run);
+      return NONE;
+    }
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
-    if (changeDescriptor(run, found, self!, value, at)) return NONE;
-    const inherited = descriptorOf(found);
-    if (inherited?.role !== "property") {
-      const cells = cellsOf(self!, name, at);
-      if (self?.kind === "instance" && cells === self.cells && !cells.has(name))
-        self.dict.keys.set(name, run.identities.intern(attribute!, at));
-      run.heap.set(cells, name, value!);
-    } else if (inherited.setter && inherited.setter.kind !== "none")
-      run.call(inherited.setter, { values: [self!, value!], keywords: new Map() }, at);
-    else raise("AttributeError", `property '${name}' of '${typeName(self!)}' object has no setter`, at);
+    if (changeDescriptor(run, found, self!, value, at, name)) return NONE;
+    const cells = cellsOf(self!, name, at);
+    if (self?.kind === "instance" && cells === self.cells && !cells.has(name))
+      self.dict.keys.set(name, run.identities.intern(attribute!, at));
+    run.heap.set(cells, name, value!);
     return NONE;
   }),
   __delattr__: takes(2, (run, [self, attribute], at) => {
@@ -173,14 +180,7 @@ const OF_OBJECT: Methods = {
     if (changeSpecial(run, self!, name, undefined, at)) return NONE;
     const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, undefined, at);
-    if (changeDescriptor(run, found, self!, undefined, at)) return NONE;
-    const inherited = descriptorOf(found);
-    if (inherited?.role === "property") {
-      if (!inherited.deleter || inherited.deleter.kind === "none")
-        return raise("AttributeError", `property '${name}' of '${typeName(self!)}' object has no deleter`, at);
-      run.call(inherited.deleter, { values: [self!], keywords: new Map() }, at);
-      return NONE;
-    }
+    if (changeDescriptor(run, found, self!, undefined, at, name)) return NONE;
     const cells = cellsOf(self!, name, at);
     if (!cells.has(name)) raise("AttributeError", `'${typeName(self!)}' object has no attribute '${name}'`, at);
     run.heap.delete(cells, name);

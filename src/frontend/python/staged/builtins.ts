@@ -4,7 +4,7 @@ import { descriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
-import { printStream } from "./standard/sys.js";
+import { printValues } from "./printing.js";
 import { pythonHash } from "./number-hash.js";
 import { complexAbs } from "./complex-arithmetic.js";
 import { constructComplex } from "./complex.js";
@@ -25,8 +25,7 @@ import { codeDirectory, functionDirectory, objectNames } from "./function-attrib
 import { compileBuiltin } from "./compile.js";
 import { chosen } from "./branches.js";
 import { type NumberConstant, summed } from "./arithmetic.js";
-import { modularPower } from "./wide-integers.js";
-import { divmod } from "./divmod.js";
+import { divmod, powerModulo } from "./numeric-operators.js";
 import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
@@ -67,7 +66,6 @@ import {
   isConstant,
   isComplex,
   isNumber,
-  isScalar,
   IteratorObject,
   ListObject,
   NONE,
@@ -244,69 +242,8 @@ function radixText(base: number, prefix: string): Signature<Call> {
   });
 }
 
-/** Like PyFile_WriteObject, look up write for each part. Conversion and
- * writes can both have side effects or raise after partial output. */
-function printTo(
-  run: Evaluator,
-  file: Value,
-  args: readonly Value[],
-  at: Node,
-  keywords: Arguments["keywords"],
-): Value {
-  const option = (key: string, fallback: string) => {
-    const value = keywords.get(key);
-    if (!value || value.kind === "none") return str(fallback);
-    if (typeName(value) !== "str")
-      return raise("TypeError", `${key} must be None or a string, not ${typeName(value)}`, at);
-    return value;
-  };
-  const flush = isKnownTrue(run, keywords.get("flush") ?? NONE, at);
-  const sep = option("sep", " "),
-    end = option("end", "\n");
-  const write = (value: Value) => run.call(attributeOf(run, file, "write", at), positional(textOf(run, value, at)), at);
-  for (const [index, value] of args.entries()) {
-    if (index) write(sep);
-    write(value);
-  }
-  write(end);
-  if (flush) run.call(attributeOf(run, file, "flush", at), positional(), at);
-  return NONE;
-}
-
 const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
-  print: takes(
-    [0, Infinity],
-    (run, args, at, keywords) => {
-      const file = printStream(run, keywords.get("file"), at);
-      if (file) return file.kind === "none" ? NONE : printTo(run, file, args, at, keywords);
-      const { residual, live } = run;
-      const written = args.map((value) => textOf(run, value, at));
-      const options = [...keywords].flatMap(([key, value]) => {
-        if (key === "file" || key === "flush" || value.kind === "none") return [];
-        if ((key !== "sep" && key !== "end") || !isScalar(value))
-          return refuse(`print with '${key}' is not supported`, at);
-        return [{ name: key, value }];
-      });
-      if (live) {
-        const option = (key: string, otherwise: string): string =>
-          name(options.find((each) => each.name === key)?.value ?? str(otherwise), at);
-        live.print(written.map((text) => name(text, at)).join(option("sep", " ")) + option("end", "\n"));
-        return NONE;
-      }
-      const call = residual.make({
-        kind: "call",
-        callee: residual.name("print"),
-        args: written.map((text) => residual.of(text)),
-        keywords: options.map((option) => ({ name: option.name, value: residual.of(option.value) })),
-      });
-      residual.emit({ kind: "expression", value: call });
-      return NONE;
-    },
-    "sep",
-    "end",
-    "file",
-    "flush",
-  ),
+  print: takes([0, Infinity], printValues, "**"),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
   range: takes(
     [0, Infinity],
@@ -354,10 +291,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   int: conversion("int"),
   complex: takes([0, Infinity], constructComplex, "**"),
   pow: takes([2, 3], (run, [a, b, m], at) => {
-    if (m && m.kind !== "none") {
-      if ((a && isComplex(a)) || (b && isComplex(b))) return raise("ValueError", "complex modulo", at);
-      return modularPower(a!, b!, m, at);
-    }
+    if (m && m.kind !== "none") return powerModulo(run, a!, b!, m, at);
     return operated(run, "**", a!, b!, at);
   }),
   float: conversion("float"),
@@ -499,7 +433,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : attributeOf(run, object!, name(attribute, at), at),
   ),
   setattr: takes(3, (run, [object, attribute, value], at) => {
-    setAttribute(run, object!, name(attribute, at), value!, at);
+    setAttribute(run, object!, attribute!, value!, at);
     return NONE;
   }),
   delattr: takes(2, (run, [object, attribute], at) => {
@@ -560,7 +494,16 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   memoryview: VIEW_CONSTRUCTOR,
   issubclass: takes(2, (run, [type, wanted], at) => bool(isSubclassOf(run, type!, wanted!, at))),
   divmod: takes([0, Infinity], divmod, "**"),
-  format: takes([1, 2], (run, [value, spec = str("")], at) => formatted(run, value!, name(spec, at), at)),
+  format: takes([1, 2], (run, [value, spec = str("")], at) => {
+    const text = spec.kind === "instance" && spec.strValue ? spec.strValue : spec;
+    if (typeName(text) !== "str")
+      return raise(
+        "TypeError",
+        "format() argument 2 must be str, not " + (text.kind === "none" ? "None" : typeName(text)),
+        at,
+      );
+    return formatted(run, value!, name(text, at), at);
+  }),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),
@@ -577,10 +520,14 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
 };
 
-export const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
+export const bind = (
+  run: () => Evaluator,
+  calls: Readonly<Record<string, Signature<Call>>>,
+  validate = checkArguments,
+): [string, Value][] =>
   Object.entries(calls).map(([name, signature]) => {
     const call: Builtin["call"] = (args, at) => {
-      checkArguments(name, signature, args, at);
+      validate(name, signature, args, at);
       return signature.call(run(), args.values, at, args.keywords);
     };
     return [name, { kind: "builtin", name, call }];

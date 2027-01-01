@@ -3,11 +3,11 @@
 import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.js";
 import { RAISED } from "../exceptions.js";
 import type { ClassDefinition, Node, StatementOf } from "../syntax.js";
-import { attributeOf, metaclassMethod } from "./attributes.js";
+import { attributeOf, instanceCall, metaclassMethod } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
-import { exceptionOf, isException, recursionError } from "./exceptions.js";
+import { exceptionOf, isException, raiseInstance, recursionError } from "./exceptions.js";
 import { intrinsicType } from "./function-attributes.js";
 import { noteCaller } from "./tracebacks.js";
 import { forCall } from "./closures.js";
@@ -161,7 +161,11 @@ export class Evaluator {
     const limit = this.settings.size ? this.settings.get("recursion") : undefined;
     return limit?.kind === "int" ? limit.value : 1000;
   }
-  configure(name: "gc" | "trace" | "recursion", value: Value): Value {
+  get digitLimit(): number {
+    const limit = this.settings.get("digits");
+    return limit?.kind === "int" ? limit.value : 4300;
+  }
+  configure(name: "gc" | "trace" | "recursion" | "digits", value: Value): Value {
     this.heap.set(this.settings, name, value);
     return NONE;
   }
@@ -249,7 +253,10 @@ export class Evaluator {
 
   /** The module `name` and, before it, the packages that it is in. */
   importModule(name: string, at: Node): ModuleObject {
-    return this.findModule(name, at) ?? raise("ModuleNotFoundError", `No module named '${name}'`, at);
+    return (
+      this.findModule(name, at) ??
+      raiseInstance(this, "ModuleNotFoundError", `No module named '${name}'`, at, { name: str(name), path: NONE })
+    );
   }
 
   call(callee: Value, args: Arguments, at: Node, discard = false): Value {
@@ -268,8 +275,8 @@ export class Evaluator {
       }
       case "descriptor":
       case "instance": {
-        if (callee.kind === "instance" && callee.type.find("__call__"))
-          return this.callMethod(callee, "__call__", args.values, at, args.keywords);
+        const hook = instanceCall(this, callee, at);
+        if (hook) return this.call(hook, args, at, discard);
         const descriptor = descriptorOf(callee);
         if (descriptor?.role === "staticmethod") return this.call(descriptor.callee, args, at);
         break;
@@ -322,7 +329,7 @@ export class Evaluator {
     if (!hasClass(made, type)) return made;
     if (made.kind === "instance") {
       if (maker) allocated(this, made);
-      if (isException(type) && !made.cells.has("args")) made.cells.set("args", tuple(args.values));
+      if (isException(this, type) && !made.cells.has("args")) made.cells.set("args", tuple(args.values));
     } else if (made.kind !== "class") return made;
     const initializer = type.find("__init__");
     if (initializer) {

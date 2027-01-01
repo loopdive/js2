@@ -188,7 +188,7 @@ export class Machine {
 }
 
 function thrown(run: Evaluator, value: Value, at: Node, extra: readonly Value[] = []): Raised {
-  if (value.kind === "class" && !isException(value))
+  if (value.kind === "class" && !isException(run, value))
     return raise("TypeError", "exceptions must be classes or instances deriving from BaseException", at);
   const [detail = NONE, trace = NONE] = extra;
   if (trace !== NONE) return raise("TypeError", "throw() third argument must be a traceback object", at);
@@ -201,7 +201,7 @@ function thrown(run: Evaluator, value: Value, at: Node, extra: readonly Value[] 
       : detail.kind === "instance" && isInstanceOf(run, detail, value, at)
         ? detail
         : run.call(value, { values, keywords: new Map() }, at);
-  if (instance.kind !== "instance" || !isException(instance.type))
+  if (instance.kind !== "instance" || !isException(run, instance.type))
     return raise("TypeError", "exceptions must be classes or instances deriving from BaseException", at);
   return new Raised(instance.type.name, "", at, instance);
 }
