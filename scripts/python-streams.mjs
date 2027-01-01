@@ -72,6 +72,8 @@ export function pythonStreams(archive, linesOf) {
       /^        (?=self\._module = sys\.modules|if self\._module is not sys\.modules)/gm,
       "        import sys\n        ",
     ),
+    "import sys\n",
+    section("_DEPRECATED_MSG =", "# Private utility function called by _PyErr_WarnUnawaitedCoroutine"),
     // The staged target is a release build without Py_REF_DEBUG.
     "\ndef _setup_defaults():",
     warnings.slice(warnings.indexOf('\n    _wm.filterwarnings("default", category=DeprecationWarning')),
@@ -217,6 +219,12 @@ export function pythonStreams(archive, linesOf) {
     ),
     platform: generated(
       source("EXPORTS_LIST", extract(os, "def _get_exports_list(", "# Any new dependencies")),
+      source(
+        "ENVIRON",
+        extract(os, "class _Environ(", 'if _exists("_create_environ")') +
+          extract(os, "def getenv(", "def _fscodec(").replace(/^ *__all__\.extend\(.*$/gm, ""),
+      ),
+      source("DIRECTORIES", extract(os, "def makedirs(", "def renames(")),
       source("FS_CODEC", extract(os, "def _fscodec():", "# Supply spawn*()")),
       source(
         "CLASS_HELPERS",
@@ -405,7 +413,8 @@ export function pythonStreams(archive, linesOf) {
           "    __reversed__ = None",
         ),
       ),
-      source("MAPPING_UPDATE", extract(abc, "    def update(self, other=(), /, **kwds):", "    def setdefault(")),
+      source("MAPPING_GET", extract(abc, "    def get(self, key, default=None):", "    def keys(self):")),
+      source("MUTABLE_MAPPING_METHODS", extract(abc, "    def popitem(self):", "MutableMapping.register(dict)")),
       source(
         "ENUM_METHODS",
         extract(enumClass, "    def __repr__(self):", "    def __dir__(self):") +

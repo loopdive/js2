@@ -133,9 +133,9 @@ function includesObservedIdentity(rows: readonly DataObservation[], value: objec
 export function observedWideningMembership(
   original: readonly DataObservation[],
   output: readonly DataObservation[],
-  widening: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>,
+  widening?: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>,
 ): ((value: object) => boolean) | undefined {
-  if (!widening.size) return undefined;
+  if (!widening?.size) return undefined;
   const candidates = new Map<object, boolean>();
   for (const [parent, slots] of widening)
     for (const [key, type] of slots) {

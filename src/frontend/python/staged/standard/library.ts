@@ -88,6 +88,8 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_testinternalcapi",
   "_abc",
   "msvcrt",
+  "nt",
+  "pwd",
   "_winapi",
   "fcntl",
   "_posixsubprocess",

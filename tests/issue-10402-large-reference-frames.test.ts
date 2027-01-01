@@ -139,7 +139,7 @@ it("keeps abstract anyref and eqref groups distinct and initialized to null", ()
   expect(execute(compact)(4)).toBe(-1);
 });
 
-it("shares slots only in oversized functions of a quick WASI build", () => {
+it.each(["wasi", "standalone"] as const)("shares slots only in oversized functions of a quick build (%s)", (target) => {
   const body: NeutralInstr[] = [...long];
   for (let i = 1; i <= many.length; i++)
     body.push(num(i), { op: "record.new", type: 0 }, set(i), get(i), { op: "record.get", type: 0, field: 0 }, set(0));
@@ -148,7 +148,7 @@ it("shares slots only in oversized functions of a quick WASI build", () => {
   const small = source([box, box], [get(0)]).functions[0]!;
   mod.functions.push({ ...small, name: "small" });
   mod.exports.push({ name: "small", desc: { kind: "func", index: 1 } });
-  const result = lowerPreparedProgram(mod, resolveCompileTargetProfile({ target: "wasi" }), { prefer: "quick-build" });
+  const result = lowerPreparedProgram(mod, resolveCompileTargetProfile({ target }), { prefer: "quick-build" });
   const lengths = new Map(result.module.functions.map((fn) => [fn.name, fn.locals.length]));
   expect(lengths.get("f")).toBe(1);
   expect(lengths.get("small")).toBe(2);
@@ -241,6 +241,6 @@ function runCommand(command: Parameters<typeof emitBinary>[0]) {
     ]),
   );
   const { exports } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi });
-  (exports._start as () => void)();
+  (exports._start as (() => void) | undefined)?.();
   return exports;
 }
