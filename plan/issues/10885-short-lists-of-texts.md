@@ -16,7 +16,7 @@ goal: performance
 depends_on: [10835]
 related: [10757, 9698, 9943, 10719]
 layer-budget-allow-middle:
-  count: 277
+  count: 281
   reason: "2027-01-01: types for texts, what the language's functions make of them and decided comparisons are new; step 2 of #10757"
 layer-budget-allow-output:
   count: 26
@@ -87,3 +87,6 @@ compile time, as three.js calls that one: now one rule covers the eleven that gi
 `"CONSTRUCTOR".toLowerCase()` as a key, a gap that the tests of #9698 pinned, is known with it.
 Still open from the design in #10757: what older issues know of a key (`textsOfKey`, `Contexts.keyOf`, the share "all" of
 #9698) stands beside the exact texts and could be replaced by them.
+
+The merge queue found that the compile ended on `/\z/u`: js2 knows the syntax and the Node that runs the compiler does
+not. What a pattern finds is now asked only where that engine takes the pattern (`patternOf`).
