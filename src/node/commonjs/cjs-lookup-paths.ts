@@ -10,8 +10,12 @@ import type { RequestContext } from "./cjs-request-values.js";
 /** Directories in the guest, without the build machine's NODE_PATH, home or global installation. */
 export function lookupPaths(filename: string, id: string) {
   if (getDefaultEnvironment().module?.isBuiltin(id)) return null;
-  let folder = path.posix.dirname(filename);
+  const folder = path.posix.dirname(filename);
   if (id === "." || id.startsWith("./") || id.startsWith("..")) return [folder];
+  return modulePaths(folder);
+}
+
+export function modulePaths(folder: string) {
   const result = [];
   for (;;) {
     if (path.posix.basename(folder) !== "node_modules") result.push(path.posix.join(folder, "node_modules"));

@@ -112,7 +112,7 @@ export class Aborts {
 
 /** Membership in a cached Node module record, shared with the graph's cache admission check. */
 export function cachedModuleMember(what: string): boolean {
-  return /^module\.(id|filename|path|loaded|parent|children)$/.test(what);
+  return /^module\.(id|filename|path|paths|loaded|parent|children)$/.test(what);
 }
 
 /** What a file does with its `require`. */
