@@ -34,6 +34,11 @@ with mocked imports (`mockImport` of ubqtest and tap, `t.mock`, `vi.resetModules
 - All frameworks use the same function. `vi.resetModules()` is the case without a mock and with all files new.
 - `mocha` by name is the same module as its globals (the stream tests of iconv-lite).
 
+- A package can have one file for `import` and one for `require`: a mock stands for both (isexe, which).
+- A compiled program starts from the files that Node could run together, so that files which disturb each other in
+  Node are not put into one program first.
+- The log of a failed compile names the first error, not a warning before it.
+
 ### Acceptance criteria
 
 - No code for a single package. What a mocking call replaces is read from the test file. Where the file does not say
@@ -50,6 +55,8 @@ Tests that run in Node and count, 2027-01-01 on f4fa6d17e:
 | minimatch    | 389    | 501   |
 | magic-string | 582    | 586   |
 | iconv-lite   | 112    | 148   |
+| isexe        | 0      | 10    |
+| which        | 0      | 11    |
 
 Test: `tests/issue-11027-npm-own-tests.test.ts`.
 
