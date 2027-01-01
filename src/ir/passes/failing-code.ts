@@ -20,7 +20,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { NOTHING } from "../core/statements.js";
-import { irVal } from "../core/types.js";
+import { inlineFieldOf, irVal } from "../core/types.js";
 import { equalObject, type View, viewsAgain } from "./equal-objects.js";
 import { renameInstrOperands } from "./inline-small.js";
 
@@ -63,10 +63,13 @@ export function remadeWhereItFails(
 ): IrFunction {
   let next = fn.valueCount;
   const fresh = () => asValueId(next++);
+  const inline = inlineFieldOf(creation.shape)?.name;
+  const isSameObject = (instr: IrInstr): instr is View =>
+    isView(instr) || (instr.kind === "class.get" && instr.fieldName === inline);
   const views: View[] = [];
   for (const { instrs } of fn.blocks)
     for (const root of instrs)
-      forEachInstrDeep(root, (instr) => void (isView(instr) && holders.has(instr.result!) && views.push(instr)));
+      forEachInstrDeep(root, (instr) => void (isSameObject(instr) && holders.has(instr.value) && views.push(instr)));
   const remake = (buffer: Buffer): Buffer => {
     const inside = new Set<IrInstr>();
     for (const instr of buffer) forEachInstrDeep(instr, (inner) => void inside.add(inner));
