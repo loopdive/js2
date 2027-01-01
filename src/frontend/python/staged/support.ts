@@ -132,9 +132,9 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 
 export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
+    resolve_address: resolveAddress,
     ...SRE_CALLS,
     binascii: (args, at) => binascii(run(), args, at),
-    resolve_address: resolveAddress,
     weak_reference: ({ values: [cls, target, callback] }, at) => weakReference(run(), cls!, target!, callback!, at),
     weak_target: ({ values: [ref] }, at) => dereference(run(), ref!, at),
     weak_refs: ({ values: [target] }, at) => new ListObject(refsTo(run(), target!, at)),
