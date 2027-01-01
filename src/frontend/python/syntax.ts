@@ -228,6 +228,8 @@ export interface FunctionDefinition extends Node, DefinitionName {
   readonly isWritten?: boolean;
   /** An `__eq__` that returns None where the program returns `NotImplemented` (`own-equality.ts`). */
   readonly canPass?: boolean;
+  /** A method that gets no instance. */
+  readonly isStatic?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {

@@ -353,10 +353,14 @@ export class PythonBody {
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
 
-  /** The instance that `__init__` works on, where `object` names it. */
-  unfinished(object: Expression): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
+  /** The instance that `__init__` works on, where `object` names it and `member` is a field. */
+  unfinished(
+    object: Expression,
+    member: string,
+  ): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
     const { initialization } = this;
     if (object.kind !== "name" || object.name !== initialization?.self) return undefined;
+    if (initialization.type.isProperty(member)) return undefined;
     return { initialization, self: this.valueOf(object.name, object) };
   }
 

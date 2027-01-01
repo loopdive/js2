@@ -41,7 +41,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
     }
     case "attribute": {
       const { name } = target;
-      const own = body.unfinished(target.object);
+      const own = body.unfinished(target.object, name);
       if (own)
         return {
           read: () => body.value(target),
@@ -90,7 +90,7 @@ function fieldValue(body: PythonBody, owner: ValueType, name: string, value: Pyt
 /** Whether `target` is a field that takes any value, since the program does not declare it. */
 export function isOpenField(body: PythonBody, target: Expression): boolean {
   if (target.kind !== "attribute") return false;
-  const { type } = body.unfinished(target.object)?.initialization ?? {};
+  const { type } = body.unfinished(target.object, target.name)?.initialization ?? {};
   if (type && !type.knows(target.name)) return hasOpenPlaces(type.module);
   const owner = targetType(body, target.object);
   return owner !== undefined && isInstance(owner) && owner.placeOf(target.name) !== undefined;

@@ -136,7 +136,7 @@ function receiverOf(
   definition: FunctionDefinition,
   [first]: readonly ValueType[],
 ): InstanceType | undefined {
-  return isMethod(name, definition) && first && isInstance(first) ? first : undefined;
+  return isMethod(name, definition) && !definition.isStatic && first && isInstance(first) ? first : undefined;
 }
 
 export class PythonModule {

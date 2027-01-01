@@ -2,6 +2,7 @@
 /** Annotations where Python evaluates them: what they name has to be bound there, and to be the type it looks like. */
 import type { PythonBody } from "./body.js";
 import { refuse } from "./diagnostics.js";
+import { writtenMember } from "./names.js";
 import type { Annotation, ClassDefinition, FunctionDefinition } from "./syntax.js";
 
 /** The types that `annotation` is made of. */
@@ -59,7 +60,7 @@ export function requireSignature(
 }
 
 export function requireMembers(body: PythonBody, { fields, methods, data }: ClassDefinition): void {
-  const members = new Set([...methods.map(({ name }) => name), ...(data?.assigned ?? [])]);
+  const members = new Set([...methods.map(({ name }) => writtenMember(name)), ...(data?.assigned ?? [])]);
   for (const { annotation } of fields) requireBound(body, annotation, members);
   for (const method of methods) requireSignature(body, method, members);
 }

@@ -8,6 +8,7 @@ import { type InstanceType, isInstance } from "../classes.js";
 import type { IrClassShape } from "../../../ir/core/nodes.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
+import { writtenMember } from "../names.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ExpressionOf, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
@@ -191,10 +192,12 @@ class FacadeText {
     for (const member of taken)
       if (type.knows(member) || type.method(member))
         refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
-    for (const field of type.fieldNames)
+    const properties = [...type.propertyNames];
+    for (const field of [...type.fieldNames, ...properties])
       if (isPublic(field) && canCross(type.field(field)!)) members.push(...this.fieldText(type, field));
     for (const method of type.definition.methods) {
-      if (method.name === "__str__" || method.name === "__repr__") continue;
+      if (method.name === "__str__" || method.name === "__repr__" || properties.includes(writtenMember(method.name)))
+        continue;
       if (isPublic(method.name) && canBeCalled(type.method(method.name)!))
         members.push(this.methodText(name, type.method(method.name)!));
     }
@@ -233,24 +236,26 @@ class FacadeText {
   private fieldText(type: InstanceType, field: string): string[] {
     const { entries } = this;
     const fieldType = type.field(field)!;
-    const declared = type.definition.fields.find(({ name }) => name === field)?.annotation;
+    const getter = type.accessor("get", field);
+    const declared = getter
+      ? getter.definition.returns
+      : type.definition.fields.find(({ name }) => name === field)?.annotation;
     const text = this.typeText(fieldType, declared);
-    const value = this.inward(fieldType, "v", `${type}.${field}`);
-    return [
-      `get ${field}(): ${text} {
+    const read = `get ${field}(): ${text} {
     return ${this.outward(fieldType, `${entries.read(type, field)}(this.#self)`)};
-  }`,
-      `set ${field}(v: ${text}) {\n    ${entries.write(type, field)}(this.#self, ${value});\n  }`,
-    ];
+  }`;
+    if (getter && !type.accessor("set", field)) return [read];
+    const value = this.inward(fieldType, "v", `${type}.${field}`);
+    return [read, `set ${field}(v: ${text}) {\n    ${entries.write(type, field)}(this.#self, ${value});\n  }`];
   }
 
   private methodText(className: string, method: PythonFunction): string {
     const { returns, definition } = method;
-    const { name } = definition;
-    const { parameters, args } = this.parametersOf(method, `${className}.${name}`, 1);
+    const { name, isStatic } = definition;
+    const { parameters, args } = this.parametersOf(method, `${className}.${name}`, isStatic ? 0 : 1);
     const result = this.resultText(returns, definition.returns);
-    const answer = this.answer(method, ["this.#self", ...args]);
-    return `${name}(${parameters}): ${result} {\n    ${answer}\n  }`;
+    const answer = this.answer(method, isStatic ? args : ["this.#self", ...args]);
+    return `${isStatic ? "static " : ""}${name}(${parameters}): ${result} {\n    ${answer}\n  }`;
   }
 
   /** The parameters from the one with the index `first` on, and what the entry gets for them. */

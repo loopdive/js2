@@ -2,7 +2,7 @@
 /** Python's statements. */
 import { checkDirectives } from "./declarations.js";
 import { FEATURES } from "./future.js";
-import { expressionsIn } from "./names.js";
+import { expressionsIn, typedInstance } from "./names.js";
 import { KEYWORDS, type AstPositions } from "./expressions.js";
 import { invalid, invalidDeclaration, refuse } from "./diagnostics.js";
 import { checkAssignments } from "./named-expressions.js";
@@ -437,7 +437,7 @@ class StatementParser extends PatternParser {
     this.expect("(");
     let instance = this.atA("name") ? className : undefined;
     const parameters = this.parameters(")", () => {
-      const parameter = instance === undefined ? this.parameter(true) : this.instance(instance);
+      const parameter = instance === undefined ? this.parameter(true) : typedInstance(instance, this.parameter(true));
       instance = undefined;
       return parameter;
     });
@@ -465,15 +465,6 @@ class StatementParser extends PatternParser {
       ...(isAsync && { isAsync }),
       ...at,
     };
-  }
-
-  /** A method's first parameter, which mostly has no annotation. */
-  private instance(className: string): Parameter {
-    const first = this.parameter(true);
-    if (first.annotation || first.standard) return first;
-    const { position } = first;
-    const type: Annotation = { kind: "name", name: className, position };
-    return { ...first, annotation: { kind: "quoted", type, position } };
   }
 
   private classDefinition(at: Node): ClassDefinition {

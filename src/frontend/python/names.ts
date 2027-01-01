@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
-import type { Annotation, Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
+import type { Annotation, Expression, ExpressionOf, Parameter, Statement, StatementOf } from "./syntax.js";
 
 /** Use the lexical class spelling for both attribute tokens and slot declarations. */
 export function privateName(className: string | undefined, name: string): string {
@@ -182,3 +182,44 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
   locals.push(...expressionsIn(statements, "named").map(({ target }) => target.name));
   return new Set(locals.filter((name) => !outer.includes(name)));
 }
+
+/** The first parameter of a method, which mostly has no annotation. */
+export function typedInstance(className: string, first: Parameter): Parameter {
+  if (first.annotation || first.standard) return first;
+  const { position } = first;
+  return { ...first, annotation: { kind: "quoted", type: { kind: "name", name: className, position }, position } };
+}
+
+/** Whether `name` stands anywhere in `part`, also where a statement or a `lambda` gives it a value. */
+export function mentions(part: unknown, name: string): boolean {
+  if (typeof part !== "object" || part === null) return part === name;
+  const { kind, object, ...inside } = part as { readonly kind?: string; readonly object?: unknown };
+  if (kind === "str") return false;
+  if (mentions(object, name)) return true;
+  return kind !== "attribute" && Object.values(inside).some((each) => mentions(each, name));
+}
+
+/** `part` with other names for the variables in `names`; those of `lambda` parameters and behind `as` stay. */
+export function renamed<T>(part: T, names: ReadonlyMap<string, string>): T {
+  if (typeof part !== "object" || part === null) return part;
+  if (Array.isArray(part)) return part.map((each) => renamed(each, names)) as T;
+  const node = part as T & Expression;
+  if (node.kind === "name") return { ...node, name: names.get(node.name) ?? node.name };
+  return Object.fromEntries(Object.entries(part).map(([key, value]) => [key, renamed(value, names)])) as T;
+}
+
+/** The names that comprehensions and lambdas in `part` bind for themselves. */
+export function innerNames(part: unknown): readonly string[] {
+  if (typeof part !== "object" || part === null) return [];
+  const node = part as Expression;
+  const own: string[] = [];
+  if (node.kind === "lambda") own.push(...node.parameters.map(({ name }) => name));
+  if (node.kind === "comprehension") own.push(...node.clauses.flatMap(({ target }) => namesIn(target)));
+  return [...own, ...Object.values(part).flatMap(innerNames)];
+}
+
+/** The methods that read and write a property, or a field of an object of TypeScript. No program can write their names. */
+export const getterOf = (property: string): string => `get ${property}`;
+export const setterOf = (property: string): string => `set ${property}`;
+/** The name that the program gives the method `name`. */
+export const writtenMember = (name: string): string => name.slice(name.indexOf(" ") + 1);
