@@ -3,6 +3,7 @@
  * A CommonJS program as one script: its files unmodified, each in the function Node wraps it in, behind Node's own
  * modules (`src/node/library/`). The Prepared path has no CommonJS loader (#8573), so the program brings one.
  */
+import { errorCodeSource, packageTypeError, type PackageFailure } from "../../../src/node/resolve/package-errors.ts";
 import { FILE_PARAMETERS } from "../../../src/node/commonjs/commonjs-wrapper.ts";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -32,7 +33,11 @@ export type RequireTarget =
   | { readonly builtin: string };
 
 /** A path from require.resolve alone must never authorize loading a module. */
-export type RequireResolution = RequireTarget | { readonly pathOnly: string } | { readonly invalid: RequestError };
+export type RequireResolution =
+  | RequireTarget
+  | { readonly pathOnly: string }
+  | { readonly invalid: RequestError }
+  | { readonly failure: PackageFailure };
 export type FileOptions = {
   separateBody?: boolean;
   written?: string;
@@ -73,10 +78,23 @@ function contentsOf(file: string, targets: Targets, modules?: ModuleFiles): [str
   return [["json", helpers ? `(function(){${helpers}return ${factory};})()` : factory]];
 }
 
+/** Missing export targets carry a path, but use Error's ordinary toString. */
+function packageRejection({ code, message, path }: PackageFailure): string {
+  const kind = packageTypeError(code) ? "TypeError" : "Error";
+  return `{invalid:"package", fail() {
+    const code = ${JSON.stringify(code)};
+    const error = new ${kind}(${JSON.stringify(message)});
+    ${path ? `error.path = ${JSON.stringify(path)};` : ""}
+    ${code === "MODULE_NOT_FOUND" ? "error.code = code;" : errorCodeSource}
+    throw error;
+  }}`;
+}
+
 function fileRecord(file: string, targets: Targets, modules?: ModuleFiles): string {
   // Computed keys keep even "__proto__" a specifier. No inherited property can authorize a load.
   const entries = [...targets].map(([name, target]) => {
     const key = `[${JSON.stringify(name)}]`;
+    if ("failure" in target) return `${key}:${packageRejection(target.failure)}`;
     if (!("invalid" in target)) return `${key}:${JSON.stringify(target)}`;
     const fail = target.invalid.code === "MODULE_NOT_FOUND" ? "" : `, fail() { ${throwRequestError(target.invalid)} }`;
     return `${key}:{invalid:true${fail}}`;

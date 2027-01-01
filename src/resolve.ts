@@ -30,7 +30,12 @@ import {
 } from "./resolve/module-specifiers.js";
 import { ProjectFiles } from "./resolve/project-files.js";
 import { isStaticFile, StaticFiles } from "./resolve/static-files.js";
-import { requirePackageFailure, StaticPackageImports, type PackageErrors } from "./node/resolve/package-errors.js";
+import {
+  requirePackageFailure,
+  StaticPackageImports,
+  type PackageErrors,
+  type PackageFailure,
+} from "./node/resolve/package-errors.js";
 import { projectGuestFilename } from "./resolve/keyed-project-graph.js";
 import { isWasiCommand, requestedCompileTarget } from "./target-profile.js";
 
@@ -353,8 +358,15 @@ export class ModuleResolver {
     return this.lookupRequire(specifier, containingFile) ?? null;
   }
 
-  /** Only a real MODULE_NOT_FOUND is a miss. Keep external names, addons and other errors distinct. */
-  lookupRequire(specifier: string, containingFile: string, paths?: string[]): string | null | undefined {
+  /** Only a real MODULE_NOT_FOUND is a miss. A caller that runs under the
+   * original filenames can receive a proven package rejection before the
+   * command loader translates its paths into the virtual filesystem. */
+  lookupRequire(
+    specifier: string,
+    containingFile: string,
+    paths?: string[],
+    onPackageError?: (failure: PackageFailure) => void,
+  ): string | null | undefined {
     const requireFrom = getDefaultEnvironment().module?.createRequire;
     if (this.isExternal(specifier)) return;
     if (this.packageMap && this.isMappedRequest(specifier)) return this.resolve(specifier, containingFile);
@@ -375,7 +387,10 @@ export class ModuleResolver {
         const parent = projectGuestFilename(root, containingFile);
         const failure = parent && requirePackageFailure(error, root, specifier);
         if (parent && failure) {
-          if (!this.packageErrors.some((item) => item.parent === parent && item.id === specifier))
+          if (onPackageError) {
+            const { message, path } = error as Error & { path?: string };
+            onPackageError({ code: failure.code, message, ...(failure.path && { path }) });
+          } else if (!this.packageErrors.some((item) => item.parent === parent && item.id === specifier))
             this.packageErrors.push({ parent, id: specifier, failure });
           return null;
         }

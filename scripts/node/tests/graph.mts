@@ -20,6 +20,7 @@ import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
 import { fileTarget, type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { requestedType } from "../../../src/shared/requested-module.ts";
+import type { PackageFailure } from "../../../src/node/resolve/package-errors.ts";
 import { invalidRequire } from "../../../src/node/commonjs/cjs-request-error.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../../src/resolve.ts";
 import {
@@ -168,7 +169,12 @@ function collectRequests(
     files.get(file)!.set(name, { invalid });
     return true;
   };
-  const nodeFilename = (specifier: string, file: string, bases?: string[]) => {
+  const nodeFilename = (
+    specifier: string,
+    file: string,
+    bases?: string[],
+    reject?: (failure: PackageFailure) => void,
+  ) => {
     if (isNodeModule(specifier)) return;
     if (
       bases &&
@@ -179,7 +185,7 @@ function collectRequests(
       )
     )
       return;
-    const target = resolver.lookupRequire(specifier, file, bases);
+    const target = resolver.lookupRequire(specifier, file, bases, reject);
     if (target) return target.startsWith(root + sep) ? target : undefined;
     if (
       specifier.startsWith("internal/") ||
@@ -189,8 +195,20 @@ function collectRequests(
       return;
     return target;
   };
-  const recordMiss = (file: string, name: string) =>
-    files.get(file)!.set(name, { invalid: { code: "MODULE_NOT_FOUND", message: "Cannot find module '" + name + "'" } });
+  // Inference probes only see filenames. Actual calls also retain a proven
+  // package rejection, distinct from a miss with the caller's require stack.
+  const requestedFile = (name: string, file: string) => {
+    let rejected: PackageFailure | undefined;
+    const target = nodeFilename(name, file, undefined, (failure) => {
+      rejected = failure;
+    });
+    if (rejected) return { failure: rejected };
+    if (target === null)
+      files
+        .get(file)!
+        .set(name, { invalid: { code: "MODULE_NOT_FOUND", message: "Cannot find module '" + name + "'" } });
+    return target;
+  };
   const reads = new Set<string>();
   const builders = new Map<string, ReturnType<typeof parseModule>>();
   const requests: RequestContext = {
@@ -223,8 +241,8 @@ function collectRequests(
     }
     if (specifier === COMPUTED_SPECIFIER) return;
     if (!required) return resolver.resolve(specifier, file);
-    const target = nodeFilename(specifier, file);
-    if (target === null) return null;
+    const target = requestedFile(specifier, file);
+    if (typeof target !== "string") return target;
     if (target && (/\.(?:c?js|json)$/.test(target) || resolver.resolve(specifier, file) === target)) return target;
   };
   const follow = (ref: ModuleReference, file: string, absent: Absent): void => {
@@ -236,6 +254,10 @@ function collectRequests(
       else if (required) files.get(file)!.set(specifier, target);
     };
     const target = targetOf(ref, file);
+    if (target && typeof target === "object") {
+      files.get(file)!.set(specifier, target);
+      return;
+    }
     if (ref.dynamic && target?.startsWith(root + sep) && provides(library, "process")) {
       const resolved = dynamicTarget(target, ref.dynamic);
       if (resolved) {
@@ -274,7 +296,6 @@ function collectRequests(
     // Retain the graph's missing-module inventory. When a conditional
     // load does run, throw the guest error with the calling module's stack.
     if (required && target === null && !isBuiltin(specifier)) {
-      recordMiss(file, specifier);
       if (files.get(file)!.written && isFileRequest(specifier)) return;
     }
     const builtin = moduleName(specifier);
@@ -317,10 +338,10 @@ function collectRequests(
     for (const name of facts.lookups) {
       if (linkFailure(name, file)) continue;
       const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
-      const pathOnly = builtin ? name : nodeFilename(name, file);
-      if (pathOnly === null) recordMiss(file, name);
-      else if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
-      else resolved.set(name, { pathOnly });
+      const pathOnly = builtin ? name : requestedFile(name, file);
+      if (pathOnly === null) continue;
+      if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
+      else resolved.set(name, typeof pathOnly === "string" ? { pathOnly } : pathOnly);
     }
     if (facts.runtimeLookup) {
       if (provides(library, "module")) {

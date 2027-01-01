@@ -17,10 +17,16 @@ function makeRequire(program, module, file) {
   };
   const targetOf = (name, lookup) => {
     if (typeof name !== "string") return;
-    const target = resolved[name];
+    let target = resolved[name];
     if (file.written && (!target || target.invalid || target.pathOnly)) {
       const current = file.written(program, file.directory, name, lookup, module.filename);
-      if (current) return current;
+      if (current) target = current;
+    }
+    // A package rejects both operations. An invalid builtin or empty id
+    // has a load-specific error, but resolve reports an ordinary miss.
+    if (target?.invalid) {
+      if (target.fail && (!lookup || target.invalid === "package")) return target.fail();
+      return program.notFound(name, module, program.parents);
     }
     return target;
   };
@@ -29,7 +35,6 @@ function makeRequire(program, module, file) {
     if (!target) return missing(specifier);
     const filename = target.file;
     if (filename === undefined) {
-      if (target.invalid) return target.fail ? target.fail() : program.notFound(specifier, module, program.parents);
       if (target.builtin === undefined) return missing(specifier);
       // A cached bare name shadows the builtin. Node's explicit scheme bypasses that cache.
       const override = specifier.startsWith("node:") ? undefined : program.cache[specifier];
@@ -60,7 +65,6 @@ function makeRequire(program, module, file) {
     }
     const target = targetOf(request, true);
     if (!target) return missing(request);
-    if (target.invalid) return program.notFound(request, module, program.parents);
     return target.file ?? target.pathOnly ?? request;
   };
   if (file.runtimeLookup) {
