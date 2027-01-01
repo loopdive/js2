@@ -6,7 +6,7 @@ name: Test262 PR stub
 # The deadlock this fixes (#4 / unblocks #1441-class, #1345-class, #24-class,
 # bookkeeping doc PRs):
 #   test262-sharded.yml's `pull_request` trigger has a `paths:` allowlist
-#   (the `&test262-paths` anchor: src/**, package.json, lockfile, tsconfigs,
+#   (the `&test262-paths` anchor: src/**, packages/**, package.json, lockfile, tsconfigs,
 #   the test262 scripts/tests, and the workflow file itself). A PR that
 #   touches NONE of those paths — a docs-only PR, a plan/bookkeeping PR, or a
 #   `tests/issue-N.test.ts`-only PR (those test files are NOT in the allowlist)

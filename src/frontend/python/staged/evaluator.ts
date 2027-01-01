@@ -135,6 +135,10 @@ export class Evaluator {
   readonly identities = new Identities();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
+  private getsetDescriptor?: ClassObject;
+  get getsetType(): ClassObject {
+    return (this.getsetDescriptor ??= memberType(this, "getset_descriptor"));
+  }
   private memberDescriptor?: ClassObject;
   get memberType(): ClassObject {
     return (this.memberDescriptor ??= memberType(this));
@@ -236,6 +240,8 @@ export class Evaluator {
       scalarClass(this, "bytes"),
       containerBase(this, "list"),
       containerBase(this, "dict"),
+      containerBase(this, "set"),
+      containerBase(this, "frozenset"),
     ])
       bases.set(base.builtin!, base);
     this.builtinBases = bases;

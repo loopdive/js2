@@ -52,6 +52,7 @@ for (const [target, output] of [
   [path("src/stdlib/generated/python-async-abc.ts"), streams.asyncAbc],
   [path("src/stdlib/generated/python-enum.ts"), streams.enum],
   [path("src/stdlib/generated/python-socket.ts"), streams.socket],
+  [path("src/stdlib/generated/python-dispatch.ts"), streams.dispatch],
   [path("src/stdlib/generated/python-processes.ts"), streams.processes],
   [path("src/stdlib/generated/python-ipaddress.ts"), streams.ipaddress],
   [path("src/stdlib/generated/python-imports.ts"), streams.imports],

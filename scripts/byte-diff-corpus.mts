@@ -79,6 +79,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 import { loadToolchain, options, realAssembly } from "./ir-census/prepared-toolchain.mts";
+import { sourceFolders } from "./lib/workspace-packages.mjs";
 
 const USAGE =
   "usage: INPUT_ROOT=<dir> byte-diff-corpus.mts <compilerRoot> <outFile> [--corpus sample|regexp|prepared] [--jobs N] [--cache <dir>]\n" +
@@ -134,11 +135,11 @@ const PREPARED_LISTS = [
   { list: "plan/samples/7354-o411.txt", root: "test262" },
   { list: "plan/samples/7369-es5-regexp-606.txt", root: "test262/test" },
 ];
-/** Directories of a compiler tree that its compiles read, per corpus (the cache key). */
+/** Directories of a compiler tree that its compiles read beside its sources, per corpus (the cache key). */
 const TOOLCHAIN_DIRS: Record<string, readonly string[]> = {
-  sample: ["src"],
-  regexp: ["src"],
-  prepared: ["src", "tests", "scripts", "test262/harness"],
+  sample: [],
+  regexp: [],
+  prepared: ["tests", "scripts", "test262/harness"],
 };
 
 const rel = (file: string) => file.replace(INPUT_ROOT, "");
@@ -308,7 +309,8 @@ function runKey(compilerRoot: string, corpus: string, jobs: Job[]): string {
   const hash = createHash("sha256")
     .update(readFileSync(fileURLToPath(import.meta.url)))
     .update(`\0${corpus}\0${JSON.stringify(switches.sort(([a], [b]) => (a < b ? -1 : 1)))}`);
-  for (const dir of TOOLCHAIN_DIRS[corpus]!) {
+  // The sources are the tree's own: one of the two compared trees may not have a package that the other has.
+  for (const dir of [...sourceFolders(compilerRoot), ...TOOLCHAIN_DIRS[corpus]!]) {
     const root = join(compilerRoot, dir);
     for (const name of readdirSync(root, { recursive: true, encoding: "utf-8" }).sort())
       if (lstatSync(join(root, name)).isFile())

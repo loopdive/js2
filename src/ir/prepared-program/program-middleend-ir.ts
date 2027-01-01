@@ -53,6 +53,7 @@ import { separateUsualTurns } from "../passes/usual-turns.js";
 import { type BuildLimits, buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { hasUnitReferences, withoutReplacedBodies } from "./inlined-bodies.js";
+import { steadyFields } from "../passes/steady-fields.js";
 import { fixedBody, optimizeRemainingBodies } from "./settled-bodies.js";
 import { functionPasses } from "./function-passes.js";
 import { type LinearLoopSteps, type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
@@ -244,6 +245,7 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   );
   for (const fn of functions) analyzeEncoding(fn, allocations);
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
+  if (pipeline.standalone && !input.wholeRuntime) replaceFunctions(functions, steadyFields(functions));
   if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
   const truthTells = !functions.some(makesUndefinedEmulation);

@@ -48,6 +48,7 @@ export function annotationAttribute(
   at: Node,
 ): Value | undefined {
   if (name === "__name__") return str(object.name);
+  if (name === "__module__" && !object.variable && !object.alias && !object.union) return str("typing");
   if (object.alias) {
     if (name === "__module__") return object.alias.module;
     if (name === "__value__") return object.alias.value();
@@ -65,6 +66,7 @@ export function annotationAttribute(
     if (name === "__contravariant__") return object.contravariant ?? bool(false);
     if (name === "__infer_variance__") return bool(!!object.declared);
   }
+  if (object.union && name === "__module__") return str("typing");
   if (object.union && name === "__args__") return tuple(object.union);
   if (object.union && name === "__parameters__") return tuple(parametersOf(object.union));
   return undefined;

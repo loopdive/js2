@@ -917,6 +917,16 @@
       "name": "typescript7",
       "layers": ["frontend-ts"],
       "reason": "Alternative parser/checker dependency, including erased types."
+    },
+    {
+      "name": "@loopdive/js2-frontend-c",
+      "layers": ["compiler", "mixed-needs-split"],
+      "reason": "The C front end, a package of the workspace (#10820). The driver compiles with it, and Python's kernels are written with it until that front end is a package too."
+    },
+    {
+      "name": "@loopdive/js2-frontend-rust",
+      "layers": ["compiler", "mixed-needs-split"],
+      "reason": "The Rust front end, a package of the workspace (#10820). Only the driver compiles with it."
     }
   ],
   "activationHistory": [
@@ -2195,15 +2205,11 @@
       "reason": "Licence of TypeScript, for the copy of its parser beside it."
     },
     {
-      "path": "src/frontend/c/README.md",
-      "reason": "Folder documentation; not implementation or type code."
+      "path": "src/package.json",
+      "reason": "Name and exports of what is still in src/, for the workspace's packages (#10820); not implementation or type code."
     },
     {
       "path": "src/frontend/python/README.md",
-      "reason": "Folder documentation; not implementation or type code."
-    },
-    {
-      "path": "src/frontend/rust/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
     {
@@ -2728,22 +2734,6 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Python source to typed IR (#9491) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
-    },
-    {
-      "path": "src/frontend/c",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "C source to typed IR (#9535) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
-    },
-    {
-      "path": "src/frontend/rust",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "rustc's MIR to typed IR (#9561) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/ir",
@@ -6005,6 +5995,14 @@
       "destination": "ir-passes",
       "owner": "9055",
       "nextBoundary": "The pass takes its new values from new-values.ts. It becomes an ir-passes root together with that module."
+    },
+    {
+      "path": "src/ir/passes/steady-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9055",
+      "nextBoundary": "It reads the core node module, value-types.ts and function-contents.ts. It becomes an ir-passes root together with instance-uses.ts and rewriting.ts."
     },
     {
       "path": "src/ir/passes/scalar-records.ts",

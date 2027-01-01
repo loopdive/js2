@@ -23,6 +23,7 @@ import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
 import { marshalModule } from "./standard/marshal.js";
+import { statModule } from "./standard/stat.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
 import { structOps } from "./standard/struct-ops.js";
@@ -32,10 +33,13 @@ import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule, typedModule } from "./support.js";
+import { recordBuiltins } from "./python-names.js";
+import { clearTypeDescriptors } from "./slots.js";
 import { FileScope } from "./scope.js";
 import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
+import { FrozenImports, rememberLoader } from "./standard/frozen.js";
 import { installSys } from "./standard/sys.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, moduleCode, str, tuple, type Value } from "./values.js";
 
@@ -86,6 +90,13 @@ interface Setting {
   readonly parse?: (text: string) => readonly Statement[];
 }
 
+const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
+  ["gc", gcModule],
+  ["unicodedata", () => unicodeModule()],
+  ["marshal", marshalModule],
+  ["_stat", statModule],
+]);
+
 export function evaluation({
   find,
   accelerator,
@@ -97,6 +108,7 @@ export function evaluation({
 }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
+  const imports = new FrozenImports();
   const sources = new Map<string, string>();
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
@@ -119,6 +131,8 @@ export function evaluation({
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
     const original = file === ORIGINALS.get(name);
+    // A project file shadowing a bundled library keeps its own location.
+    if (original || !ORIGINALS.has(name)) rememberLoader(module, imports.enabled(name));
     if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
@@ -165,18 +179,11 @@ export function evaluation({
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
-    const file = library ? { name, text: library.modules.get(name)! } : find(name);
+    const file = library ? { name, text: library.modules.get(name)! } : imports.resolve(name, find);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
     if (!own && !definitionOf) {
-      const intrinsic =
-        name === "gc"
-          ? gcModule(run)
-          : name === "unicodedata"
-            ? unicodeModule()
-            : name === "marshal"
-              ? marshalModule(run)
-              : undefined;
+      const intrinsic = intrinsicModules.get(name)?.(run);
       if (intrinsic) {
         run.heap.set(run.modules, name, intrinsic);
         return intrinsic;
@@ -193,11 +200,13 @@ export function evaluation({
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(run.modules, name, module);
+    if (name === "_imp" && own === ORIGINALS.get(name)) imports.install(run, module.cells);
     if (name === "types" && library) {
       run.heap.set(module.cells, "CellType", run.intrinsicType("cell"));
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));
     }
     if (name === "sys" && library) {
+      run.heap.set(module.cells, "_clear_type_descriptors", clearTypeDescriptors(run));
       run.heap.set(module.cells, "modules", run.publishModules());
       run.heap.set(module.cells, "getrefcount", getRefcount(run));
       installSys(run, module.cells);
@@ -232,6 +241,7 @@ export function evaluation({
   names.set("NotImplemented", { kind: "NotImplementedType" });
   const published = installBuiltins(run, names, START);
   modules.set("_struct_ops", structOps(run));
+  recordBuiltins(run.importModule("builtins", START).cells);
   modules.set("_codecs", codecModule(run));
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
