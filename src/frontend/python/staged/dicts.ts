@@ -3,7 +3,9 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise, Raised } from "./errors.js";
-import type { Heap } from "./heap.js";
+import { rangeKey } from "./ranges.js";
+import { pythonHash } from "./number-hash.js";
+import { isKnownTrue, isItem } from "./operators.js";
 import type { Evaluator } from "./evaluator.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
 import { reprOf } from "./text.js";
@@ -24,9 +26,65 @@ export function keyName(key: Value, at: Node): string {
 const packed = (names: string[]): string => names.map((name) => `${name.length}:${name}`).join("");
 const frozenName = (key: DictObject): string => "frozenset " + packed([...key.cells.keys()].sort());
 
+// Most keys have a canonical representation. Keys with Python __hash__
+// need a collision chain local to this container. Keep deleted slots in
+// keys so a lookup can still reach later entries with the same hash.
+// Only mixed tables require checking built-in keys after a custom hash misses.
+const customKeys = new WeakMap<DictObject, "only" | "mixed">();
+const HASH = MARK + "hash ";
+function custom(key: Value): boolean {
+  if (key.kind === "tuple") return key.items.some(custom);
+  if (key.kind !== "instance") return false;
+  const method = key.type.find("__hash__");
+  return !!method && method.kind !== "none" && !(key.type.isFromLibrary && key.type.find("_is_number"));
+}
+
+export function lookupName(run: Evaluator, dict: DictObject, key: Value, at: Node): string {
+  const ordinary = custom(key) ? undefined : keyName(key, at);
+  if (ordinary !== undefined && (!customKeys.has(dict) || dict.cells.has(ordinary))) return ordinary;
+  const hash = pythonHash(run, key, at);
+  const base = HASH + hash + " ";
+  const matches = (other: Value) => isKnownTrue(run, isItem(run, other, key, at), at);
+  let free: string | undefined;
+  for (let i = 0; ; i++) {
+    const name = base + i;
+    const candidate = dict.keys.get(name);
+    if (!candidate) {
+      free ??= name;
+      break;
+    }
+    if (!dict.cells.has(name)) free ??= name;
+    else if (matches(candidate)) return name;
+  }
+  if (ordinary !== undefined) return ordinary;
+  if (customKeys.get(dict) === "only") return free;
+  // A user-defined key can also compare equal to a built-in value.
+  for (const name of dict.cells.keys()) {
+    if (name.startsWith(HASH)) continue;
+    const other = dict.keys.get(name) ?? str(name);
+    const h = pythonHash(run, other, at);
+    if (h === hash && matches(other)) return name;
+  }
+  return free;
+}
+
+/** Translate storage names between containers only when a Python key needs comparison. */
+export function* namesIn(run: Evaluator, source: DictObject, target: DictObject, at: Node): Iterable<string> {
+  if (!customKeys.has(source) && !customKeys.has(target)) {
+    yield* source.cells.keys();
+    return;
+  }
+  for (const key of source.inOrder()) yield lookupName(run, target, key, at);
+}
+
+export function allKeysIn(run: Evaluator, source: DictObject, target: DictObject, at: Node, expected = true): boolean {
+  for (const name of namesIn(run, source, target, at)) if (target.cells.has(name) !== expected) return false;
+  return true;
+}
+
 /** Set lookup also accepts a mutable set as the probe for a frozen key. */
-export const memberName = (key: Value, at: Node): string =>
-  key.kind === "set" ? MARK + frozenName(key) : keyName(key, at);
+export const memberName = (run: Evaluator, dict: DictObject, key: Value, at: Node): string =>
+  key.kind === "set" ? MARK + frozenName(key) : lookupName(run, dict, key, at);
 
 function markedName(key: Value, at: Node): string {
   if (key.kind === "instance" && key.scalarValue && !key.type.find("__eq__") && !key.type.find("__hash__"))
@@ -60,6 +118,8 @@ function markedName(key: Value, at: Node): string {
       return `${key.kind} ${key.value}`;
     case "none":
       return "None";
+    case "range":
+      return "range " + markedName(rangeKey(key, at), at);
     case "tuple":
       return `(${packed(key.items.map((item) => keyName(item, at)))})`;
     case "frozenset":
@@ -102,19 +162,26 @@ function identityOf(object: object): string {
   return found;
 }
 
-/** `dict[key] = value`: an equal key that is there already stays. With `heap` for a dict that others can hold. */
-export function enter(dict: DictObject, key: Value, value: Value, at: Node, heap?: Heap): void {
+/** `dict[key] = value`: an equal key that is there already stays. Track mutations on the heap for a dict that others can hold. */
+export function enter(dict: DictObject, key: Value, value: Value, at: Node, run?: Evaluator, tracked = false): void {
   let name: string;
   try {
-    name = keyName(key, at);
+    name = run ? lookupName(run, dict, key, at) : keyName(key, at);
   } catch (error) {
     // The failed hash may belong to a nested item. Report the outer key too.
     if (!(error instanceof Raised) || error.exception !== "TypeError") throw error;
     const target = dict.kind === "dict" ? "dict key" : "set element";
     raise("TypeError", `cannot use '${typeName(key)}' as a ${target} (${error.text})`, at);
   }
+  storeKey(dict, name, key, value, tracked ? run : undefined);
+}
+
+export function storeKey(dict: DictObject, name: string, key: Value, value: Value, run?: Evaluator): void {
+  if (name.startsWith(HASH)) {
+    if (!customKeys.has(dict)) customKeys.set(dict, dict.cells.size ? "mixed" : "only");
+  } else if (customKeys.get(dict) === "only") customKeys.set(dict, "mixed");
   if (!dict.cells.has(name)) dict.keys.set(name, key);
-  if (heap) heap.set(dict.cells, name, value);
+  if (run) run.heap.set(dict.cells, name, value);
   else dict.cells.set(name, value);
 }
 
@@ -124,7 +191,7 @@ export function setFrom(run: Evaluator, kind: "set" | "frozenset", sources: read
   const result = new DictObject(kind);
   for (const source of sources) {
     const items = isSet(source) ? source.inOrder() : valuesOf(iteratorOf(run, source, at), at);
-    for (const value of items) enter(result, value, NONE, at);
+    for (const value of items) enter(result, value, NONE, at, run);
   }
   return result;
 }
@@ -135,7 +202,7 @@ export const missingKey = (run: Evaluator, key: Value, at: Node): never =>
 /** Enter everything that `dict()` and `dict.update()` can take: another dict or pairs. */
 export function enterAll(run: Evaluator, dict: DictObject, values: Value, at: Node): void {
   if (values.kind === "dict") {
-    for (const [key, value] of values.entries()) enter(dict, key, value, at, run.heap);
+    for (const [key, value] of values.entries()) enter(dict, key, value, at, run, true);
     return;
   }
   run.iterate(values, at).forEach((entry, index) => {
@@ -143,7 +210,7 @@ export function enterAll(run: Evaluator, dict: DictObject, values: Value, at: No
     if (isNumber(entry) || entry.kind === "none") raise("TypeError", `cannot convert ${what} to a sequence`, at);
     const pair = run.iterate(entry, at);
     if (pair.length !== 2) raise("ValueError", `${what} has length ${pair.length}; 2 is required`, at);
-    enter(dict, pair[0]!, pair[1]!, at, run.heap);
+    enter(dict, pair[0]!, pair[1]!, at, run, true);
   });
 }
 

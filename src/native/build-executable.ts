@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import {
+  acrossUnits,
   type LlvmObjects,
   NativeBuildError,
   isClangDriver,
@@ -139,17 +140,14 @@ function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
-  {
-    webgpu,
-    library,
-    train,
-    profile,
-    maxTrainingBodyBytes,
-    callWeights,
-  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"> = {},
+  options: Pick<
+    NativeOptions,
+    "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"
+  > = {},
   translate?: BodyTranslation,
   linked?: LinkedLibrary,
 ) {
+  const { webgpu, library, train, profile, maxTrainingBodyBytes, callWeights } = options;
   const entries = linked ? linkedEntries(main) : main.entries;
   const module = translateModule(binary, entries, system, library?.module, translate);
   const counts = train !== undefined || profile !== undefined;
@@ -199,7 +197,10 @@ function programParts(
       main.text,
     ].join("\n"),
   };
-  return { sources, threaded };
+  // Only commandSources emits code-N.ll. A separate data image, entry wrapper
+  // or oversized program on its own does not make this a partitioned command.
+  const splitProfile = profile?.kind === "use" && !forks && Object.hasOwn(modules, "code-1.ll");
+  return { sources, threaded, splitProfile };
 }
 
 /**
@@ -296,7 +297,7 @@ export async function buildTrainedExecutable(
   main: ProgramMain = COMMAND,
 ) {
   const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
-  const { train, control } = options;
+  const { train, control, onProfileObjects } = options;
   if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
@@ -324,7 +325,9 @@ export async function buildTrainedExecutable(
       await link(plain, ["-w"], { objects: options.controlObjects });
       controlMs = performance.now() - start;
     }
-    await link(unfinished, use, { capture: options.onProfileObjects });
+    // Who reads the objects needs machine code in them.
+    const last = onProfileObjects ? use : [...use, ...acrossUnits(chosen, limit)];
+    await link(unfinished, last, { capture: onProfileObjects });
     if (control !== undefined) renameSync(plain, control);
     renameSync(unfinished, output);
     return { compiler, controlMs };
@@ -396,8 +399,12 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
       { ...chosen, flags: [...ownFlags, "-ffunction-sections", "-c"] },
       objects,
     );
-  const { sources: parts, threaded } = programParts(binary, system, main, options, undefined, linked);
+  const { sources: parts, threaded, splitProfile } = programParts(binary, system, main, options, undefined, linked);
   const flags = [...ownFlags, ...(threaded ? ["-pthread"] : []), ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+  // Apple's driver ships with its linker. Let it import hot callees from
+  // the other parts without compiling the entire command as one module.
+  if (splitProfile && system.includes("apple") && isClangDriver(compiler) && chosen.version.startsWith("Apple clang"))
+    flags.push("-flto=thin");
   const tool = { ...chosen, flags: [...flags, "-c"] };
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   // Beside the result, so that it appears there finished or not at all.

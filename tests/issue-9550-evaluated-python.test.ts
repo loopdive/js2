@@ -34,6 +34,15 @@ describe.each(["wasmgc", "linear"] as const)("evaluated Python on %s", (backend)
     },
   );
 
+  it("observes the current working directory in the guest", async () => {
+    const { output, error } = await run(
+      "import os\nos.chdir('/tmp')\nprint(os.getcwd())\nos.chdir('/')\ntry: os.chdir('/tmp/no-such-directory')\nexcept FileNotFoundError: print(os.getcwd())",
+      backend,
+    );
+    expect(error).toBeUndefined();
+    expect(output).toBe("/tmp\n/\n");
+  });
+
   it("replaces a slice from a snapshot and deletes strided elements", async () => {
     const { output, error } = await run(
       "x = [1,2,3]\nx[0:1] = [2]\nx[1:2] = x\nx[::-2] = [8,7,6]\ndel x[3::-2]\nprint(x)",
@@ -86,10 +95,8 @@ describe("evaluated Python", () => {
   });
 
   it.each([
-    ["import os\nos.chdir('/')", "line 2, column 1: os.chdir is not supported"],
-
     ["class A: __slots__ = ('x',)\nclass B(A): __slots__ = ('x',)", "shadowed slots are not supported"],
-    ["print(list({30, 1, 2}))", "the order of this set is not supported"],
+    ["print(list({30, 1, (2,)}))", "the order of this set is not supported"],
     ["print(2.5 ** 0.3)", "line 1, column 7: a power with this exponent is not supported"],
     ["import torch\nprint(torch.ones(3) @ torch.ones(3))", "line 2, column 7: "],
     ["import torch\nx = torch.ones(2, 2)\nx += x.t()", "line 3, column 1: a change of a tensor by a part of itself"],

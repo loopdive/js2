@@ -13,7 +13,7 @@ import {
   residualProgram,
   type SourceFile,
 } from "../frontend/python/staged/program.js";
-import type { KernelOptions } from "../frontend/python/staged/kernels.js";
+import type { KernelOptions } from "../frontend/python/staged/kernel-code.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
@@ -24,6 +24,7 @@ import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 import { requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { buildImportManifest } from "./import-manifest.js";
 import { joinLibrary } from "./joined-library.js";
+import { compileKernels } from "./python-kernels.js";
 import { binaryOf, type CompletedModule, startByItself, withKernelImage } from "./kernel-image.js";
 import { failResult } from "./output.js";
 export { outcomeOf, type PythonOutcome, type PythonRun, runPython } from "../runtime/python-run.js";
@@ -44,7 +45,7 @@ export function compilePython(
   if (library && backend !== "wasmgc") throw new Error("CPython's objects are only supported with the backend wasmgc");
   const { input, objects } = pythonProgram(source, fileName, library);
   if (!objects) return emitBinary(compileSourceProgram(input, fileName, backend));
-  const program = compileSourceProgram(input, fileName, backend, 0);
+  const program = compileSourceProgram(input, fileName, backend, { size: 0 });
   return emitBinary(joinLibrary(program, objects.library, objects.stubs, objects.selection));
 }
 
@@ -72,9 +73,9 @@ function moduleWithKernels(
   residual: ResidualProgram,
   { backend = "wasmgc", ...options }: ModuleOptions = {},
 ): CompletedModule {
-  const { input, ...image } = evaluatedProgram(fileName, residual, options);
-  const reserved = image.compiled.length ? image.memorySize : undefined;
-  return withKernelImage(compileSourceProgram(input, fileName, backend, reserved), image);
+  const { input, ...image } = evaluatedProgram(fileName, residual, compileKernels, options);
+  const memory = image.compiled.length ? { size: image.memorySize, forJoinedCode: true } : undefined;
+  return withKernelImage(compileSourceProgram(input, fileName, backend, memory), image);
 }
 
 /** What `compile` answers for a program that calls the kernels of a library: these are C and address the memory. */

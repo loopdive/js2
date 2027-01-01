@@ -2,6 +2,7 @@
 /** Python's statements. */
 import { checkDirectives } from "./declarations.js";
 import { FEATURES } from "./future.js";
+import { typedInstance } from "./member-names.js";
 import { expressionsIn } from "./names.js";
 import { KEYWORDS, type AstPositions } from "./expressions.js";
 import { invalid, invalidDeclaration, refuse } from "./diagnostics.js";
@@ -81,8 +82,10 @@ class StatementParser extends PatternParser {
     },
     with: (at) => this.context(at),
     del: (at) => {
-      const targets = this.values();
-      return this.simple({ kind: "delete", targets: targets.kind === "tuple" ? targets.elements : [targets], ...at });
+      const value = this.values();
+      const targets = value.kind === "tuple" ? value.elements : [value];
+      for (const target of targets) if (target.kind === "comprehension") this.rejectComprehension(target, "delete");
+      return this.simple({ kind: "delete", targets, ...at });
     },
     from: (at) => this.simple(this.importedNames(at)),
     break: (at) => this.simple({ kind: "break", ...at }),
@@ -273,7 +276,8 @@ class StatementParser extends PatternParser {
   }
 
   /** `statement`, which has to be the last thing on its line or in front of a semicolon. */
-  private simple<T>(statement: T): T {
+  private simple<T extends Node | undefined>(statement: T): T {
+    if (statement) this.recordEnd(statement);
     const { token } = this;
     if (this.accept(";")) {
       if (this.atA("newline")) this.take();
@@ -289,7 +293,7 @@ class StatementParser extends PatternParser {
     const annotation = this.accept(":") ? this.annotation() : undefined;
     const { token } = this;
     if (this.accept("=")) {
-      this.checkTarget(target);
+      this.checkTarget(target, true);
       const values = [this.values()];
       while (this.accept("=")) {
         this.checkTarget(values.at(-1)!);
@@ -309,6 +313,7 @@ class StatementParser extends PatternParser {
     if (annotation) return { kind: "declaration", target, annotation, position };
     if (token.kind !== "operator" || !AUGMENTED.test(token.text)) return evaluated(target);
     this.take();
+    if (target.kind === "comprehension") this.rejectComprehension(target, "augmented");
     if (target.kind !== "name" && target.kind !== "attribute" && target.kind !== "index")
       invalid("'" + target.kind + "' is an illegal expression for augmented assignment", target);
     this.checkTarget(target);
@@ -437,7 +442,7 @@ class StatementParser extends PatternParser {
     this.expect("(");
     let instance = this.atA("name") ? className : undefined;
     const parameters = this.parameters(")", () => {
-      const parameter = instance === undefined ? this.parameter(true) : this.instance(instance);
+      const parameter = instance === undefined ? this.parameter(true) : typedInstance(instance, this.parameter(true));
       instance = undefined;
       return parameter;
     });
@@ -465,15 +470,6 @@ class StatementParser extends PatternParser {
       ...(isAsync && { isAsync }),
       ...at,
     };
-  }
-
-  /** A method's first parameter, which mostly has no annotation. */
-  private instance(className: string): Parameter {
-    const first = this.parameter(true);
-    if (first.annotation || first.standard) return first;
-    const { position } = first;
-    const type: Annotation = { kind: "name", name: className, position };
-    return { ...first, annotation: { kind: "quoted", type, position } };
   }
 
   private classDefinition(at: Node): ClassDefinition {

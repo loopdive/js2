@@ -367,6 +367,7 @@ const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["crypto/rsa-ciphers", ["internal/crypto/rsa", ...RSA_CIPHERS]],
   ["cryptography/named-curves", ["getCurves", ...KEY_PAIRS]],
   ["fs/copy", ["internal/fs/cp/cp-sync"]],
+  ["messaging/clone", ["internal/perf/usertiming"]],
   ["modules/get-builtin", [GET_BUILTIN]],
   ["modules/builtin-names", [GET_BUILTIN, "internal/modules/cjs/loader"]],
   ["fs/requests", ["internal/async_hooks"]],

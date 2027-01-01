@@ -127,7 +127,7 @@ export function proveObjectGetterReturns(
     const fn = view === "program" ? owner.programFunction : owner.projectedFunction;
     const returns = fn.blocks.flatMap((block) => (block.terminator.kind === "return" ? [block.terminator.values] : []));
     for (const { bufferIndex, instruction } of occurrencesOfKind(source.demands, ["early.return"], unitId)) {
-      const buffer = source.demands.buffers[bufferIndex]!;
+      const buffer = source.demands.buffers.at(bufferIndex)!;
       if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
       returns.push(instruction.value === null ? [] : [instruction.value]);
     }

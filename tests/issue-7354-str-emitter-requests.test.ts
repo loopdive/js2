@@ -5,7 +5,7 @@
 // owner, wrong provider) left with the per-emit occurrence check they attacked.
 import { censusRows } from "./helpers/census-occurrences.js";
 import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { reserveNativeStringLiteralTypes } from "../src/backend/wasmgc/resources/native-string-literals.js";
@@ -19,6 +19,12 @@ import {
   fillNativeStringValueResources,
   preparedNativeStringResolver,
 } from "../src/backend/wasmgc/program/native-string-values.js";
+
+// The functions are called once, so the optimizer would move their bodies into the caller and compute the results.
+vi.mock(import("../src/ir/passes/inline-small.js"), async (original) => ({
+  ...(await original()),
+  inlineSmall: (module) => module,
+}));
 
 const SOURCE =
   "function cat(a: string, b: string): string { return a + b; }\n" +
@@ -57,10 +63,10 @@ function emitter(len: "native" | "host" = "native") {
   // The executable occurrence of each kind, and the unit that owns it.
   const occurrence = (kind: string) => {
     const index = censusRows(demands).findIndex(
-      (row) => row.instruction.kind === kind && demands.buffers[row.bufferIndex]!.view === "projection",
+      (row) => row.instruction.kind === kind && demands.buffers.at(row.bufferIndex)!.view === "projection",
     );
     const row = occurrenceAt(demands, index)!;
-    return { instruction: row.instruction, owner: demands.buffers[row.bufferIndex]!.ownerUnitId };
+    return { instruction: row.instruction, owner: demands.buffers.at(row.bufferIndex)!.ownerUnitId };
   };
   const resolver = (owner: Parameters<typeof preparedNativeStringResolver>[2]) =>
     preparedNativeStringResolver(tx, pack, owner);
