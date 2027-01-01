@@ -20,6 +20,7 @@ const FIXTURES = [
   "deques",
   "counters",
   "asdict",
+  "equality",
   "enums",
   "functools-functions",
   "dictionaries",

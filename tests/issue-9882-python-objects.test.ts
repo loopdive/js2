@@ -133,7 +133,7 @@ describe("Python values without a known type", () => {
       "the two halves of a surrogate pair as escapes are not supported",
     ],
     ["def f(x):\n    return x is 5\nf([1, 'a'][0])", "'is' between numbers or texts is not supported"],
-    ["def f(x):\n    return hash(x)\nf([1, 'a'][0])", "the function 'hash' is not defined or not supported"],
+    ["def f(x):\n    return hash(x)\nf([1, 'a'][0])", "hash() is only supported in a __hash__"],
     [
       "def g(xs: list[int], y):\n    y.append(xs)\ng([1], [1, 'a'])",
       "a value of type list[int] cannot be used as an object yet",
