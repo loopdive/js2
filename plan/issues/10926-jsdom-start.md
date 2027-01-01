@@ -51,9 +51,9 @@ finds no second way to a package root and ordinary programs keep their bytes.
 
 ## Result
 
-jsdom 30.0.1 without undici (a stub in its place): 25 minutes with `prefer: "quick-build"`, 129 MB. It starts, and eleven
-checks give Node's answers: reading HTML, `serialize`, events, `getComputedStyle`, `FormData`, cookies, `localStorage`,
-XML and fragments (2027-01-01).
+jsdom 30.0.1 with all its packages: 37 minutes with `prefer: "quick-build"`, 172 MB, a heap of 11.3 GB. It starts, and
+eleven checks give Node's answers: reading HTML, `serialize`, events, `getComputedStyle`, `FormData`, cookies,
+`localStorage`, XML and fragments (2027-01-01). Once warm, making a page takes 36 ms against 10 ms in Node.
 
 The compatibility page gets the time for it: 90 minutes for the entry and for the workload, a tight heap and
 `prefer: "quick-build"` (`npm-compat-catalog.json`). Its speed lanes keep the short budget, three more compiles do not fit
