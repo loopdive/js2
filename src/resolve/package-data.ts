@@ -5,9 +5,9 @@
  * the modules it loads. A program with a private filesystem has no other way to them. Files of the program itself and
  * hidden ones stay out: one of those can hold what its author does not want in the output (`.env`).
  */
-import { readFileSync } from "fs";
 import * as path from "path";
 import { memberName } from "../cjs-wrapper-names.js";
+import { getDefaultEnvironment } from "../env.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
 import { installation } from "./dependency-filenames.js";
@@ -61,7 +61,7 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export function packageText(file: string): string | undefined {
   if (path.basename(file).startsWith(".")) return undefined;
   try {
-    return UTF8.decode(readFileSync(file));
+    return UTF8.decode(getDefaultEnvironment().fs!.readFileSync(file));
   } catch {
     return undefined;
   }
