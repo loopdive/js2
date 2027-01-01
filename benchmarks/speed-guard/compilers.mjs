@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { build } from "esbuild";
 
 import { resolveChangeBase } from "../../scripts/lib/change-scope.mjs";
+import { COMPILER_PATHS } from "../../scripts/lib/workspace-packages.mjs";
 import { REPO_ROOT } from "../octane/fetch.mjs";
 
 const run = promisify(execFile);
@@ -43,10 +44,13 @@ async function bundleCompiler(tree, outfile) {
   return outfile;
 }
 
-/** Unpack `src/` of the base commit into `tree`. */
+/**
+ * Unpack the compiler's sources of the base commit into `tree`: `src/` and the packages, which `src/` imports from
+ * (#10961). The links that name the packages come with them.
+ */
 function unpackBase(base, tree) {
   mkdirSync(tree, { recursive: true });
-  const archive = execFileSync("git", ["archive", base, "src"], { cwd: REPO_ROOT, maxBuffer: 2 ** 30 });
+  const archive = execFileSync("git", ["archive", base, ...COMPILER_PATHS], { cwd: REPO_ROOT, maxBuffer: 2 ** 30 });
   execFileSync("tar", ["-x", "-C", tree], { input: archive });
 }
 
