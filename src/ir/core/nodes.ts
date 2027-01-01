@@ -830,7 +830,7 @@ export interface IrInstrClosureCap extends IrInstrBase {
 }
 
 /**
- * Invoke a compiler-owned closure or a boundary callable with the `args` of its signature.
+ * Invoke a compiler-owned closure or a boundary callable. The `args` are those of its signature.
  *
  * Lowering emits:
  *   <emit/unpack callee>   ;; pushes canonical-root self
