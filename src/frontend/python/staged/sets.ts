@@ -1,7 +1,7 @@
 // Copyright (c) 2027 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The common set algorithms for methods, binary operators and augmented assignment. */
 import type { Node } from "../syntax.js";
-import { allKeysIn, entryName, lookupName, memberName, missingKey, storeKey, enter } from "./dicts.js";
+import { allKeysIn, canonicalKeys, entryName, lookupName, memberName, missingKey, storeKey, enter } from "./dicts.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { elementsOf, iteratorOf, valuesOf } from "./iteration.js";
@@ -29,12 +29,23 @@ export const isSetOperation = (sign: string): sign is Operation =>
   sign === "|" || sign === "-" || sign === "&" || sign === "^";
 
 /** Set and dict entries already have a hash. Only general iterables advance Python code. */
-function* keys(run: Evaluator, source: Value, at: Node): Generator<[Value, string?]> {
+function visitKeys(run: Evaluator, source: Value, at: Node, visit: (key: Value, known?: string) => boolean): void {
   if (isSet(source) || source.kind === "dict") {
-    for (const name of source.cells.keys()) yield [source.keyOf(name), name];
+    for (const name of source.cells.keys()) if (visit(source.keyOf(name), name)) return;
   } else {
-    for (const key of valuesOf(iteratorOf(run, source, at), at)) yield [key];
+    for (const key of valuesOf(iteratorOf(run, source, at), at)) if (visit(key)) return;
   }
+}
+
+/** Canonical names do not depend on collision slots in either table. */
+function directKeys(set: DictObject, source: Value): boolean {
+  return isSet(source) && canonicalKeys(set) && canonicalKeys(source);
+}
+
+/** For an absent key in a fresh, untracked result. */
+function put(result: DictObject, name: string, key: Value): void {
+  result.keys.set(name, key);
+  result.cells.set(name, NONE);
 }
 
 function remove(run: Evaluator, set: DictObject, name: string, tracked: boolean): void {
@@ -65,12 +76,17 @@ function apply(
   }
   if (op === "^" && !isSet(source) && source.kind !== "dict") source = setFrom(run, "set", [source], at);
   const fresh = target.cells.size === 0 && op === "|";
-  for (const [key, known] of keys(run, source, at)) {
-    const name = entryName(target, key, at, run, known);
+  const direct = !tracked && directKeys(target, source);
+  visitKeys(run, source, at, (key, known) => {
+    const name = direct ? known! : entryName(target, key, at, run, known);
     if (target.cells.has(name)) {
       if (op !== "|") remove(run, target, name, tracked);
-    } else if (op !== "-") storeKey(target, name, key, NONE, tracked ? run : undefined);
-  }
+    } else if (op !== "-") {
+      if (direct) put(target, name, key);
+      else storeKey(target, name, key, NONE, tracked ? run : undefined);
+    }
+    return false;
+  });
   if (fresh) {
     if (isSet(source)) copyOrder(source, target);
     else if (source.kind !== "dict") iterableOrder(run, target, at);
@@ -89,13 +105,14 @@ function intersection(run: Evaluator, left: DictObject, other: Value, at: Node):
   other = setPayload(other);
   const result = new DictObject(left.kind);
   if (isSet(other) && other.cells.size > left.cells.size) [left, other] = [other, left];
-  for (const [key, known] of keys(run, other, at)) {
-    const probe = lookupName(run, left, key, at, known);
-    if (!left.cells.has(probe)) continue;
-    const name = lookupName(run, result, key, at, known ?? probe);
-    storeKey(result, name, key, NONE);
-    if (result.cells.size === left.cells.size) break;
-  }
+  const direct = directKeys(left, other);
+  visitKeys(run, other, at, (key, known) => {
+    const probe = direct ? known! : lookupName(run, left, key, at, known);
+    if (!left.cells.has(probe)) return false;
+    if (direct) put(result, probe, key);
+    else storeKey(result, lookupName(run, result, key, at, known ?? probe), key, NONE);
+    return result.cells.size === left.cells.size;
+  });
   return result;
 }
 

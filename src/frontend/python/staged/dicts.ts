@@ -31,6 +31,7 @@ const frozenName = (key: DictObject): string => "frozenset " + packed([...key.ce
 // keys so a lookup can still reach later entries with the same hash.
 // Only mixed tables require checking built-in keys after a custom hash misses.
 const customKeys = new WeakMap<DictObject, "only" | "mixed">();
+export const canonicalKeys = (dict: DictObject) => !customKeys.has(dict);
 const HASH = MARK + "hash ";
 export function storedHash(name: string): number | undefined {
   return name.startsWith(HASH) ? Number(name.slice(HASH.length, name.lastIndexOf(" "))) : undefined;

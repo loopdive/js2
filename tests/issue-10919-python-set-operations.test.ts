@@ -406,4 +406,21 @@ F({F(...)})
 `,
     );
   });
+  it("preserves the original layout across mutation and repeated copies", async () => {
+    await check(
+      `s = set([9, 0, 2, 15, 17])
+t = s.copy()
+u = s - {2, 17}
+s.clear()
+s.add(8)
+print(list(t),list(u),list(s))
+for _ in range(120):
+    t = t.copy()
+print(list(t))
+`,
+      `[0, 17, 2, 9, 15] [0, 9, 15] [8]
+[0, 17, 2, 9, 15]
+`,
+    );
+  });
 });
