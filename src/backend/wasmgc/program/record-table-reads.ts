@@ -27,7 +27,6 @@ import { codeRows, mayContain, rowsOf, seek } from "../../../wasm/physical/code-
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
-import { deferArrayTable } from "./array-reads.js";
 
 const FIELD_READ = opNumber("record.get");
 const FIELD_READS = seek(["record.get"]);
@@ -124,8 +123,7 @@ export function mapReaders(
   }
   return {
     readers,
-    deferArrays: (types: TypeDef[], functions: Fn[]) =>
-      eligible && d.arrays && distinctTypes(types, [d.arrays.type]) ? deferArrayTable(d, types, functions) : undefined,
+    canDeferArrays: (types: readonly TypeDef[]) => eligible && !!d.arrays && distinctTypes(types, [d.arrays.type]),
   };
 }
 

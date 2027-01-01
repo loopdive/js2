@@ -15,6 +15,7 @@ import {
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { NeutralInstr, RecordFactory } from "../../../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { deferArrayTable } from "./array-reads.js";
 import { closedFieldInterface } from "./closed-projection.js";
 import { ordinaryAllocation } from "./record-allocation.js";
 import {
@@ -130,7 +131,7 @@ export function compactRecords<M extends RecordModule>(
     string.fields.length,
   );
   if (d.shadows !== undefined) functions.push(shadowsData(d, record + 2));
-  const arrayExpand = maps.deferArrays(types, functions);
+  const arrayExpand = maps.canDeferArrays(types) ? deferArrayTable(d, types, functions) : undefined;
   const rewrite = functionRewriter(functions, table);
   for (const i of maps.readers)
     rewrite(i, (fn, { params }) => exposeMap(fn, params.length, d, expand, children, arrayExpand));

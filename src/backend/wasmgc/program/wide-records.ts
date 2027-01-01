@@ -23,6 +23,7 @@ import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeReceiverSlots, ReceiverReadTargets } from "./receiver-layout-bodies.js";
 import type { PredicateAccess } from "./compact-record-inline.js";
+import { deferArrayTable } from "./array-reads.js";
 import { closedFieldInterface } from "./closed-projection.js";
 import { compactRecords } from "./compact-records.js";
 import { hasWideReceiver } from "./compact-record-sites.js";
@@ -211,7 +212,7 @@ export function wideRecords<M extends RecordModule>(
     const slow = add(fallback, [any, any, place], any);
     placed.push(placedRead(d, read, functions[slow]!.typeIdx, slow, append));
   }
-  const arrayExpand = maps.deferArrays(types, functions);
+  const arrayExpand = maps.canDeferArrays(types) ? deferArrayTable(d, types, functions) : undefined;
   let write: number | undefined;
   if (source.set !== undefined) {
     const set = general(source.set);
