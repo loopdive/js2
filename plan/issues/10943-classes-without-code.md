@@ -44,6 +44,13 @@ general objects. havlak of "Are We Fast Yet" has one in its inner loop.
 
 ## Result
 
-`tests/issue-10943-classes-without-code.test.ts` (21 rows). havlak of "Are We Fast Yet" as bundled, on #10771 and #10808, best
+`tests/issue-10943-classes-without-code.test.ts` (22 rows). havlak of "Are We Fast Yet" as bundled, on #10771 and #10808, best
 of three in Node 25, both builds in turn on one busy machine, 2027-01-01: 634 ms before, 450 ms after. cd, which has no such
 class, stays as it is.
+
+## Review
+
+A review with fresh context ran about 130 programs in Node and here. It found one fault, which is fixed and in the test: a
+class used as a getter or setter (`Object.defineProperty(A.prototype, "x", { get: class { f = 1; } })`) counted as a function
+with a body, so the compiler failed. Classes with a constructor had the same fault on main. The findings on quality are fixed:
+a branch that could not run is gone, and `withCode` answers for "nothing runs" in one place.

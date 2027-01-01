@@ -133,7 +133,8 @@ function accessorsOf(
     if (fieldNames(instance)!.includes(name)) return undefined;
     const above = accessorsAbove(instance, name);
     if (!above) return undefined;
-    const runsDirectly = (fn: AbstractObject | undefined): boolean => !fn || hasPlainBody(fn, known, code);
+    const runsDirectly = (fn: AbstractObject | undefined): boolean =>
+      !fn || (!fn.code?.isClass && hasPlainBody(fn, known, code));
     if (!runsDirectly(above.get) || !runsDirectly(above.set)) return undefined;
     accessors.set(name, above);
   }
