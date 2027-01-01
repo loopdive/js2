@@ -15,6 +15,7 @@ import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from ".
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
 import type { ArrayTest } from "./proven-array-tests.js";
+import type { Listing } from "../analysis/object-flow/memory-questions.js";
 import type { ListKind } from "../analysis/object-flow/array-forms.js";
 import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
@@ -113,7 +114,13 @@ export type SealedArrayCall = SealedArray & {
 
 /** (#10028) What is known of a value that is a typed array of `proven-arrays.ts`, or null or undefined. */
 export interface SealedMemory {
+  /** What the memory holds. */
   readonly element: NumberBufferElement;
+  /**
+   * (#10800) What the typed array can be, where its memory holds the numbers of several and its struct says which. Here it
+   * can be only one, where nothing else arrives.
+   */
+  readonly kinds?: readonly NumberBufferElement[];
   readonly mayBeNullish: boolean;
 }
 
@@ -133,11 +140,15 @@ export interface SealedArrays {
   madeAt(node: ts.Expression): MadeArray | undefined;
   /** The array whose elements a loop (#9848) or a literal (#9888) reads in turn. */
   iterated(list: ts.Expression): SealedArray | undefined;
+  /** (#10800) The list of which a typed array is made; undefined for a length. */
+  listedFor(source: ts.Expression): SealedArray | "ordinary" | undefined;
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
   /** (#9872) What the calls of `Array.isArray` ask about. */
   readonly tests: ReadonlyMap<ts.CallExpression, ArrayTest>;
+  /** (#10800) The typed arrays whose elements a call lists. */
+  readonly lists: ReadonlyMap<ts.CallExpression, Listing & { readonly memory: SealedMemory }>;
 }
 
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
@@ -526,6 +537,7 @@ function factsWith(
   const mostGeneral = hasStructs
     ? MOST_GENERAL.besideStructs * all.accesses.size
     : MOST_GENERAL.besideArrays * places.accesses.filter(isOfArray).length;
+  const { isOnlyMemory } = arrays;
   const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
@@ -538,9 +550,12 @@ function factsWith(
       return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
-    hasIdleObject: idleObjects(known, all, bodies),
+    hasIdleObject: idleObjects(known, all, bodies, replacesBody),
     areWorthStructs,
-    tableMemory: !uses.areAll && !areWorthStructs && arrays.hasTypedMemory ? all.arrays.memoryOf : undefined,
+    tableMemory:
+      !uses.areAll && !areWorthStructs && isOnlyMemory
+        ? (array) => (isOnlyMemory(known.expression(array)) ? all.arrays.memoryOf(array) : undefined)
+        : undefined,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

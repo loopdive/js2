@@ -817,6 +817,18 @@ runtime branches remain outside this support. The typed translation still
 rejects async functions. The staged library uses CPython's `copy.py`, selected
 context managers and the state and locals helpers in `inspect.py`.
 
+### Sockets in evaluated programs
+
+The compiler uses CPython 3.14.6's original `socket.py`. Each evaluation owns a
+private IPv4 namespace and a shared descriptor table for sockets, pipes and
+files. TCP streams use the same bounded buffers as pipes. UDP preserves
+packet boundaries. The guest's C resolver handles numeric IPv4 addresses,
+`localhost` and its local services without consulting the host.
+`select` and `poll` inspect the queues, including EOF and half-closed
+connections. A positive socket timeout on an empty queue raises
+`TimeoutError` without waiting for wall time. There is no concurrent
+blocking I/O, host networking, IPv6 or TLS on this path.
+
 ### F-string fields
 
 The lexer and expression parser share the same scanner for replacement
@@ -911,7 +923,9 @@ import survey, extracted methods and the full `test_re` suite separate.
 See `tests/issue-10623-python-regular-expressions.test.ts`.
 
 Each evaluation starts in `/` with read-only UTF-8 copies of supplied sources
-and a private writable `/tmp`. The direct unittest driver changes to `/tmp`,
+and a private writable `/tmp`. Modules expose absolute virtual paths through
+`__file__` so a change of directory preserves access to their sources.
+The direct unittest driver changes to `/tmp`,
 as the embedded CPython driver does. Both `open` and `io.open` use CPython's
 Python stream classes over the staged descriptor table. Separate opens
 share contents, duplicates share an offset and unlink preserves open handles.
@@ -936,6 +950,34 @@ query that depends on a runtime string.
 The two codec modules come from CPython's encodings package. The decoder
 keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
 source raise SyntaxError. Unsupported representations remain compile errors.
+
+### IP addresses, networks and Python keys
+
+The staged frontend compiles CPython 3.14.6's original `ipaddress.py` and
+`functools.cached_property`. IPv6 network iteration keeps arbitrary-precision
+range bounds and yields one address at a time. Only `len` needs the range
+length to fit the guest's signed 32-bit size type.
+
+For known strings, bytes and tuples, `hash` calls the guest's C algorithms
+in an import-free Wasm module. Its zero seed matches this WASI build.
+The staged compiler resolves custom keys within each dictionary or set,
+comparing colliding keys with Python equality. Rebuild the module with
+`node scripts/cpython-objects/build-hash.mjs "$CPYTHON" "$WASI_SDK"`
+using CPython 3.14.6 and WASI SDK 29. Append `--check` to verify it.
+Use `node scripts/build-python-library.mjs --check` for the Python sources.
+### Opcode metadata in evaluated programs
+
+The evaluator loads CPython 3.14.6's original `opcode`, `_opcode_metadata`
+and `dis` modules. A standalone Wasm object supplies the C predicates
+and stack effects used by `_opcode`. Instruction names, inline caches,
+jump targets and extended arguments can be inspected on supplied
+CPython byte strings. Module code returned by `compile` starts on line
+one in all three modes.
+
+The evaluator does not emit CPython bytecode for its functions.
+Disassembling a staged function and replacing its bytecode or location
+table still need a CPython code representation. As in the WASI guest,
+specialization statistics and tier 2 executors are unavailable.
 
 ### Syntax trees and forward references
 

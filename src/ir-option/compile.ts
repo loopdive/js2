@@ -44,7 +44,7 @@ import {
   takesOnlyNumbers,
   type ExportTypes,
 } from "../value-bridge-exports.js";
-import type { KernelImage } from "../frontend/python/staged/kernels.js";
+import type { KernelImage } from "../frontend/python/staged/kernel-code.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";

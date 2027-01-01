@@ -60,3 +60,12 @@ export function emitRelativeRange(
   const first = start === undefined ? b.emitConst({ kind: "i32", value: 0 }, I32) : placeOf(start);
   return [first, end === undefined ? length : placeOf(end)];
 }
+
+/** (#10831) The same as numbers, for an array of any `length`. */
+export function emitRelativePlaces(b: IrFunctionBuilder, bounds: readonly IrValueId[], length: IrValueId) {
+  const [start = b.emitConst({ kind: "f64", value: 0 }, F64), end = length] = bounds.map((bound) => {
+    const place = emitRelativePlace(b, bound, () => length);
+    return b.emitSelect(b.emitBinary("f64.lt", place, length, I32), place, length, F64);
+  });
+  return { start, end };
+}

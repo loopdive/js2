@@ -4,8 +4,8 @@ import { replaceChildren, walkChildren } from "../../../wasm/model/instruction-w
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+import { booleanTests, carrierJoin, reloadedLocal } from "./branch-truth.js";
 
 const CALLS = seek(["call"]);
 
@@ -19,9 +19,7 @@ export function predicateFlow(
   helpers: Helpers,
   predicate: (op: NeutralInstr) => boolean,
 ) {
-  const calls = directCallMatcher(mod);
-  const check = physicalFunctionIndex(mod, helpers.check);
-  const box = physicalFunctionIndex(mod, helpers.box);
+  const { checks, boxes, demand } = booleanTests(mod, helpers);
 
   return (fn: WasmFunction<NeutralInstr>, arity: number): WasmFunction<NeutralInstr> => {
     if (!rowsOf(fn.body, CALLS).some((row) => predicate(siteAt(row).op))) return fn;
@@ -40,9 +38,8 @@ export function predicateFlow(
     for (const ops of lists.keys()) {
       for (const [j, op] of ops.entries()) {
         if (op.op === "local.get") {
-          const prev = ops[j - 1];
-          if (prev?.op !== "local.set" || prev.index !== op.index) exposed.add(op.index);
-          if (calls(ops[j + 1], check)) tested.add(op.index);
+          if (!reloadedLocal(ops[j - 1], op)) exposed.add(op.index);
+          if (checks(ops[j + 1])) tested.add(op.index);
           else invalid.add(op.index);
         } else if (op.op === "local.tee") invalid.add(op.index);
         else if (op.op === "local.set" && j > 0) {
@@ -67,9 +64,8 @@ export function predicateFlow(
     }
 
     function spill(ops: NeutralInstr[], at: number) {
-      const set = ops[at],
-        get = ops[at + 1];
-      return set?.op === "local.set" && get?.op === "local.get" && set.index === get.index && !exposed.has(set.index);
+      const store = reloadedLocal(ops[at], ops[at + 1]);
+      return store && !exposed.has(store.index);
     }
     const endsInPredicate = (ops: NeutralInstr[]) => {
       const last = ops.at(spill(ops, ops.length - 2) ? -3 : -1);
@@ -78,14 +74,7 @@ export function predicateFlow(
     // Only fallthrough may carry the result of a retyped conditional.
     // Reject even inner branches conservatively, including table handlers.
     function join(op?: NeutralInstr): op is Extract<NeutralInstr, { op: "if" }> {
-      if (
-        op?.op !== "if" ||
-        op.blockType.kind !== "val" ||
-        op.blockType.type.kind !== "anyref" ||
-        !op.else ||
-        !(endsInPredicate(op.then) || endsInPredicate(op.else))
-      )
-        return false;
+      if (!carrierJoin(op) || !(endsInPredicate(op.then) || endsInPredicate(op.else))) return false;
       return !transfers.has(op.then) && !transfers.has(op.else);
     }
 
@@ -95,16 +84,9 @@ export function predicateFlow(
     const bits = new Set<number>();
     for (const index of tested) {
       if (invalid.has(index) || fn.locals[index - arity]?.type.kind !== "anyref") continue;
-      if (sources.get(index)?.some((op) => predicate(op) || join(op) || calls(op, box))) bits.add(index);
+      if (sources.get(index)?.some((op) => predicate(op) || join(op) || boxes(op))) bits.add(index);
     }
-    const checkUse: NeutralInstr = { op: "call", funcIdx: helpers.check };
     const demanded = new Map<NeutralInstr[], NeutralInstr[]>();
-    function demand(out: NeutralInstr[]) {
-      if (calls(out.at(-1), box)) {
-        out.pop();
-        out.push({ op: "i32.eqz" }, { op: "i32.eqz" });
-      } else out.push(checkUse);
-    }
     function arm(source: NeutralInstr[]) {
       const result = demanded.get(source) ?? [];
       demanded.set(source, result);
@@ -126,7 +108,7 @@ export function predicateFlow(
           out.push(op);
         } else if (op.op === "local.set" && spill(ops, j) && j > 0 && predicate(ops[j - 1]!)) {
           j++;
-        } else if (calls(op, check) && calls(out.at(-1), box)) demand(out);
+        } else if (checks(op)) demand(out, op);
         else out.push(replaceChildren(op, original)); // `original` may still be empty
       }
     }

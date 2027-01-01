@@ -48,11 +48,12 @@ export interface Slice {
   readonly step: Value;
 }
 
+export type Wide = { readonly kind: "wide"; readonly value: bigint };
 export interface Range {
   readonly kind: "range";
-  readonly start: Scalar;
-  readonly stop: Scalar;
-  readonly step: Scalar;
+  readonly start: Scalar | Wide;
+  readonly stop: Scalar | Wide;
+  readonly step: Scalar | Wide;
 }
 
 /** The values of a changeable object, all of which `Heap` writes. */
@@ -328,6 +329,27 @@ export interface CodeObject {
   readonly free: readonly string[];
 }
 
+/** A new compilation unit starts on line one, independently of its caller. */
+export function moduleCode(
+  fileName: string | undefined,
+  futureFlags: number,
+  sourceMode: NonNullable<CodeObject["sourceMode"]> = "exec",
+  body: readonly Statement[] = [],
+): CodeObject {
+  return {
+    kind: "code",
+    name: "<module>",
+    qualifiedName: "<module>",
+    definition: { position: { line: 1, column: 1 } },
+    parameters: [],
+    free: [],
+    fileName,
+    futureFlags,
+    sourceMode,
+    body,
+  };
+}
+
 export interface ClosureCell {
   readonly kind: "cell";
   readonly bindings: Cells;
@@ -530,7 +552,7 @@ export interface SplitInteger {
 export type Value =
   | SplitInteger
   | PythonComplex
-  | { readonly kind: "wide"; readonly value: bigint }
+  | Wide
   | ByteArray
   | MemoryView
   | { readonly kind: "bytes"; readonly value: string }

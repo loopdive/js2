@@ -8,7 +8,7 @@ import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
 import { commandSources, type Division, SHORT_BODY } from "./command-sources.js";
 import type { LlvmFunction } from "./llvm-definitions.js";
 import type { TranslatedModule } from "./module-to-llvm.js";
-import { type NativeObjectStore, read, write } from "./object-store.js";
+import { type NativeObjectStore, readObject, writeObject } from "./llvm-objects.js";
 import { digest, type FunctionTexts } from "./shared-functions.js";
 import type { LinkedCode } from "./throwing-functions.js";
 
@@ -82,7 +82,7 @@ function libraryFacts(
   objects?: NativeObjectStore,
 ): LibraryFacts {
   const question = `library:${system}:${createHash("sha256").update(module).digest("hex")}`;
-  const kept = objects && read(objects, question);
+  const kept = objects && readObject(objects, question);
   if (kept) return JSON.parse(Buffer.from(kept).toString()) as LibraryFacts;
   const { functions, imported, mayThrow } = library();
   const facts: LibraryFacts = {
@@ -93,6 +93,6 @@ function libraryFacts(
       return fn.body.length <= SHORT_BODY ? [[place, fn] as const] : [];
     }),
   };
-  if (objects) write(objects, question, Buffer.from(JSON.stringify(facts)));
+  if (objects) writeObject(objects, question, Buffer.from(JSON.stringify(facts)));
   return facts;
 }

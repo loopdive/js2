@@ -12,6 +12,24 @@ import { isKnownTrue } from "./operators.js";
 import { checkArguments, takes } from "./signatures.js";
 import { bool, Cells, type ClassObject, type Descriptor, Instance, NONE, type Value } from "./values.js";
 
+/** A Python data descriptor takes precedence over the instance dictionary. */
+export function isDataDescriptor(value: Value | undefined): value is Instance {
+  return value?.kind === "instance" && !!(value.type.find("__set__") || value.type.find("__delete__"));
+}
+
+export function changeDescriptor(
+  run: Evaluator,
+  found: Value | undefined,
+  self: Value,
+  value: Value | undefined,
+  at: Node,
+): boolean {
+  if (!isDataDescriptor(found)) return false;
+  const name = value ? "__set__" : "__delete__";
+  if (!run.special(found, name, value ? [self, value] : [self], at)) raise("AttributeError", name, at);
+  return true;
+}
+
 export function descriptor(role: Descriptor["role"]): Signature<Call> {
   if (role !== "property") return takes(1, (_, values) => ({ kind: "descriptor", role, callee: values[0]! }));
   const params = ["fget", "fset", "fdel", "doc"];

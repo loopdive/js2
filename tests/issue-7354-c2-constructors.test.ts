@@ -2,9 +2,9 @@
 //
 // #7354 C2 — `new` and `instanceof` on plain functions through the strict Prepared entry
 // (src/ir/program/dynamic-function-operations.ts). Each accepted program runs twice against node: its answer returns,
-// a wrong one throws. Run-time aborts and refusals are asserted by their exact outcome.
+// a wrong one throws.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,9 +93,8 @@ out += ":" + String(count) + ":" + ordinary.message;`,
   );
 
   it(
-    "ends at the run-time abort where the prototype is a function (the realm cannot link one)",
-    // Linking to Object.prototype instead would answer `k` wrongly (undefined), so the abort is the answer here.
-    () => abortsAtRunTime("function F(){} var p = function(){}; p.k = 1; F.prototype = p; var k = new F().k;"),
+    "inherits a property from a function used as a prototype",
+    () => agreesWithNode("function F(){} var p = function(){}; p.k = 1; F.prototype = p; var out = String(new F().k);"),
     SLOW,
   );
 
@@ -153,12 +152,9 @@ describe("#7354 C2 — instanceof", () => {
       "a script var named Symbol that nothing reads",
       "function F(){} var Symbol = 1; var o = new F(); var out = String(({}) instanceof F) + (o instanceof F);",
     ],
-  ])("%s", (_label, body) => agreesWithNode(body), SLOW);
-
-  // @@hasInstance is not modelled: a program that reads `Symbol` could have installed one.
-  it("refuses in a program that reads Symbol (@@hasInstance)", async () => {
-    await refusal(
+    [
+      "reads a local named Symbol after checking both instance relations",
       "function F(){} var Symbol = 1; var out = String(({}) instanceof F) + (new F() instanceof F) + Symbol;",
-    );
-  });
+    ],
+  ])("%s", (_label, body) => agreesWithNode(body), SLOW);
 });

@@ -102,6 +102,18 @@ function clangVersion(stdout: string): number | undefined {
   return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
 }
 
+/**
+ * (#10853) Flags to compile and link with, so that the linker also puts small functions of one unit into another. None
+ * where LLVM's own linker of the same release is missing: another one cannot read what this clang writes.
+ */
+export function acrossUnits({ compiler, version }: Pick<ClangTool, "compiler" | "version">, jobs: number): string[] {
+  if (!madeFor(compiler).includes("linux")) return [];
+  const linker = start(compiler, ["-print-prog-name=ld.lld"]).stdout.trim();
+  const release = /LLD (\d+)\./.exec(start(linker, ["--version"]).stdout ?? "")?.[1];
+  if (Number(release) !== clangVersion(version)) return [];
+  return ["-flto=thin", `-flto-jobs=${jobs}`, `--ld-path=${linker}`];
+}
+
 /** The system that `compiler` makes programs for, as in `x86_64-pc-windows-msvc`. */
 export const madeFor = (compiler: string): string => start(compiler, ["-dumpmachine"]).stdout?.trim() ?? "";
 

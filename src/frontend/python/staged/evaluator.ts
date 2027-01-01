@@ -276,7 +276,7 @@ export class Evaluator {
     if (!hasClass(made, type)) return made;
     if (made.kind === "instance") {
       if (maker && made.type.find("__del__")) return refuse("instances with __del__ are not supported", at);
-      if (isException(type)) made.cells.set("args", tuple(args.values));
+      if (isException(type) && !made.cells.has("args")) made.cells.set("args", tuple(args.values));
     } else if (made.kind !== "class") return made;
     const initializer = type.find("__init__");
     if (initializer) {
