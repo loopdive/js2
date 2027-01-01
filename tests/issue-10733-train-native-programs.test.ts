@@ -114,6 +114,8 @@ describe("#10733 programs with counters", { timeout: 60_000 }, () => {
       await partsOf(2, {}),
     ];
     expect(Object.keys(small).filter((name) => name.endsWith(".ll"))).toEqual(["program.ll"]);
+    // A second code file distinguishes a partitioned command from an entry or data file alone.
+    expect(large).toHaveProperty(["code-1.ll"]);
     expect(Object.keys(large).filter((name) => name.endsWith(".ll")).length).toBeGreaterThan(3);
     expect([small, plain].map((sources) => sources["runtime.c"]!.includes("JS2_COUNTS"))).toEqual([true, false]);
   });
