@@ -16,7 +16,7 @@ const PROPERTIES: Readonly<Record<string, string>> = {
   "%TypedArray%": "from of prototype @",
   "%TypedArray%.prototype":
     "at copyWithin every fill filter find findIndex findLast findLastIndex forEach includes indexOf join lastIndexOf map reverse reduce reduceRight set slice some sort subarray toReversed toSorted with entries keys values toLocaleString toString buffer:get byteLength:get byteOffset:get length:get @values",
-  "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float16Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
+  "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console performance Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float16Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
   AggregateError: "prototype",
   "AggregateError.prototype": "name:string message:string",
   Array: "isArray from of fromAsync prototype @",
@@ -149,6 +149,8 @@ const PROPERTIES: Readonly<Record<string, string>> = {
   "WeakSet.prototype": "delete has add @",
   console:
     "debug error info log warn dir dirxml table trace group groupCollapsed groupEnd clear count countReset assert profile profileEnd time timeLog timeEnd timeStamp context createTask @",
+  // (#10829) Only what js2 has: that of Node has more, which a program does not find.
+  performance: "now timeOrigin:get",
 };
 
 /** Objects that are neither a function nor a prototype. */
@@ -160,6 +162,7 @@ const NAMESPACES: ReadonlySet<string> = new Set([
   "Reflect",
   "console",
   "globalThis",
+  "performance",
 ]);
 
 const listedAt = (path: string): readonly string[] =>

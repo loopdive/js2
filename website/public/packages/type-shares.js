@@ -1,7 +1,7 @@
 // How much the compiler knows of a package's types (`types`, `runs`, `repeated` and `guessable` of its performance
 // report, written by scripts/package-modules/observed-types.mts).
 
-import { element } from "./element.js";
+import { element } from "../shared/element.js";
 
 const PROOFS = [
   ["proven", "proven: the compiler knows the type, nothing is checked"],
