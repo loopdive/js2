@@ -277,7 +277,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "module":
       if (name === "__warningregistry__" && object.origin !== "program") return object.cells.get(name);
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      if (name === "__dict__" && (object.origin === "program" || object.name === "errno" || object.name === "builtins"))
+      if (name === "__dict__" && (object.hasKnownExports || object.name === "errno" || object.name === "builtins"))
         return object.dict;
       if (object.name === "builtins")
         return namespaceValue(run, object.dict, name, at) ?? moduleAttribute(run, object, name, at);
@@ -289,6 +289,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return found ?? run.special(object, "__getattr__", [str(name)], at);
     }
     case "builtin":
+      if (name === "__doc__" && object.doc !== undefined) return str(object.doc);
+      if (name === "__module__" && object.self?.kind === "module") return str(object.self.name);
       if (name === "__repr__" && isType(object)) return builtinRepr(run, object);
       if (object.intrinsicType || object.name === "reversed") {
         const method = iteratorAttribute(run, object, name);
@@ -601,7 +603,7 @@ const isInPython = (object: Value, name: string): boolean => {
 function surelyLacks(object: Value, name: string): boolean {
   switch (object.kind) {
     case "module":
-      return object.origin === "program" || name === "__warningregistry__";
+      return object.hasKnownExports || name === "__warningregistry__";
     case "instance":
       return object.type.hasSlot(name) || !object.type.isFromLibrary;
     case "class":
