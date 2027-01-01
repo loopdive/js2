@@ -10,7 +10,15 @@ import type { Evaluator } from "./evaluator.js";
 import { raise, Raised } from "./errors.js";
 import { evaluate } from "./expressions.js";
 import { quoted } from "./text.js";
-import { type ClassObject, type FunctionObject, DictObject, NONE, str, type Value } from "./values.js";
+import {
+  type ClassObject,
+  type ModuleObject,
+  type FunctionObject,
+  DictObject,
+  NONE,
+  str,
+  type Value,
+} from "./values.js";
 
 type Owner = ClassObject | FunctionObject;
 export function* classFields(body: readonly Statement[]): Generator<[string, Annotation]> {
@@ -70,18 +78,58 @@ export function prepareAnnotations(run: Evaluator, scope: Scope, body: readonly 
   if (needed) run.heap.set(scope.cells, "__annotations__", new DictObject());
 }
 
+// Module declarations take effect only when their statement runs. A new
+// immutable head also makes a heap rollback restore the prior provider.
+interface Field {
+  readonly entry: [string, Annotation];
+  readonly previous?: Field;
+  readonly moduleName: Value;
+}
+const moduleFields = new WeakMap<Value, Field>();
+
+export function annotationMetadata(fn: Value, name: string): Value | undefined {
+  const field = moduleFields.get(fn);
+  if (field && name === "__doc__") return NONE;
+  if (name === "__module__") return field?.moduleName;
+}
+
+function recordField(run: Evaluator, scope: Scope, entry: Field["entry"]): void {
+  const owner = scope.module.source;
+  if (scope !== scope.module || owner?.kind !== "module") return;
+  const old = owner.cells.get("__annotate__");
+  const head: Field = {
+    entry,
+    previous: old && moduleFields.get(old),
+    moduleName: owner.cells.get("__name__") ?? str(owner.name),
+  };
+  let implementation: Value | undefined;
+  const fn: Value = {
+    kind: "builtin",
+    name: "__annotate__",
+    call(args, at) {
+      if (!implementation) {
+        const entries: Field["entry"][] = [];
+        for (let field: Field | undefined = head; field; field = field.previous) entries.push(field.entry);
+        implementation = provider(run, scope, owner, entries.reverse());
+        if (implementation === NONE) return refuse("module annotation is unavailable", at);
+      }
+      return run.call(implementation, args, at);
+    },
+  };
+  moduleFields.set(fn, head);
+  run.heap.set(owner.cells, "__annotate__", fn);
+}
+
 export function recordAnnotation(
   run: Evaluator,
   scope: Scope,
   stmt: StatementOf<"declaration"> | StatementOf<"assign">,
 ): void {
-  if (
-    !stmt.annotation ||
-    !(scope.module.futureFlags & ANNOTATIONS) ||
-    typeof scope.running === "object" ||
-    stmt.target.kind !== "name"
-  )
+  if (!stmt.annotation || typeof scope.running === "object" || stmt.target.kind !== "name") return;
+  if (!(scope.module.futureFlags & ANNOTATIONS)) {
+    recordField(run, scope, [stmt.target.name, stmt.annotation]);
     return;
+  }
   const dict = scope.cells.get("__annotations__");
   if (!dict) raise("NameError", "name '__annotations__' is not defined", stmt);
   if (dict.kind !== "dict") refuse("a custom annotation mapping is not supported", stmt);
@@ -166,11 +214,11 @@ function provider(
     },
   };
 }
-export function annotationsOf(run: Evaluator, owner: Owner, at: Node): Value {
-  const props = owner.kind === "class" ? owner.cells : owner.properties;
+export function annotationsOf(run: Evaluator, owner: Owner | ModuleObject, at: Node): Value {
+  const props = owner.kind === "function" ? owner.properties : owner.cells;
   const cached = props.get("__annotations__");
   if (cached) return cached;
-  const provider = annotationProvider(run, owner);
+  const provider = owner.kind === "module" ? (props.get("__annotate__") ?? NONE) : annotationProvider(run, owner);
   const result =
     provider.kind === "none"
       ? new DictObject()

@@ -8,7 +8,15 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import type { FileScope, Scope } from "./scope.js";
 import { isInC } from "./standard/names.js";
-import type { ModuleObject, Value } from "./values.js";
+import { type Cells, ListObject, type ModuleObject, str, type Value } from "./values.js";
+
+/** Files live under the virtual root and keep their paths across chdir. */
+export function moduleLocation(cells: Cells, fileName: string, isPackage: boolean): void {
+  if (!fileName || fileName.startsWith("<")) return;
+  const file = fileName.startsWith("/") ? fileName : "/" + fileName;
+  cells.set("__file__", str(file));
+  if (isPackage) cells.set("__path__", new ListObject([str(file.slice(0, file.lastIndexOf("/")) || "/")]));
+}
 
 export const parentOf = (module: string): string => module.slice(0, Math.max(module.lastIndexOf("."), 0));
 
