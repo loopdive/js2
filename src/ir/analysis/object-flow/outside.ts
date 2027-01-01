@@ -77,6 +77,7 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ..."getOwnPropertyDescriptor getPrototypeOf isExtensible preventExtensions setPrototypeOf".split(" "),
 ]);
 
+type IsUsed = (name: string) => boolean;
 const isReadByBuiltIns = (key: Key): boolean => READ_BY_BUILT_INS.has(key) || isIndex(key);
 
 /** Whether the compiled function gets a number for every parameter, whatever the caller passes. */
@@ -412,26 +413,20 @@ export class Outside {
     return { listed: typeof at === "object" && isFunction(at) ? at.parameters.map(passed) : [], more: any };
   }
 
-  #runGetters(object: AbstractObject, isUsed?: (name: string) => boolean): void {
-    const read = this.#runAccessors(object, "get", [], isUsed);
+  #runGetters(object: AbstractObject, isUsed?: IsUsed): void {
+    const read = this.#runAccessors(object, "get", { listed: [] }, isUsed);
     this.handOut(read);
     // As `get toString() { return Array.prototype.push; }`, which the language calls on the object.
     if (read.open || objectsOf(read).some(({ isBuiltIn, code }) => isBuiltIn && code)) this.touch(only(object));
     if (this.flow.audit) this.#share(ANY, read);
   }
 
-  #runSetters(object: AbstractObject, isUsed?: (name: string) => boolean): void {
-    this.#runAccessors(object, "set", [this.given(this.anything)], isUsed);
-  }
+  #runSetters = (object: AbstractObject, isUsed?: IsUsed): void =>
+    void this.#runAccessors(object, "set", { listed: [this.given(this.anything)] }, isUsed);
 
-  #runAccessors(
-    object: AbstractObject,
-    accessor: Accessor,
-    listed: readonly Known[],
-    isUsed?: (name: string) => boolean,
-  ): Known {
+  #runAccessors(object: AbstractObject, accessor: Accessor, args: Arguments, isUsed?: IsUsed): Known {
     const accessors = join(...[...object.chain()].map((each) => each.accessors(accessor, isUsed)));
-    return this.flow.call(accessors, only(object), { listed }, this.source);
+    return this.flow.call(accessors, only(object), args, this.source);
   }
 
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */

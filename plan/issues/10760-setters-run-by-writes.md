@@ -4,7 +4,7 @@ title: "A built-in that only reads an object counts as running its setters"
 status: done
 sprint: current
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 completed: 2026-12-31
 priority: high
 horizon: s
@@ -16,8 +16,8 @@ goal: ir-full-coverage
 depends_on: [9674]
 related: [9702, 9878, 10719, 10757]
 layer-budget-allow-middle:
-  count: 3
-  reason: "2026-12-31: getters and setters of an object run apart; 16 of 19 lines are taken out of conversions.ts and outside.ts"
+  count: 15
+  reason: "2027-01-01: getters and setters of an object run apart, and since #10750 also under the names that the language knows alone; the rest is taken out of conversions.ts and outside.ts"
 ---
 
 # #10760: A built-in that only reads an object counts as running its setters
@@ -47,6 +47,7 @@ gives.
   what is known: `ASSIGNS_NOTHING` lists functions that assign to nothing, a method of arrays assigns to its array alone, and `Object.assign` to its
   first argument. A function that nobody thought of still counts as one that writes.
 - `Array.isArray` reads nothing either.
+- #10750 came to main meanwhile: where the language only calls a method, accessors run under the names that it knows (`callByLanguage`).
 
 Tried first and dropped: no setter runs unless code outside the file has the object, and each row of a built-in tells what it stores. That is
 exact, but a row that forgets something gives wrong answers. The review found three: `"a".match(o)` sets the `lastIndex` of an `o` that inherits
