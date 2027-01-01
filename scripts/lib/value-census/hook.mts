@@ -1,52 +1,39 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10777) Loaded before a command that compiles (`node --import tsx --import <this file> <command>`): when the command
-// ends, the census of each compile that it made is in the file that VALUE_CENSUS_OUT names. The command itself is
-// unchanged, so the census is that of the compiler's real front door. With VALUE_CENSUS_RUN, each program is also run
-// in Node, followed by the text of that variable, and its census has what the run says of the answers. With
-// VALUE_CENSUS_TIMES, the file also has where the command spent its time.
+// ends, the census of the program that it compiled is in the file that the variable VALUE_CENSUS names. The command
+// itself is unchanged, so the census is that of the compiler's real front door.
 import { writeFileSync } from "node:fs";
 import { answersOf } from "./answers.mts";
-import { type Census, censusOf } from "./census.mts";
+import { ASKED, type Asked, type CheckedCensus, type Observed } from "./asked.mts";
+import { censusOf } from "./census.mts";
 import { type ObservedCompile, observeCompiles } from "./observe.mts";
-import { checkAnswers, type RunCheck } from "./run-check.mts";
-import { type Times, timeCommand } from "./times.mts";
-import { type FactsCheck, todaysFacts } from "./todays-facts.mts";
+import { checkAnswers, type RunOptions } from "./run-check.mts";
+import { timeCommand } from "./times.mts";
+import { todaysFacts } from "./todays-facts.mts";
 
-export const OUT = "VALUE_CENSUS_OUT";
-export const RUN = "VALUE_CENSUS_RUN";
-export const TIMES = "VALUE_CENSUS_TIMES";
-
-/** Empty where the compile ran no analysis of its objects: a library, or a program without any to give fields. */
-export type CheckedCensus = Partial<Census> & { readonly run?: RunCheck; readonly facts?: FactsCheck };
-
-/** What the hook writes of one command: its compiles in their order, and its times where they were asked for. */
-export interface Observed {
-  readonly compiles: readonly CheckedCensus[];
-  readonly times?: Times;
-}
-
-/** `drive`: what runs the program once it is loaded, or undefined for no run. */
-function checked({ objects, program }: ObservedCompile, drive: string | undefined): CheckedCensus {
-  if (!objects) return {};
+function checked({ objects, program }: ObservedCompile, run: RunOptions | undefined): CheckedCensus | undefined {
+  if (!objects) return undefined;
   const { types, isVector, facts } = objects;
   const answers = answersOf(types, isVector);
   return {
-    ...censusOf(objects, program, answers),
-    run: drive === undefined ? undefined : checkAnswers(types, answers, drive),
-    facts: facts && todaysFacts(types, facts, answers),
+    rows: censusOf(objects, program, answers),
+    run: run && checkAnswers(types, answers, run),
+    facts: todaysFacts(types, facts, answers),
   };
 }
 
-const out = process.env[OUT];
-if (out) {
-  const drive = process.env[RUN];
+const asked = process.env[ASKED];
+if (asked) {
+  const { out, run, times } = JSON.parse(asked) as Asked;
   const observed = observeCompiles();
-  const timed = process.env[TIMES] === undefined ? undefined : timeCommand();
+  const timed = times ? timeCommand() : undefined;
   process.on("exit", () => {
     // The times are those of the command: the census comes after them.
-    const times = timed?.stop();
-    const compiles = observed.stop().map((compile) => checked(compile, drive));
-    writeFileSync(out, JSON.stringify({ compiles, times } satisfies Observed));
+    const measured = timed?.stop();
+    const compiles = observed.stop();
+    const last = compiles.at(-1);
+    const result: Observed = { compiles: compiles.length, census: last && checked(last, run), times: measured };
+    writeFileSync(out, JSON.stringify(result));
   });
 }

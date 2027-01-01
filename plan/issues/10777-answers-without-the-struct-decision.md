@@ -3,7 +3,7 @@ id: 10777
 title: "Prototype: the four answers without the struct decision, counted against the finished code"
 status: in-progress
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 assignee: ttraenkler/claude-slim-down
 sprint: current
 priority: high
@@ -48,20 +48,36 @@ the same way.
 
 ### Where it lives
 
-Everything is outside the three budgeted layers until it carries, except one
-seam:
+The prototype and the census are a tool under `scripts/`, outside the three
+budgeted layers, until the answers carry. One concern per module:
 
 | file | concern |
 | --- | --- |
-| `scripts/value-census.mts` | command line: programs and front door in, table or JSON out |
-| `scripts/lib/value-census/compile.mts` | one compile through a named front door (Octane harness entry, command line build, Acorn of the speed guard, a file), with the finished IR and the analysis of that same compile |
-| `scripts/lib/value-census/code-proofs.mts` | what the finished code does at each place |
-| `scripts/lib/value-census/answers.mts` | the prototype: `typeOf`, `layoutOf`, `accessAt`, `targetsOf` |
-| `scripts/lib/value-census/place-answers.mts` | which question each typed operation asks, and whether the answer is one form, with the reason where it is not |
-| `scripts/lib/value-census/claims.mts` | the run-time check: the program runs in `node:vm`, every answer is compared with the value at its place |
-| `scripts/lib/value-census/table.mts` | rows to the table and to JSON |
-| `src/ir/classes/sealed-program.ts` | `watchProgramObjects`: hands the analysis of a compile (the known types, the vector test, the facts also where the program is not worth structs) to a listener |
-| `tests/issue-10777-value-census.test.ts` | the criteria below on small programs |
+| `scripts/value-census.mts` | the command: programs in; the table, the checks, the spellings and JSON out; the status |
+| `scripts/lib/value-census/front-door.mts`, `benchmark-door.mts` | one program through its own front door, in a process of its own: the compiler's command line for a file, the harness of the benchmarks for Acorn of the speed guard and for Octane |
+| `…/hook.mts`, `asked.mts` | loaded into that process: the census of the program that the command compiled, written when the command ends; what the command and the hook say to each other |
+| `…/observe.mts` | each compile as the census sees it: the analysis that it lowered with and the IR that it handed to its backend |
+| `…/answers.mts` | the prototype: `typeOf`, `layoutOf`, `accessOf`, `targetsOf`, with `keysOf`, `instanceTest` and `whyNoForm` |
+| `…/questions.mts` | which question each typed operation asks |
+| `…/place-answers.mts` | whether the answer to a question is one form, and the reason where it is not |
+| `…/places.mts`, `code-proofs.mts` | the places of a program's own files; what the finished code does at each, read by the report's own `provenOperations` |
+| `…/census.mts` | one row for each place |
+| `…/table.mts` | rows to sums, to the table and to the reasons behind its differences |
+| `…/spellings.mts` | the census of one spelling of a program against another |
+| `…/todays-facts.mts` | whether today's facts follow from the answers |
+| `…/run-check.mts`, `run-source.mts`, `probes.mts`, `claims.mts`, `births.mts` | the check on a real run: the program as Node runs it, a probe at each value that an answer makes a claim of, what has to hold of it, and which object of the run stands for one of the analysis |
+| `…/times.mts` | where a compile spends its time |
+| `…/checks.mts` | what each check says of a program, and which of them fail the command |
+| `tests/issue-10777-value-census.test.ts` | the criteria below on small programs, and the statuses of the command |
+
+Under `src/`:
+
+| file | change |
+| --- | --- |
+| `src/ir/classes/sealed-program.ts` | the seam `subscribeProgramObjects`: every compile that asks for the facts of its objects tells a listener the known types, the vector test and the facts (also where the program is not worth structs), or that it has none |
+| `src/shared/subscribers.ts` | the list of listeners behind this seam and behind `subscribePreparedIrProgram`, which had its own |
+| `src/ir/classes/sealed-instance-tests.ts` | `sealedInstanceTests` takes what counts as an object that a class test tells from the rest, so that the census asks it for every object with a form; two lazy values use `lazily` |
+| `src/compiler/typed-operations.ts`, `src/ir/analysis/object-flow/functions.ts` | `EQUALITIES`, `LOGICAL` and `CALL_OR_APPLY` are exported instead of being spelled a second time in the tool |
 
 The answers move into `src/ir/analysis/object-flow/` in the next child, in the
 change that makes `sealed-facts.ts` ask them and deletes its closures.
@@ -71,19 +87,23 @@ change that makes `sealed-facts.ts` ask them and deletes its closures.
 - The places: `typedOperations` and `keyOfOperation`
   (`src/compiler/typed-operations.ts`).
 - The reading of the finished IR: `provenOperations`
-  (`src/ir/text/type-proofs.ts`). The census passes it the program's own
-  derived bodies as functions of the program (`isLiftedBodyRole`,
-  `isVersionRole`) and the IR without arms that only throw or fill a cache.
-  It has no walk over instructions of its own. When the report counts these
-  two cases itself, the census drops both adjustments.
+  (`src/ir/text/type-proofs.ts`), with the functions of the program as the
+  report takes them (`programFunctions`, since
+  [#10784](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10784-report-derived-bodies)).
+  The census has no walk over instructions and no reading of its own, and the
+  command fails where its counts are not those of the compiler's report of the
+  same compile.
 - The finished IR of a real compile: `subscribePreparedIrProgram`.
 - Layouts and arrays: `sealedLayouts`, `provenArrays`
   (`src/ir/analysis/object-flow/`). The answers add no second description of a
   layout.
 - What an instance inherits: `inheritedValue`, `keepsInherited`
   (`sealed-constructors.ts`), `accessorsAbove`.
-- The run-time check: the instrumenting of `tests/helpers/sealed-claims.ts`
-  (`insert`, marks). What is shared moves into a helper that both use.
+- The class test: `sealedInstanceTests`.
+- The run-time check: what a value of a run must be to have a type (`fits`)
+  and what an object has that its layouts do not say (`differsFromAll`) come
+  from `tests/helpers/type-claims.ts`, which `tests/helpers/sealed-claims.ts`
+  now asks too instead of having a second copy.
 
 ### The answers
 
@@ -93,7 +113,7 @@ change that makes `sealed-facts.ts` ask them and deletes its closures.
   level with static members, a prototype, a namespace literal, a built-in such
   as `Math`) each property with the one value or the one home it has; or the
   reason for none.
-- `accessAt(access)`: for the receivers that the flow gives, a field at one
+- `accessOf(receiver, key, isRead)`: for the receivers that the flow gives, a field at one
   place of every layout, a value that every receiver inherits unchanged, an
   accessor with one body, an element of an array of one kind, a member of a
   text or number; or the reason for none. Whether the receivers are structs is
@@ -137,9 +157,9 @@ code runs once, or what a bundler is called.
    facts know less, which is named.
 5. **Code quality.** One concern per module as in the table, no module over
    250 code lines, no walk over IR instructions in the census, no second
-   description of a layout, no test for a spelling. The seam is the only
-   change under `src/`; the code lines it adds to the middle layer are offset
-   in the file it touches, or granted in this file with the reason.
+   description of a layout, no test for a spelling. Under `src/` only the
+   changes of the second table; the code lines that the seam adds to the
+   middle layer are offset in the files that the change touches.
 6. **Cost.** The share of the flow and of the facts in the compile time of
    each program is in the result, with date and head.
 

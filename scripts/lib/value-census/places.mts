@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#10777) The places that the census speaks of: the operations in a program's own files, each by the key that the
+// finished code names it with. Several operations can have one key, and are one place then.
+import { keyOfOperation } from "../../../src/compiler/typed-operations.ts";
+import { filesOfProgram } from "../../../src/shared/contracts/node-library-files.ts";
+import { isValueBridgeFile } from "../../../src/shared/contracts/value-bridge-abi.ts";
+import type { ts } from "../../../src/ts-api.ts";
+
+/** The files with the program's own code: the compiler joins others to it for what the program asks its host for. */
+export const ownFiles = (sources: Iterable<ts.SourceFile>): ts.SourceFile[] =>
+  filesOfProgram([...sources]).filter(({ fileName }) => !isValueBridgeFile(fileName));
+
+/** The file, then the key of `keyOfOperation`. */
+export const placeKey = (file: string, operationKey: string): string => `${file}:${operationKey}`;
+
+/** `file`: that of a node which the compiler made, and which has none above it. */
+export const placeOf = (node: ts.Node, file: ts.SourceFile = node.getSourceFile()): string =>
+  placeKey(file.fileName, keyOfOperation(file, node));

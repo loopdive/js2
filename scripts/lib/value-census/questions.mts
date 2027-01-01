@@ -2,9 +2,11 @@
 //
 // (#10777) Which questions an operation that needs a type asks of the analysis: a call asks for its targets, a member
 // access for the place of its property, an `instanceof` for the prototypes, and every other operand for its type.
+import { EQUALITIES, LOGICAL } from "../../../src/compiler/typed-operations.ts";
+import { CALL_OR_APPLY } from "../../../src/ir/analysis/object-flow/functions.ts";
 import type { KnownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { onlyBuiltIn } from "../../../src/ir/analysis/object-flow/only-built-in.ts";
-import { type Access, isAccess } from "../../../src/ir/classes/sealed-places.ts";
+import { type Access, isAccess } from "../../../src/ir/analysis/object-flow/source-index.ts";
 import { isAssignmentOperator, isStoreTarget, skipOuterExpressions } from "../../../src/shared/binding-writes.ts";
 import { ts } from "../../../src/ts-api.ts";
 
@@ -20,17 +22,27 @@ export type Question =
   | { readonly ask: "instance"; readonly test: ts.BinaryExpression }
   | { readonly ask: "value"; readonly operand: ts.Expression; readonly use: Use };
 
+type Answering<Answer> = {
+  readonly [Ask in Question["ask"]]: (question: Extract<Question, { readonly ask: Ask }>) => Answer;
+};
+
+/** One function for all questions, from one for each kind. */
+export const answering =
+  <Answer,>(each: Answering<Answer>) =>
+  (question: Question): Answer =>
+    (each[question.ask] as (question: Question) => Answer)(question);
+
+/** The expressions whose values a question is about: it has an answer only where the analysis knows them all. */
+export const askedOf = answering<readonly ts.Expression[]>({
+  access: ({ access }) => [access.expression],
+  call: ({ callee }) => [callee],
+  instance: ({ test }) => [test.left, test.right],
+  value: ({ operand }) => [operand],
+});
+
 const { SyntaxKind } = ts;
 /** The operators that take an object as it is: they compare it, or ask whether it is one. */
-const TAKES_OBJECTS: ReadonlySet<ts.SyntaxKind> = new Set([
-  SyntaxKind.EqualsEqualsToken,
-  SyntaxKind.EqualsEqualsEqualsToken,
-  SyntaxKind.ExclamationEqualsToken,
-  SyntaxKind.ExclamationEqualsEqualsToken,
-  SyntaxKind.AmpersandAmpersandToken,
-  SyntaxKind.BarBarToken,
-  SyntaxKind.InKeyword,
-]);
+const TAKES_OBJECTS: ReadonlySet<ts.SyntaxKind> = new Set([...EQUALITIES, ...LOGICAL, SyntaxKind.InKeyword]);
 
 function useOf(node: ts.Node): Use {
   if (ts.isBinaryExpression(node)) return TAKES_OBJECTS.has(node.operatorToken.kind) ? "taken" : "converted";
@@ -53,14 +65,14 @@ function accessIn(node: ts.Node): Access | undefined {
   return inner && isAccess(inner) ? inner : undefined;
 }
 
-/** The members of the language that run their receiver: `m.call(self)` and `m.apply(self, list)` are calls of `m`. */
-const RUNS_RECEIVER: ReadonlySet<string | undefined> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
-
-/** The expression whose value the call runs. */
+/**
+ * The expression whose value the call runs: `m.call(self)` and `m.apply(self, list)` are calls of `m`. Which lists a
+ * direct call can pass on is a decision of today's facts (`formOf` in `sealed-invocations.ts`), and no part of this.
+ */
 export function calleeOf(call: ts.CallExpression | ts.NewExpression, known: KnownTypes): ts.Expression {
   const callee = skipOuterExpressions(call.expression);
   const runsReceiver =
-    ts.isCallExpression(call) && isAccess(callee) && RUNS_RECEIVER.has(onlyBuiltIn(known.expression(callee)));
+    ts.isCallExpression(call) && isAccess(callee) && CALL_OR_APPLY.has(onlyBuiltIn(known.expression(callee)));
   return runsReceiver ? skipOuterExpressions(callee.expression) : callee;
 }
 

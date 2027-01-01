@@ -41,8 +41,7 @@ export function canWrap(node: ts.Expression): boolean {
     ts.isCallExpression(parent) && !parent.questionDotToken && ts.isIdentifier(node) && node.text !== "eval";
   const isCallee =
     (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node && !isCalledName;
-  const startsChain = "questionDotToken" in parent && parent.questionDotToken !== undefined;
-  const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !startsChain;
+  const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !parent.questionDotToken;
   const isTemplate = ts.isTaggedTemplateExpression(parent);
   const isName =
     ts.isShorthandPropertyAssignment(parent) ||
@@ -93,7 +92,7 @@ const isElement = (name: string): boolean => canMeet(INDEX, name) || canMeet(NUM
  * What an object has that its layout does not say; before its constructor is done, fields can still be missing. (#10187) A
  * layout says nothing of elements, which a struct holds elsewhere.
  */
-export function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
+function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
   const own = Object.getOwnPropertyDescriptors(value);
   const other = Object.keys(own).find((name) => !isElement(name) && !fields.some((field) => field.name === name));
   if (other) return `has the field ${other}`;
@@ -105,6 +104,12 @@ export function differsFrom({ fields }: SealedLayout, value: object, isDone: boo
     if (!fits(type, held)) return `has ${String(held)} in ${name}, which is ${type.kind}`;
   }
   return undefined;
+}
+
+/** Nothing where one of the layouts says all that the object has; otherwise what the first of them does not say. */
+export function differsFromAll(layouts: readonly SealedLayout[], value: object, isDone: boolean): string | undefined {
+  const found = layouts.map((layout) => differsFrom(layout, value, isDone));
+  return found.every((difference) => difference) ? found[0] : undefined;
 }
 
 /** Whether a value of the run has the type. (#10777) An array is one of the language, or a typed one. */
@@ -138,8 +143,8 @@ export async function checkClaims(source: string): Promise<Checked> {
   const wrong = new Set<string>();
   const made = new Map<object, readonly SealedLayout[]>();
   const checkLayout = (value: object, layouts: readonly SealedLayout[], isDone: boolean): void => {
-    const found = layouts.map((layout) => differsFrom(layout, value, isDone));
-    if (found.every((difference) => difference)) wrong.add(`${layouts[0]!.name} ${found[0]}`);
+    const difference = differsFromAll(layouts, value, isDone);
+    if (difference) wrong.add(`${layouts[0]!.name} ${difference}`);
   };
   const check = (index: number, value: unknown): unknown => {
     const { known, node } = stated[index]!;

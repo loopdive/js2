@@ -6,8 +6,7 @@ import type { CensusRow } from "./census.mts";
 
 export interface Sums {
   readonly places: number;
-  /** Proven in the finished code, as the report counts and with its counting errors mended. */
-  readonly reported: number;
+  /** Proven in the finished code. */
   readonly code: number;
   /** The answers name one form; one for each kind of value that gets there; one for some of them. */
   readonly direct: number;
@@ -27,15 +26,18 @@ export interface Sums {
 const hasForm = ({ answer }: CensusRow): boolean => answer === "direct" || answer === "several";
 const lacksForm = ({ answer }: CensusRow): boolean => answer === "partly" || answer === "closed" || answer === "open";
 const isProven = ({ code }: CensusRow): boolean => code === "proven";
-const isCompiled = ({ reported }: CensusRow): boolean => reported !== "removed";
+const isOnlyCode = (row: CensusRow): boolean => isProven(row) && lacksForm(row);
+const isOnlyAnswer = (row: CensusRow): boolean => hasForm(row) && !isProven(row);
 
-/** Of the operations that the finished code still has: the rest is code that the compiler left out. */
+/** The places that the finished code still has: the rest is code that the compiler left out. */
+export const compiled = (rows: readonly CensusRow[]): readonly CensusRow[] =>
+  rows.filter(({ code }) => code !== "removed");
+
 export function sumsOf(all: readonly CensusRow[]): Sums {
-  const rows = all.filter(isCompiled);
+  const rows = compiled(all);
   const count = (holds: (row: CensusRow) => boolean): number => rows.filter(holds).length;
   return {
     places: rows.length,
-    reported: count(({ reported }) => reported === "proven"),
     code: count(isProven),
     direct: count(({ answer }) => answer === "direct"),
     several: count(({ answer }) => answer === "several"),
@@ -43,15 +45,14 @@ export function sumsOf(all: readonly CensusRow[]): Sums {
     closed: count(({ answer }) => answer === "closed"),
     open: count(({ answer }) => answer === "open"),
     unreached: count(({ answer }) => answer === "unreached"),
-    onlyCode: count((row) => isProven(row) && lacksForm(row)),
-    onlyAnswerWithFacts: count((row) => hasForm(row) && !isProven(row) && row.facts !== "none"),
-    onlyAnswer: count((row) => hasForm(row) && !isProven(row) && row.facts === "none"),
+    onlyCode: count(isOnlyCode),
+    onlyAnswerWithFacts: count((row) => isOnlyAnswer(row) && row.facts !== "none"),
+    onlyAnswer: count((row) => isOnlyAnswer(row) && row.facts === "none"),
   };
 }
 
 const COLUMNS: readonly (readonly [keyof Sums, string])[] = [
   ["places", "places"],
-  ["reported", "report"],
   ["code", "code"],
   ["direct", "one form"],
   ["several", "several"],
@@ -64,14 +65,15 @@ const COLUMNS: readonly (readonly [keyof Sums, string])[] = [
   ["onlyAnswer", "form only"],
 ];
 
-const share = (count: number, of: number): string => (of === 0 ? "" : ` (${Math.round((100 * count) / of)} %)`);
+export const totalOf = (all: readonly Sums[]): Sums =>
+  Object.fromEntries(COLUMNS.map(([key]) => [key, all.reduce((sum, sums) => sum + sums[key], 0)])) as unknown as Sums;
+
+/** ` (12 %)`, and nothing of nothing. */
+export const share = (count: number, of: number): string => (of === 0 ? "" : ` (${Math.round((100 * count) / of)} %)`);
 
 /** One line for each program, and one for all of them. */
 export function tableOf(programs: ReadonlyMap<string, Sums>): string {
-  const total = Object.fromEntries(
-    COLUMNS.map(([key]) => [key, [...programs.values()].reduce((sum, sums) => sum + sums[key], 0)]),
-  ) as unknown as Sums;
-  const lines = [...programs, ["all", total] as const].map(([name, sums]) => [
+  const lines = [...programs, ["all", totalOf([...programs.values()])] as const].map(([name, sums]) => [
     name,
     ...COLUMNS.map(([key]) => `${sums[key]}${key === "places" ? "" : share(sums[key], sums.places)}`),
   ]);
@@ -80,17 +82,20 @@ export function tableOf(programs: ReadonlyMap<string, Sums>): string {
   return cells.map((line) => line.map((cell, column) => cell.padEnd(widths[column]!)).join("  ")).join("\n");
 }
 
-/** The rows of one kind of difference, most frequent reason first: `pick` names the rows, and the reason is `why`. */
-export function reasonsOf(rows: readonly CensusRow[], pick: (row: CensusRow) => boolean, most = 12): string {
+/** How many reasons of one kind of difference are listed. */
+const MOST_REASONS = 12;
+
+/** The rows of one kind of difference, most frequent reason first: `pick` names the rows. */
+export function reasonsOf(rows: readonly CensusRow[], pick: (row: CensusRow) => boolean): string {
   const counts = new Map<string, { count: number; example: CensusRow }>();
-  for (const row of rows.filter((each) => isCompiled(each) && pick(each))) {
-    const reason = `${row.kind}: ${row.why}`;
+  for (const row of compiled(rows).filter(pick)) {
+    const reason = `${row.asks}: ${row.why}`;
     const found = counts.get(reason);
     counts.set(reason, { count: (found?.count ?? 0) + 1, example: found?.example ?? row });
   }
   return [...counts]
     .sort(([, one], [, other]) => other.count - one.count)
-    .slice(0, most)
+    .slice(0, MOST_REASONS)
     .map(
       ([reason, { count, example }]) =>
         `${String(count).padStart(6)}  ${reason}   e.g. ${example.place} ${example.text}`,
@@ -99,7 +104,7 @@ export function reasonsOf(rows: readonly CensusRow[], pick: (row: CensusRow) => 
 }
 
 export const DIFFERENCES: Readonly<Record<string, (row: CensusRow) => boolean>> = {
-  "proven in the code, no form in the answers": (row) => isProven(row) && lacksForm(row),
-  "a form in the answers, not proven in the code": (row) => hasForm(row) && !isProven(row),
+  "proven in the code, no form in the answers": isOnlyCode,
+  "a form in the answers, not proven in the code": isOnlyAnswer,
   "no form in the answers": lacksForm,
 };

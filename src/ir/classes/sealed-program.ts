@@ -129,15 +129,18 @@ type WholeProgramInput = Pick<
 /** (#10777) What a tool is told of the analysis that one compile lowers with. */
 export interface ProgramObjects {
   readonly types: KnownTypes;
-  /** As `sealedFacts` takes it. Undefined, like the facts, where no object of the program can have a layout. */
-  readonly isVector: ((allocation: ts.NewExpression) => boolean) | undefined;
+  /** As `sealedFacts` takes it. */
+  readonly isVector: (allocation: ts.NewExpression) => boolean;
   /** Stated also where the program is not worth structs. */
-  readonly facts: SealedFacts | undefined;
+  readonly facts: SealedFacts;
 }
 
-const watchers = subscribers<ProgramObjects>();
+const watchers = subscribers<ProgramObjects | undefined>();
 
-/** Internal seam for the tools that compare what a compile knows with the code that it writes. */
+/**
+ * Internal seam for the tools that compare what a compile knows with the code that it writes. Every compile that asks
+ * for the facts of its objects tells: one that gets none tells that, so that no listener takes an earlier answer for it.
+ */
 export const subscribeProgramObjects = watchers.subscribe;
 
 /** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
@@ -166,6 +169,7 @@ export function programObjectFacts(
   const { checker, policy } = input;
   const program = nativeDynamicLane(policy) ? wholeProgram(sourceFiles, input) : undefined;
   const known = program && programTypes(program, checker, exports);
+  if (!known?.hasLayouts) watchers.tell(undefined);
   if (!known) return {};
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
@@ -199,10 +203,10 @@ export function programObjectFacts(
       seesBuiltIns ? REALM_MATH_ALGORITHMS.filter((name) => builtIns.keepsMethods("Math", [name])) : [],
     ),
   };
-  const isVector = known.hasLayouts ? typedArrayVectors(checker, sourceFiles, program.entry) : undefined;
-  const facts = isVector && sealedFacts(known.types, isVector, input.joinSources?.replacesBody, hasGlobals);
+  if (!known.hasLayouts) return uses;
+  const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
+  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody, hasGlobals);
   watchers.tell({ types: known.types, isVector, facts });
-  if (!facts) return uses;
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

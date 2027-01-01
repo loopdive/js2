@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10777) Compiles one program of the benchmarks as its harness does: a program of the speed guard (`acorn-wasmgc`),
-// or any benchmark of Octane by its name.
+// or any benchmark of Octane by its name. The compiler's own report of the compile goes to a file, as the command line
+// writes it beside a module.
+import { writeFileSync } from "node:fs";
 import { octaneProgram, programNamed } from "../../../benchmarks/speed-guard/programs.mjs";
 import * as compiler from "../../../src/test262/test262-prepared-entry.ts";
 
@@ -18,10 +20,11 @@ const withPositions = {
     compiler.compileMulti(files, entry, { ...options, performanceReport: true })) as CompileMulti,
 };
 
-const [name] = process.argv.slice(2);
-if (!name) throw new Error("usage: benchmark-door.mts <program>");
+const [name, reportFile] = process.argv.slice(2);
+if (!name || !reportFile) throw new Error("usage: benchmark-door.mts <program> <file for the report>");
 const result = await (programNamed(name) ?? octaneProgram(name)).compile(withPositions);
-if (!result.success) {
+if (result.success) writeFileSync(reportFile, JSON.stringify(compiler.requiredPreparedPerformanceReport(result)));
+else {
   console.error(result.errors.map((error: { message: string }) => error.message).join("\n"));
   process.exitCode = 1;
 }

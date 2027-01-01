@@ -16,8 +16,11 @@ const observationIds = new WeakMap<PreparedIrProgram, string>();
 let nextObservationId = 0;
 
 export function preparedIrProgramObservationId(program: PreparedIrProgram): string {
-  if (!observationIds.has(program)) observationIds.set(program, `prepared-ir-observation:${++nextObservationId}`);
-  return observationIds.get(program)!;
+  const prior = observationIds.get(program);
+  if (prior !== undefined) return prior;
+  const id = `prepared-ir-observation:${++nextObservationId}`;
+  observationIds.set(program, id);
+  return id;
 }
 
 const observers = subscribers<PreparedIrProgramObservation>();

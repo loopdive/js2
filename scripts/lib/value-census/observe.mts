@@ -7,26 +7,39 @@ import { subscribePreparedIrProgram } from "../../../src/ir/prepared-program/pro
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
 
 export interface ObservedCompile {
-  /** Undefined where the compile ran no analysis of its objects: a library, or a program that cannot have layouts. */
+  /**
+   * Undefined where the compile got no facts of its objects: a library, a program on one, one that the flow gives up
+   * on, or one without an object that can have a layout.
+   */
   readonly objects: ProgramObjects | undefined;
   readonly program: PreparedIrProgram;
 }
 
+const isOf = ({ types }: ProgramObjects, { inventory }: PreparedIrProgram): boolean => {
+  const files = new Set(inventory.sources.map(({ originalFileName }) => originalFileName));
+  return [...types.sources].every(({ fileName }) => files.has(fileName));
+};
+
 /**
  * Listens until `stop`, which gives the compiles that reached their backend, in their order. A program that is prepared
  * again (with a library, or for a second backend) is there once for each.
+ *
+ * A preparation asks for the facts of its objects before it ends, and each that asks is told what it gets, also that it
+ * gets none: so what was told last when a program is prepared is its own. Only a preparation that does not ask could
+ * find what an earlier one left that did not end, and `stop` throws where that is of other files.
  */
 export function observeCompiles(): { stop(): readonly ObservedCompile[] } {
   const seen: ObservedCompile[] = [];
   const objectsOf = new Map<string, ProgramObjects | undefined>();
   let latest: ProgramObjects | undefined;
+  let strangers = 0;
   const stops = [
     subscribeProgramObjects((objects) => {
       latest = objects;
     }),
     subscribePreparedIrProgram(({ phase, program, programId }) => {
-      // The analysis of a program runs before its preparation ends, and that of the next one after it.
       if (phase === "prepared") {
+        if (latest && !isOf(latest, program)) strangers++;
         objectsOf.set(programId, latest);
         latest = undefined;
       }
@@ -36,6 +49,7 @@ export function observeCompiles(): { stop(): readonly ObservedCompile[] } {
   return {
     stop() {
       for (const stop of stops) stop();
+      if (strangers > 0) throw new Error(`${strangers} programs were prepared after an analysis of other files`);
       return seen;
     },
   };

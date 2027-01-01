@@ -12,6 +12,7 @@
  * The analysis does not know what every built-in object inherits from (`Uint8Array.prototype`), nor which of them are
  * above a value from outside, so there each built-in object stands for all of them.
  */
+import { lazily } from "../../shared/lazily.js";
 import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, join, type Known, objectsOf, only, openPart, type Type } from "../analysis/object-flow/known.js";
@@ -45,16 +46,12 @@ export function sealedInstanceTests<Struct = SealedConstructor>(
 ): (node: ts.BinaryExpression) => SealedInstanceTest<Struct> | undefined {
   const { flow } = known;
   const objectsThat = (are: (object: AbstractObject) => boolean): Known => only(...[...flow.objects()].filter(are));
-  let builtIns: Known | undefined;
-  const anyBuiltIn = (): Known => (builtIns ??= objectsThat(({ isBuiltIn }) => isBuiltIn));
-  let outside: Known | undefined;
+  const anyBuiltIn = lazily(() => objectsThat(({ isBuiltIn }) => isBuiltIn));
   /** What code outside the file can use as a prototype. */
-  const fromOutside = (): Known =>
-    (outside ??= join(
-      flow.outside.anyObject,
-      anyBuiltIn(),
-      objectsThat(({ isHandedOut }) => isHandedOut),
-    ));
+  const fromOutside = lazily(() => {
+    const handedOut = objectsThat(({ isHandedOut }) => isHandedOut);
+    return join(flow.outside.anyObject, anyBuiltIn(), handedOut);
+  });
 
   /** Whether one of `targets` can be among `prototypes` and all that these inherit from. */
   const mayInherit = (prototypes: readonly Known[], targets: ReadonlySet<AbstractObject>): boolean => {

@@ -19,6 +19,7 @@ import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
 import { classHeritage, isDerivedConstructor } from "../../src/shared/class-syntax.ts";
 import { ts } from "../../src/ts-api.ts";
+import { fits } from "./type-claims.ts";
 
 export interface CheckedStructs {
   /** The names of the constructors whose instances are structs. */
@@ -136,18 +137,12 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
 
   const place = (node: ts.Node): string =>
     `${entryFile.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${node.getText().slice(0, 60)}`;
-  const holds = ({ kind, nullable, ...type }: FieldType, value: unknown): boolean => {
-    if (value === null) return nullable === "null" || nullable === "both";
-    if (value === undefined) return nullable === "undefined" || nullable === "both";
-    if (kind === "int32") return Object.is((value as number) | 0, value);
-    // Its elements are the business of `array-claims.ts`.
-    if (kind === "array") return Array.isArray(value) || ArrayBuffer.isView(value);
+  /** `fits`, and an instance is one of the struct that made it. The elements of an array are the business of `array-claims.ts`. */
+  const holds = (type: FieldType, value: unknown): boolean => {
+    if (!("layouts" in type) || value == null) return fits(type, value);
     const maker = made.get(value as object);
-    if ("layouts" in type)
-      // An object without a struct is not recorded.
-      return type.layouts.some((layout) => !constructorOf.has(layout) || constructorOf.get(layout) === maker);
-    const real: string = typeof value;
-    return kind === "dynamic" || real === kind;
+    // An object without a struct is not recorded.
+    return type.layouts.some((layout) => !constructorOf.has(layout) || constructorOf.get(layout) === maker);
   };
   const checkFields = (object: object, { layout }: SealedConstructor, isWhole: boolean): void => {
     for (const key of Reflect.ownKeys(object))

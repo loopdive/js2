@@ -25,14 +25,14 @@ export interface TypedOperation {
 }
 
 const { SyntaxKind } = ts;
-const EQUALITIES = new Set([
+export const EQUALITIES = new Set([
   SyntaxKind.EqualsEqualsToken,
   SyntaxKind.EqualsEqualsEqualsToken,
   SyntaxKind.ExclamationEqualsToken,
   SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
-const LOGICAL = new Set([SyntaxKind.AmpersandAmpersandToken, SyntaxKind.BarBarToken]);
+export const LOGICAL = new Set([SyntaxKind.AmpersandAmpersandToken, SyntaxKind.BarBarToken]);
 const isLogical = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) && LOGICAL.has(node.operatorToken.kind);
 

@@ -9,6 +9,7 @@ import { engineProperty } from "../../../src/ir/analysis/object-flow/engine-prop
 import type { KnownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { isArray, isNullish, type Known, only, PROTOTYPE_OWNERS } from "../../../src/ir/analysis/object-flow/known.ts";
 import { type AbstractObject, INDEX, isIndexName, oneObject } from "../../../src/ir/analysis/object-flow/objects.ts";
+import { onlyBuiltIn } from "../../../src/ir/analysis/object-flow/only-built-in.ts";
 import { provenArrays } from "../../../src/ir/analysis/object-flow/proven-arrays.ts";
 import {
   accessorsAbove,
@@ -18,10 +19,10 @@ import {
   sealedLayouts,
   settledPrototypes,
 } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
+import type { Access } from "../../../src/ir/analysis/object-flow/source-index.ts";
 import { spelledKey } from "../../../src/ir/classes/general-uses.ts";
 import { inheritedValue } from "../../../src/ir/classes/sealed-constructors.ts";
 import { type SealedInstanceTest, sealedInstanceTests } from "../../../src/ir/classes/sealed-instance-tests.ts";
-import type { Access } from "../../../src/ir/classes/sealed-places.ts";
 import { ts } from "../../../src/ts-api.ts";
 
 /** What is known of every object that one place of the program makes. */
@@ -89,11 +90,8 @@ const ROLES = ["function", "prototype", "instance", "literal"] as const;
 /** Stands for a function that the analysis cannot tell from others. */
 const UNNAMED = Symbol("unnamed");
 
-/** `isVector`: as `sealedFacts` takes it; a program whose objects can have no layout has none. */
-export function answersOf(
-  known: KnownTypes,
-  isVector: (allocation: ts.NewExpression) => boolean = () => false,
-): Answers {
+/** `isVector`: as `sealedFacts` takes it. */
+export function answersOf(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): Answers {
   const { flow } = known;
   const arrays = provenArrays(known, isVector);
   const layouts = sealedLayouts(known, arrays);
@@ -103,9 +101,8 @@ export function answersOf(
     object.origin.isOnlyOne() && !object.isHandedOut && !object.prototypes.open ? fieldNames(object) : undefined;
 
   const layoutOf = (object: AbstractObject): ObjectForm | undefined => {
-    const { at } = object.origin;
-    if (object.isBuiltIn)
-      return typeof at === "string" && !object.isOneOfMany ? { form: "built-in", path: at } : undefined;
+    const path = onlyBuiltIn(only(object));
+    if (object.isBuiltIn) return path === undefined ? undefined : { form: "built-in", path };
     const layout = layouts.ofInstance.get(object);
     if (layout && "fields" in layout) return { form: "fields", layout };
     const kind = arrays.kindOf(only(object));
@@ -208,12 +205,10 @@ export function answersOf(
 
   /** What a call of the object runs: itself where it is one function, and nothing where the call throws. */
   const targetOf = (fn: AbstractObject, isNew: boolean): AbstractObject | typeof UNNAMED | undefined => {
-    const { code, origin } = fn;
+    const { code } = fn;
     const canRun = code && (isNew ? code.construct !== undefined || code.create !== undefined : !code.isClass);
     if (!canRun) return undefined;
-    const isOne = fn.isBuiltIn
-      ? typeof origin.at === "string" && !fn.isOneOfMany
-      : flow.madeWith(fn, "function") === fn;
+    const isOne = fn.isBuiltIn ? onlyBuiltIn(only(fn)) !== undefined : flow.madeWith(fn, "function") === fn;
     return isOne ? fn : UNNAMED;
   };
 

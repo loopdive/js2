@@ -68,7 +68,8 @@ export interface Activation {
 /** An object that is made to be a prototype. Its place tells it apart from the other objects of its constructor. */
 export const HEIR = "heir";
 
-const CALL_OR_APPLY: ReadonlySet<ts.Node | string> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
+/** The members of the language that run their receiver: `m.call(self)` and `m.apply(self, list)` are calls of `m`. */
+export const CALL_OR_APPLY: ReadonlySet<unknown> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
 
 /** Runs to its end when it is called, with a `this` of its own. */
 const isPlainFunction = (node: ts.Node): boolean => isFunction(node) && !api.isArrowFunction(node) && !suspends(node);
