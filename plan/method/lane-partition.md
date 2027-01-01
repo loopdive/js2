@@ -1,6 +1,6 @@
 # Lane partition (two concurrent lanes)
 
-> **The partition below is history** (July 2026). Lanes and their folders are on the board, see
+> **The partition below is history** (July 2026). Goals, tasks and their folders are on the board, see
 > [STRATEGY.md](../STRATEGY.md), "How sessions work together". The pre-dispatch gate still applies.
 
 **Directive (2026-07-18):** two agent lanes run concurrently and intentionally.

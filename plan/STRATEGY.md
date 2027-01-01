@@ -6,9 +6,9 @@ tool it runs in. It holds what lasts: the goal, the target structure, the rules 
 | What | Where | Who changes it |
 | --- | --- | --- |
 | Course and rules | this file | the project lead, by word or by approving a PR |
-| Sprint goal, lanes, who holds which folder | the **board**: the description of [coordination PR #8775](https://github.com/loopdive/js2/pull/8775) | every session, for its own row |
-| Events and questions between lanes | the comments of PR #8775 | every session |
-| Plan and result of one piece of work | its issue file in `plan/issues/` | the lane that does it |
+| Goals, tasks, who holds which folder, scoreboard | the **board**: the description of [coordination PR #8775](https://github.com/loopdive/js2/pull/8775) | the lead of the day; every session its own row |
+| Events and questions between sessions | the comments of PR #8775 | every session |
+| Requirements, plan and result of one task | its issue file in `plan/issues/` | who creates it, then who works on it |
 
 `CLAUDE.md` holds the working instructions in detail. Where an older plan says something else, this file wins.
 
@@ -85,9 +85,9 @@ A change that answers one of these questions somewhere else is in the wrong plac
 ### Size
 
 5. **No loss of speed for fewer lines.** Code moves or goes only if no measured program is slower afterwards.
-6. **The layers do not grow over a sprint.** At the end of a sprint each layer (middle, built-ins, output) has at most
-   as many code lines as at its start. A grant lets one PR go first. The same lane pays it back within the sprint. A
-   slimming sprint sets a lower number.
+6. **The layers do not grow from week to week.** At each direction review, every layer (middle, built-ins, output) has
+   at most as many code lines as at the one before. A grant lets one PR go first, and the same session pays it back
+   within the week. A goal to slim down sets a lower number.
 7. **Every PR leaves what it touches slimmer and more modular.**
 
 ### Modules
@@ -121,66 +121,97 @@ A change that answers one of these questions somewhere else is in the wrong plac
 
 | Rule | Check | Still missing |
 | --- | --- | --- |
-| 1, 3, 4, 8, 11, 13 | review, recorded in the PR body | nothing counts it; the daily check samples three merged PRs |
+| 1, 3, 4, 8, 11, 13 | review, recorded in the PR body | nothing counts it; the daily round samples three merged PRs |
 | 2 | review | a shared test helper that runs one program in several spellings |
 | 5, 12 | `quality-lane (speed)` in the merge queue for Octane and Acorn | it stops only losses of 25 % and more |
-| 6 | `check:loc-budget`, per PR | a limit per layer for the sprint, which a grant cannot pass |
+| 6 | `check:loc-budget`, per PR | a limit per layer for the week, which a grant cannot pass |
 | 7 | review, `check:dead-exports` | |
 | 9 | `check:loc-budget` (1,500 lines), `check:func-budget` (300 lines), `check:flat-dir-budget` (only `src` and `src/ir`) | the limits above, for all folders |
 | 10 | `check:package-imports`, for packages | the folders that are still in `src/` |
 | Correct | test262 in the merge queue, every edition | |
 
-## Rhythm
+## Goals
 
-**A sprint is one weekly usage limit and has one direction.** The board states it as one sentence and one number, for
-example "the middle layer loses 10,000 lines, and nothing gets slower". All lanes work on it, or on something that it
-needs. What does not serve it waits, except for a fix that `main` needs.
+Work is ordered by goals, not by time. **A goal is open until it is met, then the focus moves on.** This replaces the
+rolling sprint that ended only when a usage limit was used up.
 
-**Start of a sprint.** Read the last sprint's numbers. Propose the next direction to the project lead, who decides. Cut
-the work into lanes that do not share folders. Write goal, numbers at the start and lanes on the board.
+- **A goal is one sentence and one number that shows when it is met,** for example "The middle layer has 120,000 code
+  lines, and nothing is slower".
+- **A goal holds parts of the code.** The board names its folders. Two goals never hold the same folder at the same
+  time. If a new goal needs a folder that is held, it waits, or the two goals agree on a split on the board.
+- **Several goals may run side by side,** as many as have code of their own, and not more than three. Every session
+  works for one of them. A fix that `main` needs is always allowed.
+- **A goal closes when its number is reached** and a session that did not do the work has measured it again. Its folders
+  become free, and the next goal on the list starts. It also closes when a direction review drops it.
 
-**Once a day: the check.** It takes minutes and changes no code. It answers five questions in one comment on PR #8775
-and puts the date on the board:
+The project lead decides which goals there are and their order.
 
-1. Is the sprint number moving? Sizes: `node scripts/check-loc-budget.mjs --layers`.
-2. Did the merges since the last check serve the sprint goal? How many grew a layer?
-3. Were they general? Read three merged PRs against rules 1 to 3.
-4. Did anything get worse: test262, speed, the longest files, the fullest folders?
-5. Do lanes collide, wait for each other, or stand still?
+## Tasks
+
+A goal is cut into tasks. Each has an issue file and goes the same way:
+
+1. **Create.** The issue says what is needed, why, which folders it touches, and its **requirements**: what must be true
+   at the end, so that someone else can check it. Without them a task is not handed out. Two tasks that run at the same
+   time share no files.
+2. **Hand out.** One session takes it: its name on the board, `status: in-progress` and `sprint: current` in the issue.
+   It claims before it starts, not when the PR opens.
+3. **Review.** A session that did not do the work checks each requirement and the rules above, and writes the result
+   into the PR. Only then is the `hold` taken off.
+   - Met: the PR lands with `status: done`, and the row leaves the board.
+   - Not met: the task goes back with a list of what is missing. After the second time the lead cuts it anew.
+
+An issue that no open goal needs has `sprint: Backlog`.
+
+## The lead is a role, not a session
+
+No session runs all the time, so none is in charge for good. **Whoever does the daily round leads until the next one.**
+The round is due when the last one on the board is more than a day old. The first session that sees this writes the date
+and its name on the board and then does it. A scheduled run does it each morning if nobody came first.
+
+**The daily round** takes minutes and changes no code. The lead
+
+1. puts the new figures on the **scoreboard**: the number of each goal, lines per layer
+   (`node scripts/check-loc-budget.mjs --layers`), speed against V8, test262, open PRs;
+2. asks whether the merges since the last round served a goal, and reads three of them against rules 1 to 3;
+3. looks for sessions that collide, wait or stand still, and for tasks that wait for a review;
+4. gives stalled tasks to someone else, and hands out the next ones;
+5. posts one comment on PR #8775: on course or not, and what changed.
 
 **Off track** means one of these, and each has one answer:
 
-| Sign | What happens |
+| Sign | What the lead does |
 | --- | --- |
-| A layer is above its size at the start of the sprint | the next PRs in it only remove lines |
-| More than a third of the merges did not serve the goal | the board names them, and those lanes change over or pause |
-| A merged PR is a special case | it gets an issue that generalizes it, in the same sprint |
-| 40 or more PRs are open, without drafts and held ones | land first, open nothing new |
-| The same sign two checks in a row, or the goal itself looks wrong | the project lead is asked, with one recommendation |
+| A goal's number has not moved in two rounds | cuts the next task smaller, or asks what blocks it |
+| A layer is larger than at the last direction review | the next PRs in it only remove lines |
+| More than a third of the merges served no goal | names them, and those sessions change over or pause |
+| A merged PR is a special case | creates a task that generalizes it, before new work in that folder |
+| 40 or more PRs are open, without drafts and held ones | everyone lands first and opens nothing new |
+| The same sign in two rounds, or a goal itself looks wrong | asks the project lead, with one recommendation |
 
-**End of a sprint.** Compare with the numbers at the start. Keep what worked, and turn what was broken twice into a
-check. A new rule replaces or sharpens an old one where it can: this file stays short enough to read at every start.
+**The direction review** comes once per weekly usage limit, from the lead of that day. It looks at the course, not at
+the tasks: Does the work still match what the project lead wants? Are these still the right goals, and in the right
+order? What should be added, changed or dropped? Which rule was broken twice and needs a check, and which rule brought
+nothing and can go? Its proposals go to the project lead, who decides. This file stays short enough to read at every
+start.
 
 ## How sessions work together
 
-No session is in charge all the time, because limits run out and tasks change. The board is in charge.
-
 **When you start**
 
-1. Read this file, the board, and the comments on PR #8775 since the last daily check.
-2. If the last check is more than a day old, write today's date and your lane beside it on the board, then do the check.
-3. Continue your row. Without one, take the first free piece of the sprint and write your row. Do not start a
-   direction of your own: propose it in a comment.
+1. Read this file, the board, and the comments on PR #8775 since the last daily round.
+2. Do the daily round if it is due.
+3. Continue your task. Without one, take the first free task on the board. Do not start a direction of your own:
+   propose it in a comment.
 
-**A row on the board** says: lane, session, folders it holds, issue or PR, state, next step, last update with time.
+**A row on the board** says: goal, task, session, folders, PR, state, next step, last update with time.
 
-- **One lane per folder.** Who holds a folder restructures it. Others send small fixes, and ask before anything larger.
-- **Claim before you start,** not when the PR opens.
-- **Edit only your own row,** and read the description again right before you write it, because the last write wins.
+- **One session per folder.** Who holds a folder restructures it. Others send small fixes, and ask before anything
+  larger.
+- **Edit only your own row,** unless you are the lead. Read the description again right before you write it, because the
+  last write wins.
 
-**Handing a task to another lane.** Write a comment that names the lane and says what is needed, why, where, and how
-both will see that it is done. The other lane answers with yes, no, or a better way. With no answer after a day, the one
-who asked may do it, and says so.
+**When you need something from another session,** create a task as above and name the session in a comment. It answers
+with yes, no, or a better way. With no answer after a day, you may do it yourself, and say so.
 
 **Before your limit runs out, or when you stop**
 
@@ -194,12 +225,12 @@ A row that nobody has updated for two days counts as free. Whoever takes it says
 
 | The project lead | The sessions |
 | --- | --- |
-| The course, the rules, the sprint goal | how the goal is reached |
+| The course, the rules, the goals and their order | how a goal is reached |
 | Speed or features given up for something else | order, split and owners of the work |
 | A large deletion or restructuring | small cuts that leave the compiled output unchanged |
 | A package published on its own, a release | all else that can be undone |
 
-If lanes disagree, the rules decide, then a measurement, then the project lead. A project-lead decision goes into a
+If sessions disagree, the rules decide, then a measurement, then the project lead. A project-lead decision goes into a
 comment on PR #8775 the same day, and into this file if it lasts.
 
 ## Sources
