@@ -4,7 +4,7 @@ import { descriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
-import { printStream } from "./standard/sys.js";
+import { printValues } from "./printing.js";
 import { pythonHash } from "./number-hash.js";
 import { complexAbs } from "./complex-arithmetic.js";
 import { constructComplex } from "./complex.js";
@@ -67,7 +67,6 @@ import {
   isConstant,
   isComplex,
   isNumber,
-  isScalar,
   IteratorObject,
   ListObject,
   NONE,
@@ -244,69 +243,8 @@ function radixText(base: number, prefix: string): Signature<Call> {
   });
 }
 
-/** Like PyFile_WriteObject, look up write for each part. Conversion and
- * writes can both have side effects or raise after partial output. */
-function printTo(
-  run: Evaluator,
-  file: Value,
-  args: readonly Value[],
-  at: Node,
-  keywords: Arguments["keywords"],
-): Value {
-  const option = (key: string, fallback: string) => {
-    const value = keywords.get(key);
-    if (!value || value.kind === "none") return str(fallback);
-    if (typeName(value) !== "str")
-      return raise("TypeError", `${key} must be None or a string, not ${typeName(value)}`, at);
-    return value;
-  };
-  const flush = isKnownTrue(run, keywords.get("flush") ?? NONE, at);
-  const sep = option("sep", " "),
-    end = option("end", "\n");
-  const write = (value: Value) => run.call(attributeOf(run, file, "write", at), positional(textOf(run, value, at)), at);
-  for (const [index, value] of args.entries()) {
-    if (index) write(sep);
-    write(value);
-  }
-  write(end);
-  if (flush) run.call(attributeOf(run, file, "flush", at), positional(), at);
-  return NONE;
-}
-
 const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
-  print: takes(
-    [0, Infinity],
-    (run, args, at, keywords) => {
-      const file = printStream(run, keywords.get("file"), at);
-      if (file) return file.kind === "none" ? NONE : printTo(run, file, args, at, keywords);
-      const { residual, live } = run;
-      const written = args.map((value) => textOf(run, value, at));
-      const options = [...keywords].flatMap(([key, value]) => {
-        if (key === "file" || key === "flush" || value.kind === "none") return [];
-        if ((key !== "sep" && key !== "end") || !isScalar(value))
-          return refuse(`print with '${key}' is not supported`, at);
-        return [{ name: key, value }];
-      });
-      if (live) {
-        const option = (key: string, otherwise: string): string =>
-          name(options.find((each) => each.name === key)?.value ?? str(otherwise), at);
-        live.print(written.map((text) => name(text, at)).join(option("sep", " ")) + option("end", "\n"));
-        return NONE;
-      }
-      const call = residual.make({
-        kind: "call",
-        callee: residual.name("print"),
-        args: written.map((text) => residual.of(text)),
-        keywords: options.map((option) => ({ name: option.name, value: residual.of(option.value) })),
-      });
-      residual.emit({ kind: "expression", value: call });
-      return NONE;
-    },
-    "sep",
-    "end",
-    "file",
-    "flush",
-  ),
+  print: takes([0, Infinity], printValues, "**"),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
   range: takes(
     [0, Infinity],
