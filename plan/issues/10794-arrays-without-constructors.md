@@ -64,11 +64,14 @@ contains #10780 and #10790:
 | `includes` | 270 | 44 | 57 |
 | `slice` | 179 | 91 | 88 |
 | `concat` | 521 | 277 | 327 |
-| `join`, `reverse`, `fill` | 2,753 / 545 / 296 | unchanged | 980 / 65 / 63 |
-| `slice().sort(f)` | 8,144 | 9,042 | 4,950 |
+| `join` | 2,913 | 2,492 | 997 |
+| `reverse` | 560 | 58 | 65 |
+| `slice().reverse()` | 617 | 102 | 152 |
+| `fill` | 296 | 56 | 65 |
+| `slice().sort(f)` | 8,597 | 3,194 | 4,978 |
 
-`slice().sort(f)` loses 7 to 13 %: `sort` takes ordinary arrays only, so the copy puts the numbers into boxes again. An own `sort` for proven
-arrays, which a JavaScript version already beats (7,719 ns), is the next step.
+The last five rows are from 2027-01-01, main ff657ff22f against this branch with #10807 and #10831. Without those two, `sort` and `reverse` of a
+copy would have got slower here, as the copy put the numbers into boxes again. So this one lands after both.
 
 Five npm files of 15 to 100 KB without constructors compile in the same time to modules of the same size: their literals in functions opened the
 gate before. The small programs above grow by 0 to 15 KB.

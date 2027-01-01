@@ -21,7 +21,7 @@ const PROVEN: readonly (readonly [name: string, program: string])[] = [
   ],
   [
     "a copy that is an ordinary array",
-    "const a = [3, 1]; function test() { a.push(2.5); return a.slice().reverse().join() + a.slice(0, 2).sort().join() + (1 in a.slice().reverse()) + all(a); }",
+    "const a = [3, 1]; function test() { a.push(2.5); return a.slice().copyWithin(0, 0).join() + a.slice(0, 2).toSorted().join() + (1 in a.slice().copyWithin(0, 0)) + all(a); }",
   ],
   ["texts", "const a = ['x', 'y']; function test() { a.push('z'); return all(a) + a.join('-'); }"],
 ];
@@ -38,7 +38,7 @@ describe("#10794 arrays without constructors", { timeout: 120_000 }, () => {
   it("a copy into an ordinary array runs no setter of the program", async () => {
     const source = `${SHOW} let log = ""; const a = [1, 2, 3];
 Object.defineProperty(Array.prototype, "1", { set(v) { log += v; }, get() { return "inherited"; }, configurable: true });
-function test() { const copy = a.slice().reverse(); return log + all(copy); }`;
+function test() { const copy = a.slice().copyWithin(0, 0); return log + all(copy); }`;
     for (const target of TARGETS) expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
   });
 
