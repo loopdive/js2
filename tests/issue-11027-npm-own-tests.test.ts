@@ -167,6 +167,9 @@ describe("the npm packages' own tests", () => {
       join(root, "user.cjs"),
       'const path = require("path"); module.exports = () => path.join("a", "b"); module.exports.state = {};',
     );
+    writeFileSync(join(root, "default.cjs"), 'module.exports = require("./user.cjs")();');
+    writeFileSync(join(root, "default.mjs"), 'import path from "path"; export default path.sep + path.join("/");');
+    writeFileSync(join(root, "all.mjs"), 'export * from "./user.mjs"; export * from "./place.mjs";');
     const [ubqtest] = await outcomes(
       "ubqtest",
       `import { assert, mockImport, test } from "ubqtest"; import * as real from "./user.mjs";
@@ -193,7 +196,13 @@ describe("the npm packages' own tests", () => {
          t.equal(t.mock("./user.cjs", mocks)(), "mocked");
          const { use } = await t.mockImport("./user.mjs", { path: { sep: "|" } });
          t.equal(use(), "at |");
-       });`,
+         t.equal(t.mock("./default.cjs", { "./user.cjs": () => "a function" }), "a function");
+         t.equal((await t.mockImport("./default.mjs", { path: { sep: "|" } })).default, "|/");
+       });
+       const load = (t, given) => t.mock("./user.cjs", given);
+       t.test("unseen", (t) => { load(t, { path: {} }); t.end(); });
+       t.test("computed", (t) => { const late = {}; late["pa" + "th"] = {}; t.mock("./user.cjs", late); t.end(); });
+       t.test("missing", (t) => { t.mock("./none.cjs", {}); t.end(); });`,
     );
     const [vitest] = await outcomes(
       "vitest",
@@ -203,11 +212,18 @@ describe("the npm packages' own tests", () => {
          vi.resetModules();
          const copy = await import("./user.mjs");
          expect(copy.state === real.state).toBe(false);
+         expect((await import("./place.mjs")).state === copy.state).toBe(true);
+         expect((await import("./all.mjs")).state === copy.state).toBe(true);
        });`,
     );
     expect([ubqtest, tap, vitest]).toEqual([
       { "a module": "", "a module of Node": "" },
-      { CommonJS: "" },
+      {
+        CommonJS: "",
+        unseen: expect.stringContaining("not a function"),
+        computed: expect.stringContaining("did not see the mock of path"),
+        missing: expect.stringContaining("not a function"),
+      },
       { resets: "" },
     ]);
   });

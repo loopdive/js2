@@ -29,12 +29,12 @@ class Test extends TestRun {
   diagnostic() {}
   setTimeout() {}
   jobs() {}
-  /** `mocks.mjs` put a maker of new instances in the place of the module's name. */
+  /** `mocks.mjs` put a function that loads the module in the place of its name. */
   mock(subject, mocks) {
-    return subject.instance(mocks);
+    return subject(mocks);
   }
   async mockImport(subject, mocks) {
-    return subject.instance(mocks);
+    return subject(mocks);
   }
 
   onAssertion(value) {

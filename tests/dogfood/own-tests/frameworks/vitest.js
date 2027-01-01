@@ -5,20 +5,14 @@ export { assert } from "./chai-assert.js";
 export { afterAll, afterEach, beforeAll, beforeEach, expect, expectTypeOf } from "./registry.ts";
 export { describe, it, it as test } from "./mocha.js";
 
-let resets = 0;
-const instances = new Map();
+/** The modules of each test file since its last reset. `mocks.mjs` writes the arguments of both functions. */
+const registries = new Map();
 export const vi = {
   ...sharedVi,
-  resetModules() {
-    resets++;
-    instances.clear();
+  resetModules(modules) {
+    if (modules) registries.set(modules, modules.instance({}));
     return vi;
   },
-  /** An import of a file that resets its modules. `mocks.mjs` writes this in the place of `import()`. */
-  importAfterReset(load, subject) {
-    if (resets === 0) return load();
-    if (!instances.has(subject)) instances.set(subject, Promise.resolve(subject.instance([])));
-    return instances.get(subject);
-  },
+  importAfterReset: async (load, modules, name) => (registries.has(modules) ? registries.get(modules)[name]() : load()),
 };
 export const bench = () => undefined;

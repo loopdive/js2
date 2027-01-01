@@ -120,9 +120,8 @@ export function fakeClock(options = {}) {
   };
 }
 
-/** Without mocks it is an import. With them, `mocks.mjs` put a maker of new instances in the place of the import. */
-export const mockImport = async (subject, mocks) =>
-  mocks.length === 0 ? subject() : subject.instance(mocks.map(([, exports]) => exports));
+/** With mocks, `mocks.mjs` put a function that takes them in the place of the import. */
+export const mockImport = async (subject, mocks) => subject(mocks.map(([, exports]) => exports));
 /** One outside of any test lasts as long as its file. */
 export const testdir = (entries) => makeDirectory(runningTest() ?? { cleanup: afterAll }, entries);
 

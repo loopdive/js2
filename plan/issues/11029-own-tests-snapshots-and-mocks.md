@@ -39,6 +39,9 @@ with mocked imports (`mockImport` of ubqtest and tap, `t.mock`, `vi.resetModules
   Node are not put into one program first.
 - The log of a failed compile names the first error, not a warning before it.
 
+- One generated module holds all that a test file loads after `vi.resetModules()`, so those modules share their state
+  until the next reset. A mock that the setup did not see makes the call fail instead of being left out.
+
 ### Acceptance criteria
 
 - No code for a single package. What a mocking call replaces is read from the test file. Where the file does not say
