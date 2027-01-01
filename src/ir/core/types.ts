@@ -178,6 +178,9 @@ export interface IrClosureSignature {
 /** The first field of a sealed class (`classes/sealed-shapes.ts`). No other has this name: theirs start with a dot. */
 export const PROTOTYPE_SLOT = "[[Prototype]]";
 
+/** (#10890) The second one, where such an object can be a key of a collection: the number of `key-hash-body.ts`, null until it has one. */
+export const IDENTITY_SLOT = "[[Identity]]";
+
 /**
  * Slice 4 (#1169d) — descriptor for one field on a class.
  */
@@ -298,6 +301,10 @@ export interface IrClassShape {
    */
   readonly elements?: IrType;
 }
+
+/** (#10890) Where a shape has it, its field for {@link IDENTITY_SLOT} is this one. */
+export const IDENTITY_FIELD = 1;
+export const hasIdentity = ({ fields }: IrClassShape): boolean => fields[IDENTITY_FIELD]?.name === IDENTITY_SLOT;
 
 export type IrType =
   | IrSupportRefType

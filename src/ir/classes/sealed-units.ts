@@ -40,9 +40,9 @@ export const unitOfShared = ({ inventory }: Pick<SealedIdentity, "inventory">): 
 
 /** (#10199) `LegalizationProgram.convertedStructs`: the header that `sealedShapes` gives every struct. */
 export const convertedStructs = (
-  { convertsStructs }: Pick<SealedFacts, "convertsStructs">,
+  facts: Pick<SealedFacts, "convertsStructs" | "areKeys">,
   identity: SealedIdentity,
-): IrClassShape | undefined => (convertsStructs ? headerShape(unitOfShared(identity)) : undefined);
+): IrClassShape | undefined => (facts.convertsStructs ? headerShape(unitOfShared(identity), facts) : undefined);
 
 /** Structs share a header, while a fixed array has only its elements. */
 export function objectCarriers(
@@ -53,7 +53,7 @@ export function objectCarriers(
   return () => {
     if (shapes) return shapes;
     if (!facts) return (shapes = []);
-    const { header, arrayOf } = arrayShapes(unitOfShared(identity));
+    const { header, arrayOf } = arrayShapes(unitOfShared(identity), facts);
     shapes = [header];
     for (const elements of facts.fixedElements()) shapes.push(arrayOf({ form: "fixed", elements }).shape);
     return shapes;

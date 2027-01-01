@@ -1064,7 +1064,7 @@ export function programDynamicContracts<Restart = never>(
             declaredOnlyByPropertyWrites(checker, id.text, outer),
           unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
           ...closureContracts(policy, costs),
-          tableStorage: tableMemory && typedArrayStructs(arrayShapes(unitOfShared(identity))),
+          tableStorage: tableMemory && typedArrayStructs(arrayShapes(unitOfShared(identity), { areKeys: false })),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&

@@ -5,13 +5,16 @@
  * type every store has. It is no `$Object`, so a generic operation that meets one finds no property table to misread.
  *
  * The header is its own class, the parent of all the others: it answers "is this a sealed instance" and "what is its
- * prototype" for a receiver whose constructor is not known. (#9151) Between the two are the classes of `sealed-families.ts`.
+ * prototype" for a receiver whose constructor is not known. (#9151) Between the two are the classes of
+ * `sealed-families.ts`. (#10890) Where a struct can be a key of a Map or Set, the header also has the number that is the
+ * key's hash, since WasmGC offers no address.
  */
 import { ts } from "../../ts-api.js";
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { irClassTypeRef } from "../abi-bindings.js";
 import {
+  IDENTITY_SLOT,
   IR_CLASS_SHAPE_CELL,
   type IrClassFieldDescriptor,
   type IrClassShape,
@@ -35,7 +38,8 @@ export const I64 = irVal({ kind: "i64" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
 export const CARRIER = irVal({ kind: "externref" });
-const HEADER: IrClassFieldDescriptor = { name: PROTOTYPE_SLOT, type: CARRIER };
+const PROTOTYPE: IrClassFieldDescriptor = { name: PROTOTYPE_SLOT, type: CARRIER };
+const IDENTITY: IrClassFieldDescriptor = { name: IDENTITY_SLOT, type: CARRIER };
 
 /**
  * One class, or its null reference for the one nullish value it can be besides (`absent`) or for no value yet. Where it
@@ -73,7 +77,7 @@ export type HiddenStorage =
   | { readonly kind: "elements"; readonly type: IrType; readonly element: IrType }
   | { readonly kind: "object"; readonly type: IrType };
 
-/** One struct under the header: its slots, after the prototype's. A fixed array has no header and no slots. */
+/** One struct under the header: its slots, after the header's. A fixed array has no header and no slots. */
 export interface StructShape {
   readonly shape: IrClassShape;
   readonly slots: ReadonlyMap<string, { readonly storage: SlotStorage | HiddenStorage }>;
@@ -179,7 +183,7 @@ function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClas
     fields.push({ name: FAR_SLOT, type: FAR_NUMBERS.type, isReplaced: true });
   }
   return {
-    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields], header),
+    shape: shapeOf(classId, "ProvenArray", [...header.fields, ...fields], header),
     slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
   };
 }
@@ -198,7 +202,7 @@ function typedArrayShape(
   if (element === "mixed") storages.push([KIND_SLOT, { kind: "int32", type: I32 }]);
   const fields = storages.map(([name, storage]) => ({ name, type: storage.type }));
   return {
-    shape: shapeOf(classId, "ProvenTypedArray", [HEADER, ...fields], header),
+    shape: shapeOf(classId, "ProvenTypedArray", [...header.fields, ...fields], header),
     slots: new Map(storages.map(([name, storage]) => [name, { storage }])),
   };
 }
@@ -209,13 +213,18 @@ interface Target {
   shape(): StructShape;
 }
 
+type KeyFacts = Pick<SealedFacts, "areKeys">;
+
 /** The class of the header, which derives from the unit `parentId`. */
-export const headerShape = (parentId: IrUnitId): IrClassShape =>
-  shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [HEADER]);
+export const headerShape = (parentId: IrUnitId, { areKeys }: KeyFacts): IrClassShape =>
+  shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [
+    PROTOTYPE,
+    ...(areKeys ? [IDENTITY] : []),
+  ]);
 
 /** Array layouts share a stable identity even in programs that keep general objects. */
-export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "arrayOf"> {
-  const header = headerShape(parentId);
+export function arrayShapes(parentId: IrUnitId, keys: KeyFacts): Pick<SealedShapes, "header" | "arrayOf"> {
+  const header = headerShape(parentId, keys);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
   const growing = (first: number) => ({
     number: growingArrayShape(arrayId(first), "number", header),
@@ -248,12 +257,12 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
 
 /** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
 export function sealedShapes(
-  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
+  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies" | "areKeys">,
   unitOf: (maker: SealedConstructor) => IrUnitId,
   parentId: IrUnitId,
 ): SealedShapes {
   const { constructors } = facts;
-  const { header, arrayOf } = arrayShapes(parentId);
+  const { header, arrayOf } = arrayShapes(parentId, facts);
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([
     ...families.map(
@@ -307,7 +316,10 @@ export function sealedShapes(
       slots.set(key, { ...slot, declaredBy: slot.declaredBy ?? parent.shape, field: own.get(key) ?? slot.field });
     for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
     const descriptors = [...slots].map(([key, slot]) => ({ name: propertySlot(key), type: slot.storage.type }));
-    shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });
+    shapes.set(target, {
+      shape: shapeOf(classIds.get(target)!, name, [...header.fields, ...descriptors], parent.shape),
+      slots,
+    });
   };
   for (const family of families) addShape(family, "SealedFamily", [...family.fields.values()], family.parent);
   for (const maker of constructors) addShape(maker, maker.layout.name, maker.layout.fields, familyOf([maker]));
