@@ -10,7 +10,7 @@ import type { ListValue, Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
 import { commonType } from "./common-types.js";
-import { comparison } from "./comparisons.js";
+import { canEqualNone, comparison, equalToNone } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
 import { indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { numberConstant, textConstant, truthConstant } from "./constants.js";
@@ -291,8 +291,11 @@ function comparedToNothing(
   value: PythonValue,
   other: Expression,
 ): PythonValue | undefined {
-  const missing = ["is", "is not", "==", "!="].includes(operator) ? nothingOf(body, other) : undefined;
-  const id = missing === undefined ? undefined : isNothing(body, value, missing);
+  const isEquality = operator === "==" || operator === "!=";
+  const missing = isEquality || operator === "is" || operator === "is not" ? nothingOf(body, other) : undefined;
+  if (missing === undefined) return undefined;
+  const isAsked = isEquality && missing === NONE && canEqualNone(value.type);
+  const id = isAsked ? equalToNone(body, value, other) : isNothing(body, value, missing);
   if (id === undefined) return undefined;
   const isNegated = operator === "is not" || operator === "!=";
   return { type: "bool", id: isNegated ? body.builder.emitUnary("i32.eqz", id, irBool()) : id };

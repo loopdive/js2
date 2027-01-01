@@ -57,7 +57,7 @@ line and the reason. Known differences:
 - The code has to be valid Python; not every syntax error is reported.
 
 Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), and of any length (`tuple[int, ...]`); functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__hash__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
@@ -79,8 +79,18 @@ parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
 
-The parameter of `__eq__`, `__lt__` and its siblings is another instance of the class or None, not `object`. A
-comparison of an instance that has an `__eq__` of the program with a value of another type is refused.
+The parameter of `__lt__` and its siblings is another instance of the class or None. That of `__eq__` can be `object` too
+([#10810](../../../plan/issues/10810-python-own-equality.md)): the method is translated once for instances of the class and
+once for everything else, where `isinstance(other, C)` is false (`own-equality.ts`). If that second one still uses `other`,
+or `__eq__` only takes the class, a comparison with a value of another type is refused. `NotImplemented` is supported in an
+`__eq__` that is declared `-> bool` and returns a value everywhere; Python then asks the other one.
+
+With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
+a `__hash__`, which the program cannot call itself. For whole numbers, booleans and None it is CPython's. For
+a text, a tuple or a number with a fraction it is another number, so a set of such instances has an order of its own, and
+`__hash__` and `__eq__` can run more or less often than in CPython. A class with `__eq__` and without `__hash__` has no
+hash, as in Python; one with neither is refused as a key, where Python takes its identity. `d[key]` needs a `__repr__`
+too, for the text of the `KeyError`.
 
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
