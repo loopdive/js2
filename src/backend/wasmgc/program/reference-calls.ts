@@ -22,8 +22,8 @@ function addStructWrite(writes: StructWrites, write: StructWrite): StructWrites 
 
 /** A call in `list`. */
 export type Call = { readonly target: number; readonly list: number };
-/** A call whose arguments the analysis follows. */
-export type Site = { readonly target: number; arguments?: readonly Argument[] };
+/** This call owns the argument facts that improve during analysis. */
+export type Site = { readonly target: number; arguments?: Argument[] };
 
 /** What one function contains. */
 export interface Contents {

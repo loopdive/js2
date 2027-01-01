@@ -11,7 +11,7 @@ import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { float, int, isNumber, isScalar, str, typeName, type Value } from "./values.js";
+import { float, int, isNumber, isScalar, type Scalar, str, typeName, type Value } from "./values.js";
 
 type Kind = "int" | "float";
 
@@ -19,7 +19,7 @@ type Kind = "int" | "float";
 function parseNumber(run: Evaluator, at: Node, text: Value, base?: Value): Value {
   const kind = base ? "int" : "float";
   const buffer = isBuffer(text);
-  const name = buffer ? "_parse_" + kind : "_" + kind + "_of_text";
+  const name = buffer ? "_parse_" + kind : base ? "_limited_int" : "_float_of_text";
   const method = run.textMethods().get(name);
   if (!method) return refuse("missing numeric conversion " + name, at);
   const args = [text];
@@ -29,7 +29,7 @@ function parseNumber(run: Evaluator, at: Node, text: Value, base?: Value): Value
     if (base) args[0] = data;
     args.push(str(/[\x80-\xff]/.test(data.value) ? "" : data.value.trim()));
   }
-  if (base) args.push(base);
+  if (base) args.push(base, int(run.digitLimit));
   return run.call(method, positional(...args), at);
 }
 
@@ -44,10 +44,17 @@ export function numericMethod(run: Evaluator, value: Value, name: string, at: No
   return raise("TypeError", numberResultError(name, typeName(value), typeName(result)), at);
 }
 
+/** Runtime int() in the typed prelude uses the interpreter default. */
+function runtimeInt(run: Evaluator, text: Scalar, base: Scalar, at: Node) {
+  if (run.digitLimit !== 4300) return refuse("runtime int() from text with a custom digit limit", at);
+  return calledLater(run.residual, "int", "int", [text, base]);
+}
+
 function withBase(run: Evaluator, value: Value, base: Value, at: Node): Value {
   const index = numericMethod(run, base, "__index__", at) ?? base;
   if (index.kind === "dynamic") {
-    if (isScalar(value) && typeName(value) === "str") return calledLater(run.residual, "int", "int", [value, index]);
+    if (value.kind === "str" || (value.kind === "dynamic" && value.type === "str"))
+      return runtimeInt(run, value, index, at);
     return refuse("int() needs a known base here", at);
   }
   if (index.kind !== "int" && index.kind !== "bool" && index.kind !== "wide")
@@ -55,8 +62,7 @@ function withBase(run: Evaluator, value: Value, base: Value, at: Node): Value {
   const radix = Number(index.value);
   if (radix !== 0 && (radix < 2 || radix > 36))
     return raise("ValueError", "int() base must be >= 2 and <= 36, or 0", at);
-  if (value.kind === "dynamic" && value.type === "str")
-    return calledLater(run.residual, "int", "int", [value, int(radix)]);
+  if (value.kind === "dynamic" && value.type === "str") return runtimeInt(run, value, int(radix), at);
   if (value.kind !== "str" && value.kind !== "bytes" && value.kind !== "bytearray")
     return raise("TypeError", "int() can't convert non-string with explicit base", at);
   return parseNumber(run, at, value, int(radix));
@@ -68,6 +74,7 @@ function convert(run: Evaluator, name: Kind, value: Value, at: Node): Value {
   const result = numericMethod(run, value, `__${name}__`, at);
   if (result) return result;
   const given = numericMethod(run, value, "__index__", at) ?? value;
+  if (name === "int" && given.kind === "dynamic" && given.type === "str") return runtimeInt(run, given, int(10), at);
   if (given.kind === "dynamic") return given.type === name ? given : calledLater(run.residual, name, name, [given]);
   if (given.kind === "wide") return name === "int" ? given : asFloat(given.value, at);
   if (isNumber(given))

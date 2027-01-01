@@ -55,6 +55,8 @@ interface ModuleOptions extends KernelOptions {
 }
 
 export interface EvaluationOptions extends ModuleOptions {
+  /** Additional read-only UTF-8 files below the program's virtual root. */
+  readonly textFiles?: ReadonlyMap<string, string>;
   /** The program finds it at `torch.accelerator`, and if it uses that, it runs on a host with one only. */
   readonly accelerator?: Accelerator;
 }
@@ -63,9 +65,11 @@ export interface EvaluationOptions extends ModuleOptions {
 export function compileEvaluatedPython(
   main: SourceFile,
   find: FindModule,
-  { accelerator, ...options }: EvaluationOptions = {},
+  { accelerator, textFiles, ...options }: EvaluationOptions = {},
 ): Uint8Array {
-  return binaryOf(moduleWithKernels(main.name, residualProgram(main, find, accelerator), options));
+  return binaryOf(
+    moduleWithKernels(main.name, residualProgram(main, find, accelerator, undefined, textFiles), options),
+  );
 }
 
 function moduleWithKernels(

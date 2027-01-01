@@ -128,9 +128,10 @@ function movable(mod: PackedStorage, arm: number, body: ReturnType<typeof usesIn
   const { code } = mod;
   const written = new Set<number>();
   const own = usesIn(code, arm, written);
+  // A write visible outside the arm rules it out before we inspect its nested lists.
+  for (const local of written) if (own.locals.get(local) !== body.locals.get(local)) return undefined;
   // Another place of the function that holds one of its lists too would lose the locals that move.
   for (const [list, holders] of own.lists) if (holders !== body.lists.get(list)) return undefined;
-  for (const local of written) if (own.locals.get(local) !== body.locals.get(local)) return undefined;
   if (escapes(code, code.start(arm), code.end(arm)) || code.some(arm, (row) => isBoundToFunction(code, row)))
     return undefined;
   for (const local of written) if (readsIncoming(code, arm, local)) return undefined;

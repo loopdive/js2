@@ -1079,9 +1079,14 @@ export class IrFunctionBuilder {
    * Invoke a closure value. Caller passes `resultType` (= signature.returnType)
    * for the SSA def, or null for a void call in statement position.
    */
-  emitClosureCall(callee: IrValueId, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
+  emitClosureCall(
+    callee: IrValueId,
+    args: readonly IrValueId[],
+    resultType: IrType | null,
+    only?: IrFuncRef,
+  ): IrValueId | null {
     this.calledSource = true;
-    return this.produce({ kind: "closure.call", callee, args: [...args] }, resultType);
+    return this.produce({ kind: "closure.call", callee, args: [...args], ...(only && { only }) }, resultType);
   }
 
   /**
@@ -1104,17 +1109,9 @@ export class IrFunctionBuilder {
     return this.produce({ kind: "coerce.from_externref", value: view }, type);
   }
 
-  /**
-   * Read the inner value out of a ref cell. The SSA def's type is the cell's
-   * `inner` IrType. #1926 — `inner` is now the `boxed` IrType's `inner`
-   * field (an IrType), passed straight through as the result type. Callers
-   * pass the same `inner` they used for the matching `boxed` cell (for V1
-   * primitive cells this is `irVal(scalar)`, so the result type is
-   * `{ kind: "val", val: scalar }` exactly as before).
-   */
+  /** Read the value out of a ref cell, whose `boxed` type has the same `inner`. */
   emitRefCellGet(cell: IrValueId, inner: IrType): IrValueId {
-    const resultType: IrType = inner;
-    return this.produce({ kind: "refcell.get", cell }, resultType);
+    return this.produce({ kind: "refcell.get", cell }, inner);
   }
 
   /**

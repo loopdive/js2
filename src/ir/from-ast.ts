@@ -29,6 +29,7 @@ import {
   resolveForWrite,
 } from "./realm/script-property-reference.js";
 import { lowerCallWithSelf } from "./functions/calls-with-self.js";
+import { lowerDynamicConstruct } from "./functions/construct-lowering.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
@@ -693,7 +694,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
-import { constantTarget } from "./functions/constant-callees.js";
+import { constantTarget, onlyCodeOf } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
 import {
@@ -6436,7 +6437,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const signature = known ?? constant?.signature;
   if (signature) {
     const callee = lowerExpr(expr.expression, cx, irDynamic());
-    return lowerClosureCall(callee, signature, expr.arguments, cx, statementPosition, { target: constant?.target });
+    const code = constant ?? { only: onlyCodeOf(expr, cx) };
+    return lowerClosureCall(callee, signature, expr.arguments, cx, statementPosition, code);
   }
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
@@ -6717,8 +6719,11 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
-  /** For a call that reaches only functions which do not read how they are called: the code, if it is always the same. */
-  known?: { readonly target: IrFuncRef | undefined },
+  /**
+   * For a call that reaches only functions which do not read how they are called: the code, where it is always the same.
+   * That of `only` can lie in a function that is refused.
+   */
+  known?: { readonly target?: IrFuncRef; readonly only?: IrFuncRef },
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
@@ -6758,15 +6763,10 @@ function lowerClosureCall(
   for (const argument of further) lowerDiscardedExpression(argument, cx);
   if (!known && cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
-  if (known?.target) {
-    const self = functionObjects.closureOf(callee, signature, cx.builder);
-    return cx.builder.emitCall(known.target, [self, ...args], signature.returnType);
-  }
-  return cx.builder.emitClosureCall(
-    functionObjects.knownCallee(callee, signature, cx.builder),
-    args,
-    signature.returnType,
-  );
+  const calleeOf = known?.target || known?.only ? functionObjects.closureOf : functionObjects.knownCallee;
+  const self = calleeOf(callee, signature, cx.builder);
+  if (known?.target) return cx.builder.emitCall(known.target, [self, ...args], signature.returnType);
+  return cx.builder.emitClosureCall(self, args, signature.returnType, known?.only);
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {
@@ -6877,8 +6877,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (literalFunction !== undefined) return literalFunction;
   // (#4461) `new Map()` on a lane whose `Map` carrier is the native `$Map`
   // struct. Intercepted before the extern-class registry, which has no `Map`
-  // entry at all in host-free mode — the pre-#4461 behaviour was the
-  // `unknown-class-construction` demote at the bottom of this function.
+  // entry at all in host-free mode.
   // The storage type is obtained INSIDE, after the `new Map()` shape is proven
   // — asking first materialized the whole `$Map` runtime on every `new`.
   const nativeMap = tryLowerNativeMapConstruction(expr, cx);
@@ -6888,7 +6887,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (!ts.isIdentifier(expr.expression)) {
     // (#7688) Where functions are objects, a callee that is no name (`new this(…)`, `new a.b(…)`) is a value.
     if (functionObjects.createsFunctionObjects(cx.resolver))
-      return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
+      return lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
     demoteToLegacy(
       "unknown-class-construction",
       `ir/from-ast: only direct constructor names supported in slice 4 (${cx.funcName})`,
@@ -6906,7 +6905,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
     (!bound && cx.topLevelFunctionValues?.get(expr.expression) !== undefined) ||
     ((bound || read.kind === "global-undefined") && functionObjects.createsFunctionObjects(cx.resolver))
   )
-    return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
+    return lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
   if (cx.resolver?.isDirectModuleBinding?.(expr.expression) === true) {
     demoteToLegacy(
       "unknown-class-construction",
@@ -11511,7 +11510,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
       !resolvesToSourceBinding(name) &&
       cx.resolver?.withFallbackIsGlobalProperty?.(name, ts.findAncestor(name, ts.isWithStatement)!) === true,
     ...referenceFormHost(cx),
-    construct: (expr) => functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
+    construct: (expr) => lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
     deleteHelper: (expr) =>
       cx.resolver?.dynamicDeleteSymbol?.(expr) ?? refuse("delete of a with binding has no [[Delete]]"),
   };
@@ -11543,6 +11542,8 @@ const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost 
  * ({@link objectEnvironments}).
  */
 function lowerResolvedReferenceForm(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  // (#10933) The closures that a known call reaches have their own contract. Only `lowerCall` uses it, not the dispatcher.
+  if (ts.isCallExpression(expr) && cx.resolver?.knownCallSignature?.(expr)) return undefined;
   const host = boundReferenceHost(cx);
   const form = privateElements.lowerPrivateReferenceForm(expr, host) ?? lowerSuperReferenceForm(expr, host);
   if (form !== undefined || !cx.objectEnvironment) return form;
@@ -11561,15 +11562,9 @@ function resolvedReferencePut(target: ts.Expression, cx: LowerCtx): ((value: IrV
 function lowerResolvedReferenceStatement(stmt: ts.Statement, cx: LowerCtx): boolean {
   if (ts.isExpressionStatement(stmt))
     return lowerResolvedReferenceForm(skipOuterExpressions(stmt.expression), cx) !== undefined;
-  return (
-    cx.objectEnvironment !== undefined &&
-    ts.isVariableStatement(stmt) &&
-    objectEnvironments.lowerObjectEnvironmentVarList(
-      stmt.declarationList,
-      cx.objectEnvironment,
-      objectEnvironmentHost(cx),
-    )
-  );
+  const records = cx.objectEnvironment;
+  if (!records || !ts.isVariableStatement(stmt)) return false;
+  return objectEnvironments.lowerObjectEnvironmentVarList(stmt.declarationList, records, objectEnvironmentHost(cx));
 }
 
 /**

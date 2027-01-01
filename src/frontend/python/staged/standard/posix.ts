@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DIRECTORIES, ENVIRON, EXPORTS_LIST, FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
+import { STAT_RESULT } from "./stat-result.js";
 import { STRERROR } from "./errno.js";
 import { PIPES } from "./pipes.js";
 import { PATH_LOOKUP } from "./path-lookup.js";
 import { TEMPORARY_FILES } from "./temporary-files.js";
+import { FSPATH, PATH_LIKE } from "../../../../stdlib/generated/python-paths.js";
 /** Compiler-supplied sources and a private writable wasm32-wasi /tmp. */
 export const POSIX = `
 # Values from the bundled wasm32-wasi build, independent of the host.
@@ -35,16 +37,7 @@ def umask(mask, /):
     previous = _mask
     _mask = mask & 0o777
     return previous
-class stat_result:
-    st_ctime=st_atime=st_mtime=0.0
-    st_blksize=0
-    st_nlink=1
-    def __init__(self, mode, size, ino=None, dev=None):
-        if ino is not None:
-            self.st_ino, self.st_dev = ino, dev
-        self.st_mode = mode
-        self.st_size = size
-
+${STAT_RESULT}
 ${TEMPORARY_FILES}
 F_OK, X_OK, W_OK, R_OK = 0, 1, 2, 4
 SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
@@ -186,17 +179,10 @@ class _Scan:
 def scandir(path=None):
     return _Scan("." if path is None else path)
 
-def fspath(path):
-    if isinstance(path, (str, bytes)):
-        return path
-    kind = type(path)
-    convert = getattr(kind, "__fspath__", None)
-    if convert is None:
-        raise TypeError("expected str, bytes or os.PathLike object, not " + kind.__name__)
-    value = convert(path)
-    if not isinstance(value, (str, bytes)):
-        raise TypeError("expected " + kind.__name__ + ".__fspath__() to return str or bytes, not " + type(value).__name__)
-    return value
+from _staged import _path_splitroot_ex, _path_normpath
+${FSPATH}
+def fspath(path, /):
+    return _fspath(path)
 
 class uname_result(tuple):
     __slots__ = ()
@@ -224,7 +210,12 @@ def urandom(size):
 
 export const OS = `
 from posix import *
+from posix import _fspath
 import sys
+import abc
+from _collections_abc import _check_methods
+GenericAlias = type(list[int])
+${PATH_LIKE}
 ${FS_CODEC}
 ${EXPORTS_LIST}
 import posixpath as path

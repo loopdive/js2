@@ -785,10 +785,13 @@ class FunctionTranslation {
   #address({ memory, offset }: Place, address: string): string {
     return this.#machine.address(this.#writer, memory, offset, address);
   }
+  #isShared({ memory }: Place): boolean | undefined {
+    return this.#names.module.memories[memory]!.shared;
+  }
   /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
    * even when it is unaligned and the Wasm instruction does not request atomic ordering. */
   #memoryOperand(place: Place, address: string, value: string): string {
-    const qualifier = this.#names.module.memories[place.memory]!.shared ? "volatile " : "";
+    const qualifier = this.#isShared(place) ? "volatile " : "";
     const at = this.#address(place, address);
     return `${qualifier}${value}, ptr ${at}, align 1${this.#names.aliases(place.memory)}`;
   }
@@ -801,6 +804,12 @@ class FunctionTranslation {
   #access({ type, stored, extend, store }: MemoryOperation): void {
     const place = this.#place();
     const whole = LLVM_TYPES[type];
+    if (!store && this.#code.peek() === OP.drop && !this.#isShared(place)) {
+      // Nobody asks for the value, so the load is there to have it at hand later (`compactor.ts`).
+      this.#code.byte();
+      this.#emit(`call void @llvm.prefetch.p0(ptr ${this.#address(place, this.#pop())}, i32 0, i32 3, i32 1)`);
+      return;
+    }
     if (!store) {
       const value = this.#load(stored ?? whole, place, this.#pop());
       stored ? this.#pushNew(type, `${extend} ${stored} ${value} to ${whole}`) : this.#push(type, value);

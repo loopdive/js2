@@ -11,6 +11,7 @@ import { takes } from "./signatures.js";
 import { referenceTo } from "./weak-references.js";
 import {
   isType,
+  DictObject,
   type Builtin,
   type ClassObject,
   type Value,
@@ -110,7 +111,14 @@ export function readSlot(slot: Slot, value: Value, at: Node): Value | undefined 
 export function writeSlot(run: Evaluator, slot: Slot, value: Value, item: Value | undefined, at: Node): Value {
   const self = receiver(slot, value, at);
   if (slot.getter) {
-    if (slot.member === "__dict__") return refuse("a change of __dict__ is not supported", at);
+    if (slot.member === "__dict__") {
+      if (item && item.kind !== "dict")
+        return raise("TypeError", "__dict__ must be set to a dictionary, not a '" + typeName(item) + "'", at);
+      const namespace = item ?? new DictObject();
+      namespace.isOfInstance = true;
+      run.heap.set((self.namespace ??= new Cells()), slot.member, namespace);
+      return NONE;
+    }
     return raise("AttributeError", `attribute '__weakref__' of '${typeName(self)}' objects is not writable`, at);
   }
   if (item) run.heap.set((self.slotValues ??= new Cells()), slot.member, item);

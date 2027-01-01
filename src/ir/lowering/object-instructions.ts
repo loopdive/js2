@@ -3,9 +3,11 @@
  * Struct-backed objects: `object.*` on a shape, `class.*` on class instances (construction, members, calls,
  * `super`, `instanceof`) and `fnctor.*` on instances of function-style constructors.
  */
-import type { IrInstr } from "../nodes.js";
+import type { IrVecLowering } from "../backend/handles.js";
+import type { IrInstr, IrValueId } from "../nodes.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { isInstanceViewed } from "../core/frame-forms.js";
+import { inlineFieldOf } from "../core/types.js";
 import { describeShape } from "./value-types.js";
 
 type ObjectInstr = Extract<
@@ -143,7 +145,9 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
     case "class.new": {
       const record = resolver.resolveClassRecord?.(instr.shape);
       if (record) {
-        for (const a of instr.args) emitValue(a, out);
+        const inline = instr.shape.fields.indexOf(inlineFieldOf(instr.shape)!);
+        if (inline >= 0) emitVectorFields(instr.args[inline]!, ctx, out);
+        for (const [index, arg] of instr.args.entries()) if (index !== inline) emitValue(arg, out);
         emitter.emitAggregateNew(record, instr.args.length, out, instr.isTemporary);
         return;
       }
@@ -168,6 +172,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
         throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
       }
       emitValue(instr.value, out);
+      if (inlineFieldOf(recvT.shape)?.name === instr.fieldName) return;
       emitter.emitFieldGet(cl, instr.fieldName, out);
       return;
     }
@@ -312,4 +317,19 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
     default:
       unhandledInstruction(instr, "emitObjectInstr");
   }
+}
+
+/** (#10959) What a struct that extends the type of `vector` takes over from it: the length and the elements. */
+function emitVectorFields<S>(
+  vector: IrValueId,
+  { emitter, emitValue, typeOf, resolveVecType, ensureVecScratch }: IrBodyLoweringContext<S>,
+  out: S,
+): void {
+  const layout = resolveVecType(typeOf(vector)) as IrVecLowering;
+  const local = ensureVecScratch(layout.vecStructTypeIdx);
+  emitValue(vector, out);
+  emitter.emitLocalTee(local, out);
+  emitter.emitVecLen(layout, out);
+  emitter.emitLocalGet(local, out);
+  emitter.emitVecDataPtr(layout, out);
 }

@@ -14,6 +14,7 @@ import {
   errorParts,
   cloneKindOf,
   isMovable,
+  KEPT,
   type Movable,
   type NewerBuffer,
   refuse,
@@ -21,6 +22,7 @@ import {
   viewKind,
   viewOn,
 } from "./cloneable.js";
+import { DOMException } from "./dom-exception.js";
 import { argumentCount, globalValue, isObject } from "./values.js";
 
 /** The clones so far, by what they were made from: an object that is met again has one clone. */
@@ -109,6 +111,8 @@ export function cloneGiving(value: unknown, transfer: Iterable<unknown>): Clone 
   const moves = new Map<Movable, ReturnType<Movable[typeof MOVE]>>();
   const others: unknown[] = [];
   for (const item of transfer) {
+    if (isObject(item) && KEPT.fromTransfer.has(item))
+      throw new DOMException("Cannot transfer object of unsupported type.", "DataCloneError");
     if (isMovable(item) && !moves.has(item)) moves.set(item, item[MOVE]());
     else others.push(item);
   }
