@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9978) The statements `array.fill(value, start, end)` and `array.set(source, offset)` for memory of numbers. */
+/** (#9978) `array.fill(value, start, end)` and the statement `array.set(source, offset)` for memory of numbers. */
 import type { ts } from "../../ts-api.js";
 import { emitRelativeRange } from "../array-methods/relative-index.js";
 import { holdsIntegers } from "../core/number-buffers.js";
@@ -21,13 +21,22 @@ const F64 = irVal({ kind: "f64" });
 type Fill = Extract<NumberBufferWrite, { method: "fill" }>;
 type Copy = Extract<NumberBufferWrite, { method: "set" }>;
 
-/** Whether `call` is such a statement. */
+/** Whether `call` is a statement that does so. */
 export function lowerNumberBufferWrite(call: ts.CallExpression, host: NumberBufferLoweringHost): boolean {
   const write = host.resolver?.numberVectors?.buffers.writeOf(call);
   if (!write) return false;
   if (write.method === "fill") lowerFill(write, host);
   else lowerCopy(write, host);
   return true;
+}
+
+/** (#10846) The array of a `fill` whose value is used. */
+export function lowerFilledArray(call: ts.CallExpression, host: NumberBufferLoweringHost): IrValueId | undefined {
+  const write = host.resolver?.numberVectors?.buffers.writeOf(call);
+  if (write?.method !== "fill") return undefined;
+  const array = host.lowerArray(write.array);
+  lowerFill(write, { ...host, lowerArray: () => array });
+  return array;
 }
 
 function lowerFill({ array, memory, value, start, end }: Fill, host: NumberBufferLoweringHost): void {

@@ -195,19 +195,18 @@ export async function compileModule(dir, expected, fixture, fieldOrderProfile, c
   const start = performance.now();
   const program = fixture ? tinyProgram() : await fullProgram();
   const graphMs = performance.now() - start;
-  // The ranking is an input to layout selection. Compare the graph before
-  // adding either the producer's counters or the consumer's ranked fields.
-  const training = checkpoint?.training;
-  const graph = ranking || training ? workerInput(program, options) : undefined;
-  if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
   const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
   const inputs = ranking ? undefined : checkpointInputs(checkpoint, program, settings, expected, tool);
+  // Static builds already fingerprint the unranked input for the checkpoint.
+  const graph = fieldOrderProfile ? workerInput(program, options) : inputs.worker;
+  const training = checkpoint?.training;
+  if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
   const from = checkpoint?.resume;
   const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
   const profile = await checkWasm(binary, expected, ranking);
   writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
-  const metrics = { options, ...timings, graphFiles: Object.keys(program.files).length };
-  if (ranking) return { ...metrics, graph, profile };
+  const metrics = { options, graph, ...timings, graphFiles: Object.keys(program.files).length };
+  if (ranking) return { ...metrics, profile };
   checkpoint.assertCurrent();
   const raw = saveCheckpoint(dir, inputs, binary, timings);
   if (from) metrics.resume = { from, validationMs: performance.now() - start };

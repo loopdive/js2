@@ -13,9 +13,10 @@
  * error that JavaScript reports early. A gap inside the runtime's own built-in functions still traps.
  */
 import { ts } from "../../ts-api.js";
-import type { IrFunction } from "../nodes.js";
+import type { IrFunction, IrValueId } from "../nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { emitThrowNativeError } from "../realm/throw-reference-error.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { AbortBodies, owningRefusals, type AbortSiteRow, type Refusal, type SourcePlace } from "./abort-bodies.js";
 
@@ -154,7 +155,7 @@ interface RefusedCodeHost {
 }
 
 /** Throw in place of the statement, field initializer or function body `code`, where it was refused. Answers whether it was. */
-export function throwsRefused(code: ts.Node, { builder, resolver }: RefusedCodeHost): boolean {
+function throwsRefused(code: ts.Node, { builder, resolver }: RefusedCodeHost): boolean {
   const message = ts.isFunctionDeclaration(code) ? undefined : resolver?.refusedCode?.(code);
   if (message === undefined) return false;
   emitThrowNativeError(builder, "Error", message);
@@ -173,4 +174,9 @@ export function lowerOrThrow(statement: ts.Statement, host: RefusedCodeHost, low
   const refused = throwsRefused(statement, host);
   if (!refused) owningRefusals(statement, lower);
   return refused;
+}
+
+/** `lower()`, the value of the field initializer `code`, whose refusals originate in it, or its throw. */
+export function valueOrThrow(code: ts.Expression, host: RefusedCodeHost, lower: () => IrValueId): IrValueId {
+  return throwsRefused(code, host) ? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined) : owningRefusals(code, lower);
 }
