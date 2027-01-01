@@ -47,7 +47,7 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
-import { fileOfSamePackage, guestBeside, pathReadBeside } from "./package-data.js";
+import { nameBeside, packageText, pathReadBeside } from "./package-data.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -207,10 +207,10 @@ class CjsLoaderGraph {
   private takeData(filePath: string, filename: string, dirname: ts.Node): void {
     const relative = this.kind.privateFs ? pathReadBeside(dirname) : undefined;
     if (relative === undefined) return;
-    const target = fileOfSamePackage(filePath, relative, this.canonicalize);
-    const text = target && readText(target);
-    // Private files hold text. The replacement character stands for bytes that are none.
-    if (text !== undefined && !text.includes("\uFFFD")) this.packageData[guestBeside(filename, relative)] = text;
+    const target = path.resolve(path.dirname(filePath), relative);
+    const name = nameBeside(filename, filePath, target, this.canonicalize);
+    const text = name && packageText(target);
+    if (name && text !== undefined) this.packageData[name] = text;
   }
 
   /** The paths a file reads once the dependencies have names: only a file of the program has one (#10792). */
@@ -220,12 +220,10 @@ class CjsLoaderGraph {
     if (filename === undefined) return undefined;
     const resolve = (specifier: string) => {
       const known = local?.resolve(specifier);
-      const target = known === undefined ? this.resolver.resolveRequire(specifier, filePath) : null;
-      if (target === null) return known;
+      const target = known ?? this.resolver.resolveRequire(specifier, filePath);
+      if (known !== undefined || target === null) return known;
       // A file of the same package has its name beside this one, also where nothing loads it.
-      const beside = path.relative(path.dirname(filePath), target);
-      const isOfPackage = fileOfSamePackage(filePath, beside, this.canonicalize) !== undefined;
-      return names.get(target) ?? (isOfPackage ? guestBeside(filename, beside) : undefined);
+      return names.get(target) ?? nameBeside(filename, filePath, target, this.canonicalize);
     };
     return { filename, resolve };
   }
@@ -245,7 +243,7 @@ class CjsLoaderGraph {
     const file = this.visit(filePath, importedAs);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
-      commonJsFacade(MADE_FOR, this.exportNames(filePath), (this.kind.hasSystem || this.kind.hasProcess) === true),
+      commonJsFacade(MADE_FOR, this.exportNames(filePath), this.kind.hasSystem || this.kind.hasProcess),
     );
   }
 

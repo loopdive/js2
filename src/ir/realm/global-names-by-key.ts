@@ -104,20 +104,15 @@ export function askedMemberKey(node: ts.Node): SpelledKeys | undefined {
 
 /**
  * (#9730) The keys of a member access by a key the program computes (`this[names[i]]`, `globalThis[type.name]`): any
- * name the `sources` spell, as an identifier or as a text, where `admits` takes the access.
+ * name the `sources` spell, as an identifier or as a text.
  */
-export function computedKeys(
-  sources: readonly ts.SourceFile[],
-  admits: (access: ts.ElementAccessExpression) => boolean = () => true,
-  withheld?: string,
-): (node: ts.Node) => SpelledKeys | undefined {
+export function computedKeys(sources: readonly ts.SourceFile[]): (node: ts.Node) => SpelledKeys | undefined {
   let spelled: readonly string[] | undefined;
   return (node) =>
     ts.isElementAccessExpression(node) &&
     literalFieldName(node) === undefined &&
-    !isSymbolKeyed(node.argumentExpression) &&
-    admits(node)
-      ? { keys: (spelled ??= spelledNames(sources, withheld)), objects: [node.expression] }
+    !isSymbolKeyed(node.argumentExpression)
+      ? { keys: (spelled ??= spelledNames(sources)), objects: [node.expression] }
       : undefined;
 }
 
@@ -125,17 +120,21 @@ export function computedKeys(
  * (#9730) The keys of a write that replaces a value under its own name: `this[type.name] = …`. Not `globalThis`: were it
  * replaceable, no bare use of it would prove the global object.
  */
-export const keysReplacedByName = (sources: readonly ts.SourceFile[]): ReturnType<typeof computedKeys> =>
-  computedKeys(sources, (access) => isKeyedByName(access) && isPlainAssignmentTarget(access), "globalThis");
+export const keysReplacedByName = (sources: readonly ts.SourceFile[]): ReturnType<typeof computedKeys> => {
+  let names: readonly string[] | undefined;
+  return (node) =>
+    ts.isElementAccessExpression(node) && isKeyedByName(node) && isPlainAssignmentTarget(node)
+      ? { keys: (names ??= spelledNames(sources).filter((name) => name !== "globalThis")), objects: [node.expression] }
+      : undefined;
+};
 
-function spelledNames(sources: readonly ts.SourceFile[], withheld: string | undefined): readonly string[] {
+function spelledNames(sources: readonly ts.SourceFile[]): readonly string[] {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
     ts.forEachChild(node, visit);
   };
   sources.forEach(visit);
-  if (withheld) names.delete(withheld);
   return [...names];
 }
 

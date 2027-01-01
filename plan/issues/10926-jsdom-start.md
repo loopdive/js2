@@ -33,7 +33,8 @@ the parts that the compatibility page tests: undici 8.9 and the window read name
 - `MessagePort` (PR 10642) and `node:worker_threads` without threads (issue 10925) come from the lane of the Node library.
 - jsdom reads `browser/default-stylesheet.css` beside its code when it loads. With `privateFs` the graph now takes such
   text files of installed packages into the private filesystem (`src/resolve/package-data.ts`): a constant path from
-  `__dirname` in a call of `readFileSync` or `readFile`, inside the same package. Files of the program itself stay out.
+  `__dirname` in a call of `readFileSync` or `readFile`, inside the same package. Files of the program itself, of other
+  packages and hidden ones (`.env`, `.npmrc`) stay out.
 - `require.resolve("./xhr-sync-worker.js")` in jsdom names a file that no module loads; it ended the program. A file of
   the same package now has its name beside the asking one (`CjsLoaderGraph.dependentPaths`), without being loaded.
 - `new JSDOM()` hands the global `console` to `forwardTo(anyConsole)`, which reads `Object.keys(anyConsole)`. js2's own
@@ -42,3 +43,14 @@ the parts that the compatibility page tests: undici 8.9 and the window read name
 - `createWindow` reads `global[name]` for the names in `js-globals.json`. Node's library makes the name `global` by
   `globalThis.global = globalThis`; `globalObjectTest` (`src/ir/realm/global-names-by-key.ts`) takes such a name for the
   object in every file, and a key that is only read may be `globalThis` itself.
+
+Target structure: `package-data.ts` knows which files belong to a package and what they are called, the loader graph only
+asks it; package roots come from `installation` (`dependency-filenames.ts`). `global-names-by-key.ts` has one list of
+spelled names for reads, and the one rule that leaves `globalThis` out sits with the writes. Accepted when a fresh review
+finds no second way to a package root and ordinary programs keep their bytes.
+
+## Result
+
+jsdom 30.0.1 without undici (a stub in its place): 25 minutes with `prefer: "quick-build"`, 129 MB. It starts, and eleven
+checks give Node's answers: reading HTML, `serialize`, events, `getComputedStyle`, `FormData`, cookies, `localStorage`,
+XML and fragments (2027-01-01).

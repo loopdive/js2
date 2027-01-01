@@ -14,7 +14,8 @@ const FURTHER_CALL = /\.\s*(?:countReset|dirxml|group|groupCollapsed|groupEnd|ta
 /** The same for reads of a property named `console`, as of `{ console }`. */
 const FURTHER_OF_PROPERTY = new RegExp(String.raw`\.\s*console\s*\??\.\s*(?:${FURTHER_NAMES.replaceAll(" ", "|")})\b`);
 /** A walk over the members of an object that is called a console, as jsdom's `forwardTo(anyConsole)` does. */
-const WALKS_MEMBERS = /\b(?:keys|values|entries|getOwnPropertyNames|ownKeys|assign)\s*\([^()]*console\s*[,)]/i;
+const WALKS_MEMBERS =
+  /(?:\b(?:keys|values|entries|getOwnProperty\w+|ownKeys|assign)\s*\([^()]*|\b(?:const|let|var)\s+\w+\s+in\s+[\w.]*|\.\.\.[\w.]*)console\s*[,)}]/i;
 const NAMING_FURTHER = [FURTHER_CALL, FURTHER_OF_PROPERTY, WALKS_MEMBERS];
 const namesFurther = (text: string): boolean => NAMING_FURTHER.some((pattern) => pattern.test(text));
 

@@ -71,6 +71,8 @@ describe("the choice of the console", () => {
     'import { Console } from "node:console";',
     "function forwardTo(anyConsole) { return Object.keys(anyConsole); } forwardTo(console);",
     "console.log(Object.entries(globalThis.console).length);",
+    "const print = (console) => { for (const name in console) name; }; print(console);",
+    "const copy = { ...globalThis.console }; copy;",
   ])("is Node's for %s", (text) => expect(isNodes(text)).toBe(true));
 
   it.each([
