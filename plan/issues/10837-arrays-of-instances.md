@@ -18,10 +18,10 @@ sprint: current
 related: [9115, 9151, 9480, 10720, 8948, 10795]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:
-  count: 110
+  count: 68
   reason: "2027-01-01: two kinds of elements are new to the arrays: what proves them, how a value becomes one, and the gap behind a store"
 layer-budget-allow-built-ins:
-  count: 14
+  count: 17
   reason: "2027-01-01: the vector helpers reserve the type of the header, which their third element refers to"
 ---
 
@@ -59,8 +59,9 @@ linear answers the same; no arm is copied for the new kinds.
 
 ## Result
 
-DeltaBlue runs 13.6 ±3.5 % faster than main 1f04a92fd0 (26 processes of each in turns on one box, 2027-01-01; 14.9 ±4.6 % against
-main ebb6fe0c19). Richards, RayTrace, Crypto, Splay, NavierStokes, EarleyBoyer and Box2D stay within the noise of the same method.
+DeltaBlue runs 13.5 ±1.8 % faster than main 563c37da64 (24 processes of each in turns on one box, 2027-01-01: 0.142 ms per run).
+Richards, RayTrace, Crypto, Splay, NavierStokes, EarleyBoyer and Box2D stay within the noise of the same method.
+
 Nothing here changes an array that the program asks for what no reference can tell: with `concat`, `join`, `reverse` or a hole that a
 method passes over, arrays were no proven ones before, and are none now.
 

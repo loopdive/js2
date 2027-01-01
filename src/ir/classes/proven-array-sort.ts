@@ -3,7 +3,7 @@
  * (#10807) `sort` of a proven array. Undefined and holes, which are the same there (`proven-arrays.ts`), go to the end.
  */
 import type { ts } from "../../ts-api.js";
-import { advance, declarePlace, placeLoop } from "../arrays/place-loops.js";
+import { advance, declarePlace, indexLoop, placeLoop } from "../arrays/place-loops.js";
 import { emitMergeSort, isAbove, isTextAfter, type SortsAfter } from "../arrays/vector-merge-sort.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
@@ -17,7 +17,7 @@ import {
   storeElement,
 } from "./proven-array-elements.js";
 import { when } from "./proven-array-forms.js";
-import { number, numberKey, word } from "./proven-array-keys.js";
+import { type ElementKey, number, numberKey, word } from "./proven-array-keys.js";
 import { growingVector } from "./proven-array-making.js";
 import { textOr } from "./proven-array-texts.js";
 import { growingArray } from "./proven-array-views.js";
@@ -41,21 +41,24 @@ export function sortArray(
   // A vector of numbers holds each of them, one of int32s does not.
   const elements = known.elements === "int32" ? optionalNumbers(builder) : arrayElements(builder, known, shapes);
   const { type, loaded, stored, from, isHole, hole } = elements;
-  const length = builder.emitUnary("i32.trunc_sat_f64_u", array.length(), I32);
-  const keyOf = (place: IrValueId) => numberKey(builder, builder.emitUnary("f64.convert_i32_s", place, F64));
-  const eachPresent = (start: IrValueId, then: (place: IrValueId, content: IrValueId) => void) =>
-    placeLoop(builder, start, length, (place) => {
-      const content = array.read(keyOf(place));
-      when(builder, builder.emitUnary("i32.eqz", isHole(content), I32), () => then(place, content));
-    });
+  const length = array.length();
+  const eachPresent = (then: (content: IrValueId, key: ElementKey) => void, start?: IrValueId) => {
+    const visit = (index: IrValueId) => {
+      const key = numberKey(builder, index);
+      const content = array.read(key);
+      when(builder, builder.emitUnary("i32.eqz", isHole(content), I32), () => then(content, key));
+    };
+    indexLoop(builder, length, visit, start);
+  };
+  const asNumber = (place: IrValueId) => builder.emitUnary("f64.convert_i32_s", place, F64);
   const places = () => declarePlace(builder, "__present", word(builder, 0));
   // Counted first, because a long array can have few of them.
   const counted = places();
-  eachPresent(word(builder, 0), () => advance(builder, counted));
+  eachPresent(() => advance(builder, counted));
   const count = builder.emitSlotRead(counted);
   const lists = [vectorFor(builder, elements, count), vectorFor(builder, elements, count)] as const;
   const filled = places();
-  eachPresent(word(builder, 0), (_, content) => {
+  eachPresent((content) => {
     builder.emitVecSet(lists[0], builder.emitSlotRead(filled), stored(content), IN_BOUNDS);
     advance(builder, filled);
   });
@@ -63,9 +66,9 @@ export function sortArray(
     after(from(loaded(left)), from(loaded(right))),
   );
   placeLoop(builder, word(builder, 0), count, (place) =>
-    array.write(keyOf(place), loaded(builder.emitVecGet(sorted, place, type, IN_BOUNDS))),
+    array.write(numberKey(builder, asNumber(place)), loaded(builder.emitVecGet(sorted, place, type, IN_BOUNDS))),
   );
-  eachPresent(count, (place) => array.write(keyOf(place), hole()));
+  eachPresent((_, key) => array.write(key, hole()), asNumber(count));
   return receiver;
 }
 

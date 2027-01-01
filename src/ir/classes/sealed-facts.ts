@@ -557,7 +557,7 @@ function factsWith(
       return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
-    hasIdleObject: idleObjects(known, all, bodies),
+    hasIdleObject: idleObjects(known, all, bodies, replacesBody),
     areWorthStructs,
     tableMemory:
       !uses.areAll && !areWorthStructs && isOnlyMemory

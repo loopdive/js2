@@ -17,6 +17,18 @@ function all(x) { var o = []; for (var v of x) o.push(v); return o.join(); }
 
 const ROWS: readonly (readonly [string, string])[] = [
   [
+    "an own iterator in a grown table shadows the iterator on a small prototype",
+    `var proto = { [Symbol.iterator]() { return [1].values(); } };
+var child = Object.create(proto);
+child[Symbol.iterator] = function () { return [2].values(); };
+put(() => all(child));
+for (var i = 0; i < 12; i++) child["field" + i] = i;
+put(() => all(child));
+delete child[Symbol.iterator]; put(() => all(child));
+Object.defineProperty(child, Symbol.iterator, { get() { out += "get "; return function () { return [3].values(); }; } });
+put(() => all(child));`,
+  ],
+  [
     "an array has its own iterator",
     `var a = [4, 5]; a[Symbol.iterator] = function () { return [7, 8, 9].values(); }; put(() => all(a));
 var b = [1]; Object.defineProperty(b, Symbol.iterator, { get() { out += "get "; return function* () { yield this === b; }; } }); put(() => all(b));

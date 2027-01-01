@@ -42,8 +42,8 @@ function reconcileOccurrence(
   const left = occurrenceAt(source.demands, occurrence),
     right = occurrenceAt(access.demands, occurrence);
   if (!left || !right) fail("getter occurrence is outside its census");
-  const sourceBuffer = source.demands.buffers[left.bufferIndex]!;
-  const accessBuffer = access.demands.buffers[right.bufferIndex]!;
+  const sourceBuffer = source.demands.buffers.at(left.bufferIndex)!;
+  const accessBuffer = access.demands.buffers.at(right.bufferIndex)!;
   if (
     left.instructionIndex !== right.instructionIndex ||
     sourceBuffer.instructions !== accessBuffer.instructions ||

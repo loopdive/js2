@@ -194,10 +194,10 @@ function operationRows(
 ) {
   const rows = [];
   for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"], unitId, index)) {
-    const buffer = demands.buffers[bufferIndex]!;
+    const buffer = demands.buffers.at(bufferIndex)!;
     if (buffer.view !== view || !nativeValueBufferSelected(index, buffer, representation)) continue;
     const declaration = irOrdinaryObjectCallableDeclaration(call.target);
-    if (declaration) rows.push({ occurrence, call, feature: declaration.feature, declaration, buffer });
+    if (declaration) rows.push({ occurrence, call, feature: declaration.feature, declaration, bufferIndex });
   }
   return rows;
 }
@@ -233,17 +233,19 @@ function pairOperations(
   projectedDefs: NativeValueDefinitions,
 ) {
   if (semantic.length !== projected.length) fail("semantic/projection property operation population differs");
-  const compared = new Map<NativeStringValueBuffer, NativeStringValueBuffer>();
+  const compared = new Map<number, number>();
   const equalPaths = new Map<NativeStringValueBufferPath, NativeStringValueBufferPath>();
   return projected.map((row, index) => {
     const original = semantic[index]!;
     if (row.feature !== original.feature) fail("semantic/projection property operation order differs");
     // All operations of a buffer share its region, so only a new pair of buffers needs the comparison.
-    if (compared.get(row.buffer) !== original.buffer) {
+    if (compared.get(row.bufferIndex) !== original.bufferIndex) {
       const changed = "property operation region changed across projection";
-      same(regionRoot(row.buffer), regionRoot(original.buffer), changed);
-      if (!samePath(row.buffer.path, original.buffer.path, equalPaths)) fail(changed);
-      compared.set(row.buffer, original.buffer);
+      const buffer = demands.buffers.at(row.bufferIndex)!;
+      const originalBuffer = demands.buffers.at(original.bufferIndex)!;
+      same(regionRoot(buffer), regionRoot(originalBuffer), changed);
+      if (!samePath(buffer.path, originalBuffer.path, equalPaths)) fail(changed);
+      compared.set(row.bufferIndex, original.bufferIndex);
     }
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
@@ -339,7 +341,7 @@ function getterAllocation(
   if (site?.state !== "live" || site.site.id !== allocation.id) fail("getter canonical allocation row differs");
   same(site.site.type, instruction.resultType, "getter registry/occurrence type differs");
   const aliases = [...occurrencesOfKind(demands, ["closure.new"], ownerUnitId, index)].filter((candidate) => {
-    const buffer = demands.buffers[candidate.bufferIndex]!;
+    const buffer = demands.buffers.at(candidate.bufferIndex)!;
     return (
       buffer.view === "projection" && nativeValueBufferSelected(index, buffer) && candidate.instruction === instruction
     );

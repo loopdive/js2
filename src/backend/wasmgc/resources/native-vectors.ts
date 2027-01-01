@@ -148,13 +148,16 @@ export function reserveNativeVectorTypes(
   );
   const key = (role: string): string => `physical:vector:${role}`;
   const base = plan.layouts.length ? transaction.reserveType(key("base"), createVectorBaseType()) : undefined;
+  // The instances are the program's: a library that is under it has no vector of them.
   const header = plan.layouts.includes("instance")
-    ? transaction.reserveType(key("header"), createSealedHeaderType())
+    ? transaction.reserveType(key("header"), createSealedHeaderType(), "program")
     : undefined;
   const layouts = plan.layouts.map((element): NativeVectorReservedLayout => {
+    const owner = element === "instance" ? "program" : "runtime";
     const array = transaction.reserveType(
       key(`array:${element}`),
       createVectorBackingArrayType(`__arr_${element}`, elementType(element, header)),
+      owner,
     );
     const carrier = transaction.reserveType(
       key(`carrier:${element}`),
@@ -163,6 +166,7 @@ export function reserveNativeVectorTypes(
         baseTypeIndex: base!.typeIndex,
         arrayTypeIndex: array.typeIndex,
       }),
+      owner,
     );
     return Object.freeze({
       element,
