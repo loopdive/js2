@@ -4,6 +4,7 @@ import { RE, RE_CASEFIX } from "../../../../stdlib/generated/python-re.js";
 import { RE_PARSER } from "../../../../stdlib/generated/python-re-parser.js";
 import { RE_COMPILER, RE_CONSTANTS } from "../../../../stdlib/generated/python-re-compiler.js";
 import { FILE_IO } from "../../../../stdlib/generated/python-file-io.js";
+import { UNRAISABLE } from "./unraisable.js";
 import { SOURCE_IO } from "./source-io.js";
 import { SRE } from "./regular-expressions.js";
 import { AST } from "../../../../stdlib/generated/python-ast.js";
@@ -122,6 +123,7 @@ def excepthook(exc_type, exc_value, tb, /):
     import traceback
     traceback.print_exception(exc_type, exc_value, tb)
 __excepthook__ = excepthook
+${UNRAISABLE}
 byteorder = "little"
 platform = "wasi"
 def getfilesystemencoding(): return "utf-8"

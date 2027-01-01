@@ -97,7 +97,7 @@ function frameOf(run: Evaluator, scope: Scope, at: Node): Instance {
   const frame = new Instance(suspensionType(run, "frame"));
   frames.set(scope, frame);
   // A snapshot would keep deleted references (including buffer exports) alive.
-  frame.cells.set("f_locals", scope.namespace);
+  frame.cells.set("f_locals", scope.locals);
   frame.cells.set("f_globals", scope.module.namespace);
   frame.cells.set("f_lineno", int(at.position.line));
   frame.cells.set(

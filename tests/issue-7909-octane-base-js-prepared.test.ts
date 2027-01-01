@@ -6,9 +6,10 @@
 // `Date.now` read as a value (`performance.now || … || Date.now`). A native program has no clock: (#8154) its time is
 // frozen at the epoch, so a call of `Date.now` answers +0 (node's answer is the shape, not the value).
 import { it } from "vitest";
+import { mainRealmOut } from "./helpers/node-out.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
-const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+const agrees = (source: string, realm = freshRealmOut) => agreesWithNode(source, true, runnerOptions(), realm);
 
 it("joins a function-expression arm of a conditional on the carrier", async () => {
   await agrees(`function Benchmark(setup, tearDown, minIterations) {
@@ -34,13 +35,23 @@ class Holder { constructor(p) { p = p + 1; this.read = function () { return p; }
 var out = [Suite.RunSuites(null), Suite.RunSuites(null, ["a", "b"]), counter(5), late(3), new Holder(4).read()].join(",");`);
 }, 180_000);
 
-it("reads Date.now as a function value", async () => {
-  await agrees(`var performance = performance || {};
+// A script var preserves the supplied clock (#10695). Node's empty vm context has no performance.
+it("keeps the existing performance.now in Octane's script header", async () => {
+  await agrees(
+    `var performance = performance || {};
+var before = performance.now;
 performance.now = (function () { return performance.now || performance.mozNow || Date.now; })();
-var f = Date.now;
+var out = [typeof before, performance.now === before, performance.now === Date.now].join(",");`,
+    mainRealmOut,
+  );
+}, 180_000);
+
+it("reads Date.now as a function value when the clock is missing", async () => {
+  await agrees(`var clock = clock || {};
+var f = clock.now || clock.mozNow || Date.now;
 var held = { now: function () { return 7; } };
 var g = (function () { return held.now || Date.now; })();
-var out = [typeof f, f.length, f.name, String(f === Date.now), String(performance.now === Date.now), g()].join(",");`);
+var out = [typeof f, f.length, f.name, String(f === Date.now), g()].join(",");`);
 }, 180_000);
 
 for (const [shape, call] of [

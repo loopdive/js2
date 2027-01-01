@@ -28,18 +28,17 @@ import { literalPropertyKey } from "./literal-property-key.js";
 import { undefinedRows } from "./predicate-entries.js";
 import { fillerType, fillGlobal, learnerType, wideFiller, wideFillLearner } from "./wide-record-fills.js";
 import type { WideLayout } from "./wide-record-layout.js";
+import { ordinaryTest, type ReceiverCalls } from "./wide-record-receiver-tests.js";
 
 /** One or two assignments gain nothing over the writer of single keys. */
 const MIN_WRITES = 3;
 /** A run ends at the first group or assignment that brings it here: new records get room for up to 23 keys. */
 const FULL = 19;
 
-/** The operations of an assignment: the writer of a literal key, the tries of three and five keys, type tests. */
-export interface AssignmentCalls {
+/** The operations of an assignment: the writer of a literal key, the tries of three and five keys. */
+export interface AssignmentCalls extends ReceiverCalls {
   readonly write: number;
   readonly initializers: ReadonlySet<number>;
-  readonly isOrdinary: number | undefined;
-  readonly isProxy: number | undefined;
   readonly undefinedGlobal: number;
 }
 
@@ -165,33 +164,17 @@ class RunReader {
     return at + 2;
   }
 
-  /** `row` begins `local.get`, a type test and a branch: the branch for an ordinary object, which may follow one for proxies. */
-  private ordinaryArm(row: number, end: number): number | undefined {
-    const { code, calls, calleeOf } = this.facts;
-    const [test, branch] = [row + 1, row + 2];
-    if (branch >= end || !code.is(row, "local.get") || !code.is(branch, "if")) return;
-    const [then, otherwise] = code.nestedIn(branch) as Iterable<number>;
-    const tested = calleeOf(test);
-    if (tested === undefined) return;
-    if (tested === calls.isOrdinary) return then;
-    if (tested !== calls.isProxy || otherwise === undefined) return;
-    const [first, , , ...rest] = code.rowsOf(otherwise);
-    if (first === undefined || !code.is(first, "local.get", code.word(row, 0))) return;
-    if (calleeOf(first + 1) !== calls.isOrdinary || !rest.every((one) => code.isLocalAccess(one))) return;
-    this.proxyTest = tested;
-    return this.ordinaryArm(first, code.end(otherwise));
-  }
-
   /** `receiver[key] = value`: type tests, the call of the writer or an error, and a result that nobody takes. */
   private assignment(start: number, end: number): number | undefined {
     const { code, calls, calleeOf, isKey } = this.facts;
     const [write, drop] = [start + 2, start + 3];
-    const arm = this.ordinaryArm(start, end);
-    if (arm === undefined || drop >= end || !code.is(drop, "drop")) return;
+    const test = ordinaryTest(code, calls, calleeOf, start, end);
+    if (!test || drop >= end || !code.is(drop, "drop")) return;
+    if (test.around) this.proxyTest = calls.isProxy;
     const receiver = code.word(start, 0);
     if (receiver !== (this.receiver ?? receiver)) return;
     if (this.known.has(receiver) || this.scratch.has(receiver)) return;
-    const rows = code.rowsOf(arm);
+    const rows = code.rowsOf(test.arms[0]!);
     const call = rows.findIndex((row) => calleeOf(row) === calls.write);
     if (call < 4 || !code.is(rows[0]!, "local.get", receiver)) return;
     const [literal] = this.atStart([rows[1]!]) ?? [];

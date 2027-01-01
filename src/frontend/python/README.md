@@ -426,9 +426,12 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
   Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - The default `sys.stderr` is None. A supplied stream receives warnings.
-- A callback-free `weakref.ref` observes ownership by frames, modules, pending operands, containers and closure
-  cells. The compiler refuses callbacks and lifetimes it cannot prove, including disconnected cycles through
-  the referent. It does not implement cyclic collection, proxies or finalizers.
+- Weak references and instance finalizers share a reachability check at statement boundaries.
+  It follows frames, modules, operands, containers, closure cells and generator locals when their
+  lifetime is known. A finalizer runs once, before weak reference callbacks. Resurrection keeps the
+  referent alive. Errors go to `sys.unraisablehook`. Remaining global instances run after exit handlers.
+  The evaluator refuses uncertain ownership, including disconnected cycles through the referent and
+  suspensions with hidden operands. Release within a single expression and weak proxies remain unsupported.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
 - `compile` takes a program that calls kernels for the WasmGC backend only; `compileEvaluatedPython` takes both.
@@ -774,8 +777,11 @@ and calls share argument parsing and expansion. A starred subscript always passe
 a tuple, even if it expands to a single value.
 
 The parser checks assignment expressions against enclosing comprehension targets
-before execution. Known syntax errors are visible to Python's `compile` and to the
-prompt. A compiler limitation still stops compilation. Future imports bind their
+before execution. A comprehension cannot itself be an assignment or deletion
+target. The parser reports the kind of comprehension and its source range.
+When advancing an iterator inside a comprehension, exceptions point to the
+iterable of the current clause. Known syntax errors are visible to Python's
+`compile` and to the prompt. A compiler limitation still stops compilation. Future imports bind their
 features from CPython's `__future__.py`. The Barry comparison grammar remains unsupported.
 
 An `except*` suite receives only its matched subgroup. The remaining handlers see

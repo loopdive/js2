@@ -4,6 +4,7 @@
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
 import { importedFlags } from "../future.js";
+import { finalizeInstances } from "./finalizers.js";
 import { sourceError } from "./dynamic-source.js";
 import { parsePython } from "../parser.js";
 import { decodeSource } from "./source-decoding.js";
@@ -342,6 +343,7 @@ function finalize(run: Evaluator): void {
     const finish = staged.cells.get("run_exitfuncs");
     if (finish) run.call(finish, positional(), START);
   }
+  finalizeInstances(run, START, true);
 }
 
 function evaluated(main: SourceFile, setting: Setting): ResidualProgram {
