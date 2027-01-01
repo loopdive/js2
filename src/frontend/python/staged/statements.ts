@@ -63,6 +63,9 @@ const CONTROL = {
 } satisfies { readonly [K in Statement["kind"]]?: Run<K, Completion> };
 
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
+  // Only the typed translation makes them (`matches.ts`).
+  block: (_, __, at) => refuse("a block is no statement of Python", at),
+  leave: (_, __, at) => refuse("a block is no statement of Python", at),
   function: (run, scope, at) => {
     define(run, scope, at, () => functionOf(run, scope, at.declaredName ?? at.name, at.parameters, at.body, at));
   },

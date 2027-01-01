@@ -16,6 +16,7 @@ import {
   isWord,
   optionalNumbers,
   setElement,
+  storeElement,
 } from "./proven-array-elements.js";
 import { GrowingArray, when } from "./proven-array-forms.js";
 import { word } from "./proven-array-keys.js";
@@ -81,7 +82,7 @@ export class WordArray extends GrowingArray {
 
   protected override put(index: IrValueId, content: IrValueId): void {
     const { builder, vector } = this;
-    this.#storeWord(index, content, (own) => setElement(builder, WORDS, vector, index, own));
+    this.#storeWord(index, content, (own) => storeElement(builder, WORDS, vector, index, own));
   }
 
   protected override clear(start: IrValueId, end: IrValueId): void {

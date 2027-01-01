@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isAnyInstance } from "./sealed-header.js";
 import { asVal, type IrType } from "./types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { BufferElementLayout } from "./number-buffers.js";
@@ -12,10 +13,12 @@ export const IR_HOLEY_ARRAY_NEW = "__ir_holey_array_new";
 /** Dedicated grow-and-store provider for the branded sparse carrier. */
 export const IR_HOLEY_ARRAY_ELEM_SET = "__ir_holey_array_elem_set";
 
-export type IrVectorRuntimeElementKind = "f64" | "i32" | "externref";
+/** (#10837) `instance`: a reference to a sealed instance, or null. */
+export type IrVectorRuntimeElementKind = "f64" | "i32" | "externref" | "instance";
 
-/** Return the runtime-specializable scalar carried by a logical IR vector. */
+/** Return what the helpers of the runtime know the elements of `type` as. */
 export function irVectorRuntimeElementKind(type: IrType): IrVectorRuntimeElementKind | null {
+  if (isAnyInstance(type)) return "instance";
   const value = asVal(type);
   return value?.kind === "f64" || value?.kind === "i32" || value?.kind === "externref" ? value.kind : null;
 }

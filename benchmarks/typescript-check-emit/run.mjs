@@ -200,8 +200,13 @@ export function requireMatchingBuilds(builds) {
   const pins = builds.map((b) => b.training?.fixedRankSha256).filter((pin) => pin !== undefined);
   assert(new Set(pins).size <= 1, "cannot compare different fixed field rankings");
   const first = builds[0];
+  const graph = first.graph;
+  assert(Number.isSafeInteger(graph?.bytes) && graph.bytes > 0, "missing or invalid graph size");
+  assert.match(graph.sha256, /^[a-f0-9]{64}$/, "missing or invalid graph digest");
   for (const build of builds) {
     assert.equal(build.fixture, false);
+    assert.deepEqual(build.graph, graph, "resolved worker inputs differ");
+    if (build.training) assert.deepEqual(build.training.graph, graph, "field training graph differs");
     assert.deepEqual(build.options, first.options);
     assert.deepEqual(build.native.tool, first.native.tool);
     assert.equal(build.native.system, first.native.system);
