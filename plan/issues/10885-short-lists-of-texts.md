@@ -16,7 +16,7 @@ goal: performance
 depends_on: [10835]
 related: [10757, 9698, 9943, 10719]
 layer-budget-allow-middle:
-  count: 281
+  count: 275
   reason: "2027-01-01: types for texts, what the language's functions make of them and decided comparisons are new; step 2 of #10757"
 layer-budget-allow-output:
   count: 26
@@ -90,3 +90,16 @@ Still open from the design in #10757: what older issues know of a key (`textsOfK
 
 The merge queue found that the compile ended on `/\z/u`: js2 knows the syntax and the Node that runs the compiler does
 not. What a pattern finds is now asked only where that engine takes the pattern (`patternOf`).
+
+## Follow-up to the edition check on #10710
+
+Ask `patternOf` for the original pattern before compiling it for the search bound. Reuse that object for the match.
+The js2 compiler still checks Unicode syntax and the analysis still limits the search to 100,000 steps. Map omitted
+flags to the empty string once across all receivers. Cover both buffer boundaries in both Unicode modes and check
+that supported patterns still give precise names.
+
+- On Node 24.24.0, all 142 tests of #10885 and #10577 pass, including the choice of omitted and explicit flags.
+- An independent standalone IR run on test262 `3bdf15a6e2` passed all 10 buffer boundary tests. The four that
+  failed in queue run 53183446349 also pass in isolation.
+- `scripts/hooks/quality-ratchets.sh origin/main --all` passed. The change takes `patterns.ts` from 84 to 78 code
+  lines. The middle layer now needs 275 lines, down from 281.

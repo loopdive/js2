@@ -3,9 +3,9 @@
  * (#10885) The pattern of each RegExp that the program makes, where that is known, and what it finds in known texts:
  * `/\.(\w+)$/.exec(".position")` gives "position" and nothing else.
  */
-import { compileStaticRegExpPair, staticRegExpPairSyntaxError } from "../../../../regexp-compiler/static-pair.js";
+import { compileStaticRegExpPair } from "../../../../regexp-compiler/static-pair.js";
 import { isSoonSearched } from "../../../../runtime/contracts/regexp-step-bound.js";
-import { exactly, join, type Known, keep, NONE, objectsOf, only, STRING, UNDEFINED } from "../known.js";
+import { exactly, join, type Known, map, NONE, objectsOf, only, STRING, UNDEFINED } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type AbstractObject, Cell } from "../objects.js";
 import { madeOfTexts } from "../texts.js";
@@ -31,10 +31,10 @@ function patternOf(source: string, flags: string): RegExp | undefined {
 /** What the engine finds, or undefined where that is not asked: it does not know the pattern, or may search for long. */
 function found(source: string, flags: string, text: string): RegExpExecArray | null | undefined {
   // One that goes on where it ended before finds something else each time.
-  if (/[gy]/.test(flags) || staticRegExpPairSyntaxError(source, flags) !== null) return undefined;
+  const pattern = /[gy]/.test(flags) ? undefined : patternOf(source, flags);
+  if (!pattern) return undefined;
   const build = compileStaticRegExpPair(source, flags);
-  const isSoonDone = "program" in build && isSoonSearched(build.program, text, MOST_STEPS);
-  return isSoonDone ? patternOf(source, flags)?.exec(text) : undefined;
+  return "program" in build && isSoonSearched(build.program, text, MOST_STEPS) ? pattern.exec(text) : undefined;
 }
 
 export class Patterns {
@@ -45,17 +45,11 @@ export class Patterns {
 
   /** `new RegExp` runs on `self` with these. */
   note(self: Known, source: Known, flags: Known): void {
+    const actualFlags = flags.types.has("undefined") ? map(flags, (t) => (t === "undefined" ? exactly("") : t)) : flags;
     for (const object of objectsOf(self)) {
       const pattern = this.#patternOf(object);
       pattern.source.add(objectsOf(source).length > 0 || this.#forgotten.has(object) ? STRING : source);
-      pattern.flags.add(
-        flags.types.has("undefined")
-          ? join(
-              only(exactly("")),
-              keep(flags, (type) => type !== "undefined"),
-            )
-          : flags,
-      );
+      pattern.flags.add(actualFlags);
     }
   }
 

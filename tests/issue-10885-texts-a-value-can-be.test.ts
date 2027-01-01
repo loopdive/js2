@@ -30,6 +30,9 @@ const KEYS: Record<string, string> = {
   "function f(k){return o[k]} f('a'+'b')": "ab",
   "function f(k,n){return o[k]} f(`a${'b'}c`)": "abc",
   "function f(k){return o[k]} f(/\\.(\\w+)$/.exec('.position')[1])": "position,undefined",
+  "function f(k){return o[k]} f(/^(a)$/u.exec('a')[1])": "a,undefined",
+  "function f(k){return o[k]} f(/^(b)$/v.exec('b')[1])": "b,undefined",
+  "function f(k){return o[k]} function g(s){f(new RegExp('(a)',s).exec('Aa')[1])} g();g('i')": "A,a,undefined",
   "function f(k){return o[k]} f(new RegExp('(' + 'b' + ')').exec('abc')[1])": "b,undefined",
   "function f(k){return o[k]} f(/x/.source.replace('x','y'))": "y",
   "function f(k){return o[k]} f('aB'.trim().toLowerCase().concat('c','d'))": "abcd",
@@ -39,8 +42,6 @@ const KEYS: Record<string, string> = {
 };
 /** Programs in which the analysis must not tell. */
 const UNTOLD: readonly string[] = [
-  // Syntax that js2 knows, and not each engine that runs it.
-  "function f(k){return o[k]} f(/a\\z/u.exec('a')[0])",
   "function f(k){return o[k]} f('a'.concat(...[1,2]))",
   "function f(k){return o[k]} f('a'.concat(1))",
   `function f(k){return o[k]} ${names(9)}`,
@@ -174,6 +175,23 @@ describe("#10885 the texts that a value can be", () => {
   it.each(UNTOLD)("does not tell in %s", (source) => {
     const keys = keysIn(`var o={a:1};${source}`)["o[k]"]!;
     expect(keys).toMatch(/Symbol/);
+  });
+  it.each(["u", "v"])("leaves buffer boundaries to js2 when the host lacks them in %s mode", (flags) => {
+    for (const source of ["\\A", "\\z"]) {
+      const key = (use: string) =>
+        keysIn(`var o={a:1};function f(k){return o[k]} f(/${source}/${flags}.${use})`)["o[k]"];
+      const match = key("exec('')[0]");
+      const pattern = key("source");
+      try {
+        RegExp(source, flags);
+      } catch {
+        expect(match).toMatch(/Symbol/);
+        expect(pattern).toMatch(/Symbol/);
+        continue;
+      }
+      expect(match).toBe(",undefined");
+      expect(pattern).toBe(source);
+    }
   });
   it.each(RUNS)("sees what runs in %s", async (source) => {
     const { wrong, calls } = await comparedWithNode(source);
