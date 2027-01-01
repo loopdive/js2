@@ -119,6 +119,20 @@
         gap: 1rem;
         align-content: start;
       }
+      .summary-visuals:has(.several) {
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+      }
+      .summary-visuals:has(.several) .summary-donut-panel {
+        width: 100%;
+        justify-items: center;
+      }
+      .summary-visuals:has(.several) #donut-chart {
+        width: 100%;
+      }
+      .summary-visuals:has(.several) .summary-history-panel {
+        width: min(100%, 720px);
+      }
       .summary-donut-panel t262-donut {
         width: 100%;
         justify-self: stretch;
@@ -547,7 +561,7 @@
       .table-scroll .cat-table {
         min-width: 540px;
       }
-      /* WasmGC, linear memory or native, filled by t262ViewState.renderBackendSwitch. */
+      /* Beside several targets: whose details the page shows, filled by t262ViewState.renderBackendSwitch. */
       .backend-switch {
         display: inline-flex;
         gap: 0.25rem;
@@ -556,6 +570,9 @@
         border-radius: 10px;
         background: var(--surface);
         margin-bottom: 1.5rem;
+      }
+      #details {
+        scroll-margin-top: 130px;
       }
       .backend-switch a {
         color: var(--text-muted);
@@ -620,8 +637,7 @@
       <a href="./spec-compliance.html" style="color: #6db3ff">Section-by-section spec compliance audit</a>
       — per-§ status (conforming / partial / not implemented) with linked gap issues.
     </p>
-    <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
-    <p id="conformance-provenance" role="status" style="color: var(--text-muted); font-size: 0.75rem"></p>
+    <div id="conformance-provenance" role="status" style="color: var(--text-muted); font-size: 0.75rem"></div>
     <a id="conformance-overview-link" href="../../#goals" style="color: #6db3ff">Conformance overview</a>
     <div id="app"><div class="no-data">Loading report data…</div></div>
 
@@ -631,6 +647,7 @@
     <!-- Plain script (not a module) so the inline page script can call
          window.t262ViewState synchronously. -->
     <script src="../components/t262-view-state.js"></script>
+    <script src="../components/t262-target-donuts.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
     <script>
       const CATEGORY_EDITIONS_JSON = "results/test262-category-editions.json";
@@ -643,12 +660,11 @@
       // components/t262-view-state.js.
       const { t262ViewState } = window;
       const initialViewState = t262ViewState.read();
-      const BACKEND = t262ViewState.BACKENDS[initialViewState.backend];
       const provenance = document.getElementById("conformance-provenance");
       const overviewLink = document.getElementById("conformance-overview-link");
       const linkOverview = () => (overviewLink.href = t262ViewState.linkTo(`${BASE_PATH || ""}/#goals`));
       linkOverview();
-      t262ViewState.renderBackendSwitch(document.getElementById("backend-switch"));
+      t262ViewState.onTargetChange(() => location.reload());
 
       function assetPath(path) {
         if (!BASE_PATH) return `/${path}`;
@@ -961,9 +977,8 @@
         const summary = el("div", { className: "summary" });
         const summaryVisuals = el("div", { className: "summary-visuals" });
         const donutPanel = el("div", { className: "summary-visual-panel summary-donut-panel" });
-        const donutEl = document.createElement("t262-donut");
-        donutEl.id = "donut-chart";
-        donutEl.style.setProperty("--t262-bg", "#060a14");
+        const donutHost = el("div", { id: "donut-chart" });
+        const donuts = window.t262TargetDonuts(donutHost, "results/");
         const controlsHost = el("div", { className: "filter-toggles", style: { marginTop: "1rem" } });
         // Strict mode toggle — checked by default, persisted in localStorage
         const strictToggle = el("label", { className: "filter-toggle", "data-report-toggle": "strict" });
@@ -989,6 +1004,13 @@
         }
         const editionLegendHost = el("div", { className: "edition-legend-grid" });
         editionSection.appendChild(editionTimeline);
+        // The rest of the page has room for the details of one target.
+        const detailSwitch = el("nav", { className: "backend-switch", id: "details", "aria-label": "Details for" });
+        const several = initialViewState.shown.length > 1;
+        if (several) {
+          t262ViewState.renderBackendSwitch(detailSwitch, "#details");
+          editionSection.append(el("h2", null, "Details for one target"), detailSwitch);
+        }
         editionSection.appendChild(editionLegendHost);
 
         function syncToggleStyles() {
@@ -997,18 +1019,6 @@
           strictToggle.classList.toggle("active", strictCheckbox.checked);
           strictToggle.style.display = editionFiltered ? "none" : "";
           legacyToggle.style.display = editionFiltered || strictCheckbox.checked ? "none" : "";
-        }
-
-        function setDonutSummary(summary, captionMain = "ECMAScript") {
-          const ce =
-            Number(summary?.ce ?? 0) + Number(summary?.compile_error ?? 0) + Number(summary?.compile_timeout ?? 0);
-          donutEl.setAttribute("pass", String(summary?.pass || 0));
-          donutEl.setAttribute("fail", String(summary?.fail || 0));
-          donutEl.setAttribute("ce", String(ce));
-          donutEl.setAttribute("skip", String(summary?.skip || 0));
-          donutEl.setAttribute("total", String(summary?.total || 0));
-          donutEl.setAttribute("caption-main", captionMain);
-          donutEl.setAttribute("caption-sub", `${strictCheckbox.checked ? "strict mode, " : ""}${BACKEND.label}`);
         }
 
         // The scope value the slider would land on for a given legend row.
@@ -1075,36 +1085,17 @@
         }
 
         function renderSummaryCard() {
-          if (scoreState.editionScope === "overall") {
-            // Plain "ECMAScript" at overall scope, matching the landing page.
-            // The slider's own caption for this stop names the latest published
-            // edition ("ECMAScript 2026"), which reads as an edition FILTER
-            // rather than the unfiltered headline this scope actually is.
-            const overallCaption = "ECMAScript";
-            if (strictCheckbox.checked && data.strict_summary) {
-              setDonutSummary(data.strict_summary, overallCaption);
-            } else {
-              setDonutSummary(
-                makeScopeSummary(standardSummary, scoreState.includeLegacy ? legacySummary : null),
-                overallCaption,
-              );
-            }
-            return;
-          }
-          if (scoreState.editionScope === "overall+proposal") {
-            setDonutSummary(fullSummary, editionDetail.captionMain);
-            return;
-          }
-          const scope =
-            editionDetail?.scopeMap instanceof Map ? editionDetail.scopeMap.get(scoreState.editionScope) : null;
-          if (!scope) {
-            setDonutSummary(
-              makeScopeSummary(standardSummary, scoreState.includeLegacy ? legacySummary : null),
-              editionDetail?.captionMain || "ECMAScript",
-            );
-            return;
-          }
-          setDonutSummary(scope.summary, scope.captionMain);
+          const scope = scoreState.editionScope;
+          const { editions, captionMain } = editionDetail?.scopeMap?.get(scope) ?? {};
+          donuts.show({
+            all: scope === "overall+proposal",
+            editions,
+            // At overall scope the slider names the latest published edition, which reads as a filter.
+            caption: scope === "overall" ? "ECMAScript" : (captionMain ?? editionDetail?.captionMain),
+            // Strict mode and Annex B are choices of the overall score only.
+            strict: scope === "overall" && strictCheckbox.checked,
+            legacy: scoreState.includeLegacy,
+          });
         }
 
         legacyCheckbox.addEventListener("change", () => {
@@ -1121,7 +1112,7 @@
         syncToggleStyles();
         renderSummaryCard();
         renderEditionSection();
-        donutPanel.appendChild(donutEl);
+        donutPanel.appendChild(donutHost);
         donutPanel.appendChild(controlsHost);
         summaryVisuals.appendChild(donutPanel);
 
@@ -1138,7 +1129,8 @@
         summaryVisuals.appendChild(historyPanel);
 
         summary.appendChild(summaryVisuals);
-        if (summaryStamp) summary.appendChild(summaryStamp);
+        // The lines at the top name the run of each target.
+        if (summaryStamp && !several) summary.append(summaryStamp);
 
         // Stale results indicator
         if (data.summary.stale > 0) {
@@ -1260,6 +1252,9 @@
 
         container.appendChild(summary);
         container.appendChild(editionSection);
+        // What stands above it has its height once the measurements are drawn.
+        if (location.hash === "#details")
+          donuts.loaded.then(() => setTimeout(() => detailSwitch.scrollIntoView(), 300));
 
         // --- Skipped tests (skip reasons) ---
         // The report counts them for the whole official scope, not by edition.
@@ -1531,21 +1526,25 @@
       }
 
       async function main() {
-        const [report, categoryEditions] = await Promise.all([
+        const [report, categoryEditions, measured] = await Promise.all([
           loadJSON(REPORT_JSON),
           loadJSON(CATEGORY_EDITIONS_JSON, "data"),
+          t262ViewState.fetchShown(REPORT_JSON),
         ]);
         const app = document.getElementById("app");
         app.textContent = "";
         const container = el("div");
         app.appendChild(container);
         if (!report) {
-          provenance.textContent = "";
-          const text = `${BACKEND.label} is not measured yet. Its results appear here after the first complete run.`;
+          const { label } = t262ViewState.BACKENDS[initialViewState.backend];
+          const text = `${label} is not measured yet. Its results appear here after the first complete run.`;
           container.appendChild(el("div", { className: "no-data", role: "status" }, text));
           return;
         }
-        t262ViewState.showProvenance(provenance, t262ViewState.measurementLabel(report), EDITIONS_JSON);
+        for (const { backend, data } of measured) {
+          const line = provenance.appendChild(el("p"));
+          t262ViewState.showProvenance(line, t262ViewState.measurementLabel(data, backend), EDITIONS_JSON, backend);
+        }
         renderConformance(report, categoryEditions, container);
       }
 

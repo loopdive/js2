@@ -1,27 +1,23 @@
 /**
- * Shared ?backend= / ?edition= URL state and test262 data access for the two
- * conformance surfaces (website/index.html and
- * website/public/benchmarks/report.html).
+ * What the visitor looks at, on every page of the website, and the access to the test262 data.
  *
- *   /?backend=linear&edition=ES2015
- *   /benchmarks/report.html?edition=ES2020
+ * The target (#11021): all targets beside each other (the default), or one of them. <site-nav> has the control. The
+ * choice is remembered for every page, and the address names it (`?target=linear`), so a link shows the same.
  *
- * Every figure comes from the IR compiler path. The visitor chooses the memory
- * model of the compiled program: WasmGC (the default) or linear memory (#9212),
- * or the program for linear memory built as a native executable (#9904).
- * The older lanes (direct codegen, JS host) are history the trend graph draws
- * in the background; no view shows them in detail.
+ * Conformance pages (website/index.html, website/public/benchmarks/report.html) also have `?edition=ES2015`. Its value is
+ * a scope of <t262-edition-timeline>. Callers MUST validate an incoming one against the timeline's own scope map: an
+ * unknown scope would leave the slider on a selection nothing else honours. `?backend=linear` chooses whose details a page
+ * shows where it has room for one target only.
  *
- * Loaded as a plain (non-module) script so page inline scripts can call it
- * synchronously; it attaches `window.t262ViewState`.
+ * Every figure comes from the IR compiler path. The older lanes (direct codegen, JS host) are history the trend graph
+ * draws in the background.
  *
- * The edition value is whatever scope string the <t262-edition-timeline>
- * itself uses ("overall", "overall+proposal", "ES2015", "ES3 / Core", …), so a
- * URL round-trips exactly. Callers MUST validate an incoming edition against
- * the timeline's own scope map before applying it — an unknown scope would
- * otherwise leave the slider showing a selection nothing else honours.
+ * A plain script, so that inline scripts can call it synchronously; it attaches `window.t262ViewState`.
  */
 (function attachT262ViewState(global) {
+  // A page can load this as a plain script and again as an import of a module.
+  if (global.t262ViewState) return;
+
   /**
    * `note` is what a backend needs to run. Linear memory needs WebAssembly 3.0 too, for exceptions and tail calls (#10906).
    * `target` is the test262 target whose measurement a backend shows, `dir` its folder below results/ir/.
@@ -38,40 +34,96 @@
 
   const params = () => new URLSearchParams(global.location?.search || "");
 
-  /** Reads the URL knobs. An unknown backend is the default one; a missing edition is null. */
+  const ALL = "all";
+  const TARGET_KEY = "js2-target";
+  const TARGET_CHANGED = "js2-target-changed";
+  const isTarget = (value) => value === ALL || Object.hasOwn(BACKENDS, value ?? "");
+
+  const remembered = () => {
+    try {
+      return global.localStorage?.getItem(TARGET_KEY);
+    } catch {
+      return null; // storage is blocked: the address still names the target
+    }
+  };
+  const remember = (value) => {
+    try {
+      global.localStorage?.setItem(TARGET_KEY, value);
+    } catch {
+      // see above
+    }
+  };
+
+  /** Puts `search` into the address. No navigation: the Back button must not have to unwind it. */
+  const replaceSearch = (search) => {
+    const query = search.toString();
+    try {
+      const { pathname, hash } = global.location;
+      global.history.replaceState(global.history.state, "", `${pathname}${query ? `?${query}` : ""}${hash || ""}`);
+    } catch {
+      // A sandboxed context: the choice still works, it just doesn't survive a reload.
+    }
+  };
+
+  /** An opened link decides. After a reload or a step back its address can be older than what the visitor chose since. */
+  const firstTarget = () => {
+    const linked = params().get("target");
+    const opened = (global.performance?.getEntriesByType?.("navigation")[0]?.type ?? "navigate") === "navigate";
+    return (opened ? [linked, remembered()] : [remembered(), linked]).find(isTarget) ?? ALL;
+  };
+
+  let target = firstTarget();
+
+  const applyTarget = () => {
+    remember(target);
+    const search = params();
+    const before = search.toString();
+    if (target === ALL) search.delete("target");
+    else search.set("target", target);
+    if (search.toString() !== before) replaceSearch(search);
+  };
+  if (global.location) applyTarget();
+
+  const chooseTarget = (next) => {
+    if (next === target || !isTarget(next)) return;
+    target = next;
+    applyTarget();
+    global.dispatchEvent(new global.Event(TARGET_CHANGED));
+  };
+
+  /** Calls `changed` after every change of the target. */
+  const onTargetChange = (changed) => global.addEventListener(TARGET_CHANGED, changed);
+
+  // Another tab, or a page that the browser kept while the visitor chose on another one.
+  const follow = () => chooseTarget(remembered());
+  global.addEventListener?.("storage", follow);
+  global.addEventListener?.("pageshow", follow);
+
+  /** What the page shows: `shown` are the backends of the chosen target, `backend` the one whose details it shows. */
   const read = () => {
     const search = params();
-    const backend = (search.get("backend") || "").trim().toLowerCase();
+    const detail = (search.get("backend") || "").trim().toLowerCase();
     return {
-      backend: Object.hasOwn(BACKENDS, backend) ? backend : "wasmgc",
+      target,
+      shown: target === ALL ? Object.keys(BACKENDS) : [target],
+      backend: target !== ALL ? target : Object.hasOwn(BACKENDS, detail) ? detail : "wasmgc",
       edition: (search.get("edition") || "").trim() || null,
     };
   };
 
   // Defaults (WasmGC, overall) are dropped so a shared URL only names what differs.
   const applyKnobs = (search, { backend, edition }) => {
-    if (backend === "wasmgc") search.delete("backend");
+    if (target !== ALL || backend === "wasmgc") search.delete("backend");
     else search.set("backend", backend);
     if (edition && edition !== "overall") search.set("edition", edition);
     else search.delete("edition");
     for (const name of RETIRED_PARAMS) search.delete(name);
   };
 
-  /**
-   * Writes the edition back with replaceState — the slider is not navigation,
-   * so it must not stack history entries the Back button then has to unwind.
-   */
   const write = ({ edition }) => {
     const search = params();
     applyKnobs(search, { backend: read().backend, edition });
-    const query = search.toString();
-    const next = `${global.location.pathname}${query ? `?${query}` : ""}${global.location.hash || ""}`;
-    try {
-      global.history.replaceState(global.history.state, "", next);
-    } catch {
-      // Non-browser / sandboxed context (file:// in some engines) — the knobs
-      // still work, they just don't survive a reload.
-    }
+    replaceSearch(search);
   };
 
   /** A link to a conformance surface that keeps this view, apart from the knobs given. */
@@ -84,7 +136,7 @@
   };
 
   /**
-   * Fills `node` with the switch between the backends. The choices are links:
+   * Fills `node` with the choice whose details the page shows. The choices are links:
    * each opens a fresh document, so no figure of one backend survives on the
    * other's page. A click takes the edition selected at that moment along.
    */
@@ -92,9 +144,9 @@
     const selected = read().backend;
     const links = Object.entries(BACKENDS).map(([backend, { label, note }]) => {
       const link = global.document.createElement("a");
-      const target = () => linkTo(`${global.location.pathname}${global.location.search}${hash}`, { backend });
-      link.href = target();
-      link.addEventListener("click", () => (link.href = target()));
+      const address = () => linkTo(`${global.location.pathname}${global.location.search}${hash}`, { backend });
+      link.href = address();
+      link.addEventListener("click", () => (link.href = address()));
       if (backend === selected) link.setAttribute("aria-current", "true");
       const sub = global.document.createElement("span");
       sub.textContent = note;
@@ -163,9 +215,36 @@
     return readData(await response.json(), field, source);
   };
 
+  /** The artifact of every shown backend that has one, as `{ backend, label, data }`. */
+  const fetchShown = async (href, field) => {
+    const results = await Promise.all(
+      read().shown.map((backend) =>
+        fetchData(href, field, backend).then(
+          (data) => ({ backend, label: BACKENDS[backend].label, data }),
+          () => null,
+        ),
+      ),
+    );
+    return results.filter(Boolean);
+  };
+
+  /**
+   * What several targets did with the same tests, `results` as `{ label, pass, total, … }`: the counts of the lowest one,
+   * with a text that names the targets only where they differ.
+   */
+  const lowestOf = (results) => {
+    const rate = ({ pass, total }) => (total > 0 ? pass / total : 0);
+    const count = ({ pass, total }) => `${pass.toLocaleString()} / ${total.toLocaleString()}`;
+    const agree = new Set(results.map(count)).size === 1;
+    return {
+      ...results.reduce((lowest, result) => (rate(result) < rate(lowest) ? result : lowest)),
+      countText: agree ? count(results[0]) : results.map((result) => `${result.label} ${count(result)}`).join(" · "),
+    };
+  };
+
   /** The full provenance of a backend's report, for the report page. */
-  const measurementLabel = (data) => {
-    const { label, target } = BACKENDS[read().backend];
+  const measurementLabel = (data, source = read().backend) => {
+    const { label, target } = BACKENDS[source];
     if (!measuredIrData(data, target)) return `${label} · not measured yet`;
     return (
       `${label} · measured ${data.completedCases} cases / ${data.attemptedCases} compiler attempts` +
@@ -199,9 +278,9 @@
   };
 
   /** Sets a provenance line, then appends the newer current-edition measurement when one is published. */
-  const showProvenance = (node, label, editionsHref) => {
+  const showProvenance = (node, label, editionsHref, source) => {
     node.textContent = label;
-    fetchData(editionsHref)
+    fetchData(editionsHref, undefined, source)
       .then((envelope) => {
         if (node.textContent === label) node.textContent = label + currentEditionLabel(envelope);
       })
@@ -211,6 +290,9 @@
   global.t262ViewState = {
     BACKENDS,
     DIRECT,
+    ALL,
+    chooseTarget,
+    onTargetChange,
     read,
     write,
     linkTo,
@@ -218,6 +300,8 @@
     dataUrl,
     readData,
     fetchData,
+    fetchShown,
+    lowestOf,
     measurementLabel,
     showProvenance,
   };

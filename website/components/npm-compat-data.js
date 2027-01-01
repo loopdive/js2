@@ -1,6 +1,6 @@
 // The npm report (benchmarks/results/npm-compat.json) as programs of a speed table (benchmark-rows.js): how fast each
 // package runs in every build, how its tests went, and in which order the packages stand.
-import { CHOICES, relative, TARGETS } from "./benchmark-speed-data.js";
+import { relative, TARGETS } from "./benchmark-speed-data.js";
 
 /** The editions a package can require, oldest first. */
 export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
@@ -8,9 +8,7 @@ export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 
 /** The latest edition that runs `pkg`, as an index of EDITIONS; -1 when it is not known. */
 export const editionOf = (pkg) => EDITIONS.indexOf(pkg.esEdition?.required);
 
-/** Every build stands beside the others, the WebAssembly ones in the order of the other pages. */
-const BUILDS = [...Object.values(CHOICES.target), TARGETS.native];
-const LANES = BUILDS.map(({ label, target }) => ({ build: label, target, lane: `${target}Dynamic` }));
+const LANES = Object.values(TARGETS).map(({ label, target }) => ({ build: label, target, lane: `${target}Dynamic` }));
 
 /** A package whose measurement failed has no report; its compile flags are placeholders. */
 export const noReport = ({ tests }) => tests?.status === "refresh-failed";

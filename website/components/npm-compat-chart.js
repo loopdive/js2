@@ -6,7 +6,9 @@
 // (`?sort=warm|cold`) and the latest ECMAScript edition that a package may need.
 // The view "summary" is for the homepage: the totals, and the most popular packages that are tested with their own tests.
 import { element } from "./benchmark-bar.js";
+import { whenChosen } from "./benchmark-engine.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
+import { ALL, lanesFor } from "./benchmark-speed-data.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
 import {
   EDITIONS,
@@ -118,12 +120,17 @@ class NpmCompatChart extends HTMLElement {
       const { report, programs } = await loadReport(sources);
       const measured = document.getElementById("npm-compat-measured");
       if (measured) measured.textContent = measuredSummary(report);
-      content.replaceChildren(...(sources.view === "summary" ? this._summary(programs) : this._page(programs)));
+      const view = sources.view === "summary" ? this._summary(programs) : this._page(programs);
+      content.replaceChildren(...view.parts);
+      whenChosen(({ target }) =>
+        view.show(programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) }))),
+      );
     } catch (error) {
       content.replaceChildren(element("p", "message", `The results failed to load: ${error.message}`));
     }
   }
 
+  /** The parts of the page, and `show` to fill them with the programs. */
   _page(programs) {
     const filter = { limit: EDITIONS.length, withUnknown: true };
     const results = element("div", "results");
@@ -145,11 +152,21 @@ class NpmCompatChart extends HTMLElement {
       show();
     });
     sort.show(sortIn(location.href));
-    show();
-    return [element("div", "controls", sort.group, editionFilter(filter, show)), results];
+    return {
+      parts: [element("div", "controls", sort.group, editionFilter(filter, show)), results],
+      show(chosen) {
+        programs = chosen;
+        show();
+      },
+    };
   }
 
-  _summary(programs) {
+  _summary() {
+    const results = element("div");
+    return { parts: [results], show: (programs) => results.replaceChildren(...this._popular(programs)) };
+  }
+
+  _popular(programs) {
     const popular = ordered("popular", programs)[0]?.programs ?? [];
     const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && !suiteOf(pkg).startsWith("sample"));
     const shown = own.slice(0, Number(this.getAttribute("limit")));

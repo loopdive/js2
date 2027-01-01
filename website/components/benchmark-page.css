@@ -49,7 +49,7 @@ site-nav + section:first-of-type {
   padding-top: 144px;
 }
 /* Below the navigation while the sections scroll by. */
-benchmark-targets {
+benchmark-engine {
   position: sticky;
   top: 76px;
   z-index: 10;

@@ -3,20 +3,11 @@
 // The homepage's summary of a series: speed of compiled programs relative to V8, cold beside warm. All figures come from
 // the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a failed one with the reason. While
 // no program is near V8, the view "near-v8" has nothing to show and the element is `hidden`, so that the page can leave
-// out its group. <benchmark-targets> chooses which lanes it shows, except of a series that always shows all. `results`
-// is the folder of the published files, seen from the page.
+// out its group. The visitor chooses which lanes it shows (benchmark-engine.js). `results` is the folder of the
+// published files, seen from the page.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
-import {
-  comparable,
-  groupBy,
-  lacksChosen,
-  lanesFor,
-  medians,
-  nearV8,
-  notMeasured,
-  SERIES,
-} from "./benchmark-speed-data.js";
-import { whenChosen } from "./benchmark-targets.js";
+import { comparable, groupBy, lanesFor, medians, missingFrom, nearV8, SERIES } from "./benchmark-speed-data.js";
+import { whenChosen } from "./benchmark-engine.js";
 
 const VIEWS = {
   all: (rows) => rows,
@@ -125,15 +116,15 @@ class BenchmarkSpeeds extends HTMLElement {
   _show(content, { rows, message }, choice) {
     const view = this.getAttribute("view") ?? "all";
     if (!rows?.length) return content.replaceChildren(element("p", "message", message ?? "Not measured yet."));
-    const { baseline = "JS", showsAll = false } = this._series;
-    const measured = showsAll ? rows : lanesFor(choice, rows);
+    const { baseline = "JS" } = this._series;
+    const measured = lanesFor(choice, rows);
     const shown = VIEWS[view](measured);
     // "near-v8" says nothing about a series that has no program there.
     this.hidden = shown.length === 0 && view === "near-v8" && measured.length > 0;
-    const lacking = !showsAll && (shown.length === 0 || lacksChosen(choice, rows));
+    const missing = missingFrom(choice, rows) ?? (shown.length === 0 ? "Not measured yet." : null);
     content.replaceChildren(
       ...(shown.length > 0 ? [table(shown, baseline)] : []),
-      ...(lacking ? [element("p", "message", `${notMeasured(choice)}.`)] : []),
+      ...(missing ? [element("p", "message", missing)] : []),
     );
   }
 }

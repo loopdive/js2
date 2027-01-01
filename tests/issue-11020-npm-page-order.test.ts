@@ -54,16 +54,20 @@ it("sorts by the best WebAssembly build, whatever the native program reaches", a
   expect(page.names()).toEqual(["pkg-1", "pkg-0", "pkg-2"]);
 });
 
-it("shows every build of a package, whatever the other pages choose (#11021)", async () => {
+it("shows every build of a package, or the one of the website's target (#11021)", async () => {
   const error = { status: "compile-error", diagnostic: "" };
-  const lanes = { standaloneDynamic: lane(0.5, 1), linearDynamic: error, nativeDynamic: lane(2, 1) };
-  history.replaceState(null, "", "?target=linear&engine=wasmtime");
+  const lanes = { standaloneDynamic: error, linearDynamic: lane(0.5, 1), nativeDynamic: lane(2, 1) };
   for (const view of ["page", "summary"]) {
     const packages = [{ tests: own, perf: { lanes } }];
     const { root } = await npmPage({ packages }, { attributes: { view, limit: "8" } });
-    const text = [...root.querySelectorAll("tbody tr")].map((row) => row.querySelector(".build")?.textContent);
-    expect(text).toEqual(["Linear memory", "WasmGC", "Native"]);
+    const builds = () => [...root.querySelectorAll("tbody .build")].map((build) => build.textContent);
+    expect(builds()).toEqual(["WasmGC", "Linear memory", "Native"]);
     expect(root.querySelector(".problem")?.textContent).toBe("Benchmark did not compile");
+    const { chooseTarget } = (globalThis as any).t262ViewState;
+    chooseTarget("linear");
+    expect(builds()).toEqual(["Linear memory"]);
+    chooseTarget("all");
+    expect(builds()).toHaveLength(3);
   }
 });
 

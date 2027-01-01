@@ -3,12 +3,12 @@
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
 // program with a source or a trend opens to show both. `cold`, `warm`, `compile` and `size` say in a few words what their
 // column measures, `no-builds` leaves out the column with the js2 build.
-// <benchmark-targets> chooses which lanes it shows.
+// The visitor chooses which lanes it shows (benchmark-engine.js).
 import { element } from "./benchmark-bar.js";
 import { groupsFor, loadSection, medianLanes } from "./benchmark-programs.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
-import { lacksChosen, notMeasured } from "./benchmark-speed-data.js";
-import { whenChosen } from "./benchmark-targets.js";
+import { missingFrom } from "./benchmark-speed-data.js";
+import { whenChosen } from "./benchmark-engine.js";
 
 const OVERVIEW = {
   octane: "Octane",
@@ -26,7 +26,7 @@ async function overview(choice) {
   const programs = await Promise.all(
     Object.entries(OVERVIEW).map(async ([section, name]) => {
       const lanes = (await medianLanes(section, choice)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
-      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: notMeasured(choice) });
+      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: "Not measured for this choice" });
       return { name, note: lanes[0].program ?? "", href: `#${section}`, lanes };
     }),
   );
@@ -56,8 +56,8 @@ class BenchmarkTable extends HTMLElement {
       if (!groups) return [element("p", "message", "Not measured yet.")];
       const shown = groupsFor(choice, groups);
       const lanes = groups.flatMap(({ programs }) => programs.flatMap((program) => program.lanes));
-      const missing = lacksChosen(choice, lanes) ? [element("p", "message", `${notMeasured(choice)}.`)] : [];
-      return [...shown.map((group) => this._table(group)), ...missing];
+      const missing = missingFrom(choice, lanes);
+      return [...shown.map((group) => this._table(group)), ...(missing ? [element("p", "message", missing)] : [])];
     } catch (error) {
       return [element("p", "message", `The results failed to load: ${error.message}`)];
     }

@@ -6,40 +6,27 @@
 import "./t262-view-state.js";
 
 /** (#10056) What js2 compiles to, under the names of the conformance pages. */
-export const TARGETS = globalThis.t262ViewState.BACKENDS;
+export const { BACKENDS: TARGETS, ALL } = globalThis.t262ViewState;
 
-/**
- * (#10425) What a visitor chooses about WebAssembly, the first of each unless the address names another. Native is always
- * beside it. `place` is the engine's name in a build: "Linear memory, Wasmtime".
- */
-export const CHOICES = {
-  target: { linear: TARGETS.linear, wasmgc: TARGETS.wasmgc },
-  engine: { v8: { label: "V8", place: "Node.js" }, wasmtime: { label: "Wasmtime", place: "Wasmtime" } },
+/** (#10425) Where WebAssembly runs: everywhere, unless the address names one. `place` is its name in a build. */
+export const ENGINES = {
+  [ALL]: { label: "Both" },
+  v8: { label: "V8", place: "Node.js" },
+  wasmtime: { label: "Wasmtime", place: "Wasmtime" },
 };
 
-const defaultOf = (part) => Object.keys(CHOICES[part])[0];
-
-/** What the address chooses: a key for each of `CHOICES`. */
-export function choiceIn(href) {
-  const { searchParams } = new URL(href);
-  const chosen = (part) => (Object.hasOwn(CHOICES[part], searchParams.get(part)) ? searchParams.get(part) : null);
-  return Object.fromEntries(Object.keys(CHOICES).map((part) => [part, chosen(part) ?? defaultOf(part)]));
+export function engineIn(href) {
+  const engine = new URL(href).searchParams.get("engine");
+  return Object.hasOwn(ENGINES, engine ?? "") ? engine : ALL;
 }
 
-/** The absolute address `href` with another choice. */
-export function withChoice(href, choice) {
+/** The absolute address `href` with another engine. */
+export function withEngine(href, engine) {
   const url = new URL(href);
-  for (const [part, value] of Object.entries(choice)) {
-    if (value === defaultOf(part)) url.searchParams.delete(part);
-    else url.searchParams.set(part, value);
-  }
+  if (engine === ALL) url.searchParams.delete("engine");
+  else url.searchParams.set("engine", engine);
   return url.href;
 }
-
-export const notMeasured = ({ target, engine }) => {
-  const elsewhere = engine === defaultOf("engine") ? "" : ` in ${CHOICES.engine[engine].label}`;
-  return `Not measured for ${CHOICES.target[target].label}${elsewhere}`;
-};
 
 /** The label of the target that `target` names in a results file. */
 const labelOf = (target) => Object.values(TARGETS).find((candidate) => candidate.target === target).label;
@@ -50,11 +37,15 @@ const [WASMGC, LINEAR, NATIVE] = ["standalone", "linear", "native"].map(labelOf)
 const targetOf = ({ build = "" }) =>
   Object.keys(TARGETS).find((target) => TARGETS[target].label === build.split(", ")[0]);
 
-/** Whether a build for WebAssembly is the chosen one. A lane with `anyEngine` runs in the engine its section is about. */
+/**
+ * Whether a build is one of a choice, `{ target, engine }`: of every target or one of them, and for WebAssembly in every
+ * engine or one of them. A lane with `anyEngine` runs in the engine its section is about.
+ */
 function isChosen({ target, engine }, lane) {
-  if (targetOf(lane) !== target) return false;
-  const place = lane.build.split(", ")[1] ?? CHOICES.engine.v8.place;
-  return lane.anyEngine === true || place === CHOICES.engine[engine].place;
+  const own = targetOf(lane);
+  if (!own || (target !== ALL && own !== target)) return false;
+  const place = lane.build.split(", ")[1] ?? ENGINES.v8.place;
+  return own === "native" || engine === ALL || lane.anyEngine === true || place === ENGINES[engine].place;
 }
 
 /**
@@ -63,14 +54,20 @@ function isChosen({ target, engine }, lane) {
  */
 export function lanesFor(choice, lanes) {
   if (!lanes.some(targetOf)) return lanes;
-  const compiled = lanes.filter((lane) => targetOf(lane) === "native" || isChosen(choice, lane));
+  const compiled = lanes.filter((lane) => isChosen(choice, lane));
   return compiled.length > 0 ? lanes.filter((lane) => !targetOf(lane) || compiled.includes(lane)) : [];
 }
 
-/** Whether `lanes` have WebAssembly, but not the chosen one: beside Native alone, its absence needs a word. */
-export const lacksChosen = (choice, lanes) =>
-  lanes.some((lane) => Object.hasOwn(CHOICES.target, targetOf(lane) ?? "")) &&
-  !lanes.some((lane) => isChosen(choice, lane));
+/** What a choice asks for and `lanes` lack, as a sentence, or null. Of all targets, it is those measured elsewhere only. */
+export function missingFrom(choice, lanes) {
+  const measured = new Set(lanes.map(targetOf).filter(Boolean));
+  const chosen = new Set(lanes.filter((lane) => isChosen(choice, lane)).map(targetOf));
+  const wanted = choice.target === ALL || measured.size === 0 ? [...measured] : [choice.target];
+  const missing = wanted.filter((target) => !chosen.has(target)).map((target) => TARGETS[target].label);
+  if (missing.length === 0) return null;
+  const elsewhere = choice.engine === ALL || choice.target === "native" ? "" : ` in ${ENGINES[choice.engine].label}`;
+  return `Not measured for ${missing.join(" and ")}${elsewhere}.`;
+}
 
 /** How often `time` fits into `baselineTime`, or null when one of them was not measured. */
 export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? baselineTime / time : null);
@@ -174,7 +171,7 @@ const pythonRows = ({ programs }) =>
 
 /**
  * Every series: its published file, and how it becomes rows. `baseline` is what the speeds are relative to unless that is
- * JavaScript. A series that `showsAll` does not depend on what the visitor chooses.
+ * JavaScript.
  */
 export const SERIES = {
   acorn: { file: "acorn-benchmark.json", rows: acornRows },
@@ -183,7 +180,7 @@ export const SERIES = {
   small: { file: "latest.json", rows: smallProgramRows },
   eval: { file: "runtime-eval.json", rows: evalRows },
   wasmtime: { file: "wasm-host-wasmtime-hot-runtime.json", rows: wasmtimeRows },
-  python: { file: "python.json", rows: pythonRows, baseline: "CPython", showsAll: true },
+  python: { file: "python.json", rows: pythonRows, baseline: "CPython" },
 };
 
 /** A program is near V8 when it reaches at least a third of its speed, warm. */
