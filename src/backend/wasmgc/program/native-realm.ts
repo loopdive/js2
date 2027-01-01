@@ -44,6 +44,7 @@ import { reserveNativeRealmPromises } from "../resources/native-realm-promises.j
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveRealmRegExps } from "./native-realm-regexps.js";
 import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import type { IdentifiedStructs } from "../../../runtime/wasmgc/values/key-hash-body.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -1051,6 +1052,7 @@ export function fillNativeRealmResources(
   pack: NativeRealmReservations,
   lowerLibrary: LowerLibraryFunction,
   numberTexts?: NumberTextFunctions,
+  structs?: IdentifiedStructs,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = current(tx, pack),
     k = owner.kernel;
@@ -1104,6 +1106,7 @@ export function fillNativeRealmResources(
     });
     const kernelOperands = nativeBuiltinFunctionOperands(tx, k.kernel);
     k.collections?.fill(kernelOperands, {
+      structs,
       objectTypeIdx: kernelOperands.objectTypeIdx,
       closureRootTypeIdx: kernelOperands.rootTypeIdx,
       ...proxyOperand(tx, k),

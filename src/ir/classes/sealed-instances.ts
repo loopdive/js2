@@ -8,7 +8,8 @@ import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic } from "../core/types.js";
+import { IDENTITY_SLOT } from "../core/sealed-header.js";
+import { type IrClassFieldDescriptor, irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
@@ -53,7 +54,7 @@ import {
 } from "./sealed-members.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
+import { emptyContent, instanceOf, intoContent, isInstance, newStruct } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
 function initialContent(
@@ -118,8 +119,9 @@ export function allocateSealedInstance(
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const own = new Map([...given].map(([key, content]) => [propertySlot(key), content]));
-  const contents = shape.fields.map(({ name, type }) => own.get(name) ?? builder.emitClassGet(model, name, type));
-  return builder.emitBox(builder.emitClassNew(shape, contents, site.isTemporary), irDynamic());
+  const copied = ({ name, type }: IrClassFieldDescriptor) => own.get(name) ?? builder.emitClassGet(model, name, type);
+  const [prototype, ...contents] = shape.fields.filter(({ name }) => name !== IDENTITY_SLOT).map(copied);
+  return builder.emitBox(newStruct(builder, shape, prototype!, contents, site.isTemporary), irDynamic());
 }
 
 /** An instance with what it finds on `prototype`. */
@@ -131,10 +133,8 @@ function firstInstance(
 ): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots].map(([key, slot]) => given.get(key) ?? initialContent(builder, slot, inherited));
-  return builder.emitBox(
-    builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents], isTemporary),
-    irDynamic(),
-  );
+  const made = newStruct(builder, shape, builder.emitCoerceToExternref(prototype), contents, isTemporary);
+  return builder.emitBox(made, irDynamic());
 }
 
 /** (#9530) Gives the fields of a class their first values on the object `readThis` gives. */

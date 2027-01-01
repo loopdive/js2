@@ -10,8 +10,9 @@ import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import type { StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { SEALED_HEADER } from "../core/sealed-header.js";
+import { IDENTIFIED_HEADER, IDENTITY_FIELD, SEALED_HEADER } from "../core/sealed-header.js";
 import { inlineFieldOf, type IrClassFieldDescriptor, type IrClassShape, type IrType } from "../core/types.js";
+import type { IdentifiedStructs } from "../../runtime/wasmgc/values/key-hash-body.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 
 const asyncBodies = (fn: PreparedIrFunction): readonly Pick<IrBlock, "instrs">[] =>
@@ -80,6 +81,11 @@ export interface PhysicalSealedClass {
 export interface SealedClassTypes {
   readonly indices: ReadonlyMap<IrBindingId, number>;
   structOf(classId: IrClassId): number;
+  /**
+   * (#10890) The header of the structs that can be keys. A library under the program is compiled before they are known, so
+   * there all have one hash.
+   */
+  readonly identified?: IdentifiedStructs;
   readonly resolveClassRecord: NonNullable<IrLowerResolver["resolveClassRecord"]>;
 }
 
@@ -174,7 +180,9 @@ export function reserveSealedClasses(
       ...((vector || parent) && !parents.has(classId) && { final: true }),
     });
   }
+  const identified = indexOf.get(IDENTIFIED_HEADER.classId);
   return {
+    identified: identified === undefined ? undefined : { typeIdx: identified, identityField: IDENTITY_FIELD },
     indices: new Map(classes.map(({ bindingId, shape }) => [bindingId, structOf(shape.classId)])),
     structOf,
     resolveClassRecord(shape) {

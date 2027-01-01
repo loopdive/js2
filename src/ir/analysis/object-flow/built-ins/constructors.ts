@@ -4,7 +4,7 @@
 import { type Known, WHOLE, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
 import { BUFFERS_AND_VIEWS } from "./buffers-and-views.js";
 import { type Call, first, insert, PROMISE } from "./calls.js";
-import { KEYS } from "./collections.js";
+import { insertEntry, insertKey } from "./collections.js";
 import { fillError } from "./errors.js";
 
 export interface Constructor {
@@ -26,14 +26,13 @@ const fillMap = (call: Call): void => {
   const { machine } = call.in;
   const entries = machine.iterate(present(first(call)), call.at);
   const [key, value] = [machine.read(entries, "0", call.at), machine.read(entries, "1", call.at)];
-  machine.define(call.self, KEYS, key);
-  insert(call, value);
+  insertEntry(call, key, value);
   fillWith("set", call, key, value);
 };
 
 const fillSet = (call: Call): void => {
   const values = call.in.machine.iterate(present(first(call)), call.at);
-  insert(call, values);
+  insertKey(call, values);
   fillWith("add", call, values, values);
 };
 

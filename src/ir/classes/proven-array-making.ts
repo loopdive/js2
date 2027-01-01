@@ -19,7 +19,7 @@ import { asLength, lengthInVector, numberKey, VECTOR_LIMIT, word } from "./prove
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { MadeArray, SealedArray } from "./sealed-facts.js";
 import { CARRIER, F64, FAR_NUMBERS, I32, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, emptyContent, numberOf } from "./sealed-values.js";
+import { boxed, emptyContent, newArrayStruct, numberOf } from "./sealed-values.js";
 
 /** What the lowering of the code around it supplies. */
 export interface ArraySource extends Pick<SealedCallSource, "value" | "callFunction"> {
@@ -76,12 +76,9 @@ export function growingStruct(
   vector: IrValueId,
   others: IrValueId = noOthers(builder),
 ): IrValueId {
-  // No null prototype: that is the mark of an instance that stands for undefined.
-  const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
-  const { shape } = shapes.arrayOf(array);
-  const parts = [prototype, vector, others];
+  const parts = [vector, others];
   if (array.elements === "int32") parts.push(emptyContent(builder, FAR_NUMBERS));
-  return builder.emitBox(builder.emitClassNew(shape, parts), irDynamic());
+  return newArrayStruct(builder, shapes.arrayOf(array).shape, parts);
 }
 
 /** (#10720) Whether a vector of int32s shows what the element is, without the far one. */
