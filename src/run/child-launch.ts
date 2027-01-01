@@ -3,7 +3,8 @@
 import { serveChildren } from "./child-broker.js";
 import { pollWithStreams } from "./child-poll.js";
 import { childStreams, type ChildStreams } from "./child-streams.js";
-import { type ChildCommand, type CommandPort, commandPort } from "./command-port.js";
+import { childPackets } from "./command-mailbox.js";
+import { endpoint, type ChildCommand, type CommandPort, commandPort } from "./command-port.js";
 import { overVectors } from "./guest-vectors.js";
 import type { CommandSurroundings } from "./wasi-command.js";
 
@@ -27,6 +28,7 @@ export const selfPort = (
     command,
     {
       bootstrap: childCode(runCode),
+      tcpBootstrap: command.allowChildTCP ? tcpChildCode(runCode) : undefined,
       streams: childStreams(BROKER, load, { makePoll: pollWithStreams, makeMove: overVectors }),
     },
     load,
@@ -48,14 +50,33 @@ lifeline.on("error", () => {}).on("close", () => process.kill(process.pid, "SIGK
   new Worker(code, { eval: true, execArgv: [] }).unref();
 }
 
+const IMAGE = `const input = require("node:fs").readFileSync(at);
+const split = input.indexOf(10);
+const command = JSON.parse(input.subarray(0, split).toString());
+const program = new WebAssembly.Module(input.subarray(split + 1));`;
+
+/** Loopback peers share a framed socket, separate from the streams of ordinary children. */
+const tcpChildCode = (runCode: string): string => `${NAMED}
+const at = 3;
+${IMAGE}
+const port = {
+  variables: { JS2_WASI_TCP_FD: "2147483646", JS2_WASI_IPC_FD: "2147483646" },
+  extend(calls, memory) {
+    const move = (${endpoint})((${childPackets})(require), memory, ${overVectors});
+    for (const [name, transfer] of Object.entries(move)) {
+      const host = calls[name];
+      calls[name] = (fd, ...operands) => (fd === 2147483646 ? transfer : host)(fd, ...operands);
+    }
+  },
+  end() {},
+};
+${runCode}`;
+
 /** Its header and program travel as data on the stream whose number is the argument. */
 const childCode = (runCode: string): string => `${NAMED}
 const at = Number(process.argv[1]);
 (${endWithParent})(at + 1, require);
-const input = require("node:fs").readFileSync(at);
-const split = input.indexOf(10);
-const command = JSON.parse(input.subarray(0, split).toString());
-const program = new WebAssembly.Module(input.subarray(split + 1));
+${IMAGE}
 const makeStreams = () => (${childStreams})(${JSON.stringify(BROKER)}, require, {
   makePoll: ${pollWithStreams},
   makeMove: ${overVectors},

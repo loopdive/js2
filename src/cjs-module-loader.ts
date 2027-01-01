@@ -12,8 +12,12 @@
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
+import { invalidRequire, throwRequestError } from "./shared/cjs-request-error.js";
+import type { ModuleCache } from "./resolve/cjs-module-cache.js";
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import {
+  requireCall,
+  searchAccess,
   type RequireCall,
   type UnsupportedUse,
   type WrapperNames,
@@ -32,7 +36,7 @@ import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { jsonInitializer } from "./shared/json-initializer.js";
 import { ts } from "./ts-api.js";
 
-interface TextEdit {
+export interface TextEdit {
   readonly start: number;
   readonly end: number;
   readonly text: string;
@@ -51,10 +55,21 @@ export interface CommonJsLinks {
   readonly linked: ReadonlySet<string>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
+  readonly cache?: ModuleCache;
+  readonly dynamic?: readonly TextEdit[];
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
+  /** A Node -e script observes its CommonJS bindings on the global object. */
+  readonly evalScript?: ReadonlySet<string>;
+  readonly forwarded?: { loads: ReadonlySet<string>; properties: string; stop: string };
   /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
-  readonly paths?: { readonly filename: string; readonly resolve: (relative: string) => string | undefined };
+  readonly paths?: {
+    readonly filename: string;
+    /** null denotes a guest lookup miss. undefined is outside the supported boundary. */
+    readonly resolve: (relative: string) => string | null | undefined;
+    readonly command: boolean;
+    readonly searchEdit?: (access: ts.Node, cache: ModuleCache) => TextEdit | undefined;
+  };
 }
 
 /** `base`, or a longer name that the file's text does not have. */
@@ -95,8 +110,19 @@ export class Aborts {
   }
 }
 
+/** Membership in a cached Node module record, shared with the graph's cache admission check. */
+export function cachedModuleMember(what: string): boolean {
+  return /^module\.(id|filename|path|loaded|parent|children)$/.test(what);
+}
+
 /** What a file does with its `require`. */
 export type RequireUses = Pick<WrapperNames, "requires" | "passesRequire" | "passedSpecifiers">;
+
+export function linkedUses(names: WrapperNames, globals?: ReadonlySet<string>): RequireUses {
+  if (!globals?.size) return names;
+  const passedSpecifiers = names.passesRequire ? new Set([...globals, ...names.passedSpecifiers]) : globals;
+  return { requires: names.requires, passesRequire: true, passedSpecifiers };
+}
 
 /** `require` for a name with no linked module: it fails as Node does where a module is missing. */
 const MISSING_MODULE = `const error = new Error("Cannot find module '" + id + "'");
@@ -113,17 +139,28 @@ export function requireFunction(
   name: string,
   uses: RequireUses,
   loaders: ReadonlyMap<string, string>,
-  aborts: Aborts,
+  aborts: Pick<Aborts, "call">,
   closedModuleAlias = false,
+  cache?: ModuleCache,
 ): string {
-  if (!uses.passesRequire) return `function ${name}(id) {\n  ${MISSING_MODULE}}\n`;
-  const isOneOf = (specifiers: readonly string[]) =>
-    specifiers.map((specifier) => `id === ${JSON.stringify(specifier)}`).join(" || ");
-  const loads = [...loaders].map(([specifier, loader]) => `  if (${isOneOf([specifier])}) return ${loader}();\n`);
-  if (closedModuleAlias) return `function ${name}(id) {\n${loads.join("")}  ${MISSING_MODULE}}\n`;
-  const missing = [...requiredSpecifiers(uses)].filter((specifier) => !loaders.has(specifier));
-  const unseen = `  ${missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "return "}${aborts.call("require of a computed name")};\n`;
-  return `function ${name}(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
+  const missing = [...requiredSpecifiers(uses)].filter((id) => !loaders.has(id));
+  const match = (id: string) => `id === ${JSON.stringify(id)}`;
+  let body = "";
+  if (uses.passesRequire) {
+    for (const [id, loader] of loaders) body += `  if (${match(id)}) return ${loader}(${cache?.owner ?? ""});\n`;
+    if (!closedModuleAlias && !cache?.guest) {
+      const guard = missing.length ? `if (!(${missing.map(match).join(" || ")})) ` : "return ";
+      body += `  ${guard}${aborts.call("require of a computed name")};\n`;
+    }
+  }
+  for (const id of missing) {
+    const failure = invalidRequire(id);
+    if (failure && failure.code !== "MODULE_NOT_FOUND")
+      body += `  if (${match(id)}) { ${throwRequestError(failure)} }\n`;
+  }
+  if (!uses.passesRequire || closedModuleAlias || missing.length || cache?.guest)
+    body += cache ? `  return ${cache.request("id")};\n` : `  ${MISSING_MODULE}`;
+  return `function ${name}(id) {\n${body}}\n`;
 }
 
 /** Every specifier the file may require. */
@@ -142,8 +179,8 @@ export function applyEdits(text: string, edits: readonly TextEdit[]): string {
   return (result + text.slice(position)).replace(/^#!/, "//");
 }
 
-/** The module's own `this`, which is its first `exports` object. */
-function ownThisEdits(source: ts.SourceFile, name: string): TextEdit[] {
+/** The file's own `this` crosses arrows, but stops at a nested function with its own receiver. */
+export function ownThisEdits(source: ts.SourceFile, name: string): TextEdit[] {
   const edits: TextEdit[] = [];
   forEachOwnScopeUse(
     [source],
@@ -156,8 +193,12 @@ function ownThisEdits(source: ts.SourceFile, name: string): TextEdit[] {
 export const replacement = (node: ts.Node, text: string): TextEdit => ({ start: node.getStart(), end: node.end, text });
 
 /** `require("x")` as a call of the loader; further arguments are still evaluated. */
-function requireEdit(call: ts.CallExpression, loader: string): TextEdit {
-  return call.arguments.length === 1 ? replacement(call, `${loader}()`) : replacement(call.expression, loader);
+function requireEdit(call: ts.CallExpression, loader: string, owner?: string): TextEdit[] {
+  if (call.arguments.length === 1) return [replacement(call, `${loader}(${owner ?? ""})`)];
+  const edits = [replacement(call.expression, loader)];
+  // The first argument is a proven constant. Leave all further arguments at their original positions.
+  if (owner) edits.push(replacement(call.arguments[0]!, owner));
+  return edits;
 }
 
 /**
@@ -169,16 +210,29 @@ export function linkRequireCalls(
   requires: readonly RequireCall[],
   linked: ReadonlyMap<string, string>,
   require: string,
+  cache?: ModuleCache,
 ) {
-  const dependency = freshName(source, "__cjs_dep");
-  const loaders = new Map([...linked.keys()].map((specifier, index) => [specifier, `${dependency}${index}`]));
-  const imports = [...linked].map(
-    ([specifier, from]) => `import { ${LOADER_EXPORT} as ${loaders.get(specifier)!} } from ${JSON.stringify(from)};\n`,
-  );
-  const edits = requires.map(({ specifier, call }) =>
-    loaders.has(specifier) ? requireEdit(call, loaders.get(specifier)!) : replacement(call.expression, require),
+  const { loaders, imports } = loaderImports(freshName(source, "__cjs_dep"), linked, cache);
+  const edits = requires.flatMap(({ specifier, call }) =>
+    loaders.has(specifier)
+      ? requireEdit(call, loaders.get(specifier)!, cache?.owner)
+      : [replacement(call.expression, require)],
   );
   return { loaders, imports, edits };
+}
+
+/** Give each require function its own local names for its loader imports. */
+export function loaderImports(dependency: string, linked: ReadonlyMap<string, string>, cache?: ModuleCache) {
+  const loaders = new Map([...linked.keys()].map((specifier, index) => [specifier, `${dependency}${index}`]));
+  const imports = [...linked].map(([specifier, from]) => {
+    const loader = loaders.get(specifier)!;
+    return (
+      cache?.loaderImport(specifier, loader, from) ??
+      `import { ${LOADER_EXPORT} as ${loader} } from ${JSON.stringify(from)};\n`
+    );
+  });
+  if (cache) imports.push(cache.declaration);
+  return { loaders, imports };
 }
 
 /**
@@ -193,13 +247,15 @@ function pathRead(
   { what, node, isCallee }: UnsupportedUse,
   paths: CommonJsLinks["paths"],
   stableResolver: boolean,
+  cache?: ModuleCache,
 ): TextEdit | undefined {
   if (!paths) return;
   if (what === "__filename" || what === "__dirname") {
     // Deleting a binding and deleting the value of a string literal give different results.
     if (isDeleteOperand(node)) return;
-    const value =
-      what === "__filename" ? paths.filename : paths.filename.slice(0, paths.filename.lastIndexOf("/")) || "/";
+    const { filename } = paths;
+    const slash = filename.lastIndexOf("/");
+    const value = what === "__filename" ? filename : slash < 0 ? "." : filename.slice(0, slash) || "/";
     const text = JSON.stringify(value);
     return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? what + ": " + text : text);
   }
@@ -207,25 +263,58 @@ function pathRead(
     what !== "require.resolve" ||
     !stableResolver ||
     !isCallee ||
-    !ts.isPropertyAccessExpression(node) ||
+    !(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) ||
     ts.isOptionalChain(node)
   )
     return;
-  const call = node.parent;
-  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 1) return;
-  const arg = call.arguments[0]!;
-  if (!ts.isStringLiteral(arg) || arg.text.startsWith("/") || arg.text.includes("\\")) return;
-  const path = paths.resolve(arg.text);
-  return path === undefined ? undefined : replacement(call, JSON.stringify(path));
+  const request = requireCall(node);
+  if (!request && cache?.guest && ts.isCallExpression(node.parent) && node.parent.arguments.length === 1)
+    return replacement(node, `((id) => ${cache.request("id", true)})`);
+  if (
+    !request ||
+    ts.isOptionalChain(request.call) ||
+    request.call.arguments.length !== 1 ||
+    request.specifier.includes("\\")
+  )
+    return;
+  // Private filesystem projects only opt into direct, literal relative lookups.
+  if (!paths.command && (!ts.isPropertyAccessExpression(node) || !ts.isStringLiteral(request.call.arguments[0]!)))
+    return;
+  const path = paths.resolve(request.specifier);
+  if (path === null)
+    return cache ? replacement(request.call, cache.request(JSON.stringify(request.specifier), true)) : undefined;
+  if (path === undefined) return;
+  const value = JSON.stringify(path);
+  return replacement(request.call, cache?.lookup(JSON.stringify(request.specifier), value) ?? value);
 }
 
-export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+export function wrapperEdits(
+  names: Pick<WrapperNames, "passesRequire" | "unsupported">,
+  paths: CommonJsLinks["paths"],
+  aborts?: Aborts,
+  cache?: ModuleCache,
+  liveResolve = false,
+): TextEdit[] {
   // A non-call use may replace or delete the wrapper's resolve property.
   const stableResolver =
-    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
+    (!names.passesRequire || !!cache?.guest) &&
+    !names.unsupported.some((use) => use.what === "require.resolve" && !use.isCallee && !searchAccess(use));
   const edits: TextEdit[] = [];
   for (const use of names.unsupported) {
-    const edit = pathRead(use, paths, stableResolver) ?? aborts?.edit(use);
+    if (liveResolve && use.what === "require.resolve") continue;
+    if (cache && !use.isCallee) {
+      if (use.what === "require.cache") {
+        const access = use.node.parent as ts.Expression;
+        if (!isStoreTarget(access) && !isDeleteOperand(access)) {
+          edits.push(replacement(access, cache.name));
+          continue;
+        }
+      }
+      if (cachedModuleMember(use.what)) continue;
+    }
+    const access = stableResolver && cache && searchAccess(use);
+    const search = access && cache ? paths?.searchEdit?.(access, cache) : undefined;
+    const edit = search ?? pathRead(use, paths, stableResolver, cache) ?? aborts?.edit(use);
     if (edit) edits.push(edit);
   }
   return edits;
@@ -261,32 +350,54 @@ export function withMainAnswered(source: ts.SourceFile, main: MainModule | undef
 }
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
+function linkSource(
+  source: ts.SourceFile,
+  { linked, main, freshModule, paths, cache, dynamic, evalScript, forwarded }: CommonJsLinks,
+) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
-  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
+  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require", cache);
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
   const edits = [
     ...thisEdits,
+    ...(dynamic ?? []),
     ...calls.edits,
-    ...wrapperEdits(names, paths, aborts),
-    ...mainEdits(names, main, aborts),
+    ...wrapperEdits(names, paths, aborts, cache, !!forwarded),
+    ...(cache && main ? names.mainReads.map((read) => replacement(read, cache.main)) : mainEdits(names, main, aborts)),
   ];
-  const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
-  const closed = names.moduleAlias === "closed" || (freshModule === true && names.moduleAlias === "fresh");
-  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts, closed) : "";
+  const extra =
+    forwarded && evalScript ? new Set([...forwarded.loads, ...evalScript]) : (forwarded?.loads ?? evalScript);
+  const uses = linkedUses(names, extra);
+  const leavesRequire =
+    evalScript || names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
+  const closed =
+    (!!evalScript?.size && !names.passesRequire) ||
+    names.moduleAlias === "closed" ||
+    (freshModule === true && names.moduleAlias === "fresh");
+  const unknown = forwarded ? { call: () => `${forwarded.stop}("id", id)` } : aborts;
+  const requireText = leavesRequire ? requireFunction("require", uses, loaders, unknown, closed, cache) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
+  const globals = evalScript
+    ? `globalThis.module=module;
+globalThis.exports=exports;
+globalThis.require=require;
+globalThis.__filename="[eval]";
+globalThis.__dirname=".";
+`
+    : "";
   return {
-    prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
-    text: applyEdits(source.text, edits),
+    prelude: imports.join("") + [...aborts.functions.values()].join("") + (cache ? "" : requireText),
+    localRequire: cache ? requireText : "",
+    exposeRequire: names.readsModuleRequire,
+    text: globals + applyEdits(source.text, edits),
     /** The name of the module's own `this`, where it is used. */
     thisName: thisEdits.length > 0 ? thisName : undefined,
     /** The members of the file's `module` object. */
     module: names.readsModuleRequire ? "{ exports: {}, require: require }" : "{ exports: {} }",
     /** A `var require` of the file is the wrapper's parameter. */
-    bindsRequire: names.replaced.has("require") && names.keepsRequire,
+    bindsRequire: cache ? !!requireText : names.replaced.has("require") && names.keepsRequire,
   };
 }
 
@@ -314,20 +425,29 @@ export function loadedCommonJs(
   links: CommonJsLinks,
   cycleSpecifier: string | undefined,
 ): string {
-  const { prelude, text, thisName, module, bindsRequire } = linkSource(source, links);
+  const { prelude, text, thisName, module, bindsRequire, localRequire, exposeRequire } = linkSource(source, links);
   const link =
     cycleSpecifier === undefined
       ? ""
       : `import { __cjs_link } from ${JSON.stringify(cycleSpecifier)};\n__cjs_link(__cjs_load);\n`;
-  return `${prelude}${link}var __cjs_module = null;
-function ${COMMONJS_BODY}(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
+  const body = `function ${COMMONJS_BODY}(module, exports${links.cache ? `, ${links.cache.owner}` : ""}${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
 ${text}
 }
-export function __cjs_load() {
+`;
+  const evaluate = `${COMMONJS_BODY}(__cjs_module, __cjs_module.exports${links.cache ? ", __cjs_module" : ""}${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});`;
+  if (links.cache)
+    return (
+      prelude +
+      link +
+      body +
+      links.cache.loader((links.forwarded?.properties ?? "") + evaluate, localRequire, exposeRequire)
+    );
+  return `${prelude}${link}var __cjs_module = null;
+${body}export function __cjs_load() {
   if (__cjs_module === null) {
     __cjs_module = ${module};
     try {
-      ${COMMONJS_BODY}(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
+      ${evaluate}
     } catch (error) {
       __cjs_module = null;
       throw error;
@@ -342,12 +462,12 @@ export function __cjs_load() {
  * Stands for the loader of a file in the files of a `require` cycle, which cannot import it: an import cycle would let
  * a file run before its own variables are there. The file links its loader before any module of the cycle is loaded.
  */
-export const cycleLoader = `var __cjs_linked = null;
+export const cycleLoader = (owner: string) => `var __cjs_linked = null;
 export function __cjs_link(load) {
   __cjs_linked = load;
 }
-export function __cjs_load() {
-  return __cjs_linked();
+export function __cjs_load(${owner}) {
+  return __cjs_linked(${owner});
 }
 `;
 
@@ -355,8 +475,9 @@ export function __cjs_load() {
  * The loader of a JSON file. One that is not valid throws when it is loaded, as in Node. The variable has no type, so a
  * TypeScript importer can read any member.
  */
-export function jsonLoader(json: string): string {
-  const { helpers, value } = jsonInitializer(json.replace(/^\uFEFF/, ""));
+export function jsonLoader(json: string, cache?: ModuleCache, filename?: string): string {
+  const { helpers, value } = jsonInitializer(json, filename);
+  if (cache) return cache.declaration + helpers + cache.loader(`__cjs_module.exports = ${value};`);
   return `${helpers}let __cjs_value;
 export function __cjs_load() {
   return (__cjs_value ??= ${value});

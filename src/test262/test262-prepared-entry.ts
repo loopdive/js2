@@ -20,7 +20,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+import { virtualFilename, type VirtualLocation } from "../shared/contracts/virtual-filename.js";
 import { type AnalyzeOptions, analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -43,7 +43,7 @@ import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { KeptAnalysis } from "./kept-analysis.js";
-import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
+import { importableNames, linkedGraph, retainElidedImports } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
 import { sameBytes } from "./same-bytes.js";
 import {
@@ -98,7 +98,7 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly backend?: "wasmgc" | "linear";
   /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
   readonly projectResolutions?: ProjectModuleResolutions;
-  readonly guestFiles?: Readonly<Record<string, string>>;
+  readonly guestFiles?: Readonly<Record<string, VirtualLocation>>;
   /** Candidate argument lists for dynamic Function calls in imported modules. */
   readonly observedFunctionTexts?: readonly (readonly string[])[];
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
@@ -732,8 +732,9 @@ function present(
     const deferringAst = deferringFiles === parserFiles ? suppliedAst : analyze(deferringFiles);
     // (#9218) The texts a Script gives other realms join it at its end, where no place of its own moves.
     const givesTexts = standalone && options.allowJs === true;
-    const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
-    const elidedFiles = givesTexts ? withRealmTexts(unelided, entryKeyOf(unelided, entryFile), importable, scriptGoal) : unelided;
+    const retained = elide(deferringFiles, deferringAst, profile, options, importable);
+    if (retained !== deferringFiles && !importable.size) retainElidedImports(deferringAst, retained, importable);
+    const elidedFiles = givesTexts ? withRealmTexts(retained, entryKeyOf(retained, entryFile), importable, scriptGoal) : retained;
     const unknowns =
       options.performanceReport === "unknowns"
         ? unknownsOfSources(deferringAst.sourceFiles, deferringAst.entryFile, importable.size > 0)
@@ -880,7 +881,7 @@ function compileLibraries({
     return onImage ?? new KeptAnalysis(() => analyze(files));
   };
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
-    const libraries = joinWebLibrary(sources);
+    const libraries = joinWebLibrary(sources, analyzedFiles);
     joins(libraries);
     // A library is finished Wasm, so a module on one has no text form.
     const target = compiled ? { ...request, options: { ...options, emitWat: false } } : request;
@@ -1106,7 +1107,7 @@ function presentAnalyzed(
     multiAst: singleSource ? null : ast,
     errors,
     sourcesContent: new Map(ast.sourceFiles.map((source) => [source.fileName, source.text])),
-    ...(options.privateFs && { virtualFilenames: new Map(Object.keys(exactFiles).flatMap(name => {
+    ...((options.guestFiles || options.privateFs) && { virtualFilenames: new Map(Object.keys(exactFiles).flatMap(name => {
       const guest = options.guestFiles ? options.guestFiles[name] : virtualFilename(name);
       return guest ? [[normalizeMultiFileName(name), guest] as const] : [];
     })) }),

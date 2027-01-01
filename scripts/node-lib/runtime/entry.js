@@ -33,10 +33,11 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     configurable: false,
   });
 
-  function end(code, ...error) {
+  function end(code, error) {
     if (hasEnded) return;
     hasEnded = true;
-    onEnd(code, ...error);
+    if (arguments.length === 1) onEnd(code);
+    else onEnd(code, error);
   }
 
   function exit() {
@@ -75,7 +76,8 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     }
     // A listener of `exit` can have set another one.
     const code = exitCode ?? 1;
-    end(code, ...(code ? [error] : []));
+    if (code) end(code, error);
+    else end(code);
   }
 
   /** Whether `part` ends without an error. */
@@ -155,8 +157,7 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     requireBuiltin("internal/validators").validateString(directory, "directory");
     const { answer } = library.internalBinding("fs/answers");
     answer([], "chdir", [process.cwd(), directory], () => {
-      const path = library.internalBinding("fs/files").directoryPath(directory);
-      process.cwd = () => path;
+      library.cwd = library.internalBinding("fs/files").directoryPath(directory);
     });
   };
 

@@ -8,6 +8,7 @@ export const moduleFile = (id: string): string => `<node-module ${id.replaceAll(
 /** (#10762) By this id a program takes the `vm` that js2 writes for its scripts, instead of Node's own. */
 export const SCRIPTS_VM = "vm/scripts";
 export const VM_FILE = moduleFile(SCRIPTS_VM);
+export const OBJECT_URL_FILE = moduleFile("object-urls");
 
 /** Whether the compiler added the file `name` to the program for its imports of Node's modules. */
 export const isNodeLibraryFile = (name: string): boolean => /^<node-(library|module [\w-]+)>\.js$/.test(name);

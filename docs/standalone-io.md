@@ -116,7 +116,7 @@ The IR path, the default, has these members itself. A program that takes more of
 | `node:fs` | `readFileSync`, `writeFileSync`, `appendFileSync`, `existsSync`, `openSync`, `closeSync`, `readSync`, `writeSync`            |
 
 - `process.argv` begins with `"wasi"` and the name of the program, `process.platform` is
-  `"wasi"`, and `process.cwd()` is `/`.
+  `"wasi"`, and `process.cwd()` starts at `/` unless a child launch specifies a directory.
 - Texts are read and written as UTF-8, Latin-1 or `hex`. Bytes arrive as a `Uint8Array` whose
   `toString()` decodes them, without the other methods of Node's `Buffer`.
 - Errors have Node's `code` and message, such as `ENOENT: no such file or directory, open 'x'`.
@@ -135,11 +135,145 @@ directories, links, streams, callbacks and promises. The program is larger and t
 one with the members above alone. The host has to grant the directories. Missing are what WASI lacks: `watch`, and the
 owner and mode of a file.
 
-### Starting the same WASI command again in Node
+With the Node WASI library, `process.chdir(directory)` selects a directory inside the
+guest's filesystem. It follows symlinks before updating `process.cwd()`. Failed changes
+leave the previous directory in place. Relative file operations use that directory,
+including both paths of a rename. Relative symlink targets stay relative to the link.
+The host process keeps its working directory.
 
-The Node runner can grant a command permission to start a fresh copy of its own Wasm
-bytes. Both names below are absolute paths in the guest. The runner never reads a
-program from either path.
+### Requiring files copied inside the guest
+
+A WASI project can register CommonJS and ES module sources that its code copies or writes
+to paths discovered at runtime. List the template files relative to the project root.
+
+```js
+const result = await compileProject("app/main.cjs", {
+  target: "standalone",
+  platform: "node",
+  environment: "wasi",
+  resolve: {
+    projectRoot: "app",
+    guestCommonJs: ["templates/task.cjs", "templates/helper.js", "templates/state.mjs"],
+  },
+});
+```
+
+The compiler checks each file against the project boundary and compiles its
+wrapper once per distinct source. The option grants no filesystem access.
+Use the command's preopens to supply files for `fs.copyFileSync`. A guest
+`require` can then load a copy under its new filename. Relative dependencies
+and `node_modules` searches start at the copy. A matching cache entry wins
+until eviction. The next load reads the file again, and an unregistered
+JavaScript body stops the command. JSON is parsed as data.
+
+For bare package names, the guest applies Node's `exports` rules before
+legacy `main` and `index` lookup. The nearest package scope supplies
+self-references and `#` specifiers from `imports`. Targets can select
+CommonJS, ES module or JSON files. A CommonJS request uses Node's
+`require` conditions. A static ES import uses the `import` conditions,
+including when a package re-exports a dependency or forwards a `#` alias.
+Ordinary linked dependencies keep their build-time resolution.
+
+A registered module can call `createRequire(import.meta.url)` from
+`node:module`. The resulting function uses the copy's location for relative
+requests, `resolve()` and `resolve.paths()`. Its synthetic parent shares the
+command's CommonJS cache. Only builtins included in the program can load.
+
+Static imports in registered ES modules and guest `import()` calls can
+use JavaScript and JSON `data:` URLs known at build time. JSON requires
+`with { type: "json" }`. The compiler decodes percent escapes and base64
+once per body. Distinct fragments give distinct module instances. A new
+JavaScript body supplied at runtime cannot be compiled by the guest.
+
+Register each ES module with its original extension. Synchronous `require`
+loads `.mjs` sources and `.js` sources with ES module syntax. Relative
+imports need an exact filename. Named imports and re-exports read live
+bindings. The ES module cache uses the resolved file URL and survives
+deletion of a CommonJS cache entry. A dependency with top-level await
+causes `ERR_REQUIRE_ASYNC_MODULE` before evaluation.
+
+CommonJS cycles can read partial exports. ES modules can refer back to
+other ES modules in the same graph through live bindings. A synchronous
+`require()` that closes a cycle across the two loaders can instead throw
+`ERR_REQUIRE_CYCLE_MODULE`. For example, this happens when a CommonJS
+file requires an ES module that imports the executing CommonJS file.
+`require.resolve()` still returns the path without evaluating the file.
+
+Dynamic `import()` in a registered copy resolves from its guest filename.
+CommonJS project files can also use dynamic imports to reach guest copies.
+Literal requests already resolved by the project stay on the linked path.
+A dynamic request uses the package's import conditions, including when it
+starts in CommonJS. It returns the ES namespace even if `require()` exposes
+a different value through the `"module.exports"` export.
+
+Resolving a URL and loading a module are separate operations. For example,
+`import.meta.resolve("node:unknown")` returns the URL. Importing it or
+passing it to `require()` throws `ERR_UNKNOWN_BUILTIN_MODULE`, while
+`require.resolve()` throws `MODULE_NOT_FOUND`. A real builtin still needs
+to be linked. Unsupported protocols such as `https:` produce
+`ERR_UNSUPPORTED_ESM_URL_SCHEME` on import without making a network request.
+
+The ES loader checks the URL extension before validating import attributes.
+An unrecognized extension such as `.xyz` produces `ERR_UNKNOWN_FILE_EXTENSION`.
+CommonJS can load a registered JavaScript body under such a filename.
+For ES imports, extensionless files and dotfiles such as `.hidden` follow
+the nearest package type. These rules do not provide a native addon loader.
+
+A call to `import()` links the module graph before it returns a promise.
+Requiring a pending ES module or one of its pending ES dependencies can
+throw `ERR_REQUIRE_ESM_RACE_CONDITION`. Await the import before requiring
+the same file. Modules with top-level await still require asynchronous
+loading.
+
+The guest remembers successful ES resolutions by parent URL, specifier
+and import attributes. Repeating the same successful import can therefore
+return its namespace even after the guest removes the file. A missing file
+can be created and imported on a later attempt. This includes JSON supplied
+at runtime by a CommonJS entry.
+
+For example, after copying registered templates to `work` in the guest,
+a CommonJS entry beside that directory can run the following code.
+
+```js
+async function readState() {
+  const { count } = await import("./work/state.mjs");
+  const { default: data } = await import("./work/data.json", {
+    with: { type: "json" },
+  });
+  return [count, data];
+}
+```
+
+Concurrent imports of a URL share evaluation. An importing module waits
+for asynchronous dependencies before executing its body. A synchronous
+`require()` of a graph with top-level await still fails after the import
+has settled. Dynamic import does not compile new JavaScript in the guest.
+
+Inside a registered ES module, `import.meta.resolve(specifier)` returns
+a URL relative to that module's guest location. Resolution alone can name
+a missing relative file. Importing it throws `ERR_MODULE_NOT_FOUND`.
+Package export restrictions apply to both operations.
+
+Import JSON with `import data from "./data.json" with { type: "json" }`.
+For a plain file URL, the default export shares its value with the
+CommonJS cache. A query string or fragment gives that URL its own value.
+
+A barrel can use `export * from` to forward live bindings. Star exports
+exclude `default`. An explicit export wins, and two paths to the same binding
+are unambiguous. A conflict between different bindings removes the name
+from the namespace. A named import of that conflict throws a syntax error.
+For CommonJS dependencies, the compiler extracts named exports from source
+and the guest follows re-exports relative to the copied files.
+
+Custom conditions, native addons, experimental text imports and arbitrary
+new JavaScript are outside this mechanism.
+
+### Starting WASI commands from Node's child_process
+
+The Node runner can grant a command permission to start a fresh instance of
+itself and other precompiled commands. Program names in this first example are absolute
+guest paths. The host selects Wasm bytes by exact name and never opens a file
+specified by the guest.
 
 ```js
 import { runCommand } from "@loopdive/js2/threads";
@@ -147,6 +281,7 @@ import { runCommand } from "@loopdive/js2/threads";
 process.exitCode = runCommand(binary, {
   args: ["/app.js"],
   selfSpawn: "/bin/js2",
+  childPrograms: new Map([["/jobs/worker.js", workerBinary]]),
 });
 ```
 
@@ -154,13 +289,106 @@ With the WASI Node library this sets `process.execPath` and `process.argv[0]` to
 `/bin/js2`. When the build includes Node's `child_process`, the command can start
 itself by `spawn`, `execFile`, `fork` and their synchronous forms, as in
 `spawnSync(process.execPath, [process.argv[1], ...args])`: with pipes, `"ignore"`,
-`"inherit"` and for `fork` a channel for messages in JSON. Other descriptors than
-the first three are refused (`ENOTSUP`). Any other program is not found (`ENOENT`),
-the shell of `exec` included. This grant does not add modules to a build.
+`"inherit"` and for `fork` a channel for messages in JSON. Programs outside the grant return
+ENOENT for an unknown executable, including the shell used by exec.
+A registered job uses the same executable with its guest filename, as in
+`spawnSync(process.execPath, ["/jobs/worker.js", ...args])`.
+This grant does not add modules to a build.
+
+For Node's CommonJS `-e` and `--eval`, register the absolute guest working
+directory, the exact options through the source and a compiled command.
+
+```js
+const source = "console.log(require('./value.cjs'))";
+const childEvaluations = [{ cwd: "/jobs", execArgv: ["-e", source], binary: evalBinary }];
+```
+
+Build `evalBinary` with `compileProject("/src/demo/jobs/[eval].cjs", ...)`
+using the Node WASI target, `resolve.projectRoot` set to `/src/demo` and
+`resolve.commonJsEval` set to `source`. The virtual file anchors relative
+lookups. No script is created. The test runner's `nodeCommands` accepts
+`{ cwd, execArgv }` alongside script paths and builds both images, including
+the selected package map when the build host supports it. The launcher
+uses the registered bytes only. Additional arguments become guest
+`process.argv` values. Omit the child tables for self-execution alone.
+
+For CommonJS scripts, `nodeCommands` accepts a fifth argument with `execArgv`
+and `env`. The command-line runner also reads the entry's `// Flags:` and
+`NODE_PRESERVE_SYMLINKS=1`. The default loader follows symlinks before
+selecting dependencies. With `--preserve-symlinks`, a linked dependency
+keeps its logical filename, lookup base and cache key. The entry uses its
+physical filename unless `--preserve-symlinks-main` is set separately.
+`process.argv[1]` still names the requested script. The entry and its
+target must both be in the project.
+
+These flags select the linked graph. Use them when building the command.
+Changing the environment of a previously compiled graph cannot relink it.
+Named children use their own default options. Eval children can include
+the dependency switch in their registered argument vector.
+
+For a script started with a relative name, a working directory or symlink
+switches, register the invocation in `childScripts`. For example, both
+registrations below use the same graph with preserved dependency paths.
+
+```js
+const script = "./linkscript.js";
+const cwd = "/jobs";
+const childScripts = [
+  { cwd, script, execArgv: ["--preserve-symlinks"], binary: linked },
+  { cwd, script, preserveSymlinksEnv: true, binary: linked },
+];
+runCommand(binary, { args: ["/app.js"], selfSpawn: "/bin/js2", childScripts, allowAsyncSpawn: true });
+```
+
+Pass the same entries without `binary` to `nodeCommands` to link them.
+The runner matches the guest directory, exact switches,
+script spelling and whether `NODE_PRESERVE_SYMLINKS` is `1`. Options after
+the script are data. The guest sees its absolute script path in `argv[1]`,
+its own `execArgv` and its registered `process.cwd()`. Script and eval launches without
+an explicit `cwd` inherit the parent's current guest directory. This does not grant
+access to the directory. A newly created script or symlink cannot add a
+new graph at runtime.
+
+`spawnSync` and `spawn` share the registry. Additional registered programs started asynchronously require
+`allowAsyncSpawn: true` and use separate pipes for stdout and stderr.
+The parent can opt into loopback connections with `allowChildTCP`. For these
+connections `maxChildren` defaults to four and each child has a 30-second limit.
+
+A command can use `createRequire` from `node:module` with a finite set of
+absolute guest filenames or file URL strings. A trailing slash selects
+`noop.js` in that directory. Each call creates a new parent and shares
+the command cache. The linker handles direct calls and local constants.
+The program evaluates the original address and request expressions.
+Unlinked values stop the command. No host code is loaded at runtime.
+
+For maps inside the project, a linked CommonJS request can throw
+`ERR_PACKAGE_MAP_INVALID`, `ERR_PACKAGE_MAP_EXTERNAL_FILE` or
+`ERR_PACKAGE_MAP_KEY_NOT_FOUND` in the guest. The first request that
+uses a malformed map gets the parse error. Later requests see an empty
+map. ESM resolution errors and unsupported loader failures stop the build.
+For a map created at runtime, add `packageMap: { filename, source }`
+to the eval registration. Supply its canonical absolute guest filename and
+exact UTF-8 text at link time. Relative package URLs use that filename as
+their base. Packages must already exist inside the project. The map and
+its symlinks need only exist in the parent's mounted filesystem at launch.
+
+Multiple versions can share a command. The WASI parent reads the current
+map through its preopens and sends the resolved path and text over the
+command port. The entire JSON request must fit in 64 KiB. An unknown
+version or unreadable file denies the launch. The snapshot selects among
+granted images and does not authenticate the parent. Registrations without
+a snapshot keep their link-time resolution and need no filesystem grant.
+
+Compile the entries separately with the same `resolve.projectRoot` option in
+`compileProject` to make the paths of sibling files agree across commands.
+For example, setting the root to `/src/demo` gives `/src/demo/jobs/worker.js`
+the guest name `/jobs/worker.js`. An explicit root must contain each entry
+after resolving symlinks. This option assigns names and grants no filesystem
+access to the Wasm program.
 
 The child receives its own arguments and guest environment, no preopened
 directories and no permission to start another copy. Its stdin is empty unless the
-command gives it a stream. Children end with the command: at most 64 run at once,
+command gives it a stream. The standard broker accepts up to 64 concurrent children,
 those left when it ends are killed, and `detached` is refused. A host that runs under
 `node --permission` needs `--allow-child-process` and
 `--allow-worker`. The runner reserves descriptor 2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for

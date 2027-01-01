@@ -2,15 +2,19 @@
 /** What one source of a program names and leaves unproven, read from its syntax. */
 import { join } from "node:path";
 
+import * as url from "node:url";
+import { loaderQuery } from "./loader-lookup.mts";
+import { searchCall, type SearchCall } from "../../src/resolve/cjs-search.ts";
+import { importedId, lookupCall, requestValues, type RequestContext } from "../../src/resolve/cjs-request-values.ts";
 import { CreatedRequire } from "../../src/cjs-created-require.ts";
-import { isWrapperName, memberName, requireCall } from "../../src/cjs-wrapper-names.ts";
+import { isWrapperName, memberName, requireCall, wrapperNames } from "../../src/cjs-wrapper-names.ts";
 import { lexicalVariableDeclarationOf } from "../../src/ir/analysis/ast-scope.ts";
 import { isModuleStatement, type ModuleStatement } from "../../src/node-library/module-statements.ts";
 import { isImportMeta } from "../../src/shared/new-target-reads.ts";
 import { hasUseStrictPrologue } from "../../src/shared/is-strict-function.ts";
 import { ts } from "../../src/ts-api.ts";
 import { COMPUTED_SPECIFIER } from "../node-lib/lib-source.mts";
-import { isEsModule, unverifiedInProgram } from "./unverified.mts";
+import { isEsModule, lacksName, unverifiedInProgram } from "./unverified.mts";
 
 export interface ModuleReference {
   readonly specifier: string;
@@ -20,12 +24,23 @@ export interface ModuleReference {
   readonly conditional: boolean;
   /** Named by a `require` call, not by the ES module loader. */
   readonly required: boolean;
+  /** A direct call through the unchanged CommonJS wrapper with no static name. */
+  readonly computed?: boolean;
   /** Static ES requests have a declaration. A dynamic import never has one. */
   readonly declaration?: ModuleStatement;
+  readonly dynamic?: ts.CallExpression;
 }
 
 export interface SourceFacts {
-  /** Literal require.resolve requests, which query names without executing files. */
+  /** Files read through computed paths, distinct from modules the program loads. */
+  readonly reads: ReadonlySet<string>;
+  readonly writes: ReadonlySet<string>;
+  readonly computedLookup: boolean;
+  /** Statically resolved require.resolve requests, which query names without executing files. */
+  readonly runtimeLookup: boolean;
+  readonly searches: readonly SearchCall[];
+  /** Possible working directories. The guest still decides whether chdir runs. */
+  readonly changes: readonly string[];
   readonly lookups: ReadonlySet<string>;
   /** The modules the source names, in source order. */
   readonly references: readonly ModuleReference[];
@@ -55,14 +70,19 @@ function fixtureOf(node: ts.Node, fixtures: string): string | undefined {
   return parts.length === node.arguments.length ? join(fixtures, ...parts) : undefined;
 }
 
-function specifierOf(node: ts.Node, fixtures: string): string | undefined {
+function specifierOf(node: ts.Node, fixtures?: string): string | undefined {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
     return ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined;
   if (!ts.isCallExpression(node)) return undefined;
   const loads = node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequire(node);
   const [argument] = node.arguments;
   if (!loads || !argument) return undefined;
-  return ts.isStringLiteralLike(argument) ? argument.text : (fixtureOf(argument, fixtures) ?? COMPUTED_SPECIFIER);
+  if (ts.isStringLiteralLike(argument)) return argument.text;
+  const fixture = fixtures && fixtureOf(argument, fixtures);
+  if (fixture) return fixture;
+  if (isRequire(node) && isWrapperName(node.expression, "require", node.getSourceFile()))
+    return requireCall(node.expression)?.specifier ?? COMPUTED_SPECIFIER;
+  return COMPUTED_SPECIFIER;
 }
 
 const runsConditionally = (node: ts.Node): boolean =>
@@ -74,7 +94,7 @@ const runsConditionally = (node: ts.Node): boolean =>
   ts.isSwitchStatement(node) ||
   ts.isIterationStatement(node, false);
 
-function lookupOf(receiver: ts.Node): string | undefined {
+function lookupOf(receiver: ts.Node, requests?: RequestContext): readonly string[] | undefined {
   const access = receiver.parent;
   if (
     !(ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) ||
@@ -82,26 +102,31 @@ function lookupOf(receiver: ts.Node): string | undefined {
     memberName(access) !== "resolve"
   )
     return;
+  const call = lookupCall(access);
+  if (!call) return;
   const request = requireCall(access);
-  return request?.call.arguments.length === 1 ? request.specifier : undefined;
+  if (request) return [request.specifier];
+  return requests && requestValues(call.arguments[0]!, requests);
 }
 
 /** Only the local require made by createRequire gets a binding in an ES module. */
-function createdNames(source: ts.SourceFile) {
+function createdNames(source: ts.SourceFile, requests?: RequestContext) {
   const uses = CreatedRequire.of(source);
   if (!uses) return undefined;
   const calls = new Map(uses.requires.map(({ call, specifier }) => [call, specifier]));
+  for (const call of uses.computed) calls.set(call, COMPUTED_SPECIFIER);
   const names = new Set<ts.Node>([...calls.keys()].map(({ expression }) => expression));
   // A file can re-export the creator. Calls on its result still need a statically resolved target.
-  let escapes = uses.passesRequire;
+  let escapes = uses.escapes;
   for (const { what, node } of uses.unsupported) {
-    if (what === "createRequire") continue;
+    if (what === "createRequire" || what === "__dirname" || what === "__filename") continue;
+    const access = ts.isIdentifier(node) ? node.parent : node;
     if (
       what === "require.resolve" &&
-      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-      lookupOf(node.expression) !== undefined
+      (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
+      (lookupOf(access.expression, requests) || (requests && searchCall(access, requests)))
     )
-      names.add(node.expression);
+      names.add(access.expression);
     else if (what === "require.cache" && ts.isIdentifier(node)) names.add(node);
     else escapes = true;
   }
@@ -113,34 +138,97 @@ function createdNames(source: ts.SourceFile) {
   return { calls, bound, escapes };
 }
 
-/** `fixtures` is the folder of the files that Node's tests share. */
-export function sourceFacts(fileName: string, text: string, fixtures: string): SourceFacts {
+/** Allow a fixture root alone for callers inspecting only literal requests. */
+export function sourceFacts(
+  fileName: string,
+  text: string,
+  context?: RequestContext | string,
+  fixtureRoot?: string,
+): SourceFacts {
+  const fixtures = typeof context === "string" ? context : fixtureRoot;
+  const requests = typeof context === "string" ? undefined : context;
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   const inModule = isEsModule(source);
-  const created = inModule ? createdNames(source) : undefined;
+  const created = inModule ? createdNames(source, requests) : undefined;
   const references: ModuleReference[] = [];
   const lookups = new Set<string>();
+  let runtimeLookup = false;
+  let computedLookup = false;
+  const reads = new Set<string>();
+  const writes = new Set<string>();
+  const searches: SearchCall[] = [],
+    changes: string[] = [];
   const unverified = new Set<string>();
   if (created?.escapes) unverified.add("unresolved use of a created require");
   const withoutLoader = new Set<string>();
   const visit = (node: ts.Node, conditional: boolean): void => {
-    const lookup =
-      ts.isIdentifier(node) && (inModule ? created?.bound(node) : isWrapperName(node, "require", source))
-        ? lookupOf(node)
-        : undefined;
-    if (lookup !== undefined) lookups.add(lookup);
+    if (requests && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.arguments[0]) {
+      const { expression: receiver, name } = node.expression;
+      const values = () => requestValues(node.arguments[0]!, requests) ?? [];
+      if (name.text === "chdir") changes.push(...values());
+      if (/^(existsSync|readFileSync|statSync|accessSync|writeFileSync)$/.test(name.text)) {
+        const id = importedId(receiver);
+        if (id === "fs" || id === "node:fs") {
+          if (name.text === "writeFileSync") {
+            const data = node.arguments[1];
+            if (data && ts.isStringLiteralLike(data) && writes.size < 64 && data.text.length <= 65536)
+              writes.add(data.text);
+          } else for (const value of values()) reads.add(value);
+        }
+      }
+    }
+    const loader =
+      ts.isIdentifier(node) &&
+      (inModule
+        ? created?.bound(node)
+        : isWrapperName(node, "require", source) && !wrapperNames(source).replaced.has("require"));
+    const search = loader && requests && searchCall(node.parent, requests);
+    if (search) searches.push(search);
+    const lookup = loader ? lookupOf(node, requests) : undefined;
+    const query = loader && requests && !search && !lookup ? loaderQuery(node.parent, requests) : undefined;
+    if (query) {
+      runtimeLookup = true;
+    }
+    for (const name of lookup ?? query?.names ?? []) lookups.add(name);
     const byName = ts.isCallExpression(node) ? created?.calls.get(node) : undefined;
     const specifier = byName ?? specifierOf(node, fixtures);
     const declaration = isModuleStatement(node) ? node : undefined;
-    if (specifier !== undefined) {
+    const argument =
+      specifier === COMPUTED_SPECIFIER &&
+      requests &&
+      ts.isCallExpression(node) &&
+      (inModule ? byName !== undefined : wrapperNames(source).computed.includes(node)) &&
+      node.arguments[0];
+    const names = argument && requests && requestValues(argument, requests);
+    if (byName === COMPUTED_SPECIFIER && !names) unverified.add("unresolved use of a created require");
+    const dynamic =
+      requests &&
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length === 1
+        ? node
+        : undefined;
+    const urls = dynamic && requests && requestValues(dynamic.arguments[0]!, { ...requests, url: () => url });
+    if (urls?.length) {
+      for (const specifier of urls) references.push({ specifier, conditional, required: false, dynamic });
+    } else if (names) {
+      for (const name of names) references.push({ specifier: name, conditional, required: true });
+    } else if (argument && !inModule && !wrapperNames(source).replaced.has("require"))
+      references.push({ specifier: COMPUTED_SPECIFIER, conditional, required: true, computed: true });
+    else if (specifier !== undefined) {
       const required = byName !== undefined || isRequire(node);
       const reference: ModuleReference = { specifier, conditional, required, declaration };
       const vm = !inModule && required && (specifier === "vm" || specifier === "node:vm");
       references.push(vm ? { ...reference, vmSource: source } : reference);
     }
+    const guestLookup = loader && !inModule && requests && !query && !lookup && !search && lookupCall(node.parent);
+    if (guestLookup) computedLookup = true;
     const reason = unverifiedInProgram(node, inModule);
     if (reason) {
       const provided =
+        guestLookup ||
+        query ||
+        search ||
         lookup !== undefined ||
         declaration ||
         created?.bound(node) ||
@@ -152,8 +240,15 @@ export function sourceFacts(fileName: string, text: string, fixtures: string): S
     ts.forEachChild(node, (child) => visit(child, conditional || runsConditionally(node)));
   };
   visit(source, false);
+  if (computedLookup && !writes.size) unverified.add(lacksName("require"));
   return {
+    computedLookup,
     lookups,
+    runtimeLookup,
+    reads,
+    writes,
+    searches,
+    changes,
     references,
     unverified,
     esModule: inModule,
