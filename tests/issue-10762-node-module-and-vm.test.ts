@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10762) `module` and `vm` for a CommonJS program that needs little more of them than that they load, as webpack does. */
 import { expect, it } from "vitest";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
-import { moduleFile, VM_FILE } from "../src/shared/contracts/node-library-files.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
+import { moduleFile, VM_FILE } from "../src/node/contracts/node-library-files.js";
 import { compileFilesApart } from "./helpers/child-compile.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";

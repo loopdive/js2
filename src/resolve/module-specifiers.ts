@@ -3,7 +3,7 @@
 // What one source file names of other modules and exports itself, read from its syntax tree. Shared by the graph
 // walks of `src/resolve.ts`, `consumer-driven-barrels.ts` and `cjs-loader-graph.ts`.
 
-import { extractRequireSpecifier } from "../cjs-rewrite.js";
+import { extractRequireSpecifier } from "../node/commonjs/cjs-rewrite.js";
 import { boundIdentifiers } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 

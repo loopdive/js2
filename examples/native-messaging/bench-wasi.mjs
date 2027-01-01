@@ -12,8 +12,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { adaptToPreview2Component } from "../../scripts/wasi-p2-component.mjs";
-import { toPreview3Component } from "../../scripts/wasi-p3-component.mjs";
+import { adaptToPreview2Component } from "../../scripts/component-model/wasi-p2-component.mjs";
+import { toPreview3Component } from "../../scripts/component-model/wasi-p3-component.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");

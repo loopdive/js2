@@ -9,7 +9,7 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import { posix } from "node:path";
 
-import { NodeLibrary } from "../../scripts/node-lib/lib-source.mts";
+import { NodeLibrary } from "../../scripts/node/lib/lib-source.mts";
 
 const texts = new NodeLibrary("/none");
 

@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10012) A development build puts a WASI command that needs Node's own library on a compiled one, too. */
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { NODE_COMMAND_LIBRARY, NODE_IMAGE } from "../src/compiler/node-image.js";
-import { nodeCommandImageText } from "../src/compiler/node-image-text.js";
+import { NODE_COMMAND_LIBRARY, NODE_IMAGE } from "../src/node/node-image.js";
+import { nodeCommandImageText } from "../src/node/node-image-text.js";
 import { type CompiledLibrary, decodeLibrary, encodeLibrary } from "../src/compiler/program-library.js";
 import { type CompileOptions, compile, compileMulti } from "../src/index.js";
 import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { wholeModules } from "../src/node-library/library-text.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { wholeModules } from "../src/node/library/library-text.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
@@ -84,12 +84,16 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
       "own.js": `import { join } from "node:path"; export const own = (name) => join("own", name);`,
       "main.js": `import { __stdout_flush } from "./first.js"; import { basename } from "node:path"; import { own } from "./own.js";
         function __write_bytes(text) { return text + "!"; }
-        /** @param {number} a @param {number} b */ export function add(a, b) { return a + b; }
+        /** @param {number} a @param {number} b @returns {number} */ export function add(a, b) { return a + b; }
         console.log(first, __stdout_flush(), __write_bytes(own(basename("/a/b"))), add(1, 2));`,
     };
     const result = await compileMulti(files, "main.js", { ir: true, target: "wasi" });
     expect(result.errors).toEqual([]);
     expect(questions).toEqual([NODE_COMMAND_LIBRARY]);
+    expect(WebAssembly.Module.exports(new WebAssembly.Module(result.binary as BufferSource))).toContainEqual({
+      name: "add",
+      kind: "function",
+    });
     expect(await runWasiModule(result.binary)).toMatchObject({ out: "first flushed own/b! 3\n", status: 0 });
   });
 

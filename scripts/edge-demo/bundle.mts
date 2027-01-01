@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, type Plugin } from "esbuild";
 
-const RUNTIME = join(import.meta.dirname, "../node-lib/runtime");
+const RUNTIME = join(import.meta.dirname, "../node/lib/runtime");
 const NAMESPACE = "node-lib";
 const BUFFER = join(import.meta.dirname, "buffer.js");
 

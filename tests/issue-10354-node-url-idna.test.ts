@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 it("keeps the IDNA tables with the URL parser", () => {

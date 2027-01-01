@@ -26,8 +26,8 @@ import {
  *
  *     process.exitCode = runCommand(readFileSync("app.wasm"), { args: ["app"], env: process.env });
  */
-export { runCommand } from "./run/thread-cluster.js";
-export type { CommandSurroundings } from "./run/wasi-command.js";
+export { runCommand } from "./wasi/host/thread-cluster.js";
+export type { CommandSurroundings } from "./wasi/host/wasi-command.js";
 
 /** What `WebAssembly.instantiate` answers for the bytes of a program. */
 export interface ThreadedProgram {

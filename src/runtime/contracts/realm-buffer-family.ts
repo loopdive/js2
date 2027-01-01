@@ -4,7 +4,7 @@
  * the catalog (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
-import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
+import { THREAD_HOST_CONTRACT } from "../../wasi/contracts/thread-host.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 
 /** Prefix before the original argument when a TypedArray length fails ToIndex. */

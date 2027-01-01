@@ -10,7 +10,7 @@ import { costOf, performanceReport, type PerformanceReport, type WasmFunction } 
 import { type SourceFunction, sourceFunctions } from "../ir/text/slow-spots.js";
 import type { SourcePlace } from "../ir/text/source-place.js";
 import { type AnnotatedProgram, programFunctions } from "../ir/text/source-units.js";
-import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile } from "../node/contracts/node-library-files.js";
 import { type UnknownsOfSources, type UnknownsOfWork, unknownsOfWork, unknownsReport } from "./program-unknowns.js";
 import { asWritten } from "./source-places.js";
 import { operationKeys } from "./typed-operations.js";

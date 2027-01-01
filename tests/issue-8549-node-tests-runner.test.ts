@@ -10,13 +10,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readRows, retainRows, runPool } from "../scripts/ir-census/pool.mts";
-import { listedFiles, OUT_OF_SCOPE, outOfScopeReason, sampleFiles, testFiles } from "../scripts/node-tests/corpus.mts";
-import { checkoutProblem, fetchPinned, git } from "../scripts/node-tests/fetch.mjs";
-import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { loadTestGraph } from "../scripts/node-tests/graph.mts";
-import { claimOutput, treeIdentity } from "../scripts/node-tests/identity.mts";
-import { renderSummary, type Row, summarize } from "../scripts/node-tests/summary.mts";
-import { isMeasured, lostVerdict, verdictOf } from "../scripts/node-tests/verdict.mts";
+import { listedFiles, OUT_OF_SCOPE, outOfScopeReason, sampleFiles, testFiles } from "../scripts/node/tests/corpus.mts";
+import { checkoutProblem, fetchPinned, git } from "../scripts/node/tests/fetch.mjs";
+import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
+import { loadTestGraph } from "../scripts/node/tests/graph.mts";
+import { claimOutput, treeIdentity } from "../scripts/node/tests/identity.mts";
+import { renderSummary, type Row, summarize } from "../scripts/node/tests/summary.mts";
+import { isMeasured, lostVerdict, verdictOf } from "../scripts/node/tests/verdict.mts";
 import { REPO_ROOT } from "./helpers/repo-paths.js";
 import { LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
 
@@ -130,17 +130,26 @@ describe("#8802 Node modules a test gets", () => {
     expect(missingModules).toEqual(["cluster", "punycode", "wasi", "assert"]);
   });
 
-  it("gives an ES module graph none, in evaluation order", () => {
-    const { missingModules, conditionalModules } = graph(
-      "require('path');\nrequire('assert');\nrequire('./x.mjs');\nfunction f() { require('util'); }",
+  it("distinguishes supplied builtins from missing ones when require loads an ES module", () => {
+    const { modules, missingModules, conditionalModules } = graph(
+      "require('path');\nrequire('assert');\nrequire('./x.mjs');\nfunction f() { require('util'); require('cluster'); }",
     );
-    expect(missingModules).toEqual(["path", "assert"]);
-    expect(conditionalModules).toEqual(["util"]);
+    expect(modules?.parts.builtins).toEqual(expect.arrayContaining(["path", "util"]));
+    expect(missingModules).toEqual(["assert"]);
+    expect(conditionalModules).toEqual(["cluster"]);
   });
 
-  it("keeps a module missing that an import() names beside its require", () => {
-    expect(graph("require('path');\nimport('path');").missingModules).toEqual(["path"]);
-    expect(graph("import('path');\nrequire('path');").missingModules).toEqual(["path"]);
+  it.each(["require", "import"])("shares path between require and import when %s comes first", (first) => {
+    const pair = (args: string) => {
+      const calls = ["require('path');", "import(" + args + ");"];
+      return graph((first === "require" ? calls : calls.reverse()).join("\n"));
+    };
+    const linked = pair("'path'");
+    expect(linked.missingModules).toEqual([]);
+    expect(linked.modules?.parts.builtins.filter((id) => id === "path")).toEqual(["path"]);
+    const unknown = pair("'path', options");
+    expect(unknown.missingModules).toEqual(["path"]);
+    expect(unknown.unverified).toContain("dynamic import: path");
   });
 
   it("covers what the library can leave unseen, also a gap in a microtask", () => {
@@ -183,7 +192,7 @@ describe("#8549 what a clean finish cannot show", () => {
     ["export { x } from './main.js';", "links of ES modules"],
     ["if (typeof process !== 'undefined') process['exitCode'] = 1;", "which Node defines"],
     ["if (typeof globalThis.fetch === 'function') throw 1;", "which Node defines"],
-    ["require.resolve('x');", "which Node defines"],
+    ["require.resolve('x', { paths: unknown });", "which Node defines"],
     ["if (module.paths) throw 1;", "which Node defines"],
     ["export {};\nmodule.exports = 1;", "which Node defines"],
   ])("%s", (source, reason) => {
@@ -508,7 +517,7 @@ describe("#8549 resumed run", () => {
     ["--sample", "0"],
     ["--timeout-s", "1.5"],
   ])("rejects %s %s", { timeout: 60_000 }, (flag, value) => {
-    const run = join(REPO_ROOT, "scripts/node-tests/run.mts");
+    const run = join(REPO_ROOT, "scripts/node/tests/run.mts");
     const { status, stderr } = spawnSync(process.execPath, ["--import", "tsx", run, "--out", "x", flag, value], {
       cwd: REPO_ROOT,
       encoding: "utf8",

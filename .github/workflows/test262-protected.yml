@@ -29,7 +29,7 @@ on:
       - "scripts/lib/temporal-library.mjs"
       - "scripts/lib/wasm-exn-render.mjs"
       - "scripts/negative-verdict.mjs"
-      - "scripts/prune-node-modules.mjs"
+      - "scripts/node/prune-node-modules.mjs"
       - "scripts/test262-*"
       - "tests/test262-*"
   workflow_dispatch:

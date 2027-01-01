@@ -2,10 +2,10 @@
 /** #10708: js2's lean `Buffer` gives what Node's gives, and a server gets it where it uses nothing beyond it. */
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
-import { providedModule } from "../src/ir-option/system-program.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import type { NodeImportOptions } from "../src/node-library/shipped-modules.js";
-import { LIBRARY_FILE, moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { providedModule } from "../src/wasi/system-program.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import type { NodeImportOptions } from "../src/node/library/shipped-modules.js";
+import { LIBRARY_FILE, moduleFile } from "../src/node/contracts/node-library-files.js";
 import { LeanBuffer } from "./helpers/lean-http.js";
 
 /** Node 25 decodes base64 with the low bytes of its first two units, Node 24 passes over them as over all other characters. */
