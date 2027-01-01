@@ -46,8 +46,8 @@ graph requests (previously zero). The other five retain diagnostics for
 attributes, custom loaders or unresolved requests. This is a graph count.
 Only the prepared runner can determine a test verdict.
 
-The focused suite passed all seven cases including native and prepared
-execution, a shadowed helper name, equivalent URLs, a throwing module and
+The seven focused cases in `tests/issue-10409-node-es-modules.test.ts`
+passed. They cover native and prepared execution, a shadowed helper name, equivalent URLs, a throwing module and
 a caught unexpected choice. Twelve static ES and dynamic CommonJS controls
 kept byte-identical linked programs and diagnostics. Median thread CPU
 time for graph construction and linking the twelve was 8.65 ms before
