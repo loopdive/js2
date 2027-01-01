@@ -109,6 +109,8 @@ export interface SourceNumberVectors
   readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
   /** (#8537) `fn` is a callback of a number vector's method, or a proven array's, and takes the place of its calls. */
   readonly isInPlace: (fn: ts.Node | undefined) => boolean;
+  /** An element that an array or an arguments object lacks may be one of a prototype. */
+  readonly mayInheritElements: () => boolean;
 }
 
 export interface NumberVectorProgram
@@ -151,6 +153,7 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   roomOf: () => undefined,
   isInPlace: () => false,
   convertsArguments: () => false,
+  mayInheritElements: () => true,
 };
 
 /** A function's own variable that no read sees before its initializer is stored. */
@@ -262,10 +265,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     readsNumber: (read) => readsNumber(read),
   });
   const { isNumber: isNumberOrMissing } = provenNumbers({ ...sources, readsNumber: (read) => readsArrayNumber(read) });
-  const mayInheritElements = solved(
+  const inheritsElements = solved(
     (files: readonly ts.SourceFile[]) =>
       !prototypesArePristine("Array", files, (key) => program.isHarmlessKey(key) || isNumberOrMissing(key)),
   );
+  const mayInheritElements = (): boolean => inheritsElements(sourceFiles);
   const variables = { ...program, ranges };
   const bufferIn = moduleNumberBuffers(variables);
   const columnOf = projectedTables(variables);
@@ -292,7 +296,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     otherWrites,
     mayBeMissing,
     mayBeNaN,
-    prototypesArePristine: () => !mayInheritElements(sourceFiles),
+    prototypesArePristine: () => !mayInheritElements(),
   });
   const holdsNumbers = (array: ts.Expression): boolean => isVector(array) || buffers.memoryOf(array) !== undefined;
   const isConsumedAsNumber = numberConsumers({
@@ -326,7 +330,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
         inferenceOf(owner).resultForExpression(node) === group &&
         !(isOwnCode(node) && (isDeclaredName(node) ? isInitializedLocal(node.parent) : isProvenUse(node)))) ||
       forEachChild(node, failsIn) === true;
-    return mayInheritElements(sourceFiles) || !parametersOf(group).every(holdsVectors) || failsIn(bodyOf(group));
+    return mayInheritElements() || !parametersOf(group).every(holdsVectors) || failsIn(bodyOf(group));
   });
 
   const { isProvenCall, argumentOf, isNumberCall, isNumberParameter, answeredTo, isDiscarded } = vectorMethodCalls({
@@ -443,7 +447,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     },
     buffers,
     columnOf,
-    ...projectedScans(variables, isNumber, () => !mayInheritElements(sourceFiles)),
+    ...projectedScans(variables, isNumber, () => !mayInheritElements()),
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
       [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&
@@ -455,6 +459,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     ),
     isInPlace,
     convertsArguments,
+    mayInheritElements,
     isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => (isVector(access.expression) ? hasElement(access) : buffers.hasElement(access)),

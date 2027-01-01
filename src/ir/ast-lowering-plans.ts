@@ -41,6 +41,7 @@ import type { LocalDeclaration } from "./dynamic/source-dynamic-locals.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
+import type { ArgumentsResolver } from "./functions/arguments-object.js";
 import type { MayBeBigInt } from "./numeric/i32-pure-bitwise.js";
 
 export interface IrImportedOptionalParamPlan {
@@ -821,7 +822,9 @@ export interface IrFromAstResolver
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** (#8382) The array surely has the element when `access` is evaluated. */
   elementExists?(access: ts.ElementAccessExpression): boolean;
-  readonly numberVectors?: VectorMethodResolver["numberVectors"] & NumberBufferResolver["numberVectors"];
+  readonly numberVectors?: VectorMethodResolver["numberVectors"] &
+    NumberBufferResolver["numberVectors"] &
+    ArgumentsResolver["numberVectors"];
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier

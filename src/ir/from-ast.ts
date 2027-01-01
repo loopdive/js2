@@ -554,6 +554,7 @@ import {
   type WrapperConstruction,
 } from "./objects/wrapper-construction.js";
 import {
+  argumentsAliasOwner,
   collectPatternBindingNames,
   namesBoundInBody,
   readsOwnArgumentsEntry,
@@ -3278,6 +3279,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       `ir/from-ast: destructuring declarations not supported in Phase 1 (${cx.funcName})`,
     );
   }
+  if (argumentsAliasOwner(d.name)) return; // (#10811) Its reads are the entry frame's.
   const name = d.name.text;
   const list = d.parent as ts.VariableDeclarationList;
   if (disposal.declaresResources(list, cx)) {
@@ -3314,10 +3316,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
   if (!redeclaredModuleVar) refuseRedeclaration(d, name, cx);
-  if (!d.initializer) {
-    lowerUninitializedVar(d, name, isConst, cx);
-    return;
-  }
+  if (!d.initializer) return void lowerUninitializedVar(d, name, isConst, cx);
   if (ts.isClassExpression(d.initializer) && isConst && preparedLocalClassExpressionBinding(d.initializer, name, cx)) {
     // Selection proved the class definition inert and the exact Program ABI
     // component already installed every constructor/method body. The class

@@ -46,7 +46,6 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
@@ -54,6 +53,7 @@ import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../sha
 import { forEachChild, ts } from "../../ts-api.js";
 import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
+import { argumentsAliasOf, plainArgumentRead, usesArgumentsReceiver } from "./arguments-alias.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
 /**
@@ -574,17 +574,25 @@ function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
 }
 
 /**
- * (#7562) The function whose own arguments object the `arguments` identifier `reference` names. `undefined` when a
- * declaration binds the name first, or when nothing does (a global read).
+ * (#7562) The function whose own arguments object `reference` names, as `arguments` or (#10811) as its alias. `undefined`
+ * when a declaration binds the name first, or when nothing does (a global read).
  *
  * (#9100) Of the function's own declarations, only a parameter named `arguments` replaces the object everywhere. A
  * function declaration of that name replaces it in the body alone, where the walk meets the body's block first.
  */
 export function argumentsObjectOwner(reference: ts.Identifier): ts.SignatureDeclaration | undefined {
+  if (reference.text !== "arguments") return argumentsAliasOwner(reference);
   const scope = bindingScope(reference);
   if (!scope || !hasArgumentsFrame(scope)) return undefined;
   const bindsName = ({ name }: ts.ParameterDeclaration) => [...collectPatternBindingNames(name)].includes("arguments");
   return scope.parameters.some(bindsName) ? undefined : scope;
+}
+
+/** (#10811) The function whose arguments object the variable `reference` is, as its frame serves it ({@link ArgumentsUsePlan}). */
+export function argumentsAliasOwner(reference: ts.Identifier): ts.SignatureDeclaration | undefined {
+  const fn = ts.findAncestor(reference, isFunctionScopeBoundary);
+  const alias = fn && hasArgumentsFrame(fn) && argumentsUsePlan(fn).alias;
+  return alias && alias.text === reference.text && alias.pos <= reference.pos ? fn : undefined;
 }
 
 /**
@@ -701,6 +709,8 @@ interface ArgumentsUsePlan {
   rebinds: boolean;
   /** (#8900) An arrow names the object. */
   inArrow: boolean;
+  /** (#10811) The variable that the other fields count as the object, whose declaration then needs no code. */
+  alias?: ts.Identifier;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySet<string>>();
@@ -756,13 +766,9 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     if (ts.isStringLiteral(expr)) continue;
     if (!ts.isDeleteExpression(expr) || !ts.isElementAccessExpression(expr.expression)) break;
     const access = expr.expression;
-    const index = argumentElementKey(access, fn);
-    if (
-      typeof index !== "number" ||
-      !ts.isIdentifier(access.expression) ||
-      argumentsObjectOwner(access.expression) !== fn
-    )
-      break;
+    if (!ts.isIdentifier(access.expression) || argumentsObjectOwner(access.expression) !== fn) break;
+    const index = argumentElementKey(access.expression, fn);
+    if (typeof index !== "number") break;
     const param = fn.parameters[index];
     if (param) formals.delete((param.name as ts.Identifier).text);
   }
@@ -828,23 +834,7 @@ function provesPosition(condition: ts.Expression, fn: ts.SignatureDeclaration, i
   const bound = skipOuterExpressions(greater ? right : left);
   if (!ts.isNumericLiteral(bound) || !(Number(bound.text) >= index)) return false;
   const receiver = argumentsLengthReceiver(skipOuterExpressions(greater ? left : right));
-  return receiver !== undefined && argumentsObjectOwner(receiver) === fn;
-}
-
-function usesArgumentsReceiver(target: ts.Expression): boolean {
-  const parent = target.parent;
-  return (
-    (ts.isCallExpression(parent) && parent.expression === target) ||
-    (ts.isTaggedTemplateExpression(parent) && parent.tag === target)
-  );
-}
-
-/** Optional chains need the base object. Type wrappers can conceal a call or assignment. */
-function plainArgumentRead(access: ts.Node): boolean {
-  if (!(ts.isElementAccessExpression(access) || ts.isPropertyAccessExpression(access)) || access.questionDotToken)
-    return false;
-  const target = outermostParenthesized(access);
-  return outermostTransparent(target) === target && !usesArgumentsReceiver(target);
+  return receiver?.text === "arguments" && argumentsObjectOwner(receiver) === fn;
 }
 
 /** Missing positions can have inherited getters which receive and can retain the real arguments object. */
@@ -873,6 +863,16 @@ function guardedPosition(access: ts.Node, fn: ts.SignatureDeclaration, index: nu
 export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan {
   const cached = argumentsObjectUses.get(fn);
   if (cached !== undefined) return cached;
+  const own = argumentsUsesOf(fn);
+  const mayAlias = own.use === "other" && hasArgumentsFrame(fn) && !isNestedDeclaration(fn);
+  const alias = mayAlias ? argumentsAliasOf(fn) : undefined;
+  const aliased = alias && argumentsUsesOf(fn, alias);
+  const plan = aliased && aliased.use !== "other" && !aliased.inArrow && !aliased.rebinds ? aliased : own;
+  argumentsObjectUses.set(fn, plan);
+  return plan;
+}
+
+function argumentsUsesOf(fn: ts.SignatureDeclaration, alias?: ts.Identifier): ArgumentsUsePlan {
   let use: ArgumentsObjectUse = "none";
   let initializesArguments = false;
   let computedReads = false;
@@ -883,8 +883,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   const deletes = new Set<number>();
   const extras = new Set<number>();
   const visit = (node: ts.Node, arrowCode: boolean): void => {
-    if (ts.isIdentifier(node) && node.text === "arguments") {
-      if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
+    if (alias && node === alias.parent) return;
+    if (ts.isIdentifier(node) && (node.text === "arguments" || node.text === alias?.text)) {
+      if (!namesBinding(node) || (node.text === "arguments" && argumentsObjectOwner(node) !== fn)) return;
       inArrow ||= arrowCode;
       const rebinding = argumentsBindingWrite(node) === "rebind";
       rebinds ||= rebinding;
@@ -894,7 +895,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
         initializesArguments ||= decl.initializer !== undefined;
       } else if (use !== "other") {
         const access = node.parent;
-        const key = argumentElementKey(access, fn);
+        const key = argumentElementKey(node, fn);
         const index = typeof key === "number" ? key : undefined;
         if (index !== undefined && index >= fn.parameters.length) extras.add(index);
         const target = ts.isElementAccessExpression(access) ? outermostParenthesized(access) : access;
@@ -954,9 +955,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
     !isAsyncFunction(fn) &&
     !isGeneratorFunction(fn) &&
     isSimpleParameterList(fn.parameters);
-  const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow, boundedReads };
-  argumentsObjectUses.set(fn, plan);
-  return plan;
+  return { use, writes, deletes, extras, computedReads, rebinds, inArrow, boundedReads, alias };
 }
 
 /**
@@ -981,18 +980,21 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
 }
 
 /**
- * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
- * or `"computed"` for a key evaluated at run time. The frame ({@link hasArgumentsFrame}) belongs to a function with
+ * (#7717) The key of the element that code reads from `receiver`, `fn`'s own arguments, where its entry frame serves it: a
+ * literal array index, or `"computed"` for a key evaluated at run time. The frame ({@link hasArgumentsFrame}) belongs to a function with
  * unique identifier formals and no rest element ((#7926) a default's list reads its frame unmapped: the incoming
  * arguments); a callee position (it observes the receiver) and a nested function's access are not served.
  */
-export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
+export function argumentElementKey(
+  receiver: ts.Identifier,
+  fn: ts.SignatureDeclaration,
+): number | "computed" | undefined {
+  const access = receiver.parent;
   if (
     !hasArgumentsFrame(fn) ||
     !ts.isElementAccessExpression(access) ||
     access.questionDotToken ||
-    !ts.isIdentifier(access.expression) ||
-    access.expression.text !== "arguments"
+    access.expression !== receiver
   )
     return undefined;
   if (usesArgumentsReceiver(outermostParenthesized(access))) return undefined;
@@ -1033,11 +1035,11 @@ function namesBinding(identifier: ts.Identifier): boolean {
   return named.name !== identifier && named.label !== identifier && named.propertyName !== identifier;
 }
 
-/** Receiver of a literal length lookup on the name `arguments`. Binding resolution is separate. */
+/** Receiver of a literal length lookup on a name. Binding resolution is separate. */
 export function argumentsLengthReceiver(access: ts.Node): ts.Identifier | undefined {
   if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return undefined;
   const receiver = access.expression;
-  if (!ts.isIdentifier(receiver) || receiver.text !== "arguments") return undefined;
+  if (!ts.isIdentifier(receiver)) return undefined;
   if (ts.isPropertyAccessExpression(access)) return access.name.text === "length" ? receiver : undefined;
   const key = access.argumentExpression;
   return ts.isStringLiteralLike(key) && key.text === "length" ? receiver : undefined;

@@ -42,8 +42,16 @@ function i32Const(builder: IrFunctionBuilder, value: number): IrValueId {
   return builder.emitConst({ kind: "i32", value }, irVal({ kind: "i32" }));
 }
 
-/** A missing position reads through to Object.prototype, which only the run-time abort answers when it has `key`. */
-function checkedMissingArgument(builder: IrFunctionBuilder, key: () => IrValueId, absent: () => IrValueId): IrValueId {
+/**
+ * A missing position reads through to Object.prototype, which only the run-time abort answers when it has `key`. (#10811)
+ * Where no code of the program can reach a prototype to give it one, nobody asks.
+ */
+function checkedMissingArgument(
+  { builder, resolver }: ArgumentReadScope,
+  key: () => IrValueId,
+  absent: () => IrValueId,
+): IrValueId {
+  if (resolver?.numberVectors?.mayInheritElements() === false) return absent();
   const selector = i32Const(builder, realmIntrinsicSelector(OBJECT_PROTOTYPE_ID));
   const proto = builder.emitCall(irIntrinsicFuncRef("js.object.intrinsic"), [selector], irVal({ kind: "externref" }))!;
   const inherited = builder.emitCall(
@@ -62,7 +70,7 @@ export function plannedArgumentRead(
   const args = frame?.indexed;
   if (!args || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== args.owner)
     return undefined;
-  const key = argumentElementKey(expr, args.owner);
+  const key = argumentElementKey(expr.expression, args.owner);
   return key === "computed" ? args.computed : key;
 }
 
@@ -134,7 +142,7 @@ export function indexedArgumentAccess(
   };
   const missing = () =>
     checkedMissingArgument(
-      builder,
+      scope,
       () => builder.emitBox(builder.emitStringConst(String(index)), irDynamic()),
       () => detached(() => builder.emitDynUndefined()),
     );
@@ -212,7 +220,7 @@ function numberKeyRead(site: ArgumentRead, number: IrValueId, extrasVector: IrVa
   return builder.emitIfElseValue(
     supplied,
     () => suppliedAt(0),
-    () => checkedMissingArgument(builder, propertyKey, () => builder.emitDynUndefined()),
+    () => checkedMissingArgument(site.scope, propertyKey, () => builder.emitDynUndefined()),
     irDynamic(),
   );
 }

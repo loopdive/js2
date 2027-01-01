@@ -53,11 +53,21 @@ describe.each(["standalone", "linear"] as const)("private fixed argument reads o
   it("keeps the original frame when a call observes the arguments object", async () => {
     await check(
       `function fold(){
+      const a=[arguments];
+      let s=0;for(let i=0;i<arguments.length;i++)s+=Number(a[0][i]);
+      return s;
+    } export function run(){return fold(4,7)}`,
+      false,
+    );
+  });
+  it("(#10811) reads the arguments through another name", async () => {
+    await check(
+      `function fold(){
       const a=arguments;
       let s=0;for(let i=0;i<arguments.length;i++)s+=Number(a[i]);
       return s;
     } export function run(){return fold(4,7)}`,
-      false,
+      true,
     );
   });
   it("keeps the original calling convention in a compact build", async () => {
