@@ -74,3 +74,17 @@ The first figure of each run on WasmGC includes the time in which V8 compiles th
 
 Left open: a program that is linked with a library compiled before (`--library-link static`, or `--native -O0 --cache-dir`, and only if
 it needs one, for instance to print an object) is as slow as before. The library's hash function is compiled before the program's structs are known. Its structs still have the field. Arrays as keys were never structs, so they were fast before.
+
+### Could the rule be more general?
+
+The general rule would be that every struct has `[[Identity]]`, with no question to the object flow. Measured on 2027-01-01 on this branch
+(`areKeys: true`) with `check:speed` against its merge base, three runs on WasmGC:
+
+| program | time with the field in every struct |
+| --- | --- |
+| splay | 1.07 to 1.10 times as long |
+| raytrace | 1.01 to 1.03 times as long |
+| acorn (both backends), crypto, richards, deltablue, navier-stokes | no measurable loss (one run) |
+
+Programs that make many small objects would pay for lookups that they never do, so the question stays. It is one fact for all kinds of
+structs and all keyed collections, not one per case.
