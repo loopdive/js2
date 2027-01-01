@@ -123,6 +123,7 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly plainPrototype: FuncHandle;
   readonly quotedKey: FuncHandle;
   readonly memberName: FuncHandle;
+  readonly close: FuncHandle;
   /** An array with one place, for the buffer of the last text. */
   readonly keptRoom: { readonly type: TypeHandle; readonly global: number };
   /** What is known of an object's table, and the writer that uses it (`json-known-tables.ts`). */
@@ -331,7 +332,7 @@ export const memberValue = (
 ];
 
 /** `[] -> [i32]`: the end of an object whose next member would come after the unit in `separator`. */
-export const closeObject = (d: JsonPlainOperands, out: number, separator: number): NeutralInstr[] => [
+const closeObject = (d: JsonPlainOperands, out: number, separator: number): NeutralInstr[] => [
   ...equals(separator, OPEN),
   ifEmpty(units(d, out, "{}"), units(d, out, "}")),
   n(WRITTEN),
@@ -407,10 +408,11 @@ const isExotic = (d: JsonPlainOperands, object: number, plain = INTEGRITY): Neut
 
 const endWhere = (test: readonly NeutralInstr[]): NeutralInstr[] => [...test, ifEmpty(answer(NOT_PLAIN))];
 
-const entryField = (d: JsonPlainOperands, entry: number, field: keyof typeof PROP_ENTRY_FIELD): NeutralInstr[] => [
-  get(entry),
-  recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD[field]),
-];
+export const entryField = (
+  d: JsonPlainOperands,
+  entry: number,
+  field: keyof typeof PROP_ENTRY_FIELD,
+): NeutralInstr[] => [get(entry), recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD[field])];
 
 /**
  * The names of the object `object` in the order they came: `open` makes the places `base` to `top` of the order empty and

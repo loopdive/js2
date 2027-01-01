@@ -27,6 +27,7 @@ import {
 import {
   buildJsonKnownObject,
   buildJsonKnownTable,
+  buildJsonLearnTable,
   createJsonMemberType,
   createJsonTablesType,
   createJsonTableType,
@@ -67,7 +68,7 @@ export function reserveJsonPlainWriter(
     tx.reserveGlobal(key + name, key + name, nullableRef(type.typeIndex), true);
   const globals = {
     kept: global("kept-tables", tables),
-    missed: global("missed-tables", order),
+    misses: global("table-misses", order),
     room: global("kept-room", room),
   };
   const out = nullableRef(output.typeIndex);
@@ -89,6 +90,7 @@ export function reserveJsonPlainWriter(
     object: fn("object", [out, ANYREF, I32], [I32]),
     plainPrototype: fn("plain-prototype", [out, object], [I32]),
     knownTable: fn("known-table", [object], [nullableRef(table.typeIndex)]),
+    learnTable: fn("learn-table", [object], [nullableRef(table.typeIndex)]),
     knownObject: fn("known-object", [out, object, nullableRef(table.typeIndex), I32], [I32]),
     close: fn("close", [out, I32], [I32]),
     quotedKey: fn("quoted-key", [ANYREF], [name]),
@@ -154,15 +156,17 @@ export function fillJsonPlainWriter(
     table: known.table.typeIndex,
     tables: known.tables.typeIndex,
     kept: tx.physicalIndex(globals.kept),
-    missed: tx.physicalIndex(globals.missed),
+    misses: tx.physicalIndex(globals.misses),
+    learn: handles.learnTable,
   };
   tx.fillGlobal(globals.kept, noKeptTables(tables.tables));
-  tx.fillGlobal(globals.missed, noKeptTables(d.order));
+  tx.fillGlobal(globals.misses, noKeptTables(d.order));
   tx.fillGlobal(globals.room, [
     { op: "i32.const", value: 1 },
     { op: "sequence.new_default", type: room.typeIndex },
   ]);
   tx.fillFunction(functions.knownTable, buildJsonKnownTable(d, tables));
+  tx.fillFunction(functions.learnTable, buildJsonLearnTable(d, tables));
   tx.fillFunction(functions.knownObject, buildJsonKnownObject(d, tables));
   tx.fillFunction(functions.text, buildJsonPlainText(d));
   tx.fillFunction(functions.room, buildJsonRoom(d));

@@ -4,11 +4,12 @@
  * plain data (`json-plain-bodies.ts`) keeps what it learned about such a table, its members in their order with their
  * quoted names, and writes the next object from that. It keeps no value of an object, only keys.
  */
-import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   block,
+  blockLoop,
   counterLoopInstrs,
   eqz,
   globalGet,
@@ -27,16 +28,20 @@ import {
   recordGet,
 } from "./emit-idioms.js";
 import type { JsonWriterDefinition as Definition } from "./json-output-bodies.js";
-import { closeObject, type JsonPlainOperands, limitText, memberValue, OPEN } from "./json-plain-bodies.js";
+import { entryField, type JsonPlainOperands, limitText, memberValue, OPEN } from "./json-plain-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
-import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
+import { HASHED_STRING_HASH_FIELD, NATIVE_STR_FIELD_DATA } from "./string-layouts.js";
 
 /** So many tables are kept, a power of two. Each has its place by the hash of a key and its two sizes. */
 const KEPT_TABLES = 64;
 /** Objects with more members are rarely built alike. */
 const LARGEST_TABLE = 32;
+/** So many objects that a place does not know come between two that it learns, a power of two. */
+const MISSES_PER_TABLE = 256;
+/** A key that shares the units of a larger text is not kept. */
+const LARGEST_KEY_DATA = 1024;
 
 const MEMBER = { key: 0, name: 1, place: 2 } as const;
 
@@ -45,9 +50,11 @@ export interface JsonKnownTables {
   readonly member: TypeHandle;
   readonly table: TypeHandle;
   readonly tables: TypeHandle;
-  /** The globals with the kept tables and, for each, the hash of the last object that it was not for. */
+  /** The globals with the kept tables and, for each, how many objects it was not for. */
   readonly kept: number;
-  readonly missed: number;
+  readonly misses: number;
+  /** {@link buildJsonLearnTable}. */
+  readonly learn: FuncHandle;
 }
 
 export const createJsonMemberType = (nativeStrTypeIdx: TypeHandle): TypeDef => ({
@@ -67,29 +74,31 @@ export const createJsonTablesType = (table: TypeHandle): TypeDef => ({
   ...arrayOf("$JsonTables", table),
   role: "cache",
 });
-/** The empty array of kept tables, or that of the hashes. */
+/** The empty array of kept tables, or that of their misses. */
 export const noKeptTables = (type: TypeHandle): NeutralInstr[] => [
   n(KEPT_TABLES),
   { op: "sequence.new_default", type },
 ];
 
-const call = (funcIdx: number): NeutralInstr => ({ op: "call", funcIdx });
+const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 const ret = { op: "return" } as const;
 
 /** The entry in local `entry` is an enumerable data property: `[] -> [i32]`. */
 const isPlainEntry = (d: JsonPlainOperands, entry: number): NeutralInstr[] => [
-  get(entry),
-  recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD.flags),
+  ...entryField(d, entry, "flags"),
   n(flags.enumerable | flags.accessor | flags.moduleBinding | flags.tombstone),
   { op: "i32.and" },
   n(flags.enumerable),
   { op: "i32.eq" },
 ];
+const objectField = (d: JsonPlainOperands, object: number, field: keyof typeof OBJECT_FIELD): NeutralInstr[] => [
+  get(object),
+  recordGet(d.objectTypeIdx, OBJECT_FIELD[field]),
+];
 
 /**
- * `(object) -> table or null`: the members of the object's table, kept or learned now. Null where the writer has to look
- * at each entry itself: many members, a deleted one, a key that {@link JsonPlainOperands.quotedKey} refuses, or a property
- * that is no enumerable data property.
+ * `(object) -> table or null`: the members of the object's table, if it is a kept one or is learned now. Null where the
+ * writer has to look at each entry itself.
  */
 export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables): Definition {
   const object = 0;
@@ -98,17 +107,15 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
     table: { name: "table", type: nullableRef(known.table) },
     entry: { name: "entry", type: nullableRef(d.entryTypeIdx) },
     member: { name: "member", type: nullableRef(known.member) },
-    name: { name: "name", type: nullableRef(d.strings.nativeStrTypeIdx) },
     count: i32Local("count"),
     capacity: i32Local("capacity"),
     cursor: i32Local("cursor"),
-    hash: i32Local("hash"),
+    slot: i32Local("slot"),
+    misses: i32Local("misses"),
   });
-  const slot: NeutralInstr[] = [get(at.hash), n(KEPT_TABLES - 1), { op: "i32.and" }];
-  const objectField = (field: number): NeutralInstr[] => [get(object), recordGet(d.objectTypeIdx, field)];
-  const entryField = (field: number): NeutralInstr[] => [get(at.entry), recordGet(d.entryTypeIdx, field)];
-  const memberField = (field: number): NeutralInstr[] => [get(at.member), recordGet(known.member, field)];
   const none: NeutralInstr[] = [objectNull(known.table), ret];
+  const memberField = (field: number): NeutralInstr[] => [get(at.member), recordGet(known.member, field)];
+  const keptAt = (global: number): NeutralInstr[] => [globalGet(global), get(at.slot)];
   const entryAt = (place: readonly NeutralInstr[]): NeutralInstr[] => [
     get(at.map),
     ...place,
@@ -116,17 +123,18 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
     tee(at.entry),
     { op: "object.is_null" },
   ];
-  const isLearned = block([
+  /** Returns the kept table if it is the object's, with every key at the same place and age. */
+  const answerKept = block([
     get(at.table),
     { op: "object.is_null" },
     miss,
-    n(0),
-    set(at.cursor),
     get(at.table),
     { op: "sequence.length" },
     get(at.count),
     { op: "i32.ne" },
     miss,
+    n(0),
+    set(at.cursor),
     ...counterLoopInstrs<NeutralInstr>({
       i: at.cursor,
       bound: [get(at.count)],
@@ -141,10 +149,10 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
         { op: "br_if", depth: 2 },
         ...entryAt(memberField(MEMBER.place)),
         { op: "br_if", depth: 2 },
-        ...entryField(PROP_ENTRY_FIELD.key),
+        ...entryField(d, at.entry, "key"),
         ...memberField(MEMBER.key),
         { op: "object.same" },
-        ...entryField(PROP_ENTRY_FIELD.seq),
+        ...entryField(d, at.entry, "seq"),
         get(at.cursor),
         { op: "i32.eq" },
         { op: "i32.and" },
@@ -160,93 +168,125 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
   return {
     locals,
     body: [
-      ...objectField(OBJECT_FIELD.count),
+      // Without a member, with many or with one that was deleted. 0 - 1 is large without its sign.
+      ...objectField(d, object, "count"),
       tee(at.count),
       n(1),
       { op: "i32.sub" },
       n(LARGEST_TABLE),
       { op: "i32.ge_u" },
-      ...objectField(OBJECT_FIELD.nextSeq),
+      ...objectField(d, object, "nextSeq"),
       get(at.count),
       { op: "i32.ne" },
       { op: "i32.or" },
-      ...objectField(OBJECT_FIELD.tombstones),
+      ...objectField(d, object, "tombstones"),
       { op: "i32.or" },
       ifEmpty(none),
-      ...objectField(OBJECT_FIELD.props),
+      ...objectField(d, object, "props"),
       tee(at.map),
       { op: "sequence.length" },
       set(at.capacity),
       // The first entry of the table. There is one.
       n(-1),
       set(at.cursor),
-      {
-        op: "loop",
-        blockType: { kind: "empty" },
-        body: [...entryAt([get(at.cursor), n(1), { op: "i32.add" }, tee(at.cursor)]), { op: "br_if", depth: 0 }],
-      },
-      ...entryField(PROP_ENTRY_FIELD.key),
+      blockLoop<NeutralInstr>([
+        ...entryAt([get(at.cursor), n(1), { op: "i32.add" }, tee(at.cursor)]),
+        { op: "br_if", depth: 0 },
+      ]),
+      ...entryField(d, at.entry, "key"),
       objectIs(d.strings.hashedStrTypeIdx),
       eqz,
       ifEmpty(none),
-      ...entryField(PROP_ENTRY_FIELD.key),
+      ...entryField(d, at.entry, "key"),
       objectAs(d.strings.hashedStrTypeIdx),
       recordGet(d.strings.hashedStrTypeIdx, HASHED_STRING_HASH_FIELD),
       get(at.count),
       { op: "i32.add" },
       get(at.capacity),
       { op: "i32.xor" },
-      set(at.hash),
-      globalGet(known.kept),
-      ...slot,
+      n(KEPT_TABLES - 1),
+      { op: "i32.and" },
+      set(at.slot),
+      ...keptAt(known.kept),
       { op: "sequence.get", type: known.tables },
       set(at.table),
-      isLearned,
-      // Only the second object pays for what the third one saves. Objects with names of their own never do.
-      globalGet(known.missed),
-      ...slot,
+      answerKept,
+      // Objects that share a place, and those with names of their own, must not pay for a new table each time.
+      ...keptAt(known.misses),
+      ...keptAt(known.misses),
       { op: "sequence.get", type: d.order },
-      get(at.hash),
-      { op: "i32.ne" },
-      ifEmpty<NeutralInstr>([
-        globalGet(known.missed),
-        ...slot,
-        get(at.hash),
-        { op: "sequence.set", type: d.order },
-        ...none,
-      ]),
-      get(at.count),
+      tee(at.misses),
+      n(1),
+      { op: "i32.add" },
+      n(MISSES_PER_TABLE - 1),
+      { op: "i32.and" },
+      { op: "sequence.set", type: d.order },
+      get(at.misses),
+      ifEmpty(none),
+      get(object),
+      call(known.learn),
+      tee(at.table),
+      { op: "object.is_null" },
+      ifEmpty(none),
+      ...keptAt(known.kept),
+      get(at.table),
+      { op: "sequence.set", type: known.tables },
+      get(at.table),
+    ],
+  };
+}
+
+/**
+ * `(object) -> table or null`: the members of a table without deleted ones. Null where one is no enumerable data property
+ * or has a key that {@link JsonPlainOperands.quotedKey} refuses or that is cut out of a large text, which it would keep.
+ */
+export function buildJsonLearnTable(d: JsonPlainOperands, known: JsonKnownTables): Definition {
+  const object = 0;
+  const { hashedStrTypeIdx: keyType, nativeStrTypeIdx } = d.strings;
+  const { at, locals } = localSlotTable(1, {
+    map: { name: "map", type: nullableRef(d.mapTypeIdx) },
+    table: { name: "table", type: nullableRef(known.table) },
+    entry: { name: "entry", type: nullableRef(d.entryTypeIdx) },
+    name: { name: "name", type: nullableRef(nativeStrTypeIdx) },
+    capacity: i32Local("capacity"),
+    cursor: i32Local("cursor"),
+  });
+  const noneIf = (test: readonly NeutralInstr[]): NeutralInstr[] => [...test, ifEmpty([objectNull(known.table), ret])];
+  const key = entryField(d, at.entry, "key");
+  return {
+    locals,
+    body: [
+      ...objectField(d, object, "props"),
+      tee(at.map),
+      { op: "sequence.length" },
+      set(at.capacity),
+      ...objectField(d, object, "count"),
       { op: "sequence.new_default", type: known.table },
       set(at.table),
       ...scanLivePropertyEntries(
         { propMapTypeIdx: d.mapTypeIdx, propEntryTypeIdx: d.entryTypeIdx, tombstoneFlag: flags.tombstone },
         at,
         [
-          ...isPlainEntry(d, at.entry),
-          ...entryField(PROP_ENTRY_FIELD.seq),
-          get(at.count),
-          { op: "i32.lt_u" },
-          { op: "i32.and" },
-          eqz,
-          ifEmpty(none),
-          ...entryField(PROP_ENTRY_FIELD.key),
-          call(d.quotedKey),
-          tee(at.name),
-          { op: "object.is_null" },
-          ifEmpty(none),
+          ...noneIf([...isPlainEntry(d, at.entry), eqz]),
+          ...noneIf([...key, objectIs(keyType), eqz]),
+          ...noneIf([
+            ...key,
+            objectAs(keyType),
+            recordGet(keyType, NATIVE_STR_FIELD_DATA),
+            { op: "sequence.length" },
+            n(LARGEST_KEY_DATA),
+            { op: "i32.gt_u" },
+          ]),
+          ...noneIf([...key, call(d.quotedKey), tee(at.name), { op: "object.is_null" }]),
           get(at.table),
-          ...entryField(PROP_ENTRY_FIELD.seq),
-          ...entryField(PROP_ENTRY_FIELD.key),
+          ...entryField(d, at.entry, "seq"),
+          ...key,
           get(at.name),
           get(at.cursor),
           { op: "record.new", type: known.member },
           { op: "sequence.set", type: known.table },
         ],
       ),
-      globalGet(known.kept),
-      ...slot,
-      get(at.table),
-      { op: "sequence.set", type: known.tables },
       get(at.table),
     ],
   };
@@ -294,7 +334,9 @@ export function buildJsonKnownObject(d: JsonPlainOperands, known: JsonKnownTable
           ]),
         ],
       }),
-      ...closeObject(d, out, at.separator),
+      get(out),
+      get(at.separator),
+      call(d.close),
     ],
   };
 }

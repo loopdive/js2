@@ -4,7 +4,7 @@ import { describe, it } from "vitest";
 import { JSON_PUT, writesAsNode } from "./helpers/json-writer-agreement.js";
 
 const many = (count: number) => Array.from({ length: count }, (_, i) => `n${i}: ${i}`).join(", ");
-// An object is written from a kept table from the third time on.
+// An object is written from a kept table from the second time on.
 const LITERALS = `${JSON_PUT}
   var forms = [
     function () { return { x: 1, y: "a", z: null }; },
@@ -50,6 +50,15 @@ const LITERALS = `${JSON_PUT}
     if (i % 10 === 0) { kept.push(text); expected.push(text + "!"); }
     out += text + ";";
   }
+  // Two forms that share a place, until the other one takes it.
+  for (var i = 0; i < 1200; i++) {
+    var o = { id: i };
+    if (i % 3) o.left = 1; else o.right = 2;
+    out += JSON.stringify(o) + ";";
+  }
+  // Keys that are cut out of a large text.
+  var source = "abcdefgh".repeat(400);
+  for (var i = 0; i < 20; i++) { var o = {}; o[source.slice(i % 4, 5)] = i; o.x = 1; out += JSON.stringify(o) + ";"; }
   // A text stays what it was when the next one is written.
   out += kept.every((text, i) => text + "!" === expected[i]);
   var large = [];
