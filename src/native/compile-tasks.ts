@@ -7,9 +7,7 @@ import { llvmObjectStore, objectHash, type NativeObjectStore } from "./llvm-obje
 import { clangFailure, NativeBuildError, type ClangTool, type LlvmObjects } from "./clang.js";
 import type { ObjectTask } from "./object-store.js";
 
-interface Task extends Pick<ObjectTask, "args"> {
-  save?(): void;
-}
+type Task = { args: string[]; save?(): void };
 
 function compile(compiler: string, args: string[]) {
   return new Promise<void>((resolve, reject) => {
@@ -55,7 +53,12 @@ export function llvmTask(cache: LlvmObjects, source: string, variant: string, ke
 }
 
 export type ProfileObjects = (paths: readonly string[]) => void | Promise<void>;
-type Stage = { capture?: ProfileObjects; objects?: NativeObjectStore };
+type Stage = {
+  phase: "generate" | "control" | "profile-use";
+  names?: string[];
+  capture?: ProfileObjects;
+  objects?: NativeObjectStore;
+};
 
 /** Preserve input order even when clang finishes out of order. Precompiled large bodies stay unchanged. */
 export function profileLinker(
@@ -68,17 +71,14 @@ export function profileLinker(
   const object = (path: string) => (path.endsWith(".o") ? path : path + ".o");
   const sources = files.filter((path) => !path.endsWith(".o"));
   const objects = files.map(object);
-  return async (output: string, extra: string[], { capture, objects: store }: Stage = {}) => {
-    const options = [...flags, ...extra, "-c"];
+  return async (output: string, extra: string[], { phase, names = [], capture, objects: store }: Stage) => {
+    const options = [...flags, ...names, ...extra, "-c"];
     const cache = store && llvmObjectStore(store, { ...chosen, flags: options });
-    const tasks: Task[] = [];
-    for (const source of sources) {
-      if (cache && source.endsWith(".ll")) {
-        // Hash the file after the training callback. Keep only the digest while jobs wait.
-        const task = llvmTask(cache, source, "control:" + basename(source), objectHash(readFileSync(source)));
-        if (task) tasks.push(task);
-      } else tasks.push({ args: [...options, source, "-o", object(source)] });
-    }
+    const tasks = sources.flatMap<Task>((source) => {
+      if (!cache || !source.endsWith(".ll")) return { args: [...options, source, "-o", object(source)] };
+      // Hash each stage's actual input. The training callback may have changed a file.
+      return llvmTask(cache, source, phase + ":" + basename(source), objectHash(readFileSync(source))) ?? [];
+    });
     await compileTasks(chosen.compiler, tasks, jobs);
     link(objects, output, extra);
     if (capture) await capture(sources.filter((source) => source.endsWith(".ll")).map(object));

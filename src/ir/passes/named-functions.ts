@@ -3,7 +3,7 @@
 import { functionContents } from "../analysis/function-contents.js";
 import { throughCarriers } from "../analysis/value-calls.js";
 import type { IrFunction, IrInstr, IrInstrClosureNew, IrValueId } from "../core/nodes.js";
-import { ClosureUses, declarationsAtEntry, preparesDeclarations } from "./closure-uses.js";
+import { ClosureUses, declarationsAtEntry, preparesDeclarations, type OriginOf } from "./closure-uses.js";
 
 type FunctionsRead = ReadonlyMap<IrValueId, IrInstrClosureNew>;
 
@@ -11,9 +11,10 @@ type FunctionsRead = ReadonlyMap<IrValueId, IrInstrClosureNew>;
 export function namedFunctions(
   functions: readonly IrFunction[],
   exported: ReadonlySet<string>,
+  originOf: OriginOf,
 ): (fn: IrFunction) => FunctionsRead {
   const globals = functionsInGlobals(functions, exported);
-  const locals = functionsInCells(functions);
+  const locals = functionsInCells(functions, originOf);
   return (fn) => {
     const read = new Map(locals.get(fn));
     for (const { result, target } of functionContents(fn).ofKind("global.get")) {
@@ -24,12 +25,15 @@ export function namedFunctions(
   };
 }
 
-function functionsInCells(functions: readonly IrFunction[]): ReadonlyMap<IrFunction, FunctionsRead> {
+function functionsInCells(
+  functions: readonly IrFunction[],
+  originOf: OriginOf,
+): ReadonlyMap<IrFunction, FunctionsRead> {
   const read = new Map<IrFunction, Map<IrValueId, IrInstrClosureNew>>();
   let uses: ClosureUses | undefined;
   for (const owner of functions)
     for (const declaration of declarationsAtEntry(owner)) {
-      uses ??= new ClosureUses(functions);
+      uses ??= new ClosureUses(functions, originOf);
       for (const [fn, values] of uses.inspect(owner, declaration)?.reads ?? []) {
         const known = read.get(fn) ?? new Map<IrValueId, IrInstrClosureNew>();
         read.set(fn, known);

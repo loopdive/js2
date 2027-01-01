@@ -4,6 +4,7 @@ import type { TypedAST } from "../checker/index.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Instr, ValType, WasmModule } from "../ir/types.js";
+import { changeBody } from "../wasm/physical/stored-body.js";
 import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import { isValueBridgeName, TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
 import {
@@ -267,7 +268,7 @@ function widenNonDefaultableTypes(mod: WasmModule): void {
       local.type = widenValType(local.type);
     }
     // Widen block types (if/block/loop/try) in instruction bodies
-    widenBlockTypesInBody(func.body, widenValType, visitedInstructionBodies);
+    changeBody(func, (body) => widenBlockTypesInBody(body, widenValType, visitedInstructionBodies));
   }
 
   // Widen global types

@@ -4,6 +4,7 @@ import { HASH_DATA } from "../../../stdlib/generated/python-hash.js";
 import { standaloneKernel } from "./standard/standalone-kernel.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { storedHash } from "./dicts.js";
 import { rangeKey } from "./ranges.js";
 import { binary64 } from "./arithmetic.js";
 import { raise } from "./errors.js";
@@ -27,7 +28,7 @@ export function hashMethod(run: Evaluator, owner: string): Value {
       if (values.length !== 1 || keywords.size) return raise("TypeError", "__hash__() takes one argument", at);
       const self = values[0]!;
       if (owner === "object") return run.identities.id(self, at);
-      const value = self.kind === "instance" ? (self.scalarValue ?? self) : self;
+      const value = self.kind === "instance" ? (self.scalarValue ?? self.container ?? self) : self;
       if (typeName(value) !== owner && !(owner === "int" && value.kind === "bool"))
         return raise("TypeError", "descriptor '__hash__' requires a '" + owner + "' object", at);
       return int(pythonHash(run, value, at));
@@ -104,6 +105,7 @@ export function pythonHash(run: Evaluator, value: Value, at: Node): number {
     }
     if (value.scalarValue) value = value.scalarValue;
     else if (value.tupleValue) value = value.tupleValue;
+    else if (value.container?.kind === "frozenset") value = value.container;
     else if (!value.container && !value.type.find("__eq__")) return identity();
   }
   switch (value.kind) {
@@ -119,6 +121,18 @@ export function pythonHash(run: Evaluator, value: Value, at: Node): number {
         Int32Array.from(items, (item) => pythonHash(run, item, at)),
         value.kind,
       );
+    }
+    case "frozenset": {
+      // CPython Objects/setobject.c, frozenset_hash_impl, on WASI32.
+      // Only occupied slots participate. Reuse user hashes from insertion.
+      let bits = Math.imul(value.cells.size + 1, 1927868237);
+      for (const name of value.cells.keys()) {
+        const h = storedHash(name) ?? pythonHash(run, value.keyOf(name), at);
+        bits ^= Math.imul(h ^ 89869747 ^ (h << 16), 3644798167);
+      }
+      bits ^= (bits >>> 11) ^ (bits >>> 25);
+      const result = (Math.imul(bits, 69069) + 907133923) | 0;
+      return result === -1 ? 590923713 : result;
     }
     case "class":
     case "function":

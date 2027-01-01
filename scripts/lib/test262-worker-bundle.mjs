@@ -3,6 +3,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { isInSources } from "./workspace-packages.mjs";
 
 /** How esbuild makes a script of the package from one of `scripts/`. */
 export const PACKAGE_SCRIPT = {
@@ -30,7 +31,7 @@ const SHARED_CONTRACTS = "src/shared/contracts/";
 
 /** The worker loads the compiler from the package's own test262-compiler.js, and never carries a copy of it. */
 function assertNoBundledCompiler(inputs, outfile) {
-  const leaked = inputs.filter((input) => input.startsWith("src/") && !input.startsWith(SHARED_CONTRACTS));
+  const leaked = inputs.filter((input) => isInSources(input) && !input.startsWith(SHARED_CONTRACTS));
   if (leaked.length > 0) {
     throw new Error(
       `${outfile} bundles ${leaked.length} compiler source module(s) (e.g. ${leaked.slice(0, 3).join(", ")}); ` +

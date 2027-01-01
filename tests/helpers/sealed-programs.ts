@@ -11,6 +11,7 @@ import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
 import { holdsInstances } from "../../src/ir/analysis/object-flow/array-forms.js";
+import { constructionOf } from "../../src/ir/classes/constructed-instances.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
@@ -93,7 +94,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       tests.set(node.getText(), (tests.get(node.getText()) ?? new Set()).add(known));
     }
   structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
-  structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
+  structs.makers = [...real.constructions]
+    .filter(([, { callable }]) => callable)
+    .map(([node]) => constructionOf(node as ts.Expression).getText());
   const idle = [...real.bodies.keys()].flatMap(({ fn, isApart }) =>
     !isApart && real.hasIdleObject(fn) ? [nameOf(fn)] : [],
   );
@@ -309,3 +312,13 @@ var out = [];
 function t(f) { try { out.push(String(f())); } catch (e) { out.push(e instanceof TypeError ? "TypeError" : "other"); } }
 function id(v) { return v; }
 `;
+
+/** The program answers as in the JS engine, whatever structs it has. */
+export const agrees = async (source: string): Promise<void> => {
+  for (const target of ["standalone", "linear"])
+    expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
+};
+
+/** Runs the code, and gives what it passes to `see`. */
+export const programOf = (code: string): string =>
+  `var out = []; function see(v) { out.push(String(v)); } ${code} function test() { return out.join(); }`;

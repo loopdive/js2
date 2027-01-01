@@ -30,6 +30,7 @@ import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
 import { MEMORY_OPERATIONS, type MemoryOperation, NUMERIC_OPERATIONS, type Operation } from "./numeric-operations.js";
 import { given, received } from "./handed-arguments.js";
 import { resultType } from "./signature-text.js";
+import { type StackCheck, stackCheckBody } from "./stack-check.js";
 import type { StableGlobalNames } from "./stable-names.js";
 import {
   LANE_OPERATIONS,
@@ -42,6 +43,7 @@ import {
 /** What a function has to know about the module around it. */
 export interface ModuleNames {
   readonly walks?: GlobalWalks;
+  readonly stackCheck?: StackCheck;
   readonly module: NativeModule;
   readonly inlineSites: ReadonlySet<number> | undefined;
   readonly machine: Machine;
@@ -90,6 +92,10 @@ interface Label {
   fork?: { readonly line: number; readonly from: string; readonly condition: string; readonly usually: Usually };
 }
 
+/** A call of a function that takes and answers nothing. */
+export const plainCall = ({ convention, functionName, module }: ModuleNames, index: number): string =>
+  `call ${convention(module.functionTypes[index]!)} void ${functionName(index)}()`;
+
 export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): LlvmFunction {
   return new FunctionTranslation(names, index, fn).translate();
 }
@@ -136,7 +142,12 @@ class FunctionTranslation {
   }
 
   translate(): LlvmFunction {
+    const check = this.#names.stackCheck;
     const { params, results } = this.#signature;
+    const parameters = received(this.#signature, this.#machine.handed);
+    const type = resultType(this.#signature);
+    const head = `${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters.text})`;
+    if (check?.deeper === this.#index) return { head, body: stackCheckBody(plainCall(this.#names, check.overflow)) };
     this.#labels.push({
       kind: "function",
       name: "end",
@@ -153,7 +164,6 @@ class FunctionTranslation {
       if (this.#slots.has(local))
         this.#lines[line] = `  store ${LLVM_TYPES[this.#localTypes[local]!]} ${value}, ptr %v${local}`;
     }
-    const parameters = received(this.#signature, this.#machine.handed);
     const locals = [...this.#slots].flatMap((i) => {
       const type = LLVM_TYPES[this.#localTypes[i]!];
       return [`  %v${i} = alloca ${type}`, `  store ${type} ${initial(i)}, ptr %v${i}`];
@@ -166,13 +176,9 @@ class FunctionTranslation {
       `${trapLabel(reason)}:`,
       ...trap(reason).map((line) => `  ${line}`),
     ]);
-    const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
     const body = [...parameters.lines, ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops];
-    return {
-      head: `${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters.text})`,
-      body: ["entry:", ...body].join("\n"),
-    };
+    return { head, body: ["entry:", ...body].join("\n") };
   }
 
   #global(index: number): Cell {
@@ -659,6 +665,10 @@ class FunctionTranslation {
       case OP.global_get: {
         const index = this.#code.u32();
         const { type } = module.globals[index]!;
+        if (index === this.#names.stackCheck?.level) {
+          this.#push(type, "0");
+          return;
+        }
         const walk = this.#names.walks?.read(this.#names, this.#index, this.#code, index);
         if (walk) this.#emit(walk);
         else
@@ -667,7 +677,9 @@ class FunctionTranslation {
       }
       case OP.global_set: {
         const index = this.#code.u32();
-        this.#emit(this.#machine.write(this.#global(index), module.globals[index]!.type, this.#pop()));
+        const value = this.#pop();
+        if (index !== this.#names.stackCheck?.level)
+          this.#emit(this.#machine.write(this.#global(index), module.globals[index]!.type, value));
         return;
       }
       case OP.table_get:
@@ -773,10 +785,13 @@ class FunctionTranslation {
   #address({ memory, offset }: Place, address: string): string {
     return this.#machine.address(this.#writer, memory, offset, address);
   }
+  #isShared({ memory }: Place): boolean | undefined {
+    return this.#names.module.memories[memory]!.shared;
+  }
   /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
    * even when it is unaligned and the Wasm instruction does not request atomic ordering. */
   #memoryOperand(place: Place, address: string, value: string): string {
-    const qualifier = this.#names.module.memories[place.memory]!.shared ? "volatile " : "";
+    const qualifier = this.#isShared(place) ? "volatile " : "";
     const at = this.#address(place, address);
     return `${qualifier}${value}, ptr ${at}, align 1${this.#names.aliases(place.memory)}`;
   }
@@ -789,6 +804,12 @@ class FunctionTranslation {
   #access({ type, stored, extend, store }: MemoryOperation): void {
     const place = this.#place();
     const whole = LLVM_TYPES[type];
+    if (!store && this.#code.peek() === OP.drop && !this.#isShared(place)) {
+      // Nobody asks for the value, so the load is there to have it at hand later (`compactor.ts`).
+      this.#code.byte();
+      this.#emit(`call void @llvm.prefetch.p0(ptr ${this.#address(place, this.#pop())}, i32 0, i32 3, i32 1)`);
+      return;
+    }
     if (!store) {
       const value = this.#load(stored ?? whole, place, this.#pop());
       stored ? this.#pushNew(type, `${extend} ${stored} ${value} to ${whole}`) : this.#push(type, value);

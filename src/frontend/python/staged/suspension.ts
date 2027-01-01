@@ -59,6 +59,8 @@ export class Machine {
   private count = 0;
   private refused?: PythonCompileError;
   private handled: Raised[] = [];
+  /** Bound exit methods on the suspended frame's value stack. */
+  readonly exits: Value[] = [];
   bareYield?: Node;
   running = false;
   finished = false;
@@ -151,12 +153,7 @@ export class Machine {
         e instanceof Raised &&
         (e.exception === "StopIteration" || (e.exception === "StopAsyncIteration" && flavor === "async_generator"))
       )
-        throw chained(
-          run,
-          new Raised("RuntimeError", flavor.replace("_", " ") + " raised " + e.exception, at),
-          e,
-          true,
-        );
+        throw chained(run, new Raised("RuntimeError", flavor.replace("_", " ") + " raised " + e.exception, at), e);
       throw e;
     } finally {
       this.handled = run.handled.splice(base);
@@ -320,15 +317,13 @@ export function suspensionAttribute(machine: Machine, self: Value, name: string)
   };
 }
 
-export function chained(run: Evaluator, error: Raised, cause: Raised, explicit = false): Raised {
+export function chained(run: Evaluator, error: Raised, cause: Raised): Raised {
   const current = exceptionOf(run, error);
   const prior = exceptionOf(run, cause);
   if (current !== prior) {
     linkContext(run, current, prior);
-    if (explicit) {
-      run.heap.set(current.cells, "__cause__", prior);
-      run.heap.set(current.cells, "__suppress_context__", bool(true));
-    }
+    run.heap.set(current.cells, "__cause__", prior);
+    run.heap.set(current.cells, "__suppress_context__", bool(true));
   }
-  return new Raised(error.exception, error.text, error.at, current, error.args, error.describe);
+  return error;
 }

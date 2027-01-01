@@ -12,6 +12,7 @@
  * Outside of every `try` the level is 0 and nothing is counted: there an overflow ends the program either way.
  */
 import { guardedCycles } from "../../shared/contracts/guarded-cycles.js";
+import { STACK_DEEPER } from "../../shared/contracts/stack-depth-abi.js";
 import {
   atPosition,
   type BlockType,
@@ -35,6 +36,8 @@ import {
 } from "./call-targets.js";
 import { countingPlaces } from "./counting-places.js";
 import { frameSizes } from "./frame-size.js";
+import { StoredBodies } from "./stored-bodies.js";
+import { headOf, isStored, lookAtBody } from "./stored-body.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { importCount, physicalFunctionType } from "./validate-module.js";
@@ -63,12 +66,15 @@ export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): M {
   const calling: CallingProgram = { ...program, own };
   const calls = callsOf(calling);
-  const { recursive, guards } = guardedCycles(calls.all, triesOf(calling));
-  if (guards.size === 0) return program;
+  const tries = triesOf(calling);
+  const { recursive, leads } = guardedCycles(calls.all, tries);
+  if (!tries.some(leads)) return program;
   const imports = importCount(program, "func");
   const level = importCount(program, "global") + program.globals.length;
   const sizes = frameSizes(program);
   const { entries, atCall } = countingPlaces(recursive, calls, (index) => sizes[index - imports]!);
+  const isGuard = ({ body }: TryTable<NeutralInstr>) => leads(callsIn(calling, body));
+  const stored = new StoredBodies();
   const functions = program.functions.map((fn, position) => {
     if (!isOwn(calling, position)) return fn;
     const index = imports + position;
@@ -77,12 +83,14 @@ export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(
       const bytes = target === undefined ? undefined : atCall(index, target);
       return recursive.has(index) && callsLibrary(calling, instr) ? (bytes ?? 0) + LIBRARY_FRAMES : bytes;
     };
-    const depth: Depth = { level, deeper: imports + program.functions.length, guards, bytesAt };
+    const depth: Depth = { level, deeper: imports + program.functions.length, isGuard, bytesAt };
     const parameters = physicalFunctionType(program, fn.typeIdx);
-    return new CountedFunction(fn, parameters, depth).withDepth(entries.get(index));
+    const counted = new CountedFunction(fn, parameters, depth).withDepth(entries.get(index));
+    if (isStored(fn)) stored.add(counted);
+    return counted;
   });
   const deeper: WasmFunction<NeutralInstr> = {
-    name: "__stack_deeper",
+    name: STACK_DEEPER,
     typeIdx: indexPhysicalTypes(program.types).entries.length,
     locals: [{ name: "$own", type: I32 }],
     body: deeperBody(level, overflow, own ? LIMIT_ON_LIBRARY : LIMIT),
@@ -116,11 +124,11 @@ const deeperBody = (level: number, overflow: FuncHandle, limit: number): Neutral
 ];
 
 /** What each `try` runs. */
-function triesOf(program: CallingProgram): ReadonlyMap<TryTable<NeutralInstr>, ReadonlySet<number>> {
-  const tries = new Map<TryTable<NeutralInstr>, ReadonlySet<number>>();
-  for (const { body } of program.functions.filter((_, position) => isOwn(program, position)))
-    walkInstructionDag(body, (instr) => {
-      if (instr.op === "try_table") tries.set(instr, callsIn(program, instr.body));
+function triesOf(program: CallingProgram): readonly ReadonlySet<number>[] {
+  const tries: ReadonlySet<number>[] = [];
+  for (const fn of program.functions.filter((_, position) => isOwn(program, position)))
+    walkInstructionDag(lookAtBody(fn), (instr) => {
+      if (instr.op === "try_table") tries.push(callsIn(program, instr.body));
     });
   return tries;
 }
@@ -130,7 +138,8 @@ interface Depth {
   readonly level: number;
   /** The function that counts ({@link deeperBody}). */
   readonly deeper: number;
-  readonly guards: ReadonlySet<TryTable<NeutralInstr>>;
+  /** Whether a recursion can end in the handlers of a `try`. */
+  readonly isGuard: (instr: TryTable<NeutralInstr>) => boolean;
   /** The bytes that a call counts, if it does. */
   readonly bytesAt: (instr: NeutralInstr) => number | undefined;
 }
@@ -146,6 +155,7 @@ interface Label {
 
 class CountedFunction {
   private readonly locals: LocalDef[];
+  private readonly body: readonly NeutralInstr[];
   /** The local that keeps the level of the caller. */
   private own: number | undefined;
   /** The local that keeps the level around a call that counts. */
@@ -157,16 +167,17 @@ class CountedFunction {
     private readonly depth: Depth,
   ) {
     this.locals = [...fn.locals];
+    this.body = lookAtBody(fn);
   }
 
   withDepth(frame: number | undefined): WasmFunction<NeutralInstr> {
     const { fn, signature } = this;
     const end: Label = { tries: 0 };
-    const code = frame === undefined ? this.code(fn.body, [end], []) : this.entered(frame, end);
+    const code = frame === undefined ? this.code(this.body, [end], []) : this.entered(frame, end);
     if (this.locals.length === fn.locals.length) return fn;
     const whole = end.isTarget ? this.landing(end, { op: "block", blockType: resultOf(signature), body: code }) : code;
     const body = this.own === undefined ? whole : [...whole, ...this.write(this.own)];
-    return { ...fn, locals: this.locals, body };
+    return { ...headOf(fn), locals: this.locals, body };
   }
 
   /**
@@ -174,7 +185,7 @@ class CountedFunction {
    * finds that it is done, and `withoutFinishedSetups` knows it by that question.
    */
   private entered(frame: number, end: Label): NeutralInstr[] {
-    const { body } = this.fn;
+    const { body } = this;
     this.own = this.newLocal("own_level");
     const place = firstPosition(body);
     const enter = this.enter(this.own, frame).map((instr) => atPosition(instr, place));
@@ -232,7 +243,7 @@ class CountedFunction {
         case "br_table":
           return [...this.jumping(labels, tries, [...instr.targets, instr.defaultDepth]), instr];
         case "try_table":
-          if (this.depth.guards.has(instr)) return this.guarded(instr, labels, tries);
+          if (this.depth.isGuard(instr)) return this.guarded(instr, labels, tries);
       }
       const bytes = this.depth.bytesAt(instr);
       if (bytes !== undefined) return this.counted(instr, bytes);

@@ -1,12 +1,15 @@
 // #10223: files that the website loads were deleted, which stopped its publishing. The site itself builds for four minutes.
+import { globSync } from "node:fs";
 import { resolve } from "node:path";
 import { build, type Plugin } from "esbuild";
 import { expect, it } from "vitest";
 
 const WEBSITE = resolve(import.meta.dirname, "../website");
 
-/** Every script that Vite builds by itself: those of the pages and those of the workers. */
+/** Every script that the site loads by itself: those of the pages and those of the workers. */
 const SCRIPTS = [
+  // Vite copies these as they are, so its build does not notice a missing file (#10901).
+  ...globSync("public/{packages,demos}/**/{page,worker}.js", { cwd: WEBSITE }),
   "components/landing.js",
   "playground/main.ts",
   "playground/snippets.ts",

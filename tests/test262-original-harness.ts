@@ -252,6 +252,8 @@ const STRICT_SENSITIVE_IDENTIFIERS = new Set([
   "yield",
 ]);
 const STRICT_SENSITIVE_PROPERTIES = new Set(["caller", "callee", "arguments"]);
+/** Helpers that run the texts a test gives them, which differ in strict code: the test itself shows nothing of that. */
+const STRICT_SENSITIVE_INCLUDES = ["sm/non262-strict-shell.js", "sm/non262-expressions-shell.js"];
 const LEGACY_OCTAL_ESCAPE = /\\[0-9]/;
 const ASSIGNMENT_OPERATORS = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.EqualsToken,
@@ -351,6 +353,10 @@ export function findStrictSensitiveConstruct(body: string, harnessPrefix: string
     if (ts.isIdentifier(node)) {
       return STRICT_SENSITIVE_IDENTIFIERS.has(node.text) ? `identifier:${node.text}` : null;
     }
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      // The text is sloppy code in either, and a strict script around it needs another form of it.
+      return ts.isIdentifier(node.expression) && node.expression.text === "Function" ? "function-text" : null;
+    }
     if (ts.isPropertyAccessExpression(node)) {
       return STRICT_SENSITIVE_PROPERTIES.has(node.name.text) ? `property:${node.name.text}` : null;
     }
@@ -403,7 +409,7 @@ export function resolveStrictRerun(source: string, meta: HarnessMeta, harnessPre
     return { rerun: false, reason: "flagged" };
   }
   if (process.env.TEST262_STRICT_RERUN === "always") return { rerun: true };
-  if (meta.negative) return { rerun: true };
+  if (meta.negative || STRICT_SENSITIVE_INCLUDES.some((name) => meta.includes?.includes(name))) return { rerun: true };
   return findStrictSensitiveConstruct(source, harnessPrefix) === null
     ? { rerun: false, reason: "strict-neutral" }
     : { rerun: true };

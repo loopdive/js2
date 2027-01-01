@@ -676,6 +676,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## CPython 3.14
 
+`src/stdlib/generated/python-enum.ts` includes the automatic member values,
+namespace and lookup helpers from CPython 3.14.6's `Lib/enum.py`.
+`src/stdlib/generated/python-async-abc.ts` includes the asynchronous
+protocol classes from the same release's `Lib/_collections_abc.py`.
+
 `src/stdlib/generated/python-collections.ts` uses selected definitions
 from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/enum.py` and `Lib/inspect.py` as well as the full
@@ -683,8 +688,8 @@ from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `src/stdlib/generated/python-contextlib.ts` contains CPython 3.14.6's original
 `Lib/contextlib.py`.
 `src/stdlib/generated/python-ipaddress.ts` contains CPython 3.14.6's original
-`Lib/ipaddress.py`. The introspection generator also extracts `cached_property`
-from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
+`Lib/ipaddress.py`. `src/stdlib/generated/python-functools.ts` contains `update_wrapper`,
+`wraps`, `cached_property` and ordering helpers from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
 of `Python/pyhash.c`, `Objects/tupleobject.c` and `Include/internal/pycore_tuple.h`
 into `src/stdlib/generated/python-hash.ts` with adapters for compact strings, byte
 buffers and precomputed tuple item hashes.

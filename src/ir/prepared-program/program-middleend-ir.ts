@@ -43,6 +43,7 @@ import { mathToOperators } from "../passes/math-operators.js";
 import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { widenIntegers } from "../passes/widen-integers.js";
+import { deferEnvironments } from "../passes/defer-environments.js";
 import { divideLoops } from "../passes/divide-loops.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
@@ -53,6 +54,7 @@ import { separateUsualTurns } from "../passes/usual-turns.js";
 import { type BuildLimits, buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { hasUnitReferences, withoutReplacedBodies } from "./inlined-bodies.js";
+import { steadyFields } from "../passes/steady-fields.js";
 import { fixedBody, optimizeRemainingBodies } from "./settled-bodies.js";
 import { functionPasses } from "./function-passes.js";
 import { type LinearLoopSteps, type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
@@ -178,6 +180,12 @@ export function optimizePreparedIrProgramIr(
       input.wholeRuntime ? undefined : entries,
     );
   else optimize(functions);
+  // Sharing and specialization must see declarations at entry until layouts have settled.
+  if (standalone)
+    replaceEach(functions, (fn) => {
+      const placed = deferEnvironments(fn);
+      return placed === fn ? fn : passes.validate(placed);
+    });
   return finishOptimization(
     { ...input, derivedUnits: derived.records },
     { ...input.ir, functions },
@@ -219,7 +227,8 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
-  if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
+  if (standalone)
+    replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate, derived.originOf));
 }
 
 /** Puts `next` into `functions` in the place of what it holds. */
@@ -243,6 +252,7 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   );
   for (const fn of functions) analyzeEncoding(fn, allocations);
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
+  if (pipeline.standalone && !input.wholeRuntime) replaceFunctions(functions, steadyFields(functions));
   if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
   if (allowsDirectSpecialization(pipeline)) {
     const constant = constantArgumentVersions(functions, passes.hygiene, allocations);
@@ -258,7 +268,10 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
       tidy,
       allowsDirectSpecialization(pipeline),
       allocations,
-      pipeline.standalone ? passes.validate : undefined,
+      pipeline.standalone
+        ? (all, beforeSplit) =>
+            shareDirectEnvironments(all, allocations, passes.validate, derived.originOf, beforeSplit)
+        : undefined,
     );
     const whole = wholeNumberVersions(guessed.functions, exported, allocations);
     replaceFunctions(functions, whole.functions);
@@ -289,7 +302,8 @@ function withInlinedCalls(
   { input, derived, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
   const copies = !!inlineHeat || hasUnitReferences(functions);
-  const direct = copies && standalone ? callbackVersions(functions, exported, allocations) : undefined;
+  const direct =
+    copies && standalone ? callbackVersions(functions, exported, allocations, derived.originOf) : undefined;
   for (const unit of direct?.derivedUnits ?? []) derived.add(unit);
   const spared = direct ? spareObjects(direct.functions, allocations) : functions;
   const inlined = copies
