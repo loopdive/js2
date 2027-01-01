@@ -159,8 +159,7 @@ export function redefiningParameters<T>(
     fresh: NewValues,
   ) => { type: IrType; made: readonly IrInstr[] },
 ): IrFunction {
-  const [entry, ...others] = fn.blocks;
-  const first = entry!.instrs[0];
+  const first = fn.blocks[0]!.instrs[0];
   const fresh = new NewValues(fn.valueCount);
   const defined: IrInstr[] = [];
   const params = fn.params.map((param, position): IrParam => {
@@ -170,11 +169,15 @@ export function redefiningParameters<T>(
     defined.push(...made);
     return { ...param, value, type };
   });
-  // Field regions and guarded exits need the installed receiver at entry.
-  // Its read takes no arguments, so no parameter needs defining before it.
-  const instrs = entry!.instrs.slice();
-  instrs.splice(preparedEntryReceiver(first) ? 1 : 0, 0, ...defined);
-  return { ...fn, params, blocks: [{ ...entry!, instrs }, ...others], valueCount: fresh.valueCount };
+  return { ...fn, params, blocks: withAtEntry(fn.blocks, defined), valueCount: fresh.valueCount };
+}
+
+/** `blocks` of a function with `instrs` in front of all that reads a parameter. */
+export function withAtEntry([entry, ...others]: readonly IrBlock[], instrs: readonly IrInstr[]): readonly IrBlock[] {
+  // Field regions and guarded exits need the installed receiver at entry. Its read takes no arguments.
+  const all = entry!.instrs.slice();
+  all.splice(preparedEntryReceiver(all[0]) ? 1 : 0, 0, ...instrs);
+  return [{ ...entry!, instrs: all }, ...others];
 }
 
 /** The version for all other values. */
