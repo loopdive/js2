@@ -2,7 +2,7 @@
 /** Whether a function of the program can call itself again, on its own or by way of others, while a `try` is running. */
 import { guardedCycles } from "../../shared/contracts/guarded-cycles.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrTry } from "../core/nodes.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
 import { closureRunsOf } from "./closure-runs.js";
 import { ownEffectsOf } from "./effects.js";
 import { indexCallUnits } from "./prepared-call-effects.js";
@@ -17,7 +17,7 @@ export function hasGuardedRecursion(functions: readonly IrFunction[], hasAccesso
   const runs = runnablesOf(functions, hasAccessors);
   const closures = functions.filter((fn) => fn.closureSubtype !== undefined);
   const calls = new Map<Runnable, Set<Runnable>>([[CLOSURES, new Set(closures)]]);
-  const tries = new Map<IrInstrTry, Set<Runnable>>();
+  const tries: Set<Runnable>[] = [];
   for (const fn of functions) {
     const called = new Set<Runnable>();
     forEachBodyInstruction(fn, (instr) => {
@@ -26,7 +26,7 @@ export function hasGuardedRecursion(functions: readonly IrFunction[], hasAccesso
       const guarded = new Set<Runnable>();
       for (const root of instr.body)
         forEachInstrDeep(root, (inner) => runs(fn, inner).forEach((each) => guarded.add(each)));
-      tries.set(instr, guarded);
+      tries.push(guarded);
     });
     calls.set(fn, called);
   }

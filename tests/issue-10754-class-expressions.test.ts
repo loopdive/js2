@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10754: a class expression that is evaluated once is known as well as a class declaration. */
 import { describe, expect, it } from "vitest";
-import { check, directCalls, engineAnswerOf, run } from "./helpers/sealed-programs.js";
+import { agrees, check, directCalls, programOf } from "./helpers/sealed-programs.js";
 
 const TIMEOUT = { timeout: 120_000 };
 
@@ -58,16 +58,6 @@ describe("#10754 a class expression", TIMEOUT, () => {
     );
   });
 });
-
-/** The program answers as in the JS engine, whatever structs it has. */
-const agrees = async (source: string): Promise<void> => {
-  for (const target of ["standalone", "linear"])
-    expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
-};
-
-/** Runs the code, and gives what it passes to `see`. */
-const programOf = (code: string): string =>
-  `var out = []; function see(v) { out.push(String(v)); } ${code} function test() { return out.join(); }`;
 
 describe("#10754 the own name of a class", TIMEOUT, () => {
   it.each([

@@ -204,7 +204,9 @@ export function syntaxTree(
   function statementEnd(s: Statement): PythonPosition | undefined {
     if (s.kind === "pass") return behind(s.position, "pass");
     if (s.kind === "assign" || s.kind === "expression") return end(s.value);
-    if (s.kind === "return") return s.value ? end(s.value) : behind(s.position, "return");
+    if (s.kind === "raise") return s.error ? end(s.cause ?? s.error) : behind(s.position, s.kind);
+    if (s.kind === "assert") return end(s.message ?? s.condition);
+    if (s.kind === "return") return s.value ? end(s.value) : behind(s.position, s.kind);
     if (s.kind === "function" && s.body.length) return statementEnd(s.body.at(-1)!);
     return undefined;
   }
@@ -224,6 +226,9 @@ export function syntaxTree(
         statementEnd(s),
       );
     }
+    if (s.kind === "raise") return location(s, make("Raise", optional(s.error), optional(s.cause)), statementEnd(s));
+    if (s.kind === "assert")
+      return location(s, make("Assert", expr(s.condition), optional(s.message)), statementEnd(s));
     if (s.kind === "return") return location(s, make("Return", optional(s.value)), statementEnd(s));
     if (s.kind === "import")
       return location(

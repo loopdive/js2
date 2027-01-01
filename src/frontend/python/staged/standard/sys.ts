@@ -1,14 +1,29 @@
 // Copyright (c) 2027 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The parts of sys that need the current evaluator. */
+import type { Node } from "../../syntax.js";
 import { installTracing } from "./tracing.js";
 import { raise } from "../errors.js";
 import type { Evaluator } from "../evaluator.js";
 import { exceptionOf } from "../exceptions.js";
 import { cInteger } from "../indices.js";
 import { activeFrame } from "../tracebacks.js";
-import { type Builtin, type Cells, int, NONE, tuple } from "../values.js";
+import { type Builtin, type Cells, int, NONE, tuple, type Value } from "../values.js";
+
+// sys.__stdout__ can itself be reassigned. Keep the original output type
+// separate so a saved stream still writes to the original destination.
+const outputs = new WeakSet<Value>();
+
+export function printStream(run: Evaluator, file: Value | undefined, at: Node): Value | undefined {
+  const sys = run.modules.get("sys");
+  if (!file || file.kind === "none") {
+    if (sys?.kind !== "module") return;
+    file = sys.cells.get("stdout") ?? raise("RuntimeError", "lost sys.stdout", at);
+  }
+  return file.kind === "instance" && outputs.has(file.type) ? undefined : file;
+}
 
 export function installSys(run: Evaluator, cells: Cells): void {
+  outputs.add(cells.get("_Output")!);
   const define = (name: string, call: Builtin["call"]) => run.heap.set(cells, name, { kind: "builtin", name, call });
   for (const field of ["exc_info", "exception"])
     define(field, ({ values, keywords }, node) => {

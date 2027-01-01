@@ -2,7 +2,7 @@
 //
 // (#9083) The shape of start-up code: the statements that run one after the other, and what they do for certain.
 //
-// (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` among them.
+// (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` or in a block among them.
 import type ts from "typescript";
 import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { forEachOwnScopeUse } from "../../../shared/body-references-own-this.js";
@@ -61,17 +61,24 @@ const inOrder = new WeakMap<ts.Block, boolean>();
 
 /** Whether the statements of `node` are start-up code, which runs once and in their order. */
 export function runsInOrder(node: ts.Node): node is ts.SourceFile | ts.Block {
-  if (!api.isBlock(node) || !api.isFunctionExpression(node.parent)) return api.isSourceFile(node);
+  if (!api.isBlock(node)) return api.isSourceFile(node);
   if (!inOrder.has(node)) {
-    const statement = api.findAncestor(node.parent, api.isStatement)!;
-    inOrder.set(node, runsInOrder(statement.parent) && bodyRunBy(statement) === node);
+    inOrder.set(node, api.isFunctionExpression(node.parent) ? isBodyInOrder(node) : runsInOrder(node.parent));
   }
   return inOrder.get(node)!;
 }
 
+function isBodyInOrder(body: ts.Block): boolean {
+  const statement = api.findAncestor(body.parent, api.isStatement)!;
+  return runsInOrder(statement.parent) && bodyRunBy(statement) === body;
+}
+
 /** All start-up statements among `statements`, in their order. */
 export const startUpStatements = (statements: readonly ts.Statement[]): readonly ts.Statement[] =>
-  statements.flatMap((statement) => [statement, ...startUpStatements(bodyRunBy(statement)?.statements ?? [])]);
+  statements.flatMap((statement) => {
+    const inner = api.isBlock(statement) ? statement : bodyRunBy(statement);
+    return [statement, ...startUpStatements(inner?.statements ?? [])];
+  });
 
 /** The start-up statement that `node` runs with, unless a function or a class runs it. */
 export function statementAtTop(node: ts.Node): ts.Node | undefined {
@@ -87,6 +94,12 @@ export function statementOf(expression: ts.Node): ts.Statement | undefined {
   while (api.isParenthesizedExpression(at) || isAssignment(at)) at = at.parent;
   if (api.isVariableDeclaration(at)) at = at.parent.parent;
   return api.isExpressionStatement(at) || api.isVariableStatement(at) || api.isReturnStatement(at) ? at : undefined;
+}
+
+/** Whether a start-up statement evaluates `expression` for certain and once, as all that it does. */
+export function isDoneAtTop(expression: ts.Node): boolean {
+  const statement = statementOf(expression);
+  return statement !== undefined && runsInOrder(statement.parent);
 }
 
 export const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>

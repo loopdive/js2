@@ -5,6 +5,7 @@ import { refuse } from "../diagnostics.js";
 import { NeedsFirstPass, raise } from "./errors.js";
 import { expressionsIn, localNames } from "../names.js";
 import type { ClassDefinition, FunctionDefinition, Node, Parameter, Statement } from "../syntax.js";
+import type { Heap } from "./heap.js";
 import type { Scope } from "./scope.js";
 
 export type ScalarType = "int" | "float" | "bool" | "str";
@@ -142,7 +143,7 @@ export class DictObject {
     return this.ofInstance !== undefined;
   }
 
-  private keyOf(name: string): Value {
+  keyOf(name: string): Value {
     return this.keys.get(name) ?? str(name);
   }
 
@@ -223,18 +224,46 @@ export class ClassObject {
   /** Its instances are compared and joined by their attributes, which never change. */
   isValue: boolean;
   /** The class with those it extends, in the order in which Python looks for a name. */
-  readonly order: readonly ClassObject[];
+  private readonly hierarchy = new Cells();
+  private readonly initialOrder: readonly ClassObject[];
+  private lineage(key: string, initial: readonly ClassObject[]): readonly ClassObject[] {
+    if (!this.hierarchy.size) return initial;
+    const saved = this.hierarchy.get(key);
+    return saved?.kind === "tuple" ? (saved.items as readonly ClassObject[]) : initial;
+  }
+  get order(): readonly ClassObject[] {
+    return this.lineage("order", this.initialOrder);
+  }
+  get bases(): readonly ClassObject[] {
+    return this.lineage("bases", this.initialBases);
+  }
+  /** Keep hierarchy changes in the same rollback log as ordinary class attributes. */
+  replaceBases(heap: Heap, bases: readonly ClassObject[], at: Node): void {
+    const order = this.linearize(bases, at);
+    heap.set(this.hierarchy, "bases", tuple(bases));
+    heap.set(this.hierarchy, "order", tuple(order));
+  }
+  private linearize(bases: readonly ClassObject[], at: Node | undefined) {
+    // Builtin layouts carry object explicitly. Pure Python bases normally
+    // leave it implicit. C3 must treat it as a common ancestor of both.
+    const lists = bases.map((base) => base.order);
+    if (bases.length > 1) {
+      const root = lists.map((order) => order.at(-1)!).find((last) => last.name === "object" && !last.definition);
+      if (root) for (const [i, order] of lists.entries()) if (!order.includes(root)) lists[i] = [...order, root];
+    }
+    return [this, ...merged([...lists, bases], bases, at)];
+  }
   constructor(
     readonly name: string,
-    readonly bases: readonly ClassObject[],
+    private readonly initialBases: readonly ClassObject[],
     readonly definition?: ClassDefinition,
     private readonly isLibrary = false,
     readonly qualifiedName = name,
     /** Its own class, if that is one of the program instead of `type`. */
-    readonly metaclass: ClassObject | undefined = bases.find((base) => base.metaclass)?.metaclass,
+    readonly metaclass: ClassObject | undefined = initialBases.find((base) => base.metaclass)?.metaclass,
   ) {
-    this.isValue = bases.some(({ isValue }) => isValue);
-    this.order = [this, ...merged([...bases.map(({ order }) => order), bases], bases, definition)];
+    this.isValue = initialBases.some(({ isValue }) => isValue);
+    this.initialOrder = this.linearize(initialBases, definition);
   }
 
   /** The library has less than the original, so a name that is missing here may exist there. */
@@ -497,6 +526,7 @@ export interface Builtin {
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
   readonly self?: Value;
+  readonly doc?: string;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
   readonly intrinsicType?: boolean;
@@ -505,6 +535,10 @@ export interface Builtin {
 export class ModuleObject {
   readonly kind = "module";
   private namespace?: DictObject;
+  /** A missing export is known to be absent in these namespaces. */
+  get hasKnownExports(): boolean {
+    return this.origin === "program" || this.name === "_stat";
+  }
   get dict(): DictObject {
     return (this.namespace ??= new DictObject("dict", this.cells));
   }

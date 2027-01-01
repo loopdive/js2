@@ -23,6 +23,7 @@ import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
 import { marshalModule } from "./standard/marshal.js";
+import { statModule } from "./standard/stat.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
 import { structOps } from "./standard/struct-ops.js";
@@ -38,6 +39,7 @@ import { FileScope } from "./scope.js";
 import { defaultSource, OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
+import { FrozenImports, rememberLoader } from "./standard/frozen.js";
 import { installSys } from "./standard/sys.js";
 import {
   Cells,
@@ -100,6 +102,13 @@ interface Setting {
   readonly parse?: (text: string) => readonly Statement[];
 }
 
+const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
+  ["gc", gcModule],
+  ["unicodedata", () => unicodeModule()],
+  ["marshal", marshalModule],
+  ["_stat", statModule],
+]);
+
 export function evaluation({
   textFiles,
   find,
@@ -112,6 +121,7 @@ export function evaluation({
 }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
+  const imports = new FrozenImports();
   const sources = new Map<string, string>();
 
   for (const [path, text] of textFiles ?? []) sources.set(path.replace(/^\//, ""), text);
@@ -136,6 +146,8 @@ export function evaluation({
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
     const original = file === ORIGINALS.get(name);
+    // A project file shadowing a bundled library keeps its own location.
+    if (original || !ORIGINALS.has(name)) rememberLoader(module, imports.enabled(name));
     if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
@@ -185,18 +197,11 @@ export function evaluation({
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
-    const file = library ? { name, text: library.modules.get(name)! } : find(name);
+    const file = library ? { name, text: library.modules.get(name)! } : imports.resolve(name, find);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : defaultSource(name));
     if (!own && !definitionOf) {
-      const intrinsic =
-        name === "gc"
-          ? gcModule(run)
-          : name === "unicodedata"
-            ? unicodeModule()
-            : name === "marshal"
-              ? marshalModule(run)
-              : undefined;
+      const intrinsic = intrinsicModules.get(name)?.(run);
       if (intrinsic) {
         run.heap.set(run.modules, name, intrinsic);
         return intrinsic;
@@ -213,6 +218,7 @@ export function evaluation({
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(run.modules, name, module);
+    if (name === "_imp" && own === ORIGINALS.get(name)) imports.install(run, module.cells);
     if (name === "types" && library) {
       run.heap.set(module.cells, "CellType", run.intrinsicType("cell"));
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));

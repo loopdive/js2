@@ -2,6 +2,7 @@
 import type { WasmFunction } from "../model/module-records.js";
 import { type Instr, type LocalDef, SOURCE_POS } from "../model/instructions.js";
 import type { LoweredInstr } from "../model/neutral-instructions.js";
+import { isStored } from "./stored-body.js";
 
 // Capture language operations before any input callback.
 const apply = Reflect.apply,
@@ -72,24 +73,15 @@ function safeIterator(method: (...args: never[]) => unknown, receiver: unknown, 
   own(result, Symbol.iterator, () => result, false);
   return freeze(result);
 }
+const ALLOCATING: PropertyKey[] =
+  "map filter slice concat flat flatMap toReversed toSorted toSpliced with splice".split(" ");
 for (const key of ownKeys(arrayPrototype)) {
   if (key === "constructor" || key === Symbol.unscopables) continue;
   const d = descriptor(arrayPrototype, key)!;
   if (typeof d.value !== "function") continue;
   const method = d.value;
   const iterator = key === Symbol.iterator || key === "values" || key === "keys" || key === "entries";
-  const allocatesArray =
-    key === "map" ||
-    key === "filter" ||
-    key === "slice" ||
-    key === "concat" ||
-    key === "flat" ||
-    key === "flatMap" ||
-    key === "toReversed" ||
-    key === "toSorted" ||
-    key === "toSpliced" ||
-    key === "with" ||
-    key === "splice";
+  const allocatesArray = ALLOCATING.includes(key);
   own(
     privateArrayPrototype,
     key,
@@ -256,7 +248,7 @@ export function releaseOwnedFunctions<M extends { functions: WasmFunction[] }>(m
   let released = false;
   for (let index = 0; index < module.functions.length; index++) {
     const fn = module.functions[index]!;
-    const owned = apply(weakHas, ownedBodies, [fn.body]);
+    const owned = !isStored(fn) && apply(weakHas, ownedBodies, [fn.body]);
     functions[index] = owned ? { ...fn, ...thawOwnedFunctionDefinition(fn.locals, fn.body) } : fn;
     released ||= owned;
   }

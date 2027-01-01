@@ -81,7 +81,9 @@ function complexLater({ residual }: Evaluator, z: LaterComplex, spec: string): S
   return residual.hold("str", residual.callIn(FORMATS_MODULE, spec ? "complex_format" : "complex_repr", values));
 }
 
-export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
+const displayingSets = new WeakSet<object>();
+
+export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string): Scalar {
   if (value.kind === "instance" || value.kind === "iterator") {
     const machine = machineOf(value);
     if (machine || (value.kind === "instance" && value.type === run.object)) {
@@ -171,6 +173,13 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         ? joined(run, [str("defaultdict("), reprOf(run, factory, at), str(", "), rendered, str(")")])
         : rendered;
     }
+    case "function": {
+      const address = run.identities.id(value, at);
+      const name = value.properties.get("__qualname__") ?? str(value.qualifiedName);
+      if (name.kind === "str" && address.kind === "int")
+        return str("<function " + name.value + " at 0x" + address.value.toString(16) + ">");
+      break;
+    }
     case "method":
       if (value.callee.kind === "function") {
         const name = value.callee.properties.get("__qualname__") ?? str(value.callee.qualifiedName);
@@ -186,9 +195,19 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "NotImplementedType":
       return str("NotImplemented");
     case "set":
-      return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
-    case "frozenset":
-      return value.cells.size ? several(elementsOf(value, at), "frozenset({", "})") : str("frozenset()");
+    case "frozenset": {
+      const name = setName ?? value.kind;
+      if (!value.cells.size) return str(name + "()");
+      if (displayingSets.has(value)) return str(name + "(...)");
+      displayingSets.add(value);
+      try {
+        return !setName && value.kind === "set"
+          ? several(elementsOf(value, at), "{", "}")
+          : several(elementsOf(value, at), name + "({", "})");
+      } finally {
+        displayingSets.delete(value);
+      }
+    }
     case "view":
       return several([new ListObject(elementsOfView(value))], `${value.name}(`, ")");
     case "slice":
@@ -208,6 +227,15 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
       if (value.kind === "instance") {
         if (value.scalarValue) return reprOf(run, value.scalarValue, at);
+        if (!value.type.isFromLibrary && !run.live) {
+          const module = value.type.cells.get("__module__");
+          const name = value.type.cells.get("__qualname__") ?? str(value.type.qualifiedName);
+          const id = run.identities.id(value, at);
+          if (module?.kind === "str" && name.kind === "str" && id.kind === "int") {
+            const prefix = module.value === "builtins" ? "" : module.value + ".";
+            return str("<" + prefix + name.value + " object at 0x" + id.value.toString(16) + ">");
+          }
+        }
         break;
       }
       if (run.builtins.get(value.name) === value) return str("<class '" + value.name + "'>");

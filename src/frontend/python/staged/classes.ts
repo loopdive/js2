@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The definition of a class at compile time. */
+import { baseClasses, resolveBases } from "./class-bases.js";
+import { classCell } from "./closures.js";
+import { classFields, namespaceAnnotations } from "./deferred.js";
 import { refuse } from "../diagnostics.js";
 import type { ClassDefinition, Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
@@ -27,23 +30,6 @@ import {
   type Value,
 } from "./values.js";
 
-function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassObject[] {
-  const classes: ClassObject[] = [];
-  for (const value of bases) {
-    if (value.kind === "builtin" && value.name === "TypeAliasType")
-      return raise("TypeError", "type 'typing.TypeAliasType' is not an acceptable base type", at);
-    if (value === run.builtins.get("bool")) return raise("TypeError", "type 'bool' is not an acceptable base type", at);
-    if (value === run.object || value.kind === "annotation") continue;
-    const base = value.kind === "class" ? value : run.builtinBases.get(value);
-    if (!base) return refuse("only a class of the program can be extended", at);
-    if (classes.includes(base)) return raise("TypeError", `duplicate base class ${base.name}`, at);
-    classes.push(base);
-  }
-  const layouts = new Set(classes.flatMap((base) => base.order.filter((part) => part.builtin && part !== run.type)));
-  if (layouts.size > 1) return raise("TypeError", "multiple bases have instance lay-out conflict", at);
-  return classes;
-}
-
 export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Value {
   const outer = at.typeParameters ? parameterScope(run, scope, at.typeParameters) : scope.inside;
   const { values: bases, keywords } = argumentsOf(
@@ -55,7 +41,20 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   if (at.typeParameters && bases.includes(run.object))
     return raise("TypeError", "Cannot create a consistent method resolution order (MRO) for bases object, Generic", at);
   const { isLibrary } = scope.module;
-  const resolved = bases.map((base) => (base.kind === "generic" ? base.origin : base));
+  const params = at.typeParameters ? tuple([...outer.cells.values()]) : undefined;
+  const parameters = params && tuple(params.items.map((param) => unpackedParameter(run, param, at)));
+  const declared: readonly Value[] = parameters
+    ? [
+        ...bases,
+        {
+          kind: "generic",
+          origin: run.importModule("typing", at).cells.get("Generic")!,
+          args: parameters.items,
+          unpacked: false,
+        },
+      ]
+    : bases;
+  const { resolved, original } = resolveBases(run, declared, at);
   const classes = baseClasses(run, resolved, at);
   const meta = metaclassOf(run, classes, keywords.get("metaclass"), at);
   keywords.delete("metaclass");
@@ -67,15 +66,14 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
   const body = (frame: Scope) => {
     const put = (name: string, value: Value) => frame.assign(run.heap, name, value);
     if (at.body) frame.declare(at.body);
-    if (at.typeParameters) {
-      const params = tuple([...outer.cells.values()]);
+    if (params && parameters) {
       put("__type_params__", params);
-      put("__parameters__", tuple(params.items.map((param) => unpackedParameter(run, param, at))));
+      put("__parameters__", parameters);
     }
     const doc = docstring(at.body?.[0]);
     if (doc) put("__doc__", doc);
     runStatements(run, frame, at.body ?? []);
-    if (bases.some((base, i) => base !== resolved[i])) put("__orig_bases__", tuple(bases));
+    if (original) put("__orig_bases__", original);
     return frame;
   };
   const prepare = meta?.find("__prepare__");
@@ -90,6 +88,9 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Valu
     frame.assign(run.heap, "__qualname__", str(qualified));
     frame.assign(run.heap, "__firstlineno__", int(at.decorators?.[0]?.position.line ?? at.position.line));
     body(frame);
+    namespaceAnnotations(run, frame, at.body ?? []);
+    const cell = classCell(frame, at.body ?? []);
+    if (cell) frame.assign(run.heap, "__classcell__", cell);
     frame.assign(run.heap, "__static_attributes__", staticAttributes(at));
     const enclosing = run.buildingClass;
     run.buildingClass = { name, statement: at, isLibrary };
@@ -137,9 +138,16 @@ export function classFromNamespace(
   const qualified = namespace.cells.get("__qualname__") ?? name;
   if (qualified.kind !== "str") return raise("TypeError", "type __qualname__ must be a str", at);
   const type = new ClassObject(name.value, classes, statement, isLibrary, qualified.value, meta);
+  // type(name, bases, namespace) inherits __module__ from the caller's globals.
+  const moduleName = run.frames.at(-1)?.module.cells.get("__name__");
+  if (moduleName && !namespace.cells.has("__module__")) type.cells.set("__module__", moduleName);
   for (const [key, value] of namespace.entries()) {
     if (key.kind !== "str") return refuse("a class attribute needs a name", at);
-    type.cells.set(key.value, value);
+    if (key.value === "__classcell__") {
+      if (value.kind !== "cell")
+        return raise("TypeError", "__classcell__ must be a nonlocal cell, not " + typeName(value), at);
+      run.heap.set(value.bindings, value.key, type);
+    } else type.cells.set(key.value === "__annotate_func__" ? "__annotate__" : key.value, value);
   }
   return finishClass(run, type, statement, isLibrary, keywords);
 }
@@ -164,13 +172,7 @@ function finishClass(
   if (!type.cells.has("__doc__")) type.cells.set("__doc__", NONE);
   if (type.cells.has("__eq__") && !type.cells.has("__hash__")) type.cells.set("__hash__", NONE);
   installSlots(run, type, type.cells.get("__slots__"), at);
-  for (const statement of body)
-    if (
-      (statement.kind === "declaration" || (statement.kind === "assign" && statement.annotation)) &&
-      statement.target.kind === "name"
-    ) {
-      type.annotated.push(statement.target.name);
-    }
+  for (const [name] of classFields(body)) type.annotated.push(name);
   const own = (value: Value | undefined) => {
     if (value?.kind === "function") value.owner ??= type;
   };

@@ -4,6 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { asFloat } from "./wide-integers.js";
 import { toInteger } from "./arithmetic.js";
+import { common, isqrt } from "./math-integers.js";
 import { numericMethod } from "./number-conversions.js";
 import { bind, type Call } from "./builtins.js";
 import { raise } from "./errors.js";
@@ -98,6 +99,31 @@ const MATH: Readonly<Record<string, Signature<Call>>> = {
   exp: real("exp", Math.exp, () => true),
   fabs: real("fabs", Math.abs, () => true),
   floor: whole("floor", Math.floor),
+  gcd: common("gcd"),
+  lcm: common("lcm"),
+  isqrt,
+  isclose: takes(
+    2,
+    (run, [a, b], at, kwargs) => {
+      const given = [a!, b!, kwargs.get("rel_tol") ?? float(1e-9), kwargs.get("abs_tol") ?? float(0)].map((x) =>
+        argument(run, x, at),
+      );
+      if (!given.every(isConstant)) {
+        const { residual } = run;
+        const inputs = given.slice(0, 2).map((v) => residual.of(v));
+        const options = ["rel_tol", "abs_tol"].map((name, i) => ({ name, value: residual.of(given[i + 2]!) }));
+        return residual.hold("bool", residual.callOf("math", "isclose", inputs, options));
+      }
+      const [x, y, rel, abs] = given.map((v) => Number(v.value)) as [number, number, number, number];
+      if (rel < 0 || abs < 0) return raise("ValueError", "tolerances must be non-negative", at);
+      if (x === y) return bool(true);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return bool(false);
+      const diff = Math.abs(x - y);
+      return bool(diff <= Math.abs(rel * x) || diff <= Math.abs(rel * y) || diff <= abs);
+    },
+    "rel_tol",
+    "abs_tol",
+  ),
   isfinite: calculation("isfinite", "bool", 1, ([value]) => bool(Number.isFinite(value))),
   isnan: calculation("isnan", "bool", 1, ([x]) => bool(Number.isNaN(x))),
   isinf: calculation("isinf", "bool", 1, ([x]) => bool(Math.abs(x!) === Infinity)),

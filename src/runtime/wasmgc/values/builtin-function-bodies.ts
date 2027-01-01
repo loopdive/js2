@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LocalDef, FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { fixedArgumentVector } from "./builtin-caller-bodies.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import {
   BFN_ID_FIELD_IDX,
@@ -751,50 +752,27 @@ export function buildBuiltinFunctionArgument(
     },
   ];
 }
-/** A call's arguments, each an instruction sequence, and the free externref local their vector is built in. */
-export interface BuiltinCallArguments {
-  readonly vector: number;
-  readonly values: readonly (readonly NeutralInstr[])[];
-}
-/**
- * Call(callee, receiver, args) of a built-in through the kernel's `callVector`, leaving the result. Without `args` the
- * new vector is passed as made.
- */
+type BuiltinVectorOperands = Pick<BuiltinFunctionBodyOperands, "vectorTypeIdx" | "vectorArrayTypeIdx" | "callVector">;
+
+/** The kernel consumes its complete argument list as a typed reference and never appends to it. */
 export function buildBuiltinVectorCall(
-  d: Pick<BuiltinFunctionBodyOperands, "newVector" | "push" | "vectorTypeIdx" | "callVector">,
-  callee: readonly NeutralInstr[],
-  receiver: readonly NeutralInstr[],
-  args?: BuiltinCallArguments,
+  d: BuiltinVectorOperands,
+  callee: number,
+  receiver: number,
+  values: readonly (readonly NeutralInstr[])[],
 ): NeutralInstr[] {
-  const tail: NeutralInstr[] = [
-    { op: "value.to_object" },
-    { op: "object.as", type: d.vectorTypeIdx },
-    call(d.callVector),
-  ];
-  if (!args) return [...callee, ...receiver, call(d.newVector), ...tail];
-  const { vector, values } = args;
-  return [
-    call(d.newVector),
-    { op: "local.set", index: vector },
-    ...values.flatMap((value): NeutralInstr[] => [get(vector), ...value, call(d.push)]),
-    ...callee,
-    ...receiver,
-    get(vector),
-    ...tail,
-  ];
+  const layout = { objVecTypeIdx: d.vectorTypeIdx, objVecArrTypeIdx: d.vectorArrayTypeIdx };
+  return [get(callee), get(receiver), ...fixedArgumentVector(layout, values), call(d.callVector)];
 }
+
 export function buildBuiltinFunctionMethodDefinition(
-  d: BuiltinFunctionBodyOperands,
+  d: BuiltinVectorOperands,
   arity: number,
 ): BuiltinFunctionDefinition {
-  return {
-    locals: [{ name: "arguments", type: { kind: "externref" } }],
-    body: buildBuiltinVectorCall(d, [get(0)], [get(1)], {
-      vector: arity + 2,
-      values: Array.from({ length: arity }, (_, index) => [get(index + 2)]),
-    }),
-  };
+  const values = Array.from({ length: arity }, (_, index) => [get(index + 2)]);
+  return { locals: [], body: buildBuiltinVectorCall(d, 0, 1, values) };
 }
+
 export function buildBuiltinFunctionSlotDefinition(
   d: BuiltinFunctionBodyOperands,
   slot: "bag" | "prototype" | "initialName" | "arity",

@@ -97,7 +97,7 @@ function convert(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
         call(d.isCallable),
         { op: "i32.eqz" },
         { op: "if", blockType: empty, then: d.throwTypeError("Cannot convert object to primitive value") },
-        ...buildAccessorCall(k, l.method, l.value, { vector: l.answer, values: [k.text("number")] }),
+        ...buildAccessorCall(k, l.method, l.value, [k.text("number")]),
         set(l.answer),
         ...primitive(),
         { op: "i32.eqz" },
