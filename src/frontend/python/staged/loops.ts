@@ -73,6 +73,12 @@ export function runLoop(run: Evaluator, scope: Scope, at: StatementOf<"for" | "w
   return behindLoop(run, end, otherwise.length ? () => runStatements(run, scope, otherwise) : undefined, at);
 }
 
+function iterationBody(run: Evaluator, scope: Scope, at: StatementOf<"for" | "while">): Completion {
+  const end = runStatements(run, scope, at.body);
+  if (!end || end === "continue") run.monitorLine?.(scope, at);
+  return end;
+}
+
 function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
   return overValues(
     run,
@@ -80,7 +86,7 @@ function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completio
     at,
     (value) => {
       assign(run, scope, at.target, value);
-      return runStatements(run, scope, at.body);
+      return iterationBody(run, scope, at);
     },
     { scope, at },
   );
@@ -147,7 +153,7 @@ function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Compl
           refuse("a condition that changes something in a loop that stays is not supported", at.condition);
         isEndless = condition.kind === "bool" && condition.value;
         if (!isEndless) leaveIf(run, residual.make({ kind: "not", operand: residual.of(condition) }));
-        return runStatements(run, scope, at.body);
+        return iterationBody(run, scope, at);
       },
     );
   };
@@ -162,7 +168,7 @@ function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Compl
             const condition = truthOf(run, scope, at.condition);
             if (condition.kind !== "bool") return refuse("a condition known only at run time", at);
             isOver = !condition.value;
-            return isOver ? undefined : runStatements(run, scope, at.body);
+            return isOver ? undefined : iterationBody(run, scope, at);
           },
     rest,
     { scope, at },

@@ -57,7 +57,7 @@ line and the reason. Known differences:
 - The code has to be valid Python; not every syntax error is reported.
 
 Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), and of any length (`tuple[int, ...]`); functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__hash__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
@@ -79,8 +79,19 @@ parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
 
-The parameter of `__eq__`, `__lt__` and its siblings is another instance of the class or None, not `object`. A
-comparison of an instance that has an `__eq__` of the program with a value of another type is refused.
+The parameter of `__lt__` and its siblings is another instance of the class or None. That of `__eq__` can be `object` too
+([#10810](../../../plan/issues/10810-python-own-equality.md)): the method is translated once for instances of the class and
+once for everything else, where `isinstance(other, C)` is false (`own-equality.ts`). If that second one still uses `other`,
+or `__eq__` only takes the class, a comparison with a value of another type is refused. In an `__eq__` that is
+declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
+other one; in any other place the name is refused.
+
+With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
+a `__hash__`, which the program cannot call itself. For whole numbers, booleans and a variable that is None it is CPython's. For
+a text, a tuple or a number with a fraction it is another number, so a set of such instances has an order of its own, and
+`__hash__` and `__eq__` can run more or less often than in CPython. A class with `__eq__` and without `__hash__` has no
+hash, as in Python; one with neither is refused as a key, where Python takes its identity. `d[key]` needs a `__repr__`
+too, for the text of the `KeyError`.
 
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
@@ -826,6 +837,15 @@ without calling the default factory. Class patterns read `__match_args__`
 and treat a missing attribute as a failed match. Known source passed to
 `compile` in exec or eval mode uses the same parser as the caller.
 
+The staged evaluator supports `iter(callable, sentinel)`. It compares the
+sentinel before returning a value, propagates other exceptions and remembers
+exhaustion across recursive calls. Sequence iterators use the same cursor for
+`next`, `operator.length_hint` and pickle state. The original `pickle.py`
+and `copyreg._reconstructor` can restore ordinary user-defined sequences and
+their iterators together across protocols 0–5. Dictionary and set iterators
+serialize their remaining entries as a list without consuming the original.
+See `tests/issue-10821-python-iterators.test.ts` and CPython's `test_iterlen`.
+
 The library includes selected CPython 3.14.6 collection, enum and inspect
 definitions. The staged enum classes cover simple values and aliases.
 The array implementation supports fixed-size numeric codes `bBhHiIlLqQfd`
@@ -849,6 +869,20 @@ The evaluator accepts function code objects and a matching tuple of
 closure cells for `exec`. Nested source evaluation, arbitrary mappings,
 bytecode construction and changes between generator and regular code
 are outside this subset.
+
+### Monitoring in evaluated programs
+
+`from sys import monitoring` exposes the CPython 3.14 event constants
+and six tool IDs. Use `register_callback` and `set_local_events` on an
+ordinary function's `__code__` to receive `LINE` events at statement
+boundaries and loop back edges during evaluation. Callbacks run in
+descending tool ID order. Returning `DISABLE` suppresses that site for
+the tool until `restart_events()`.
+
+The evaluator can inspect global event masks. It rejects active global
+callbacks, other local events and monitoring of suspended functions.
+Line positions follow source statements. There is no bytecode line table
+or instrumentation in the emitted Wasm.
 
 ### Warnings in evaluated programs
 

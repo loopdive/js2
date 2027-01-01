@@ -496,7 +496,7 @@ export class PythonCode implements ModuleStorage {
     } else if (returns === OBJECT)
       body.returnValue(this.objects!.none(body), (id) => builder.terminate({ kind: "return", values: [id] }));
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
-    else if (isOptional(returns) && returns.nothing === "None")
+    else if (isOptional(returns) && returns.nothing === "None" && !definition.canPass)
       builder.terminate({ kind: "return", values: [nothing(body, returns).id] });
     else refuse(`${name}() can end without returning a value of type ${returns}`, definition);
     return builder.finish();

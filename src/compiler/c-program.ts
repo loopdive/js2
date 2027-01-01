@@ -11,6 +11,6 @@ import { compileSourceProgram } from "./source-program.js";
 
 /** Throws a `CCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */
 export function compileC(source: CSource, options?: CProgramOptions): Uint8Array {
-  const { input, memorySize, ...program } = cProgram(source, options);
-  return emitBinary(toAddressedCommand(compileSourceProgram(input, source.name, "linear", memorySize), program));
+  const { input, memorySize: size, ...program } = cProgram(source, options);
+  return emitBinary(toAddressedCommand(compileSourceProgram(input, source.name, "linear", { size }), program));
 }

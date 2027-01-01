@@ -2,7 +2,7 @@
 /** (#9115) What holds of the proven arrays at the places of some code. */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
-import { isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
+import { mostRead, takesFunction } from "../analysis/object-flow/array-methods.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known } from "../analysis/object-flow/known.js";
 import { takenApart } from "../analysis/object-flow/pattern-parts.js";
@@ -47,7 +47,7 @@ export function sealedArraysAt(
   const callAt = (call: ts.CallExpression): SealedArrayCall | undefined => {
     const method = arrays.methodAt(call);
     const array = method && arrayAt((call.expression as Access).expression);
-    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
+    const read = takesFunction(method, call.arguments) ? mostRead(known.expression(call.arguments[0]!)) : 0;
     if (!array) return undefined;
     const made = arrayMadeAt(call);
     const answer = method === "map" ? (made?.element ?? ANYTHING) : layouts.typeOf(call);

@@ -24,6 +24,7 @@ import {
 
 export function intrinsicType(run: Evaluator, name: string): Builtin {
   return {
+    intrinsicType: true,
     kind: "builtin",
     name,
     call: ({ values, keywords }, at) => {

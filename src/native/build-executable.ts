@@ -495,7 +495,7 @@ function executable(
     objects: () =>
       objects && invocation
         ? nativeObjects(
-            { compiler, invocation, flags: objectFlags(cpu), folder, store: objects, output },
+            { compiler, system, invocation, flags: objectFlags(cpu), folder, store: objects, output },
             binary,
             sources,
           )
@@ -503,12 +503,7 @@ function executable(
     link(compiled?: string[]) {
       const flags = [nativeLevel, ...(webgpu ? webgpuFlags(webgpu, system) : [])];
       const inputs =
-        compiled ??
-        Object.entries(sources()).map(([name, part]) => {
-          const path = join(folder, name);
-          writeFileSync(path, part);
-          return path;
-        });
+        compiled ?? Object.entries(sources()).map(([name, text]) => nativeInput(join(folder, name), name, text));
       inputs.push(...(library?.link ?? []));
       runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
       renameSync(unfinished, output);
