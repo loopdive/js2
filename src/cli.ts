@@ -826,6 +826,12 @@ if (profileError) {
 const usesLibraries = Boolean(
   libraryLink ? libraryLink !== "whole-program" : (cacheDirectory && isDevelopmentBuild) || packageLink === "static",
 );
+// (#10767) The linker adds the library's functions, which clang builds once for all programs. The linkers of other
+// systems want also those names defined that only unused functions have.
+if (native && isDevelopmentBuild && usesLibraries && cacheDirectory && process.platform === "linux") {
+  const { keepsObjects } = await import("./native/clang.js");
+  compileOptions.linksLibrary = !nativeOptions.webgpu && !nativeOptions.profile && keepsObjects();
+}
 let buildStore: ReturnType<typeof import("./cli-build-store.js").openBuildStore> | undefined;
 // The store does not track the optional tools used for WIT or component builds.
 if (cacheDirectory && !component && !wit) {
@@ -955,7 +961,7 @@ async function print(text: string): Promise<void> {
 }
 
 /** Builds the program for this machine from its module. */
-async function writeProgram(binary: Uint8Array, answer?: DriverAnswer): Promise<boolean> {
+async function writeProgram({ binary, nativeLibrary }: CompileResult, answer?: DriverAnswer): Promise<boolean> {
   const { buildCommand, buildTrainedExecutable } = await import("./native/build-executable.js");
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
@@ -972,6 +978,7 @@ async function writeProgram(binary: Uint8Array, answer?: DriverAnswer): Promise<
             ...nativeOptions,
             optimize: !isDevelopmentBuild,
             objects: preparedValidationEnabled() ? undefined : objects,
+            onLibrary: nativeLibrary,
           },
           answer,
         );
@@ -1095,7 +1102,7 @@ async function publish(result: CompileResult, answer?: DriverAnswer): Promise<bo
   }
 
   mkdirSync(dir, { recursive: true });
-  if (native) return writeProgram(result.binary, answer);
+  if (native) return writeProgram(result, answer);
   return writeWasm(result, performance, answer);
 }
 
@@ -1146,7 +1153,7 @@ async function writeWasm(
   }
 
   // Last, so that all other files are there if clang fails.
-  if (ownModule && !(await writeProgram(ownModule.binary, answer))) return false;
+  if (ownModule && !(await writeProgram(ownModule, answer))) return false;
 
   // Post-compile run hint (#1590): every target is pure Wasm, runnable directly
   // under Wasmtime with the proposal flags this compiler emits — gc,

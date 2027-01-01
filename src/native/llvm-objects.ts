@@ -11,7 +11,19 @@ export interface NativeObjectStore {
   write(question: string, answer: Uint8Array): void;
 }
 
-const digest = (key: string, data: Uint8Array) => createHash("sha256").update(key).update(data).digest();
+export const objectHash = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
+const checksum = (key: string, bytes: Uint8Array) => createHash("sha256").update(key).update(bytes).digest();
+
+export function readObject(store: NativeObjectStore, key: string): Uint8Array | undefined {
+  const saved = store.read(key);
+  if (!saved || saved.length <= 32) return undefined;
+  const bytes = saved.subarray(32);
+  return checksum(key, bytes).equals(saved.subarray(0, 32)) ? bytes : undefined;
+}
+
+export function writeObject(store: NativeObjectStore, key: string, bytes: Uint8Array): void {
+  store.write(key, Buffer.concat([checksum(key, bytes), bytes]));
+}
 
 /** Ask the driver for the actual compiler and its effective arguments, including any default config.
  * A custom CC command may depend on other files. Leave such builds uncached. */
@@ -22,8 +34,10 @@ function identify(tool: ClangTool): string | undefined {
   if (status !== 0) return undefined;
   const executable = /^\s*"([^"]+)" "-cc1" /m.exec(stderr)?.[1];
   if (!executable) return undefined;
+  // It names the working directory for the debugger, which these objects tell nothing.
+  const invocation = stderr.replace(/"-f(?:debug|coverage)-compilation-dir=[^"]*"/g, "");
   return createHash("sha256")
-    .update(JSON.stringify([tool, stderr]))
+    .update(JSON.stringify([tool, invocation]))
     .update(readFileSync(executable))
     .digest("hex");
 }
@@ -38,17 +52,8 @@ export function llvmObjectStore(directory: NativeObjectStore, tool: ClangTool): 
     return {
       tool,
       identity,
-      read(text, variant) {
-        const id = key(text, variant);
-        const kept = directory.read(id);
-        if (!kept) return undefined;
-        const object = kept.subarray(32);
-        return digest(id, object).equals(kept.subarray(0, 32)) ? object : undefined;
-      },
-      write(text, variant, object) {
-        const id = key(text, variant);
-        directory.write(id, Buffer.concat([digest(id, object), object]));
-      },
+      read: (text, variant) => readObject(directory, key(text, variant)),
+      write: (text, variant, object) => writeObject(directory, key(text, variant), object),
     };
   } catch {
     // A compiler we cannot identify is still usable without the cache.

@@ -30,8 +30,9 @@ node --import tsx --test benchmarks/typescript-check-emit/run.test.mjs
 node --import tsx "$driver" fixture .tmp/ts-small
 ```
 
-The tests resolve the TypeScript graph. Only the fixture command builds native
-code here. It passes a short string with a surrogate pair through the same
+The tests resolve the TypeScript graph. On macOS and Linux a small native
+test changes one code unit in round six and checks that verification fails.
+The fixture command passes a short string with a surrogate pair through the same
 entry, linear Wasm checks, native training and output reader. The comparison
 rejects fixture results.
 
@@ -82,6 +83,13 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   pair's elapsed time less that control, including instrumentation, training,
   input hashing, profile merge and the final optimized build. Training uses
   this workload. Treat the result as in-sample performance.
+- Both `build` and `compare` first run each native executable once with
+  `verify` in a separate process. It returns all twelve answers as raw
+  UTF-16LE. The driver requires exactly 521,712 bytes for the full workload
+  and compares each answer with Node's reference. A mismatch stops the
+  comparison before the first timing group. This check covers a separate
+  run of the same executable. Reading every answer between timed calls
+  could change when garbage collection runs.
 - `groups.jsonl` holds fresh processes in two balanced blocks. Each process
   times 12 calls. The first is cold, calls 1–4 are warmup, and calls 5–12
   give the warm arithmetic mean. JS checks every answer for stability.

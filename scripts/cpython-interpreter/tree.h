@@ -11,10 +11,14 @@ struct inode {
   struct page_index *pages;
   struct blocks *blocks;
   struct region *regions; // shared ranges of the live mmap views, ordered by offset
+  struct guest_pipe *channel; // only while this FIFO has open descriptions
+  struct js2_xattr *attributes;
   uint64_t number, accessed, modified, changed;
   uint32_t links;   // names in the directory table
   uint32_t entries; // also counts removed entries held open
+  int16_t holders;  // flock readers or -1 for a writer
   uint16_t mode;    // permission bits, shared by hard links
+  bool fifo;
   bool symlink;     // data holds the target as written, relative to each link's parent
 };
 
@@ -42,5 +46,6 @@ struct file *js2_link_file(const char *name, uint32_t length, struct inode *inod
 /** The file goes once nothing has it open. */
 void js2_remove_file(struct file *file);
 void js2_release_file(struct file *file);
+void js2_free_xattrs(struct inode *inode);
 /** Gives a file or a folder with all in it a new name, which is free. */
 void js2_rename(const char *from, uint32_t from_length, const char *to, uint32_t to_length);

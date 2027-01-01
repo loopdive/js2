@@ -12,7 +12,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import { type ExpectedField, type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { readExpected, writeExpected, writeMoved } from "./wide-record-markers.js";
-import type { PlacedKey } from "./wide-record-places.js";
+import { expectedKind, type PlacedKey } from "./wide-record-places.js";
 import { wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
 
 interface RecordStorage {
@@ -33,10 +33,10 @@ export function expectedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   const expected = new Map<number, ExpectedField>();
   const spill = module.functions.length;
   for (const [key, slot] of fixed) {
-    const { read, numeric } = keys.get(key)!;
-    if (!read || !numeric || (numeric === "f64" && numbers?.boxNumber === undefined)) continue;
+    const kind = expectedKind(keys.get(key)!);
+    if (!kind || (kind === "f64" && numbers?.boxNumber === undefined)) continue;
     const first = spill + 1 + 2 * expected.size;
-    expected.set(slot, { kind: numeric, read: first, write: first + 1 });
+    expected.set(slot, { kind, read: first, write: first + 1 });
   }
   const old = { module, layout };
   if (!expected.size) return old;

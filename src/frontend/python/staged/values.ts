@@ -48,11 +48,12 @@ export interface Slice {
   readonly step: Value;
 }
 
+export type Wide = { readonly kind: "wide"; readonly value: bigint };
 export interface Range {
   readonly kind: "range";
-  readonly start: Scalar;
-  readonly stop: Scalar;
-  readonly step: Scalar;
+  readonly start: Scalar | Wide;
+  readonly stop: Scalar | Wide;
+  readonly step: Scalar | Wide;
 }
 
 /** The values of a changeable object, all of which `Heap` writes. */
@@ -165,6 +166,7 @@ export class IteratorObject {
     readonly all?: (at: Node) => ListObject,
     /** A sequence iterator keeps the sequence until it first reports exhaustion. */
     readonly retained?: () => Value | undefined,
+    readonly cursor?: Cells,
   ) {}
 }
 
@@ -327,6 +329,27 @@ export interface CodeObject {
   readonly free: readonly string[];
 }
 
+/** A new compilation unit starts on line one, independently of its caller. */
+export function moduleCode(
+  fileName: string | undefined,
+  futureFlags: number,
+  sourceMode: NonNullable<CodeObject["sourceMode"]> = "exec",
+  body: readonly Statement[] = [],
+): CodeObject {
+  return {
+    kind: "code",
+    name: "<module>",
+    qualifiedName: "<module>",
+    definition: { position: { line: 1, column: 1 } },
+    parameters: [],
+    free: [],
+    fileName,
+    futureFlags,
+    sourceMode,
+    body,
+  };
+}
+
 export interface ClosureCell {
   readonly kind: "cell";
   readonly bindings: Cells;
@@ -463,6 +486,7 @@ export interface Builtin {
   readonly self?: Value;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
+  readonly intrinsicType?: boolean;
 }
 
 export class ModuleObject {
@@ -528,7 +552,7 @@ export interface SplitInteger {
 export type Value =
   | SplitInteger
   | PythonComplex
-  | { readonly kind: "wide"; readonly value: bigint }
+  | Wide
   | ByteArray
   | MemoryView
   | { readonly kind: "bytes"; readonly value: string }
@@ -602,14 +626,16 @@ export const isSet = (value: Value): value is DictObject & { kind: "set" | "froz
   value.kind === "set" || value.kind === "frozenset";
 
 const TYPES: ReadonlySet<string> = new Set(
-  "TypeVar TypeVarTuple ParamSpec TypeAliasType Union GenericAlias NoneType cell code defaultdict OrderedDict function method builtin_function_or_method NotImplementedType ellipsis bool bytearray bytes memoryview classmethod complex dict float frozenset int list property range set slice staticmethod str tuple type".split(
+  "TypeVar TypeVarTuple ParamSpec TypeAliasType Union GenericAlias NoneType cell code defaultdict OrderedDict function method builtin_function_or_method NotImplementedType ellipsis bool bytearray bytes memoryview classmethod complex dict enumerate filter map reversed zip float frozenset int list property range set slice staticmethod str tuple type".split(
     " ",
   ),
 );
 
 /** Whether `value` stands for a type: also a function such as `int`, which is a class in Python. */
 export const isType = (value: Value): boolean =>
-  value.kind === "class" || value.kind === "annotation" || (value.kind === "builtin" && TYPES.has(value.name));
+  value.kind === "class" ||
+  value.kind === "annotation" ||
+  (value.kind === "builtin" && (value.intrinsicType === true || TYPES.has(value.name)));
 
 export const isNumber = (value: Value): value is Scalar =>
   isScalar(value) && ["int", "float", "bool"].includes(typeName(value));

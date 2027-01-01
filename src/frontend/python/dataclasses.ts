@@ -44,6 +44,8 @@ function dataclassOf(module: PythonModule, definition: ClassDefinition, options:
       refuse(`'${factory.name}' can be a member of the class here`, factory);
   if (isInitialized) made.push(...factoriesOf(module, code, fields), ...initializer(code, fields, postInit, options));
   if (options.repr && !has("__repr__")) made.push(code.text(fields.filter(({ repr }) => repr)));
+  if (options.unsafe_hash && has("__hash__"))
+    refuse(`${definition.name} has a __hash__ of its own beside unsafe_hash=True`, definition);
   const compared = fields.filter(({ compare }) => compare);
   if (options.eq && !has("__eq__")) made.push(code.equality(compared));
   if (options.order)

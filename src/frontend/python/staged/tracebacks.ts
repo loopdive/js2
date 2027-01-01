@@ -7,7 +7,7 @@ import { raise, type Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import type { Scope } from "./scope.js";
 import { suspensionType } from "./suspension.js";
-import { DictObject, Instance, int, NONE, type Value } from "./values.js";
+import { DictObject, Instance, int, moduleCode, NONE, type Value } from "./values.js";
 
 interface Entry {
   scope: Scope;
@@ -47,20 +47,12 @@ function frameOf(run: Evaluator, scope: Scope, at: Node): Instance {
   frame.cells.set("f_locals", scope.namespace);
   frame.cells.set("f_globals", scope.module.namespace);
   frame.cells.set("f_lineno", int(at.position.line));
-  if (scope.running && scope.running !== "class") frame.cells.set("f_code", codeOf(scope.running.callee));
-  else
-    frame.cells.set("f_code", {
-      kind: "code",
-      futureFlags: scope.module.futureFlags,
-      sourceMode: "exec",
-      name: "<module>",
-      qualifiedName: "<module>",
-      definition: { position: { line: 1, column: 1 } },
-      parameters: [],
-      free: [],
-      body: [],
-      fileName: scope.module.fileName,
-    });
+  frame.cells.set(
+    "f_code",
+    scope.running && scope.running !== "class"
+      ? codeOf(scope.running.callee)
+      : moduleCode(scope.module.fileName, scope.module.futureFlags),
+  );
   frame.cells.set("clear", {
     kind: "builtin",
     name: "clear",

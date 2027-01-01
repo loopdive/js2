@@ -30,12 +30,7 @@ import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { RAISED_ERROR_ROW } from "./native-raised-error-row.js";
 import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
-import {
-  fillStatefulNumbers,
-  reserveStatefulNumbers,
-  STATEFUL_NUMBER_ROWS,
-  type StatefulNumberReservations,
-} from "./native-stateful-numbers.js";
+import { STATEFUL_NUMBER_ROWS } from "./native-stateful-numbers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -81,6 +76,7 @@ import { BIGINT_OPERATOR_ROWS, bigIntCarriers } from "./native-bigint-operator-r
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
@@ -208,9 +204,7 @@ import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import { reserveStringCase, fillStringCase } from "./native-string-case.js";
-import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
-import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
+import { reserveSourceObjectParts, TO_JSON, type SourceObjectParts } from "./native-source-object-parts.js";
 import {
   adoptRegExpMatcher,
   disownRegExp,
@@ -273,7 +267,6 @@ export interface NativeSourceObjectDependencies
   readonly boxBoolean?: FunctionReservation;
 }
 /** The method that makes a value's JSON text the program's business. */
-const TO_JSON = "toJSON";
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
@@ -563,12 +556,19 @@ const regexpVmRow = (
   binds: ({ regexpMatch }) => regexpMatch?.[name] ?? fail(`missing RegExp VM ${name}`),
   literals: [...REGEXP_MATCH_LITERALS, ...more],
 });
-/** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
-const stringAffixRow = (affix: StringAffix): Row => ({
-  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-  body: ({ kernel, flatten }, tx) =>
-    buildStringAffixDefinition(stringLayout(tx, kernel), flatten.flatten.handle, affix),
+/** A row whose body needs the layout of the strings and the function that flattens one. */
+const textRow = (
+  signature: Signature,
+  build: (layout: NativeStringLayout, flatten: FuncHandle) => NeutralFunction,
+): NativeSourceObjectOperation => ({
+  signature,
+  body: ({ kernel, flatten }, tx) => build(stringLayout(tx, kernel), flatten.flatten.handle),
 });
+/** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
+const stringAffixRow = (affix: StringAffix): Row =>
+  textRow({ params: [EXTERNREF, EXTERNREF, I32], results: [I32] }, (layout, flatten) =>
+    buildStringAffixDefinition(layout, flatten, affix),
+  );
 /** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
 const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
   signature,
@@ -587,20 +587,11 @@ const builtInRow = (signature: Signature, build: typeof buildFreezeBuiltInsDefin
   body: ({ kernel }, tx) => build(nativeBuiltinFunctionOperands(tx, kernel)),
 });
 /** String.prototype.indexOf's adapter, which String split calls too. */
-const STRING_INDEX_OF: NativeSourceObjectOperation = {
-  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-  body: ({ kernel, flatten }, tx) => {
-    const layout = stringLayout(tx, kernel);
-    return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
-  },
-};
-const STRING_SUBSTRING: NativeSourceObjectOperation = {
-  signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
-  body: ({ kernel, flatten }, tx) => {
-    const layout = stringLayout(tx, kernel);
-    return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
-  },
-};
+const STRING_INDEX_OF = textRow({ params: [EXTERNREF, EXTERNREF, I32], results: [I32] }, buildStringIndexOfDefinition);
+/** Without the texts that a program shares (`native-shared-characters.ts`), which the row of the contract has. */
+const STRING_SUBSTRING = textRow({ params: [EXTERNREF, I32, I32], results: [EXTERNREF] }, (layout, flatten) =>
+  buildStringSubstringDefinition(layout, flatten),
+);
 /** (#7932) Only a realm that holds the buffer family serves its contracts. */
 const BUFFER_ROWS = Object.fromEntries(
   BUFFER_FAMILY_CONTRACTS.map((name) => [name, { binds: ({ buffers }) => buffers!.contracts[name]! } satisfies Row]),
@@ -830,20 +821,18 @@ const ROWS = {
       );
     },
   },
-  "js.object.string-last-index-of": {
-    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ kernel, flatten }, tx) => {
-      const layout = stringLayout(tx, kernel);
-      return buildStringLastIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
-    },
+  "js.object.string-last-index-of": textRow(
+    { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+    buildStringLastIndexOfDefinition,
+  ),
+  "js.object.string-substring": {
+    ...STRING_SUBSTRING,
+    body: ({ kernel, flatten }, tx, _helpers, [characterText]) =>
+      buildStringSubstringDefinition(stringLayout(tx, kernel), flatten.flatten.handle, characterText),
   },
-  "js.object.string-substring": STRING_SUBSTRING,
   "js.object.string-starts-with": stringAffixRow("start"),
   "js.object.string-ends-with": stringAffixRow("end"),
-  "js.object.string-repeat": {
-    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) => buildStringRepeatDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
-  },
+  "js.object.string-repeat": textRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }, buildStringRepeatDefinition),
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
@@ -861,20 +850,16 @@ const ROWS = {
     },
   },
   ...STRING_ROWS,
-  "js.object.string-escape-quote": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringEscapeQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
-  },
+  "js.object.string-escape-quote": textRow(
+    { params: [EXTERNREF], results: [EXTERNREF] },
+    buildStringEscapeQuoteDefinition,
+  ),
   "js.object.json-parse": {
     ...packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }, [{ op: "value.from_object" }]),
     literals: Object.values(JSON_PARSE_ERRORS),
   },
   "js.object.json-record": packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }),
-  "js.object.json-quote": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
-  },
+  "js.object.json-quote": textRow({ params: [EXTERNREF], results: [EXTERNREF] }, buildJsonQuoteDefinition),
   "js.object.json-plain-text": {
     ...packEntryRow({ params: [EXTERNREF], results: [EXTERNREF] }),
     literals: [TO_JSON],
@@ -1252,13 +1237,7 @@ interface Owner {
   readonly helpers: ReadonlyMap<OwnHelper, FunctionReservation>;
   /** ToPropertyDescriptor, when a served adapter reads descriptors. */
   readonly toPropertyDescriptor?: FunctionReservation;
-  /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
-  readonly json?: ReturnType<typeof reserveJsonParser>;
-  /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
-  readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
-  readonly casing?: ReturnType<typeof reserveStringCase>;
-  /** (#8402) The Math.random generator and (#9537) the clock, each when the program calls it. */
-  readonly statefulNumbers: StatefulNumberReservations;
+  readonly parts: SourceObjectParts;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -1321,28 +1300,15 @@ export function reserveNativeSourceObjectResources(
       return [[feature, reserved] as const];
     }),
   );
-  // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
-  // filled with the pack.
-  const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
-  if (json) own.set("js.object.json-parse", [json.f.text]).set("js.object.json-record", [json.f.field]);
-  const jsonPlain = features.includes("js.object.json-plain-text")
-    ? reserveJsonPlainWriter(tx, realmKey, dependencies)
-    : undefined;
-  if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
-  const casing = reserveStringCase(tx, realmKey, dependencies, features);
-  for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
-  const statefulNumbers = reserveStatefulNumbers(tx, realmKey, features);
-  for (const { feature, next } of statefulNumbers) own.set(feature, [next]);
+  const parts = reserveSourceObjectParts(tx, realmKey, features, dependencies);
+  for (const { serves } of parts.requested) for (const [feature, entry] of serves) own.set(feature, [entry]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     toPropertyDescriptor,
     own,
     helpers,
-    json,
-    jsonPlain,
-    casing,
-    statefulNumbers,
+    parts,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -1355,13 +1321,13 @@ export const nativeJsonParserObjects = (
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): { readonly create: FunctionReservation; readonly define: FunctionReservation } | undefined => {
-  const json = requireOwner(tx, pack).json;
+  const { json } = requireOwner(tx, pack).parts;
   return json?.findsLiterals ? { create: json.f.object, define: json.f.define } : undefined;
 };
 
 /** (#10772) The functions of the writer of plain data, where the program asks for its text. */
 export const nativeJsonWriterObjects = (tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) =>
-  requireOwner(tx, pack).jsonPlain?.functions;
+  requireOwner(tx, pack).parts.plain?.functions;
 
 /** The function of an own helper, where a served adapter lists it. */
 export function nativeSourceObjectHelper(
@@ -1376,31 +1342,17 @@ export function nativeSourceObjectHelper(
  * The helpers this pack reserved and fills beside its served rows: the rows' own (a served row's function is the
  * row's), the whole of each requested sub-pack, and ToPropertyDescriptor.
  */
-const ownedHelpers = ({
-  helpers,
-  json,
-  jsonPlain,
-  casing,
-  statefulNumbers,
-  toPropertyDescriptor,
-}: Owner): readonly FunctionReservation[] => [
+const ownedHelpers = ({ helpers, parts, toPropertyDescriptor }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
-  ...(json ? Object.values(json.f) : []),
-  ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
-  ...(casing?.functions ?? []),
-  ...statefulNumbers.map(({ next }) => next),
+  ...parts.requested.flatMap(({ functions }) => functions),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
-export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { json, jsonPlain, casing } = requireOwner(tx, pack);
-  return [...(json?.types ?? []), ...(jsonPlain?.types ?? []), ...(casing ? [casing.array] : [])];
-}
+export const nativeSourceObjectTypes = (tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) =>
+  requireOwner(tx, pack).parts.requested.flatMap(({ types = [] }) => types);
 
-export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { casing, statefulNumbers } = requireOwner(tx, pack);
-  return [...(casing?.globals.map(({ token }) => token) ?? []), ...statefulNumbers.map(({ state }) => state)];
-}
+export const nativeSourceObjectGlobals = (tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) =>
+  requireOwner(tx, pack).parts.requested.flatMap(({ globals = [] }) => globals);
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
@@ -1429,14 +1381,7 @@ export function fillNativeSourceObjectResources(
         realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
-  if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
-  if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
-  if (owner.jsonPlain) {
-    if (!numberToString) fail("the JSON writer requires the number formatter");
-    const key = literalKey(tx, owner.dependencies)(TO_JSON);
-    fillJsonPlainWriter(tx, owner.jsonPlain, owner.dependencies, key, numberToString);
-  }
-  fillStatefulNumbers(tx, owner.statefulNumbers);
+  for (const { fill } of owner.parts.requested) fill(numberToString);
   for (const [helper, token] of owner.helpers) {
     if (helper.isLibraryText && tx.fillsFromLibrary(token)) continue;
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);

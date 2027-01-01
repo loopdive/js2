@@ -29,7 +29,7 @@ export function compile(sdk, input) {
   if (imports.length) throw Error("Unexpected host imports: " + JSON.stringify(imports));
   return binary;
 }
-export function generated(name, binary, flag, linked) {
+export function generated(name, binary, flag, { linked, declarations = [] } = {}) {
   const output = new URL("../../src/stdlib/generated/python-" + name + ".ts", import.meta.url);
   const code = [
     "// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.",
@@ -43,6 +43,7 @@ export function generated(name, binary, flag, linked) {
       .match(linked ? /.{1,112}/g : /.{1,2048}/g)
       .map((part) => '  "' + part + '",'),
     '].join("");',
+    ...declarations,
     ...(linked
       ? ["// prettier-ignore", "export const COMPLEX_KERNELS: CompiledFunctions = " + JSON.stringify(linked) + ";"]
       : []),

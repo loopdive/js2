@@ -17,7 +17,7 @@ import { Ended, NeedsFirstPass, Raised } from "./errors.js";
 import type { Evaluator, Live, LoopMemory, LoopSource } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
-import { lengthOf } from "./operators.js";
+import { needsExactRange } from "./ranges.js";
 import { iteratorOf, knownLength, MAX_PASSES } from "./iteration.js";
 import type { Scope } from "./scope.js";
 import { runStatements } from "./statements.js";
@@ -73,6 +73,12 @@ export function runLoop(run: Evaluator, scope: Scope, at: StatementOf<"for" | "w
   return behindLoop(run, end, otherwise.length ? () => runStatements(run, scope, otherwise) : undefined, at);
 }
 
+function iterationBody(run: Evaluator, scope: Scope, at: StatementOf<"for" | "while">): Completion {
+  const end = runStatements(run, scope, at.body);
+  if (!end || end === "continue") run.monitorLine?.(scope, at);
+  return end;
+}
+
 function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
   return overValues(
     run,
@@ -80,7 +86,7 @@ function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completio
     at,
     (value) => {
       assign(run, scope, at.target, value);
-      return runStatements(run, scope, at.body);
+      return iterationBody(run, scope, at);
     },
     { scope, at },
   );
@@ -95,7 +101,7 @@ export function overValues(
   hot?: Hot,
 ): Completion {
   if (values.kind === "list" && !values.known) return overList(run, values.content as LaterList, at, pass);
-  if (values.kind === "range") return overKnownRange(run, values, at, pass, hot);
+  if (values.kind === "range" && !needsExactRange(values)) return overKnownRange(run, values, at, pass, hot);
   if (run.live && hot && values.kind === "list") {
     const next: NextPass = (index) => {
       const value = values.known![index];
@@ -118,16 +124,16 @@ function overKnownRange(
   pass: (value: Value) => Completion,
   hot: Hot | undefined,
 ): Completion {
-  const length = lengthOf(run, range, at);
+  const length = knownLength(range);
   const rest: Rest = (from) => overRange(run, startingAt(run, range, from, at), at, pass);
-  if (length.kind !== "int") return rest(0);
+  if (typeof length !== "number") return rest(0);
   const { start, step } = range as { readonly start: { value: number }; readonly step: { value: number } };
   return repeated(
     run,
     at,
-    (index) => (index < length.value ? () => pass(int(start.value + index * step.value)) : undefined),
+    (index) => (index < length ? () => pass(int(start.value + index * step.value)) : undefined),
     rest,
-    hot && { ...hot, range: { start: start.value, step: step.value, length: length.value } },
+    hot && { ...hot, range: { start: start.value, step: step.value, length } },
   );
 }
 
@@ -147,7 +153,7 @@ function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Compl
           refuse("a condition that changes something in a loop that stays is not supported", at.condition);
         isEndless = condition.kind === "bool" && condition.value;
         if (!isEndless) leaveIf(run, residual.make({ kind: "not", operand: residual.of(condition) }));
-        return runStatements(run, scope, at.body);
+        return iterationBody(run, scope, at);
       },
     );
   };
@@ -162,7 +168,7 @@ function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Compl
             const condition = truthOf(run, scope, at.condition);
             if (condition.kind !== "bool") return refuse("a condition known only at run time", at);
             isOver = !condition.value;
-            return isOver ? undefined : runStatements(run, scope, at.body);
+            return isOver ? undefined : iterationBody(run, scope, at);
           },
     rest,
     { scope, at },
@@ -269,7 +275,9 @@ function overRange(run: Evaluator, range: Range, at: Node, pass: (value: Value) 
   const count = residual.fresh("int");
   if (start.kind === "int" && start.value === 0 && stop.kind === "int" && step.kind === "int" && step.value > 0)
     residual.counting.set(count.name, stop.value);
-  const bounds = [start, stop, step].map((bound) => residual.of(bound));
+  const bounds = [start, stop, step].map((bound) =>
+    bound.kind === "wide" ? refuse("a residual range requires scalar bounds", at) : residual.of(bound),
+  );
   const hasPass = (knownLength(range) ?? 0) > 0;
   return overEach(run, residual.call("range", bounds), count, at, hasPass, pass);
 }

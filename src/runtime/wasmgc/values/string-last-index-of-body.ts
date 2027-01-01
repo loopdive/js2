@@ -1,16 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { clampToLength, i32Const, localGet, localSet, localTee, whileLoopInstrs } from "./emit-idioms.js";
+import { clampToLength, i32Const, ifEmpty, localGet, localSet, localTee, whileLoopInstrs } from "./emit-idioms.js";
 import { equal } from "./sequence-scans.js";
 import { flatStringParams } from "./string-flat-params.js";
 import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 /** Reverse UTF-16 search over two native strings from an integer position (§22.1.3.11 StringLastIndexOf). */
 export function buildStringLastIndexOfDefinition(
-  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">,
+  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx" | "anyStrTypeIdx">,
   flattenHandle: number,
-  carrierStringType?: number,
 ): NeutralFunction {
   const { nativeStrTypeIdx: flat, nativeStrDataTypeIdx: dataType } = layout;
   const data: ValType = { kind: "ref", typeIdx: dataType };
@@ -32,7 +31,7 @@ export function buildStringLastIndexOfDefinition(
         { name: "at", type: { kind: "i32" } },
       ],
     },
-    carrierStringType,
+    layout.anyStrTypeIdx,
   );
   const [haystack, needle] = params.sources;
   const { fromIndex, nLen, last, hData, nData, hOff, nOff, first, start, at } = params.slots;
@@ -47,7 +46,7 @@ export function buildStringLastIndexOfDefinition(
     localSet(fromIndex),
     localGet(nLen),
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [localGet(fromIndex), { op: "return" }] },
+    ifEmpty<NeutralInstr>([localGet(fromIndex), { op: "return" }]),
     ...flatStringStart(needle!, flat),
     localSet(nOff),
     localTee(nData),
@@ -71,23 +70,15 @@ export function buildStringLastIndexOfDefinition(
       { op: "sequence.get_unsigned", type: dataType },
       localGet(first),
       { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          localGet(hData),
-          localGet(start),
-          localGet(nData),
-          localGet(nOff),
-          localGet(nLen),
-          equal(dataType, { a: hData, aStart: start, b: nData, bStart: nOff, count: nLen, at }),
-          {
-            op: "if",
-            blockType: { kind: "empty" },
-            then: [localGet(start), localGet(hOff), { op: "i32.sub" }, { op: "return" }],
-          },
-        ],
-      },
+      ifEmpty<NeutralInstr>([
+        localGet(hData),
+        localGet(start),
+        localGet(nData),
+        localGet(nOff),
+        localGet(nLen),
+        equal(dataType, { a: hData, aStart: start, b: nData, bStart: nOff, count: nLen, at }),
+        ifEmpty<NeutralInstr>([localGet(start), localGet(hOff), { op: "i32.sub" }, { op: "return" }]),
+      ]),
       localGet(start),
       i32Const(1),
       { op: "i32.sub" },

@@ -72,7 +72,7 @@ const PROGRAMS: readonly Program[] = [
   ],
   [
     "a chosen array that is used in other ways",
-    "const a = [3, 1, 2]; a.push(0); return a.filter((x) => x > 0).sort().join() + all(a);",
+    "const a = [3, 1, 2]; a.push(0); return a.filter((x) => x > 0).toReversed().join() + all(a);",
     ["[3, 1, 2]"],
   ],
   [

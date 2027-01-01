@@ -42,6 +42,7 @@ import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
+  isFamilyPrimitive,
   realmConstructorById,
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
@@ -370,6 +371,27 @@ export function realmConstructorOf(
       ? realmIntrinsicOfHelper(definition.target.binding.symbol)
       : undefined;
   return id === undefined ? undefined : realmConstructorById(id);
+}
+
+const FIXED_PROTOTYPES = new Set<RealmConstructor["family"]>([
+  "array",
+  "date",
+  "object",
+  "function",
+  "collection",
+  "weakHolder",
+  "promise",
+  "disposableStack",
+  "asyncDisposableStack",
+]);
+
+/** (#7561, #7352, #7574, #7557) A held constructor's non-configurable, non-writable prototype property. */
+export function fixedPrototype(ctor: RealmConstructor | undefined, objects: ProgramObjects): string | undefined {
+  if (!ctor) return undefined;
+  const { family } = ctor;
+  const held =
+    family === "wrapper" ? objects.wrappers.has(ctor.name) : isFamilyPrimitive(family) || FIXED_PROTOTYPES.has(family);
+  return held ? `%${ctor.name}.prototype%` : undefined;
 }
 
 /**

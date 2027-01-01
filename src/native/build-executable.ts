@@ -2,11 +2,13 @@
 //
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import {
+  acrossUnits,
   type LlvmObjects,
   NativeBuildError,
   isClangDriver,
@@ -26,17 +28,19 @@ import {
 import { programFiles } from "./program-units.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
+import { type LinkedLibrary, linkedLibrary } from "./linked-library.js";
 import { withMemoryImage } from "./memory-image.js";
 import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
-import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
+import { DEEP_STACK_C, MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
-import { compileTasks, profileLinker, type ProfileObjects } from "./compile-tasks.js";
+import { compileTasks, llvmTask, profileLinker, type ProfileObjects } from "./compile-tasks.js";
 import { type DriverAnswer, machineFlags, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
 import type { BodyTranslation } from "./command-bodies.js";
 import type { NativeCallWeight } from "./trained-imports.js";
 import { nativeObjects } from "./object-store.js";
+import { WITHOUT_UNUSED } from "./shared-functions.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { TRAINING_END_C } from "./training-end-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -81,6 +85,8 @@ export interface NativeOptions {
   /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
   readonly webgpu?: string;
   readonly library?: NativeLibrary;
+  /** (#10767) What a program lacks that `linksLibrary` allowed to. Only for builds that skip the optimizer. */
+  readonly onLibrary?: NativeLibraryModule;
 }
 
 /** Functions that a program imports and this machine's code answers. */
@@ -104,6 +110,8 @@ export interface ProgramMain {
 const MOST_COUNTED_AS_WHOLE = 8 * 1024 * 1024;
 
 const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
+
+const linkedEntries = ({ entries }: ProgramMain): NativeEntries => ({ ...entries, isLinked: true });
 
 /** What clang needs to join the graphics library. The program looks for it beside itself, then where it was built. */
 function webgpuFlags(folder: string, system: string): string[] {
@@ -132,17 +140,16 @@ function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
-  {
-    webgpu,
-    library,
-    train,
-    profile,
-    maxTrainingBodyBytes,
-    callWeights,
-  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"> = {},
+  options: Pick<
+    NativeOptions,
+    "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"
+  > = {},
   translate?: BodyTranslation,
+  linked?: LinkedLibrary,
 ) {
-  const module = translateModule(binary, main.entries, system, library?.module, translate);
+  const { webgpu, library, train, profile, maxTrainingBodyBytes, callWeights } = options;
+  const entries = linked ? linkedEntries(main) : main.entries;
+  const module = translateModule(binary, entries, system, library?.module, translate);
   const counts = train !== undefined || profile !== undefined;
   // Training bypasses the object cache. Let the optimizer see callers and callees
   // together in both passes, unless that takes clang too long.
@@ -151,7 +158,9 @@ function programParts(
     (counts && isSmall) || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
       ? "whole"
       : "incremental";
-  const modules = programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
+  const modules = linked
+    ? { "program.ll": linked.ownText(binary, module) }
+    : programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
@@ -167,7 +176,8 @@ function programParts(
     throw new NativeBuildError(
       "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
     );
-  if (webgpu === undefined && uses("@js2_webgpu("))
+  // A library declares it, and a program that asks for it is not linked with one.
+  if (!linked && webgpu === undefined && uses("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   const sources: Record<string, string> = {
     ...modules,
@@ -183,10 +193,14 @@ function programParts(
       ...(threads ? [threads.host] : []),
       ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
       ...(counts ? [TRAINING_END_C] : []),
+      ...(linked ? [DEEP_STACK_C] : []),
       main.text,
     ].join("\n"),
   };
-  return { sources, threaded };
+  // Only commandSources emits code-N.ll. A separate data image, entry wrapper
+  // or oversized program on its own does not make this a partitioned command.
+  const splitProfile = profile?.kind === "use" && !forks && Object.hasOwn(modules, "code-1.ll");
+  return { sources, threaded, splitProfile };
 }
 
 /**
@@ -269,6 +283,8 @@ interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "call
   readonly jobs?: number;
   /** Optional plain executable beside the trained result, built from exactly the same inputs. */
   readonly control?: string;
+  /** Optional store for plain control LLVM units only. Training and profile use always run afresh. */
+  readonly controlObjects?: NativeObjectStore;
   /** Final profile-optimized LLVM objects in link order. Paths live until the callback settles. */
   readonly onProfileObjects?: ProfileObjects;
 }
@@ -281,7 +297,7 @@ export async function buildTrainedExecutable(
   main: ProgramMain = COMMAND,
 ) {
   const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
-  const { train, control } = options;
+  const { train, control, onProfileObjects } = options;
   if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
@@ -294,27 +310,24 @@ export async function buildTrainedExecutable(
   }
   // Only this function runs the callback, and waits for it.
   const build = prepare(binary, output, { ...options, maxTrainingBodyBytes, train: train as Train }, main);
-  const { compiler, chosen, folder, unfinished } = build;
+  const { compiler, chosen, folder, unfinished, flags, linkFiles } = build;
   const plain = unfinished + ".plain";
   try {
     if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
-    const link = profileLinker(
-      compiler,
-      build.flags,
-      build.inputs(),
-      build.linkFiles,
-      Math.min(jobs, availableParallelism()),
-    );
+    const limit = Math.min(jobs, availableParallelism());
+    const link = profileLinker(chosen, flags, build.inputs(), linkFiles, limit);
     const stage = trainingStages(chosen, folder);
     await link(stage.program, stage.generate);
     const use = stage.collect(await train(stage.program, folder));
     let controlMs: number | undefined;
     if (control !== undefined) {
       const start = performance.now();
-      await link(plain, ["-w"]);
+      await link(plain, ["-w"], { objects: options.controlObjects });
       controlMs = performance.now() - start;
     }
-    await link(unfinished, use, options.onProfileObjects);
+    // Who reads the objects needs machine code in them.
+    const last = onProfileObjects ? use : [...use, ...acrossUnits(chosen, limit)];
+    await link(unfinished, last, { capture: onProfileObjects });
     if (control !== undefined) renameSync(plain, control);
     renameSync(unfinished, output);
     return { compiler, controlMs };
@@ -360,6 +373,7 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
     compiler: wanted = process.env.CC?.trim(),
     webgpu,
     library,
+    onLibrary,
     objects,
     train,
     profile,
@@ -376,13 +390,21 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
-  const { sources: parts, threaded } = programParts(binary, system, main, options);
-  const flags = [
-    ...machineFlags(cpu, !train && profile?.kind !== "use"),
-    optimize ? "-O3" : "-O0",
-    ...(threaded ? ["-pthread"] : []),
-    ...(webgpu ? webgpuFlags(webgpu, system) : []),
-  ];
+  const ownFlags = [...machineFlags(cpu, !train && profile?.kind !== "use"), optimize ? "-O3" : "-O0"];
+  const linked =
+    onLibrary &&
+    linkedLibrary(
+      onLibrary,
+      (module) => translateModule(module, linkedEntries(main), system),
+      { ...chosen, flags: [...ownFlags, "-ffunction-sections", "-c"] },
+      objects,
+    );
+  const { sources: parts, threaded, splitProfile } = programParts(binary, system, main, options, undefined, linked);
+  const flags = [...ownFlags, ...(threaded ? ["-pthread"] : []), ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+  // Apple's driver ships with its linker. Let it import hot callees from
+  // the other parts without compiling the entire command as one module.
+  if (splitProfile && system.includes("apple") && isClangDriver(compiler) && chosen.version.startsWith("Apple clang"))
+    flags.push("-flto=thin");
   const tool = { ...chosen, flags: [...flags, "-c"] };
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   // Beside the result, so that it appears there finished or not at all.
@@ -405,7 +427,7 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
     inputs(parallel = false) {
       // Training and profile use both require the original LLVM and C sources.
       const cache = !train && !profile && objects ? llvmObjectStore(objects, tool) : undefined;
-      return Object.entries(parts).map(([name, text]) => {
+      const files = Object.entries(parts).map(([name, text]) => {
         const source = join(folder, name);
         if (parallel && source === runtime) return runtime + ".o";
         if (budget !== undefined && name.startsWith("quick-")) {
@@ -417,6 +439,10 @@ function prepare(program: Uint8Array, output: string, options: NativeOptions, ma
         }
         return nativeInput(source, name, text, cache);
       });
+      if (!linked) return files;
+      const object = join(folder, "library.o");
+      writeFileSync(object, linked.object);
+      return [...files, object, WITHOUT_UNUSED];
     },
     link(files: string[]) {
       const warnings = linkWithProfile(chosen, folder, unfinished, train, profile, (path, extra, log) =>
@@ -438,15 +464,13 @@ function nativeInput(source: string, name: string, text: string, cache?: LlvmObj
     writeFileSync(source, text);
     return source;
   }
-  const object = source + ".o";
-  const kept = cache.read(text, name);
-  if (kept) writeFileSync(object, kept);
-  else {
+  const task = llvmTask(cache, source, name, text);
+  if (task) {
     writeFileSync(source, text);
-    run(cache.tool.compiler, [...cache.tool.flags, source, "-o", object]);
-    cache.write(text, name, readFileSync(object));
+    run(cache.tool.compiler, task.args);
+    task.save();
   }
-  return object;
+  return source + ".o";
 }
 function executable(
   program: Uint8Array,
@@ -473,7 +497,7 @@ function executable(
     objects: () =>
       objects && invocation
         ? nativeObjects(
-            { compiler, invocation, flags: objectFlags(cpu), folder, store: objects, output },
+            { compiler, system, invocation, flags: objectFlags(cpu), folder, store: objects, output },
             binary,
             sources,
           )
@@ -481,12 +505,7 @@ function executable(
     link(compiled?: string[]) {
       const flags = [nativeLevel, ...(webgpu ? webgpuFlags(webgpu, system) : [])];
       const inputs =
-        compiled ??
-        Object.entries(sources()).map(([name, part]) => {
-          const path = join(folder, name);
-          writeFileSync(path, part);
-          return path;
-        });
+        compiled ?? Object.entries(sources()).map(([name, text]) => nativeInput(join(folder, name), name, text));
       inputs.push(...(library?.link ?? []));
       runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
       renameSync(unfinished, output);

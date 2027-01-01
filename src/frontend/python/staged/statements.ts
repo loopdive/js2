@@ -10,7 +10,7 @@ import type {
   StatementOf,
 } from "../syntax.js";
 import { prepareAnnotations, recordAnnotation } from "./deferred.js";
-import { enter, keyName } from "./dicts.js";
+import { enter, lookupName } from "./dicts.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
@@ -130,6 +130,8 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
       scope.statement = current = statement;
       if (run.operands) run.operands.length = base;
       run.residual.position = run.lineOf(scope, statement);
+      if (run.monitorLine && (index ? statements[index - 1] : previous)?.position.line !== statement.position.line)
+        run.monitorLine(scope, statement);
       if (statement.kind in CONTROL) {
         const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
           run,
@@ -183,8 +185,10 @@ export function changedInPlace(
   if (old.kind === "set" && isSet(value) && ["|", "&", "-", "^"].includes(operator)) {
     const next = operated(run, operator, old, value, at);
     if (!isSet(next)) return next;
-    for (const key of old.inOrder()) if (!next.cells.has(keyName(key, at))) run.callMethod(old, "discard", [key], at);
-    for (const key of next.inOrder()) if (!old.cells.has(keyName(key, at))) enter(old, key, NONE, at, run.heap);
+    for (const key of old.inOrder())
+      if (!next.cells.has(lookupName(run, next, key, at))) run.callMethod(old, "discard", [key], at);
+    for (const key of next.inOrder())
+      if (!old.cells.has(lookupName(run, old, key, at))) enter(old, key, NONE, at, run, true);
     return old;
   }
   if (old.kind === "dict" && operator === "|") {

@@ -100,7 +100,7 @@ export function visitArray(
   source: SealedCallSource,
 ): IrValueId {
   const [callback] = call.arguments;
-  const run = source.inPlace(callback!) ?? called(builder, source.value(callback!), source);
+  const run = functionGiven(builder, callback!, source);
   const initial = call.arguments[1] && source.value(call.arguments[1]);
   const { length, at } = provenElements(builder, provenArray(builder, receiver, known, shapes));
   const read = (given: readonly IrValueId[]) =>
@@ -119,6 +119,13 @@ export function visitArray(
     make: (size) => arrayToFill(builder, known.made, shapes, size),
   });
 }
+
+/** The function that the call hands over, in place of its call where that can be. */
+export const functionGiven = (
+  builder: IrFunctionBuilder,
+  callback: ts.Expression,
+  source: SealedCallSource,
+): InPlaceFunction => source.inPlace(callback) ?? called(builder, source.value(callback), source);
 
 /** The same for a function that is not put in place of its call. */
 const called =

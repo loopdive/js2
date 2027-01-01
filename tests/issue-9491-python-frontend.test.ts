@@ -19,6 +19,8 @@ const FIXTURES = [
   "data-classes",
   "deques",
   "counters",
+  "asdict",
+  "equality",
   "enums",
   "functools-functions",
   "dictionaries",

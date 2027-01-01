@@ -8,6 +8,7 @@
 
 import type { BranchHint } from "../emit/branch-hint-section.js";
 import { GC, OP, SIMD } from "../emit/opcodes.js";
+import type { GlobalWalks } from "./global-walks.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -22,7 +23,7 @@ import { ATOMIC_FENCE, EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
 import { ATOMIC_OPERATIONS, atomicAccess } from "./atomic-operations.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
-import type { LlvmFunction } from "./llvm-definitions.js";
+import { type LlvmFunction, outlined } from "./llvm-definitions.js";
 import type { Cell, Lines, Machine } from "./machine.js";
 import { checkedCallee, tableEntry } from "./native-machine.js";
 import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
@@ -40,6 +41,7 @@ import {
 
 /** What a function has to know about the module around it. */
 export interface ModuleNames {
+  readonly walks?: GlobalWalks;
   readonly module: NativeModule;
   readonly inlineSites: ReadonlySet<number> | undefined;
   readonly machine: Machine;
@@ -471,7 +473,7 @@ class FunctionTranslation {
     }
     const own = given(signature, operands, this.#machine.handed);
     own.lines.forEach((line) => this.#emit(line));
-    const inline = this.#names.inlineSites?.has(this.#code.pos) ? " alwaysinline" : "";
+    const inline = this.#names.inlineSites?.has(this.#code.pos) && !outlined(callee) ? " alwaysinline" : "";
     const call = `call ${convention} ${type} ${callee}(${own.text})${inline}`;
     let result = "";
     if (results.length) result = this.#define(call);
@@ -488,12 +490,8 @@ class FunctionTranslation {
   }
   #direct(tail: boolean): void {
     const index = this.#code.u32();
-    this.#call(
-      this.#names.module.functionTypes[index]!,
-      this.#names.functionName(index),
-      this.#names.mayThrow(index),
-      tail,
-    );
+    const names = this.#names;
+    this.#call(names.module.functionTypes[index]!, names.functionName(index), names.mayThrow(index), tail);
   }
   #indirect(tail: boolean): void {
     const type = this.#code.u32();
@@ -661,12 +659,10 @@ class FunctionTranslation {
       case OP.global_get: {
         const index = this.#code.u32();
         const { type } = module.globals[index]!;
-        const constant = this.#names.constant(index);
-        if (constant !== undefined) {
-          this.#push(type, constant);
-          return;
-        }
-        this.#pushNew(type, this.#machine.read(this.#global(index), type));
+        const walk = this.#names.walks?.read(this.#names, this.#index, this.#code, index);
+        if (walk) this.#emit(walk);
+        else
+          this.#push(type, this.#names.constant(index) ?? this.#define(this.#machine.read(this.#global(index), type)));
         return;
       }
       case OP.global_set: {

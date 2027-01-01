@@ -1,0 +1,66 @@
+True True False True False False False
+one True False
+2 True True True
+asked 2
+asked 2
+asked 2
+asked 2
+False False True False True
+False False True False True
+False False True False False
+asked 2
+asked 2
+asked 2
+asked 2
+asked 2
+True True False False True
+asked 2
+asked 2
+asked 2
+asked 2
+False False True False True
+asked 2
+asked 2
+asked 2
+asked 2
+False False True False False
+asked 7
+asked 2
+asked 7
+asked 7
+asked 2
+False False True True True
+asked 7
+asked 7
+asked 7
+asked 7
+True True False True True
+asked 7
+asked 7
+asked 7
+asked 7
+True True False True False
+asked 2
+asked 2
+asked 2
+asked 2
+False False True False True
+True True False False True
+False False True False False
+asked 2
+asked 2
+asked 2
+asked 2
+False False True True True
+False False True True True
+True True False True False
+asked 7
+True
+[3, 40, 8, 16, -1]
+asked 0
+1 2 None
+unsure 3
+unsure 3
+False True False False False True
+True False
+{Named(key=1, name='z'), Named(key=3, name='x'), Named(key=-1, name='q'), Named(key=9, name='r')}

@@ -1,0 +1,168 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The iterator protocols share the live cursor used by next(), including after rollback. */
+import { refuse } from "../diagnostics.js";
+import type { Node } from "../syntax.js";
+import { raise } from "./errors.js";
+import { raiseInstance } from "./exceptions.js";
+import { itemOf } from "./items.js";
+import type { Evaluator } from "./evaluator.js";
+import { indexOf, ssize } from "./indices.js";
+import { LongRangeCursor } from "./ranges.js";
+import { integer } from "./wide-integers.js";
+import { lengthOf } from "./operators.js";
+import {
+  type Builtin,
+  Cells,
+  int,
+  type IteratorObject,
+  isSet,
+  ListObject,
+  NONE,
+  str,
+  tuple,
+  type Value,
+} from "./values.js";
+
+// CPython distinguishes a list cursor explicitly set to -1 from a released list.
+export const ENDED = -2;
+export class IndexedCursor extends Cells {
+  constructor(
+    readonly item: (index: number, node: Node) => Value | undefined,
+    readonly limit?: number,
+  ) {
+    super([["position", int(0)]]);
+  }
+  /** A failed next() invalidates the cursor even if the original size is restored.
+   * Pickle snapshots check the same invariant without consuming or invalidating it. */
+  checkSize(run: Evaluator, source: Value | undefined, at: Node, advance: boolean): void {
+    if (!source || (source.kind !== "dict" && !isSet(source))) return;
+    if (source.cells.size === this.limit && !this.has("invalid")) return;
+    if (advance) run.heap.set(this, "invalid", NONE);
+    raiseInstance(
+      run,
+      "RuntimeError",
+      (source.kind === "dict" ? "dictionary" : "Set") + " changed size during iteration",
+      at,
+    );
+  }
+  snapshot(index: number, at: Node): Value {
+    const items: Value[] = [];
+    if (index >= 0) {
+      for (let value = this.item(index, at); value; value = this.item(++index, at)) items.push(value);
+    }
+    return new ListObject(items);
+  }
+}
+const entries = new Set(["dict_keyiterator", "dict_valueiterator", "dict_itemiterator", "set_iterator"]);
+const indexed = new Set([
+  "iterator",
+  "list_iterator",
+  "tuple_iterator",
+  "bytes_iterator",
+  "bytearray_iterator",
+  "str_iterator",
+  "range_iterator",
+  "longrange_iterator",
+]);
+
+function length(run: Evaluator, source: Value, at: Node): number {
+  const size = lengthOf(run, source, at);
+  if (size.kind !== "int") return refuse("iterator length is not known at compile time", at);
+  if (size.value < 0) return raise("ValueError", "__len__() should return >= 0", at);
+  return ssize(size.value, at);
+}
+
+function restore(run: Evaluator, it: IteratorObject, value: Value, at: Node): Value {
+  const range = it.name === "range_iterator";
+  const arg = range ? indexOf(run, value, at) : value;
+  if (arg.kind === "dynamic") return refuse("iterator state must be known at compile time", at);
+  if (arg.kind === "wide") return raise("OverflowError", "Python int too large to convert to C ssize_t", at);
+  if (arg.kind !== "int" && arg.kind !== "bool") return raise("TypeError", "an integer is required", at);
+  const index = ssize(Number(arg.value), at);
+  const cursor = it.cursor!;
+  const old = cursor.get("position");
+  if (old?.kind !== "int") return refuse("this iterator is consumed at run time", at);
+  const source = it.retained?.();
+  if (!source || (old.value < 0 && source.kind !== "list")) return NONE;
+  const min = source.kind === "list" || source.kind === "bytearray" ? -1 : 0;
+  let next = Math.max(min, index);
+  if (range) next += old.value;
+  if (it.name !== "iterator") next = Math.min(next, length(run, source, at));
+  run.heap.set(cursor, "position", int(next));
+  return NONE;
+}
+
+function reduce(run: Evaluator, it: IteratorObject, at: Node): Value {
+  const iter = run.builtins.get("iter")!;
+  const source = it.retained?.();
+  if (it.name === "callable_iterator") return tuple([iter, source ?? tuple([tuple([])])]);
+  const position = it.cursor!.get("position");
+  if (position?.kind !== "int") return refuse("this iterator is consumed at run time", at);
+  const index = position.value;
+  if (entries.has(it.name) && it.cursor instanceof IndexedCursor) {
+    it.cursor.checkSize(run, source, at, false);
+    return tuple([iter, tuple([it.cursor.snapshot(index, at)])]);
+  }
+  if (source?.kind === "range") {
+    const start = index < 0 ? lengthOf(run, source, at) : position;
+    const rest = itemOf(run, source, { kind: "slice", start, stop: NONE, step: NONE }, at);
+    return tuple([iter, tuple([rest]), NONE]);
+  }
+  if (source && index >= 0) return tuple([iter, tuple([source]), position]);
+  const empty = it.name === "list_iterator" ? new ListObject([]) : it.name === "str_iterator" ? str("") : tuple([]);
+  return tuple([iter, tuple([empty])]);
+}
+
+function hint(run: Evaluator, it: IteratorObject, at: Node): Value {
+  const pos = it.cursor!.get("position");
+  if (pos?.kind !== "int") return refuse("this iterator is consumed at run time", at);
+  const source = it.retained?.();
+  if (!source || pos.value < 0) return int(0);
+  if (source.kind === "instance" && !source.type.find("__len__")) return run.builtins.get("NotImplemented")!;
+  const size = length(run, source, at);
+  if (it.cursor instanceof IndexedCursor && it.cursor.limit !== undefined) {
+    const limit = it.cursor.limit;
+    if (entries.has(it.name))
+      return int(size !== limit || it.cursor.has("invalid") ? 0 : Math.max(0, limit - pos.value));
+    const remaining = limit - pos.value;
+    return int(remaining > size ? 0 : Math.max(0, remaining));
+  }
+  return int(Math.max(0, size - pos.value));
+}
+
+function supports(type: string, name: string): boolean {
+  const reduction = name === "__reduce__" || name === "__reduce_ex__";
+  if (reduction) return indexed.has(type) || entries.has(type) || type === "callable_iterator";
+  if (name === "__setstate__") return indexed.has(type);
+  return (
+    name === "__length_hint__" &&
+    (indexed.has(type) || entries.has(type) || type === "reversed" || type === "list_reverseiterator")
+  );
+}
+
+/** operator.length_hint uses the descriptor on the type. Both forms use the same cursor. */
+export function iteratorAttribute(run: Evaluator, owner: IteratorObject | Builtin, name: string): Value | undefined {
+  if (!supports(owner.name, name)) return;
+  const bound = owner.kind === "iterator" ? owner : undefined;
+  return {
+    kind: "builtin",
+    name,
+    self: bound,
+    call: ({ values, keywords }, at) => {
+      const self = bound ?? values[0];
+      if (self?.kind !== "iterator" || self.name !== owner.name || !self.cursor)
+        return raise("TypeError", "invalid receiver for " + name, at);
+      const count = name === "__reduce_ex__" || name === "__setstate__" ? 1 : 0;
+      if (values.length !== count + (bound ? 0 : 1) || keywords.size)
+        return raise("TypeError", name + "() takes exactly " + count + " arguments", at);
+      if (self.cursor instanceof LongRangeCursor) {
+        if (name === "__length_hint__") return integer(self.cursor.remaining(at));
+        if (name === "__setstate__") return self.cursor.skip(run, values.at(-1)!, at);
+        return tuple([run.builtins.get("iter")!, tuple([self.cursor.rest(at)]), NONE]);
+      }
+      if (name === "__length_hint__") return hint(run, self, at);
+      if (name === "__setstate__") return restore(run, self, values.at(-1)!, at);
+      return reduce(run, self, at);
+    },
+  };
+}

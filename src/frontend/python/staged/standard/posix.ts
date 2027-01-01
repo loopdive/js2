@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
-/** Read-only wasm32-wasi filesystem and platform interfaces. */
+import { EXPORTS_LIST, FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
+import { STRERROR } from "./errno.js";
+import { TEMPORARY_FILES } from "./temporary-files.js";
+/** Compiler-supplied sources and a private writable wasm32-wasi /tmp. */
 export const POSIX = `
 # Values from the bundled wasm32-wasi build, independent of the host.
 O_ACCMODE = 503316480
@@ -31,91 +33,108 @@ def umask(mask, /):
     previous = _mask
     _mask = mask & 0o777
     return previous
-def getcwd(): return "/"
-def getcwdb(): return b"/"
-
 class stat_result:
+    st_blksize=0
+    st_nlink=1
     def __init__(self, mode, size, ino=None, dev=None):
         if ino is not None:
             self.st_ino, self.st_dev = ino, dev
         self.st_mode = mode
         self.st_size = size
 
-# Read-only descriptors for sources in the compiler's virtual namespace.
+${TEMPORARY_FILES}
 F_OK, X_OK, W_OK, R_OK = 0, 1, 2, 4
 SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 _fds = {}
 
-def _failure(kind, code, message, filename=None):
+_messages=${JSON.stringify(STRERROR)}
+def strerror(code,/):
+    if not isinstance(code,int): raise TypeError("an integer is required")
+    return _messages[code] if 0<=code<len(_messages) else _messages[0]
+
+def _failure(kind, code, filename=None):
+    message=strerror(code)
     if filename is not None: raise kind(code,message,filename)
     raise kind(code,message)
 
 def _descriptor(fd):
     if not isinstance(fd,int): raise TypeError("an integer is required")
-    if fd not in _fds: _failure(OSError,8,"Bad file descriptor")
+    if fd not in _fds: _failure(OSError,8)
     return _fds[fd]
 
 def _path(filename, dir_fd):
     import posixpath as path
     filename=fspath(filename)
     if isinstance(filename,bytes): filename=filename.decode("utf-8")
-    if not filename: _failure(FileNotFoundError,44,"No such file or directory",filename)
+    if not filename: _failure(FileNotFoundError,44,filename)
     if "\\x00" in filename: raise ValueError("embedded null byte")
-    if dir_fd is not None and not filename.startswith("/"):
+    if filename.startswith("/"): return path.normpath(filename).lstrip("/")
+    base=_cwd
+    if dir_fd is not None:
         base=_descriptor(dir_fd).path
-        if base is None or not stat(base or "/").st_mode & 0o40000: _failure(NotADirectoryError,54,"Not a directory",filename)
-        filename = path.join(base,filename)
-    return path.normpath("/"+filename).lstrip("/")
+        if base is None or not stat("/"+base).st_mode & 0o40000: _failure(NotADirectoryError,54,filename)
+    return path.normpath("/"+base+"/"+filename).lstrip("/")
 
 def stat(filename, *, dir_fd=None, follow_symlinks=True):
     import _staged
     if isinstance(filename,int): return fstat(filename)
     key=_path(filename,dir_fd)
+    if key in _nodes: return _nodes[key].stat()
     info=_staged.source_info(key or "/")
-    if info is None: _failure(FileNotFoundError,44,"No such file or directory",filename)
+    if info is None: _failure(FileNotFoundError,44,filename)
     return stat_result(*info)
 
 def lstat(filename, *, dir_fd=None): return stat(filename,dir_fd=dir_fd,follow_symlinks=False)
 
 def readlink(filename, *, dir_fd=None):
     stat(filename,dir_fd=dir_fd)
-    _failure(OSError,28,"Invalid argument",filename)
+    _failure(OSError,28,filename)
 
 def open(path, flags, mode=0o777, *, dir_fd=None):
     import _staged
     key=_path(path,dir_fd)
-    if flags & (O_CREAT|O_TRUNC|O_WRONLY): _failure(OSError,69,"Read-only file system",path)
-    info=stat(key or "/")
-    data=None
-    if info.st_mode & 0o100000:
-        if flags & O_DIRECTORY: _failure(NotADirectoryError,54,"Not a directory",path)
-        data=_staged.read_source(key,"rb").encode("utf-8")
-    return _allocate(_Descriptor(key,data,not flags & O_NONBLOCK))
-
-class _Descriptor:
-    def __init__(self,key,data,blocking=True):
-        self.path=key
-        self.data=data
-        self.position=0
-        self.blocking=blocking
-    def read(self,length):
-        if self.data is None: _failure(IsADirectoryError,31,"Is a directory")
-        chunk=self.data[self.position:self.position+length]
-        self.position += len(chunk)
-        return chunk
-    def write(self,data): _failure(OSError,8,"Bad file descriptor")
-    def close(self): pass
-    def stat(self): return stat(self.path or "/")
+    if len(_fds)>=_fd_limit-_first_fd: _failure(OSError,33)
+    if _temporary(key):
+        node=_open_node(key,path,flags,mode)
+    else:
+        if flags & (O_CREAT|O_TRUNC|O_WRONLY): _failure(OSError,69,path)
+        info=stat("/"+key)
+        data=None
+        if info.st_mode & 0o100000:
+            if flags & O_DIRECTORY: _failure(NotADirectoryError,54,path)
+            data=_staged.read_source(key,"rb").encode("utf-8")
+        node=_Node(info.st_mode,None,data)
+    return _allocate(_Descriptor(key,node,flags))
 
 class _Pipe:
     # Capacity of the reference WASI runtime's in-memory pipe.
     limit=65536
     buffer=b""
     readable=writable=True
+    reset=False
+
+    def read(self,length,blocking,peek=False,waitall=False):
+        if self.reset and length and not self.buffer:
+            self.reset=False
+            _failure(ConnectionResetError,15)
+        if length and self.writable and (not self.buffer or (waitall and blocking and len(self.buffer)<length)):
+            _would_block(blocking)
+        data=self.buffer[:length]
+        if not peek: self.buffer=self.buffer[len(data):]
+        return data
+
+    def write(self,data,blocking,atomic=False):
+        if not data: return 0
+        if not self.readable: _failure(BrokenPipeError,64)
+        room=self.limit-len(self.buffer)
+        if not room or (atomic and len(data)>room): _would_block(blocking)
+        chunk=data[:room]
+        self.buffer+=chunk
+        return len(chunk)
 
 def _would_block(blocking):
-    if blocking: _failure(OSError,16,"Resource deadlock would occur")
-    _failure(BlockingIOError,6,"Resource temporarily unavailable")
+    if blocking: _failure(OSError,16)
+    _failure(BlockingIOError,6)
 
 class _End:
     path=None
@@ -128,22 +147,11 @@ class _End:
         if self.reader: self.pipe.readable=False
         else: self.pipe.writable=False
     def read(self,length):
-        if not self.reader: _failure(OSError,8,"Bad file descriptor")
-        p=self.pipe
-        if length and not p.buffer and p.writable: _would_block(self.blocking)
-        data=p.buffer[:length]
-        p.buffer=p.buffer[length:]
-        return data
+        if not self.reader: _failure(OSError,8)
+        return self.pipe.read(length,self.blocking)
     def write(self,data):
-        if self.reader: _failure(OSError,8,"Bad file descriptor")
-        p=self.pipe
-        if not data: return 0
-        if not p.readable: _failure(BrokenPipeError,64,"Broken pipe")
-        room=p.limit-len(p.buffer)
-        if len(data)>room and (len(data)<=4096 or room==0): _would_block(self.blocking)
-        chunk=data[:room]
-        p.buffer+=chunk
-        return len(chunk)
+        if self.reader: _failure(OSError,8)
+        return self.pipe.write(data,self.blocking,len(data)<=4096)
 
 # Descriptors 0-2 are streams and 3-4 are the guest's preopened directories.
 _first_fd=5
@@ -154,14 +162,14 @@ _inheritable={}
 def _allocate(entry):
     fd=_first_fd
     while fd in _fds: fd += 1
-    if fd>=_fd_limit: _failure(OSError,33,"No file descriptors available")
+    if fd>=_fd_limit: _failure(OSError,33)
     _fds[fd]=entry
     _inheritable[fd]=False
     return fd
 
 def pipe():
     global _next_pipe
-    if len(_fds)>_fd_limit-_first_fd-2: _failure(OSError,33,"No file descriptors available")
+    if len(_fds)>_fd_limit-_first_fd-2: _failure(OSError,33)
     data=_Pipe()
     data.ino=_next_pipe
     _next_pipe += 1
@@ -170,7 +178,7 @@ def pipe():
 def dup(fd,/): return _allocate(_descriptor(fd))
 def dup2(fd,fd2,inheritable=True):
     entry=_descriptor(fd)
-    if fd2<0 or fd2>=_fd_limit: _failure(OSError,8,"Bad file descriptor")
+    if fd2<0 or fd2>=_fd_limit: _failure(OSError,8)
     assert fd2>=_first_fd, "redirecting a preopened descriptor is not supported"
     if fd!=fd2:
         if fd2 in _fds: close(fd2)
@@ -197,27 +205,24 @@ def close(fd):
     del _inheritable[fd]
     if not any(other is entry for other in _fds.values()): entry.close()
 def read(fd,length,/):
-    if length<0: _failure(OSError,28,"Invalid argument")
+    if length<0: _failure(OSError,28)
     return _descriptor(fd).read(length)
 def write(fd,data,/):
     if not isinstance(data,(bytes,bytearray,memoryview)): raise TypeError("a bytes-like object is required")
     return _descriptor(fd).write(bytes(data))
 
-def _deny(path,dir_fd):
-    stat(path,dir_fd=dir_fd)
-    _failure(OSError,69,"Read-only file system",path)
-def unlink(path, *, dir_fd=None): _deny(path,dir_fd)
-def rmdir(path, *, dir_fd=None): _deny(path,dir_fd)
-remove = unlink
-
 def listdir(path="."):
     import _staged
     if path is None: path="."
     if isinstance(path,int):
-        if _descriptor(path).path is None: _failure(NotADirectoryError,54,"Not a directory")
-        path=_descriptor(path).path or "/"
-    if not stat(path).st_mode & 0o40000: _failure(NotADirectoryError,54,"Not a directory",path)
-    entries = _staged.source_children(_path(path,None))
+        if _descriptor(path).path is None: _failure(NotADirectoryError,54)
+        path="/"+_descriptor(path).path
+    if not stat(path).st_mode & 0o40000: _failure(NotADirectoryError,54,path)
+    key=_path(path,None)
+    entries = _staged.source_children(key)
+    for name in _nodes:
+        parent,_,child=name.rpartition("/")
+        if parent==key and child not in entries: entries.append(child)
     return [s.encode("utf-8") for s in entries] if isinstance(path,bytes) else entries
 
 class DirEntry:
@@ -287,10 +292,11 @@ export const OS = `
 from posix import *
 import sys
 ${FS_CODEC}
+${EXPORTS_LIST}
 import posixpath as path
 name = "posix"
 supports_fd = {stat}
-supports_dir_fd = {open,stat,lstat,unlink,rmdir,readlink}
+supports_dir_fd = {open,stat,lstat,mkdir,unlink,rmdir,readlink}
 supports_follow_symlinks = {stat}
 sep = "/"
 pathsep = ":"

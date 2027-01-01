@@ -22,6 +22,7 @@ import { ordinaryAllocation } from "./record-allocation.js";
 import {
   type Block,
   exposeMap,
+  functionRewriter,
   leaveRecord,
   mapReaders,
   profileProbe,
@@ -37,6 +38,8 @@ import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
 import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { recordAccess, type CompactFields } from "./compact-record-access.js";
+import { compactJson } from "./compact-record-json.js";
+import { writeRecords } from "./record-json.js";
 import { listRecordFields } from "./compact-record-lists.js";
 import { inlineCompactRecordSites, type PredicateAccess } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
@@ -102,6 +105,7 @@ export function compactRecords<
     emptyShape: mod.globals.length,
     leftShape: mod.globals.length + (slots.recordsOnly ? 3 : 0),
     transition: mod.functions.length + 2,
+    quotedName: source.jsonWriter?.nameType,
     shadows: slots.recordsOnly ? mod.functions.length + 3 : undefined,
   };
   const creator = mod.functions[source.create]!;
@@ -145,12 +149,9 @@ export function compactRecords<
     deferredArray !== undefined && distinctTypes(types, [deferredArray])
       ? deferArrayTable(d, types, functions)
       : undefined;
-  for (const i of readers) {
-    const fn = functions[i]!,
-      sig = table[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") return old;
-    functions[i] = exposeMap(fn, sig.params.length, d, expand, children, arrayExpand);
-  }
+  const rewrite = functionRewriter(functions, table);
+  for (const i of readers)
+    rewrite(i, (fn, { params }) => exposeMap(fn, params.length, d, expand, children, arrayExpand));
   // objectHeader starts every compact object with flags = 0. Materialize
   // before an effective structural change can invalidate this fact. The
   // materializer does not call JS and clears all shape keys permanently.
@@ -180,34 +181,27 @@ export function compactRecords<
   for (const [i, kind] of [
     [getter, "get"],
     [fused, "get"],
-    ...(source.fieldRead === undefined ? [] : [[source.fieldRead, "get"] as const]),
+    [source.fieldRead, "get"],
     [source.set, "set"],
-    ...(source.define === undefined ? [] : [[source.define, "define"] as const]),
-    ...(source.replace === undefined ? [] : [[source.replace, "replace"] as const]),
+    [source.define, "define"],
+    [source.replace, "replace"],
     ...slots.initializers.map(
       (i) => [i, i === source.fresh ? DISTINCT_RECORD_INITIALIZER : SHARED_RECORD_INITIALIZER] as const,
     ),
-  ] as const) {
-    const fn = functions[i]!,
-      sig = table[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") return old;
-    functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape, cache);
-  }
-  for (const listed of ["keys", "values"] as const) {
-    const i = source.ownElements[listed];
-    if (i === undefined) continue;
-    const fn = functions[i]!,
-      sig = table[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") return old;
-    functions[i] = listRecordFields(fn, sig, d, listed);
-  }
-  for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : []) {
-    if (i === undefined) continue;
-    const fn = functions[i]!,
-      sig = table[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") return old;
-    functions[i] = leaveRecord(fn, sig, d);
-  }
+  ] as const)
+    rewrite(i, (fn, { params }) =>
+      recordAccess(fn, params.length, d, absent, source.undefinedGlobal, kind, initialShape, cache),
+    );
+  for (const listed of ["keys", "values"] as const)
+    rewrite(source.ownElements[listed], (fn, type) => listRecordFields(fn, type, d, listed));
+  const writer = source.jsonWriter;
+  if (writer)
+    rewrite(writer.object, (fn) => {
+      functions.push(compactJson(d, fn.typeIdx, writer));
+      return writeRecords(fn, d, functions.length - 1);
+    });
+  for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : [])
+    rewrite(i, (fn, type) => leaveRecord(fn, type, d));
   const sites = specializeRecordAllocations(
     mod,
     slots,
@@ -222,12 +216,10 @@ export function compactRecords<
   specializeConstructors(mod, d, getter, types, functions, sites, cache, numbers?.boxNumber);
   // Match intrinsics against the table including newly appended constructor helpers.
   const module = { ...mod, types, functions, globals };
-  for (const i of sites.readers) {
-    const fn = functions[i]!;
-    const sig = table[fn.typeIdx]?.definition;
-    if (sig?.kind === "func")
-      functions[i] = groupRecordReads(fn, sig.params.length, module, d, fused, sites.layouts, children, numbers);
-  }
+  for (const i of sites.readers)
+    rewrite(i, (fn, { params }) =>
+      groupRecordReads(fn, params.length, module, d, fused, sites.layouts, children, numbers),
+    );
   // Large prototypes have receiver layouts of their own, which already answer the reads of their methods. Without them
   // each site keeps a cache. Appends of the other kind beside these caches made Octane's richards a fifth slower.
   if (slots.recordsOnly)
@@ -249,21 +241,11 @@ export function compactRecords<
     specializeWrites(complete) {
       if (replace !== undefined && sites.replacements.size) {
         const remaining = [...complete.functions];
-        for (const i of sites.replacements) {
-          const fn = remaining[i]!;
-          const sig = table[fn.typeIdx]?.definition;
-          if (sig?.kind === "func") {
-            remaining[i] = replaceCompactRecordPairs(
-              fn,
-              sig.params.length,
-              complete,
-              d,
-              replace,
-              sites.layouts,
-              children,
-            );
-          }
-        }
+        const rewriteRemaining = functionRewriter(remaining, table);
+        for (const i of sites.replacements)
+          rewriteRemaining(i, (fn, { params }) =>
+            replaceCompactRecordPairs(fn, params.length, complete, d, replace, sites.layouts, children),
+          );
         complete = { ...complete, functions: remaining };
       }
       const appended = specializeCompactRecordAppends(
