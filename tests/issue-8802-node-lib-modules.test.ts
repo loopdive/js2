@@ -219,6 +219,13 @@ describe("#8802 Node's modules behind js2's loader", () => {
     expect(gaps).toEqual([name]);
   });
 
+  it("has no versions of ICU, as a Node that was built without it", () => {
+    const names = "['cldr', 'icu', 'tz', 'unicode']";
+    const { require, gaps } = load({ a: `module.exports = ${names}.map((name) => process.versions[name]);` }, "a");
+    expect(require("a")).toEqual([undefined, undefined, undefined, undefined]);
+    expect(gaps).toEqual([]);
+  });
+
   it("puts js2's own file in the place of one that needs more than there is", () => {
     const files = {
       a: `const { isURL } = require("internal/url"); module.exports = [isURL({}), isURL({ href: "h", protocol: "p" })];`,

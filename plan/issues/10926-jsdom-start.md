@@ -1,0 +1,29 @@
+---
+id: 10926
+title: "jsdom as a whole package stops at its start"
+status: done
+assignee: ttraenkler/npm
+created: 2027-01-01
+updated: 2027-01-01
+completed: 2027-01-01
+priority: medium
+horizon: s
+feasibility: easy
+reasoning_effort: low
+task_type: bugfix
+area: node
+language_feature: compiler-internals
+goal: npm-library-support
+sprint: current
+related: [10882, 10867]
+---
+
+# jsdom as a whole package stops at its start
+
+With issue 10882 jsdom 30.0.1 compiles as a whole and V8 loads the module (2027-01-01). Its start needs more of Node than
+the parts that the compatibility page tests: undici 8.9 and the window read names when they load.
+
+## Implementation Plan
+
+- `process.versions.icu`: "js2 does not provide" at the load of undici (`lib/web/websocket/util.js`). js2's Node is one
+  without ICU (`hasIntl` is false), and such a Node has no `cldr`, `icu`, `tz` and `unicode`. They are `undefined` now.
