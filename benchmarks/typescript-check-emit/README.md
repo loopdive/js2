@@ -30,8 +30,9 @@ node --import tsx --test benchmarks/typescript-check-emit/run.test.mjs
 node --import tsx "$driver" fixture .tmp/ts-small
 ```
 
-The tests resolve the TypeScript graph. Only the fixture command builds native
-code here. It passes a short string with a surrogate pair through the same
+The tests resolve the TypeScript graph. On macOS and Linux a small native
+test changes one code unit in round six and checks that verification fails.
+The fixture command passes a short string with a surrogate pair through the same
 entry, linear Wasm checks, native training and output reader. The comparison
 rejects fixture results.
 
@@ -82,6 +83,13 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   pair's elapsed time less that control, including instrumentation, training,
   input hashing, profile merge and the final optimized build. Training uses
   this workload. Treat the result as in-sample performance.
+- Both `build` and `compare` first run each native executable once with
+  `verify` in a separate process. It returns all twelve answers as raw
+  UTF-16LE. The driver requires exactly 521,712 bytes for the full workload
+  and compares each answer with Node's reference. A mismatch stops the
+  comparison before the first timing group. This check covers a separate
+  run of the same executable. Reading every answer between timed calls
+  could change when garbage collection runs.
 - `groups.jsonl` holds fresh processes in two balanced blocks. Each process
   times 12 calls. The first is cold, calls 1–4 are warmup, and calls 5–12
   give the warm arithmetic mean. JS checks every answer for stability.
@@ -132,6 +140,32 @@ For a small integration check use `fixture-rank .tmp/fields-small` and
 The fixture changes a property into a getter and still returns the original
 four-code-unit answer. It is rejected by `compare`.
 
+### Hold the field ranking fixed across compiler commits
+
+By default, replay requires the same compiler commit. To compare commits
+with one trusted ranking, generate it with this version of the harness.
+On macOS, record the SHA-256 of `fields.json` once in the producer checkout.
+Keep the absolute path and the same 64 lowercase hex digits for every build.
+
+```sh
+fields="$PWD/.tmp/ts-fields"
+pin=$(shasum -a 256 "$fields/fields.json" | awk '{print $1}')
+```
+
+In each checkout, run
+
+```sh
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-fixed "$fields" --fixed-rank="$pin"
+```
+
+The host, harness, workload graph and options must still match. The driver
+replays the instrumented Wasm and verifies the answer and ranking.
+`build.json` records the pin in `training.fixedRankSha256`. LLVM training
+and the plain control run for each build. `compare` accepts static and fresh
+controls alongside fixed builds and rejects two different pins. Resolved
+dependency paths count towards graph identity. To measure end-to-end retraining
+cost, run `rank` afresh at each commit and include its time.
+
 ## Compile independent LLVM units together
 
 Set `JS2_LLVM_JOBS` to a positive integer on the `build` or `fixture`
@@ -163,9 +197,12 @@ directory again. For example, choose the matching retry below.
 ```sh
 node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/static-retry .tmp/ts-static
 node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/ranked-retry .tmp/ts-ranked .tmp/ts-fields
+node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/fixed-retry .tmp/ts-fixed "$fields" --fixed-rank="$pin"
 ```
 
-Use `fixture-resume` with the same arguments for the small fixture. Keep
+For a pinned retry, reuse the original digest. For the small fixture, use
+`fixture-resume` with the same arguments. Both `fixture` and `fixture-resume`
+accept `--fixed-rank` with a ranking from `fixture-rank`. Keep
 the checkout, dependencies, host, Node and clang unchanged. The retry
 replays any field training and checks the compiler commit, benchmark files,
 resolved worker input including options, reference answer, module bytes

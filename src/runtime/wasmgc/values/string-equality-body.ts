@@ -38,40 +38,35 @@ function rejectByHash(hashed: number): NeutralInstr[] {
   ];
 }
 
-/** `lazy`: the strings are flattened only where their units are compared. */
-function buildStringEqualityBody(layout: StringEqualityLayout, flattenHandle: number, lazy: boolean): NeutralInstr[] {
-  const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, hashedStrTypeIdx } = layout;
-  const lenTypeIdx = lazy ? layout.anyStrTypeIdx : strTypeIdx;
-  const flatten = flattenLocals(strTypeIdx, flattenHandle, [A, B]);
-  return [
-    ...(lazy ? [] : flatten),
-    // (#3673) Each literal is one string in the whole program, so the same text is often the same reference.
-    localGet(A),
-    localGet(B),
-    { op: "object.same" },
+/**
+ * Whether two strings are the same: the same reference, else what `rest` says. (#3673) Each literal is one string in the
+ * whole program, so the same text is often the same reference. Small enough for a copy in its callers.
+ */
+export const buildStringEqualityFront = (rest: number): NeutralFunction => ({
+  locals: [],
+  body: [
+    ...[localGet(A), localGet(B), { op: "object.same" } as const],
     ifEmpty<NeutralInstr>([i32Const(1), { op: "return" }]),
-    ...[localGet(A), recordGet(lenTypeIdx, NATIVE_STR_FIELD_LEN), localTee(LEN)],
-    ...[localGet(B), recordGet(lenTypeIdx, NATIVE_STR_FIELD_LEN)],
-    { op: "i32.ne" },
-    DIFFERENT,
+    ...[localGet(A), localGet(B), { op: "call", funcIdx: rest } as const],
+  ],
+});
+
+/** For two references: the lengths, then the hashes, then the units, for which alone the strings are flattened. */
+export function buildStringEqualityRest(layout: StringEqualityLayout, flattenHandle: number): NeutralFunction {
+  const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, hashedStrTypeIdx } = layout;
+  const length = (text: number) => [localGet(text), recordGet(layout.anyStrTypeIdx, NATIVE_STR_FIELD_LEN)];
+  const units = { kind: "ref", typeIdx: strDataTypeIdx } as const;
+  const body: NeutralInstr[] = [
+    ...[...length(A), localTee(LEN), ...length(B), { op: "i32.ne" } as const, DIFFERENT],
     ...(hashedStrTypeIdx >= 0 ? rejectByHash(hashedStrTypeIdx) : []),
-    ...(lazy ? flatten : []),
+    ...flattenLocals(strTypeIdx, flattenHandle, [A, B]),
     ...flatStringStart(A, strTypeIdx),
     ...flatStringStart(B, strTypeIdx),
     localGet(LEN),
     equal(strDataTypeIdx, { a: A_DATA, aStart: A_OFF, b: B_DATA, bStart: B_OFF, count: LEN, at: AT }),
   ];
-}
-
-/** Explicit lazy policy and concrete flatten handle; no codegen context or ambient flag. */
-export function buildStringEqualityDefinition(
-  layout: StringEqualityLayout,
-  flattenHandle: number,
-  lazy: boolean,
-): NeutralFunction {
-  const units = { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } as const;
   return {
     locals: LOCALS.map((name) => ({ name, type: name.endsWith("Data") ? units : { kind: "i32" } })),
-    body: castFlatReads(buildStringEqualityBody(layout, flattenHandle, lazy), layout.nativeStrTypeIdx),
+    body: castFlatReads(body, strTypeIdx),
   };
 }

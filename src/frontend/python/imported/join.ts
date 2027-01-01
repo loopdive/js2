@@ -2,7 +2,8 @@
 /** An imported Python module: the TypeScript module for its exports, and its code in the program that imports it. */
 import { IrFunctionBuilder } from "../../../ir/builder.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
-import type { IrClassShape, IrFunction, IrValueId } from "../../../ir/core/nodes.js";
+import type { IrFunction, IrValueId } from "../../../ir/core/nodes.js";
+import type { NumberArrays } from "../../../ir/arrays/number-arrays.js";
 import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
 import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
@@ -14,7 +15,7 @@ import { annotated } from "../annotating/annotated.js";
 import type { ModuleHome } from "../../addressed-module.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { isLibrary } from "../library.js";
-import type { KernelCode, KernelImage } from "../staged/kernels.js";
+import type { KernelImage, Kernels } from "../staged/kernel-code.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
 import { type BorderType, type Entry, isPython } from "./entries.js";
@@ -44,8 +45,8 @@ interface Module {
   readonly kernels: MakeKernels | undefined;
 }
 
-/** Makes the C functions that the module can call besides, for a place in a program. */
-export type MakeKernels = (home: ModuleHome) => KernelCode;
+/** Makes the kernels that the module can call, for a place in a program. */
+export type MakeKernels = (home: ModuleHome) => Kernels;
 
 /**
  * Throws a `PythonCompileError` for a module the frontend refuses. `fileOf` finds what the module imports from other
@@ -86,7 +87,7 @@ function translated(
   { name, statements, imports, kernels: makeKernels }: Module,
   given: CodeHome,
   placeOf: (border: Entry | Exit) => Place | undefined,
-  numberArrays?: IrClassShape,
+  numberArrays?: NumberArrays,
 ) {
   const exits = new Exits();
   // Python and the kernels number their functions together, as they are asked for.
@@ -122,7 +123,7 @@ function translated(
   const image = kernels?.finish();
   return {
     facade: text,
-    places: new Set(all.map(({ name }) => name)),
+    places: new Set([...all.map(({ name }) => name), EXITS, RAISE, FAIL]),
     image,
     globals: [...kernelGlobals, ...code.globals],
     functions: [

@@ -317,7 +317,7 @@ def _number_hash_in_set(number: float) -> int:
     return _number_hash(number)
 
 def _mixed(left: int, right: int) -> int:
-    return _spread(_mix(left, right))
+    return _spread(_mix(_mix(left, 0), right))
 
 def _equal_lists(left: list[T], right: list[T]) -> bool:
     if len(left) != len(right):

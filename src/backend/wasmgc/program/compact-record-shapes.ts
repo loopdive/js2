@@ -18,7 +18,7 @@ import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
 import { literalName } from "./literal-property-key.js";
-import { recordSlots, shapeKey, type RecordLayout } from "./compact-record-storage.js";
+import { noQuotedNames, recordSlots, shapeKey, type RecordLayout } from "./compact-record-storage.js";
 
 const edgeBits = 9,
   literalProbes = 16,
@@ -194,6 +194,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
           else: [get(0), shapeKey(d, i)],
         },
       ]),
+      ...noQuotedNames(d),
       { op: "record.new", type: d.shape },
       tee(at.candidate),
       { op: "sequence.set", type: edges },
@@ -224,6 +225,7 @@ export function installRecordShapes(
       objectNull(d.hashedString),
       n(0),
       ...recordSlots.map(() => objectNull(d.hashedString)),
+      ...noQuotedNames(d),
       { op: "record.new", type: d.shape },
     ],
   });

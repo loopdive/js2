@@ -7,13 +7,14 @@ import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import { itemAt, newList } from "./lists.js";
+import { HASH_OF_NONE } from "./dictionary-code.js";
 import { refuse } from "./diagnostics.js";
 import { floatConstant, intConstant, numberOf } from "./numbers.js";
 import type { IteratorValue } from "./iterators.js";
 import { DICTIONARIES_MODULE, type InternalCall, SETS_MODULE } from "./library.js";
 import { callsTo } from "./library-calls.js";
 import { isInstance } from "./classes.js";
-import { type InstanceValue, readField } from "./instances.js";
+import { type InstanceValue, present, readField } from "./instances.js";
 import { isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { hashOfInteger } from "./objects/integers.js";
 import { eachArm, heldBy, isUnionValue, sought } from "./unions.js";
@@ -244,13 +245,14 @@ export const dictCalls: Readonly<Record<string, InternalCall>> = {
 };
 
 function hashOfFields(body: PythonBody, instance: InstanceValue, at: Node): PythonValue {
+  const own = instance.type.special("__hash__");
+  if (own) return hashOf(body, body.call(own, [present(body, instance)], at)!, at);
   const names = instance.type.definition.data!.hashed!;
   const hashes = names.map((name) => hashOf(body, readField(body, instance, name, at), at));
   return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right), intConstant(body, 0));
 }
 
-/** That of CPython since 3.12, where it shows in the order of a set. */
-const HASH_OF_NONE = 0xfca86420;
+export const hashOfNone = (body: PythonBody): PythonValue => intConstant(body, HASH_OF_NONE);
 
 export const hashOfOptional = (
   body: PythonBody,
@@ -262,7 +264,7 @@ export const hashOfOptional = (
     key,
     "int",
     (inside) => hash(inside).id,
-    () => intConstant(body, HASH_OF_NONE).id,
+    () => hashOfNone(body).id,
   );
 
 /** Equal values have the same one, also those of two types. */

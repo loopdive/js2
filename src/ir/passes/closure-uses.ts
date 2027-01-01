@@ -40,6 +40,14 @@ function onlyAsSelf(user: IrInstr, id: IrValueId): user is IrInstrCall {
   return user.kind === "call" && user.args[0] === id && user.args.lastIndexOf(id) === 0;
 }
 
+/** Whether `instr` only prepares what declarations at the start of a function store. */
+export const preparesDeclarations = (instr: IrInstr): boolean =>
+  instr.kind === "const" ||
+  instr.kind === "string.const" ||
+  instr.kind === "closure.cap" ||
+  (instr.kind === "intrinsic" && instr.id === "js.value.undefined") ||
+  initializesFunction(instr);
+
 /** Stop before any code can observe a cell, including through a callback. Only fresh local cells participate. */
 export function declarationsAtEntry(fn: IrFunction): Declaration[] {
   const declarations: Declaration[] = [];
@@ -60,14 +68,7 @@ export function declarationsAtEntry(fn: IrFunction): Declaration[] {
     } else if (i.kind === "refcell.set") {
       const make = made.get(i.value);
       if (make && cells.has(i.cell)) declarations.push({ make, store: i, cell: i.cell });
-    } else if (
-      i.kind !== "const" &&
-      i.kind !== "string.const" &&
-      i.kind !== "closure.cap" &&
-      !(i.kind === "intrinsic" && i.id === "js.value.undefined") &&
-      !initializesFunction(i)
-    )
-      break;
+    } else if (!preparesDeclarations(i)) break;
   }
   return declarations;
 }
@@ -109,7 +110,8 @@ export interface LocalFunction extends Declaration {
   readonly body: IrFunction;
   readonly privateCalls: boolean;
   readonly edges: readonly CellEdge[];
-  readonly readInOwner: boolean;
+  /** The values that reads of the cell answer, by the functions with the reads. */
+  readonly reads: ReadonlyMap<IrFunction, readonly IrValueId[]>;
   readonly retainedBy: ReadonlySet<IrUnitId>;
   readonly metadata: ReadonlySet<IrInstr>;
 }
@@ -172,7 +174,7 @@ export class ClosureUses {
     const metadata = new Set<IrInstr>();
     const calls = new Set<IrInstr>();
     const edges: CellEdge[] = [];
-    let readInOwner = false;
+    const reads = new Map<IrFunction, IrValueId[]>();
 
     const direct = (user: IrInstr, id: IrValueId) => {
       if (
@@ -195,7 +197,7 @@ export class ClosureUses {
       });
     if (
       !this.#reads(owner, decl, edges, (fn, value) => {
-        if (fn === owner) readInOwner = true;
+        reads.set(fn, [...(reads.get(fn) ?? []), value]);
         privateCalls &&= this.#views(fn, value, direct);
       })
     )
@@ -207,7 +209,7 @@ export class ClosureUses {
       privateCalls,
       metadata,
       edges,
-      readInOwner,
+      reads,
       retainedBy: new Set(edges.map((e) => e.body.unitId)),
     };
   }

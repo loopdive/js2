@@ -59,6 +59,7 @@ export type Expression = Node &
       }
     | {
         readonly kind: "comprehension";
+        readonly end?: PythonPosition;
         readonly result: "list" | "set" | "generator" | "dict";
         /** Of a dict. */
         readonly key: Expression | undefined;
@@ -226,6 +227,10 @@ export interface FunctionDefinition extends Node, DefinitionName {
   readonly isAsync?: boolean;
   /** Python writes it, for whoever uses it. Its code can need more than the types have. */
   readonly isWritten?: boolean;
+  /** An `__eq__` that returns None where the program returns `NotImplemented` (`own-equality.ts`). */
+  readonly canPass?: boolean;
+  /** A method that gets no instance. */
+  readonly isStatic?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {

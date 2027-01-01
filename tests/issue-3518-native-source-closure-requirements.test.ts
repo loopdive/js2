@@ -18,6 +18,12 @@ import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js"
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture, isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
+// The maker of a closure is called once or twice, so the optimizer would move its body into the caller.
+vi.mock(import("../src/ir/passes/inline-small.js"), async (original) => ({
+  ...(await original()),
+  inlineSmall: (module) => module,
+}));
+
 const source = `
 function make(seed: number): (value: number) => number {
   const captured = seed * 2 + 3;
@@ -76,7 +82,7 @@ function expectCompleteAllocations(program: PreparedIrProgram, plan: ReturnType<
   expect(expected.length).toBeGreaterThan(0);
   const actual = plan.allocations.map((row) => {
     const occurrence = occurrenceAt(plan.demands, row.occurrence)!;
-    const buffer = plan.demands.buffers[occurrence.bufferIndex]!;
+    const buffer = plan.demands.buffers.at(occurrence.bufferIndex)!;
     expect(buffer.root.kind).toBe("block");
     expect(row.ownerUnitId).toBe(buffer.ownerUnitId);
     expect(row.rawAllocationId).toBe(occurrence.instruction.alloc);

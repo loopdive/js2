@@ -10,7 +10,7 @@ import type { ListValue, Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
 import { commonType } from "./common-types.js";
-import { comparison } from "./comparisons.js";
+import { canEqualNone, comparison, equalToNone } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
 import { indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { numberConstant, textConstant, truthConstant } from "./constants.js";
@@ -25,7 +25,7 @@ import { callListMethod, callTupleMethod } from "./list-methods.js";
 import { elementsIn, isAnyTuple, isLongTuple, tupleFrom } from "./long-tuples.js";
 import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
-import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf } from "./instances.js";
+import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf, staticMethod } from "./instances.js";
 import { iterableCall, lowerForLibrary } from "./iteration.js";
 import { isLambda, noteUsedNow } from "./lambda-type.js";
 import { callLambda, isLambdaValue, type LambdaValue, newLambda } from "./lambdas.js";
@@ -185,8 +185,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const next = (left: PythonValue, index: number): PythonValue => {
       const operand = at.operands[index + 1]!;
       const operator = at.operators[index]!;
-      const missing = comparedToNothing(body, operator, left, operand);
-      if (missing && index + 1 === at.operators.length) return missing;
+      const missing = index + 1 === at.operators.length && comparedToNothing(body, operator, left, operand);
+      if (missing) return missing;
       // Only a literal gets its type from the other side: a comparison converts nothing.
       const right = lowerExpression(body, operand, isLiteral(body, operand) ? left.type : undefined);
       const result = comparison(body, operator, left, right, at);
@@ -223,7 +223,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const number = module && (libraryNumber(module.name, at.name) ?? module.floats.get(at.name));
     if (number !== undefined) return numberConstant(body, number);
     if (module) refuse(`${module.name}.${at.name} is not supported as a value`, at);
-    const own = body.unfinished(at.object);
+    const own = body.unfinished(at.object, at.name);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     const object = own?.self ?? lowerExpression(body, at.object);
     if (isDequeValue(object) && at.name === "maxlen") return askDeque(body, "_maxlen", [object], at);
@@ -291,8 +291,11 @@ function comparedToNothing(
   value: PythonValue,
   other: Expression,
 ): PythonValue | undefined {
-  const missing = ["is", "is not", "==", "!="].includes(operator) ? nothingOf(body, other) : undefined;
-  const id = missing === undefined ? undefined : isNothing(body, value, missing);
+  const isEquality = operator === "==" || operator === "!=";
+  const missing = isEquality || operator === "is" || operator === "is not" ? nothingOf(body, other) : undefined;
+  if (missing === undefined) return undefined;
+  const isAsked = isEquality && missing === NONE && canEqualNone(value.type);
+  const id = isAsked ? equalToNone(body, value, other) : isNothing(body, value, missing);
   if (id === undefined) return undefined;
   const isNegated = operator === "is not" || operator === "!=";
   return { type: "bool", id: isNegated ? body.builder.emitUnary("i32.eqz", id, irBool()) : id };
@@ -610,7 +613,7 @@ function callOwn(
 ): { readonly result: PythonValue | undefined } | undefined {
   const definition = module.definition(name);
   if (definition?.kind !== "function") return undefined;
-  const given = receiver ? [receiver] : [];
+  const given = receiver && !definition.isStatic ? [receiver] : [];
   if (!module.isUntyped(name)) {
     const callee = module.function(name)!;
     return { result: body.call(callee, [...given, ...argumentsOf(body, at, name, callee, given.length)], at) };
@@ -671,6 +674,8 @@ function lowerAttributeCall(
     const own = callOwn(body, body.module, methodName(object.name, name), at);
     if (own) return own.result;
   }
+  const named = staticMethod(body, callee);
+  if (named) return callOwn(body, named.module, named.name, at)!.result;
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);

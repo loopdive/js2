@@ -56,9 +56,6 @@ Acorn 8 as one file with its text (230 KB, `--target wasi`, level 3), best of 25
 Wrapped in a function, as most bundlers write it, the module shrinks from 1.74 to 1.14 MB and stays at 61 ms: a class in
 such a function is not known yet (#10771, #10808).
 
-The stored proofs (`library-facts.ts`) were out of date for `TextDecoder` and `TextEncoder`, whose texts had changed since.
-They are written anew, so programs with these keep what the proof gives them.
-
 ## Review
 
 A review with fresh context ran 71 programs on both trees and found one defect: the first version took `timeOrigin` for a

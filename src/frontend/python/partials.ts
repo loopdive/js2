@@ -7,6 +7,7 @@ import { keywordsOf } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { derived } from "./derived.js";
 import { refuse } from "./diagnostics.js";
+import { staticMethod } from "./instances.js";
 import { calleeInLibrary } from "./library-calls.js";
 import { LambdaType, type PartialCall } from "./lambda-type.js";
 import type { LambdaValue } from "./lambdas.js";
@@ -30,7 +31,9 @@ export function newPartial(body: PythonBody, at: ExpressionOf<"call">): LambdaVa
   if (!callee) return refuse("partial() needs a function", at);
   const keywords = keywordsOf(at);
   // A name or an attribute stands for the function itself, everything else for a value that is one.
-  const isNamed = callee.kind === "name" ? !body.isVariable(callee.name) : calleeInLibrary(body, callee) !== undefined;
+  const inside =
+    callee.kind === "attribute" ? (calleeInLibrary(body, callee) ?? staticMethod(body, callee)) : undefined;
+  const isNamed = callee.kind === "name" ? !body.isVariable(callee.name) : inside !== undefined;
   if (isNamed && callee.kind === "name" && body.module.isOwnFunction(callee.name))
     body.useOfCallee({ module: body.module, name: callee.name }, callee);
   const given = [...(isNamed ? [] : [callee]), ...args, ...keywords.map(({ value }) => value)];

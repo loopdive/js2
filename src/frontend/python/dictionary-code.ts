@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Beyond every hash, which has 32 bits. */
 const GONE = 2 ** 40;
+/** That of CPython since 3.12, where it shows in the order of a set. */
+export const HASH_OF_NONE = 0xfca86420;
 
 /**
  * Dictionaries, written in Python without types (`generic.ts`). The parts of one (`_parts`): the keys and the values in the
@@ -196,7 +198,7 @@ def _equal(left, right) -> bool:
         return False
     for key, value in left.items():
         place = _find(right, key, _hash(key))
-        if place < 0 or _parts(right)[1][place] != value:
+        if place < 0 or value != _parts(right)[1][place]:
             return False
     return True
 
@@ -214,7 +216,7 @@ def _default_text(d) -> str:
     return "defaultdict(" + ("None" if shown == 0 else factory) + ", " + _text(d) + ")"
 
 def _hash_of_instance(value) -> int:
-    return 0 if value is None else _hash_fields(value)
+    return ${HASH_OF_NONE} if value is None else _hash_fields(value)
 
 def _hash_of_each(items) -> int:
     # The same as that of a tuple with the types of its elements.

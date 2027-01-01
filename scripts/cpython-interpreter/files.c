@@ -3,8 +3,10 @@
 // WASI's functions for files, in the place of wasi-libc's calls to a host. A program reads the files that the compiler put
 // into its memory. What it writes stays there too, so it can write temporary files only: others would be missed later.
 #include "files.h"
+#include "file-control.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +18,7 @@
 #include "paths.h"
 #include "pipes.h"
 #include "rust-calls.h"
-#include "sockets.h"
+#include "datagrams.h"
 #include "storage.h"
 #include "streams.h"
 #include "tree.h"
@@ -137,6 +139,7 @@ enum { ROOT = 3 };
 struct open {
   uint32_t numbers; // descriptors and active transfers sharing this description
   __wasi_fdflags_t flags;
+  uint8_t lock; // shared by all numbers for this open description
   __wasi_rights_t rights; // fixed at open time, even if chmod changes the inode afterwards
   struct output *output;
   struct guest_pipe *pipe;
@@ -226,6 +229,7 @@ static uint64_t folder_number(const char *name, uint32_t length) {
 }
 
 static __wasi_filetype_t file_type(const struct file *file) {
+  if (file->inode->fifo) return __WASI_FILETYPE_UNKNOWN;
   if (file->inode->symlink) return __WASI_FILETYPE_SYMBOLIC_LINK;
   return file == null_device ? __WASI_FILETYPE_CHARACTER_DEVICE : __WASI_FILETYPE_REGULAR_FILE;
 }
@@ -269,6 +273,20 @@ static struct file *create(const char *name, uint32_t length) {
   return file;
 }
 
+int js2_make_fifo(int fd, const char *path, uint16_t mode) {
+  struct path found;
+  int error = find(fd, path, ENTRY, &found);
+  if (error) return error;
+  if (found.file || found.is_folder) return EEXIST;
+  if (found.trailing_slash) return ENOENT;
+  error = may_change(&found);
+  if (error) return error;
+  struct inode *inode = create(found.name, found.length)->inode;
+  inode->fifo = true;
+  inode->mode = mode;
+  return 0;
+}
+
 /** A file of `size` bytes, with zeros where there were none. */
 static void resize(struct file *file, uint64_t size) {
   js2_truncate(file->inode, size);
@@ -292,7 +310,7 @@ static __wasi_errno_t file_to_open(struct path *found, __wasi_oflags_t how, bool
   } else if (writes && file != null_device) {
     if (!can_change(file->name, file->length)) return __WASI_ERRNO_ROFS;
     if (!(file->inode->mode & S_IWUSR)) return __WASI_ERRNO_ACCES;
-    if (how & __WASI_OFLAGS_TRUNC) resize(file, 0);
+    if ((how & __WASI_OFLAGS_TRUNC) && !file->inode->fifo) resize(file, 0);
   }
   return 0;
 }
@@ -300,6 +318,20 @@ static __wasi_errno_t file_to_open(struct path *found, __wasi_oflags_t how, bool
 static __wasi_fd_t free_number(__wasi_fd_t number) {
   while (number < MOST_OPEN && opened[number]) number++;
   return number;
+}
+
+static const __wasi_rights_t stream_rights = __WASI_RIGHTS_FD_FDSTAT_SET_FLAGS | __WASI_RIGHTS_FD_FILESTAT_GET |
+                                             __WASI_RIGHTS_FD_FILESTAT_SET_TIMES | __WASI_RIGHTS_POLL_FD_READWRITE;
+
+static __wasi_errno_t open_fifo(struct file *file, struct open *open, __wasi_fd_t *number) {
+  open->rights &= stream_rights | __WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_WRITE;
+  __wasi_errno_t error = js2_connect_fifo(file, open->rights, open->flags, &open->pipe);
+  if (error) return error;
+  // A blocking open may have dropped the lock. Only publish an unused descriptor.
+  *number = free_number(0);
+  if (*number != MOST_OPEN) return 0;
+  js2_disconnect_fifo(open->pipe, open->rights);
+  return __WASI_ERRNO_MFILE;
 }
 
 __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path, __wasi_oflags_t how,
@@ -317,22 +349,25 @@ __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, con
   if (error) return error;
   struct open *open = calloc(1, sizeof(*open));
   if (!open) return __WASI_ERRNO_NOMEM;
-  opened[number] = open;
   open->numbers = 1;
   open->flags = flags;
   open->rights = rights;
-  open->file = found.file;
   struct file *entry = entry_of(&found);
-  if (entry) {
+  if (entry && entry->inode->fifo) {
+    error = open_fifo(entry, open, &number);
+    if (error) {
+      free(open);
+      return error;
+    }
+  } else if (entry) {
     entry->opened++;
     if (found.is_folder) open->directory = entry;
+    else open->file = entry;
   } else open->implicit_folder = strndup(found.name, as_folder(&found));
+  opened[number] = open;
   *result = number;
   return 0;
 }
-
-static const __wasi_rights_t stream_rights = __WASI_RIGHTS_FD_FDSTAT_SET_FLAGS | __WASI_RIGHTS_FD_FILESTAT_GET |
-                                             __WASI_RIGHTS_FD_FILESTAT_SET_TIMES | __WASI_RIGHTS_POLL_FD_READWRITE;
 
 int js2_attach_socket(struct guest_socket *socket, __wasi_fdflags_t flags) {
   __wasi_fd_t fd = free_number(0);
@@ -355,7 +390,12 @@ int js2_attach_socket(struct guest_socket *socket, __wasi_fdflags_t flags) {
 }
 
 /** Reserve both numbers and all the storage before publishing either end. */
-__attribute__((export_name("pipe"))) int pipe(int fds[2]) {
+__attribute__((export_name("pipe2"))) int pipe2(int fds[2], int flags) {
+  // wasi-libc defines O_CLOEXEC as zero. Guest descriptors cannot be inherited.
+  if (flags & ~(O_CLOEXEC | O_NONBLOCK)) {
+    errno = EINVAL;
+    return -1;
+  }
   JS2_DESCRIPTORS();
   const __wasi_fd_t r = free_number(0), w = free_number(r + 1);
   if (w >= MOST_OPEN) {
@@ -372,6 +412,7 @@ __attribute__((export_name("pipe"))) int pipe(int fds[2]) {
     return -1;
   }
   reader->pipe = writer->pipe = channel;
+  reader->flags = writer->flags = flags & O_NONBLOCK;
   reader->numbers = writer->numbers = 1;
   reader->rights = stream_rights | __WASI_RIGHTS_FD_READ;
   writer->rights = stream_rights | __WASI_RIGHTS_FD_WRITE;
@@ -382,15 +423,21 @@ __attribute__((export_name("pipe"))) int pipe(int fds[2]) {
   return 0;
 }
 
+__attribute__((export_name("pipe"))) int pipe(int fds[2]) {
+  return pipe2(fds, 0);
+}
+
 static void drop(struct open *open) {
   if (!open || --open->numbers) return;
   struct file *entry = open->file ? open->file : open->directory;
   if (entry) {
+    if (open->lock) js2_change_lock(entry->inode, &open->lock, LOCK_UN);
     entry->opened--;
     js2_release_file(entry);
   }
   if (open->socket) js2_close_socket(open->socket);
-  if (open->pipe) js2_close_pipe(open->pipe, open->rights & __WASI_RIGHTS_FD_WRITE);
+  if (open->pipe && open->pipe->entry) js2_disconnect_fifo(open->pipe, open->rights);
+  else if (open->pipe) js2_close_pipe(open->pipe, open->rights & __WASI_RIGHTS_FD_WRITE);
   free(open->implicit_folder);
   free(open->entries.data);
   free(open);
@@ -446,12 +493,71 @@ int dup2(int from, int to) {
   return to;
 }
 
-int dup(int from) {
+static int duplicate_from(int from, int minimum) {
   JS2_DESCRIPTORS();
-  __wasi_fd_t number = free_number(0);
+  if (!open_at(from)) return js2_control_error(EBADF);
+  if (!valid_number(minimum)) return js2_control_error(EINVAL);
+  __wasi_fd_t number = free_number(minimum);
   if (number < MOST_OPEN) return dup2(from, number);
-  errno = EMFILE;
-  return -1;
+  return js2_control_error(EMFILE);
+}
+
+int dup(int from) { return duplicate_from(from, 0); }
+
+int flock(int fd, int operation) {
+  JS2_DESCRIPTORS();
+  struct open *open = open_at(fd);
+  if (!open) return js2_control_error(EBADF);
+  struct file *entry = open->file ? open->file : open->directory;
+  if (!entry) return js2_control_error(ENOTSUP);
+  JS2_HOLD_OPEN(fd);
+  return js2_change_lock(entry->inode, &open->lock, operation);
+}
+
+int js2_control_int(int fd, int code, int value) {
+  JS2_DESCRIPTORS();
+  const struct open *open = open_at(fd);
+  if (!open) return js2_control_error(EBADF);
+  switch (code) {
+    case F_DUPFD:
+    case F_DUPFD_CLOEXEC: return duplicate_from(fd, value);
+    case F_GETPIPE_SZ:
+    case F_SETPIPE_SZ:
+      if (!open->pipe) return js2_control_error(EBADF);
+      return code == F_GETPIPE_SZ ? (int)open->pipe->limit : js2_pipe_resize(open->pipe, value);
+    case F_SETFD:
+      // No descriptor can be inherited by another process in this guest.
+      return value & FD_CLOEXEC ? 0 : js2_control_error(ENOTSUP);
+    case F_GETFD:
+    case F_GETFL:
+    case F_SETFL: return fcntl(fd, code, value);
+    default: return js2_control_error(EINVAL);
+  }
+}
+
+int js2_ioctl(int fd, unsigned long code, void *data, size_t size) {
+  JS2_DESCRIPTORS();
+  struct open *open = open_at(fd);
+  if (!open) return js2_control_error(EBADF);
+  if (code != FIONBIO && code != FIONREAD) return js2_control_error(ENOTTY);
+  int value;
+  if (!data || size < sizeof(value)) return js2_control_error(EINVAL);
+  if (code == FIONBIO) {
+    memcpy(&value, data, sizeof(value));
+    open->flags = (open->flags & ~O_NONBLOCK) | (value ? O_NONBLOCK : 0);
+    return 0;
+  }
+  if (open->file) {
+    uint64_t end = open->file->inode->size;
+    uint64_t remaining = end > open->offset ? end - open->offset : 0;
+    if (remaining > INT_MAX) return js2_control_error(EOVERFLOW);
+    value = remaining;
+  } else if (open->pipe) value = open->pipe->length;
+  else if (open->socket && open->socket->type == SOCK_DGRAM) value = js2_next_packet_size(open->socket);
+  else if (open->socket && open->socket->incoming) value = open->socket->incoming->length;
+  else return js2_control_error(ENOTTY);
+  memcpy(data, &value, sizeof(value));
+  return 0;
 }
 
 __wasi_errno_t __wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat) {
@@ -485,6 +591,7 @@ __wasi_errno_t __wasi_fd_filestat_get(__wasi_fd_t fd, __wasi_filestat_t *stat) {
   if (!open) return __WASI_ERRNO_BADF;
   if (open->implicit_folder) return __wasi_path_filestat_get(fd, 0, ".", stat);
   const struct file *entry = open->file ? open->file : open->directory;
+  if (open->pipe) entry = open->pipe->entry;
   if (entry) describe(stat, open->directory != NULL, entry, entry->name, entry->length);
   else if (open->pipe || open->socket) {
     const struct inode *inode = open->pipe ? &open->pipe->inode : &open->socket->inode;
@@ -661,7 +768,7 @@ int js2_fd_metadata(int fd, struct inode **inode) {
   struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
   if (open->pipe || open->socket) {
-    *inode = open->pipe ? &open->pipe->inode : &open->socket->inode;
+    *inode = open->pipe ? js2_pipe_node(open->pipe) : &open->socket->inode;
     return 0;
   }
   if (folder_of(open)) return metadata(open->directory, inode);
