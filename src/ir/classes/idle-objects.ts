@@ -4,9 +4,10 @@
  * (`sealed-invocations.ts`). The entry of such an object needs no code, and so hands no unknown value to the body: a
  * number that every call gives as an integer can then go there as one.
  */
-import type { ts } from "../../ts-api.js";
+import { ts as api, type ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isInside } from "../analysis/loop-shape.js";
+import { calleesOf } from "./constructed-instances.js";
 import type { SealedFacts, SealedView } from "./sealed-facts.js";
 
 /** What runs code of the program directly. */
@@ -30,7 +31,8 @@ export function idleObjects(
     };
     /** Only a body has its own `this` and arguments at hand to hand on; in the function object the call is no direct one. */
     const isDirect = (at: ts.Node, { calls, constructions }: Running): boolean => {
-      if (constructions.get(at)?.callable?.fn === fn) return true;
+      if (api.isNewExpression(at))
+        return calleesOf(at).some((callee) => constructions.get(callee)?.callable?.fn === fn);
       const { targets, args, self } = calls.get(at as ts.CallExpression) ?? {};
       return args !== "own" && self !== "own" && targets?.some(({ callable }) => callable.fn === fn) === true;
     };

@@ -16,7 +16,7 @@ goal: performance
 depends_on: [10800, 10850]
 related: [10134, 10719, 10757]
 layer-budget-allow-middle:
-  count: 88
+  count: 89
   reason: "2027-01-01: one more condition, chosen constructors and absent reads are new; three.js raycasts take a third of the time"
 ---
 
