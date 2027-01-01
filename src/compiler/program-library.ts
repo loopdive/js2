@@ -4,6 +4,7 @@
 // own, and what the compiler has to know about it is in a custom section of that module.
 
 import type { LibraryPart } from "../backend/linear/library-part.js";
+import { codecsBehindLibrary } from "./joined-codecs.js";
 import { appendModule } from "../emit/append-module.js";
 import { emitBinary, type ModuleStart } from "../emit/binary.js";
 import type { WasmModule } from "../ir/types.js";
@@ -272,8 +273,9 @@ export function emitBehindLibrary({ module: program, library, reached }: Program
         imported + position >= end || kept.has(imported + position) ? fn : { ...fn, name: "" },
       )
     : program.functions;
-  const rest = emitBinary({ ...program, functions }, { ...start, functions: end - imported });
-  return { rest, use: { kept, imported } };
+  const { module, replacement } = codecsBehindLibrary({ ...program, functions }, library, end, reached);
+  const rest = emitBinary(module, { ...start, functions: end - imported });
+  return { rest, use: { kept, imported, replacement } };
 }
 
 /** The module of a program on its library: the library's entries, and after them the program's. */

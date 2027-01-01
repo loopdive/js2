@@ -11,6 +11,9 @@ import { VALUE_BRIDGE_PREFIX } from "./value-bridge-abi.js";
 export const ENGINE = "js.object.engine";
 /** The IR path lowers a call of this name as {@link ENGINE}. */
 export const ENGINE_CALL = `${VALUE_BRIDGE_PREFIX}engine`;
+/** Private numeric entry of scripts/node-lib/codecs/codecs.c. */
+export const CODEC = "js.object.codec";
+export const CODEC_CALL = `${VALUE_BRIDGE_PREFIX}codec`;
 /** The function of the program, without parameters, that answers the engine's requests. */
 export const ENGINE_SERVES = `${VALUE_BRIDGE_PREFIX}serve`;
 

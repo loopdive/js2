@@ -4,7 +4,7 @@
  * A start that gives it a text cannot run while compiling, so this stops it.
  */
 import { COMPONENT_INVOKE } from "../../../shared/contracts/value-bridge-abi.js";
-import { ENGINE } from "../../../shared/contracts/engine-abi.js";
+import { CODEC, ENGINE } from "../../../shared/contracts/engine-abi.js";
 import type { NativeSourceObjectRow } from "./native-source-objects.js";
 
 const F64 = { kind: "f64" } as const;
@@ -14,7 +14,4 @@ const request: NativeSourceObjectRow = {
   body: () => ({ locals: [], body: [{ op: "local.get", index: 1 }, { op: "unreachable" }] }),
 };
 // Neither an engine nor a component adapter can answer during compile-time initialization.
-export const ENGINE_ROWS: Readonly<Record<typeof ENGINE | typeof COMPONENT_INVOKE, NativeSourceObjectRow>> = {
-  [ENGINE]: request,
-  [COMPONENT_INVOKE]: request,
-};
+export const ENGINE_ROWS = { [CODEC]: request, [ENGINE]: request, [COMPONENT_INVOKE]: request } as const;
