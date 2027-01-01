@@ -40,16 +40,16 @@ export function usesOfInstance(
   // The set grows while it is walked.
   for (const holder of holders)
     for (const user of usersOf(holder)) {
-      if (user.kind === "coerce.to_externref" || isCastWithin(shape, user)) holders.add(user.result!);
+      if (isViewOf(shape, user)) holders.add(user.result!);
       else uses.push(user);
     }
   const others = uses.filter((use) => !isFieldUse(use, shape, holders, typeOf));
   return { holders, changes: uses.filter((use) => use.kind === "class.set" && !others.includes(use)), others };
 }
 
-/** Whether the cast gives a reference to an instance of `shape`, and not a trap. */
-function isCastWithin(shape: IrClassShape, { kind, resultType: type }: IrInstr): boolean {
-  if (kind !== "coerce.from_externref") return false;
+/** Whether it gives the same instance of `shape` under another type, and not a trap. */
+export function isViewOf(shape: IrClassShape, { kind, resultType: type }: IrInstr): boolean {
+  if (kind !== "coerce.from_externref") return kind === "coerce.to_externref";
   if (type?.kind === "class") return isA(shape, type.shape.classId);
   const named = type?.kind === "val" ? type.typeRef?.binding : undefined;
   return named?.kind === "class" && isA(shape, named.classId);
