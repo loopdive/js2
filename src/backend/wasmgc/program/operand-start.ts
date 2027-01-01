@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { FuncTypeDef, TypeDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { type StackEffect, stackEffects } from "../../../wasm/physical/stack-effect.js";
@@ -65,3 +66,13 @@ export function setKeyRows(mod: PackedStorage): KeyRow {
     return value - 1;
   };
 }
+
+/** `type` as that of the engine's Set, `(target, key, value, receiver) -> i32`, if it is one. */
+export const setterType = (type: TypeDef | undefined): FuncTypeDef | undefined =>
+  type?.kind === "func" &&
+  type.params.length === 4 &&
+  type.params.every((p) => p.kind === "anyref") &&
+  type.results.length === 1 &&
+  type.results[0]!.kind === "i32"
+    ? type
+    : undefined;

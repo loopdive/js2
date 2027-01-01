@@ -8,6 +8,10 @@ test_module() {
   )
   if [[ ${#files[@]} == 0 ]]; then echo "Missing CPython sources for $name" >&2; exit 1; fi
   if $threads; then includes=(--threads "${includes[@]}"); fi
-  bash "$here/compiler.sh" "$work" clang "${includes[@]}" -shared "${files[@]}" -o "$out/$name.so"
+  if [[ $name == _ctypes_test ]]; then
+    bash "$here/ctypes-library.sh" "$work" "$out/$name.so" "${includes[@]}" "${files[@]}"
+  else
+    bash "$here/compiler.sh" "$work" clang "${includes[@]}" -shared "${files[@]}" -o "$out/$name.so"
+  fi
 }
 while read -r module; do test_module "$module"; done < "$here/test-modules.txt"
