@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { groupby } from "./standard/groupby.js";
 import { islice, zipLongest } from "./standard/iterator-adapters.js";
 import { pathOperation } from "./standard/fileutils.js";
 import { monitoringModule } from "./standard/monitoring.js";
@@ -165,6 +166,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     _path_splitroot_ex: (args, at) => pathOperation(run(), args, at, true),
     islice: (args, at) => islice(run(), args, at),
     zip_longest: (args, at) => zipLongest(run(), args, at),
+    groupby: (args, at) => groupby(run(), args, at),
     suspension_type: ({ values: [name] }, at) => suspensionType(run(), nameIn(name, at)),
     is_async: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && !fn.facts.isGenerator),
     is_async_gen: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && fn.facts.isGenerator),

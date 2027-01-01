@@ -7,6 +7,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 
 | File | |
 | --- | --- |
+| `groupby.c` | CPython group and subgroup traversal with evaluator callbacks, built with `node scripts/cpython-objects/build-groupby.mjs <cpython-3.14.6> <wasi-sdk-29>` (append `--check` to verify) |
 | `resolver.c` | IPv4 address and service conversion using the guest [resolver](../cpython-interpreter/resolver.c), rebuilt with `node scripts/cpython-objects/build-resolver.mjs <wasi-sdk-29>` (append `--check` to verify) |
 | [build-fileutils.mjs](build-fileutils.mjs) | compiles the original POSIX root and normalization functions from `Python/fileutils.c` into an import-free Wasm module |
 | `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
