@@ -27,10 +27,12 @@ classes: `pathToFileURL("/a") instanceof URL` answers false. Packages that take 
 
 `module-files.ts` already takes `performance`, `navigator`, `console` and the web streams from Node's library where js2's
 own are not enough, each by a rule in `node-*.ts` over `globalsAsNeeded`. `URL` and `URLSearchParams` join them: Node's are
-the global ones where a file imports `url`, js2's own everywhere else, so that a program without the module does not grow.
+the global ones where a file imports `url` or uses `URLPattern`, js2's own everywhere else, so that a program without the module does not grow.
 
 - `node-url.ts`: that rule.
 - `globalsAsNeeded` can be held to some globals of a module, because `URLPattern` is of `url` too and always Node's.
+- A request or a response took only js2's own `URLSearchParams` for the fields of a form, by `instanceof`. It asks for the
+  tag now (`body.ts`), so that it knows Node's as well, as it already does for streams.
 - `globalOf` is the one place that says for which global an import stands.
 
 ### Acceptance criteria
