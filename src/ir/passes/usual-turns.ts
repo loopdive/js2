@@ -107,7 +107,8 @@ export class TurnCopy extends UsualCopy<UsualTurns> {
     this.leaveUnless(this.valueOf(loop.condValue), true, loop, inFront);
     held.clear();
     behindTests.instrs.length = 0;
-    const turn: Place = { ...inFront, instrs: [], wayOut: labels.exit };
+    // A test of the turn says nothing about what stands in front of the loop.
+    const turn: Place = { instrs: [], wayOut: labels.exit, found: new Map(inFront.found) };
     this.copy(loop.cond, turn);
     const goesOn = this.valueOf(loop.condValue);
     const { site } = loop;

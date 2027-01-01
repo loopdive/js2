@@ -1,8 +1,7 @@
 ---
 id: 10997
 title: "Straight code that reads and stores elements makes its tests once"
-status: done
-completed: 2027-01-01
+status: in-progress
 sprint: current
 created: 2027-01-01
 updated: 2027-01-01
@@ -76,3 +75,29 @@ other programs of the suite keep their bytes. Acorn: 7.69 ms before and after on
 - `tests/issue-10997-usual-stretches.test.ts`: ten shapes with the starts of the loop tests (holes, NaN, −0, places past the end,
   arrays that are null, one array as both), and sixty random pieces of code. The harness is that of the loop tests, moved to
   `tests/helpers/array-code.ts`.
+
+## Left before a PR (review of 2027-01-01)
+
+Paused here. The branch is no PR yet.
+
+1. Fixed with the review, still without a test: the tests that a turn has made counted in front of the loop too (`found`), and a loop
+   trapped on an array that is null behind a flag (`failed = missing; if (failed) throw …; out[i] = list[i];` with
+   `missing = list == null`). Add that program to the loop tests.
+2. `found` is a special case of a rule that `constant-fold.ts` lacks: behind a branch with one arm that leaves, its condition is known
+   to the end of the buffer. The reviewer's prototype (about 16 lines) takes 2 to 4 % off the modules and makes `found` superfluous. Do that.
+3. Where the last test of a stretch fails each time, everything in front of it runs twice: appending by index
+   (`c[k] = a[i] + b[j]` with `c` growing) took 6.8 ms against 5.3, reading a hole each time about 20 % more. Let the copy append,
+   or end a stretch in front of a store into an array that it does not read.
+4. Turn and stretch share more than they do: the guards and `size`/`behindTests`/`kept`/`inArms` of both analyses, and in `UsualCopy` the
+   end of a run and the block around the copy and its original.
+5. Small: `inside` in `usual-copies.ts` is `leading` and the keys of `copies`; `writtenSlots` can take `fn`; "the arm leaves" is
+   written four times (`fixed-parts.ts` has the set); one helper for `slots.push({ index, name, type, typeRef })`; names and comments
+   in `loop-copies.ts` and `carried-slots.ts` still say loop; unused imports in both tests.
+6. The bundle of `permute` needs the other branches of the lane (#10720 in fields, classes in bundles): alone on main its bytes do not
+   change. A class written by hand goes from 8.8 to 5.2 ms (V8 3.7).
+7. Older tests that were red in a first run and are not compared with main yet: 10016-bulk-loops, 10308-dynamic-array-reads,
+   10602-optional-number-reads, 10685-element-tests, 10707-element-functions, 9463-runtime-key-store, 9479-integers-carried-in-loops,
+   9562-elements-in-turn, 9613-page-elements.
+
+On main already, with an issue of its own to come: `steady-steps.ts` puts a cast in front of a loop although the test that guards it
+stays in the turn, so such a loop traps.
