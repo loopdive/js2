@@ -165,7 +165,10 @@ export function parameterStorage(
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
   const { name, initializer, dotDotDotToken, type } = parameter;
-  if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || !isInPlainFrame(parameter)) return undefined;
+  // The parameters of a function inside another one are given `any`, which says nothing.
+  const isAnnotated = type !== undefined && type.kind !== api.SyntaxKind.AnyKeyword;
+  if (!api.isIdentifier(name) || initializer || dotDotDotToken || isAnnotated || !isInPlainFrame(parameter))
+    return undefined;
   const storage = typed(storageOf(typeOfLocal(parameter)));
   // The dynamic value of a Boolean is no allocation, and most uses take that.
   return storage?.kind === "boolean" ? undefined : storage;

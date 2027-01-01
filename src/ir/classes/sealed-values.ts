@@ -398,12 +398,16 @@ export const sameKnown = (
   isLoose: boolean,
 ): IrValueId | undefined => sameReference(builder, one, other, isLoose) ?? sameNumber(builder, one, other);
 
-/** For two numbers, one of which may be undefined: its NaN equals no number, and by `==` undefined equals none either. */
+/** For two values that are numbers or undefined: the NaN that stands for undefined equals no number, only another one. */
 function sameNumber(builder: IrFunctionBuilder, one: IrValueId, other: IrValueId): IrValueId | undefined {
-  const mayLack = (value: IrValueId): boolean => builder.numberContent(value) !== undefined;
-  if (mayLack(one) && mayLack(other)) return undefined;
   const [left, right] = [knownNumber(builder, one), knownNumber(builder, other)];
-  return left === undefined || right === undefined ? undefined : builder.emitBinary("f64.eq", left, right, BOOLEAN);
+  if (left === undefined || right === undefined) return undefined;
+  const isSame = builder.emitBinary("f64.eq", left, right, BOOLEAN);
+  const mayLack = (value: IrValueId): boolean => builder.numberContent(value) !== undefined;
+  if (!mayLack(one) || !mayLack(other)) return isSame;
+  const lackBoth = () =>
+    builder.emitBinary("i32.and", emitF64IsHole(builder, left), emitF64IsHole(builder, right), I32);
+  return builder.emitIfElseValue(isSame, () => isSame, lackBoth, BOOLEAN);
 }
 
 /**
