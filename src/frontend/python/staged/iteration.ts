@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
+import { knownOrder } from "./set-order.js";
 import { knownLength, longIterator } from "./ranges.js";
 export { knownLength } from "./ranges.js";
 import { unpackedParameter } from "./type-parameters.js";
@@ -374,6 +375,8 @@ export function hasLaterCount(value: Value): boolean {
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
   if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  const order = knownOrder(set, elements);
+  if (order) return order;
   if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);
   let size = 8;
   while (elements.length * 5 >= (size - 1) * 3) size *= 2;

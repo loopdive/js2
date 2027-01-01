@@ -50,6 +50,8 @@ def reduce(function, iterable, *initial):
 `;
 
 const ITERTOOLS = `
+from _staged import islice, zip_longest
+
 def count(start=0, step=1):
     while True:
         yield start
@@ -142,23 +144,6 @@ def starmap(function, iterable, /):
         yield function(*args)
 
 
-def islice(iterable, *bounds):
-    start, stop, step = (0, *bounds, 1) if len(bounds) == 1 else (*bounds, 1)[:3]
-    index, following = 0, start or 0
-    values = iter(iterable)
-    while stop is None or following < stop:
-        while index < following:
-            if next(values, _END) is _END:
-                return
-            index += 1
-        value = next(values, _END)
-        if value is _END:
-            return
-        yield value
-        index += 1
-        following += step or 1
-
-
 def combinations(iterable, r):
     from operator import index
     r = index(r)
@@ -202,12 +187,6 @@ def product(*iterables, repeat=1):
         found = [(*one, value) for one in found for value in values]
     return iter(found)
 
-
-class _End:
-    pass
-
-
-_END = _End()
 `;
 
 const NUMBERS = `

@@ -76,6 +76,27 @@ export function position(index: Value, length: number, what: string, at: Node): 
     : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
 }
 
+/** slice.indices() and range slicing keep arbitrary precision and convert the step first. */
+export function exactPlaces(run: Evaluator, slice: Slice, count: bigint, at: Node): readonly [bigint, bigint, bigint] {
+  if (count < 0n) return raise("ValueError", "length should not be negative", at);
+  const bound = (v: Value): bigint => {
+    const n = requireIndex(run, v, at, "slice indices must be integers or None or have an __index__ method");
+    if (n.kind === "dynamic") return refuse("a slice with bounds known only at run time is not supported here", at);
+    return BigInt(n.value);
+  };
+  const stride = slice.step.kind === "none" ? 1n : bound(slice.step);
+  if (!stride) return raise("ValueError", "slice step cannot be zero", at);
+  const low = stride > 0n ? 0n : -1n,
+    high = count + low;
+  const clip = (v: Value, otherwise: bigint) => {
+    if (v.kind === "none") return otherwise;
+    let n = bound(v);
+    if (n < 0n) n += count;
+    return n < low ? low : n > high ? high : n;
+  };
+  return [clip(slice.start, stride > 0n ? low : high), clip(slice.stop, stride > 0n ? high : low), stride];
+}
+
 /** Where a slice of `length` items starts, where it stops and its steps, as `slice.indices` gives them. */
 export function placesOf({ start, stop, step }: Slice, length: number, at: Node): readonly [number, number, number] {
   const bound = (value: Value, otherwise: number): number =>
