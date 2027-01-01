@@ -1515,9 +1515,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
   const { declarations, parameters, names, apart } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
-    const home = cx.resolver?.oneRunHome?.(name, body);
-    if (home) cx.builder.emitGlobalSet(home.globalRef, cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
-    else if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
+    // The global starts with undefined, and the body runs once at most.
+    if (cx.resolver?.oneRunHome?.(name, body)) continue;
+    if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
@@ -11939,34 +11939,27 @@ function storeIdentifierWrite(
     target.reference.write(result);
     return result;
   }
-  if (target.kind === "module") {
-    const writable = target.binding;
-    const result = lower(writable.type);
-    const newValue = fromSource(result, (source) => boxForDynamicStorage(result, writable.type, source, cx));
+  const storeInGlobal = ({ type, globalRef }: Pick<ModuleBindingGlobal, "type" | "globalRef">, check?: () => void) => {
+    const result = lower(type);
+    const given = fromSource(result, (source) => boxForDynamicStorage(result, type, source, cx));
+    const newValue = asStoredNumber(given, type, cx, id);
     const newType = cx.builder.typeOf(newValue);
-    if (!moduleStorageCompatible(newType, writable.type)) {
+    if (!moduleStorageCompatible(newType, type)) {
       demoteToLegacy(
         "property-write-unsupported",
-        `ir/from-ast: assignment to module binding "${id.text}" (${describeIrType(writable.type)}) got ${describeIrType(newType)} in ${cx.funcName}`,
+        `ir/from-ast: assignment to module binding "${id.text}" (${describeIrType(type)}) got ${describeIrType(newType)} in ${cx.funcName}`,
       );
     }
-    lowerResolvedModuleBindingTdzCheck(id.text, writable, cx);
-    cx.builder.emitGlobalSet(writable.globalRef, newValue);
+    check?.();
+    cx.builder.emitGlobalSet(globalRef, newValue);
     return result;
-  }
+  };
+  if (target.kind === "module")
+    return storeInGlobal(target.binding, () => lowerResolvedModuleBindingTdzCheck(id.text, target.binding, cx));
   const binding = target.binding;
   // (#3142 Slice 2) Module-scope binding — write the legacy global.
   if (binding.kind === "moduleGlobal") {
-    const result = lower(binding.type);
-    const newValue = fromSource(result, (source) => boxForDynamicStorage(result, binding.type, source, cx));
-    const newType = cx.builder.typeOf(newValue);
-    if (!moduleStorageCompatible(newType, binding.type)) {
-      demoteToLegacy(
-        "property-write-unsupported",
-        `ir/from-ast: assignment to module binding "${id.text}" (${describeIrType(binding.type)}) got ${describeIrType(newType)} in ${cx.funcName}`,
-      );
-    }
-    cx.builder.emitGlobalSet(binding.globalRef, newValue);
+    const result = storeInGlobal(binding);
     cx.scope.set(id.text, { ...binding, stringEncoding: rhs && inferStringEncoding(rhs, cx) });
     return result;
   }

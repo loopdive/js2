@@ -714,9 +714,10 @@ export function conversionBuilders(
     const { instrs, holder } =
       variant.receiver === "object" ? methodHolder(builders, program, value) : { instrs: [], holder: value };
     const ordinary: Arm = (r) => ordinaryPrimitive(instr, value, variant, r, holder);
+    const input = { object: value, holder };
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     const converted = admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, holder, askedHint(variant.hint), primitives, ordinary, result)
+      ? exoticToPrimitive(builders, program, instr, input, askedHint(variant.hint), primitives, ordinary, result)
       : ordinary(result);
     return [...instrs, ...converted];
   };

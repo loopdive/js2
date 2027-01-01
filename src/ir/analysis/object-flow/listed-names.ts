@@ -65,9 +65,11 @@ export function listedNames(
   if (callee.open || listed.open) return undefined;
   if (callee.types.size === 0) return new Set();
   // Neither undefined nor null gets further. Where nothing has got here yet, there are no names yet.
-  const [callees, types] = [callee, listed].map((known) => [...known.types].filter((type) => !isNullish(type)));
-  if (!callees!.every((type) => typeof type === "object" && LISTS_NAMES.has(type.origin.at))) return undefined;
-  const lists = types!.map((type) => (typeof type === "string" ? undefined : type.ownKeys()));
+  const callees = [...callee.types].filter((type) => !isNullish(type));
+  if (!callees.every((type) => typeof type === "object" && LISTS_NAMES.has(type.origin.at))) return undefined;
+  // Of the primitive values, only texts have names.
+  const holders = [...listed.types].filter((type) => !isPrimitive(type) || isText(type));
+  const lists = holders.map((type) => (typeof type === "string" ? undefined : type.ownKeys()));
   return lists.includes(undefined) ? undefined : new Set(lists.flatMap((names) => [...names!]));
 }
 
