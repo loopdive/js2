@@ -15,9 +15,9 @@ export interface LibraryModule {
   readonly binary: Uint8Array;
 }
 
-/** (#10767) A module whose first functions, those of a library, programs that leave them out have too, by index. */
+/** (#10767) A module with all functions of a library, for programs that lack their code. */
 export interface NativeLibraryModule {
   readonly module: Uint8Array;
-  /** How many functions the library has, behind the imports. */
-  readonly functions: number;
+  /** The functions that programs lack, by their places behind the imports, which are the same in all modules. */
+  readonly given: readonly number[];
 }
