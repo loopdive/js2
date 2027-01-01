@@ -37,6 +37,7 @@ def _ready(fd, mask):
     if fd not in _os._fds: return POLLNVAL
     entry=_os._fds[fd]
     if entry.path is not None: return mask & POLLIN
+    if not isinstance(entry,_os._End): return entry.poll(mask)
     pipe=entry.pipe
     if entry.reader:
         flags=POLLNVAL if mask & POLLOUT else 0

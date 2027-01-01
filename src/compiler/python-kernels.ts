@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The kernels as functions that Python code can call: C functions, whose numbers become Python's. */
-import type { IrFunctionBuilder } from "../../../ir/builder.js";
-import { type PlacedFunctions, placeFunctions, segmentsOf } from "../../../link/compiled-functions.js";
-import { HOST_KERNELS, PYTORCH } from "../../../shared/contracts/compiled-functions.js";
-import type { HostStub } from "../../../shared/contracts/host-stub.js";
-import type { DataSegment, ModuleHome } from "../../addressed-module.js";
-import { Code, type CValue } from "../../../../packages/frontend-c/src/code.js";
-import { COMPLEX_KERNELS } from "../../../stdlib/generated/python-complex.js";
-import { CModule, HOSTS } from "../../../../packages/frontend-c/src/module.js";
-import { cUnits } from "../../../../packages/frontend-c/src/program.js";
-import type { TranslationUnit } from "../../../../packages/frontend-c/src/syntax.js";
+import type { IrFunctionBuilder } from "../ir/builder.js";
+import { placeFunctions, segmentsOf } from "../link/compiled-functions.js";
+import { HOST_KERNELS, PYTORCH } from "../shared/contracts/compiled-functions.js";
+import type { HostStub } from "../shared/contracts/host-stub.js";
+import type { ModuleHome } from "../frontend/addressed-module.js";
+import { Code, type CValue } from "../../packages/frontend-c/src/code.js";
+import { COMPLEX_KERNELS } from "../stdlib/generated/python-complex.js";
+import { CModule, HOSTS } from "../../packages/frontend-c/src/module.js";
+import { cUnits } from "../../packages/frontend-c/src/program.js";
+import type { TranslationUnit } from "../../packages/frontend-c/src/syntax.js";
 import {
   type CType,
   DOUBLE,
@@ -17,14 +17,15 @@ import {
   type PointerType,
   type ScalarType,
   UNSIGNED,
-} from "../../../../packages/frontend-c/src/types.js";
-import { irTypeOf } from "../../machine-code.js";
-import type { ForeignCode } from "../code.js";
-import { refuse } from "../diagnostics.js";
-import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syntax.js";
-import { F64 } from "../types.js";
-import { isComplexKernel } from "./complex-arithmetic.js";
-import { PYTORCH_KERNELS } from "./torch/generated/pytorch-kernels.js";
+} from "../../packages/frontend-c/src/types.js";
+import { irTypeOf } from "../frontend/machine-code.js";
+import type { CompileKernels, KernelImage, KernelOptions, Kernels } from "../frontend/python/staged/kernel-code.js";
+import type { ForeignCode } from "../frontend/python/code.js";
+import { refuse } from "../frontend/python/diagnostics.js";
+import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../frontend/python/syntax.js";
+import { F64 } from "../frontend/python/types.js";
+import { isComplexKernel } from "../frontend/python/staged/complex-arithmetic.js";
+import { PYTORCH_KERNELS } from "../frontend/python/staged/torch/generated/pytorch-kernels.js";
 
 const CPYTHON = "cpython";
 const libraries = [
@@ -35,23 +36,7 @@ const libraries = [
 const symbolOf = (name: string) => (isComplexKernel(name) ? "__cpython_" + name : name);
 const FILE = "<kernels>";
 
-export interface KernelOptions {
-  /** The host calculates `HOST_KERNELS`, with the program's memory in place. */
-  readonly hostKernels?: boolean;
-}
-
-/** What the finished module needs for the kernels beside their functions. */
-export interface KernelImage {
-  /** The functions of the host that they call. */
-  readonly hosts: readonly HostStub[];
-  /** The functions that are compiled already, and what stands for them. */
-  readonly compiled: readonly { functions: PlacedFunctions; stubs: readonly HostStub[] }[];
-  /** What the memory holds at the start, and how many bytes the kernels take of it before they ask for more. */
-  readonly segments: readonly DataSegment[];
-  readonly memorySize: number;
-}
-
-export class KernelCode implements ForeignCode {
+class KernelCode implements Kernels {
   readonly module: CModule;
   /** Sees the kernels of all of them. */
   private readonly unit: TranslationUnit;
@@ -141,3 +126,5 @@ function annotationOf(type: CType, { position }: Node): Annotation {
   if (type.kind === "void") return { kind: "none", position };
   return { kind: "name", name: type.kind === "floating" ? "float" : "int", position };
 }
+
+export const compileKernels: CompileKernels = (home, texts) => new KernelCode(home, texts);

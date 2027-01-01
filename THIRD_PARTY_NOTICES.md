@@ -703,6 +703,10 @@ CPython 3.14.6's `Lib/_py_warnings.py` and `Lib/linecache.py`. The staged
 compiler supplies frame and source lookup and warning filter patterns.
 The Python Software Foundation license is in `third_party/cpython/interpreter.LICENSE`.
 
+`src/stdlib/generated/python-socket.ts` contains CPython 3.14.6's unmodified
+`Lib/socket.py`. The module export helper in `src/stdlib/generated/python-platform.ts`
+comes from `Lib/os.py`. See `third_party/cpython/interpreter.LICENSE`.
+
 The lexer and staged Python compiler use the Unicode 16.0 and 3.2 tables and algorithms from CPython 3.14.6 in
 `src/stdlib/generated/python-unicode.ts`. The inputs are `Modules/unicodedata.c`, `Objects/unicodeobject.c`,
 `Objects/unicodectype.c` and their generated data headers. The two Python Unicode escape codecs in
@@ -947,6 +951,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The Unicode database in `src/stdlib/generated/python-unicode.ts` uses string and memory routines from WASI SDK 29.
 The complex arithmetic module in `src/stdlib/generated/python-complex.ts`
 also links math functions from WASI SDK 29's wasi-libc.
+The IPv4 resolver in `src/stdlib/generated/python-resolver.ts` uses that library's address parsing and memory routines.
 
 Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, `expf`, `expm1f`, `erff`, `tanhf`, `log1p`, `sin` and
 `cos` of WASI's C library, compiled to WebAssembly.

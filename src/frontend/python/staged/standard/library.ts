@@ -58,6 +58,8 @@ import {
   IMPORT_ABC,
 } from "../../../../stdlib/generated/python-imports.js";
 import { LOCALE, SUBPROCESS, SELECTORS } from "../../../../stdlib/generated/python-processes.js";
+import { SOCKET } from "../../../../stdlib/generated/python-socket.js";
+import { SOCKET_CORE } from "./socket.js";
 import { SELECT } from "./select.js";
 import { OPCODE } from "./opcode.js";
 import { SIGNAL } from "./signal.js";
@@ -275,6 +277,8 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
   ["re._parser", { name: "re/_parser.py", text: RE_PARSER }],
   ["re._compiler", { name: "re/_compiler.py", text: RE_COMPILER }],
   ["re._constants", { name: "re/_constants.py", text: RE_CONSTANTS }],
+  ["socket", { name: "socket.py", text: SOCKET }],
+  ["_socket", { name: "_socket.py", text: SOCKET_CORE }],
   ["array", { name: "array.py", text: ARRAY }],
   ["binascii", { name: "binascii.py", text: BINASCII }],
   ["_opcode", { name: "_opcode.py", text: OPCODE }],
