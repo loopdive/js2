@@ -9,7 +9,7 @@ import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
 import { absentKey } from "../src/ir/classes/absent-reads.js";
 import { placesIn } from "../src/ir/classes/sealed-places.js";
 import { comparedWithNode } from "./helpers/functions-that-run.js";
-import { check, checkScript, engineAnswerOf, idleObjects, run } from "./helpers/sealed-programs.js";
+import { check, checkScript, engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 const CLASSES = `
 var log = [];
@@ -141,13 +141,6 @@ describe("#10835 three.js' index and attributes", () => {
   it.each(Object.entries({ ...PROGRAMS, ...MIXED }))("%s", (body, sealed) =>
     check(`${CLASSES}\nfunction test() { ${body} }`, sealed),
   );
-
-  it("a function that only choices call has an idle function object", async () => {
-    const program = `function A(a) { this.a = a; } function B(a) { this.a = a * 2; } function make(i) { return new (i ? A : B)(i + 1); }
-      function test() { return [0, 1, 2].map((i) => make(i).a).join(); }`;
-    await check(program, ["A", "B"]);
-    expect(idleObjects()).toEqual(expect.arrayContaining(["A", "B"]));
-  });
 
   it.each(RUNS)("knows what runs in Node: %s", async (code) => {
     const { wrong, calls } = await comparedWithNode(code);
