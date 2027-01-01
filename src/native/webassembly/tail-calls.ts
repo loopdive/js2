@@ -6,9 +6,8 @@
 // one place, and it calls the function under a name that LLVM knows nothing about.
 
 import type { Signature, ValueType } from "../decode-module.js";
-import { LLVM_TYPES } from "../llvm-constants.js";
 import type { Cell, Lines, TailCall } from "../machine.js";
-import { parameters, resultType, typed } from "../signature-text.js";
+import { declaration, parameters, resultType, typed } from "../signature-text.js";
 import { CELL_ACCESS, type NamedCell, namedCell } from "./wasm-machine.js";
 
 const RELAYED = "@relayed_";
@@ -83,10 +82,7 @@ export class TailCalls {
     if (known) return known.name;
     const name = `@relay${this.#relays.size}`;
     const result = resultType(caller);
-    if (callee) {
-      const types = called.params.map((type) => LLVM_TYPES[type]).join(", ");
-      this.#callees.set(callee, `declare ${convention} ${result} ${relayedName(callee)}(${types}) nounwind`);
-    }
+    if (callee) this.#callees.set(callee, declaration(convention, result, relayedName(callee), called));
     const taken = ways.map((way, i) => ("parameter" in way ? `%p${way.parameter}` : `%a${i}`));
     const text = [
       `define internal ${convention} ${result} ${name}(${parameters(caller)}) noinline nounwind {`,

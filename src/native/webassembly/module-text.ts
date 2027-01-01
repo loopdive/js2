@@ -5,10 +5,9 @@
 import { hostModule } from "../../wasi/contracts/system-calls.js";
 import { type NativeModule, NativeUnsupportedError } from "../decode-module.js";
 import { functionToLlvm, type ModuleNames } from "../function-to-llvm.js";
-import { LLVM_TYPES } from "../llvm-constants.js";
-import { defineFunction } from "../llvm-definitions.js";
+import { defineFunction, type LlvmFunction } from "../llvm-definitions.js";
 import { branchWeights, libraryFor } from "../llvm-library.js";
-import { resultType } from "../signature-text.js";
+import { declaration, resultType } from "../signature-text.js";
 import { WASI_FUNCTIONS } from "../../wasi/native/wasi-c.js";
 import { exceptionCells } from "./border.js";
 import type { TailCalls } from "./tail-calls.js";
@@ -24,7 +23,8 @@ export function moduleText(
   const first = module.imports.length;
   // Before the globals, which get their names here.
   const functions = module.functions
-    .map((fn, i) => defineFunction(functionToLlvm(names, first + i, fn), "internal", ATTRIBUTES))
+    .map((fn, i) => functionToLlvm(names, first + i, fn))
+    .map((fn) => defineFunction(fn, keepsSignature(fn) ? "linkonce_odr hidden" : "internal", ATTRIBUTES))
     .join("\n");
   const cells = [...exceptionCells(module), ...tailCalls.cells()];
   const globals = [
@@ -38,9 +38,8 @@ export function moduleText(
     // Nothing calls these inside the module, or something does through the table or under another name.
     `@llvm.used = appending global [${kept.size} x ptr] [${[...kept].map((name) => `ptr ${name}`).join(", ")}], section "llvm.metadata"`,
     ...module.imports.map(({ type }, index) => {
-      const { params } = module.types[type]!;
-      const taken = params.map((param) => LLVM_TYPES[param]).join(", ");
-      return `declare ${names.convention(type)} ${resultType(module.types[type]!)} ${names.functionName(index)}(${taken}) nounwind`;
+      const signature = module.types[type]!;
+      return declaration(names.convention(type), resultType(signature), names.functionName(index), signature);
     }),
     "declare void @llvm.trap() cold noreturn nounwind",
     "define internal void @js2_trap(i32 %reason) alwaysinline cold noreturn nounwind {",
@@ -57,6 +56,14 @@ export function moduleText(
   ].join("\n")}\n`;
   return { text, cells };
 }
+
+/**
+ * LLVM drops the result of an `internal` function that no caller reads, even where the function returns by a guaranteed
+ * tail call to one whose result is still read. The backend refuses such a call (#10900). LLVM does not change the
+ * signature of a function with another linkage.
+ */
+const keepsSignature = ({ head, body }: LlvmFunction): boolean =>
+  body.includes(" musttail call ") && !head.includes(" void @");
 
 /** The functions that something else than a direct call names. */
 function keptFunctions({ exports, elements, start }: NativeModule): number[] {
