@@ -109,6 +109,7 @@ export function askedMemberKey(node: ts.Node): SpelledKeys | undefined {
 export function computedKeys(
   sources: readonly ts.SourceFile[],
   admits: (access: ts.ElementAccessExpression) => boolean = () => true,
+  withheld?: string,
 ): (node: ts.Node) => SpelledKeys | undefined {
   let spelled: readonly string[] | undefined;
   return (node) =>
@@ -116,23 +117,25 @@ export function computedKeys(
     literalFieldName(node) === undefined &&
     !isSymbolKeyed(node.argumentExpression) &&
     admits(node)
-      ? { keys: (spelled ??= spelledNames(sources)), objects: [node.expression] }
+      ? { keys: (spelled ??= spelledNames(sources, withheld)), objects: [node.expression] }
       : undefined;
 }
 
-/** (#9730) Whether `access` replaces a value under its own name: `this[type.name] = …`. */
-export const replacesByName = (access: ts.ElementAccessExpression): boolean =>
-  isKeyedByName(access) && isPlainAssignmentTarget(access);
+/**
+ * (#9730) The keys of a write that replaces a value under its own name: `this[type.name] = …`. Not `globalThis`: were it
+ * replaceable, no bare use of it would prove the global object.
+ */
+export const keysReplacedByName = (sources: readonly ts.SourceFile[]): ReturnType<typeof computedKeys> =>
+  computedKeys(sources, (access) => isKeyedByName(access) && isPlainAssignmentTarget(access), "globalThis");
 
-/** The names of `sources` but `globalThis`: were it replaceable, no bare use of it would prove the global object. */
-function spelledNames(sources: readonly ts.SourceFile[]): readonly string[] {
+function spelledNames(sources: readonly ts.SourceFile[], withheld: string | undefined): readonly string[] {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
     ts.forEachChild(node, visit);
   };
   sources.forEach(visit);
-  names.delete("globalThis");
+  if (withheld) names.delete(withheld);
   return [...names];
 }
 
@@ -287,6 +290,14 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
     if (!ts.isFunctionDeclaration(maker)) makerExpressions.add(maker);
     else if (maker.name) add(makers, maker.name);
   };
+  /** (#10926) `globalThis.global = globalThis`, which Node's library runs first: the bare name is the object everywhere. */
+  const addGlobalName = (statement: ts.Statement): void => {
+    const target =
+      ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression) && statement.expression.left;
+    if (!target || !ts.isPropertyAccessExpression(target) || !ts.isIdentifier(target.name)) return;
+    const value = spellsGlobalObject(target.expression) && storedValue(target);
+    if (value && mayBeGlobalObject(value)) add(holders, target.name);
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && isGlobalMember(node)) add(holders, node.name);
     if (ts.isCallExpression(node))
@@ -301,7 +312,8 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
     addMaker(node);
   };
   // Discover the bindings before resolving any imports, regardless of source order.
-  const sources = new Set(sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text)));
+  const sources = new Set(sourceFiles.filter((source) => /this|global|\\/.test(source.text)));
+  for (const { statements } of sources) statements.forEach(addGlobalName);
   sources.forEach(visit);
   if (discovered.length) {
     const imports = importsByTarget(checker, sourceFiles);

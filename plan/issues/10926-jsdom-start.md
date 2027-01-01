@@ -39,3 +39,6 @@ the parts that the compatibility page tests: undici 8.9 and the window read name
 - `new JSDOM()` hands the global `console` to `forwardTo(anyConsole)`, which reads `Object.keys(anyConsole)`. js2's own
   console does not know all its keys and ended the program. A program that hands its console on and walks the members of
   one now gets Node's (`src/node-library/node-console.ts`).
+- `createWindow` reads `global[name]` for the names in `js-globals.json`. Node's library makes the name `global` by
+  `globalThis.global = globalThis`; `globalObjectTest` (`src/ir/realm/global-names-by-key.ts`) takes such a name for the
+  object in every file, and a key that is only read may be `globalThis` itself.

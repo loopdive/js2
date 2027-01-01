@@ -74,10 +74,10 @@ import {
   computedKeys,
   memberKey,
   describedKeys,
+  keysReplacedByName,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
-  replacesByName,
 } from "./global-names-by-key.js";
 import { memberIsRealms, prototypesArePristine } from "./pristine-prototypes.js";
 import { isMathUnreached } from "./unreached-math.js";
@@ -330,7 +330,7 @@ function builtinGlobalFacts(
     argumentKeys,
     askedMemberKey,
     patternKeys,
-    computedKeys(sourceFiles, replacesByName),
+    keysReplacedByName(sourceFiles),
     describedKeys,
   );
   const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>

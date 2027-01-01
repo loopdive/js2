@@ -3,6 +3,7 @@ import { afterAll, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { buildImports } from "../src/runtime.js";
 import { compileProject } from "../src/index.js";
 import { resolveProject } from "../src/project-resolution.js";
 
@@ -64,4 +65,22 @@ it("puts the text files that a package reads beside its code into the private fi
   const given = { [`${lib}/style.css`]: "the caller's", "/a.txt": "a" };
   expect(filesFor(given)).toEqual({ ...held, ...given });
   expect(filesFor(false)).toBe(false);
+});
+
+it("reads built-ins off Node's `global` by names that only the running program knows", async () => {
+  writeFileSync(join(root, "names.json"), '{ "Map": 1, "parseInt": 2, "globalThis": 3, "Missing": 4 }');
+  writeFileSync(
+    join(root, "global.cjs"),
+    `const names = Object.keys(require("./names.json"));
+module.exports = (at) => {
+  const value = global[names[at]];
+  return value === Map ? 1 : value === parseInt ? 2 : value === globalThis ? 3 : names[at] in global ? 5 : 4;
+};`,
+  );
+  const entry = join(root, "global.ts");
+  writeFileSync(entry, 'import kindOf from "./global.cjs"; export const kind = (at: number): number => kindOf(at);');
+  const result = await compileProject(entry, { target: "standalone", platform: "node", allowJs: true, ir: true });
+  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+  const { instance } = await WebAssembly.instantiate(result.binary, buildImports(result.imports));
+  expect([0, 1, 2, 3].map(instance.exports.kind as (at: number) => number)).toEqual([1, 2, 3, 4]);
 });
