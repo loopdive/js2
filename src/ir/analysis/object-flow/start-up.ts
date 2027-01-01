@@ -2,7 +2,8 @@
 //
 // (#9083) The shape of start-up code: the statements that run one after the other, and what they do for certain.
 //
-// (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` among them.
+// (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` among them, also of an
+// arrow function (#10771).
 import type ts from "typescript";
 import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { forEachOwnScopeUse } from "../../../shared/body-references-own-this.js";
@@ -30,14 +31,15 @@ export function callInPlace(fn: ts.Expression): ts.CallExpression | undefined {
   return api.isCallExpression(callee.parent) && callee.parent.expression === callee ? callee.parent : undefined;
 }
 
-/** Whether that call runs the code of `node` at once, and nothing else can call the function. */
-export const isOnlyCalledInPlace = (node: ts.Node): node is ts.FunctionExpression =>
-  api.isFunctionExpression(node) &&
-  !node.name &&
-  !node.asteriskToken &&
-  !node.modifiers?.length &&
-  callInPlace(node) !== undefined &&
-  !usesArguments(node);
+type CalledInPlace = (ts.FunctionExpression | ts.ArrowFunction) & { readonly body: ts.Block };
+
+/** Whether that call runs the statements of `node` at once, and nothing else can call the function. */
+export const isOnlyCalledInPlace = (node: ts.Node): node is CalledInPlace =>
+  (api.isFunctionExpression(node) ? !usesArguments(node) : api.isArrowFunction(node) && api.isBlock(node.body)) &&
+  isPlainAndCalled(node as CalledInPlace);
+
+const isPlainAndCalled = (fn: CalledInPlace): boolean =>
+  !fn.name && !fn.asteriskToken && !fn.modifiers?.length && callInPlace(fn) !== undefined;
 
 /** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
 const usesArguments = ({ parameters, body }: ts.FunctionExpression): boolean =>
@@ -61,7 +63,7 @@ const inOrder = new WeakMap<ts.Block, boolean>();
 
 /** Whether the statements of `node` are start-up code, which runs once and in their order. */
 export function runsInOrder(node: ts.Node): node is ts.SourceFile | ts.Block {
-  if (!api.isBlock(node) || !api.isFunctionExpression(node.parent)) return api.isSourceFile(node);
+  if (!api.isBlock(node) || !isOnlyCalledInPlace(node.parent)) return api.isSourceFile(node);
   if (!inOrder.has(node)) {
     const statement = api.findAncestor(node.parent, api.isStatement)!;
     inOrder.set(node, runsInOrder(statement.parent) && bodyRunBy(statement) === node);

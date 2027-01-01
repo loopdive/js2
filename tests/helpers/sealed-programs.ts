@@ -288,3 +288,13 @@ var out = [];
 function t(f) { try { out.push(String(f())); } catch (e) { out.push(e instanceof TypeError ? "TypeError" : "other"); } }
 function id(v) { return v; }
 `;
+
+/** The program answers as in the JS engine, whatever structs it has. */
+export const agrees = async (source: string): Promise<void> => {
+  for (const target of ["standalone", "linear"])
+    expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
+};
+
+/** Runs the code, and gives what it passes to `see`. */
+export const programOf = (code: string): string =>
+  `var out = []; function see(v) { out.push(String(v)); } ${code} function test() { return out.join(); }`;

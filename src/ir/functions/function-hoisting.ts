@@ -92,12 +92,11 @@ export function bodyVarBinding(
 type HomeResolver = Pick<IrFromAstResolver, "createsFunctionObjects" | "oneRunHome">;
 
 /** (#9658) Whether the `var` is one of a function that runs once, whose entry has set the global that holds it. */
-function livesInGlobal(
-  { name, parent }: ts.VariableDeclaration | BindingLeaf,
-  resolver: HomeResolver | undefined,
-): boolean {
-  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent)) return false;
-  const body = enclosingFunctionBody(parent);
+function livesInGlobal(declaration: ts.VariableDeclaration | BindingLeaf, resolver: HomeResolver | undefined): boolean {
+  const { name } = declaration;
+  const list = bindingDeclarationList(declaration);
+  if (!ts.isIdentifier(name) || !list || !isVarDeclarationList(list)) return false;
+  const body = enclosingFunctionBody(list);
   return body !== undefined && resolver?.oneRunHome?.(name.text, body) !== undefined;
 }
 

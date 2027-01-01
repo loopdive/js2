@@ -72,8 +72,10 @@ export interface SealedAccess {
 /** A `new` that makes an instance of a sealed constructor. */
 export interface SealedConstruction {
   readonly maker: SealedConstructor;
-  /** The constructor's code, where it has a body for direct calls and the callee is never undefined or null. */
+  /** The constructor's code, where it has a body for direct calls. */
   readonly callable: SealedCallable | undefined;
+  /** (#10771) Whether the callee can be undefined or null. */
+  readonly mayBeNullish: boolean;
   /** With `callable`: whether the callee needs no evaluation, since it is there for good. */
   readonly isSteady: boolean;
   /** Whether the constructor can return another instance of its own. */
@@ -251,21 +253,19 @@ function factsWith(
   const { flow } = known;
   const { contexts, functions } = flow;
 
-  /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
-  const runsDirectly = (node: ts.NewExpression): boolean =>
-    !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
+  const spreads = (node: ts.NewExpression): boolean => node.arguments?.some(api.isSpreadElement) === true;
 
   /** The function that makes the instance; the object of a literal has none. */
   const makerOf = (object: AbstractObject): AbstractObject | undefined => flow.madeWith(object, "function");
   /**
-   * What `node` makes, where it is always an instance of the one function that it calls. (#9150) A class runs in no
-   * other way than a direct call: its function object throws where `new` does not call it itself.
+   * What `node` makes, where it is always an instance of the one function that it calls, unless that is missing. (#9150) A
+   * class runs in no other way than a direct call: its function object throws where `new` does not call it itself.
    */
   const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
     const made = known.expression(node);
     const [instance] = objectsOf(made);
     if (!isOnly(made, instance) || !isOnly(known.expression(node.expression), makerOf(instance!))) return undefined;
-    return hasGenericCall(instance!) || runsDirectly(node) ? instance : undefined;
+    return hasGenericCall(instance!) || !spreads(node) ? instance : undefined;
   };
   /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
   const literalAt = (node: ts.ObjectLiteralExpression): AbstractObject | undefined => {
@@ -403,11 +403,12 @@ function factsWith(
     if (!maker) return undefined;
     const fn = makerOf(instance)!;
     const { context, at } = fn.origin;
-    const callable = runsDirectly(node) ? callables.of(fn) : undefined;
+    const callable = spreads(node) ? undefined : callables.of(fn);
     const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedFunction));
     return {
       maker,
       callable,
+      mayBeNullish: [...known.expression(node.expression).types].some(isNullish),
       isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
       isTemporary: temporary.has(instance),
@@ -415,7 +416,7 @@ function factsWith(
   };
 
   const generalConstructionAt = (node: ts.NewExpression): SealedCallable | undefined => {
-    const instance = runsDirectly(node) ? instanceAt(node) : undefined;
+    const instance = spreads(node) ? undefined : instanceAt(node);
     if (!instance || constructors.of(instance)) return undefined;
     return generalConstruction(node, instance, makerOf(instance)!, known, callables);
   };

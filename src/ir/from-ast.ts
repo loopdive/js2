@@ -1535,9 +1535,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
   const { declarations, parameters, names, apart } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
-    const home = cx.resolver?.oneRunHome?.(name, body);
-    if (home) cx.builder.emitGlobalSet(home.globalRef, cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
-    else if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
+    // The global starts with undefined, and the body runs once at most.
+    if (cx.resolver?.oneRunHome?.(name, body)) continue;
+    if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);

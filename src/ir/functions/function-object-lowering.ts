@@ -4,6 +4,7 @@
 // supplies its current recursive/coercion operations; this module never imports it.
 import { constructGeneral } from "../classes/general-constructions.js";
 import { spelledKey } from "../classes/general-uses.js";
+import { throwIfNullish } from "../classes/present-values.js";
 import {
   allocateSealedInstance,
   constructedBy,
@@ -687,6 +688,8 @@ function constructSealed(
     );
   if (site.run) {
     const given = args.map((argument) => functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx));
+    if (site.mayBeNullish)
+      throwIfNullish(builder, early!, () => throwRealmError("%TypeError%", "Value is not a constructor", builder));
     const instance = make();
     return constructedBy(builder, site, instance, site.run(builder, instance, given));
   }

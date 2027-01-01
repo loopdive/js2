@@ -1,0 +1,211 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** #10771: the classes of a module that a bundler puts into a function are known as those at the top of a file are. */
+import { build } from "esbuild";
+import { describe, expect, it } from "vitest";
+import { agrees, engineAnswerOf, programOf, run } from "./helpers/sealed-programs.js";
+
+const TIMEOUT = { timeout: 120_000 };
+
+const FILES: Readonly<Record<string, string>> = {
+  "./vec.js":
+    "class Vec { constructor(x) { this.x = x; } plus(o) { return new Vec(this.x + o.x); } } exports.Vec = Vec;",
+  "./big.js": `const { Vec } = require("./vec.js");
+    class Big extends Vec { twice() { return new Pair(this, this).sum(); } }
+    class Pair { constructor(a, b) { this.a = a; this.b = b; } sum() { return this.a.plus(this.b).x; } }
+    module.exports = { make(n) { return new Big(n); } };`,
+  "./count.js": `export class Step { constructor(by) { this.by = by; } get() { return this.by; } }
+    export let total = 3;
+    export function add(n) { total += n; return new Step(total); }`,
+};
+
+async function bundled(main: string, options: object): Promise<string> {
+  const files = {
+    name: "files",
+    setup(builder: import("esbuild").PluginBuild): void {
+      builder.onResolve({ filter: /^\.\// }, ({ path }) => ({ path, namespace: "files" }));
+      builder.onLoad({ filter: /.*/, namespace: "files" }, ({ path }) => ({ contents: FILES[path]!, loader: "js" }));
+    },
+  };
+  const { outputFiles } = await build({
+    stdin: { contents: main },
+    bundle: true,
+    write: false,
+    format: "iife",
+    plugins: [files],
+    ...options,
+  });
+  return outputFiles![0]!.text;
+}
+
+const BUNDLES: readonly (readonly [what: string, main: string, structs: number])[] = [
+  ["a class", 'const { Vec } = require("./vec.js"); see(new Vec(2).plus(new Vec(3)).x);', 1],
+  ["classes that use each other", 'const { make } = require("./big.js"); see(make(3).twice());', 3],
+  ["an ECMAScript module", 'const { add } = require("./count.js"); see(add(3).get()); see(add(4).get());', 1],
+  [
+    "both kinds",
+    'import { add, total } from "./count.js"; import { Vec } from "./vec.js"; see(add(3).get() + total); see(new Vec(2).plus(new Vec(3)).x);',
+    2,
+  ],
+];
+
+describe("#10771 a bundle of esbuild", TIMEOUT, () => {
+  it.each(BUNDLES)("has structs for %s", async (_, main, structs) => {
+    for (const options of [{}, { minify: true }, { format: "esm" }]) {
+      const source = programOf(await bundled(main, options));
+      for (const target of ["standalone", "linear"]) {
+        const { answer, sealed } = await run(source, "real", { target });
+        expect(answer).toBe(engineAnswerOf(source));
+        expect(sealed).toHaveLength(structs);
+      }
+    }
+  });
+});
+
+/** The helpers that esbuild has had: a module that throws runs once, or again when it is asked for again. */
+const NAMES = "var names = Object.getOwnPropertyNames;";
+const ONCE = `${NAMES} var cjs = (cb, mod) => function __require() { return mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports; };`;
+const AGAIN = `${NAMES} var cjs = (cb, mod) => function __require() { try { return mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports; } catch (e) { throw mod = 0, e; } };`;
+const SHORT = "var cjs = (run, mod) => () => (mod || run((mod = { exports: {} }).exports, mod), mod.exports);";
+const INIT = "var init = (fn, res) => () => (fn && (res = fn(fn = 0)), res);";
+
+/** A module that counts its runs in a variable and in the fields of a class. */
+const COUNTED = `var n = 0; var Item = class { constructor() { this.n = ++n; } next() { return new Item(); } };
+  runs += 1; exports.next = function () { return new Item().next().n; };`;
+
+const PROGRAMS: readonly (readonly [what: string, code: string])[] = [
+  ["is asked for twice", `var load = cjs({ "a"(exports) { ${COUNTED} } }); see(load().next()); see(load().next());`],
+  [
+    "throws at first",
+    `var load = cjs({ "a"(exports) { ${COUNTED} if (runs < 3) { kept = exports.next; throw runs; } } }); var kept;
+     for (var i = 0; i < 3; i++) try { see(load().next()); if (kept) see(kept()); } catch (e) { see("caught " + e); if (kept) see(kept()); }
+     see(load().next());`,
+  ],
+  [
+    "is in a literal for two modules",
+    `var code = { "a"(exports) { ${COUNTED} } }; var one = cjs(code), two = cjs(code); see(one().next()); see(two().next()); see(one().next());`,
+  ],
+  [
+    "is loaded in a loop",
+    `var all = []; for (var i = 0; i < 3; i++) all.push(cjs({ "a"(exports) { ${COUNTED} } })); all.forEach(function (load) { see(load().next()); see(load().next()); });`,
+  ],
+  [
+    "is wrapped by a function that runs twice",
+    `function wrap() { return cjs({ "a"(exports) { ${COUNTED} } }); } var one = wrap(), two = wrap(); see(one().next()); see(two().next()); see(one().next());`,
+  ],
+  [
+    "is called by other code too",
+    `var code = { "a"(exports) { ${COUNTED} } }; var load = cjs(code); see(load().next()); var own = {}; code.a(own); see(own.next()); see(load().next());`,
+  ],
+  [
+    "is taken out of its literal",
+    `var code = { "a"(exports) { ${COUNTED} } }; var load = cjs(code); var taken = code[Object.keys(code)[0]]; var own = {}; taken(own); see(own.next()); see(load().next());`,
+  ],
+  [
+    "is replaced before it runs",
+    `var code = { "a"(exports) { ${COUNTED} } }; var load = cjs(code); code.a = function (exports) { exports.next = function () { return "other"; }; }; see(load().next());`,
+  ],
+  [
+    "comes from a getter",
+    `var load = cjs({ get "a"() { runs += 10; return function (exports) { ${COUNTED} }; } }); see(load().next()); see(load().next());`,
+  ],
+  [
+    "comes from a getter that asks for it",
+    `var load, depth = 0; var body = function (exports) { ${COUNTED} }; load = cjs({ get "a"() { if (depth++ < 2) see(typeof load()); return body; } }); see(load().next()); see(load().next());`,
+  ],
+  [
+    "asks for itself",
+    `var load = cjs({ "a"(exports) { see(typeof load().next); ${COUNTED} see(load().next()); } }); see(load().next());`,
+  ],
+  [
+    "asks for one that asks for it",
+    `var a = cjs({ "a"(exports) { var other = b(); var A = class { constructor() { this.v = 1; } }; exports.make = function () { return new A(); }; exports.other = other; } });
+     var b = cjs({ "b"(exports) { var first = a(); var B = class { constructor() { this.v = typeof first.make; } }; exports.make = function () { return new B(); }; exports.late = function () { return first.make().v; }; see(new B().v); } });
+     see(a().make().v); see(a().other.make().v); see(b().late());`,
+  ],
+  [
+    "hands a function out before its class is there",
+    `var early; var load = cjs({ "a"(exports) { early = function () { return new Late().v; }; try { early(); } catch (e) { see(e instanceof TypeError); } var Late = class { constructor() { this.v = 5; } }; exports.next = early; ${"runs += 1;"} } });
+     see(load().next()); see(early());`,
+  ],
+  [
+    "has code in a text",
+    `var load = cjs({ "a"(exports) { ${COUNTED} exports.next = eval("(function () { return new Item().n + n; })"); } }); see(load().next()); see(load().next());`,
+  ],
+  [
+    "gets its state from the caller",
+    `var load = cjs({ "a"(exports) { ${COUNTED} } }, { exports: { next() { return "given"; } } }); see(load().next());`,
+  ],
+  ["is a generator", `var load = cjs({ *"a"(exports) { ${COUNTED} yield 1; } }); see(typeof load().next); see(runs);`],
+];
+
+describe("#10771 the code of a module that", TIMEOUT, () => {
+  it.each(PROGRAMS)("%s", async (_, code) => {
+    for (const helper of [ONCE, AGAIN]) await agrees(programOf(`${helper} var runs = 0; ${code} see(runs);`));
+  });
+  it("runs with the helper of a minifier", async () => {
+    await agrees(
+      programOf(`${SHORT} var runs = 0; var load = cjs((exports) => { ${COUNTED} }); see(load().next()); see(load().next()); see(runs);
+        var again = (exports) => { ${COUNTED} }; var one = cjs(again), two = cjs(again); see(one().next()); see(two().next()); see(one().next()); see(runs);`),
+    );
+  });
+  it("is an ECMAScript module", async () => {
+    await agrees(
+      programOf(`${INIT} var runs = 0; var Item, n; var load = init(() => { n = 0; Item = class { constructor() { this.n = ++n; } }; runs += 1; });
+        load(); see(new Item().n); load(); see(new Item().n); see(runs);
+        var twice = () => { runs += 1; var own = class { constructor() { this.n = runs; } }; return new own().n; }; var a = init(twice), b = init(twice); see(a()); see(b()); see(a());`),
+    );
+  });
+});
+
+describe("#10771 a class that only its parents give code", TIMEOUT, () => {
+  const PARENTS = `class Vec { constructor(x, y = 7) { this.x = x; this.y = y; } who() { return "Vec"; } }
+    class Failing { constructor(v) { this.v = v; if (v < 0) throw new Error("negative"); } }
+    class Empty {} class Child extends Empty { one() { return 1; } }`;
+  it.each([
+    ["one parent", "class Big extends Vec { sum() { return this.x + this.y; } }", "new Big(3).sum()", ["Big", "Vec"]],
+    [
+      "parents without code",
+      "class Big extends Vec {} class Bigger extends Big { who() { return 'Bigger' + super.who() + (this instanceof Big); } }",
+      "new Bigger(1).who() + new Bigger(1, undefined).y",
+      ["Bigger", "Vec"],
+    ],
+    [
+      "a parent with fields",
+      "class Field extends Vec { z = this.x + 1; } class Last extends Field { sum() { return this.z + this.x; } }",
+      "new Last(5).sum() + new Last(1).z",
+      ["Last"],
+    ],
+    [
+      "a parent that throws",
+      "class Heir extends Failing { get twice() { return 2 * this.v; } } function make(v) { try { return new Heir(v).twice; } catch (e) { return e.message; } }",
+      "make(4) + make(-1)",
+      ["Heir"],
+    ],
+    [
+      "a class above that has code",
+      "class Grown extends Child { constructor() { super(); this.g = 3; } } class Late extends Grown {}",
+      "new Late().g + new Late().one()",
+      ["Late"],
+    ],
+    ["no code at all", "class Big extends Child {}", "new Big().one()", []],
+    [
+      "a parent that reads new.target",
+      "class Target { constructor() { this.t = new.target.name; } } class Hit extends Target {}",
+      "new Hit().t",
+      [],
+    ],
+    [
+      "a parent that reads its arguments",
+      "class Args { constructor() { this.n = arguments.length; } } class More extends Args {}",
+      "new More(1, 2, 3).n",
+      [],
+    ],
+  ])("as a struct: %s", async (_, classes, use, structs) => {
+    const source = `${PARENTS} ${classes} var vec = new Vec(1); function test() { return String(${use}) + vec.x; }`;
+    for (const target of ["standalone", "linear"]) {
+      const { answer, sealed } = await run(source, "real", { target });
+      expect(answer).toBe(engineAnswerOf(source));
+      expect(sealed).toEqual([...new Set([...structs, "Vec"])].sort());
+    }
+  });
+});

@@ -153,7 +153,7 @@ function classesOf(maker: AbstractObject): readonly AbstractObject[] | undefined
   return above && [maker, ...above];
 }
 
-/** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
+/** Whether `new` of the class makes the object and does nothing but run constructors on it that can take direct calls. */
 function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: KnownTypes, code: CodeFacts): boolean {
   const classes = classesOf(maker) ?? [];
   const isPlain = (each: AbstractObject): boolean => {
@@ -161,13 +161,13 @@ function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: Kn
     const givesNothing = api.isClassLike(fn) || isNothing(known.declared(fn as ts.ConstructorDeclaration));
     return givesNothing && hasPlainBody(each, known, code);
   };
-  const hasPlainCode = (each: AbstractObject): boolean => (each !== maker && hasNoCode(each)) || isPlain(each);
   const elements = classes.flatMap(privateElementsOf);
   // The analysis does not tell two private names with one text apart.
   const areApart =
     new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
   const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
-  return classes.length > 0 && classes.every(hasPlainCode) && areApart && areFixed;
+  const withCode = classes.filter((each) => !hasNoCode(each));
+  return withCode.length > 0 && withCode.every(isPlain) && areApart && areFixed;
 }
 
 const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementDeclaration[] =>
