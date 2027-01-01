@@ -70,12 +70,12 @@ export function calculated(
   if (operator === "+" && left.kind === "str" && right.kind === "str") {
     if (/[\ud800-\udbff]$/.test(left.value) && /^[\udc00-\udfff]/.test(right.value))
       return refuse("adjacent surrogate code points cannot share a UTF-16 pair", at);
-    return str(left.value + right.value);
+    return !left.value ? right : !right.value ? left : str(left.value + right.value);
   }
   if (operator === "*") {
     const [text, count] = left.kind === "str" ? [left, right] : [right, left];
     if (text.kind === "str" && (count.kind === "int" || count.kind === "bool"))
-      return str(repeated(text.value, count.value, at));
+      return Number(count.value) === 1 ? text : str(repeated(text.value, count.value, at));
   }
   if (!isText && !(isNumber(left) && isNumber(right))) return undefined;
   if (isBitOperator(operator) && (typeName(left) === "float" || typeName(right) === "float"))

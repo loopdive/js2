@@ -4,14 +4,15 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { forkAllocInInstr } from "../analysis/alloc-registry.js";
 import type {
   IrInstr,
+  IrInstrClassGet,
   IrInstrClassNew,
   IrInstrCoerceFromExternref,
   IrInstrCoerceToExternref,
   IrValueId,
 } from "../core/nodes.js";
 
-/** A reference of another type to the same object (`isView`). */
-export type View = IrInstrCoerceToExternref | IrInstrCoerceFromExternref;
+/** A reference of another type to the same object (`isView`), or (#10959) to the vector that the object is. */
+export type View = IrInstrCoerceToExternref | IrInstrCoerceFromExternref | IrInstrClassGet;
 
 /** `object`, made like `creation`, with what `reads` answer in its fields. */
 export function equalObject(
