@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { f64Const, i32Const, ifEmpty, increment, localGet, localSet } from "./emit-idioms.js";
 import { firstUnits, firstUnitsLocals, type NumberFormatStringTypes } from "./number-format-radix-bodies.js";
@@ -97,7 +97,7 @@ export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): N
 }
 
 /**
- * Whether `number_toString` answers a safe integer before it allocates its scratch buffer: on unless
+ * Whether `number_toString` answers a small integer before it allocates its scratch buffer: on unless
  * `JS2WASM_NUMBER_TO_STRING_INTEGER_FASTPATH=0`. One reading for both pipelines, which must agree on the body.
  */
 export function numberToStringIntegerBeforeScratch(): boolean {
@@ -111,104 +111,46 @@ export function buildNumberFormatToStringBody(resources: {
   readonly ryuToBuffer: FuncHandle;
   readonly integerBeforeScratch: boolean;
 }): NativeNumberFormatBody {
+  const { finalize, radix, ryuToBuffer, integerBeforeScratch } = resources;
   const strDataTypeIdx = resources.types.dataTypeIdx;
-  const finalizeIdx = resources.finalize;
-  const i32: ValType = { kind: "i32" };
-  const f64: ValType = { kind: "f64" };
-  const bufType: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-  const radixIdx = resources.radix;
-  const ryuToBufIdx = resources.ryuToBuffer;
-  // params: 0 value:f64 ; locals: 1 buf 2 pos 3 neg 4 abs.
-  const L_VALUE = 0;
-  const L_BUF = 1;
-  const L_POS = 2;
-  const L_NEG = 3;
-  const L_ABS = 4;
+  const [value, buffer, position, negative, abs] = [0, 1, 2, 3, 4];
 
-  // Integer formatting is the overwhelmingly common ToString path in loops
-  // (array indices, counters, template substitutions).  The shared non-finite
-  // prologue allocates a buffer for the text, but small integers
-  // immediately delegate to the radix-10 formatter and never read that buffer.
-  // Test the integer regime first so those calls avoid the dead allocation.
-  // Keep an emission kill switch for exact A/B attribution and emergency
-  // rollback; disabled output retains the former post-prologue guard.
-  const integerBeforeScratch = resources.integerBeforeScratch;
-
-  const smallIntegerReturn = (integerValue: NeutralInstr[], magnitude: NeutralInstr[]): NeutralInstr[] => [
-    ...integerValue,
-    ...integerValue,
+  const smallIntegerReturn = (integer: NeutralInstr[], magnitude: NeutralInstr[]): NeutralInstr[] => [
+    ...integer,
+    ...integer,
     { op: "f64.floor" },
     { op: "f64.eq" },
     ...magnitude,
-    { op: "f64.const", value: LARGEST_INT32 },
+    f64Const(LARGEST_INT32),
     { op: "f64.le" },
     { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: L_VALUE },
-        { op: "f64.const", value: 10 },
-        { op: "call", funcIdx: radixIdx },
-        { op: "return" },
-      ],
-    },
-  ];
-
-  const preScratchIntegerReturn = (): NeutralInstr[] =>
-    smallIntegerReturn([{ op: "local.get", index: L_VALUE }], [{ op: "local.get", index: L_VALUE }, { op: "f64.abs" }]);
-
-  const postScratchIntegerReturn = (): NeutralInstr[] =>
-    smallIntegerReturn([{ op: "local.get", index: L_ABS }], [{ op: "local.get", index: L_ABS }]);
-
-  const finalizeReturn = (): NeutralInstr[] => [
-    { op: "local.get", index: L_BUF },
-    { op: "local.get", index: L_POS },
-    { op: "call", funcIdx: finalizeIdx },
-    { op: "return" },
-  ];
-
-  const body: NeutralInstr[] = [
-    ...(integerBeforeScratch ? preScratchIntegerReturn() : []),
-    ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_NEG, L_ABS),
-
-    // NOTE (#1537): the §6.1.6.1.20 exponential-notation regime is NOT special-
-    // cased here. The shortest-roundtrip Ryū formatter below (`__num_ryu_to_buf`)
-    // implements the full §6.1.6.1.20 framing and already chooses fixed vs
-    // `d.dddde±N` by the decimal-point position `n` (exponential when n > 21 or
-    // n <= -6), producing V8-exact output for `1e21`→"1e+21", `1e-7`→"1e-7",
-    // `5e-324`, and Number.MAX_VALUE alike. The earlier #1836 magnitude-threshold
-    // gate routed those through a fixed 15-significant-digit `emitExponential`,
-    // which truncated the shortest representation (e.g. MAX_VALUE →
-    // "1.79769313486232e+308"); Ryū supersedes it.
-
-    // Small integers can reuse the radix-10 formatter exactly. With the fast
-    // path enabled this branch already returned before scratch allocation; the
-    // disabled form is deliberately the former byte-for-byte position/shape.
-    ...(integerBeforeScratch ? [] : postScratchIntegerReturn()),
-
-    // Fractional / unsafe-magnitude branch: shortest-roundtrip Ryū (#1537).
-    // `__num_ryu_to_buf(abs, neg, buf, pos)` writes the §6.1.6.1.20-formatted
-    // shortest decimal (including the leading '-' when neg) and returns the new
-    // write position. Passing `abs` keeps the sign bit clear so the Ryū core
-    // sees a positive value; the sign is reapplied by the formatter from `neg`.
-    { op: "local.get", index: L_ABS },
-    { op: "local.get", index: L_NEG },
-    { op: "local.get", index: L_BUF },
-    { op: "local.get", index: L_POS },
-    { op: "call", funcIdx: ryuToBufIdx },
-    { op: "local.set", index: L_POS },
-    ...finalizeReturn(),
+    ifEmpty([localGet(value), f64Const(10), { op: "call", funcIdx: radix }, { op: "return" }]),
   ];
 
   return {
     locals: [
-      { name: "buf", type: bufType },
-      { name: "pos", type: i32 },
-      { name: "neg", type: i32 },
-      { name: "abs", type: f64 },
+      { name: "buf", type: { kind: "ref", typeIdx: strDataTypeIdx } },
+      { name: "pos", type: { kind: "i32" } },
+      { name: "neg", type: { kind: "i32" } },
+      { name: "abs", type: { kind: "f64" } },
     ],
-    body,
+    body: [
+      // Small integers (indices, counters) are the common case and do not need the buffer that the prologue allocates.
+      ...(integerBeforeScratch ? smallIntegerReturn([localGet(value)], [localGet(value), { op: "f64.abs" }]) : []),
+      ...emitNonFinitePrologue(finalize, strDataTypeIdx, value, buffer, position, negative, abs),
+      ...(integerBeforeScratch ? [] : smallIntegerReturn([localGet(abs)], [localGet(abs)])),
+      // (#1537) Every other number, with and without an exponent.
+      localGet(abs),
+      localGet(negative),
+      localGet(buffer),
+      localGet(position),
+      { op: "call", funcIdx: ryuToBuffer },
+      localSet(position),
+      localGet(buffer),
+      localGet(position),
+      { op: "call", funcIdx: finalize },
+      { op: "return" },
+    ],
   };
 }
 

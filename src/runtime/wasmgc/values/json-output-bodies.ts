@@ -296,8 +296,8 @@ const QUOTE = '"'.charCodeAt(0);
  * are not 0. The units that stand for themselves are written here, any other one as `JSON.stringify` quotes it.
  *
  * There are two such functions, one for each `way`. Both write any string. The one for short strings writes unit by unit.
- * The one for long strings copies what lies between two escapes as a whole, but not where the units before the last escape
- * were few: then the next ones may be few as well, and few are written faster one by one.
+ * The one for long strings copies what lies before an escape as a whole. Where that was little, it goes on unit by unit, until
+ * many units stand between two escapes.
  */
 export function buildJsonString(d: JsonOutputOperands, way: "short" | "long"): Definition {
   const [out, text, before, after] = [0, 1, 2, 3];
@@ -320,32 +320,23 @@ export function buildJsonString(d: JsonOutputOperands, way: "short" | "long"): D
   const unit: NeutralInstr[] = [get(at.data), get(at.i), { op: "sequence.get_unsigned", type }, set(at.c)];
   const left: NeutralInstr[] = [get(at.end), get(at.i), { op: "i32.sub" }];
   /** Room for the string from `i` on, if it holds no escape, two quotes, `before` and `after`, and one escape. */
-  const reserve: NeutralInstr[] = [get(out), ...left, n(10), { op: "i32.add" }, call(d.room), set(at.out)];
-  /**
-   * Goes on from `start` to the next unit that does not stand for itself, or to the end, with `write` for each unit
-   * before it, and counts them.
-   */
-  const plainUnits = (write: NeutralInstr[]): NeutralInstr[] => [
+  const needed: NeutralInstr[] = [...left, n(10), { op: "i32.add" }];
+  const reserve: NeutralInstr[] = [get(out), ...needed, call(d.room), set(at.out)];
+  const atEnd = (depth: number): NeutralInstr[] => [get(at.i), get(at.end), { op: "i32.ge_u" }, { op: "br_if", depth }];
+  /** Sets how many units from `start` on stand for themselves. */
+  const countPlain: NeutralInstr[] = [get(at.i), get(at.start), { op: "i32.sub" }, set(at.count)];
+  const wereMany: NeutralInstr[] = [get(at.count), n(WRITTEN_ONE_BY_ONE), { op: "i32.gt_u" }];
+  /** Copies the units up to the next one that does not stand for itself, or to the end, as a whole. */
+  const plainRun: NeutralInstr[] = [
     ...whileLoopInstrs<NeutralInstr>([
-      get(at.i),
-      get(at.end),
-      { op: "i32.ge_u" },
-      { op: "br_if", depth: 1 },
+      ...atEnd(1),
       ...unit,
       ...isPlain,
       { op: "i32.eqz" },
       { op: "br_if", depth: 1 },
-      ...write,
       ...increment(at.i),
     ]),
-    get(at.i),
-    get(at.start),
-    { op: "i32.sub" },
-    set(at.count),
-  ];
-  /** The same, and copies those units as a whole. */
-  const plainRun: NeutralInstr[] = [
-    ...plainUnits([]),
+    ...countPlain,
     ...copyStringUnits(type, {
       target: at.out,
       to: at.w,
@@ -359,32 +350,50 @@ export function buildJsonString(d: JsonOutputOperands, way: "short" | "long"): D
     { op: "i32.add" },
     set(at.w),
   ];
-  const writeQuoted: NeutralInstr[] = [...writeOutputField(d, out, "length", [get(at.w)]), ...reserve, ...writeEscaped];
+  const reserveAgain: NeutralInstr[] = [...writeOutputField(d, out, "length", [get(at.w)]), ...reserve];
+  /** Whether that room is used up by escapes. Asking first spares a call for each of them, which pays in long strings. */
+  const isFull: NeutralInstr[] = [
+    get(at.w),
+    ...needed,
+    { op: "i32.add" },
+    get(at.out),
+    { op: "sequence.length" },
+    { op: "i32.gt_u" },
+  ];
+  const writeQuoted: NeutralInstr[] = [...isFull, ifEmpty(reserveAgain), ...writeEscaped];
   const writeItself = put([get(at.c)]);
   const ways: Record<typeof way, NeutralInstr[]> = {
     short: counterLoopInstrs<NeutralInstr>({
       i: at.i,
       bound: [get(at.end)],
-      body: [...unit, ...isPlain, ifEmpty(writeItself, writeQuoted)],
+      body: [...unit, ...isPlain, ifEmpty(writeItself, [...reserveAgain, ...writeEscaped])],
     }),
-    long: [
-      ...left,
-      set(at.count),
+    long: whileLoopInstrs<NeutralInstr>([
+      get(at.i),
+      set(at.start),
+      ...plainRun,
+      ...atEnd(1),
+      ...writeQuoted,
+      ...increment(at.i),
+      ...wereMany,
+      { op: "br_if", depth: 0 },
+      get(at.i),
+      set(at.start),
       ...whileLoopInstrs<NeutralInstr>([
-        get(at.i),
-        set(at.start),
-        get(at.count),
-        n(WRITTEN_ONE_BY_ONE),
-        { op: "i32.gt_u" },
-        ifEmpty(plainRun, plainUnits(writeItself)),
-        get(at.i),
-        get(at.end),
-        { op: "i32.ge_u" },
-        { op: "br_if", depth: 1 },
-        ...writeQuoted,
+        ...atEnd(3),
+        ...unit,
+        ...isPlain,
+        ifEmpty(writeItself, [
+          ...writeQuoted,
+          ...countPlain,
+          get(at.i),
+          set(at.start),
+          ...wereMany,
+          ifEmpty([...increment(at.i), { op: "br", depth: 4 }]),
+        ]),
         ...increment(at.i),
       ]),
-    ],
+    ]),
   };
   return {
     locals,

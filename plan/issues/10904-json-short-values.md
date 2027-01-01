@@ -39,7 +39,8 @@ origin: "Left open by #10827 (project lead: overtake V8)."
    the formatter.
 3. `buildJsonInteger` counts the digits by comparisons and takes the remainder from the quotient.
 4. `buildJsonString` has two ways over the same steps. The one for up to 16 units writes unit by unit. The other one looks
-   for the next escape and copies what stands before it as a whole, where the units before the last escape were many.
+   for the next escape and copies what stands before it as a whole; where that was little, it goes on unit by unit until
+   many units stand between two escapes. It asks for room itself before it calls for more.
    A flat string is not sent through `flatten`.
 5. Offset in the same layer: the two functions of the number formatter that copy a buffer's first units into a string
    share `firstUnits`, and its prologue uses the shared idioms.
@@ -70,7 +71,10 @@ origin: "Left open by #10827 (project lead: overtake V8)."
 | strings, 20 units             | 65            | 65    | 78            | 51    | 20  |
 | strings, 120 units            | 313           | 265   | 396           | 194   | 34  |
 | lines of text with few quotes | 534           | 490   | 540           | 308   | 105 |
-| an escape every few units     | 292           | 297   | 243           | 176   | 148 |
+| an escape every few units     | 299           | 295   | 240           | 176   | 148 |
+| chat text with three emoji    | 141           | 113   | 91            | 90    | -   |
+| 20 emoji                      | 322           | 287   | 221           | 231   | -   |
+| 20 to 28 line breaks          | 193           | 191   | 133           | 145   | -   |
 | parsed objects                | 228           | 222   | 188           | 182   | 100 |
 
 77 programs of the earlier issues (objects, records, dictionaries, mixed data) stay the same on average on both
@@ -78,9 +82,17 @@ backends, each between 6 % faster and 6 % slower. Objects with two or three smal
 `String(x)` of a decimal takes 3 % longer on WasmGC, and 12 % longer in a program that also has `JSON.stringify`: the
 formatter has two callers there, so wasm-opt no longer builds it into the first one.
 
+The digits that the formatter works with are no longer the shortest ones for an integer below 2^53: 70 is `(70, 0)`, not
+`(7, 1)`. Its only reader writes the same text for both.
+
+A fresh-context review compared about a million units of numbers and strings with node on both backends and found no
+difference. It found the test of these digits, which is adapted, long strings of escapes alone (up to 31 % slower, now as
+in the table), a second test of the same number, and comments out of date.
+
 Tests: `tests/issue-10904-json-short-values.test.ts`.
 
 ## Limits
 
+- On linear memory a long string that is nothing but escapes takes 4 to 9 % longer.
 - A short string costs 25 ns, V8 11: each goes through two calls and is tested unit by unit. Testing without branches,
   four units at a time or after one copy as a whole was slower on V8.

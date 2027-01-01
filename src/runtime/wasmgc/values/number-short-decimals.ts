@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The shortest digits of a number with few decimals (`12.25`, `0.1`), without the general algorithm (`number-ryu-digits.ts`). */
+/** The digits of an integer and of a number with few decimals (`12.25`, `0.1`), without the general algorithm (`number-ryu-digits.ts`). */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { blockLoop, f64Const, i32Const, ifEmpty, increment, localGet, localSet, localTee } from "./emit-idioms.js";
@@ -26,47 +26,49 @@ const INTEGERS = 2 ** 53;
  */
 export function returnShortDecimal(value: number, first: number): NeutralInstr[] {
   const [power, scaled, exponent] = [first, first + 1, first + 2];
+  const isBelow = (limit: number): NeutralInstr[] => [localGet(value), f64Const(limit), { op: "f64.lt" }];
   return [
-    localGet(value),
-    f64Const(LIMIT),
-    { op: "f64.lt" },
-    localGet(value),
-    localGet(value),
-    { op: "f64.nearest" },
-    { op: "f64.ne" },
-    { op: "i32.and" },
-    ifEmpty<NeutralInstr>([
-      f64Const(1),
-      localSet(power),
-      blockLoop<NeutralInstr>([
-        ...increment(exponent, -1),
-        localGet(value),
-        localGet(power),
-        f64Const(10),
-        { op: "f64.mul" },
-        localTee(power),
-        { op: "f64.mul" },
-        { op: "f64.nearest" },
-        localTee(scaled),
-        localGet(power),
-        { op: "f64.div" },
-        localGet(value),
-        { op: "f64.eq" },
-        ifEmpty<NeutralInstr>([localGet(scaled), { op: "i64.trunc_sat_f64_s" }, localGet(exponent), { op: "return" }]),
-        localGet(exponent),
-        i32Const(-MOST_DECIMALS),
-        { op: "i32.gt_s" },
-        { op: "br_if", depth: 0 },
-      ]),
-    ]),
-    localGet(value),
-    f64Const(INTEGERS),
-    { op: "f64.lt" },
     localGet(value),
     localGet(value),
     { op: "f64.nearest" },
     { op: "f64.eq" },
-    { op: "i32.and" },
-    ifEmpty<NeutralInstr>([localGet(value), { op: "i64.trunc_sat_f64_s" }, i32Const(0), { op: "return" }]),
+    ifEmpty<NeutralInstr>(
+      [
+        ...isBelow(INTEGERS),
+        ifEmpty<NeutralInstr>([localGet(value), { op: "i64.trunc_sat_f64_s" }, i32Const(0), { op: "return" }]),
+      ],
+      [
+        ...isBelow(LIMIT),
+        ifEmpty<NeutralInstr>([
+          f64Const(1),
+          localSet(power),
+          blockLoop<NeutralInstr>([
+            ...increment(exponent, -1),
+            localGet(value),
+            localGet(power),
+            f64Const(10),
+            { op: "f64.mul" },
+            localTee(power),
+            { op: "f64.mul" },
+            { op: "f64.nearest" },
+            localTee(scaled),
+            localGet(power),
+            { op: "f64.div" },
+            localGet(value),
+            { op: "f64.eq" },
+            ifEmpty<NeutralInstr>([
+              localGet(scaled),
+              { op: "i64.trunc_sat_f64_s" },
+              localGet(exponent),
+              { op: "return" },
+            ]),
+            localGet(exponent),
+            i32Const(-MOST_DECIMALS),
+            { op: "i32.gt_s" },
+            { op: "br_if", depth: 0 },
+          ]),
+        ]),
+      ],
+    ),
   ];
 }

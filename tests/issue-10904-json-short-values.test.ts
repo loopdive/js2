@@ -36,6 +36,8 @@ const TEXTS = `${JSON_PUT}
   var mixed = "";
   for (var i = 0; i < 60; i++) mixed += large.slice(0, (i * 37) % 53) + escapes[i % escapes.length];
   put(function () { return [mixed, mixed.slice(5), mixed + mixed, { m: mixed }]; });
+  for (var escape of escapes) for (var i = 15; i < 60; i += 11)
+    put(function () { return [escape.repeat(i), escape.repeat(i) + large + escape, large + escape.repeat(i) + plain]; });
   // The text's buffer grows within a string, between two escapes and at its end.
   for (var i = 1; i < 300; i += 7) put(function () { return ["\\n".repeat(i) + large + "\\n".repeat(i), i]; });
 `;
