@@ -64,6 +64,8 @@ export const THREAD_QUESTION = Object.freeze({
   release: 3,
   /** The number of the thread that asks: 0 for the one that the host started itself. */
   number: 4,
+  /** Start an embedded file. value points to a word count followed by that many UTF-16 JSON units. */
+  startFile: 5,
 } as const);
 
 /** Where a WASI command that is such a thread writes, in place of the error stream, what it threw and nobody caught. */

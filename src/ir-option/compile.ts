@@ -28,7 +28,7 @@ import {
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
-import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+import { nodeLocation, virtualFilename } from "../shared/contracts/virtual-filename.js";
 import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { withReactor, type WasiReactor } from "../compiler/joined-reactor.js";
@@ -87,12 +87,21 @@ import type { ProgramFiles } from "./module-graph.js";
 import { answerOf, type ThreadAnswer } from "./part-compile.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
+import type { ThreadedSource } from "../compiler/worker-programs.js";
 import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
 import { watchedPreparation } from "./watched-command.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
+  /** Independent, already resolved Worker entries by the guest's spelling. */
+  readonly workerFiles?: {
+    readonly source: ThreadedSource;
+    readonly paths: Readonly<Record<string, string>>;
+    readonly programs: Readonly<Record<string, IrPathProgram>>;
+  };
+  /** The command inherits a Node -e launch record instead of a script path. */
+  readonly evaluation?: { readonly module: boolean; readonly main: boolean };
   readonly wasiReactor?: WasiReactor;
   readonly guestFiles?: Readonly<Record<string, string>>;
   readonly files: Readonly<Record<string, string>>;
@@ -535,8 +544,9 @@ async function prepareForIr(
   const program = await withNodeModules(nodeInput, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
+    forWorkerFiles: given.workerFiles !== undefined,
     privateFs: options.privateFs,
-    provided: isCommand ? providedModule : undefined,
+    provided: isCommand ? (id) => providedModule(id, !!given.evaluation) : undefined,
     compiledLibrary: mayCommandTakeLibrary && !inLinearMemory ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
@@ -602,6 +612,7 @@ async function prepareForIr(
     ...(component?.bridge?.names ?? []),
     ...(library?.library.globals ?? []),
     ...(program.onGlobalObject ?? []),
+    ...(given.evaluation?.module === false ? ["__filename", "__dirname"] : []),
   ];
   const joined = { page: page?.globals, library: provides };
   const unbridged = hasBridge(options) ? lost.filter(isFunction) : [];
@@ -638,7 +649,7 @@ async function prepareForIr(
     olderDecorators,
   });
   const { system, webgpu } = libraries;
-  const javaScript = system ? joinSystem(plain, system) : plain;
+  const javaScript = system ? joinSystem(plain, system, !!given.evaluation) : plain;
   intl?.join(javaScript);
   if (webgpu) joinWebgpu(javaScript, webgpu);
   const directPage =
@@ -816,14 +827,21 @@ async function compileOne(
     entry,
     resolutions: javaScript.resolutions,
   });
-  const guestFiles = options.privateFs
-    ? Object.fromEntries(
-        Object.keys(given.files).flatMap((name) => {
-          const guest = given.guestFiles ? given.guestFiles[name] : virtualFilename(name);
-          return guest ? [[plan.nameOf(name), guest]] : [];
-        }),
-      )
-    : undefined;
+  const nodeCommand = isWasiCommand(options) && options.platform === "node";
+  const guestFiles =
+    given.guestFiles || options.privateFs
+      ? Object.fromEntries(
+          Object.keys(given.files).flatMap((name) => {
+            const guest = given.guestFiles ? given.guestFiles[name] : virtualFilename(name);
+            if (!guest) return [];
+            const entry = name === given.entry;
+            const location = nodeCommand
+              ? nodeLocation(guest, entry && (given.evaluation?.main ?? true), entry && !!given.evaluation?.module)
+              : guest;
+            return [[plan.nameOf(name), location] as const];
+          }),
+        )
+      : undefined;
   const compileOptions = ({ resolutions }: ProgramFiles): Test262CompileOptions => ({
     allowJs: true,
     enforceJsEarlyErrors: plan.lone,

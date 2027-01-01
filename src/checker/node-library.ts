@@ -34,6 +34,7 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "clearTimeout",
   "console",
   "crypto",
+  "fetch",
   "performance",
   "queueMicrotask",
   "setInterval",

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10123) Runs a WASI command in Node. */
+import type { ScriptCommand } from "../shared/contracts/script-command.js";
+import type { EvalCommand } from "../shared/contracts/eval-command.js";
 import type { THREAD_ERROR_STREAM } from "../shared/contracts/thread-host.js";
 import type { SystemCalls } from "./child-streams.js";
 import type { CommandPort } from "./command-port.js";
@@ -10,8 +12,22 @@ export interface CommandSurroundings {
   readonly env?: Readonly<Record<string, string>>;
   /** The folders that it may open, each by the name that it has for the command. */
   readonly preopens?: Readonly<Record<string, string>>;
-  /** Absolute guest executable name. Grants the command to start itself anew, and nothing else. */
+  /** Absolute guest executable name. Grants starts of this command and registered children. */
   readonly selfSpawn?: string;
+  /** Physical memory in bytes reported to node:os. WASI Preview 1 does not expose a total by itself. */
+  readonly totalMemory?: number;
+  /** Additional Wasm commands keyed by absolute guest entry path. Requires selfSpawn. */
+  readonly childPrograms?: ReadonlyMap<string, Uint8Array>;
+  /** Allow asynchronous starts of additional registered images. Self-execution is already granted by selfSpawn. */
+  readonly allowAsyncSpawn?: boolean;
+  /** Concurrent asynchronous children, across all entry paths. Defaults to four. */
+  readonly maxChildren?: number;
+  /** Allow asynchronous children to connect to loopback servers of the parent only. */
+  readonly allowChildTCP?: boolean;
+  /** Scripts with a specific argument spelling, cwd and dependency mode. */
+  readonly childScripts?: readonly (ScriptCommand & { readonly binary: Uint8Array })[];
+  /** Precompiled Node -e commands. Match the directory and all options through the source exactly. */
+  readonly childEvaluations?: readonly (EvalCommand & { readonly binary: Uint8Array })[];
 }
 
 export interface EndedCommand {
@@ -30,6 +46,11 @@ export function runWasiCommand(
   const { WASI } = load("node:wasi") as typeof import("node:wasi");
   const { args = [], env = {}, preopens = {} } = command;
   const variables = { ...env, ...port?.variables };
+  if (command.totalMemory !== undefined) {
+    if (!Number.isSafeInteger(command.totalMemory) || command.totalMemory <= 0)
+      throw new RangeError("totalMemory must be a positive safe integer in bytes");
+    variables.JS2_WASI_TOTAL_MEMORY = String(command.totalMemory);
+  }
   const wasi = new WASI({ version: "preview1", returnOnExit: true, args: [...args], env: variables, preopens });
   const system = wasi.getImportObject() as Record<"wasi_snapshot_preview1", Record<string, WebAssembly.ImportValue>>;
   const { wasi_snapshot_preview1: calls } = system;

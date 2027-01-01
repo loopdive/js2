@@ -34,22 +34,28 @@ export async function compileWithThreads(
     return compileOne({ ...given, files }, options, { isThread });
   }
   const warnings: CompileError[] = [];
-  const threaded = await threadedProgram<CompileResult>(given.files, within, async (text, inner) => {
-    const program = { files: { [ENTRY]: text }, entry: ENTRY };
-    const result = await compileWithThreads(program, { ...options, fileName: undefined }, compileOne, inner);
-    // Its lines are those of the text, whose place in the program is not known here.
-    const rows = result.errors.map(
-      (row): CompileError => ({ ...row, message: `In the program of a Worker: ${row.message}`, severity: "warning" }),
-    );
-    warnings.push(...rows);
-    return result.success ? result : { failure: rows[0]?.message ?? "The program of a Worker does not compile" };
-  });
+  const threaded = await threadedProgram<CompileResult>(
+    given.files,
+    within,
+    async (text, inner, file) => {
+      const program = file ? given.workerFiles!.programs[text]! : { files: { [ENTRY]: text }, entry: ENTRY };
+      const result = await compileWithThreads(program, { ...options, fileName: undefined }, compileOne, inner);
+      // Its lines are those of the text, whose place in the program is not known here.
+      const rows = result.errors.map(
+        (row): CompileError => ({ ...row, message: `In the program of a Worker: ${row.message}`, severity: "warning" }),
+      );
+      warnings.push(...rows);
+      return result.success ? result : { failure: rows[0]?.message ?? "The program of a Worker does not compile" };
+    },
+    given.workerFiles,
+  );
   if (!threaded) return compileOne(given, options, { isThread });
   const { files, library, programs, unknown } = threaded;
   for (const place of unknown)
     warnings.push({
       ...place,
-      message: "js2 cannot tell which program this Worker runs, so starting it throws. Give it a constant text.",
+      message:
+        "js2 cannot tell which program this Worker runs, so starting it throws. Give it constant eval text or a linked project path.",
       severity: "warning",
     });
   const result = await compileOne({ ...given, files }, options, { library, isThread });

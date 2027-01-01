@@ -5,9 +5,7 @@
  * trial run finds the texts (`ir/eval/trial/trial-run.ts`). At run time a `Worker` compares its text with them.
  */
 import { withCustomSection } from "../emit/wasm-sections.js";
-import { tryOut } from "../ir/eval/trial/trial-run.js";
-import { Obj, truth } from "../ir/eval/trial/values.js";
-import { constantStringValue } from "../shared/literal-string-value.js";
+import { workerTexts, type LinkWorker } from "./worker-sites.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import {
   COMMAND_WORKER_THREADS,
@@ -38,7 +36,7 @@ export interface UnknownWorker {
   readonly column: number;
 }
 
-interface ThreadedSource {
+export interface ThreadedSource {
   /** Its files, which read the global object of the library instead of the module. */
   readonly files: Record<string, string>;
   /** The texts of the programs it may start. */
@@ -59,6 +57,7 @@ export interface ThreadedProgram<Program> {
 export type BuildWorker<Program> = (
   text: string,
   within: readonly string[],
+  file: boolean,
 ) => Promise<Program | { readonly failure: string }>;
 
 /** The program of `files` with those that it starts, if it uses `node:worker_threads`. */
@@ -66,33 +65,45 @@ export async function threadedProgram<Program extends object>(
   files: Record<string, string>,
   within: readonly string[],
   build: BuildWorker<Program>,
+  scripts?: { source: ThreadedSource; paths: Readonly<Record<string, string>> },
 ): Promise<ThreadedProgram<Program> | undefined> {
-  const source = threadedSource(files);
+  const source = scripts?.source ?? threadedSource(files);
   if (!source) return undefined;
-  const texts: string[] = [];
+  const keys: string[] = [];
   const programs: Program[] = [];
   const failures: [text: string, reason: string][] = [];
-  for (const text of source.texts) {
-    const program = within.includes(text)
+  const entries = [
+    ...source.texts.map((text) => ({ text, file: false })),
+    ...[...new Set(Object.values(scripts?.paths ?? {}))].map((text) => ({ text, file: true })),
+  ];
+  for (const { text, file } of entries) {
+    const key = (file ? "file:" : "eval:") + text;
+    const identity = file ? key : text;
+    const program = within.includes(identity)
       ? { failure: "js2 does not support a Worker that starts its own program again" }
-      : await build(text, [...within, text]);
-    if ("failure" in program) failures.push([text, program.failure]);
+      : await build(text, [...within, identity], file);
+    if ("failure" in program) failures.push([key, program.failure]);
     else {
-      texts.push(text);
+      keys.push(key);
       programs.push(program);
     }
   }
-  return { files: source.files, library: libraryFor(texts, failures), programs, unknown: source.unknown };
+  return {
+    files: source.files,
+    library: libraryFor(keys, failures, scripts?.paths ?? {}),
+    programs,
+    unknown: source.unknown,
+  };
 }
 
 /** The program of `files`, if it uses `node:worker_threads`. */
-export function threadedSource(files: Record<string, string>): ThreadedSource | undefined {
+export function threadedSource(files: Record<string, string>, link?: LinkWorker): ThreadedSource | undefined {
   const using = Object.entries(files).filter(([, text]) => NAMES_MODULE.test(text));
   const changed = using
     .map(([file, text]) => [file, withGlobal(sourceOf(file, text), COMMAND_WORKER_THREADS)] as const)
     .filter(([, text]) => text.includes(WORKER_THREADS_GLOBAL));
   if (changed.length === 0) return undefined;
-  const found = changed.map(([file, text]) => workerTexts(sourceOf(file, text)));
+  const found = changed.map(([file, text]) => workerTexts(sourceOf(file, text), link));
   return {
     files: { ...files, ...Object.fromEntries(changed) },
     texts: [...new Set(found.flatMap(({ texts }) => texts))],
@@ -113,9 +124,14 @@ const sourceOf = (file: string, text: string): ts.SourceFile =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 
 /** The library behind what it has to know: the programs, and the numbers of the contract with the host. */
-function libraryFor(texts: readonly string[], failures: readonly (readonly [string, string])[]): SourceSupply {
+function libraryFor(
+  keys: readonly string[],
+  failures: readonly (readonly [string, string])[],
+  names: Readonly<Record<string, string>>,
+): SourceSupply {
   const facts = {
-    WORKER_PROGRAMS: texts,
+    WORKER_PROGRAMS: keys,
+    WORKER_FILES: names,
     WORKER_FAILURES: failures,
     THREAD_QUESTION,
     THREAD_PLACES,
@@ -192,58 +208,6 @@ function bindingsOf(clause: ts.ImportClause | undefined, { global, names }: Work
   if (members.length) declarations.push(bind(`{ ${members.join(", ")} }`));
   return declarations.join(" ");
 }
-
-function workerTexts(source: ts.SourceFile): Pick<ThreadedSource, "texts" | "unknown"> {
-  const texts = new Set<string>();
-  const unknown = new Set<ts.Node>();
-  tryOut(source, (site, { path }, [text, options]) => {
-    if (path !== `${WORKER_THREADS_GLOBAL}.Worker`) return;
-    const isText = options instanceof Obj && truth(options.members.get("eval")) === true;
-    if (isText && typeof text === "string") texts.add(text);
-    else unknown.add(site);
-  });
-  // The run may end before it comes to all of them.
-  const isWorker = workerNames(source);
-  const visit = (node: ts.Node): void => {
-    ts.forEachChild(node, visit);
-    if (!ts.isNewExpression(node) || !node.arguments?.[1] || !isWorker(node.expression)) return;
-    const text = constantStringValue(node.arguments[0]!);
-    if (text !== undefined && isForText(node.arguments[1])) texts.add(text);
-  };
-  visit(source);
-  const places = [...unknown].map((site) => {
-    const { line, character } = source.getLineAndCharacterOfPosition(site.getStart());
-    return { file: source.fileName, line: line + 1, column: character + 1 };
-  });
-  return { texts: [...texts], unknown: places };
-}
-
-/** Whether an expression is the class `Worker` of the library, as far as its name tells. */
-function workerNames(source: ts.SourceFile): (callee: ts.Expression) => boolean {
-  const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    ts.forEachChild(node, visit);
-    if (!ts.isBindingElement(node) || !ts.isIdentifier(node.name)) return;
-    const { initializer } = node.parent.parent as ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
-    const member = node.propertyName ?? node.name;
-    if (initializer?.getText() === WORKER_THREADS_GLOBAL && ts.isIdentifier(member) && member.text === "Worker")
-      names.add(node.name.text);
-  };
-  visit(source);
-  return (callee) =>
-    ts.isPropertyAccessExpression(callee) ? callee.name.text === "Worker" : names.has(callee.getText());
-}
-
-/** `{ eval: true }`, among other options. */
-const isForText = (options: ts.Expression): boolean =>
-  ts.isObjectLiteralExpression(options) &&
-  options.properties.some(
-    (property) =>
-      ts.isPropertyAssignment(property) &&
-      ts.isIdentifier(property.name) &&
-      property.name.text === "eval" &&
-      property.initializer.kind === ts.SyntaxKind.TrueKeyword,
-  );
 
 /** The module of a program with those that it can start. */
 export function withPrograms(binary: Uint8Array, programs: readonly Uint8Array[]): Uint8Array {

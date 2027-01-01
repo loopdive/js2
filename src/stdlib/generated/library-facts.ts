@@ -10,44 +10,44 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "226a7bcc7fd593c7", // text-encoder
   "30feba6fd8df131c", // console-tasks
   "38f0da2ebc2f029d", // console-assert
-  "83ac8e182cf08fdb", // console
-  "2873e4a18cfdfdc2", // console
-  "841c8e3431280fa5", // console
-  "e160c296f7f15a88", // console
-  "f12267e891d24578", // console
-  "3c51a63d6f5be441", // console
-  "28820c999971ed26", // console
-  "dfda42427a2d3363", // console
-  "7ef31f8927ae5949", // console
-  "ca5b0fea1315e32c", // console
-  "dea63fc98ec7bd07", // console
-  "5cbd32cce103c2be", // console
-  "0cd45c8d86678812", // console
-  "c1d44e8f8590d70f", // console
-  "e14f5a7406812aa4", // console
-  "dbfb952f3723a94d", // console
-  "76c777e10c704477", // console
-  "9d03f20bc475c26e", // console
-  "d2539435197a4f79", // console
-  "b21873be987d501c", // console
-  "a4c41db884a62564", // console
-  "39443f0de12e180d", // console
-  "2e16f1edcbdcd29a", // console
-  "ec8a80080e11c4f7", // console
-  "e310f2046183bcf5", // console
-  "5479939015dea298", // console
-  "ccc1fdefd5f5e02b", // console
-  "4552f388eba44012", // console
-  "1967043132c6312e", // console
-  "12bcef61352a6f4b", // console
-  "e695eb0ce0a6a5e8", // console
-  "09fc2b9339aed7f1", // console
+  "04d6500e81ef6bdd", // console
+  "8dd9f85126a3f6ae", // console
+  "5ce57081c923dfeb", // console
+  "b3f56cab1aa60598", // console
+  "f1c44232d87fa488", // console
+  "1e6e05623baa013f", // console
+  "4e29b81de19ecb1a", // console
+  "7077ba33830a9ad5", // console
+  "0988bfcc68b89e17", // console
+  "f56400c8fb685b94", // console
+  "23eed6c8f9c76b71", // console
+  "dd0606d00158c9e2", // console
+  "79ea3e71fd93297e", // console
+  "2b5e5d8f0424e2a9", // console
+  "2ed355e3d14ba1bc", // console
+  "bdbefd7e9891c0a3", // console
+  "96e3795eaeb05f21", // console
+  "3fd1f591c6e81112", // console
+  "e20932e6f7ae1d07", // console
+  "ce038f5bcc4ce9c4", // console
+  "e1107eea6c4cd9fc", // console
+  "bdda191fa451d4e3", // console
+  "08317d9bb3bead16", // console
+  "52cad3a6741db8a1", // console
+  "5e6550c03b341ffb", // console
+  "ff6b6103f487d528", // console
+  "b713836c0fdb212d", // console
+  "b5bccb9f03bfd17e", // console
+  "9624418563645b52", // console
+  "e6915cfc877de4cd", // console
+  "3c7a0a521c208f78", // console
+  "f45170da9b8ffb6f", // console
   "d602c9e43a24fee7", // web-values
   "af6f0c541e675d9e", // web-utf8
   "00a309985f3e9f7e", // web-urls
   "920ef8af838dbb25", // web-headers
   "a9cf22e4de56cad0", // web-exception
-  "f02dc0174e70f2e6", // web-base64
+  "d7c77c6a1554f485", // web-base64
   "4725ec8e6080c920", // web-events
   "982267de0f079569", // web-event-handlers
   "3aaab180c04e6f6b", // web-abort
@@ -55,6 +55,6 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "7bf3b10128ea2335", // web-streams
   "4d6329d767ddc580", // web-blobs
   "bf1963950fcfa3a7", // web-forms
-  "a3f142a2b3affa6e", // web-messages
+  "e98523a5a2137fa4", // web-messages
   "8fcd266a3d91f7a8", // web-crypto
 ]);

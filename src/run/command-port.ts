@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A command may start exactly its own Wasm bytes, with fresh WASI state, and goes on beside it. */
+/** A command may start its own or explicitly registered Wasm bytes, with fresh WASI state, and goes on beside it. */
+import { prepareLaunch, type LaunchRequest } from "./command-launch.js";
+import { commandChildren } from "./command-children.js";
 import type { ChildStream } from "./child-broker.js";
 import type { ChildStreams, SystemCalls } from "./child-streams.js";
 import { overVectors } from "./guest-vectors.js";
@@ -16,13 +18,6 @@ export interface CommandPort {
   end(): void;
 }
 
-interface Request {
-  file: string;
-  args: string[];
-  envPairs: string[];
-  /** What its own descriptors are, from 0. */
-  streams: ChildStream[];
-}
 interface Kill {
   kill: number;
   signal: number;
@@ -33,38 +28,18 @@ export interface ChildCommand extends CommandSurroundings {
   readonly given?: readonly number[];
 }
 
-const texts = (items: unknown): items is string[] =>
-  Array.isArray(items) && items.every((s) => typeof s === "string" && !s.includes("\0"));
-
-/** Guest names and values go to WASI only, never the executable, flags or environment of the host. */
-function childCommand(request: Request, executable: string, entry: string): CommandSurroundings | undefined {
-  if (
-    request.file !== executable ||
-    !texts(request.args) ||
-    request.args[0] !== executable ||
-    request.args[1] !== entry ||
-    !texts(request.envPairs)
-  )
-    return undefined;
-  const env: Record<string, string> = Object.create(null);
-  for (const pair of request.envPairs) {
-    const split = pair.indexOf("=");
-    if (split < 1) return undefined;
-    const key = pair.slice(0, split);
-    if (key !== "JS2_WASI_SPAWN_FD") env[key] = pair.slice(split + 1);
-  }
-  env.JS2_WASI_EXEC_PATH = executable;
-  return { args: request.args.slice(1), env };
-}
-
 const headerOf = (child: ChildCommand): Uint8Array => Buffer.from(`${JSON.stringify(child)}\n`);
 
 /** The descriptor for `exchange`, by the one-vector reads and writes of the WASI library. */
-function endpoint(exchange: (request: Uint8Array) => object, memory: () => WebAssembly.Memory): SystemCalls {
+export function endpoint(
+  exchange: (request: Uint8Array) => object,
+  memory: () => WebAssembly.Memory,
+  vectors: typeof overVectors,
+): SystemCalls {
   const ERROR = { busy: -10, invalid: -28 };
   let pending = Buffer.alloc(0);
   const transfer = (move: (bytes: Uint8Array) => number) =>
-    overVectors(memory, (_, parts) => {
+    vectors(memory, (_, parts) => {
       const [bytes] = parts;
       return bytes === undefined || parts.length > 1 || bytes.length > 65536 ? ERROR.invalid : move(bytes);
     });
@@ -77,7 +52,8 @@ function endpoint(exchange: (request: Uint8Array) => object, memory: () => WebAs
     }),
     fd_write: transfer((bytes) => {
       if (pending.length > 0) return ERROR.busy;
-      pending = Buffer.from(JSON.stringify(exchange(bytes)));
+      const response = exchange(bytes);
+      pending = response instanceof Uint8Array ? Buffer.from(response) : Buffer.from(JSON.stringify(response));
       return bytes.length;
     }),
   };
@@ -88,6 +64,7 @@ type Load = (name: string) => unknown;
 /** The code with which a child starts, and what has the streams of those that run beside the command. */
 export interface ChildHost {
   readonly bootstrap: string;
+  readonly tcpBootstrap?: string;
   readonly streams: ChildStreams;
 }
 
@@ -99,19 +76,19 @@ const MOST_STREAMS = 32;
 export function commandPort(
   binary: Uint8Array,
   command: CommandSurroundings,
-  { bootstrap, streams }: ChildHost,
+  { bootstrap, streams, tcpBootstrap }: ChildHost,
   load: Load,
 ): CommandPort {
+  const prepare = prepareLaunch(binary, command);
   const executable = command.selfSpawn!;
-  const entry = command.args?.[0];
-  if (!executable.startsWith("/") || !entry?.startsWith("/") || executable.includes("\0") || entry.includes("\0"))
-    throw new TypeError("selfSpawn requires absolute guest executable and entry paths");
   const { execPath } = load("node:process") as typeof import("node:process");
   const args = ["--no-warnings", "--input-type=commonjs", "-e", bootstrap];
+  const family = tcpBootstrap ? commandChildren(load, execPath, tcpBootstrap, 30000, command) : undefined;
   const denied = { denied: true };
 
   /** Starts the child, whose own descriptors have the numbers of `kinds`. */
-  const start = (child: CommandSurroundings, kinds: readonly ChildStream[]): object => {
+  const start = (child: CommandSurroundings, program: Uint8Array, request: LaunchRequest): object => {
+    const kinds = request.streams;
     if (
       !Array.isArray(kinds) ||
       kinds.length < 3 ||
@@ -119,13 +96,35 @@ export function commandPort(
       !kinds.every((one) => KINDS.has(one))
     )
       return denied;
+    if (request.op === "start") {
+      if (!family || kinds.some((kind, fd) => typeof kind === "number" && kind !== fd)) return denied;
+      const channels = kinds.map((kind, fd) =>
+        typeof kind === "number"
+          ? "inherit"
+          : request.ipc && String(fd) === child.env?.NODE_CHANNEL_FD
+            ? "ignore"
+            : kind,
+      );
+      return family.start(
+        () => {
+          const header = headerOf(child);
+          const data = new Uint8Array(header.length + program.length);
+          data.set(header);
+          data.set(program, header.length);
+          return data;
+        },
+        channels,
+        request.ipc === true,
+      );
+    }
     const given = kinds.flatMap((kind, index) => (index > 2 && kind === "pipe" ? [index] : []));
-    const image = [headerOf({ ...child, given }), binary];
+    const image = [headerOf({ ...child, given }), program];
     // The code of the child finds its image in the stream behind these, and its lifeline after it.
     return streams.start({ file: execPath, args: [...args, String(kinds.length)], streams: kinds, image });
   };
   const exchange = (bytes: Uint8Array): object => {
-    let request: Request | Kill | null;
+    if (family && bytes[0] === 255) return family.packet(bytes);
+    let request: LaunchRequest | Kill | null;
     try {
       request = JSON.parse(Buffer.from(bytes).toString());
     } catch {
@@ -136,18 +135,29 @@ export function commandPort(
       return isSize(request.kill) && isSize(request.signal)
         ? { error: streams.kill(request.kill, request.signal) }
         : denied;
-    const child = childCommand(request, executable, entry);
-    return child ? start(child, request.streams) : denied;
+    if (request.op === "poll") return family?.poll(request.id) ?? denied;
+    if (request.op === "kill") return family?.kill(request.id, request.signal) ?? denied;
+    if (request.op !== undefined && request.op !== "start") return denied;
+    const image = prepare(request);
+    if (!image || "readMap" in image) return image ?? denied;
+    return start(image.child, image.binary, request);
   };
   return {
-    variables: { JS2_WASI_EXEC_PATH: executable, JS2_WASI_SPAWN_FD: String(DESCRIPTOR) },
+    variables: {
+      JS2_WASI_EXEC_PATH: executable,
+      JS2_WASI_SPAWN_FD: String(DESCRIPTOR),
+      ...(family && { JS2_WASI_TCP_FD: String(DESCRIPTOR) }),
+    },
     extend(calls, memory) {
-      for (const [name, transfer] of Object.entries(endpoint(exchange, memory))) {
+      for (const [name, transfer] of Object.entries(endpoint(exchange, memory, overVectors))) {
         const host = calls[name]!;
         calls[name] = (fd, ...operands) => (fd === DESCRIPTOR ? transfer : host)(fd!, ...operands);
       }
       streams.extend(calls, memory);
     },
-    end: streams.end,
+    end() {
+      family?.close();
+      streams.end();
+    },
   };
 }

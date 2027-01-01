@@ -115,6 +115,8 @@ const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
 
 /** The environment of the program that imports. */
 export interface NodeImportOptions {
+  /** A filename Worker snapshots its parent's process at construction. */
+  readonly forWorkerFiles?: boolean;
   /** Admit the shipped, instance-local filesystem for an explicitly isolated standalone graph. */
   readonly privateFs?: PrivateFiles;
   /** A request that cannot be represented, with the original importer's source location. */
@@ -145,7 +147,7 @@ const LACKING_CLASSES = [...WEB_STREAM_CLASSES.lacking, ...PERFORMANCE_CLASSES];
 const beyondOwn = (name: string, own: Iterable<string>): string => `${name}(?!\\s*\\.\\s*(?:${[...own].join("|")})\\b)`;
 /** A global that only Node has in full. */
 const GLOBAL_OF_NODE = new RegExp(
-  `\\b(?:Buffer|process|global|URLPattern|[nN]avigator|${LACKING_CLASSES.join("|")}|${beyondOwn("console", CONSOLE_OBJECT.identityOnly)}|${beyondOwn("performance", OWN_PERFORMANCE)})\\b`,
+  `\\b(?:Buffer|process|global|URLPattern|[nN]avigator|createObjectURL|revokeObjectURL|${LACKING_CLASSES.join("|")}|${beyondOwn("console", CONSOLE_OBJECT.identityOnly)}|${beyondOwn("performance", OWN_PERFORMANCE)})\\b`,
 );
 
 /** Whether a text of `files` may read a global that only Node has. */
