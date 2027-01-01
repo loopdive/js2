@@ -17,12 +17,13 @@ function wordArraysIn(source: string): number {
 /** Arrays have a form of their own only in a program with constructors (#9115). */
 const CONSTRUCTORS = `${POINT} var name = new P(1, 2).who();`;
 
-/** Each of these is no int32, or the one that stands for none in a vector, by operations that mostly give int32s. */
+/** Each of these but the half is no int32, or the one that stands for none in a vector, by operations that give no fraction. */
 const VALUES = `
-  var one = "x".length, zero = one - one, big = 65536 * one;
+  var one = "x".length, zero = one - one, big = 65536 * one, infinite = big;
+  for (var square = 0; square < 6; square++) infinite *= infinite;
   var values = {
     word: 7 * one, least: -32768 * big, most: big * 32768 - 1, above: big * 32768, below: -32768 * big - 1, huge: big * big * big * big,
-    negativeZero: zero * -1, nan: zero % zero, half: Math.pow(2, -one), infinite: Math.pow(0, -one)
+    negativeZero: zero * -1, nan: zero % zero, half: one / 2, infinite
   };
   function show(a) {
     var out = [];
@@ -30,7 +31,7 @@ const VALUES = `
     return out.join();
   }`;
 
-const NAMES = ["word", "least", "most", "above", "below", "huge", "negativeZero", "nan", "half", "infinite"];
+const NAMES = ["word", "least", "most", "above", "below", "huge", "negativeZero", "nan", "infinite"];
 
 async function answersAsEngine(body: string, isOfWords = true): Promise<void> {
   const source = `${CONSTRUCTORS} ${VALUES}\n function test() { ${body} }`;

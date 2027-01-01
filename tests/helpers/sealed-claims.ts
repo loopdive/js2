@@ -19,6 +19,7 @@ import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
 import { classHeritage, isDerivedConstructor } from "../../src/shared/class-syntax.ts";
 import { ts } from "../../src/ts-api.ts";
+import { NARROW_TYPES } from "./narrow-types.js";
 
 export interface CheckedStructs {
   /** The names of the constructors whose instances are structs. */
@@ -139,7 +140,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const holds = ({ kind, nullable, ...type }: FieldType, value: unknown): boolean => {
     if (value === null) return nullable === "null" || nullable === "both";
     if (value === undefined) return nullable === "undefined" || nullable === "both";
-    if (kind === "int32") return Object.is((value as number) | 0, value);
+    const isOne = NARROW_TYPES[kind];
+    if (isOne) return isOne(value);
     // Its elements are the business of `array-claims.ts`.
     if (kind === "array") return Array.isArray(value) || ArrayBuffer.isView(value);
     const maker = made.get(value as object);

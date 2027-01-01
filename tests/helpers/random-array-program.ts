@@ -7,16 +7,8 @@ import { type SeededPick, seededPick } from "./seeded-pick.js";
 
 const INT32 = ["0", "1", "-1", "7", "2147483647", "-2147483648", "(3 | 0)"];
 const NUMBER = [...INT32, "-0", "NaN", "0.5", "2147483648", "1e300", "-Infinity"];
-/** (#10720) Numbers by operations that mostly give int32s. */
-const COMPUTED = [
-  "big * 32768",
-  "big * -32768",
-  "big * 32768 - one",
-  "zero * -1",
-  "zero % zero",
-  "Math.pow(2, -one)",
-  "Math.pow(0, -one)",
-];
+/** (#10720) Numbers by operations that give no fraction, and mostly int32s. */
+const COMPUTED = ["big * 32768", "big * -32768", "big * 32768 - one", "zero * -1", "zero % zero", "infinite"];
 const WHOLE = [...INT32, "one", "one * 7", "one + 41", ...COMPUTED];
 const VALUE = [...NUMBER, "null", "undefined", "'s'", "true", "new P(1, 2)", "[1, 2]"];
 const KEYS = ["0", "1", "2", "3", "-1", "0.5", "-0", "NaN", "undefined", "9", "4000000000"];
@@ -24,7 +16,8 @@ const KEYS = ["0", "1", "2", "3", "-1", "0.5", "-0", "NaN", "undefined", "9", "4
 const PARTS = ["", "1", "-2", "0, 2", "1, -1", "h.n, 3", "NaN, 9", "2, 1"];
 
 const PRELUDE = `
-var one = "x".length, zero = one - one, big = 65536 * one;
+var one = "x".length, zero = one - one, big = 65536 * one, infinite = big;
+for (var square = 0; square < 6; square++) infinite *= infinite;
 function P(x, y) { this.x = x; this.y = y; }
 function show(v) {
   if (v === null) return "null";

@@ -13,6 +13,7 @@ import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
 import { ts } from "../../src/ts-api.ts";
+import { NARROW_TYPES } from "./narrow-types.js";
 
 export interface Checked {
   /** How many expressions with a stated type gave a value. */
@@ -62,8 +63,8 @@ function holds({ types }: Known, value: unknown): boolean {
   const kind = value === null ? "null" : typeof value;
   return [...types].some((type) => {
     const name = typeof type === "string" ? type : type.name;
-    if (name === "int32") return Object.is(value, (value as number) | 0);
-    if (name === "whole") return kind === "number";
+    const isOne = NARROW_TYPES[name];
+    if (isOne) return isOne(value);
     if (kind !== "object") return name === kind || (kind === "function" && name === "Function");
     // An object of the file has the name of its class, which can be any.
     const isObject = typeof type !== "string" || /[A-Z]|\[\]/.test(name);
@@ -109,7 +110,8 @@ export function differsFrom({ fields }: SealedLayout, value: object, isDone: boo
 function fits({ kind, nullable }: FieldType, value: unknown): boolean {
   if (value === undefined) return nullable === "undefined" || nullable === "both";
   if (value === null) return nullable === "null" || nullable === "both";
-  if (kind === "int32") return Object.is(value, (value as number) | 0);
+  const isOne = NARROW_TYPES[kind];
+  if (isOne) return isOne(value);
   const real: string = typeof value;
   return kind === "dynamic" || real === (kind === "instance" ? "object" : kind);
 }
