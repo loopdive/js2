@@ -120,6 +120,27 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
     );
   });
 
+  it("#10900: returns by a call whose result no caller of the function reads", async () => {
+    const results = await expectSame(
+      `(module (global $sum (mut i64) (i64.const 0))
+        (func $walk (param $n i32) (result i64)
+          (if (i32.eqz (local.get $n)) (then (return (i64.const 5))))
+          (drop (call $walk (i32.div_u (local.get $n) (i32.const 2))))
+          (return_call $add (local.get $n) (i64.const 3)))
+        (func $add (param $n i32) (param $by i64) (result i64)
+          (if (i32.eqz (local.get $n)) (then (return (global.get $sum))))
+          (global.set $sum (i64.add (i64.mul (global.get $sum) (i64.const 3)) (local.get $by)))
+          (return_call $add (i32.sub (local.get $n) (i32.const 1)) (i64.extend_i32_u (local.get $n))))
+        (func (export "walk") (param i32) (drop (call $walk (local.get 0))))
+        (func (export "add") (param i32) (result i64) (return_call $add (local.get 0) (i64.const 1))))`,
+      [
+        ["walk", 3],
+        ["add", 2],
+      ],
+    );
+    expect(results).toEqual([undefined, 1076n]);
+  });
+
   it("returns by calls between any signatures without a deeper stack", async () => {
     const [even] = await expectSame(
       `(module

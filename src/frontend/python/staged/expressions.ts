@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions at compile time. */
+import { deprecate } from "./standard/warnings.js";
 import { localNamespace } from "./closures.js";
 import { executeSource } from "./dynamic-source.js";
 import { parameterScope } from "./type-parameters.js";
@@ -262,6 +263,14 @@ function signed(
   at: Node,
   ofNumber: (value: Scalar) => Value | undefined,
 ): Value {
+  if (sign === "~" && value.kind === "bool")
+    deprecate(
+      run,
+      "Bitwise inversion '~' on bool is deprecated and will be removed in Python 3.16. " +
+        "This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating " +
+        "a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int.",
+      at,
+    );
   if (value.kind === "instance" && value.complexValue && !value.type.find(special)) value = value.complexValue;
   if (
     ["none", "str", "bytes", "list", "tuple", "dict", "bytearray", "range"].includes(value.kind) ||

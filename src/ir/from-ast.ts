@@ -62,7 +62,7 @@ import {
   type NumberBufferLoweringHost,
   toFloat,
 } from "./arrays/number-buffer-lowering.js";
-import { lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
+import { lowerFilledArray, lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
 import { elementsInTurn, numbersInTurn } from "./arrays/place-loops.js";
 import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
@@ -4013,7 +4013,7 @@ function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId |
   if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
   const host = functionObjectLoweringHost(cx);
   const value = functionObjects.lowerSealedCall(expr, host) ?? lowerCallWithSelf(expr, host);
-  if (value === undefined) return undefined;
+  if (value === undefined) return lowerFilledArray(expr, numberBufferHost(cx));
   return resultOfCall(cx.builder, expr, value, cx.directCalls?.get(expr)?.signature.returnType);
 }
 

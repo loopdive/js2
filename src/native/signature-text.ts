@@ -10,11 +10,13 @@ export function resultType({ results }: Signature): string {
   return results.length === 1 ? LLVM_TYPES[results[0]!] : `{ ${results.map((type) => LLVM_TYPES[type]).join(", ")} }`;
 }
 
-export function parameters({ params }: Signature): string {
-  return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
-}
+export const parameters = ({ params }: Signature): string =>
+  params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
+
+/** A function that LLVM's text calls and does not define. */
+export const declaration = (convention: string, result: string, name: string, signature: Signature): string =>
+  `declare ${convention} ${result} ${name}(${parameters(signature)}) nounwind`;
 
 /** Values of these types, as a call gives them. */
-export function typed(types: readonly ValueType[], values: readonly string[]): string {
-  return types.map((type, i) => `${LLVM_TYPES[type]} ${values[i]}`).join(", ");
-}
+export const typed = (types: readonly ValueType[], values: readonly string[]): string =>
+  types.map((type, i) => `${LLVM_TYPES[type]} ${values[i]}`).join(", ");
