@@ -83,7 +83,7 @@ function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completio
   return overValues(
     run,
     evaluate(run, scope, at.iterable),
-    at,
+    at.iterable,
     (value) => {
       assign(run, scope, at.target, value);
       return iterationBody(run, scope, at);

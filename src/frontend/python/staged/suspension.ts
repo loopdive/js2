@@ -4,12 +4,13 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { deprecate } from "./standard/warnings.js";
 import { isInstanceOf } from "./attributes.js";
+import { tracebackNew } from "./tracebacks.js";
 import { codeOf } from "./closures.js";
 import type { Scope } from "./scope.js";
 import { dictOf } from "./dicts.js";
 import { Raised, raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { exceptionOf, isException, raiseInstance } from "./exceptions.js";
+import { exceptionOf, isException, raiseInstance, linkContext } from "./exceptions.js";
 
 import {
   bool,
@@ -45,6 +46,7 @@ export function suspensionType(run: Evaluator, name: string): ClassObject {
     cls = new ClassObject(name, []);
     cls.slots = new Set(["__name__", "__qualname__"]);
     classes.set(name, cls);
+    if (name === "traceback") cls.cells.set("__new__", tracebackNew(run, cls));
   }
   return cls;
 }
@@ -320,7 +322,7 @@ export function chained(run: Evaluator, error: Raised, cause: Raised, explicit =
   const current = exceptionOf(run, error);
   const prior = exceptionOf(run, cause);
   if (current !== prior) {
-    run.heap.set(current.cells, "__context__", prior);
+    linkContext(run, current, prior);
     if (explicit) {
       run.heap.set(current.cells, "__cause__", prior);
       run.heap.set(current.cells, "__suppress_context__", bool(true));

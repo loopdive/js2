@@ -4,6 +4,7 @@
  * one each `isinstance(other, C)` is false, and what is left must not use `other`. Both give None for `NotImplemented`.
  */
 import { derived } from "./derived.js";
+import { mentions } from "./names.js";
 import type { Annotation, ClassDefinition, Expression, FunctionDefinition, Statement } from "./syntax.js";
 
 /** No program can write this name. */
@@ -30,7 +31,7 @@ function isNamed(given: Annotation | undefined, name: string): boolean {
 function methodsOf(className: string, own: FunctionDefinition): readonly FunctionDefinition[] {
   const [self, other] = own.parameters as [FunctionDefinition["parameters"][0], FunctionDefinition["parameters"][0]];
   const isForAll = isNamed(other.annotation, "object");
-  const canPass = uses(own.body, "NotImplemented");
+  const canPass = mentions(own.body, "NotImplemented");
   if (!isForAll && !canPass) return [own];
   const returns: Annotation = { kind: "optional", type: withoutQuotes(own.returns)!, position: own.position };
   const method: FunctionDefinition = {
@@ -42,16 +43,8 @@ function methodsOf(className: string, own: FunctionDefinition): readonly Functio
   const annotation: Annotation = { kind: "quoted", type, position: other.position };
   const ofClass = { ...method, parameters: [self, { ...other, annotation }] };
   const body = new Others(other.name, className).statements(method.body);
-  if (uses(body, other.name)) return [ofClass];
+  if (mentions(body, other.name)) return [ofClass];
   return [ofClass, { ...method, name: EQUALS_OTHERS, parameters: [self], body: structuredClone(body) }];
-}
-
-/** Whether `name` stands anywhere in `part`, also where a statement or a `lambda` gives it a value. */
-function uses(part: unknown, name: string): boolean {
-  if (typeof part !== "object" || part === null) return part === name;
-  const { kind, object } = part as { readonly kind?: string; readonly object?: unknown };
-  if (kind === "str") return false;
-  return kind === "attribute" ? uses(object, name) : Object.values(part).some((each) => uses(each, name));
 }
 
 /** The code for a value that is no instance of the class. */

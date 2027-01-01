@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** PyCF_ONLY_AST exposes the same parser as compile(). Only scalar literals are evaluated here. */
+import { byteOffset } from "../code-positions.js";
 import { compileSource } from "../dynamic-source.js";
 import { type PythonPosition, refuse } from "../../diagnostics.js";
-import { AstPositions } from "../../expressions.js";
+import { AstPositions, endOf } from "../../expressions.js";
 import { behind } from "../../tokens.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, Node, Parameter, Statement } from "../../syntax.js";
 import { raise } from "../errors.js";
@@ -50,11 +51,9 @@ export function syntaxTree(
 ): Value {
   const ends = new AstPositions();
   const { body } = compileSource(run, text, filename, mode, at, flags, ends);
-  const lines = text.split("\n");
-  const utf8 = new TextEncoder();
-  const offset = (p: PythonPosition) => int(utf8.encode(lines[p.line - 1]!.slice(0, p.column - 1)).length);
+  const offset = byteOffset(text);
   function end(e: Expression): PythonPosition | undefined {
-    const known = ends.get(e);
+    const known = endOf(e);
     if (known) return known;
     if ("operand" in e) return end(e.operand);
     if ("right" in e) return end(e.right);

@@ -45,7 +45,7 @@ export function compilePython(
   if (library && backend !== "wasmgc") throw new Error("CPython's objects are only supported with the backend wasmgc");
   const { input, objects } = pythonProgram(source, fileName, library);
   if (!objects) return emitBinary(compileSourceProgram(input, fileName, backend));
-  const program = compileSourceProgram(input, fileName, backend, 0);
+  const program = compileSourceProgram(input, fileName, backend, { size: 0 });
   return emitBinary(joinLibrary(program, objects.library, objects.stubs, objects.selection));
 }
 
@@ -74,8 +74,8 @@ function moduleWithKernels(
   { backend = "wasmgc", ...options }: ModuleOptions = {},
 ): CompletedModule {
   const { input, ...image } = evaluatedProgram(fileName, residual, compileKernels, options);
-  const reserved = image.compiled.length ? image.memorySize : undefined;
-  return withKernelImage(compileSourceProgram(input, fileName, backend, reserved), image);
+  const memory = image.compiled.length ? { size: image.memorySize, forJoinedCode: true } : undefined;
+  return withKernelImage(compileSourceProgram(input, fileName, backend, memory), image);
 }
 
 /** What `compile` answers for a program that calls the kernels of a library: these are C and address the memory. */

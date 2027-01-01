@@ -4,7 +4,15 @@ import { directives } from "../declarations.js";
 import type { Node, Statement } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Heap } from "./heap.js";
-import { DictObject, Cells, type ClosureCell, type FunctionObject, type ModuleObject, type Value } from "./values.js";
+import {
+  DictObject,
+  Cells,
+  type CodeObject,
+  type ClosureCell,
+  type FunctionObject,
+  type ModuleObject,
+  type Value,
+} from "./values.js";
 
 const unboundLocal = (name: string, at: Node): never =>
   raise("UnboundLocalError", `cannot access local variable '${name}' where it is not associated with a value`, at);
@@ -19,6 +27,7 @@ const unboundFree = (name: string, at: Node): never =>
 export class Scope {
   /** The current statement of this frame while it is on the Python stack. */
   statement?: Node;
+  code?: CodeObject;
   /** What `global` and `nonlocal` statements of the function name. */
   readonly globals = new Set<string>();
   readonly nonlocals = new Set<string>();

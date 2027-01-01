@@ -1,0 +1,101 @@
+// Copyright (c) 2027 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Python-visible container tracking. Evaluator undo records are not Python references. */
+import { refuse } from "../diagnostics.js";
+import type { Evaluator } from "./evaluator.js";
+import { raise } from "./errors.js";
+import { rootsOf } from "./references.js";
+import { bool, Cells, int, ModuleObject, type Builtin, type Value } from "./values.js";
+
+function tracked(value: Value, untracked: WeakSet<Value>): boolean {
+  switch (value.kind) {
+    // Dynamic values are restricted to int, float, str and bool.
+    case "dynamic":
+      return false;
+    case "tuple":
+      return value.items.length !== 0 && !untracked.has(value);
+    case "none":
+    case "bool":
+    case "int":
+    case "wide":
+    case "float":
+    case "str":
+    case "bytes":
+    case "complex":
+    case "ellipsis":
+    case "NotImplementedType":
+    case "range":
+    case "bytearray":
+    case "code":
+      return false;
+    default:
+      return true;
+  }
+}
+
+function collect(run: Evaluator, untracked: WeakSet<Value>): Value {
+  const roots = rootsOf(run);
+  for (const operand of run.operands ?? []) roots.keep(operand);
+  roots.reaches((value) => {
+    // CPython can untrack a tuple after its members are known to be atomic.
+    if (value.kind === "tuple" && value.items.every((v) => !tracked(v, untracked))) untracked.add(value);
+    return false;
+  });
+  let collected = 0;
+  for (const object of run.candidates!) {
+    if (roots.has(object)) continue;
+    run.candidates!.delete(object);
+    if (roots.disconnectedCycle(object)) collected++;
+  }
+  return int(collected);
+}
+
+export function gcModule(run: Evaluator): ModuleObject {
+  const untracked = new WeakSet<Value>();
+  run.candidates ??= new Set();
+  run.operands ??= [];
+  const cells = new Cells();
+  cells.set("is_tracked", {
+    kind: "builtin",
+    name: "is_tracked",
+    call: ({ values, keywords }, at) => {
+      if (values.length !== 1 || keywords.size)
+        return raise("TypeError", "gc.is_tracked() takes exactly one argument", at);
+      return bool(tracked(values[0]!, untracked));
+    },
+  });
+  cells.set("collect", {
+    kind: "builtin",
+    name: "collect",
+    call: ({ values, keywords }, at) => {
+      if (values.length || keywords.size) return refuse("collecting a specific GC generation is not supported", at);
+      return collect(run, untracked);
+    },
+  });
+  return new ModuleObject("gc", cells, "library");
+}
+
+export function getRefcount(run: Evaluator): Builtin {
+  return {
+    kind: "builtin",
+    name: "getrefcount",
+    call: ({ values, keywords }, at) => {
+      if (values.length !== 1 || keywords.size)
+        return raise("TypeError", "sys.getrefcount() takes exactly one argument", at);
+      const target = values[0]!;
+      if (target.kind === "dynamic") return refuse("reference counting needs a known object", at);
+      // Immortal constants in the 32-bit guest use _Py_IMMORTAL_INITIAL_REFCNT.
+      if (
+        target.kind === "none" ||
+        target.kind === "bool" ||
+        target.kind === "ellipsis" ||
+        target.kind === "NotImplementedType" ||
+        (target.kind === "int" && target.value >= -5 && target.value <= 256) ||
+        (target.kind === "tuple" && !target.items.length) ||
+        ((target.kind === "str" || target.kind === "bytes") && target.value.length <= 1)
+      )
+        return int(0x70000000);
+      const roots = rootsOf(run);
+      return int(roots.count(target) + 1);
+    },
+  };
+}

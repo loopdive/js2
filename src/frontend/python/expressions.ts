@@ -12,6 +12,7 @@ import type {
   DictEntry,
   Expression,
   ExpressionOf,
+  Node,
   Parameter,
 } from "./syntax.js";
 import { normalized, testText } from "./unicode.js";
@@ -34,13 +35,23 @@ export const KEYWORDS: ReadonlySet<string> = new Set(
   ),
 );
 
-/** Only PyCF_ONLY_AST needs token ends and the expression spelling of an annotation. */
-export class AstPositions extends Map<Expression, PythonPosition> {
+/** Preserve the last token without making location metadata a child of the AST.
+ * PyCF_ONLY_AST and traceback positions share the same token boundaries. */
+const lastTokens = new WeakMap<Node, Token>();
+export function endOf(node: Node): PythonPosition | undefined {
+  const token = lastTokens.get(node);
+  return token && behind(token.position, token.text);
+}
+
+export class AstPositions {
   readonly annotations = new Map<Annotation, Expression>();
 }
 
 export class ExpressionParser {
   private index = 0;
+  protected recordEnd(node: Node): void {
+    if (!lastTokens.has(node)) lastTokens.set(node, this.last);
+  }
   /** Keep deferred Python annotations separate from the type used by the typed translator. */
   protected deferredExpression(): () => Expression {
     const { index, tokens, privateClass, futureFlags } = this;
@@ -379,7 +390,7 @@ export class ExpressionParser {
         right: this.arithmetic(level + 1),
         position: left.position,
       };
-      this.ends?.set(left, behind(this.last.position, this.last.text));
+      this.recordEnd(left);
     }
     return left;
   }
@@ -406,7 +417,7 @@ export class ExpressionParser {
     let object = this.atom();
     for (;;) {
       // Parentheses can leave the inner expression unchanged. Its own end is before the closing parenthesis.
-      if (this.ends && !this.ends.has(object)) this.ends.set(object, behind(this.last.position, this.last.text));
+      this.recordEnd(object);
       const { position } = object;
       if (this.accept(".")) object = { kind: "attribute", object, name: this.name(), position };
       else if (this.accept("(")) object = this.call(object);

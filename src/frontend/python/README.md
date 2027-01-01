@@ -61,8 +61,8 @@ classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__hash__`, `__lt__` a
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
-Not supported: inheritance, other special methods, class variables, properties,
-other decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
+Not supported: inheritance, other special methods, class variables, other decorators,
+an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
 
 An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
@@ -85,6 +85,15 @@ once for everything else, where `isinstance(other, C)` is false (`own-equality.t
 or `__eq__` only takes the class, a comparison with a value of another type is refused. In an `__eq__` that is
 declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
 other one; in any other place the name is refused.
+
+`@property` with `@x.setter`, `@staticmethod` and `@classmethod` work as in Python. `cls` is the class itself, as no class
+has another one below it, so nothing else can have its name or that of the class in such a method. A property gives a value,
+its setter takes one of the same type, and without a setter an assignment is refused. For `self.x = value` in `__init__`, also
+in an `if`, the code of the setter becomes a part of `__init__` and can give fields their first value. It stays a call, for which
+all fields need a value, if the setter has a `return`, a `try`, a `with`, a `match`, a `del` or a `global`, or uses a name that
+`__init__` has too. `A.parse` can be an argument; `a.parse`, the property itself (`A.x`) and `cls.__name__` cannot. In TypeScript
+a property is one of the class, and a static or class method a static one; in a file that TypeScript imports, these methods
+need their annotations.
 
 With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
 a `__hash__`, which the program cannot call itself. For whole numbers, booleans and a variable that is None it is CPython's. For
@@ -773,7 +782,15 @@ An `except*` suite receives only its matched subgroup. The remaining handlers se
 the unhandled portion of the original tree. The staged evaluator merges bare
 reraises in their original order and keeps new exceptions separate. Suspending
 inside the same try statement and handling exception groups in typed code remain
-unsupported. Traceback metadata and custom group subclasses need further work.
+unsupported. Custom group subclasses need further work.
+
+Frame and traceback objects share the code object's operation table.
+`tb_lasti` indexes that table in two-byte units. The table follows staged
+operations, so the numeric offsets can differ from CPython bytecode.
+`traceback.extract_tb` uses `co_positions()` to report source lines and
+UTF-8 byte columns. A missing token end leaves the columns unspecified.
+Calls made while entering or advancing a for loop point to its iterable.
+Bare reraises retain the current exception through `finally` and `__exit__`.
 
 ### Template strings in evaluated programs
 
@@ -882,6 +899,23 @@ closure cells for `exec`. Nested source evaluation, arbitrary mappings,
 bytecode construction and changes between generator and regular code
 are outside this subset.
 
+### Enumeration and reversal in evaluated programs
+
+`enumerate` and its subclasses preserve the original iterator and the next
+integer index through pickling. A unary `map` calling the built-in `id`,
+`len`, `type` or `bool` may borrow a reusable pair. Other consumers get
+independent tuples. `reversed` honors `__reversed__` and otherwise reads
+the original sequence at descending indices. A sequence can change between
+calls. Reversal of dictionaries and their views checks for size changes.
+
+`sys.getrefcount` counts references in the evaluator's visible Python roots
+and the argument, excluding compiler bookkeeping. `gc.is_tracked` and
+`gc.collect()` cover explicit tracking of reachable tuples and cycles of
+mutable containers and instances observed after the module loads. The
+evaluator retains candidates until collection. Generation control,
+automatic collection timing, exact temporary reference counts and
+finalizer behavior remain outside this model.
+
 ### Monitoring in evaluated programs
 
 `from sys import monitoring` exposes the CPython 3.14 event constants
@@ -901,8 +935,10 @@ or instrumentation in the emitted Wasm.
 `warnings` uses CPython 3.14.6's Python filters, registries, warning
 records, display hooks, `catch_warnings` and `deprecated`. Each evaluation
 has a single global context. The source position comes from the call
-stack. The line cache can read only files supplied to the evaluator.
-It cannot look up loaders, read arbitrary paths or trace allocations.
+stack. CPython's `linecache.py` reads supplied sources, lazy loaders
+and the guest filesystem. A deterministic modification counter lets
+`checkcache` detect rewrites in the private temporary directory.
+The guest cannot read arbitrary host paths or trace allocations.
 The warning filters use the same `re` module as application code. Warning
 contexts are global in this evaluator.
 

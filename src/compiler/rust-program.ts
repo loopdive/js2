@@ -11,6 +11,6 @@ import { compileSourceProgram } from "./source-program.js";
 
 /** Throws a `RustCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */
 export function compileRust(program: RustProgram, fileName: string): Uint8Array {
-  const { input, memorySize, ...rest } = rustProgram(program, fileName);
-  return emitBinary(toAddressedCommand(compileSourceProgram(input, fileName, "linear", memorySize), rest));
+  const { input, memorySize: size, ...rest } = rustProgram(program, fileName);
+  return emitBinary(toAddressedCommand(compileSourceProgram(input, fileName, "linear", { size }), rest));
 }
