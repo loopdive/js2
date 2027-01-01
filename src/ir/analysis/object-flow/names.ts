@@ -252,6 +252,14 @@ export class Names {
     return isStored ? undefined : declaration;
   }
 
+  /** (#10771) What stores in the parameter besides the calls; undefined where code can that does not spell its name. */
+  storesInParameter(symbol: ts.Symbol): readonly ts.Identifier[] | undefined {
+    const [declaration, ...others] = symbol.declarations ?? [];
+    if (!declaration || others.length > 0 || !api.isParameter(declaration) || declaration.initializer) return undefined;
+    if (!api.isIdentifier(declaration.name) || !this.index.isPrivate(declaration)) return undefined;
+    return (this.index.stores.get(symbol) ?? []).map(({ target }) => target);
+  }
+
   /** (#9165) Every read of the name that does not throw finds one value. */
   isFixed(symbol: ts.Symbol): boolean {
     const { valueDeclaration: declaration } = symbol;

@@ -5,10 +5,12 @@ import { accumulateArray } from "../arrays/array-accumulation.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { chosenCallees } from "../classes/constructed-instances.js";
 import { constructGeneral } from "../classes/general-constructions.js";
+import { throwIfNullish } from "../classes/present-values.js";
 import { allocateSealedInstance, constructedBy, type SealedConstructionSite } from "../classes/sealed-instances.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { CONSTRUCT_SPREAD_HELPER } from "../program/dynamic-realm-calls.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { lowerRegExpFactory } from "../regexp/regexp-factory.js";
 import type { ts } from "../../ts-api.js";
 import { hasSpreadArgument } from "./counted-arguments.js";
@@ -109,6 +111,10 @@ function runSealed(
   readCallee: () => IrValueId,
   cx: FunctionObjectLoweringHost,
 ): IrValueId {
+  if (site.mayBeNullish)
+    throwIfNullish(cx.builder, readCallee(), () =>
+      throwRealmError("%TypeError%", "Value is not a constructor", cx.builder),
+    );
   const instance = allocateSealed(site, readCallee, cx);
   return constructedBy(cx.builder, site, instance, site.run!(cx.builder, instance, given));
 }

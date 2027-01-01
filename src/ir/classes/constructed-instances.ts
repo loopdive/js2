@@ -22,16 +22,16 @@ export const calleesOf = (node: ts.NewExpression): readonly ts.Expression[] => c
 export const constructionOf = (callee: ts.Expression): ts.NewExpression =>
   api.findAncestor(callee.parent, api.isNewExpression)!;
 
-/** Whether the callee is one known function, never undefined or null, and no argument is spread. */
-export const runsDirectly = (callee: ts.Expression, known: KnownTypes): boolean =>
-  !constructionOf(callee).arguments?.some(api.isSpreadElement) && known.expression(callee).types.size === 1;
+/** Whether the code of a known callee can get the arguments one by one. That it may be missing is asked when it runs. */
+export const runsDirectly = (callee: ts.Expression): boolean =>
+  !constructionOf(callee).arguments?.some(api.isSpreadElement);
 
 /** The function that makes the instance; the object of a literal has none. */
 export const makerOf = (object: AbstractObject, { flow }: KnownTypes): AbstractObject | undefined =>
   flow.madeWith(object, "function");
 
 /**
- * What the `new` makes with `callee`, where it is always an instance of the one function that it calls. (#9150) A class
+ * What the `new` makes with `callee`, where it is always an instance of the one function that it calls, unless that is missing. (#9150) A class
  * runs in no other way than a direct call: its function object throws where `new` does not call it itself.
  */
 export function instanceMadeWith(callee: ts.Expression, known: KnownTypes): AbstractObject | undefined {
@@ -40,13 +40,13 @@ export function instanceMadeWith(callee: ts.Expression, known: KnownTypes): Abst
   if (callee !== node.expression) return chosenInstance(callee, made, known);
   const [instance] = objectsOf(made);
   if (!isOnly(made, instance) || !isOnly(known.expression(callee), makerOf(instance!, known))) return undefined;
-  return hasGenericCall(instance!) || runsDirectly(callee, known) ? instance : undefined;
+  return hasGenericCall(instance!) || runsDirectly(callee) ? instance : undefined;
 }
 
 /** The choice is made before the arguments run, and what it chose is read after them: so that has to stay the same. */
 function chosenInstance(callee: ts.Expression, made: Known, known: KnownTypes): AbstractObject | undefined {
   const maker = steadyObject(callee, known);
-  if (!maker || made.open || !runsDirectly(callee, known)) return undefined;
+  if (!maker || made.open || !runsDirectly(callee)) return undefined;
   const [instance, ...others] = objectsOf(made).filter((object) => makerOf(object, known) === maker);
   return instance && others.length === 0 && !hasGenericCall(instance) ? instance : undefined;
 }
