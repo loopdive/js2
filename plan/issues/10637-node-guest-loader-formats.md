@@ -50,3 +50,18 @@ all 119 comparisons on standalone and linear. The comparison checks the
 outcome or error class, code and message with temporary roots normalized.
 Native addons and unregistered runtime JavaScript remain outside this
 comparison. No overall Node compatibility rate follows from these cases.
+
+## Browser guard follow-up, 2027-01-01
+
+The merge queue's required browser bundle test failed at
+[the guard job](https://github.com/loopdive/js2/actions/runs/53119695137/job/164491938352).
+Reproduce the three missing exports on the unchanged guard. Generate
+public builtin spellings from the pinned guest module registry instead of
+the compiler host. Decode data URL bytes with the platform UTF-8 decoder.
+Verify bare, scheme-only and unavailable names, malformed UTF-8, BOM and
+base64 inputs alongside the original browser test.
+
+The unchanged browser bundle suite went from 3/4 at `8a54da3b4ea0`
+to 4/4 after merging `91ba0134e259` and fixing the host imports. All
+four guest format tests passed. The 140 generated spellings matched
+Node v24.24.0's builtinModules and isBuiltin in both directions.

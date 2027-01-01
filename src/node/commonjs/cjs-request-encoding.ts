@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { Buffer } from "node:buffer";
 import { globalName } from "./cjs-request-builders.js";
 import { ts } from "../../ts-api.js";
 
@@ -25,5 +24,7 @@ export function encodedNames(
   if (!ts.isPropertyAccessExpression(from) || from.name.text !== "from" || !globalName(from.expression, "Buffer"))
     return;
   if (args.every(([encoding]) => encoding === "base64"))
-    return values(object.arguments[0]!)?.map((text) => Buffer.from(text).toString("base64"));
+    return values(object.arguments[0]!)?.map((text) =>
+      btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("")),
+    );
 }

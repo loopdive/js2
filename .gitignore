@@ -1,4 +1,6 @@
 node_modules
+# The names of this repository's own packages are links in this folder, and they are tracked (#10820).
+!/packages/node_modules
 dist/
 dist/playground/
 dist/pages/

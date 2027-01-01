@@ -22,8 +22,8 @@ is_test262_path() {
     .github/actions/setup-node-pnpm/action.yml | scripts/node/prune-node-modules.mjs) ;;
     .github/actions/test262-runner-setup/action.yml | .github/workflows/test262-sharded.yml) ;;
     package.json | pnpm-lock.yaml | tsconfig.json | scripts/tsconfig.json | vitest.config.ts) ;;
-    # The compiler.
-    src/*) ;;
+    # The compiler: what is still in src/, and the packages of the repository (#10820).
+    src/* | packages/*) ;;
     # The runner: what compiles and judges a row, and which rows a shard gets.
     scripts/build-test262-bundles.sh | scripts/compiler-bundle-entry.ts | scripts/compiler-pool.ts) ;;
     scripts/test262-worker.mjs | scripts/test262-row.mjs | scripts/test262-lane.mjs) ;;

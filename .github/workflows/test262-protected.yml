@@ -21,6 +21,7 @@ on:
       - "tsconfig.json"
       - "vitest.config.ts"
       - "src/**"
+      - "packages/**"
       - "scripts/build-test262-bundles.sh"
       - "scripts/compiler-bundle-entry.ts"
       - "scripts/compiler-pool.ts"

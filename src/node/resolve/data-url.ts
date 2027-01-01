@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { Buffer } from "node:buffer";
 
 // WHATWG data URLs exclude the fragment but include the query in the
 // payload. The serialized href is ASCII. Preserve malformed percent escapes
@@ -12,9 +11,7 @@ function body(href: string) {
     .replace(/%([\da-f]{2})/gi, (_, pair: string) => String.fromCharCode(parseInt(pair, 16)));
   try {
     const decoded = /; *base64\s*$/i.test(href.slice(0, comma)) ? atob(bytes) : bytes;
-    return Buffer.from(decoded, "latin1")
-      .toString("utf8")
-      .replace(/^\uFEFF/, "");
+    return new TextDecoder().decode(Uint8Array.from(decoded, (char) => char.charCodeAt(0)));
   } catch {
     return;
   }

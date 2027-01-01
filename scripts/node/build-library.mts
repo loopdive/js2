@@ -21,7 +21,7 @@ import {
 import { SHIPPED_MODULES } from "../../src/node/library/shipped-modules.ts";
 import { WASI_PARTS } from "../../src/wasi/node-library.ts";
 import { NodeLibrary, standInsHash } from "./lib/lib-source.mts";
-import { checkMembers, moduleMembers, provides } from "./lib/program.mts";
+import { checkMembers, loadForInspection, moduleMembers, provides } from "./lib/program.mts";
 import { experimentalWarning, packageResolution, requireAddress } from "./lib/package-resolution.mts";
 import { withoutComments } from "./lib/without-comments.mts";
 import { CHECKOUT, PIN } from "./tests/fetch.mjs";
@@ -107,12 +107,20 @@ export const NODE_DATA_URL = ${JSON.stringify(withoutComments(factory) + "\n")};
 
 // Keep the project resolver independent of the full multi-megabyte Node library.
 function commonJs(library: NodeLibrary): string {
+  // Derive the public spellings from the target Node, including scheme-only
+  // modules. Browser builds have no host node:module to consult at link time.
+  const { isBuiltin } = loadForInspection(library, "module") as typeof import("node:module");
+  const names = library
+    .ids()
+    .flatMap((id) => [id, "node:" + id])
+    .filter(isBuiltin);
   return `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Includes Node.js package resolution from commit ${PIN.commit} (MIT, see THIRD_PARTY_NOTICES.md).
 // Written by scripts/node/build-library.mts. Do not edit.
 export const EXPERIMENTAL_WARNING = ${JSON.stringify(experimentalWarning(library))};
 export const REQUIRE_ADDRESS = ${JSON.stringify(requireAddress(library))};
 export const GUEST_PACKAGES = ${JSON.stringify(packageResolution(library))};
+export const GUEST_BUILTINS: ReadonlySet<string> = new Set(${JSON.stringify(names)});
 export const COMMONJS_LOAD = ${JSON.stringify(own(library, "commonjs-load"))};
 export const GUEST_EXPORTS = ${JSON.stringify(own(library, "guest-exports"))};
 export const GUEST_ESM = ${JSON.stringify(own(library, "guest-esm"))};

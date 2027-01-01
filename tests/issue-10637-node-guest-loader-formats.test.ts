@@ -33,3 +33,23 @@ it("defers embedded syntax errors until the corresponding URL is imported", () =
   expect(entries.get(bad)?.emit(false)).toBe('{"syntaxError":true}');
   expect(entries.get(good)?.emit(false)).toContain('"default"');
 });
+
+it("discovers public builtin spellings, including modules that require node:", () => {
+  const builtins = new Set<string>();
+  const names = ["path", "node:path", "node:test", "test", "node:internal/errors", "node:absent"];
+  const body = names.map((name) => 'import "' + name + '";').join("");
+  embeddedModules(new Set(["data:text/javascript," + encodeURIComponent(body)]), builtins);
+  expect([...builtins]).toEqual(["path", "node:path", "node:test"]);
+});
+
+it("decodes a single BOM, malformed UTF-8 and base64 as data URL bytes", () => {
+  for (const [encoding, payload] of [
+    [",%EF%BB%BF%22%C3%A4%22", '"ä"'],
+    [",%22%FF%22", '"�"'],
+    [";base64,IsOkIg==", '"ä"'],
+  ] as const) {
+    const url = "data:application/json" + encoding;
+    const entries = embeddedModules(new Set([url]), new Set());
+    expect(entries.get(url)?.emit(false)).toBe(JSON.stringify({ json: payload }));
+  }
+});

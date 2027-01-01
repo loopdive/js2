@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { isBuiltin } from "node:module";
 import { isAbsolute, resolve } from "node:path";
 import { applyEdits, freshName } from "../commonjs/cjs-module-loader.js";
 import { cjsExportNames } from "../commonjs/cjs-export-names.js";
 import { wrapperNames } from "../commonjs/cjs-wrapper-names.js";
 import {
   COMMONJS_LOAD,
+  GUEST_BUILTINS,
   GUEST_ESM,
   GUEST_EXPORTS,
   GUEST_PACKAGES,
@@ -68,7 +68,8 @@ function registrations(root: string, names: readonly string[]) {
     const { code, dynamic } = commonJsTemplate(name, source, builtins, data);
     if (dynamic) importsFromCopy = true;
     sources.set(text, { code, source });
-    for (const { specifier } of wrapperNames(source).requires) if (isBuiltin(specifier)) builtins.add(specifier);
+    for (const { specifier } of wrapperNames(source).requires)
+      if (GUEST_BUILTINS.has(specifier)) builtins.add(specifier);
   }
 
   return { importsFromCopy, modules, sources, builtins, data };
@@ -81,7 +82,7 @@ function builtinImports(builtins: ReadonlySet<string>) {
   );
   const built = [...builtins].flatMap((id, i) => {
     const alias = id.startsWith("node:") ? id.slice(5) : "node:" + id;
-    const keys = !builtins.has(alias) && isBuiltin(alias) ? [id, alias] : [id];
+    const keys = !builtins.has(alias) && GUEST_BUILTINS.has(alias) ? [id, alias] : [id];
     return keys.map((key) => `[${JSON.stringify(key)}]:guestBuiltin${i}`);
   });
   return { creator, imports, built };

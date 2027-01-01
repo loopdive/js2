@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#3090, #8896) Dead code: every top-level declaration under `src/` must be reachable from something that runs.
+ * (#3090, #8896) Dead code: every top-level declaration of the compiler's sources (`src/` and the packages of the
+ * workspace, #10820) must be reachable from something that runs.
  *
- * - Roots: what the package publishes, the folders in ROOT_FOLDERS, and every file outside `src/` that is not a test, with
- *   the helpers under `tests/` it imports. What only tests use is dead, but for TEST_SEAMS.
+ * - Roots: what the package publishes, the folders in ROOT_FOLDERS, and every file outside the sources that is not a
+ *   test, with the helpers under `tests/` it imports. What only tests use is dead, but for TEST_SEAMS.
  * - A declaration reaches the names its text mentions, bound to a declaration of its own file or to an import. Names are
  *   compared without scopes, so a local variable can hide a dead declaration, but no live one is reported.
  * - A reachable declaration also reaches its file's top-level statements, which run with it.
@@ -16,6 +17,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { fileOfModule, isInSources, workspacePackages } from "./lib/workspace-packages.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_ENTRIES = [
@@ -143,14 +145,18 @@ function readModule(path, text, resolveFile) {
 }
 
 /**
- * Every top-level declaration under `src/` that nothing reaches, as `{ path, name, line, statement }`, and every file
+ * Every top-level declaration of the sources that nothing reaches, as `{ path, name, line, statement }`, and every file
  * there that only hands on what others declare and that nothing imports from.
  */
 export function deadDeclarations(root = REPO_ROOT) {
   const paths = trackedCode(root);
   const known = new Set(paths);
+  const packages = workspacePackages(root);
   const resolveFile = (from, specifier) => {
-    if (!specifier.startsWith(".")) return undefined;
+    if (!specifier.startsWith(".")) {
+      const file = fileOfModule(packages, specifier);
+      return known.has(file) ? file : undefined;
+    }
     const base = normalize(join(dirname(from), specifier));
     const candidates = [
       base,
@@ -203,7 +209,7 @@ export function deadDeclarations(root = REPO_ROOT) {
   };
   const reachPath = (text) => {
     const path = normalize(text.replace(/^(?:\.{1,2}\/)+/, ""));
-    if (path.startsWith("src/") && known.has(path)) reachExport(path, ALL);
+    if (isInSources(path) && known.has(path)) reachExport(path, ALL);
   };
 
   const visit = (file, node) => {
@@ -226,12 +232,12 @@ export function deadDeclarations(root = REPO_ROOT) {
       let first = node.qualifier;
       while (first && ts.isQualifiedName(first)) first = first.left;
       if (target) reachExport(target, first?.text ?? ALL);
-    } else if (ts.isStringLiteralLike(node) && !file.path.startsWith("src/")) reachPath(node.text);
+    } else if (ts.isStringLiteralLike(node) && !isInSources(file.path)) reachPath(node.text);
     ts.forEachChild(node, (child) => visit(file, child));
   };
 
   for (const path of paths) {
-    const isUser = !path.startsWith("src/") && !isTest(path);
+    const isUser = !isInSources(path) && !isTest(path);
     if (isUser || PACKAGE_ENTRIES.includes(path) || ROOT_FOLDERS.test(path)) reachExport(path, ALL);
   }
   for (const [path, name] of TEST_SEAMS) reachExport(path, name);
@@ -248,7 +254,7 @@ export function deadDeclarations(root = REPO_ROOT) {
   }
 
   return [...modules.values()]
-    .filter(({ path }) => path.startsWith("src/"))
+    .filter(({ path }) => isInSources(path))
     .flatMap(({ path, source, declarations }) =>
       (declarations.size > 0 ? [...declarations] : [[MODULE, source]])
         .filter(([name]) => !reached.has(`${path}#${name}`))
@@ -271,5 +277,5 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     );
     process.exit(1);
   }
-  console.log("dead-exports gate: OK - every top-level declaration under src/ is used.");
+  console.log("dead-exports gate: OK - every top-level declaration of the sources is used.");
 }
