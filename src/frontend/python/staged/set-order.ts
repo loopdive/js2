@@ -76,6 +76,32 @@ export function literalOrder(run: Evaluator, set: DictObject, elements: readonly
   layouts.set(set, { original, ...(elements.length > 2 && elements.length <= 30 ? copied(built) : built) });
 }
 
+const ORDERED_KEYS = new Set(["int", "bool", "wide", "none", "str", "bytes", "function", "class"]);
+
+/** Unlike a constant display, set(iterable) inserts one item at a time.
+ * Preserve the layout only for inputs whose hashes require no Python calls. */
+export function iterableOrder(run: Evaluator, set: DictObject, at: Node): void {
+  if (set.cells.size < 2) return;
+  const original = set.inOrder();
+  if (original.every((v) => v.kind === "str" || v.kind === "bytes")) return;
+  if (
+    !original.every(
+      (v) =>
+        (v.kind === "float" && Number.isFinite(v.value)) ||
+        (v.kind === "instance" &&
+          !v.type.find("__eq__") &&
+          !v.type.find("__hash__") &&
+          !v.container &&
+          !v.tupleValue &&
+          !v.scalarValue) ||
+        ORDERED_KEYS.has(v.kind),
+    )
+  )
+    return;
+  const entries = original.map((value) => ({ value, hash: pythonHash(run, value, at) }));
+  layouts.set(set, { original, ...build(entries) });
+}
+
 function layout(set: DictObject, items: readonly Value[]) {
   const known = layouts.get(set);
   if (
@@ -86,6 +112,12 @@ function layout(set: DictObject, items: readonly Value[]) {
   )
     return known;
   return undefined;
+}
+
+export function copyOrder(source: DictObject, result: DictObject): void {
+  if (!layouts.has(source)) return;
+  const from = layout(source, source.inOrder());
+  if (from) layouts.set(result, { original: result.inOrder(), ...copied(from) });
 }
 
 export function knownOrder(set: DictObject, items: readonly Value[]): Value[] | undefined {

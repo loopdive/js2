@@ -374,7 +374,7 @@ export function hasLaterCount(value: Value): boolean {
  */
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
-  if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  if (elements.length < 2 || elements.every(({ kind }) => kind === "str" || kind === "bytes")) return elements;
   const order = knownOrder(set, elements);
   if (order) return order;
   if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);

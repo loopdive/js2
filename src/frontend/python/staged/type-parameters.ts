@@ -65,6 +65,7 @@ export function annotationAttribute(
     if (name === "__contravariant__") return object.contravariant ?? bool(false);
     if (name === "__infer_variance__") return bool(!!object.declared);
   }
+  if (object.union && name === "__module__") return str("typing");
   if (object.union && name === "__args__") return tuple(object.union);
   if (object.union && name === "__parameters__") return tuple(parametersOf(object.union));
   return undefined;

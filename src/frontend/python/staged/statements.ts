@@ -11,7 +11,7 @@ import type {
 } from "../syntax.js";
 import { finalizeInstances } from "./finalizers.js";
 import { prepareAnnotations, recordAnnotation } from "./deferred.js";
-import { enter, lookupName } from "./dicts.js";
+import { isSetOperation, setOperation, setPayload } from "./sets.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
@@ -184,14 +184,15 @@ export function changedInPlace(
   value: Value,
   at: Node,
 ): Value | undefined {
-  if (old.kind === "set" && isSet(value) && ["|", "&", "-", "^"].includes(operator)) {
-    const next = operated(run, operator, old, value, at);
-    if (!isSet(next)) return next;
-    for (const key of old.inOrder())
-      if (!next.cells.has(lookupName(run, next, key, at))) run.callMethod(old, "discard", [key], at);
-    for (const key of next.inOrder())
-      if (!old.cells.has(lookupName(run, old, key, at))) enter(old, key, NONE, at, run, true);
-    return old;
+  if (isSetOperation(operator)) {
+    const target = setPayload(old),
+      source = setPayload(value);
+    if (target.kind === "set" && isSet(source)) {
+      if (old.kind === "instance" && old.type.find("__i" + SPECIAL[operator] + "__"))
+        return run.special(old, "__i" + SPECIAL[operator] + "__", [value], at);
+      setOperation(run, target, operator, [source], at, true);
+      return old;
+    }
   }
   if (old.kind === "dict" && operator === "|") {
     run.callMethod(old, "update", [value], at);
