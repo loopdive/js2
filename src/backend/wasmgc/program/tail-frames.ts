@@ -35,10 +35,15 @@ type Module = Packed<PhysicalModuleStorage<NeutralInstr>> & { invocationContext?
 
 /** `writes` (#10767): the globals that functions write which are left out of `mod`. Those have tail forms already. */
 export function replaceTailFrames<M extends Module>(mod: M, writes?: ReadonlySet<number>): M {
-  const cleaned = (made: M, slots = made.invocationContext!): M => cleanEntries(made, slots, writes);
+  const { module, hasTailForms } = withTailCalls(mod);
+  return hasTailForms || writes ? cleanEntries(module, module.invocationContext!, writes) : module;
+}
+
+function withTailCalls<M extends Module>(mod: M): { readonly module: M; readonly hasTailForms: boolean } {
+  const unchanged = { module: mod, hasTailForms: false };
   const { code } = mod;
   const sources = new Set([...mod.functions.keys()].filter((f) => returnsProperly(code, mod.functions[f]!.list)));
-  if (sources.size === 0) return writes ? cleaned(mod) : mod;
+  if (sources.size === 0) return unchanged;
   const functions: PackedFunction[] = [...mod.functions];
   const signatures = indexPhysicalTypes(mod.types).entries;
   const results = (typeIdx: number): readonly ValType[] => {
@@ -96,7 +101,7 @@ export function replaceTailFrames<M extends Module>(mod: M, writes?: ReadonlySet
     });
     if (leaving.has(f)) functions[f] = packFunction(code, { ...fn, body });
   }
-  if (leaving.size === 0) return writes ? cleaned(mod) : mod;
+  if (leaving.size === 0) return unchanged;
   // Code that only passes on such a function's result (a class member's value, a guarded method) is in its chain.
   const leaves = (callee: number): boolean => leaving.has(physicalFunctionIndex(mod, callee));
   for (const [f, packed] of mod.functions.entries()) {
@@ -112,8 +117,7 @@ export function replaceTailFrames<M extends Module>(mod: M, writes?: ReadonlySet
     const body = replaceTailCalls(fn.body, false, { leaves: () => true, replace });
     if (forwards) functions[f] = packFunction(code, { ...fn, body });
   }
-  const complete = { ...mod, functions };
-  return writes || tailForms.size > 0 ? cleaned(complete) : complete;
+  return { module: { ...mod, functions }, hasTailForms: tailForms.size > 0 };
 }
 
 const returnsProperly = (code: PackedCode, body: number): boolean =>

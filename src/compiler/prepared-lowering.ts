@@ -93,9 +93,7 @@ function profiledBodies(profile: ColdRegionProfile, raw: FinishedModule): Map<nu
   return hashes;
 }
 
-/** Without its name it does not count as one that asks the host. */
-const DROPPED: Pick<NeutralProgram["functions"][number], "name" | "locals" | "body"> = {
-  name: "",
+const DROPPED: Pick<NeutralProgram["functions"][number], "locals" | "body"> = {
   locals: [],
   body: [{ op: "unreachable" }],
 };
@@ -109,7 +107,8 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const whole = part?.earlier?.length ? joinNeutralParts(own, part.earlier, end) : own;
   if (bodies.linker?.stored)
     return { bodies, whole: withValuesFromStart(withoutLibraryCode(whole, end.function), library) };
-  // What nothing calls costs no time and asks no host. Programs that the linker adds the library to may call all of it.
+  // What nothing calls costs no time and asks no host. Programs that the linker adds the library to may call all of it
+  // that has code: the command gets that of the others, by their names.
   const reached = bodies.linker ? undefined : reachedFunctions(whole, links, !onlyReached);
   const functions = whole.functions.map((fn, index) =>
     index >= end.function || (reached ? reached.has(index) : fn.body.length > 0) ? fn : { ...fn, ...DROPPED },
@@ -174,12 +173,20 @@ function lowerOnBodies(
   const own = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
   const overflow = program.stackOverflow;
   const count = libraryEnd(library.prefix).function;
-  const counted = linker && overflow !== undefined ? countStackDepth(own, overflow, count) : own;
+  const counted =
+    linker && overflow !== undefined
+      ? countStackDepth(own, overflow, { from: count, to: whole.functions.length })
+      : own;
   const neutral = linker?.stored ? withStoredLibrary(counted, linker.stored, count) : counted;
   const reserved = isCommand ? hostAreaEnd(neutral) : undefined;
   const module = lowerToLinear(neutral, { keepsPositions, reserved, nestedCalls, library });
-  if (linker && !linker.stored) linker.made = storeLibrary(neutral, bodies.kept);
-  if (isCommand) return { module: commandOf(gcProgram(unpacked(module))), started: false };
+  if (isCommand) {
+    const command = commandOf(gcProgram(unpacked(module)));
+    // Last, as a compile that fails goes on without the library.
+    if (linker)
+      linker.serves = linker.stored ? bodies.kept.isTaken && linker.stored : storeLibrary(neutral, bodies.kept);
+    return { module: command, started: false };
+  }
   if (!hostServices) return { module, started: false };
   const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
   return { module: hosted, started: false };

@@ -15,16 +15,19 @@ export type StoredFacts = {
 
 const NOTHING = factsOf([]);
 
+/** The facts that name functions. */
+const NAMING = ["calls", "keptCalls", "functionValues"] as const;
+
+/** `facts`, which tell a function by another number. */
+const movedFacts = <F>(
+  facts: F & { readonly [Fact in (typeof NAMING)[number]]?: Iterable<number> },
+  move: (fn: number) => number,
+) => ({ ...facts, ...Object.fromEntries(NAMING.map((fact) => [fact, Array.from(facts[fact] ?? [], move)])) });
+
 /** The facts of `code`, without those that say nothing. `placeOf`: the number that a function it names has there. */
 export function storedFacts(code: readonly NeutralInstr[], placeOf: (fn: number) => number): StoredFacts {
   const { loops, ...facts } = factsOf(code);
-  const named = {
-    ...facts,
-    calls: new Set([...facts.calls].map(placeOf)),
-    keptCalls: new Set([...facts.keptCalls].map(placeOf)),
-    functionValues: new Set([...facts.functionValues].map(placeOf)),
-    loops: loops.map((loop) => storedFacts(loop, placeOf)),
-  };
+  const named = { ...movedFacts(facts, placeOf), loops: loops.map((loop) => storedFacts(loop, placeOf)) };
   return Object.fromEntries(
     Object.entries(named)
       .map(([fact, value]) => [fact, value instanceof Set ? [...value] : value] as const)
@@ -34,13 +37,7 @@ export function storedFacts(code: readonly NeutralInstr[], placeOf: (fn: number)
 
 /** Code that nobody runs or lowers, in place of the code that `stored` tells about. */
 export function codeWithFacts({ loops = [], ...stored }: StoredFacts, indexOf: (place: number) => number) {
-  const { calls = [], keptCalls = [], functionValues = [] } = stored;
-  const told = {
-    ...stored,
-    calls: calls.map(indexOf),
-    keptCalls: keptCalls.map(indexOf),
-    functionValues: functionValues.map(indexOf),
-  };
+  const told = movedFacts(stored, indexOf);
   const facts = Object.entries(NOTHING).map(([fact, none]) => {
     const value = told[fact as keyof typeof told];
     return [fact, none instanceof Set ? new Set(value as readonly number[] | undefined) : (value ?? none)];

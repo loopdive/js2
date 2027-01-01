@@ -4,51 +4,71 @@
 // module once, as weak ones: a program is linked with that object, and those that it has in another form replace them.
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { OP } from "../emit/opcodes.js";
 import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
-import { linkFlags, type NativeResult } from "./build-executable.js";
-import { type ClangTool, machineFlags, madeFor, run, selectClang } from "./clang.js";
-import { compileRuntime } from "./compile-runtime.js";
+import { type ClangTool, run } from "./clang.js";
 import { decodeModule } from "./decode-module.js";
 import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
 import type { LlvmFunction } from "./llvm-definitions.js";
-import { withMemoryImage } from "./memory-image.js";
-import { type TranslatedModule, translateModule } from "./module-to-llvm.js";
-import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
-import { digest, type FunctionTexts, ownText, weakText, WITHOUT_UNUSED } from "./shared-functions.js";
-import { WASI_RUNTIME_C } from "./wasi-c.js";
+import type { TranslatedModule } from "./module-to-llvm.js";
+import { digest, type FunctionTexts, ownText, weakText } from "./shared-functions.js";
 
-/** How clang builds the object, and where. */
-interface LibraryBuild {
-  readonly tool: ClangTool;
-  readonly folder: string;
-  readonly objects: NativeObjectStore | undefined;
+/** The functions of a library as clang builds them. */
+export interface LinkedLibrary {
+  readonly object: Uint8Array;
+  /** The LLVM module of `binary`, which lacks functions of the library, with those that it has in a form of its own. */
+  ownText(binary: Uint8Array, program: TranslatedModule): string;
 }
 
-/** What tells the texts of the library's functions, and the object in `folder`. */
+/** `objects` keeps the object for later programs. */
+export function linkedLibrary(
+  library: NativeLibraryModule,
+  translate: (binary: Uint8Array) => TranslatedModule,
+  tool: ClangTool,
+  objects?: NativeObjectStore,
+): LinkedLibrary {
+  const { texts, object } = libraryObject(library, translate, tool, objects);
+  return {
+    object,
+    ownText(binary, program) {
+      const without = leftOut(binary, library);
+      return ownText(program, (fn: LlvmFunction, index) => !without.has(index) && texts[fn.head] !== digest(fn));
+    },
+  };
+}
+
+/** The object, and what tells the texts of its functions. */
 function libraryObject(
   { module }: NativeLibraryModule,
   translate: (binary: Uint8Array) => TranslatedModule,
-  { tool, folder, objects }: LibraryBuild,
-): { readonly texts: FunctionTexts; readonly object: string } {
+  tool: ClangTool,
+  objects: NativeObjectStore | undefined,
+): { readonly texts: FunctionTexts; readonly object: Uint8Array } {
   const cache = objects && llvmObjectStore(objects, tool);
   const library = createHash("sha256").update(module).digest("hex");
-  const object = join(folder, "library.o");
   const [list, built] = [cache?.read(library, "library.json"), cache?.read(library, "library.o")];
-  if (list && built) {
-    writeFileSync(object, built);
-    return { texts: JSON.parse(Buffer.from(list).toString()) as FunctionTexts, object };
-  }
+  if (list && built) return { texts: JSON.parse(Buffer.from(list).toString()) as FunctionTexts, object: built };
   const program = translate(module);
-  const source = join(folder, "library.ll");
-  writeFileSync(source, weakText(program));
-  run(tool.compiler, [...tool.flags, source, "-o", object]);
   const texts = Object.fromEntries(program.functions.map((fn) => [fn.head, digest(fn)]));
+  const object = compiled(weakText(program), tool);
   cache?.write(library, "library.json", Buffer.from(JSON.stringify(texts)));
-  cache?.write(library, "library.o", readFileSync(object));
+  cache?.write(library, "library.o", object);
   return { texts, object };
+}
+
+function compiled(text: string, { compiler, flags }: ClangTool): Uint8Array {
+  const folder = mkdtempSync(join(tmpdir(), "js2-library-"));
+  try {
+    const [source, object] = [join(folder, "library.ll"), join(folder, "library.o")];
+    writeFileSync(source, text);
+    run(compiler, [...flags, source, "-o", object]);
+    return readFileSync(object);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 /** The functions of `binary` that the compiler left out: they have no code, and an index of the library. */
@@ -56,46 +76,4 @@ function leftOut(binary: Uint8Array, { functions: count }: NativeLibraryModule):
   const { imports, functions } = decodeModule(binary);
   const hasNone = (start: number) => binary[start] === OP.unreachable && binary[start + 1] === OP.end;
   return new Set(functions.slice(0, count).flatMap(({ start }, at) => (hasNone(start) ? [imports.length + at] : [])));
-}
-
-interface LinkedOptions {
-  /** clang's name of the processor. Without it the program is made for the one it is built on. */
-  readonly cpu?: string;
-  /** Keeps the library's object. */
-  readonly objects?: NativeObjectStore;
-}
-
-/** Writes the command `binary`, which lacks functions of `library`, as a program for this machine, without optimizing. */
-export async function buildOnLibrary(
-  binary: Uint8Array,
-  library: NativeLibraryModule,
-  output: string,
-  { cpu = "native", objects }: LinkedOptions,
-): Promise<NativeResult> {
-  const chosen = selectClang(process.env.CC?.trim());
-  const { compiler } = chosen;
-  const system = madeFor(compiler);
-  const flags = [...machineFlags(cpu), "-O0"];
-  const tool = { ...chosen, flags: [...flags, "-ffunction-sections", "-c"] };
-  const folder = mkdtempSync(join(dirname(resolve(output)), ".js2-native-"));
-  const file = (name: string) => join(folder, name);
-  try {
-    const runtime = compileRuntime(tool, file("runtime.c"), [RUNTIME_C, WASI_RUNTIME_C, MAIN_C].join("\n"));
-    try {
-      const translate = (module: Uint8Array) => translateModule(module, { names: ["_start"], isLinked: true }, system);
-      const { texts, object } = libraryObject(library, translate, { tool, folder, objects });
-      const without = leftOut(binary, library);
-      const isOwn = (fn: LlvmFunction, index: number) => !without.has(index) && texts[fn.head] !== digest(fn);
-      writeFileSync(file("program.ll"), ownText(translate(withMemoryImage(binary)), isOwn));
-      const inputs = [file("program.ll"), object, WITHOUT_UNUSED];
-      await runtime;
-      run(compiler, [...flags, ...inputs, file("runtime.c.o"), "-o", file("program"), ...linkFlags(system)]);
-    } finally {
-      await runtime;
-    }
-    renameSync(file("program"), output);
-    return { compiler };
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
 }

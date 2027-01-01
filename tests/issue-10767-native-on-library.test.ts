@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #10767: a native development build gets the runtime from an object that clang made for an earlier program.
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -30,14 +30,19 @@ describe.skipIf(process.platform !== "linux")("#10767 programs on the library's 
     const { stdout, stderr, status } = spawnSync(program, args, { encoding: "utf8" });
     return { stdout, status, complains: stderr !== "" };
   };
-  /** The library, its module and its object: all that builds share. */
+  /** The library, its module and its object. Beside them lie the small objects of the programs. */
   const shared = () =>
-    ["libraries", "native"].map((kind) => readdirSync(join(cache(), kind), { recursive: true }).sort());
+    ["libraries", "native"].flatMap((kind) =>
+      readdirSync(join(cache(), kind), { recursive: true, encoding: "utf8" })
+        .map((name) => join(cache(), kind, name))
+        .filter((file) => statSync(file).size > 12_000_000)
+        .sort(),
+    );
 
-  // The first program, which all others get the library's functions from.
+  // The first program, which all others get the library's functions from. It counts its stack.
   beforeAll(async () => {
     folder = mkdtempSync(join(tmpdir(), "js2-10767-"));
-    expect(outcome(await build(`console.log({ a: 1 });`))).toEqual({
+    expect(outcome(await build(`try { console.log({ a: 1 }); } catch {}`))).toEqual({
       stdout: "{ a: 1 }\n",
       status: 0,
       complains: false,
@@ -60,7 +65,12 @@ describe.skipIf(process.platform !== "linux")("#10767 programs on the library's 
        const sort = () => [2, 1].sort(() => sort()); const p = new Proxy({}, { get: (_, k, r) => r[k] });
        for (const run of [() => f(0), () => map([1]), () => o.x, sort, () => p.x])
          try { run(); } catch (e) { console.log(e.name); }
-       const deep = (n) => (n ? 1 + deep(n - 1) : 0); console.log(deep(900), { a: 1 });`,
+       const walk = (n) => (n ? [n - 1].reduce((a, k) => a + walk(k), 1) : 0); console.log(walk(700), { a: 1 });`,
+    ],
+    [
+      "what asks the system",
+      `const { existsSync, readFileSync } = require("node:fs"); process.stdout.write("first\\n");
+       console.log({ a: process.argv.length > 0, b: process.env.HOME, c: existsSync("/none"), d: readFileSync("/proc/version", "utf8") });`,
     ],
     [
       "tail calls, later work and an error that nothing catches",

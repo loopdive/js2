@@ -5,10 +5,18 @@ import type { NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { importCount, physicalFunctionIndex } from "./validate-module.js";
 
-/** `library`: so many functions at the front are a library's, whose code is not at hand. */
-export interface CallingProgram extends PhysicalModuleStorage<NeutralInstr> {
-  readonly library?: number;
+/** The places of a program's own functions. Around them are those of a library, whose code is not at hand. */
+export interface OwnFunctions {
+  readonly from: number;
+  readonly to: number;
 }
+export interface CallingProgram extends PhysicalModuleStorage<NeutralInstr> {
+  readonly own?: OwnFunctions;
+}
+
+/** Whether the function at `position` is the program's own, as all are that is on no library. */
+export const isOwn = ({ own }: CallingProgram, position: number): boolean =>
+  !own || (position >= own.from && position < own.to);
 
 /** Stands for every function that is a value: a call that does not name its function may run any of them, and a library. */
 export const VALUES = -1;
@@ -24,7 +32,7 @@ export function callsOf(program: CallingProgram): Calls {
   const all = new Map([[VALUES, valuesOf(program)]]);
   const tail = new Map<number, Set<number>>();
   program.functions.forEach(({ body }, position) => {
-    if (position < (program.library ?? 0)) return;
+    if (!isOwn(program, position)) return;
     all.set(imports + position, callsIn(program, body));
     const replacing = callsIn(program, body, isTailCall);
     if (replacing.size) tail.set(imports + position, replacing);
@@ -66,9 +74,9 @@ export const callsLibrary = (program: CallingProgram, instr: NeutralInstr): bool
   (instr.op === "call" || instr.op === "return_call") && targetOf(program, instr) === VALUES;
 
 function nodeOf(program: CallingProgram, index: number): number {
-  if (!program.library) return index;
+  if (!program.own) return index;
   const position = index - importCount(program, "func");
-  return position >= 0 && position < program.library ? VALUES : index;
+  return position >= 0 && !isOwn(program, position) ? VALUES : index;
 }
 
 function valuesOf(program: CallingProgram): Set<number> {

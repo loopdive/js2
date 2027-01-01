@@ -828,8 +828,10 @@ const usesLibraries = Boolean(
 );
 // (#10767) The linker adds the library's functions, which clang builds once for all programs. The linkers of other
 // systems want also those names defined that only unused functions have.
-if (native && isDevelopmentBuild && usesLibraries && cacheDirectory && process.platform === "linux")
-  compileOptions.linksLibrary = !watOnly && !nativeOptions.webgpu && !nativeOptions.profile;
+if (native && isDevelopmentBuild && usesLibraries && cacheDirectory && process.platform === "linux") {
+  const { keepsObjects } = await import("./native/clang.js");
+  compileOptions.linksLibrary = !nativeOptions.webgpu && !nativeOptions.profile && keepsObjects();
+}
 let buildStore: ReturnType<typeof import("./cli-build-store.js").openBuildStore> | undefined;
 // The store does not track the optional tools used for WIT or component builds.
 if (cacheDirectory && !component && !wit) {
@@ -967,24 +969,19 @@ async function writeProgram({ binary, nativeLibrary }: CompileResult, answer?: D
     const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
     const objects =
       buildStore?.sibling("native") ?? (cacheDirectory ? openCacheDirectory(cacheDirectory, "native") : undefined);
-    const kept = preparedValidationEnabled() ? undefined : objects;
-    const pending: Promise<NativeResult> = nativeLibrary
-      ? (await import("./native/linked-library.js")).buildOnLibrary(binary, nativeLibrary, programPath, {
-          cpu: nativeOptions.cpu,
-          objects: kept,
-        })
-      : nativeTrain
-        ? buildTrainedExecutable(binary, programPath, { cpu: nativeOptions.cpu, train: nativeTrain })
-        : buildCommand(
-            binary,
-            programPath,
-            {
-              ...nativeOptions,
-              optimize: !isDevelopmentBuild,
-              objects: kept,
-            },
-            answer,
-          );
+    const pending: Promise<NativeResult> = nativeTrain
+      ? buildTrainedExecutable(binary, programPath, { cpu: nativeOptions.cpu, train: nativeTrain })
+      : buildCommand(
+          binary,
+          programPath,
+          {
+            ...nativeOptions,
+            optimize: !isDevelopmentBuild,
+            objects: preparedValidationEnabled() ? undefined : objects,
+            onLibrary: nativeLibrary,
+          },
+          answer,
+        );
     // Launch independent object jobs before serializing compiler data. Always
     // settle the native driver, even when preparation unexpectedly throws.
     try {

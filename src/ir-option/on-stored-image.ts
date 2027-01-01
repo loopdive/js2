@@ -129,13 +129,12 @@ async function compileForLinker(
   const linker: LinkerLibrary = { stored: linked?.stored };
   const bodies = new LibraryBodies(library.bodies.text, linker);
   const result = await compileWith({ libraryImages: [{ source, load: () => ({ ...library, bodies }) }] });
-  if (!result.success) return { result };
-  // The backend would lower the library in another way for this program.
-  if (linked && !bodies.kept.isTaken) return { result: await compileWith({}) };
-  const { module, stored } = linked ?? { module: result.binary, stored: linker.made };
-  if (!stored) return { result };
-  if (!linked) keepLinkedModule(source, { module, stored });
-  return { result, nativeLibrary: { module, functions: stored.functions.length } };
+  const { serves } = linker;
+  if (!result.success || serves === undefined) return { result };
+  if (serves === false) return { result: await compileWith({}) };
+  const module = linked?.module ?? result.binary;
+  if (!linked) keepLinkedModule(source, { module, stored: serves });
+  return { result, nativeLibrary: { module, functions: serves.functions.length } };
 }
 
 /** On the image of `source`, whose library this build makes where the store lacks it. */

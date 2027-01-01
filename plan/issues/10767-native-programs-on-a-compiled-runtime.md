@@ -17,7 +17,7 @@ goal: performance
 parent: 9038
 related: [8635, 9862, 10012, 10137, 10145, 10160, 10183, 10774, 10781, 10785]
 layer-budget-allow-output:
-  count: 168
+  count: 408
   reason: "2026-12-31: programs are linked with an object of the library, a kind of build that did not exist"
 ---
 
@@ -58,7 +58,7 @@ one program can leave them for all others.
    #10145 does for test programs). Names of globals come from their numbers, as their first user may be left out, and every
    function may throw and takes the convention of tail calls, as the code that would tell is not there.
 4. **Recursion.** The library's functions count no stack, so a program counts it where it calls them
-   (`count-stack-depth.ts`).
+   (`count-stack-depth.ts`), and gets 120 MB of stack (`DEEP_STACK_C`), as clang's frames are large without the optimizer.
 
 First for development builds on Linux: without optimization the program's own passes do not matter.
 
@@ -87,8 +87,8 @@ Their output is the same. Programs that are on no library are byte for byte thos
 
 - The first build after an update of js2 takes about a minute, as it makes the library. The package ships the compiled
   library (`web-command`), so there it is only the lowering and the object.
-- Endless recursions through the library's callbacks are caught after about half as many levels as before. One that stays
-  inside the library, such as `JSON.stringify` of 50,000 nested arrays, ends the program instead of throwing.
+- Recursion through callbacks of the library goes deeper than before (`map` 2,194 levels, 857 on main). A recursion that
+  stays inside the library and needs more than 120 MB, such as a call of 200,000 nested `bind`s, ends the program.
 - The rest of the time: js2's start 1.1 s, its front half 2.8 s, the lowering 1.7 s, clang and the linker 0.7 s.
 
 What is left for optimized builds, each with a gain measured in the prototype: object flow and the closed passes for the

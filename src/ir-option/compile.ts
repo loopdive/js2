@@ -692,7 +692,7 @@ async function prepareForIr(
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !!hostProgram || !!intl || !fitsImage || page !== undefined;
   const linksLibrary = options.linksLibrary && mayCommandTakeLibrary && inLinearMemory;
-  const takesImage = !fitsNone && (linksLibrary || (!isCommand && !inLinearMemory));
+  const takesImage = !fitsNone && (linksLibrary || !(isCommand || inLinearMemory));
   const image = takesImage ? imageFor(ast, options.libraryLink, linksLibrary) : undefined;
   // QuickJS and its library stand beside a whole program, not beside its parts.
   const isLinked = options.packageLink === "static" && !fitsNone && !isCommand && !evals;

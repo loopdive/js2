@@ -15,8 +15,8 @@ import { readRecord, withRecord } from "./module-record.js";
 /** What a compile gets and leaves. */
 export interface LinkerLibrary {
   readonly stored?: StoredLibrary;
-  /** Of the first program. */
-  made?: StoredLibrary;
+  /** For which library the program was lowered: none if it was compiled whole, false if this one does not fit it. */
+  serves?: StoredLibrary | false;
 }
 
 /** What outlives the first program: its module, and what the compiler keeps of the library. */
