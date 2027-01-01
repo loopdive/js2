@@ -8,6 +8,7 @@
 import { isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
+import { isErased } from "../../shared/type-only-syntax.js";
 import type { EarlyErrorContext } from "./context.js";
 import { findInnermostNodeAtPosition, isFieldInitializer, isInYieldParamContext, isStrictMode } from "./predicates.js";
 
@@ -454,6 +455,8 @@ export function checkModuleItemPosition(ctx: EarlyErrorContext): void {
   const { sourceFile } = ctx;
   if (isWrapTestSource(sourceFile)) return;
   const walk = (node: ts.Node): void => {
+    // A declared namespace lists its exports as a module does.
+    if (isErased(node)) return;
     if (
       ts.isImportDeclaration(node) ||
       ts.isImportEqualsDeclaration(node) ||
