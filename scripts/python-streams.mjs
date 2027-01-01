@@ -323,9 +323,12 @@ export function pythonStreams(archive, linesOf) {
     dis: generated(
       source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
-    introspection: generated(
+    functools: generated(
+      source("WRAPPERS", extract(functools, "WRAPPER_ASSIGNMENTS = ", "########################")),
       source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
       source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
+    ),
+    introspection: generated(
       source(
         "SIGNAL_PY",
         checked(files, "signal.py", "0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a"),

@@ -19,7 +19,7 @@ import { Heap } from "./heap.js";
 import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
 import { Identities } from "./identity.js";
-import { hasClass, newObject, objectClass, scalarClass, typeClass } from "./objects.js";
+import { booleanClass, hasClass, newObject, objectClass, scalarClass, typeClass } from "./objects.js";
 import { descriptorBases, descriptorOf } from "./descriptors.js";
 import { complexClass } from "./complex.js";
 import { containerBase } from "./container-class.js";
@@ -28,6 +28,7 @@ import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
+import { requireIndex, ssize } from "./indices.js";
 import { runStatements } from "./statements.js";
 import {
   type Arguments,
@@ -225,9 +226,11 @@ export class Evaluator {
     const bases = new Map(descriptorBases(this));
     bases.set(this.type.builtin!, this.type);
     bases.set(this.tupleBase.builtin!, this.tupleBase);
+    const integerBase = scalarClass(this, "int");
     for (const base of [
       enumerateClass(this),
-      scalarClass(this, "int"),
+      integerBase,
+      booleanClass(this, integerBase),
       complexClass(this),
       scalarClass(this, "str"),
       scalarClass(this, "bytes"),
@@ -293,7 +296,16 @@ export class Evaluator {
       return hook && this.call(hook, { values, keywords: NO_KEYWORDS }, at);
     }
     const method = self.kind === "instance" ? self.type.find(name) : undefined;
-    return method && this.call(method, { values: [self, ...values], keywords: NO_KEYWORDS }, at);
+    if (!method) return;
+    const result = this.call(method, { values: [self, ...values], keywords: NO_KEYWORDS }, at);
+    // Python checks these slots when invoked implicitly, never on a direct method call.
+    if (name === "__bool__" && result.kind !== "bool" && !(result.kind === "dynamic" && result.type === "bool"))
+      return raise("TypeError", "__bool__ should return bool, returned " + typeName(result), at);
+    if (name !== "__len__") return result;
+    const n = requireIndex(this, result, at);
+    if (n.kind === "dynamic") return n;
+    const length = ssize(Number(n.value), at);
+    return length < 0 ? raise("ValueError", "__len__() should return >= 0", at) : int(length);
   }
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {

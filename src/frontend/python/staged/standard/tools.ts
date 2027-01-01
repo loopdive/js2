@@ -4,23 +4,12 @@ import { COPY_MODULE } from "../../../../stdlib/generated/python-collections.js"
 import { WEAKREF } from "./weakref.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
-import { CACHED_PROPERTY, ORDERING } from "../../../../stdlib/generated/python-introspection.js";
+import { CACHED_PROPERTY, ORDERING, WRAPPERS } from "../../../../stdlib/generated/python-functools.js";
 const FUNCTOOLS = `
 from types import GenericAlias
 ${CACHED_PROPERTY}
 ${ORDERING}
-def update_wrapper(wrapper, wrapped):
-    for name in ("__name__", "__qualname__"):
-        if hasattr(wrapped, name):
-            setattr(wrapper, name, getattr(wrapped, name))
-    wrapper.__wrapped__ = wrapped
-    return wrapper
-
-
-def wraps(wrapped):
-    return lambda wrapper: update_wrapper(wrapper, wrapped)
-
-
+${WRAPPERS}
 def lru_cache(maxsize=128, typed=False):
     if callable(maxsize):
         return lru_cache(128, typed)(maxsize)
