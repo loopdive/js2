@@ -3,7 +3,7 @@
 import { IrFunctionBuilder } from "../../../ir/builder.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
 import type { IrFunction, IrValueId } from "../../../ir/core/nodes.js";
-import type { NumberArrays } from "../../../ir/number-arrays.js";
+import type { NumberArrays } from "../../../ir/arrays/number-arrays.js";
 import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
 import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";

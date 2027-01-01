@@ -24,7 +24,7 @@ import type { IrProgramSourceInput } from "../prepared-program/program-source.js
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { arrayTypes } from "../dynamic/source-number-vectors.js";
 import { typedArrayVectors } from "../dynamic/typed-array-vectors.js";
-import type { NumberArrays } from "../number-arrays.js";
+import type { NumberArrays } from "../arrays/number-arrays.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { numberArraysOf } from "./number-arrays.js";
 import type { IrGlobalRef } from "../core/value-references.js";

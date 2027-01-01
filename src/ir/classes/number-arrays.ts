@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9872) The proven arrays of numbers (`proven-array-forms.ts`), for code that no JavaScript spells. */
-import type { NumberArrays } from "../number-arrays.js";
+import type { NumberArrays } from "../arrays/number-arrays.js";
 import { irVec } from "../core/types.js";
 import { VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import { CARRIER, ELEMENTS_SLOT, F64, I32, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";

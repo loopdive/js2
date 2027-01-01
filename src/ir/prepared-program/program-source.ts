@@ -74,7 +74,7 @@ import {
 import { makeIrIdentityModuleBindingResolver } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
-import type { NumberArrays } from "../number-arrays.js";
+import type { NumberArrays } from "../arrays/number-arrays.js";
 import type { IrType } from "../core/types.js";
 import { classifyIrFailure } from "../outcomes.js";
 import { type ProgramAbiDerivedUnitRecord, runtimeSupportUnit } from "../program/abi.js";

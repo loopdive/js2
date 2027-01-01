@@ -8,7 +8,7 @@ import type { IrFunctionBuilder } from "../../../ir/builder.js";
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { irVec } from "../../../ir/core/types.js";
 import { irVecOperationSymbol } from "../../../ir/core/vector-runtime.js";
-import type { NumberArrays } from "../../../ir/number-arrays.js";
+import type { NumberArrays } from "../../../ir/arrays/number-arrays.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { EXTERNREF, F64, I32, type ListType } from "../types.js";
 

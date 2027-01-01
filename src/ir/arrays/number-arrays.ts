@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9872) The arrays of JavaScript that hold nothing but numbers, for code that no JavaScript spells. */
-import type { IrFunctionBuilder } from "./builder.js";
-import type { IrValueId } from "./core/nodes.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import type { IrValueId } from "../core/nodes.js";
 
 export interface NumberArrays {
   /**

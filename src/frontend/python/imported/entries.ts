@@ -4,7 +4,7 @@
  * JavaScript calls and that has its body in IR. `facade.ts` uses them, `join.ts` gives them their bodies.
  */
 import type { IrValueId } from "../../../ir/core/nodes.js";
-import type { NumberArrays } from "../../../ir/number-arrays.js";
+import type { NumberArrays } from "../../../ir/arrays/number-arrays.js";
 import { adoptedNumbers, sharedNumbers } from "./shared-lists.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { HOLDER, type InstanceType } from "../classes.js";

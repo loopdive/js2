@@ -14,7 +14,7 @@ area: ir
 language_feature: python
 goal: ir-full-coverage
 sprint: current
-# The interface between JavaScript's arrays and Python (src/ir/number-arrays.ts) is new; the rest of it is offset.
+# The interface between JavaScript's arrays and Python (src/ir/arrays/number-arrays.ts) is new; the rest of it is offset.
 layer-budget-allow-middle:
   count: 1
   reason: "2027-01-01: the neutral interface for arrays of numbers needs 9 lines, 8 are taken out of the two files beside it"
@@ -30,7 +30,7 @@ Python, C, the IR and each front end become packages of their own (project-lead 
 ## Implementation Plan
 
 - **Kernels.** The class that compiles C texts to functions for Python moves to the driver (`src/compiler/python-kernels.ts`). Python keeps what it needs of it as a type (`staged/kernel-code.ts`) and gets the compiler as an argument, as `imported/join.ts` does already.
-- **Arrays of numbers.** The program gives Python an object with the two operations (`src/ir/number-arrays.ts`) in place of the shape of the arrays. Only the JavaScript side knows that shape. The parameter for the type of the result goes, which was always the same.
+- **Arrays of numbers.** The program gives Python an object with the two operations (`src/ir/arrays/number-arrays.ts`) in place of the shape of the arrays. Only the JavaScript side knows that shape. The parameter for the type of the result goes, which was always the same.
 - No other code changes.
 
 Acceptance: no value import from `src/frontend/python` onto another front end or `src/ir/classes`; programs compile to the same bytes.

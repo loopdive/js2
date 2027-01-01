@@ -5,7 +5,7 @@
  * what is numbered instead has another `$` there.
  */
 import { type InstanceType, isInstance } from "../classes.js";
-import type { NumberArrays } from "../../../ir/number-arrays.js";
+import type { NumberArrays } from "../../../ir/arrays/number-arrays.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
