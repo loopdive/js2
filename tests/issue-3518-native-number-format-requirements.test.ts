@@ -59,6 +59,8 @@ function actual() {
       policy,
       promiseDelayProjection: "standalone-native",
       asyncFamilyProjection: "standalone-native",
+      // These tests are about the formatter: no proof of the arrays, which only an optimizing build looks for.
+      prefer: "quick-build",
     }),
   );
   assertPreparedIrProgram(program);
@@ -242,9 +244,9 @@ describe("complete prepared formatter demand joins", () => {
       expect(formatter.scratch.declaration).toBe(layout.declarations[0]);
       expect(formatter.input.stringKey).toBe(layout.key);
       expect(formatter.input.integerBeforeScratch).toBe(utf8);
-      expect(formatter.declarations).toHaveLength(18);
+      expect(formatter.declarations).toHaveLength(19);
       expect(formatter.declarations.filter((row) => row.space === "function")).toHaveLength(13);
-      expect(formatter.declarations.filter((row) => row.space === "global")).toHaveLength(3);
+      expect(formatter.declarations.filter((row) => row.space === "global")).toHaveLength(4);
       expect(formatter.declarations.filter((row) => row.space === "type")).toHaveLength(2);
       expect(formatter.declarations).toEqual(declareNativeNumberFormatResources(formatter.input).declarations);
       expect(formatter.reservationSteps).toEqual(declareNativeNumberFormatResources(formatter.input).reservationSteps);

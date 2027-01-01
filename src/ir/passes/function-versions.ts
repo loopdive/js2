@@ -2,6 +2,7 @@
 /** The parts of a function that has a version for guessed kinds of its parameters (#9569): see `guess-parameters.ts`. */
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { blockUses } from "../analysis/function-uses.js";
 import type { GuessedKind, ParameterGuesses } from "../analysis/parameter-guesses.js";
 import { preparedEntryReceiver } from "../analysis/prepared-field-regions.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -10,8 +11,6 @@ import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import {
   asBlockId,
-  collectTerminatorUses,
-  collectUses,
   mapTerminatorUses,
   type IrBlock,
   type IrFunction,
@@ -106,7 +105,7 @@ export function versionOf(fn: IrFunction, guesses: ParameterGuesses, forwarded =
   const blocks = [{ ...entry!, instrs: entry!.instrs.filter(({ kind }) => kind !== "closure.cap") }, ...others];
   // Once an immutable recursive capture is gone, both versions can take
   // the existing environment as a normal typed argument.
-  const argumentStart = blocks.some((block) => usesValue(block, self)) ? 0 : 1;
+  const argumentStart = blocks.some((block) => blockUses(block, (id) => id === self)) ? 0 : 1;
   if (!argumentStart && !forwarded) return undefined;
   const captured = captures.map(
     ({ result, resultType, index }): IrParam => ({ value: result!, type: resultType!, name: `capture${index}` }),
@@ -121,10 +120,6 @@ export function versionOf(fn: IrFunction, guesses: ParameterGuesses, forwarded =
     general,
   };
 }
-
-const usesValue = (block: IrBlock, value: IrValueId): boolean =>
-  collectTerminatorUses(block).includes(value) ||
-  block.instrs.some((instr) => collectUses(instr, { deep: true }).includes(value));
 
 export const refTo = ({ name }: IrFunction, { id }: IrDerivedUnitProvenance, version: VersionName) =>
   irUnitFuncRef({ unitId: id, name: `${name}$${version}` });

@@ -9,6 +9,7 @@ import type { NeutralInstr } from "../model/neutral-instructions.js";
 import { targetOf } from "./call-targets.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { stackEffects } from "./stack-effect.js";
+import { lookAtBody } from "./stored-body.js";
 import { physicalFunctionType } from "./validate-module.js";
 
 /** The return address and the registers that an engine saves. */
@@ -33,10 +34,11 @@ export function frameSizes(program: PhysicalModuleStorage<NeutralInstr>): readon
     }
     return most;
   };
-  return program.functions.map(({ typeIdx, locals, body }) => {
+  return program.functions.map((fn) => {
+    const { typeIdx, locals } = fn;
     const all = [...physicalFunctionType(program, typeIdx).params, ...locals.map(({ type }) => type)];
     const objects = all.filter(({ kind }) => !NUMBERS.has(kind)).length;
     // The second compiler keeps some objects twice: as they came, and as what a test of their type made of them.
-    return FRAME + WORD * (all.length + kept(body, 0)) + (WORD / 2) * objects;
+    return FRAME + WORD * (all.length + kept(lookAtBody(fn), 0)) + (WORD / 2) * objects;
   });
 }

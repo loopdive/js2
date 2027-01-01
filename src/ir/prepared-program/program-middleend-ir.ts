@@ -43,6 +43,7 @@ import { mathToOperators } from "../passes/math-operators.js";
 import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { widenIntegers } from "../passes/widen-integers.js";
+import { deferEnvironments } from "../passes/defer-environments.js";
 import { divideLoops } from "../passes/divide-loops.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
@@ -179,6 +180,12 @@ export function optimizePreparedIrProgramIr(
       input.wholeRuntime ? undefined : entries,
     );
   else optimize(functions);
+  // Sharing and specialization must see declarations at entry until layouts have settled.
+  if (standalone)
+    replaceEach(functions, (fn) => {
+      const placed = deferEnvironments(fn);
+      return placed === fn ? fn : passes.validate(placed);
+    });
   return finishOptimization(
     { ...input, derivedUnits: derived.records },
     { ...input.ir, functions },
