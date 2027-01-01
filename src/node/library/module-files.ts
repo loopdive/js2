@@ -10,6 +10,8 @@ import {
   type ProjectModuleResolutions,
   stripMultiFileExtension,
 } from "../../checker/multi-file-paths.js";
+import { applyEdits, type TextEdit } from "../../shared/written-over-source.js";
+import { visitImportCalls } from "../../shared/import-calls.js";
 import { ts } from "../../ts-api.js";
 import { commandProcess, usesProcess } from "./command-process.js";
 import { readsOfGlobalObject } from "./global-object.js";
@@ -135,12 +137,16 @@ function nodeImports(
     resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
+  const builtin = (specifier: string) =>
+    answered(specifier)
+      ? undefined
+      : shippedModule(specifier, options.provided !== undefined, options.privateFs, options.isForNode);
   let uses: ModuleUses | undefined;
   const imports = source.statements.flatMap((statement): NodeImport[] => {
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
-    if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text, options.provided !== undefined, options.privateFs, options.isForNode);
+    if (!specifier || !ts.isStringLiteral(specifier)) return [];
+    const id = builtin(specifier.text);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -158,6 +164,14 @@ function nodeImports(
       },
     ];
   });
+  // A dynamic request takes the complete namespace. Keep the edge lazy
+  // and give it the very same resolution as a static namespace import.
+  if (options.isForNode && options.provided)
+    visitImportCalls(source, ({ arguments: [place] }) => {
+      if (!place || !ts.isStringLiteral(place)) return;
+      const id = builtin(place.text);
+      if (id) imports.push({ source, place, id, members: "all", names: [], whole: true, typeOnly: false });
+    });
   if (!hasNodeGlobals(options)) return imports;
   const ofGlobalObject = readsOfGlobalObject(
     source,
@@ -244,7 +258,7 @@ function moduleText(id: string, { names, whole, typeOnly, ofGlobalObject }: Take
     `const nodeModule = /** @type {Module} */ (${typeOnly ? "{}" : `load(${JSON.stringify(id)})`});`,
     "export default nodeModule;",
     ...[...ofGlobalObject].map(definedGlobal),
-    ...(names.has(LOADER_EXPORT) ? [`export const ${LOADER_EXPORT} = () => nodeModule;`] : []),
+    ...(!whole && names.has(LOADER_EXPORT) ? [`export const ${LOADER_EXPORT} = () => nodeModule;`] : []),
     // A namespace reads every member, also one that the program names nowhere and whose module it therefore lacks.
     ...(whole ? ["const memberOf = (name) => { try { return nodeModule[name]; } catch { return undefined; } };"] : []),
     ...members.flatMap(([name, value], index) => [
@@ -330,16 +344,31 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   // A script of `vm` has a realm of its own, and a compiled library's cannot be made twice.
   const fitsLibrary = !objectURLs && !fetchHttp && !mayReplaceDate && vm.text === undefined;
   const compiled = fitsLibrary && beyond.some(({ typeOnly }) => !typeOnly) ? options.compiledLibrary?.() : undefined;
-  for (const { file, place, id, ...taking } of compiled ? exposed : beyond) {
-    take(id, taking);
+  const selected = compiled ? exposed : beyond;
+  for (const taking of selected) take(taking.id, taking);
+  // A require binding is private. When the namespace escapes, keep its
+  // loader in a separate module that returns the same default object.
+  const edits = new Map<string, TextEdit[]>();
+  for (const { file, place, id, names } of selected) {
+    const target = moduleFile(id);
     if (typeof place === "string") {
-      append(file, place, moduleFile(id));
+      append(file, place, target);
       continue;
     }
-    const start = place.end - place.text.length - 1;
-    files[file] = files[file]!.slice(0, start) + withoutScheme(place.text) + program.files[file]!.slice(place.end - 1);
-    resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
+    const separate = names.includes(LOADER_EXPORT) && taken.get(id)!.whole;
+    const key = separate ? moduleFile("require/" + id) : withoutScheme(place.text);
+    if (separate) {
+      files[key] = `import value from ${JSON.stringify(target)};\nexport const ${LOADER_EXPORT} = () => value;\n`;
+      resolutions[key] = { [target]: target };
+    }
+    if (key !== place.text) {
+      const changes = edits.get(file) ?? [];
+      changes.push({ pos: place.getStart() + 1, end: place.end - 1, text: key });
+      edits.set(file, changes);
+    }
+    resolutions[file] = { ...resolutions[file], [key]: separate ? key : target };
   }
+  for (const [file, changes] of edits) files[file] = applyEdits(files[file]!, changes);
   if (objectURLs) {
     // Both URL constructors and fetch must see the same Blob handles.
     const members = new Set(["Blob", "File", "resolveObjectURL"]);

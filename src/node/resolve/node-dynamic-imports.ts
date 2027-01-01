@@ -1,51 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ModuleResolver } from "../../resolve.js";
 import { posix } from "node:path";
-import { requestGuard } from "../commonjs/cjs-computed-require.js";
 import { requestValues, type RequestContext } from "../commonjs/cjs-request-values.js";
 import { importTarget, type LocalTarget } from "./node-import-target.js";
 import { applyEdits, freshName, replacement, type TextEdit } from "../commonjs/cjs-module-loader.js";
 import { getDefaultEnvironment } from "../../env.js";
-import { importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { mayCallImport, visitImportCalls } from "../../shared/import-calls.js";
 import { ts } from "../../ts-api.js";
-import { parseModule } from "../../resolve/module-specifiers.js";
+import { importSpecifier, parseModule } from "../../resolve/module-specifiers.js";
 import type { projectGuestPaths } from "../../resolve/keyed-project-graph.js";
-import { errorCodeSource, staticDependencies, type StaticFiles } from "./package-errors.js";
+import { importHelpers } from "./node-import-helpers.js";
+export { importFailureSource } from "./node-import-helpers.js";
+import { staticDependencies, type StaticFiles } from "./package-errors.js";
 
+type Target = LocalTarget | { builtin: string };
 type Rejection = Exclude<LocalTarget, { file: string }>;
 export type LinkFailures = ReadonlyMap<string, Rejection>;
 type Paths = ReturnType<typeof projectGuestPaths>;
-// Keep constructors outside the importing scope. Each call creates its
-// own rejection, after evaluating the options and reading its attributes.
-export function importFailureSource(data = false) {
-  const construct = data
-    ? `if (code === "SyntaxError") throw new SyntaxError(message);
-  const error = code === "ERR_UNKNOWN_MODULE_FORMAT" ? new RangeError(message) :
-    code === "ERR_INVALID_URL" || url === null ? new TypeError(message) : new Error(message);
-  if (code === "ERR_INVALID_URL") error.input = url;
-  else if (url) error.url = url;`
-    : `const error = url === null ? new TypeError(message) : new Error(message);`;
-  return `function object(value) {
-  return typeof value === "function" || (value !== null && typeof value === "object");
-}
-export async function rejectImport(message, code, url, options) {
-  if (options !== undefined) {
-    if (!object(options)) throw new TypeError("The second argument to import() must be an object");
-    const attrs = options.with;
-    if (attrs !== undefined) {
-      if (!object(attrs)) throw new TypeError("The 'with' option must be an object");
-      for (const key of Object.keys(attrs))
-        if (typeof attrs[key] !== "string") throw new TypeError("Import attribute value must be a string");
-    }
-  }
-  await undefined;
-  ${construct}
-  ${errorCodeSource}
-  ${data ? "" : "if (url) error.url = url;"}
-  throw error;
-}`;
-}
-
 export function rejectionArguments(target: Exclude<LocalTarget, { file: string }>): string {
   return [target.message, target.code, target.url].map((s) => JSON.stringify(s)).join(",");
 }
@@ -56,20 +27,26 @@ export class NodeDynamicImports {
   private readonly targets = new Map<string, Map<string, string>>();
   private readonly helpers = new Map<string, { id: string; names: Map<string, string> }>();
   private context?: RequestContext;
+  hasBuiltinOptions = false;
   private readonly unresolved = new Map<string, Rejection>();
   constructor(
     private readonly root: () => string,
     private readonly paths: Paths,
     private readonly requests: () => RequestContext,
     private readonly packageFile: ModuleResolver["dynamicPackage"],
-    private readonly evalFile?: string,
-    private readonly failures?: LinkFailures,
+    private readonly options: {
+      supplied(id: string): boolean;
+      trace?: boolean;
+      attributes?: boolean;
+      evalFile?: string;
+      failures?: LinkFailures;
+    },
   ) {}
 
   private requestContext() {
     if (this.context) return this.context;
     const context = this.requests();
-    const entry = this.evalFile;
+    const entry = this.options.evalFile;
     const cwd = entry ? posix.dirname(context.filename(entry)!) : "/";
     return (this.context = {
       ...context,
@@ -80,7 +57,22 @@ export class NodeDynamicImports {
   }
 
   needsScan(text: string) {
-    return /\bimport\s*[(\/]/.test(text);
+    return mayCallImport(text) || (this.options.attributes === true && /\b(import|export)\b/.test(text));
+  }
+
+  // Only projects with builtin import options need to remember which
+  // untyped ES jobs already exist. A require alone never creates one.
+  private markStaticImports(source: ts.SourceFile, helpers: Map<string, string>, edits: TextEdit[]) {
+    const known = freshName(source, "__node_loaded");
+    const marks = [];
+    for (const statement of source.statements) {
+      const id = importSpecifier(statement);
+      if (id && this.options.supplied(id)) marks.push(known + "(" + JSON.stringify(id) + ");");
+    }
+    if (!marks.length) return;
+    helpers.set("markBuiltin", known);
+    const start = source.statements[0]!.getStart();
+    edits.push({ start, end: start, text: marks.join("") });
   }
 
   prepare(source: ts.SourceFile) {
@@ -88,14 +80,19 @@ export class NodeDynamicImports {
     if (!/\.[cm]?js$/.test(file) || !this.needsScan(source.text)) return source;
     const owner = this.paths(file);
     if (!owner) return source;
-    const parent = file === this.evalFile ? owner.filename.slice(0, -4) : owner.filename;
+    const parent = file === this.options.evalFile ? owner.filename.slice(0, -4) : owner.filename;
     const edits: TextEdit[] = [];
     const targets = new Map<string, string>();
     const name = freshName(source, "__node_import");
     const stop = freshName(source, "__node_unlinked");
+    const trace = freshName(source, "__node_trace");
+    const builtin = freshName(source, "__node_builtin");
+    const parentURL = this.options.trace && getDefaultEnvironment().url?.pathToFileURL(parent, { windows: false }).href;
     const helpers = new Map<string, string>();
-    const plan = (id: string, resolved: LocalTarget) => {
-      const target = ("file" in resolved && this.failures?.get(resolved.file)) || resolved;
+    if (this.options.attributes) this.markStaticImports(source, helpers, edits);
+    const plan = (id: string, resolved: Target) => {
+      if ("builtin" in resolved) return { callee: "import", args: JSON.stringify(resolved.builtin) };
+      const target = ("file" in resolved && this.options.failures?.get(resolved.file)) || resolved;
       if ("file" in target) {
         const key = name + ":" + id;
         targets.set(key, target.file);
@@ -108,22 +105,24 @@ export class NodeDynamicImports {
     const rewrite = (call: ts.CallExpression) => {
       const arg = call.arguments[0];
       if (!arg || call.arguments.length > 2 || call.arguments.some(ts.isSpreadElement)) return;
-      const probe = (id: string) => importTarget(this.root(), owner, parent, arg, id, this.packageFile, this.paths);
-      if (ts.isStringLiteralLike(arg)) {
-        const target = probe(arg.text);
-        if (!target) return;
-        const { callee, args } = plan(arg.text, target);
-        if (callee !== "import") edits.push(replacement(call.expression, callee));
-        edits.push(replacement(arg, args));
-        return;
-      }
-
-      const ids = requestValues(arg, this.requestContext());
+      const probe = (id: string): Target | undefined =>
+        this.options.supplied(id)
+          ? { builtin: id }
+          : importTarget(this.root(), owner, parent, arg, id, this.packageFile, this.paths);
+      const literal = ts.isStringLiteralLike(arg);
+      const ids = literal ? [arg.text] : requestValues(arg, this.requestContext());
       if (!ids) return;
-      const choices = new Map<string, LocalTarget>();
+      const choices = new Map<string, Target>();
       for (const id of ids) {
         const target = probe(id);
         if (!target) return;
+        if ("builtin" in target && call.arguments.length === 2) this.hasBuiltinOptions = true;
+        if (literal && !parentURL && (!this.options.attributes || !("builtin" in target))) {
+          const { callee, args } = plan(id, target);
+          if (callee !== "import") edits.push(replacement(call.expression, callee));
+          edits.push(replacement(arg, args));
+          return;
+        }
         choices.set(id, target);
       }
 
@@ -133,7 +132,17 @@ export class NodeDynamicImports {
       const branches = [];
       for (const [id, target] of choices) {
         const { callee, args } = plan(id, target);
-        branches.push(`if (id === ${JSON.stringify(id)}) return ${callee}(${args}${options});`);
+        let load = `${callee}(${args}${options})`;
+        if (parentURL) helpers.set("traceImport", trace);
+        if (this.options.attributes && "builtin" in target) {
+          helpers.set("importBuiltin", builtin);
+          load = `${builtin}(id, ${options ? "options" : "void 0"}, () => import(${args})${parentURL ? ", " + JSON.stringify(parentURL) : ""})`;
+        } else if (parentURL) load = `${trace}(id, ${JSON.stringify(parentURL)}, () => ${load})`;
+        if (literal) {
+          edits.push(replacement(call.expression, `((id${options}) => ${load})`));
+          return;
+        }
+        branches.push(`if (id === ${JSON.stringify(id)}) return ${load};`);
       }
       helpers.set("unlinked", stop);
       edits.push(
@@ -148,11 +157,7 @@ export class NodeDynamicImports {
         ),
       );
     };
-    const visit = (node: ts.Node): void => {
-      if (isImportExpression(node) && importPhase(node) === "evaluation") rewrite(node);
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
+    visitImportCalls(source, rewrite);
     if (helpers.size) this.helpers.set(file, { id: name + ":error", names: helpers });
     if (targets.size) this.targets.set(file, targets);
     return edits.length ? parseModule(file, applyEdits(source.text, edits)) : source;
@@ -183,11 +188,11 @@ export class NodeDynamicImports {
     const roots = new Set<string>();
     for (const targets of this.targets.values()) for (const file of targets.values()) roots.add(file);
     for (const root of roots) {
-      if (this.failures?.has(root)) continue;
+      if (this.options.failures?.has(root)) continue;
       for (const file of staticDependencies(root, files)) {
         const error = this.unresolved.get(file);
         if (!error) continue;
-        (next ??= new Map(this.failures)).set(root, error);
+        (next ??= new Map(this.options.failures)).set(root, error);
         break;
       }
     }
@@ -225,11 +230,6 @@ export class NodeDynamicImports {
       owner.imports.set(id, helper);
       files.set(file, files.get(file)! + "\nimport {" + bindings.join(",") + "} from " + JSON.stringify(id) + ";\n");
     }
-    if (needed.size)
-      files.set(
-        helper,
-        (needed.has("rejectImport") ? importFailureSource() : "") +
-          (needed.has("unlinked") ? requestGuard("import") : ""),
-      );
+    if (needed.size) files.set(helper, importHelpers(needed));
   }
 }

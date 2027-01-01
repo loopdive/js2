@@ -124,6 +124,7 @@ interface ProgramKind extends CommandKind {
   readonly linkFailures?: LinkFailures;
   readonly guestLoader?: ReturnType<typeof import("../resolve/guest-commonjs.js").guestCommonJs>;
   readonly traceRequests?: boolean;
+  readonly builtinAttributes?: boolean;
   readonly evalEntry?: { file: string; text: string };
   readonly previous?: PreviousImports;
   readonly current?: PreviousImports;
@@ -171,8 +172,13 @@ class CjsLoaderGraph {
           this.guestPaths,
           () => this.linker().context,
           (id, file) => (this.supplied(id) ? undefined : resolver.dynamicPackage(id, file)),
-          kind.evalEntry?.file,
-          kind.linkFailures,
+          {
+            supplied: (id) => this.supplied(id),
+            trace: kind.traceRequests,
+            attributes: kind.builtinAttributes,
+            evalFile: kind.evalEntry?.file,
+            failures: kind.linkFailures,
+          },
         );
       }
     }
@@ -210,7 +216,9 @@ class CjsLoaderGraph {
       consumers?.size === this.visited.size ? consumers : new ModuleConsumers(this.visited),
     );
     const linkFailures = this.dynamicImports?.linkFailures(this.visited);
-    const relink = importChoices || linkFailures || this.relinkEntry;
+    const builtinAttributes = this.kind.builtinAttributes || this.dynamicImports?.hasBuiltinOptions;
+    const relink =
+      importChoices || linkFailures || this.relinkEntry || (builtinAttributes && !this.kind.builtinAttributes);
     if (!relink && !this.observesCache && this.visited.has(entry)) this.emitCommonJs(entry, withPaths);
     // Options such as { paths } can expose the first map failure during
     // wrapper emission. Reuse the memoized answers to link all wrappers consistently.
@@ -246,6 +254,7 @@ class CjsLoaderGraph {
         {
           ...kind,
           traceRequests,
+          builtinAttributes,
           importChoices: importChoices ?? kind.importChoices,
           linkFailures: linkFailures ?? kind.linkFailures,
         },

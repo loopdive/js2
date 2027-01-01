@@ -22,3 +22,17 @@ export const isImportExpression = (node: ts.Node): node is ImportCall =>
   ts.isCallExpression(node) && calleePhase(node.expression) !== undefined;
 
 export const importPhase = ({ expression }: ImportCall): ImportPhase => calleePhase(expression)!;
+
+/** A quick rejection for files with only static imports. Comments can
+ * separate the keyword from the arguments. */
+export const mayCallImport = (text: string) => /\bimport\s*[(\/]/.test(text);
+
+/** Only ordinary evaluation requests. Visit nested arguments in the caller too. */
+export function visitImportCalls(source: ts.SourceFile, onCall: (call: ImportCall) => void): void {
+  if (!mayCallImport(source.text)) return;
+  const visit = (node: ts.Node): void => {
+    if (isImportExpression(node) && importPhase(node) === "evaluation") onCall(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+}
