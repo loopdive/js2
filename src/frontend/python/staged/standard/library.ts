@@ -34,7 +34,7 @@ import { pythonFiles, pythonLibrary } from "../../../../stdlib/generated/python-
 import type { SourceFile } from "../program.js";
 import type { StagedLibrary } from "../libraries.js";
 import { ARRAY, ENUM } from "./pattern-types.js";
-import { COLLECTIONS } from "./collections.js";
+import { COLLECTIONS, PUBLIC_ABC } from "./collections.js";
 import { IMPORTLIB, SYSCONFIG, WASI_BUILD } from "../../../../stdlib/generated/python-platform.js";
 import {
   LOGGING,
@@ -90,6 +90,7 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_winapi",
   "fcntl",
   "_posixsubprocess",
+  "_asyncio",
   "_bisect",
   "_heapq",
   "_pickle",
@@ -257,10 +258,7 @@ export const STANDARD: StagedLibrary = {
     ["collections", COLLECTIONS],
     ["enum", ENUM],
     ["colorsys", pythonLibrary("colorsys")!],
-    [
-      "collections.abc",
-      "from _collections_abc import Iterable, Iterator, Callable, Mapping, MutableMapping, Sequence, MutableSequence\n",
-    ],
+    ["collections.abc", PUBLIC_ABC],
     ["errno", ERRNO],
     ["_signal", SIGNAL],
     ["time", TIME],

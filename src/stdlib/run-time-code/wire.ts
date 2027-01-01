@@ -76,3 +76,5 @@ export const RUN_IN_FUNCTION = 17;
 export const RUN_JOBS = 18;
 /** The engine asks this one. */
 export const RANDOM = 19;
+/** `(writable, get, set, …names)`, after the start of a program that is a script. */
+export const SCRIPT_SCOPE = 20;
