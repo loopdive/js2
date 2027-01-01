@@ -19,6 +19,8 @@ import {
   takesNamespace,
   type ModuleStatement,
 } from "../../../src/node/library/module-statements.ts";
+import { importFailureSource, rejectionArguments } from "../../../src/node/resolve/node-dynamic-imports.ts";
+import type { LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { typedModuleName } from "../../../src/shared/contracts/typed-module.ts";
 import { isImportMeta } from "../../../src/shared/new-target-reads.ts";
 import { ts } from "../../../src/ts-api.ts";
@@ -109,7 +111,7 @@ function builtinNames(library: NodeLibrary, id: string, requests: readonly Modul
   return names.filter((name) => wanted.has(name));
 }
 
-export type DynamicLinks = Map<ts.CallExpression, Map<string, string>>;
+export type DynamicLinks = Map<ts.CallExpression, Map<string, LocalTarget>>;
 
 function importFunction(fn: string, cases: string[], exported: boolean, options: string) {
   return `${exported ? "export " : ""}function ${fn}(value${options}) {
@@ -126,39 +128,46 @@ function importFunction(fn: string, cases: string[], exported: boolean, options:
 function importSites(
   sites: DynamicLinks,
   graph: RequireGraph,
-  keyOf: (file: string) => string | undefined,
+  modules: ReadonlyMap<string, string>,
+  keyOf: (file: string) => string,
   resolutions: ProjectModuleResolutions,
 ) {
   const links = resolutions[START]!;
   type Caller = { source: ts.SourceFile; changes: TextEdit[]; helpers: string[] };
   const callers = new Map<string, Caller>();
   const functions: string[] = [];
+  let rejects = false;
   for (const [call, targets] of sites) {
     const source = call.getSourceFile();
     const fileName = source.fileName;
     const site: Caller = callers.get(fileName) ?? { source, changes: [], helpers: [] };
     callers.set(fileName, site);
     const { changes, helpers } = site;
-    const caller = keyOf(fileName);
+    const caller = modules.get(fileName);
     const local = caller ? resolutions[caller] : undefined;
     const argument = call.arguments[0]!;
     // Even a literal import needs the original caller's base outside the module.
     const literal = ts.isStringLiteralLike(argument) && !graph.get(fileName)?.separateBody;
-    if (literal && local) {
-      // No rewrite needed. Static imports of the same URL use this map too.
-      for (const [name, file] of targets) local[name] = keyOf(file)!;
-      continue;
-    }
     const cases: string[] = [];
     const options = call.arguments.length === 2 ? ", options" : "";
-    for (const [name, file] of targets) {
-      const key = keyOf(file)!;
+    for (const [name, target] of targets) {
+      const match = `if (name === ${JSON.stringify(name)}) return `;
+      if ("code" in target) {
+        rejects = true;
+        cases.push(`${match}rejectImport(${rejectionArguments(target)}${options});`);
+        continue;
+      }
+      const key = keyOf(target.file);
+      if (literal && local) {
+        local[name] = key;
+        continue;
+      }
       links[key] = key;
       const request = JSON.stringify(key);
       if (literal) changes.push(replacement(argument, request));
-      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${request}${options});`);
+      else cases.push(`${match}import(${request}${options});`);
     }
-    if (literal) continue;
+    if (!cases.length) continue;
     // Replace just the keyword. Evaluation stays at the call site and ToString failures reject.
     const fn = freshName(source, "__node_import_" + functions.length);
     changes.push(replacement(call.expression, fn));
@@ -172,8 +181,9 @@ function importSites(
   }
   const wrappers = new Map<string, string>();
   for (const [file, { source, changes, helpers }] of callers)
-    if (!keyOf(file))
+    if (!modules.has(file))
       wrappers.set(file, fileWrapper(applyEdits(source.text, changes), !!graph.get(file)?.separateBody, helpers));
+  if (rejects) functions.push(importFailureSource);
   return { callers, wrappers, helpers: functions.join("\n") };
 }
 
@@ -187,24 +197,34 @@ export function modulesOnNodeLibrary(
   dynamic: DynamicLinks = new Map(),
 ) {
   const modules = new Map([...imports.keys()].map((file, i) => [file, `./es${i}.mjs`]));
-  // Keep the JSON factory in the CommonJS file table. Every URL spelling
-  // reaches one typed namespace and evaluation reads the same cached value.
+  // Static and dynamic requests share a facade. Only declarations can
+  // make a CommonJS record part of the eager module graph.
+  const facades = new Map<string, { key: string; builtin: boolean; requests: ModuleStatement[] }>();
+  function facade(id: string, builtin: boolean, declaration?: ModuleStatement) {
+    let entry = facades.get(id);
+    if (!entry) {
+      entry = { key: `./imports${facades.size}.js`, builtin, requests: [] };
+      facades.set(id, entry);
+    }
+    if (declaration) entry.requests.push(declaration);
+    return entry.key;
+  }
+  // The CommonJS JSON factory runs only when the typed namespace evaluates.
   const json = new Map<string, string>();
-  function keyOf(file: string) {
-    if (!file.endsWith(".json")) return modules.get(file);
+  function keyOf(file: string, declaration?: ModuleStatement) {
+    if (!file.endsWith(".json")) return modules.get(file) ?? facade(file, false, declaration);
     if (!json.has(file)) json.set(file, typedModuleName(`./data${json.size}`, "json"));
-    return json.get(file);
+    return json.get(file)!;
   }
   const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
   for (const key of modules.values()) projectResolutions[key] = Object.create(null);
-  const { callers, wrappers, helpers } = importSites(dynamic, graph, keyOf, projectResolutions);
+  const { callers, wrappers, helpers } = importSites(dynamic, graph, modules, keyOf, projectResolutions);
   const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
   const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
     [START]: `${helpers}\nexport const runtime = ${start}`,
     [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
-  const facades = new Map<string, { key: string; builtin: boolean; requests: ModuleStatement[] }>();
   for (const [file, requests] of imports) {
     const key = modules.get(file)!;
     const caller = callers.get(file);
@@ -212,18 +232,8 @@ export function modulesOnNodeLibrary(
     files[key] = moduleSource(source, main, caller?.changes);
     const links = projectResolutions[key]!;
     for (const { declaration, target } of requests) {
-      const name = specifierOf(declaration);
-      const key = "file" in target && keyOf(target.file);
-      if (key) {
-        links[name] = key;
-        continue;
-      }
-      const builtin = "builtin" in target;
-      const id = builtin ? target.builtin : target.file;
-      const facade = facades.get(id) ?? { key: `./imports${facades.size}.js`, builtin, requests: [] };
-      facade.requests.push(declaration);
-      facades.set(id, facade);
-      links[name] = facade.key;
+      links[specifierOf(declaration)] =
+        "file" in target ? keyOf(target.file, declaration) : facade(target.builtin, true, declaration);
     }
   }
   for (const [file, key] of json) files[key] = NODE + `export default runtime.commonJS(${JSON.stringify(file)});`;

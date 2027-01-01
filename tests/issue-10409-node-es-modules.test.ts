@@ -102,16 +102,32 @@ describe("ES module resolution", () => {
       "import data from './a.json';",
       "import data from './a.json' with {type:'text'};",
       "import data from './a.json' assert {type:'json'};",
-      "import('./a.json')",
       "import('./a.json', {with:{type:'json', extra:'value'}})",
       "import('./a.json', {with:{get type(){return 'json'}}})",
       "import('./a.json', options)",
       "import('./a.json?query', {with:{type:'json'}})",
-      "import('./values.mjs', {with:{type:'json'}})",
     ]) {
       const bad = graph("import 'node:path';" + code);
       expect([...bad.unverified, ...bad.missingModules], code).not.toEqual([]);
     }
+  });
+
+  it("resolves CommonJS imports once and leaves wrong attributes out of the eager graph", () => {
+    const linked = graph(`
+      import c from "./entry.cjs";
+      import("./%65ntry.cjs");
+      import("./a.json");
+      import("./sloppy.cjs", { with: { type: "json" } });
+      import("./values.mjs", { with: { type: "json" } });
+    `);
+    expect(linked.unverified).toEqual([]);
+    expect(linked.sources).toEqual([join(root, "test/main.mjs"), join(root, "test/entry.cjs")]);
+    const { files, projectResolutions } = linked.modules!.onLibrary();
+    const links = Object.values(projectResolutions).find((row) => row["./entry.cjs"])!;
+    expect(links["./%65ntry.cjs"]).toBe(links["./entry.cjs"]);
+    expect(files[links["./entry.cjs"]!]).toContain("module.exports");
+    expect(files["./start.js"]).toContain("ERR_IMPORT_ATTRIBUTE_MISSING");
+    expect(files["./start.js"]).toContain("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE");
   });
 
   it("bounds file URLs to the checkout and keeps unsupported imports visible", () => {
@@ -123,9 +139,8 @@ describe("ES module resolution", () => {
     const supported = load("import(toURL(__dirname + '/values.mjs'));");
     expect(supported.sources).toContain(join(root, "test/values.mjs"));
     for (const code of [
-      "import('./entry.cjs')",
+      "import('./entry.cjs', options)",
       "import('./values.mjs?x')",
-      "import('./values.mjs', {with:{type:'json'}})",
       "import(globalThis.path)",
       "function f(toURL){ import(toURL(__dirname + '/values.mjs')); }",
       "import(toURL(__dirname + '/values.mjs', {windows: true}))",
@@ -165,9 +180,8 @@ describe("ES module resolution", () => {
   it("keeps unresolved dynamic imports, unbound names and unknown metadata visible", () => {
     for (const code of [
       "if (true) import(globalThis.name)",
+      "import('./values.cjs', {with:{type:'unknown'}})",
       "import('./values.mjs?query')",
-      "import('./values.mjs', {with: {type:'json'}})",
-      "import('./values.cjs')",
       "import(flag ? './values.mjs' : './absent.mjs')",
       "typeof require",
       "import.meta.resolve('path')",
@@ -250,6 +264,59 @@ describe("ES entry on the same compiled Node library", () => {
       const lazy = await import(source, {with:{type:"json"}});
       if (lazy.default.n !== 2 || lazy.default !== require("./later.json")) throw Error("wrong lazy value");
       if (await require("./json.cjs")() !== lazy) throw Error("wrong CJS import");
+    `);
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it("keeps dynamic CommonJS imports lazy and checks attributes even after a successful load", async () => {
+    const result = await compare(`
+      import {createRequire} from "node:module";
+      const require = createRequire(import.meta.url);
+      const file = require.resolve("./entry.cjs");
+      const typed = () => import("./entry.cjs", {with:{type:"json"}});
+      const data = () => import("./a.json");
+      const pending = typed();
+      if (require.cache[file]) throw Error("early evaluation");
+      const rejected = async (result, code) => {
+        try { await result; } catch (e) {
+          if (e instanceof TypeError && e.code === code && e.message.includes("file:")) return;
+          throw e;
+        }
+        throw Error("unexpected fulfillment");
+      };
+      await rejected(pending, "ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE");
+      if (require.cache[file]) throw Error("loaded on mismatch");
+      const name = "./entry.cjs";
+      const ns = await import(name);
+      const again = await import("./%65ntry.cjs");
+      if (ns !== again || ns.default !== require(name) || ns["module.exports"] !== ns.default || ns.value !== 2)
+        throw Error("wrong namespace");
+      await rejected(typed(), "ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE");
+      await rejected(data(), "ERR_IMPORT_ATTRIBUTE_MISSING");
+      if ((await import("./a.json",{with:{type:"json"}})).default !== require("./a.json")) throw Error("JSON");
+      await rejected(data(), "ERR_IMPORT_ATTRIBUTE_MISSING");
+    `);
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it("isolates valid and invalid requests for one URL from a CommonJS caller", async () => {
+    const result = await common(`
+      const load = js => import(js ? "./entry.cjs" : "./a.json", {with:{type:"json"}});
+      Promise.allSettled([load(true), import("./entry.cjs"), load(false), import("./a.json")])
+        .then(([wrong, cjs, data, missing]) => {
+          if (wrong.reason.code !== "ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE" ||
+              missing.reason.code !== "ERR_IMPORT_ATTRIBUTE_MISSING" ||
+              cjs.value.default !== require("./entry.cjs") || data.value.default !== require("./a.json"))
+            throw Error("wrong results");
+        });
     `);
     expect(result, result.stderr || result.row.reason).toMatchObject({
       exitCode: 0,

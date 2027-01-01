@@ -17,7 +17,7 @@ import { errorCodeSource } from "./package-errors.js";
 type Paths = ReturnType<typeof projectGuestPaths>;
 // Keep constructors outside the importing scope. Each call creates its
 // own rejection, after evaluating the options and reading its attributes.
-const failureSource = `function object(value) {
+export const importFailureSource = `function object(value) {
   return typeof value === "function" || (value !== null && typeof value === "object");
 }
 export async function rejectImport(message, code, url, options) {
@@ -36,6 +36,10 @@ export async function rejectImport(message, code, url, options) {
   if (url) error.url = url;
   throw error;
 }`;
+
+export function rejectionArguments(target: Exclude<LocalTarget, { file: string }>): string {
+  return [target.message, target.code, target.url].map((s) => JSON.stringify(s)).join(",");
+}
 
 /** Keep dynamic edges separate from eager imports and from require() of
  * the same name. The ordinary IR import plan owns evaluation and caching. */
@@ -92,7 +96,7 @@ export class NodeDynamicImports {
         return { callee: "import", args: JSON.stringify(key) };
       }
       helpers.set("rejectImport", name);
-      return { callee: name, args: [target.message, target.code, target.url].map((s) => JSON.stringify(s)).join(",") };
+      return { callee: name, args: rejectionArguments(target) };
     };
 
     const rewrite = (call: ts.CallExpression) => {
@@ -187,7 +191,8 @@ export class NodeDynamicImports {
     if (needed.size)
       files.set(
         helper,
-        (needed.has("rejectImport") ? failureSource : "") + (needed.has("unlinked") ? requestGuard("import") : ""),
+        (needed.has("rejectImport") ? importFailureSource : "") +
+          (needed.has("unlinked") ? requestGuard("import") : ""),
       );
   }
 }

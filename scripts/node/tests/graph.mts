@@ -5,6 +5,7 @@
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { builtinModules, isBuiltin as isNodeModule } from "node:module";
+import { pathToFileURL } from "node:url";
 import { totalmem } from "node:os";
 import * as paths from "node:path";
 import { dirname, resolve, sep } from "node:path";
@@ -17,6 +18,7 @@ import { libraryFacts } from "../../../src/node/library/library-file.ts";
 import { parseModule } from "../../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-search.ts";
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
+import { fileTarget, type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { requestedType } from "../../../src/shared/requested-module.ts";
 import { invalidRequire } from "../../../src/node/commonjs/cjs-request-error.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../../src/resolve.ts";
@@ -48,17 +50,17 @@ import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedIn
 /** Node's module that counts what a program still has to do, and hears of its rejections. */
 const TASK_QUEUES = "internal/process/task_queues";
 
-/** Only a literal JSON type can authorize a JSON import. Dynamic options
- * with getters or spreads remain unverified, as do legacy assertions. */
-function matchesFormat(
-  file: string,
-  request: ts.CallExpression | ts.ImportDeclaration | ts.ExportDeclaration,
-): boolean {
-  const dynamic = ts.isCallExpression(request);
-  const json = file.endsWith(".json");
-  if (!json) return dynamic ? request.arguments.length === 1 : !request.attributes;
-  if (!dynamic && request.attributes?.token !== ts.SyntaxKind.WithKeyword) return false;
-  return requestedType(dynamic ? request.arguments[0]! : request.moduleSpecifier!) === "json";
+/** Static requests must link before evaluation. A mismatched dynamic
+ * request instead rejects at the call site, without reading the file. */
+function matchesFormat(file: string, request: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  if (!file.endsWith(".json")) return !request.attributes;
+  return request.attributes?.token === ts.SyntaxKind.WithKeyword && requestedType(request.moduleSpecifier!) === "json";
+}
+
+function dynamicTarget(file: string, call: ts.CallExpression): LocalTarget | undefined {
+  const type = requestedType(call.arguments[0]!);
+  if (type !== "javascript" && type !== "json") return;
+  return fileTarget(file, pathToFileURL(file).href, type);
 }
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
@@ -226,16 +228,12 @@ function collectRequests(
       else if (required) files.get(file)!.set(specifier, target);
     };
     const target = targetOf(ref, file);
-    if (
-      ref.dynamic &&
-      target?.startsWith(root + sep) &&
-      matchesFormat(target, ref.dynamic) &&
-      provides(library, "process")
-    ) {
-      visit(target, absent);
-      if (modules.has(target) || target.endsWith(".json")) {
-        const choices = dynamic.get(ref.dynamic) ?? new Map<string, string>();
-        choices.set(specifier, target);
+    if (ref.dynamic && target?.startsWith(root + sep) && provides(library, "process")) {
+      const resolved = dynamicTarget(target, ref.dynamic);
+      if (resolved) {
+        if ("file" in resolved) visit(resolved.file, absent);
+        const choices = dynamic.get(ref.dynamic) ?? new Map<string, LocalTarget>();
+        choices.set(specifier, resolved);
         dynamic.set(ref.dynamic, choices);
         usesNode = true;
         return;

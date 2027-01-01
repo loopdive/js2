@@ -3,7 +3,7 @@ import { packageTypeError } from "./package-errors.js";
 import type { ModuleResolver } from "../../resolve.js";
 import { join, posix } from "node:path";
 import { getDefaultEnvironment } from "../../env.js";
-import { requestedType } from "../../shared/requested-module.js";
+import { requestedType, type RequestedType } from "../../shared/requested-module.js";
 import type { ts } from "../../ts-api.js";
 import type { projectGuestPaths } from "../../resolve/keyed-project-graph.js";
 
@@ -25,8 +25,7 @@ function hint(owner: Owner, id: string) {
 
 // The format and the attributes must agree before the file runs. Leave
 // non-literal options to the normal import operation and its getter checks.
-function fileTarget(file: string, href: string, arg: ts.Expression): LocalTarget {
-  const type = requestedType(arg);
+export function fileTarget(file: string, href: string, type: RequestedType): LocalTarget {
   const json = file.endsWith(".json");
   if (json && type === "javascript")
     return {
@@ -89,7 +88,7 @@ function localTarget(
     if (dir) return directory();
     // Distinct query identities and other file formats need a loader.
     if (!resolved.search && !resolved.hash && /\.(?:[cm]?js|json)$/.test(file))
-      return fileTarget(file, resolved.href, arg);
+      return fileTarget(file, resolved.href, requestedType(arg));
   } catch {
     // Inaccessible files and malformed URLs are not proven misses.
   }
@@ -114,7 +113,7 @@ export function importTarget(
   if (typeof target === "string") {
     const filename = paths(target)?.filename;
     if (filename && url && /\.(?:[cm]?js|json)$/.test(target))
-      return fileTarget(target, url.pathToFileURL(filename, { windows: false }).href, arg);
+      return fileTarget(target, url.pathToFileURL(filename, { windows: false }).href, requestedType(arg));
     return;
   }
   if ("code" in target) return { ...target, url: packageTypeError(target.code) ? null : "" };
