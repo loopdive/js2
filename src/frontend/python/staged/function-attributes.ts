@@ -30,6 +30,8 @@ export function intrinsicType(run: Evaluator, name: string): Builtin {
     call: ({ values, keywords }, at) => {
       if (["TypeVar", "TypeVarTuple", "ParamSpec", "TypeAliasType"].includes(name))
         return typingConstructor(run, name, { values, keywords }, at);
+      if (name === "range_iterator" || name === "longrange_iterator")
+        return raise("TypeError", `cannot create '${name}' instances`, at);
       if (name === "cell") {
         if (keywords.size || values.length > 1) return raise("TypeError", "cell expected at most 1 argument", at);
         const bindings = new Cells();
@@ -98,7 +100,8 @@ export function changeSpecial(
   value: Value | undefined,
   at: Node,
 ): boolean {
-  if (name === "tb_next" && object.kind === "instance" && object.type === suspensionType(run, "traceback")) {
+  if (name.startsWith("tb_") && object.kind === "instance" && object.type === suspensionType(run, "traceback")) {
+    if (name !== "tb_next") return raise("AttributeError", "readonly attribute", at);
     setNext(run, object, value, at);
     return true;
   }

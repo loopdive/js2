@@ -279,6 +279,8 @@ export class PythonBody {
     const constant = this.constants.get(name);
     if (constant?.kind === "number") return intConstant(this, constant.value);
     if (constant) refuse(`'${name}' is None or a function here, which is no value`, at);
+    if (!place && this.module.isOwnFunction(name))
+      refuse(`the class or function '${name}' is not supported as a value here`, at);
     if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);
@@ -353,10 +355,14 @@ export class PythonBody {
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
 
-  /** The instance that `__init__` works on, where `object` names it. */
-  unfinished(object: Expression): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
+  /** The instance that `__init__` works on, where `object` names it and `member` is a field. */
+  unfinished(
+    object: Expression,
+    member: string,
+  ): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
     const { initialization } = this;
     if (object.kind !== "name" || object.name !== initialization?.self) return undefined;
+    if (initialization.type.isProperty(member)) return undefined;
     return { initialization, self: this.valueOf(object.name, object) };
   }
 

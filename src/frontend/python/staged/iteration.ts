@@ -1,17 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
+import { knownOrder } from "./set-order.js";
+import { knownLength, longIterator } from "./ranges.js";
+export { knownLength } from "./ranges.js";
 import { unpackedParameter } from "./type-parameters.js";
 import { machineOf } from "./suspension.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import type { ByteBuffer } from "./buffers.js";
+import { isBuffer, type ByteBuffer } from "./buffers.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { itemOf } from "./items.js";
 import { isSequence, itemsOf, knownItems, type Sequence } from "./lists.js";
 import { descriptorOf } from "./descriptors.js";
 import { indexOf, MAX_SSIZE, ssize } from "./indices.js";
-import { ENDED, IndexedCursor } from "./iterator-state.js";
+import { ENDED, IndexedCursor, iteratorLength, isReverse } from "./iterator-state.js";
 import { comparison, isItem, isKnownTrue, lengthOf } from "./operators.js";
 import {
   Cells,
@@ -23,7 +26,6 @@ import {
   isSet,
   NONE,
   type Places,
-  type Range,
   type Scalar,
   str,
   tuple,
@@ -39,7 +41,7 @@ export const MAX_PASSES = 1_000_000;
  * consuming the first item, even when no storage needs preallocation. */
 export function collectionIterator(run: Evaluator, source: Value, at: Node): IteratorObject {
   const iterator = iteratorOf(run, source, at);
-  if (source.kind === "instance") {
+  if (source.kind === "instance" || source.kind === "class") {
     for (const name of ["__len__", "__length_hint__"]) {
       let result: Value | undefined;
       try {
@@ -64,7 +66,9 @@ export function collectionIterator(run: Evaluator, source: Value, at: Node): Ite
 }
 
 export const collect = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
-  value.kind === "instance" ? [...valuesOf(collectionIterator(run, value, at), at)] : run.iterate(value, at);
+  value.kind === "instance" || value.kind === "class"
+    ? [...valuesOf(collectionIterator(run, value, at), at)]
+    : run.iterate(value, at);
 
 /** Both next(it) and a saved it.__next__ advance the very same iterator. */
 export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, otherwise?: Value): Value {
@@ -75,10 +79,11 @@ export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, oth
 
 /** Keep Python's object identity for iter(), adapting it only where a loop consumes it. */
 export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObject | Instance {
-  if (value.kind !== "instance") return iteratorOf(run, value, at);
+  if (value.kind !== "instance" && value.kind !== "class") return iteratorOf(run, value, at);
+  const type = value.kind === "class" ? value.metaclass : value.type;
   const own = run.special(value, "__iter__", [], at);
-  if (!own && value.sequenceValue) return iteratorOf(run, value.sequenceValue, at);
-  if (!own && !value.type.find("__iter__") && value.type.find("__getitem__")) {
+  if (!own && value.kind === "instance" && value.sequenceValue) return iteratorOf(run, value.sequenceValue, at);
+  if (!own && type?.find("__getitem__")) {
     let steps = 0;
     return counting(
       run,
@@ -86,12 +91,7 @@ export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObjec
       (index, node) => {
         if (index >= MAX_SSIZE) return raise("OverflowError", "iter index too large", node);
         if (!run.live && steps++ >= MAX_PASSES) refuse("an iterator at compile time has too many steps", node);
-        try {
-          return itemOf(run, value, int(index), node);
-        } catch (error) {
-          if (matchesError(run, error, "IndexError") || matchesError(run, error, "StopIteration")) return undefined;
-          throw error;
-        }
+        return sequenceItem(run, value, index, node);
       },
       undefined,
       value,
@@ -168,7 +168,21 @@ export function counting(
   source?: Value,
   limit?: number,
 ): IteratorObject {
+  const reverse = isReverse(name);
   const state = new IndexedCursor(at, limit);
+  // Only Python's reverse sequence protocol releases its source on arbitrary exceptions.
+  const read =
+    reverse && source?.kind === "instance"
+      ? (index: number, node: Node) => {
+          try {
+            return at(index, node);
+          } catch (error) {
+            run.heap.set(state, "position", int(ENDED));
+            throw error;
+          }
+        }
+      : at;
+  if (reverse) state.set("position", int(limit! - 1));
   const take = (node: Node): void => {
     const position = state.get("position")!;
     if (position.kind !== "int" || position.value) refuse("this iterator has given values already", node);
@@ -180,10 +194,13 @@ export function counting(
     const position = state.get("position")!;
     if (position.kind !== "int") return refuse("the position of this iterator is known only at run time", node);
     // One that has ended stays so.
-    if (position.value < 0) return;
+    if (position.value < 0) {
+      if (reverse && position.value !== ENDED) run.heap.set(state, "position", int(ENDED));
+      return;
+    }
     if (limit !== undefined && source?.kind !== "list") state.checkSize(run, source, node, true);
-    const value = at(position.value, node);
-    run.heap.set(state, "position", int(value ? position.value + 1 : ENDED));
+    const value = read(position.value, node);
+    run.heap.set(state, "position", int(value ? position.value + (reverse ? -1 : 1) : ENDED));
     return value;
   };
   const retained = source
@@ -203,8 +220,47 @@ const placesOf = (run: Evaluator, sequence: Sequence): Omit<Places, "take"> => (
   item: (place, at) => itemOf(run, sequence, place, at),
 });
 
+/** The sequence protocol reads indices from the original end, never a reversed copy. */
+export function reverseIterator(run: Evaluator, source: Value, at: Node): Value {
+  const invalid = () => raise("TypeError", "'" + typeName(source) + "' object is not reversible", at);
+  if (source.kind === "instance") {
+    if (source.type.find("__reversed__")?.kind === "none") return invalid();
+    const custom = run.special(source, "__reversed__", [], at);
+    if (custom) return custom;
+    if (!source.type.find("__getitem__") && !source.sequenceValue) return invalid();
+  }
+  if (source.kind === "dict") return overEntries(run, source, (key) => key, at, "dict_reversekeys");
+  if (source.kind === "view" && source.of.kind === "dict")
+    return overEntries(run, source.of, source.pick, at, source.name.replace("dict_", "dict_reverse"));
+  if (isBuffer(source)) return bufferIterator(run, source, at, true);
+  if (!isSequence(source) && source.kind !== "instance" && source.kind !== "str") return invalid();
+  const letters = source.kind === "str" ? [...source.value] : undefined;
+  const length = letters?.length ?? iteratorLength(run, source, at);
+  return counting(
+    run,
+    source.kind === "list" ? "list_reverseiterator" : "reversed",
+    (index, node) => {
+      if (letters) return str(letters[index]!);
+      if (isSequence(source)) return itemsOf(source, node)[index];
+      return sequenceItem(run, source, index, node);
+    },
+    undefined,
+    source,
+    length,
+  );
+}
+
+function sequenceItem(run: Evaluator, source: Value, index: number, at: Node): Value | undefined {
+  try {
+    return itemOf(run, source, int(index), at);
+  } catch (error) {
+    if (matchesError(run, error, "IndexError") || matchesError(run, error, "StopIteration")) return undefined;
+    throw error;
+  }
+}
+
 /** A reverse iterator starts at the old end, but reads live bytes on every step. */
-export function bufferIterator(run: Evaluator, value: ByteBuffer, at: Node, reverse = false): IteratorObject {
+function bufferIterator(run: Evaluator, value: ByteBuffer, at: Node, reverse = false): IteratorObject {
   if (value.kind === "memoryview") value.iterable(at);
   const size = (node: Node) => (value.kind === "memoryview" ? value.check(node).length : value.value.length);
   const length = size(at);
@@ -212,8 +268,7 @@ export function bufferIterator(run: Evaluator, value: ByteBuffer, at: Node, reve
   return counting(
     run,
     reverse ? "reversed" : name,
-    (offset, node) => {
-      const index = reverse ? length - 1 - offset : offset;
+    (index, node) => {
       if (index < 0 || index >= size(node)) return undefined;
       return value.kind === "memoryview" ? value.item(index, node) : int(value.value.charCodeAt(index));
     },
@@ -275,6 +330,8 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
     case "view":
       return overEntries(run, value.of, value.pick, at, value.name);
     case "range": {
+      const wide = longIterator(run, value);
+      if (wide) return wide;
       const { start, step } = value;
       const length = knownLength(value);
       if (length === undefined || start.kind !== "int" || step.kind !== "int") break;
@@ -286,6 +343,7 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         value,
       );
     }
+    case "class":
     case "instance": {
       const own = iterValue(run, value, at);
       if (own.kind === "iterator") return own;
@@ -300,12 +358,6 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
     ? refuse("values whose number is known only at run time are not supported here", at)
     : raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
 }
-
-/** How many numbers a range has, if that is known. */
-export const knownLength = ({ start, stop, step }: Range): number | undefined =>
-  start.kind === "int" && stop.kind === "int" && step.kind === "int"
-    ? Math.max(0, Math.ceil((stop.value - start.value) / step.value))
-    : undefined;
 
 const UNKNOWN_ORDER = "the order of this set is not supported: use sorted()";
 
@@ -323,6 +375,8 @@ export function hasLaterCount(value: Value): boolean {
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
   if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  const order = knownOrder(set, elements);
+  if (order) return order;
   if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);
   let size = 8;
   while (elements.length * 5 >= (size - 1) * 3) size *= 2;
@@ -354,11 +408,13 @@ function overEntries(run: Evaluator, object: DictObject, pick: View["pick"], at:
   const { kind, cells } = object;
   const keys = kind === "dict" ? object.inOrder() : elementsOf(object, at);
   const names = [...cells.keys()];
+  const reverse = view.startsWith("dict_reverse");
   const type = kind === "dict" ? view.slice(0, -1) + "iterator" : "set_iterator";
   return counting(
     run,
     type,
     (index, node) => {
+      if (reverse) index = keys.length - 1 - index;
       const key = keys[index];
       if (!key) return undefined;
       if (kind !== "dict") return key;

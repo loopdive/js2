@@ -42,8 +42,8 @@ function reconcileOccurrence(
   const left = occurrenceAt(source.demands, occurrence),
     right = occurrenceAt(access.demands, occurrence);
   if (!left || !right) fail("getter occurrence is outside its census");
-  const sourceBuffer = source.demands.buffers[left.bufferIndex]!;
-  const accessBuffer = access.demands.buffers[right.bufferIndex]!;
+  const sourceBuffer = source.demands.buffers.at(left.bufferIndex)!;
+  const accessBuffer = access.demands.buffers.at(right.bufferIndex)!;
   if (
     left.instructionIndex !== right.instructionIndex ||
     sourceBuffer.instructions !== accessBuffer.instructions ||
@@ -133,7 +133,7 @@ function signatureGaps(
   return gaps;
 }
 
-/** Consume only an issued C1 pack; this authenticates the invocation subset, not C1 gap completion. */
+/** Consume only an issued C1 pack; this authenticates the invocation subset. */
 export function reconcileNativeGetterInvocationRequirements(
   source: NativeSourceClosureRequirements,
   access: NativeObjectAccessRequirements,

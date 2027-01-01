@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the rows that compute a value or call do to what `local-reference-facts.ts` knows, and which reads that saves. */
+import { atPosition } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { FunctionFacts, ListWalk } from "./function-references.js";
@@ -80,7 +81,7 @@ function writeField(ctx: FunctionFacts, row: number, state: State, top: Value | 
   if (owner && top && field?.mutable && reference(field.type)) rememberField(state, owner, write.field, top, true);
 }
 
-function call(ctx: FunctionFacts, row: number, state: State, walk: ListWalk): Transfer {
+function call(ctx: FunctionFacts, row: number, state: State, top: Value | undefined, walk: ListWalk): Transfer {
   const { mod, code, signatures, canWrite, graph, results } = ctx.analysis;
   const target = physicalFunctionIndex(mod, code.word(row, 0));
   let signatureEffect: OperandEffect | undefined;
@@ -88,6 +89,16 @@ function call(ctx: FunctionFacts, row: number, state: State, walk: ListWalk): Tr
     if (!ctx.emit) ctx.argumentsAt(ctx.followed.sites.get(row), walk.operands, state);
     const callee = signatures[target];
     if (callee) signatureEffect = [callee.params.length, callee.results.length];
+  }
+  // Only the pure consumer changes. Leave a producing call, its cleanup
+  // and any exception edge exactly where they were.
+  if (ctx.emit && top && target === graph.truth?.check && code.name(row) === "call") {
+    const { type, nonNull } = fact(state, top);
+    if (nonNull && type === graph.truth.type) {
+      const pos = code.position(row);
+      walk.out.push(atPosition<NeutralInstr>({ op: "object.as", type, proven: true }, pos));
+      return { state, signatureEffect, output: atPosition<NeutralInstr>({ op: "record.get", type, field: 0 }, pos) };
+    }
   }
   const written = graph.structWrites[target];
   if (written === null) forgetMutable(state);
@@ -180,7 +191,7 @@ export function transferReference(
       return { state };
     case "call":
     case "return_call":
-      return call(ctx, row, state, walk);
+      return call(ctx, row, state, top, walk);
   }
   return { state };
 }

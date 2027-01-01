@@ -4,9 +4,12 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import { raiseInstance } from "./exceptions.js";
+import { enumerateReduction } from "./enumeration.js";
 import { itemOf } from "./items.js";
 import type { Evaluator } from "./evaluator.js";
 import { indexOf, ssize } from "./indices.js";
+import { LongRangeCursor } from "./ranges.js";
+import { integer } from "./wide-integers.js";
 import { lengthOf } from "./operators.js";
 import {
   type Builtin,
@@ -51,7 +54,16 @@ export class IndexedCursor extends Cells {
     return new ListObject(items);
   }
 }
-const entries = new Set(["dict_keyiterator", "dict_valueiterator", "dict_itemiterator", "set_iterator"]);
+export const isReverse = (type: string) => type === "reversed" || type === "list_reverseiterator";
+const entries = new Set([
+  "dict_reversekeyiterator",
+  "dict_reversevalueiterator",
+  "dict_reverseitemiterator",
+  "dict_keyiterator",
+  "dict_valueiterator",
+  "dict_itemiterator",
+  "set_iterator",
+]);
 const indexed = new Set([
   "iterator",
   "list_iterator",
@@ -60,9 +72,10 @@ const indexed = new Set([
   "bytearray_iterator",
   "str_iterator",
   "range_iterator",
+  "longrange_iterator",
 ]);
 
-function length(run: Evaluator, source: Value, at: Node): number {
+export function iteratorLength(run: Evaluator, source: Value, at: Node): number {
   const size = lengthOf(run, source, at);
   if (size.kind !== "int") return refuse("iterator length is not known at compile time", at);
   if (size.value < 0) return raise("ValueError", "__len__() should return >= 0", at);
@@ -71,7 +84,7 @@ function length(run: Evaluator, source: Value, at: Node): number {
 
 function restore(run: Evaluator, it: IteratorObject, value: Value, at: Node): Value {
   const range = it.name === "range_iterator";
-  const arg = range ? indexOf(run, value, at) : value;
+  const arg = range || isReverse(it.name) ? indexOf(run, value, at) : value;
   if (arg.kind === "dynamic") return refuse("iterator state must be known at compile time", at);
   if (arg.kind === "wide") return raise("OverflowError", "Python int too large to convert to C ssize_t", at);
   if (arg.kind !== "int" && arg.kind !== "bool") return raise("TypeError", "an integer is required", at);
@@ -81,10 +94,14 @@ function restore(run: Evaluator, it: IteratorObject, value: Value, at: Node): Va
   if (old?.kind !== "int") return refuse("this iterator is consumed at run time", at);
   const source = it.retained?.();
   if (!source || (old.value < 0 && source.kind !== "list")) return NONE;
+  if (isReverse(it.name)) {
+    run.heap.set(cursor, "position", int(Math.max(-1, Math.min(index, iteratorLength(run, source, at) - 1))));
+    return NONE;
+  }
   const min = source.kind === "list" || source.kind === "bytearray" ? -1 : 0;
   let next = Math.max(min, index);
   if (range) next += old.value;
-  if (it.name !== "iterator") next = Math.min(next, length(run, source, at));
+  if (it.name !== "iterator") next = Math.min(next, iteratorLength(run, source, at));
   run.heap.set(cursor, "position", int(next));
   return NONE;
 }
@@ -92,10 +109,16 @@ function restore(run: Evaluator, it: IteratorObject, value: Value, at: Node): Va
 function reduce(run: Evaluator, it: IteratorObject, at: Node): Value {
   const iter = run.builtins.get("iter")!;
   const source = it.retained?.();
+  if (it.name === "enumerate") return enumerateReduction(run, it, at);
   if (it.name === "callable_iterator") return tuple([iter, source ?? tuple([tuple([])])]);
   const position = it.cursor!.get("position");
   if (position?.kind !== "int") return refuse("this iterator is consumed at run time", at);
   const index = position.value;
+  if (isReverse(it.name)) {
+    const reverse = run.builtins.get("reversed")!;
+    if (source && index >= 0) return tuple([reverse, tuple([source]), position]);
+    return tuple([reverse, tuple([it.name === "list_reverseiterator" ? new ListObject([]) : tuple([])])]);
+  }
   if (entries.has(it.name) && it.cursor instanceof IndexedCursor) {
     it.cursor.checkSize(run, source, at, false);
     return tuple([iter, tuple([it.cursor.snapshot(index, at)])]);
@@ -116,25 +139,25 @@ function hint(run: Evaluator, it: IteratorObject, at: Node): Value {
   const source = it.retained?.();
   if (!source || pos.value < 0) return int(0);
   if (source.kind === "instance" && !source.type.find("__len__")) return run.builtins.get("NotImplemented")!;
-  const size = length(run, source, at);
-  if (it.cursor instanceof IndexedCursor && it.cursor.limit !== undefined) {
-    const limit = it.cursor.limit;
-    if (entries.has(it.name))
-      return int(size !== limit || it.cursor.has("invalid") ? 0 : Math.max(0, limit - pos.value));
-    const remaining = limit - pos.value;
-    return int(remaining > size ? 0 : Math.max(0, remaining));
-  }
+  const size = iteratorLength(run, source, at);
+  if (isReverse(it.name)) return int(pos.value < size ? pos.value + 1 : 0);
+  if (
+    it.cursor instanceof IndexedCursor &&
+    entries.has(it.name) &&
+    (size !== it.cursor.limit || it.cursor.has("invalid"))
+  )
+    return int(0);
   return int(Math.max(0, size - pos.value));
 }
 
 function supports(type: string, name: string): boolean {
   const reduction = name === "__reduce__" || name === "__reduce_ex__";
-  if (reduction) return indexed.has(type) || entries.has(type) || type === "callable_iterator";
-  if (name === "__setstate__") return indexed.has(type);
-  return (
-    name === "__length_hint__" &&
-    (indexed.has(type) || entries.has(type) || type === "reversed" || type === "list_reverseiterator")
-  );
+  if (reduction)
+    return (
+      type === "enumerate" || isReverse(type) || indexed.has(type) || entries.has(type) || type === "callable_iterator"
+    );
+  if (name === "__setstate__") return indexed.has(type) || isReverse(type);
+  return name === "__length_hint__" && (indexed.has(type) || entries.has(type) || isReverse(type));
 }
 
 /** operator.length_hint uses the descriptor on the type. Both forms use the same cursor. */
@@ -152,6 +175,11 @@ export function iteratorAttribute(run: Evaluator, owner: IteratorObject | Builti
       const count = name === "__reduce_ex__" || name === "__setstate__" ? 1 : 0;
       if (values.length !== count + (bound ? 0 : 1) || keywords.size)
         return raise("TypeError", name + "() takes exactly " + count + " arguments", at);
+      if (self.cursor instanceof LongRangeCursor) {
+        if (name === "__length_hint__") return integer(self.cursor.remaining(at));
+        if (name === "__setstate__") return self.cursor.skip(run, values.at(-1)!, at);
+        return tuple([run.builtins.get("iter")!, tuple([self.cursor.rest(at)]), NONE]);
+      }
       if (name === "__length_hint__") return hint(run, self, at);
       if (name === "__setstate__") return restore(run, self, values.at(-1)!, at);
       return reduce(run, self, at);

@@ -29,7 +29,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { hintedPropertyCell, liveField, propertyCollision } from "./literal-field-tests.js";
+import { liveField, propertyCollision } from "./literal-field-tests.js";
 import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
 
 const and = { op: "i32.and" } as const;
@@ -183,13 +183,15 @@ export function firstTableRead(d: WideLayout, place: number, method = false) {
   const { at, locals } = localSlotTable(3, tableLocals(d));
   const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
   const cell = { map: at.map, cell: at.entry };
+  const decline = { op: "br_if", depth: 1 } as const;
   const direct: NeutralInstr[] = [
     ...loadTable(d, at),
-    // Check the descriptor once, after matching either of the first two buckets.
-    ...propertyCollision(d, cell, KEY, miss, [...index, tee(at.slot)]),
+    // A successful load proves this table is nonempty. Both slots use the same length minus one.
+    ...propertyCollision(d, cell, KEY, miss, [...index, tee(at.slot)], { maskedIndex: true }),
     ifEmpty<NeutralInstr>([
       ...advanceObjectPropertyProbe(at.slot, at.mask),
-      ...hintedPropertyCell(d, cell, KEY, { op: "br_if", depth: 1 }, [get(at.slot)]),
+      ...propertyCollision(d, cell, KEY, decline, [get(at.slot)], { inBounds: true }),
+      decline,
     ]),
     ...dataRead(d, at, 0),
   ];

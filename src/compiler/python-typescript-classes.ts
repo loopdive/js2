@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9520) A class of TypeScript as a class of Python, with a method for each thing that Python can do with an object. */
+import { getterOf, setterOf } from "../frontend/python/member-names.js";
 import type { ClassDefinition, Foreign, FunctionDefinition, Parameter } from "../frontend/python/syntax.js";
 import { ts } from "../ts-api.js";
 import {
@@ -97,8 +98,8 @@ class ForeignMethods {
     const result = `${local}.${name}`;
     const read: Foreign = { use: ([object]) => `${object}.${name}`, result };
     const write: Foreign = { use: ([object, value]) => `${object}.${name} = ${value}`, result };
-    this.add(signatures.foreign(`get ${name}`, [self], annotation, read));
+    this.add(signatures.foreign(getterOf(name), [self], annotation, read));
     if (canChange)
-      this.add(signatures.foreign(`set ${name}`, [self, { ...self, name, annotation }], nothing(at), write));
+      this.add(signatures.foreign(setterOf(name), [self, { ...self, name, annotation }], nothing(at), write));
   }
 }
