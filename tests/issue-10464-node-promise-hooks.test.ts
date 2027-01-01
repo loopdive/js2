@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { execFileSync } from "node:child_process";
 import { afterEach, expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { commands } from "./helpers/commands-with-threads.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 import { printedWithoutAborts, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";

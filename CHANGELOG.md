@@ -180,7 +180,7 @@ Node's modules, web APIs or npm packages.
   ([`docs/hardened-javascript.md`](docs/hardened-javascript.md)).
 - `--skip-semantic-diagnostics` compiles plain JavaScript packages that TypeScript would
   reject, and `--cache-dir` sets where compiled packages are cached.
-- `scripts/wasi-p3-component.mjs` in the repository makes a program compiled with
+- `scripts/component-model/wasi-p3-component.mjs` in the repository makes a program compiled with
   `--target wasi` a component of WASI 0.3, which runs in Wasmtime 46 or later. In Wasmtime
   52, its timers go off while it waits for input.
 

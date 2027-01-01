@@ -13,7 +13,7 @@ import {
 } from "./multi-file-paths.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
-import { buildModuleDecls } from "./node-capability-map.js";
+import { buildModuleDecls } from "../node/checker/node-capability-map.js";
 import { withDeclaredTypes } from "./declared-types.js";
 import { DOM_FREE_LIB_NAME, DOM_LIB_NAME, getLibSource, HOSTLESS_LIB_NAME, isKnownLibName } from "./library-text.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";

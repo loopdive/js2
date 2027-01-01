@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * js2's lean `http` (`scripts/node-lib/runtime/lean/`) in plain Node, uncompiled: its loader, and a host that gives a
+ * js2's lean `http` (`scripts/node/lib/runtime/lean/`) in plain Node, uncompiled: its loader, and a host that gives a
  * server connections from outside as a compiled program would get them.
  */
 import { readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import type http from "node:http";
 import { createRequire } from "node:module";
 import { type AddressInfo, createServer, type Server } from "node:net";
 
-const RUNTIME = new URL("../../scripts/node-lib/runtime/", import.meta.url);
+const RUNTIME = new URL("../../scripts/node/lib/runtime/", import.meta.url);
 const require = createRequire(import.meta.url);
 
 /** What the host calls on a connection of the lean server. */

@@ -6,7 +6,7 @@
 import { emitBinary } from "../emit/binary.js";
 import type { CSource } from "../frontend/c/preprocessor.js";
 import { cProgram, type CProgramOptions } from "../frontend/c/program.js";
-import { toAddressedCommand } from "../runtime/platform/wasi/addressed-command.js";
+import { toAddressedCommand } from "../wasi/platform/addressed-command.js";
 import { compileSourceProgram } from "./source-program.js";
 
 /** Throws a `CCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */

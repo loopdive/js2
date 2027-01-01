@@ -11,7 +11,7 @@ import type { PackedStorage } from "../wasm/physical/packed-code.js";
 import type { StartedModule } from "../wasm/physical/started-module.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { position, START_UP } from "../runtime/platform/host-functions.js";
-import { COMMAND_CONTRACTS } from "../runtime/platform/wasi/command-module.js";
+import { COMMAND_CONTRACTS } from "../wasi/platform/command-module.js";
 import { trappingOn } from "../runtime/platform/trapping-services.js";
 import type { NeutralProgram } from "./library-bodies.js";
 

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { rewriteCjsRequire } from "../src/cjs-rewrite.js";
+import { rewriteCjsRequire } from "../src/node/commonjs/cjs-rewrite.js";
 import { compileProject, wrapCompiledExports } from "../src/index.js";
 
 const TMP = resolve(dirname(fileURLToPath(import.meta.url)), "../.tmp/issue-6751-cjs-aliased-module-exports");

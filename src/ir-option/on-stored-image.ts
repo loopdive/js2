@@ -9,12 +9,12 @@ import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from ".
 import { LibraryBodies } from "../compiler/library-bodies.js";
 import type { StoredLibrary } from "../backend/linear/kept-library.js";
 import { givenPlaces, type LinkerLibrary } from "../compiler/linker-library.js";
-import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
+import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../node/node-image.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import { obtainableGlobals } from "../compiler/run-time-names.js";
 import { demandedLibraries, type SourceSupply } from "../compiler/realm-library-supply.js";
 import type { CompileError, CompileResult } from "../index.js";
-import type { ProgramFiles } from "../node-library/module-files.js";
+import type { ProgramFiles } from "../node/library/module-files.js";
 import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import {

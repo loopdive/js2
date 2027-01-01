@@ -5,7 +5,7 @@
  */
 import type { LibraryImage } from "../compiler/library-image.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
-import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
+import { threadedProgram, withPrograms } from "../node/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
@@ -19,7 +19,7 @@ import {
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { missingModule, type ProgramFiles, readProgramFiles } from "./program-files.js";
-import { threadsOf } from "./thread-cluster.js";
+import { threadsOf } from "../wasi/host/thread-cluster.js";
 
 /** What to build, as plain data. */
 export interface BuildRequest {
