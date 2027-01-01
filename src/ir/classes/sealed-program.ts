@@ -118,6 +118,8 @@ export interface ProgramObjectFacts {
   readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
   /** Whether even computed stores and calls leave the console methods alone. */
   readonly keepsConsoleMethods?: boolean;
+  /** Whether no code of the program can change or remove the property `name` of the global object. */
+  readonly keepsGlobal?: (name: string) => boolean;
   /** The methods of `Math` with a direct call that even computed stores and calls leave alone. */
   readonly keptMathMethods?: ReadonlySet<string>;
 }
@@ -184,6 +186,7 @@ export function programObjectFacts(
             builtIns.keepsMethods("Object.prototype." + name, ["call"]),
         ),
     },
+    keepsGlobal: seesBuiltIns ? (name: string) => !known.types.flow.outside.mayChangeGlobal(name) : undefined,
     keepsConsoleMethods: seesBuiltIns && builtIns.keepsMethods("console"),
     keptMathMethods: new Set(
       seesBuiltIns ? REALM_MATH_ALGORITHMS.filter((name) => builtIns.keepsMethods("Math", [name])) : [],

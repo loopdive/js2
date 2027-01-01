@@ -10,6 +10,7 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { CarrierReference } from "../lowering/reference-forms.js";
+import { heldValue } from "../modules/site-homes.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { ts } from "../../ts-api.js";
@@ -18,7 +19,7 @@ export interface ScriptPropertyHost {
   readonly builder: IrFunctionBuilder;
   readonly resolver?: Pick<
     IrFromAstResolver,
-    "readsScriptVarProperty" | "scriptPropertyMayBeAbsent" | "unboundGlobalName"
+    "readsScriptVarProperty" | "scriptPropertyMayBeAbsent" | "siteHome" | "unboundGlobalName"
   >;
   readonly functionCodeStrict?: boolean;
 }
@@ -40,10 +41,14 @@ function scriptPropertyReference(id: ts.Identifier, cx: ScriptPropertyHost) {
   return reference;
 }
 
-/** (#7106) The value of the property `id` names: `dyn.member_get(dyn.global_object, "<id>")`. */
+/** (#7106) The value of the property `id` names: `dyn.member_get(dyn.global_object, "<id>")`, or (#11014) its home's. */
 export function lowerAmbientIntrinsicValue(id: ts.Identifier, cx: ScriptPropertyHost): IrValueId {
-  const { target, key } = isTypeofOperand(id) ? scriptProperty(id.text, cx) : scriptPropertyReference(id, cx);
-  return cx.builder.emitDynMemberGet(target, key);
+  const read = (): IrValueId => {
+    const { target, key } = isTypeofOperand(id) ? scriptProperty(id.text, cx) : scriptPropertyReference(id, cx);
+    return cx.builder.emitDynMemberGet(target, key);
+  };
+  const home = cx.resolver?.siteHome?.(id);
+  return home ? heldValue(cx.builder, home, read) : read();
 }
 
 /**

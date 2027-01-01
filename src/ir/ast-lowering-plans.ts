@@ -20,6 +20,7 @@ import type { RealmStringFunctionName } from "../shared/contracts/realm-string-f
 import type { RegExpBuildCapability } from "./regexp/regexp-literal-admission.js";
 import type { RegExpCarrierMethod } from "../shared/regexp-static.js";
 import type { ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
+import type { HomeSite } from "./modules/site-homes.js";
 import type * as annexB from "./functions/annexb-block-function-lowering.js";
 import type { Encoding } from "./analysis/encoding.js";
 import type { PreparedAsyncFromAstResolver } from "./async/async-from-ast.js";
@@ -749,8 +750,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
   scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
-  /** The global that holds the value of a tagged template or a class (`site-homes.ts`). */
-  siteHome?(site: ts.TaggedTemplateExpression | ts.ClassDeclaration): IrGlobalRef | undefined;
+  /** The global that holds the value of a tagged template, a class or a name (`site-homes.ts`). */
+  siteHome?(site: HomeSite): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.

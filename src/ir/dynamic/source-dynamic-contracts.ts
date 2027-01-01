@@ -152,7 +152,7 @@ import {
 } from "../functions/function-declaration-values.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
-import { homeSites, type HomeSite } from "../modules/site-homes.js";
+import { globalSites, homeSites, type HomeSite } from "../modules/site-homes.js";
 import { scriptBlockFunctions } from "../functions/annexb-block-function-values.js";
 import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
@@ -884,11 +884,16 @@ export function programDynamicContracts<Restart = never>(
     runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
     imports,
   });
-  const sites = functionObjects ? homeSites(checker, own, identity.moduleInitUnitIdBySourceFile) : [];
+  const literalCallees = literalDynamicCodeCallees(literalCode);
+  const initialized = own.filter((source) => identity.moduleInitUnitIdBySourceFile.has(source));
+  const sites = functionObjects ? homeSites(checker, initialized) : [];
   const retry = restart?.({ declarationValues, homeSites: sites });
   if (retry !== undefined) return retry;
   const sourceObjects = analyzeObjects?.() ?? {};
-  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, needs } = sourceObjects;
+  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, keepsGlobal, needs } = sourceObjects;
+  const unboundGlobal = unboundProgramGlobal(checker, sourceFiles, literalCallees);
+  const keptGlobals = functionObjects && keepsGlobal ? libraryGlobals(sourceFiles).filter(keepsGlobal) : [];
+  sites.push(...globalSites(initialized, keptGlobals, (name) => unboundGlobal(name) === "global-object"));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
@@ -908,7 +913,6 @@ export function programDynamicContracts<Restart = never>(
   const conversions = programConversions(checker, sourceFiles, isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal, undefinedReceiver);
   const isScriptThis = (node: ts.Node) => topLevelThis(node) === "script";
-  const literalCallees = literalDynamicCodeCallees(literalCode);
   const unchangedMember = unchangedGlobalMember(checker, sourceFiles, literalCallees, isScriptThis, isPristineGlobal);
   const heldNames = new Set([...globalNames.stored, ...globalMemberValues(sourceFiles, unchangedMember)]);
   const evalGlobalNames = publishedNames(literalCode);
@@ -1066,7 +1070,7 @@ export function programDynamicContracts<Restart = never>(
             ownStartup.length === 1 &&
             !excludedGlobalKey(id.text) &&
             declaredOnlyByPropertyWrites(checker, id.text, outer),
-          unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
+          unboundGlobalName: unboundGlobal,
           ...closureContracts(policy, costs),
           tableStorage: tableMemory && typedArrayStructs(arrayShapes(unitOfShared(identity))),
           staticFunctionValue: (declaration) =>

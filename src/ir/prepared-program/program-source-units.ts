@@ -22,7 +22,7 @@ import {
 import { lowerNumericBody } from "./numeric-bodies.js";
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
-import type { siteHomes } from "../modules/site-homes.js";
+import { homeKey, type siteHomes } from "../modules/site-homes.js";
 import type { BlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../eval/eval-completion.js";
@@ -398,7 +398,7 @@ function lowerUnitOnce(
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     scriptBlockFunctionVar: (declaration) =>
       resolver.ownsEvalVar!(declaration) ? "property" : lowering.blockFunctionVars?.writtenBy(declaration),
-    siteHome: (site) => lowering.siteHomes.get(site)?.binding.globalRef,
+    siteHome: (site) => lowering.siteHomes.get(homeKey(site))?.binding.globalRef,
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
       const operand = awaitExpression.expression;

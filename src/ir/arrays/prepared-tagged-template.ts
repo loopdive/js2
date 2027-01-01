@@ -11,6 +11,7 @@ import {
   dynamicMemberRead,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
+import { heldValue } from "../modules/site-homes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { irDynamic, irVal, type IrGlobalRef, type IrValueId } from "../nodes.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
@@ -48,16 +49,7 @@ export function callTemplateTag(
     demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in code run on demand (${host.funcName})`);
   const b = host.builder;
   const texts = templateTexts(expr.template);
-  const object = b.emitIfElseValue(
-    b.emitDynTruthy(b.emitGlobalGet(home, irDynamic())),
-    () => b.emitGlobalGet(home, irDynamic()),
-    () => {
-      const made = templateObject(b, texts);
-      b.emitGlobalSet(home, made);
-      return made;
-    },
-    irDynamic(),
-  );
+  const object = heldValue(b, home, () => templateObject(b, texts));
   const values = texts.substitutions.map((source) =>
     b.emitCoerceToExternref(functionObjectDynamicValue(host.lowerExpression(source), source, host)),
   );
