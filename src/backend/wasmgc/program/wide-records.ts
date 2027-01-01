@@ -41,7 +41,7 @@ import { wideAccess, type WideAccess, type WideCalls } from "./wide-record-acces
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyFallback } from "./wide-record-key-reads.js";
-import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
+import { placedWrite, wideKeyWriter, wideWriteFallback } from "./wide-record-key-writes.js";
 import { writeRecords } from "./record-json.js";
 import { wideJson, wideMembers } from "./wide-record-json.js";
 import { type WideLayout, wideTypes } from "./wide-record-layout.js";
@@ -211,7 +211,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   if (source.set !== undefined) {
     const set = general(source.set);
     const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);
-    write = add((type) => wideKeyWriter(d, type, calls, set, arrayWrite), [any, any, any, place], i32);
+    const slow = add((type) => wideWriteFallback(d, type, calls, set, arrayWrite), [any, any, any, place], i32);
+    write = append(wideKeyWriter(d, functions[slow]!.typeIdx, calls.append, slow));
     placed.push(placedWrite(set, write));
   }
 
