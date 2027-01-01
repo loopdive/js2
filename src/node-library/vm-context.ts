@@ -7,6 +7,7 @@ import { REALM_CODE_STOP } from "../ir/program/dynamic-realm-code.js";
 import { CREATE_REALM_ENTRY } from "../ir/program/host-realm-entry.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
+import { LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
 
 export interface VmUses {
   readonly bodies: Set<string>;
@@ -14,13 +15,15 @@ export interface VmUses {
   loaded: boolean;
 }
 
-const check = `
+/** With `besideNodes` other files of the program have Node's own `vm`: each of the two knows the contexts of both. */
+const check = (besideNodes: boolean) => `
+${besideNodes ? `import { load } from ${JSON.stringify(LIBRARY_FILE)};\nconst nodes = load("vm");` : ""}
 const contexts = new WeakMap();
 const lookup = contexts.get.bind(contexts);
-const remember = contexts.set.bind(contexts);
+const remember = ${besideNodes ? "(object, realm) => { nodes.createContext(object); contexts.set(object, realm); }" : "contexts.set.bind(contexts)"};
 export function isContext(sandbox) {
   if (sandbox === null || typeof sandbox !== "object") return ${REALM_CODE_STOP};
-  return lookup(sandbox) !== undefined;
+  return ${besideNodes ? "nodes.isContext(sandbox)" : "lookup(sandbox) !== undefined"};
 }
 `;
 
@@ -76,8 +79,8 @@ export function runInContext(code, context, options) {
 `;
 }
 
-export function vmSource(file: string, count: number, uses: VmUses): string {
-  const parts = ["// @ts-nocheck", check];
+export function vmSource(file: string, count: number, uses: VmUses, besideNodes = false): string {
+  const parts = ["// @ts-nocheck", check(besideNodes)];
   const methods = uses.methods;
   if (uses.bodies.size) parts.push(runInNewContext(count, uses.bodies));
   if (methods.has("createContext")) parts.push(create(count));

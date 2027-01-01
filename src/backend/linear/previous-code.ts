@@ -17,7 +17,7 @@ import {
 } from "../../wasm/physical/literal-inputs.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 
-type InitialValues = readonly ReturnType<StaticImage["global"]>[];
+type InitialValues = ReturnType<StaticImage["globals"]>;
 type Program = PhysicalModuleStorage<NeutralInstr>;
 export type LinearCode = Partial<PhysicalModuleStorage>;
 export type StoredCode = LinearCode & { readonly comparisons?: SavedLiterals };

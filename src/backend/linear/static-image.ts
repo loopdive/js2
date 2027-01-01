@@ -6,6 +6,7 @@
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { Constant } from "../../wasm/model/constants.js";
+import type { GlobalDef } from "../../wasm/model/module-records.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
 import {
   BLOCK_HEADER,
@@ -38,8 +39,6 @@ export class StaticImage {
   #textEnd: number;
   #texts = 0;
   readonly #textTypes = new Set<number>();
-  /** What the globals so far start with, not widened to their types: an initializer may read an earlier one. */
-  readonly #globals: Constant[] = [];
 
   /** `reserved`: the first address behind the memory the program shares with its host (#8920). */
   constructor(types: DeclaredTypes, layouts: Layouts, functions: FunctionTable, reserved = FIRST_ADDRESS) {
@@ -79,14 +78,27 @@ export class StaticImage {
     return segments;
   }
 
-  /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */
-  global(initializer: readonly NeutralInstr[], type: ValType): Constant & { readonly sourceType: ValType } {
-    const source = this.#evaluate(initializer);
-    this.#globals.push(source);
-    return { type, value: this.#convert(source, type), sourceType: source.type };
+  /**
+   * What the globals start with, and the type that its initializer gives each value. What the code of a library names, its
+   * first `ofLibrary` as far as they never change, has the same place in all programs. What reads a later one is last.
+   */
+  globals(definitions: readonly Omit<GlobalDef<NeutralInstr>, "name">[], ofLibrary: number) {
+    const readsLater = (index: number): boolean =>
+      definitions[index]!.init.some((instr) => instr.op === "global.get" && instr.index >= index);
+    const turnOf = (index: number): number =>
+      index < ofLibrary && !definitions[index]!.mutable ? 0 : readsLater(index) ? 2 : 1;
+    const turns = new Map(definitions.map((_, index) => [index, turnOf(index)]));
+    /** Not widened to the types of the globals. */
+    const sources: Constant[] = [];
+    for (const [index] of [...turns].sort(([, a], [, b]) => a - b))
+      sources[index] = this.#evaluate(definitions[index]!.init, sources);
+    return definitions.map(({ type }, index) => {
+      const source = sources[index]!;
+      return { type, value: this.#convert(source, type), sourceType: source.type };
+    });
   }
 
-  #evaluate(initializer: readonly NeutralInstr[]): Constant {
+  #evaluate(initializer: readonly NeutralInstr[], sources: readonly Constant[]): Constant {
     const stack: Constant[] = [];
     const take = (count: number): Constant[] => stack.splice(stack.length - count, count);
     for (const instr of initializer) {
@@ -108,7 +120,7 @@ export class StaticImage {
           });
           break;
         case "global.get":
-          stack.push(this.#globals[instr.index]!);
+          stack.push(sources[instr.index]!);
           break;
         case "object.null":
           stack.push(
@@ -202,11 +214,7 @@ export class StaticImage {
   }
 
   #field(address: number, field: FieldLayout, value: Constant, type: ValType) {
-    if (
-      imageInputs &&
-      value instanceof ImageWord &&
-      (type.kind === "i32" || type.kind === "i16" || type.kind === "i8")
-    ) {
+    if (imageInputs && value instanceof ImageWord && ["i32", "i16", "i8"].includes(type.kind)) {
       const width = field.storage === "i32" ? 4 : field.storage === "i16" ? 2 : field.storage === "i8" ? 1 : 0;
       if (width) return this.#store(address, field, imageInputs.write(this, address + field.offset, width, value));
     }
@@ -243,35 +251,20 @@ export class StaticImage {
   }
 
   #store(address: number, { storage, offset }: FieldLayout, value: number | bigint): void {
-    const at = address + offset;
-    switch (storage) {
-      case "i8":
-        this.#view.setInt8(at, value as number);
-        break;
-      case "i16":
-        this.#view.setInt16(at, value as number, true);
-        break;
-      case "i32":
-        this.#view.setInt32(at, value as number, true);
-        break;
-      case "f32":
-        this.#view.setFloat32(at, value as number, true);
-        break;
-      case "f64":
-        this.#view.setFloat64(at, value as number, true);
-        break;
-      case "i64":
-        this.#view.setBigInt64(at, value as bigint, true);
-        break;
-      case "string-length":
-        this.#view.setInt32(at, (value as number) | JS_STRING_WIDE, true);
-        break;
-      case "string-start":
-        this.#view.setInt32(at, (value as number) << 1, true);
-        break;
-    }
+    STORE[storage](this.#view, address + offset, value);
   }
 }
+
+const STORE: Record<FieldLayout["storage"], (view: DataView, at: number, value: number | bigint) => void> = {
+  i8: (view, at, value) => view.setInt8(at, Number(value)),
+  i16: (view, at, value) => view.setInt16(at, Number(value), true),
+  i32: (view, at, value) => view.setInt32(at, Number(value), true),
+  f32: (view, at, value) => view.setFloat32(at, Number(value), true),
+  f64: (view, at, value) => view.setFloat64(at, Number(value), true),
+  i64: (view, at, value) => view.setBigInt64(at, BigInt(value), true),
+  "string-length": (view, at, value) => view.setInt32(at, Number(value) | JS_STRING_WIDE, true),
+  "string-start": (view, at, value) => view.setInt32(at, Number(value) << 1, true),
+};
 
 function doubleBits(value: number): bigint {
   const view = new DataView(new ArrayBuffer(8));

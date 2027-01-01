@@ -204,6 +204,11 @@ const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["internal/repl/history", ["require('fs')", "{}"]],
   // `process.argv0` is "node" (`runtime/process.js`).
   ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
+  // The key is one of V8's own, which no other object shows and no proxy hears of.
+  [
+    "internal/vm",
+    ["object[contextify_context_private_symbol] !== undefined", "internalBinding('contextify').isContext(object)"],
+  ],
   // It starts other programs, which a command cannot. A call says what is missing.
   [
     "test",

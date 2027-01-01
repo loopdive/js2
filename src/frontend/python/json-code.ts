@@ -35,7 +35,7 @@ def _write_value(obj, line, style, sort_keys, depth) -> str:
     if isinstance(obj, bool):
         return "true" if obj else "false"
     if isinstance(obj, int):
-        return str(obj)
+        return str(_plain(obj))
     if isinstance(obj, float):
         return _float(obj, style[4])
     if isinstance(obj, (list, tuple)):
@@ -80,7 +80,7 @@ def _key(key, style) -> str:
     if isinstance(key, bool):
         return '"true"' if key else '"false"'
     if isinstance(key, int):
-        return '"' + str(key) + '"'
+        return '"' + str(_plain(key)) + '"'
     if isinstance(key, float):
         return '"' + _float(key, style[4]) + '"'
     raise TypeError("keys must be str, int, float, bool or None, not " + _type_name(key))

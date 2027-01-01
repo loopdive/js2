@@ -7210,14 +7210,6 @@
       "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
     },
     {
-      "path": "src/node-library/vm-methods.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10245",
-      "nextBoundary": "Move the vm import eligibility check with outline.ts and shipped-modules.ts."
-    },
-    {
       "path": "src/node-library/vm-module.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

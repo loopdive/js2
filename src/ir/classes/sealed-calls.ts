@@ -23,7 +23,7 @@ import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
-import type { Access } from "./sealed-places.js";
+import type { Access } from "../analysis/object-flow/source-index.js";
 import { chainedResults, commonStorage } from "./sealed-results.js";
 import { DYNAMIC, type SealedShapes, type SlotStorage, type StructShape } from "./sealed-shapes.js";
 import type { InPlaceFunction } from "../functions/in-place-callback.js";

@@ -10,7 +10,8 @@ import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { ANYTHING, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { arrayTestAt } from "./proven-array-tests.js";
 import type { MadeArray, SealedArray, SealedArrayCall, SealedArrays, SealedMemory } from "./sealed-facts.js";
-import { type Access, found, type Places } from "./sealed-places.js";
+import { found, type Places } from "./sealed-places.js";
+import type { Access } from "../analysis/object-flow/source-index.js";
 
 /** `here` asks in the context whose code the places belong to. */
 export function sealedArraysAt(
