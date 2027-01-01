@@ -245,8 +245,21 @@ export class ExpressionParser {
     return target;
   }
 
+  protected rejectComprehension(
+    target: ExpressionOf<"comprehension">,
+    use: "assign" | "first" | "augmented" | "delete",
+  ): never {
+    const what = target.result === "generator" ? "generator expression" : target.result + " comprehension";
+    if (use === "augmented")
+      invalid("'" + what + "' is an illegal expression for augmented assignment", target, target.end);
+    if (use === "delete") invalid("cannot delete " + what, target, target.end);
+    const hint = use === "first" && target.result !== "generator" ? " here. Maybe you meant '==' instead of '='?" : "";
+    return invalid("cannot assign to " + what + hint, target, target.end);
+  }
+
   /** UNPACK_EX has one rest target and eight bits for the preceding count. */
-  protected checkTarget(target: Expression): void {
+  protected checkTarget(target: Expression, first = false): void {
+    if (target.kind === "comprehension") this.rejectComprehension(target, first ? "first" : "assign");
     if (target.kind === "none" || target.kind === "bool")
       invalid("cannot assign to " + (target.kind === "none" ? "None" : target.value ? "True" : "False"), target);
     if (target.kind === "name" && target.name === "__debug__") invalid("cannot assign to __debug__", target);
@@ -500,7 +513,7 @@ export class ExpressionParser {
     if (this.accept(")")) return { kind: "tuple", elements: [], position };
     const inner = this.values(() => this.enclosedElement());
     if (inner.kind === "starred" && !this.startsClause()) invalid("cannot use starred expression here", inner);
-    const value = this.startsClause() ? this.comprehension("generator", inner) : inner;
+    const value = this.startsClause() ? this.comprehension("generator", inner, position) : inner;
     this.expect(")");
     return value;
   }
@@ -509,9 +522,9 @@ export class ExpressionParser {
     if (this.accept(close)) return { kind, elements: [], position };
     const first = this.enclosedElement();
     if (this.startsClause()) {
-      const all = this.comprehension(kind, first);
+      const all = this.comprehension(kind, first, position);
       this.expect(close);
-      return { ...all, position };
+      return all;
     }
     if (!this.at(close)) this.expect(",");
     return {
@@ -544,7 +557,7 @@ export class ExpressionParser {
         const set: Expression = more
           ? { kind: "set", elements: [key, ...more], position }
           : this.startsClause()
-            ? this.comprehension("set", key)
+            ? this.comprehension("set", key, position)
             : { kind: "set", elements: [key], position };
         if (!more) this.expect("}");
         return set;
@@ -552,7 +565,7 @@ export class ExpressionParser {
       if (this.startsClause()) {
         if (isSpread) invalid("dict unpacking cannot be used in dict comprehension", key);
         if (entries.length !== 1) invalid("invalid syntax", key);
-        const all = this.comprehension("dict", entries[0]!.value, key);
+        const all = this.comprehension("dict", entries[0]!.value, position, key);
         this.expect("}");
         return all;
       }
@@ -564,6 +577,7 @@ export class ExpressionParser {
   private comprehension(
     result: ExpressionOf<"comprehension">["result"],
     element: Expression,
+    position = element.position,
     key?: Expression,
   ): ExpressionOf<"comprehension"> {
     if (element.kind === "starred") invalid("iterable unpacking cannot be used in comprehension", element);
@@ -584,7 +598,15 @@ export class ExpressionParser {
       clauses.push({ target, iterable, conditions, ...(isAsync && { isAsync }) });
     }
     this.inAsync = outer;
-    return { kind: "comprehension", result, key, element, clauses, position: element.position };
+    return {
+      kind: "comprehension",
+      result,
+      key,
+      element,
+      clauses,
+      position,
+      end: behind(this.token.position, this.token.text),
+    };
   }
 
   /** A string literal with those that follow it directly. */

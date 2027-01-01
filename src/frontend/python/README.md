@@ -765,8 +765,11 @@ and calls share argument parsing and expansion. A starred subscript always passe
 a tuple, even if it expands to a single value.
 
 The parser checks assignment expressions against enclosing comprehension targets
-before execution. Known syntax errors are visible to Python's `compile` and to the
-prompt. A compiler limitation still stops compilation. Future imports bind their
+before execution. A comprehension cannot itself be an assignment or deletion
+target. The parser reports the kind of comprehension and its source range.
+When advancing an iterator inside a comprehension, exceptions point to the
+iterable of the current clause. Known syntax errors are visible to Python's
+`compile` and to the prompt. A compiler limitation still stops compilation. Future imports bind their
 features from CPython's `__future__.py`. The Barry comparison grammar remains unsupported.
 
 An `except*` suite receives only its matched subgroup. The remaining handlers see
