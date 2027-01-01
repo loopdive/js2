@@ -12,6 +12,7 @@ import { constantStringValue, constantTexts } from "../../shared/literal-string-
 import { applyEdits, ownTextMark, textMark, type TextEdit } from "../../shared/written-over-source.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
+import { withCallerFrames } from "../functions/caller-frame-text.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
 import { placesInFunction, withGivenNames } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
@@ -161,17 +162,23 @@ function runOf(
 export const callOfFunction = (texts: readonly string[]): string =>
   `Function(${texts.map((text) => JSON.stringify(text)).join(", ")})`;
 
-/** `texts` whose body has its evals written; undefined where one has no lowering or the parameters hold one. */
+/**
+ * `texts` with the body written: the callers of its functions, its evals and then what `further` does. Undefined where
+ * that changes nothing, where an eval has no lowering and where the parameters hold one.
+ */
 export function textsWithOwnEvals(
   declaration: ts.FunctionDeclaration,
   texts: readonly string[],
   rewrite: EvalRewrite,
+  further = (body: string): string => body,
 ): readonly string[] | undefined {
   const text = declaration.getText();
-  const code = withOwnEvals(text, rewrite, "function");
+  const code = withOwnEvals(withCallerFrames(text), rewrite, "function");
   const head = text.slice(0, declaration.body!.getStart() - declaration.getStart() + "{\n".length);
-  if (code === text || !code.startsWith(head) || hasDirectEval(code)) return undefined;
-  return [...texts.slice(0, -1), textMark(sourceTextOfTexts(texts, "function")) + code.slice(head.length, -2)];
+  if (!code.startsWith(head) || hasDirectEval(code)) return undefined;
+  const body = further(code.slice(head.length, -2));
+  if (body === text.slice(head.length, -2)) return undefined;
+  return [...texts.slice(0, -1), textMark(sourceTextOfTexts(texts, "function")) + body];
 }
 
 export const hasDirectEval = (text: string): boolean => holdsDirectEval(parsedText(text));

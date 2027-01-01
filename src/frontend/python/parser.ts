@@ -5,7 +5,7 @@ import { FEATURES } from "./future.js";
 import { typedInstance } from "./member-names.js";
 import { expressionsIn } from "./names.js";
 import { KEYWORDS, type AstPositions } from "./expressions.js";
-import { invalid, invalidDeclaration, refuse } from "./diagnostics.js";
+import { invalid, invalidDeclaration, PythonIndentationError, refuse } from "./diagnostics.js";
 import { checkAssignments } from "./named-expressions.js";
 import { PatternParser } from "./patterns.js";
 import type {
@@ -346,7 +346,7 @@ class StatementParser extends PatternParser {
     } else {
       this.take();
       const start = this.take();
-      if (start.kind !== "indent") refuse("expected an indented block", start);
+      if (start.kind !== "indent") throw new PythonIndentationError("expected an indented block", start.position);
       while (!this.atA("dedent")) this.appendStatement(items, className);
       this.take();
     }
@@ -392,7 +392,7 @@ class StatementParser extends PatternParser {
     if (unnamed) refuse("default 'except:' must be last", unnamed);
     const otherwise = handlers.length ? this.otherwise() : [];
     const last = this.accept("finally") ? this.statements() : [];
-    if (!handlers.length && !last.length) refuse("expected 'except' or 'finally' block", this.token);
+    if (!handlers.length && !last.length) invalid("expected 'except' or 'finally' block", this.token);
     return { kind: "try", body, handlers, otherwise, last, ...at };
   }
 

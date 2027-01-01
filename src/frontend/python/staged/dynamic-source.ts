@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Evaluate known Python source in the caller's dictionaries, using the ordinary staged parser and evaluator. */
-import { PythonSyntaxError, refuse } from "../diagnostics.js";
+import { PythonIndentationError, PythonSyntaxError, refuse } from "../diagnostics.js";
 import { type AstPositions, ExpressionParser } from "../expressions.js";
 import { importedFlags } from "../future.js";
 import { eachStatement } from "../names.js";
@@ -130,7 +130,8 @@ export function sourceError(
     int(end.line),
     multiline ? int(multilineEnd(raw, lines[end.line - 1] ?? "", end.column)) : offset(end.line, end.column),
   ]);
-  const failure = new Raised("SyntaxError", error.detail, at, undefined, [str(error.detail), details]);
+  const kind = error instanceof PythonIndentationError ? "IndentationError" : "SyntaxError";
+  const failure = new Raised(kind, error.detail, at, undefined, [str(error.detail), details]);
   if (!error.declaration) throw failure;
   const instance = exceptionOf(run, failure);
   instance.cells.set("args", tuple([str(error.detail)]));
@@ -196,9 +197,7 @@ export function executeSource(
         ? file.namespace
         : localNamespace(caller);
   if (local.kind !== "dict") return refuse("a custom locals mapping is not supported", at);
-  if (run.evaluating) return refuse("nested evaluation of Python source is not supported", at);
-  run.evaluating = true;
-  try {
+  return run.within(expression ? "eval" : "exec", at, () => {
     const program =
       source.kind === "code"
         ? source
@@ -234,7 +233,5 @@ export function executeSource(
     }
     if (runStatements(run, frame, body)) return refuse("unexpected control flow at module scope", at);
     return NONE;
-  } finally {
-    run.evaluating = false;
-  }
+  });
 }

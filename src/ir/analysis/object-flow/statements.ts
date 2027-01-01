@@ -10,6 +10,7 @@ import { join, type Known, NONE, objectsOf, open, STRING, UNDEFINED } from "./kn
 import { enumerated, listedNames, textOfNames, withPrototypes } from "./listed-names.js";
 import type { Key } from "./objects.js";
 import { isFunction } from "./source-index.js";
+import { runsInOrder } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export class Statements {
@@ -62,6 +63,7 @@ export class Statements {
     else if (api.isExportAssignment(node)) this.evaluation.exportDefault(node);
     else if (api.isBreakOrContinueStatement(node) || api.isImportDeclaration(node)) return;
     else if (api.isExpression(node)) this.evaluation.expression(node);
+    else if (api.isBlock(node) && runsInOrder(node)) node.statements.forEach(this.atTop);
     else api.forEachChild(node, this.statement);
   };
 

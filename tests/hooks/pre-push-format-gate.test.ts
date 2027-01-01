@@ -84,6 +84,8 @@ describe("#6799 pre-push format gate — changed files, no watchdog", () => {
     write(repo, "src/a.ts", "export const x = 2;\n");
     write(repo, "src/sub/deep.d.ts", "export declare const y: number;\n");
     write(repo, "scripts/new.ts");
+    write(repo, "packages/p/src/e.ts");
+    write(repo, "packages/p/e.ts");
     write(repo, "scripts/d.mjs", "export const z = 3;\n");
     write(repo, "docs/x.md", "# changed\n");
     write(repo, "lib/y.ts", "export const w = 4;\n");
@@ -105,15 +107,15 @@ describe("#6799 pre-push format gate — changed files, no watchdog", () => {
 
   it("format_changed_files lists only covered, still-present *.ts files", () => {
     const files = runSh(repo, `format_changed_files "${base}"`).output.trim().split("\n");
-    expect(files).toEqual(["scripts/new.ts", "src/a.ts", "src/sub/deep.d.ts"]);
+    expect(files).toEqual(["packages/p/src/e.ts", "scripts/new.ts", "src/a.ts", "src/sub/deep.d.ts"]);
   });
 
   it("run_format_gate hands exactly those files to prettier --check and passes on 0", () => {
     resetCalls();
     const r = runSh(repo, "run_format_gate", { PATH: `${bin}:${process.env.PATH}`, PNPM_RC: "0" });
     expect(r.status).toBe(0);
-    expect(r.output).toMatch(/prettier --check on 3 changed file\(s\)/);
-    expect(calls()).toEqual(["exec prettier --check scripts/new.ts src/a.ts src/sub/deep.d.ts"]);
+    expect(r.output).toMatch(/prettier --check on 4 changed file\(s\)/);
+    expect(calls()).toEqual(["exec prettier --check packages/p/src/e.ts scripts/new.ts src/a.ts src/sub/deep.d.ts"]);
   });
 
   it("a prettier failure blocks — there is no timeout code to skip on", () => {
@@ -161,7 +163,8 @@ describe("#6799 .husky/pre-push wiring", () => {
     expect(hook).not.toContain("run_format_watchdog");
     // The history comment may name the old message; no code path may print it.
     expect(hook).not.toMatch(/echo[^\n]*TIMED OUT/);
-    const formatSection = hook.slice(hook.indexOf("(3b) prettier"), hook.indexOf("(3c)"));
+    const formatSection = hook.slice(hook.indexOf("(3b) prettier"), hook.indexOf("(4) conformance"));
+    expect(formatSection).toContain("run_format_gate");
     expect(formatSection).not.toMatch(/timeout|124/);
   });
 

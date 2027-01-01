@@ -4,10 +4,21 @@ import {
   USER_DICT,
   USER_LIST,
   MAPPING_EQUAL,
-  MAPPING_UPDATE,
+  MAPPING_GET,
+  MUTABLE_MAPPING_METHODS,
 } from "../../../../stdlib/generated/python-collections.js";
+import { ASYNC_ABC } from "../../../../stdlib/generated/python-async-abc.js";
 import { DEQUE } from "./deque.js";
 import { NAMED_TUPLE, COUNTER, CHAIN_MAP, USER_STRING } from "../../../../stdlib/generated/python-containers.js";
+/** The public ABCs can import abc and types after the private protocols bootstrap. */
+export const PUBLIC_ABC = `
+from _collections_abc import Iterable, Iterator, Callable, Mapping, MutableMapping, Sequence, MutableSequence, _check_methods
+from abc import ABCMeta, abstractmethod
+from types import GenericAlias, CoroutineType as coroutine, AsyncGeneratorType as async_generator
+
+${ASYNC_ABC}
+`;
+
 /** `collections` */
 export const COLLECTIONS = `
 import _staged
@@ -94,13 +105,14 @@ class Mapping(metaclass=_Question):
     def values(self):
         return [self[key] for key in self]
 
+${MAPPING_GET}
 ${MAPPING_EQUAL}
 
 class MutableMapping(Mapping):
     @staticmethod
     def _holds(value):
         return isinstance(value, dict)
-${MAPPING_UPDATE}
+${MUTABLE_MAPPING_METHODS}
 
 
 class Sequence(metaclass=_Question):

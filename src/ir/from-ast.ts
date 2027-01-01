@@ -694,7 +694,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
-import { constantTarget } from "./functions/constant-callees.js";
+import { constantTarget, onlyCodeOf } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
 import {
@@ -6437,7 +6437,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const signature = known ?? constant?.signature;
   if (signature) {
     const callee = lowerExpr(expr.expression, cx, irDynamic());
-    return lowerClosureCall(callee, signature, expr.arguments, cx, statementPosition, { target: constant?.target });
+    const code = constant ?? { only: onlyCodeOf(expr, cx) };
+    return lowerClosureCall(callee, signature, expr.arguments, cx, statementPosition, code);
   }
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
@@ -6718,8 +6719,11 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
-  /** For a call that reaches only functions which do not read how they are called: the code, if it is always the same. */
-  known?: { readonly target: IrFuncRef | undefined },
+  /**
+   * For a call that reaches only functions which do not read how they are called: the code, where it is always the same.
+   * That of `only` can lie in a function that is refused.
+   */
+  known?: { readonly target?: IrFuncRef; readonly only?: IrFuncRef },
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
@@ -6759,15 +6763,10 @@ function lowerClosureCall(
   for (const argument of further) lowerDiscardedExpression(argument, cx);
   if (!known && cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
-  if (known?.target) {
-    const self = functionObjects.closureOf(callee, signature, cx.builder);
-    return cx.builder.emitCall(known.target, [self, ...args], signature.returnType);
-  }
-  return cx.builder.emitClosureCall(
-    functionObjects.knownCallee(callee, signature, cx.builder),
-    args,
-    signature.returnType,
-  );
+  const calleeOf = known?.target || known?.only ? functionObjects.closureOf : functionObjects.knownCallee;
+  const self = calleeOf(callee, signature, cx.builder);
+  if (known?.target) return cx.builder.emitCall(known.target, [self, ...args], signature.returnType);
+  return cx.builder.emitClosureCall(self, args, signature.returnType, known?.only);
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {
@@ -11543,6 +11542,8 @@ const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost 
  * ({@link objectEnvironments}).
  */
 function lowerResolvedReferenceForm(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  // (#10933) The closures that a known call reaches have their own contract. Only `lowerCall` uses it, not the dispatcher.
+  if (ts.isCallExpression(expr) && cx.resolver?.knownCallSignature?.(expr)) return undefined;
   const host = boundReferenceHost(cx);
   const form = privateElements.lowerPrivateReferenceForm(expr, host) ?? lowerSuperReferenceForm(expr, host);
   if (form !== undefined || !cx.objectEnvironment) return form;
@@ -11561,15 +11562,9 @@ function resolvedReferencePut(target: ts.Expression, cx: LowerCtx): ((value: IrV
 function lowerResolvedReferenceStatement(stmt: ts.Statement, cx: LowerCtx): boolean {
   if (ts.isExpressionStatement(stmt))
     return lowerResolvedReferenceForm(skipOuterExpressions(stmt.expression), cx) !== undefined;
-  return (
-    cx.objectEnvironment !== undefined &&
-    ts.isVariableStatement(stmt) &&
-    objectEnvironments.lowerObjectEnvironmentVarList(
-      stmt.declarationList,
-      cx.objectEnvironment,
-      objectEnvironmentHost(cx),
-    )
-  );
+  const records = cx.objectEnvironment;
+  if (!records || !ts.isVariableStatement(stmt)) return false;
+  return objectEnvironments.lowerObjectEnvironmentVarList(stmt.declarationList, records, objectEnvironmentHost(cx));
 }
 
 /**
@@ -13589,7 +13584,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     comparisonTakesCarrier(op, lt, rt, host)
   ) {
     const operands = { lhs, rhs, left: expr.left, right: expr.right };
-    const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, op, lhs, rhs, cx);
+    const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, lhs, rhs, cx);
     if (carried !== null) return carried;
     // `+` and the ToNumeric operators: the dynamic binary producer, shared with the compound assignments (#7354 O7).
     // The relational operators are disjoint from both.
@@ -14283,20 +14278,13 @@ function tryFoldNullCompare(
 }
 
 /**
- * #2949 S5.2 — lower equality through the canonical dynamic carrier, for an
- * operand pair `binaryOperandsAdmissible` admitted (at least one operand is
- * dynamic, the other boxes) or (#7354 L0a) `comparisonTakesCarrier` took.
- * Returns `null` for a non-equality operator or an operand of no carrier.
+ * (#2949 S5.2) Equality on the dynamic carrier, for operands that `binaryOperandsAdmissible` admitted (one is dynamic, the
+ * other boxes) or (#7354 L0a) `comparisonTakesCarrier` took; `null` for another operator or an operand of no carrier.
  */
-function tryLowerDynamicEq(
-  expr: ts.BinaryExpression,
-  op: ts.SyntaxKind,
-  lhs: IrValueId,
-  rhs: IrValueId,
-  cx: LowerCtx,
-): IrValueId | null {
+function tryLowerDynamicEq(expr: ts.BinaryExpression, lhs: IrValueId, rhs: IrValueId, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => tryLowerDynamicEq(expr, op, lhs, rhs, cx));
+    return withNodeSourceSite(cx, expr, () => tryLowerDynamicEq(expr, lhs, rhs, cx));
+  const op = expr.operatorToken.kind;
   const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
@@ -14305,11 +14293,13 @@ function tryLowerDynamicEq(
   if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);
-  const dynL = carrierOperand(lhs, expr.left, host);
-  if (dynL === null) return null;
-  const dynR = carrierOperand(rhs, expr.right, host);
-  if (dynR === null) return null;
-  return cx.builder.emitDynEq(dynL, dynR, { loose, negate });
+  const left = carrierOperand(lhs, expr.left, host);
+  if (left === null) return null;
+  const right = carrierOperand(rhs, expr.right, host);
+  if (right === null) return null;
+  // (#10940) The backends have a short form for a string literal on the right.
+  const [value, other] = ts.isStringLiteralLike(skipOuterExpressions(expr.left)) ? [right, left] : [left, right];
+  return cx.builder.emitDynEq(value, other, { loose, negate });
 }
 
 /** The dynamic `+` (`IR_DYN_ADD_FN`) over two carrier operands: the binary `+` and both `+=` arms. */

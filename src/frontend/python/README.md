@@ -343,7 +343,7 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Lists that change at a place, or a number of times, that only the run knows: `lists.ts`, `comprehensions.ts` | lists of the residual program, of numbers, truth values or texts |
 | `torch.nn`: PyTorch's own files, unchanged, in `torch/generated/`, written by `scripts/build-pytorch-files.mts` | compile time |
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
-| Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| Kernels in C: `torch/kernels.ts`, compiled by `packages/frontend-c/` | the same Wasm module |
 | Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
 | `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
 | The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
@@ -721,6 +721,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
+| `operator` | the functions for the operators with the in-place ones, `itemgetter`, `attrgetter`, `methodcaller`, `countOf`, `indexOf` | `concat`, `index`, `length_hint`, `matmul`, `call`, the names with underscores such as `__add__`; a function as a value in a dictionary or a list; an exponent of whole numbers that is no constant |
 
 A `@dataclass` ([#10716](../../../plan/issues/10716-python-dataclasses.md)) becomes the class with the methods that Python writes for it,
 before any type is known (`dataclasses.ts`). Its text, `==` and order are a part of the program only if something uses them, so a field can have a

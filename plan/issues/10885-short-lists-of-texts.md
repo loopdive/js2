@@ -16,7 +16,7 @@ goal: performance
 depends_on: [10835]
 related: [10757, 9698, 9943, 10719]
 layer-budget-allow-middle:
-  count: 276
+  count: 277
   reason: "2027-01-01: types for texts, what the language's functions make of them and decided comparisons are new; step 2 of #10757"
 layer-budget-allow-output:
   count: 26

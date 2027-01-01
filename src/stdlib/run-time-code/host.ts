@@ -2,7 +2,7 @@
 //
 // (#10218) The side of the program: gives QuickJS the texts that only run time knows. The engine starts with the first one.
 import { type Keep, Membrane, NO_OBJECT } from "./membrane.js";
-import { type Line, NOW, RUN_IN_FUNCTION, RUN_JOBS, RUN_TEXTS, START } from "./wire.js";
+import { type Line, NOW, RUN_IN_FUNCTION, RUN_JOBS, RUN_TEXTS, SCRIPT_SCOPE, START } from "./wire.js";
 
 /** The compiler lowers calls of these: `ENGINE_CALL` of engine-abi.ts and `TEXT_CALLS` of value-bridge-abi.ts. */
 function __js2b_engine(_operation: number, number: number): number {
@@ -91,6 +91,18 @@ function __js2b_serve(): void {
 }
 
 let hasStarted = false;
+/** The values of the request `SCRIPT_SCOPE`. */
+let scriptScope: readonly unknown[] | undefined;
+
+/** The `let`s, `const`s and classes of the program's script, as `runInFunction` gets the variables of a function. */
+export function setScriptScope(
+  names: readonly string[],
+  writable: number,
+  get: (place: number) => unknown,
+  set: (place: number, value: unknown) => void,
+): void {
+  scriptScope = [writable, get, set, ...names];
+}
 
 function start(): void {
   hasStarted = true;
@@ -102,6 +114,7 @@ function start(): void {
     membrane.share(SHARED[i]!);
     membrane.share(SHARED[i]!.prototype);
   }
+  if (scriptScope) membrane.request(SCRIPT_SCOPE, NO_OBJECT, scriptScope);
 }
 
 /** What the built-in `kind`, `%eval%` or a constructor of functions, answers for `texts`. */

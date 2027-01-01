@@ -1,6 +1,6 @@
 /*
 Adapted from js-runtimes/js-runtimes.github.io, fork/bench/programs/typescript.js
-Commit 3e3bab3d575dad4dfdfb649b2f6feac3ee8ead06 (formatting only).
+Commit 3e3bab3d575dad4dfdfb649b2f6feac3ee8ead06 (formatted, with an optional verification result).
 
 MIT License
 
@@ -48,7 +48,7 @@ export enum Level${i} { Low = ${i}, High }`;
 const texts = { "lib.d.ts": library, "main.ts": Array.from({ length: 40 }, (_, i) => unit(i)).join("\n") };
 
 export const rounds = 8;
-export default () => {
+export default (verify) => {
   const options = {
     target: ts.ScriptTarget.ES2020,
     module: ts.ModuleKind.ESNext,
@@ -77,5 +77,6 @@ export default () => {
     .getPreEmitDiagnostics(program)
     .map(({ code, start, messageText }) => `${code} ${start} ${ts.flattenDiagnosticMessageText(messageText, " ")}`);
   program.emit();
-  return `${problems.length} ${problems[0]} ${problems.at(-1)}\n${output}`;
+  const answer = `${problems.length} ${problems[0]} ${problems.at(-1)}\n${output}`;
+  return verify ? answer + "\n" + problems.join("\n") : answer;
 };

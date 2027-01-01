@@ -19,6 +19,7 @@ import {
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
 import type { PackedStorage } from "./packed-code.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { walkChildren } from "../model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
 import {
   indexPhysicalTypes,
@@ -35,6 +36,7 @@ type FlatType = Exclude<TypeDef, { kind: "rec" }>;
 
 /** Abstract heap immediates of the reference casts and `ref.null` are not module type indices. */
 const ABSTRACT_HEAP_OPS = new Set(["ref.cast", "ref.cast_null", "ref.test", "ref.null"]);
+const SIGNATURE_OPS = new Set(["call_indirect", "return_call_indirect", "call_ref", "return_call_ref"]);
 const ABSTRACT_HEAP_TYPES = new Set([-15, -16, -17, -18, -19, -20, -21, -22, -23, -24, -25]);
 const UNDECLARED_OBJECTS: ReadonlySet<number> = new Set([ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER, NO_OBJECT]);
 
@@ -54,6 +56,21 @@ type FunctionSpace = Pick<PhysicalModuleStorage<unknown>, "imports" | "funcOrdin
 export function importCount(module: Pick<FunctionSpace, "imports">, kind: ImportDesc["kind"]): number {
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
+
+const POPULATIONS = {
+  func: "functions",
+  global: "globals",
+  tag: "tags",
+  table: "tables",
+  memory: "memories",
+} as const;
+type Populations = { readonly [P in (typeof POPULATIONS)[ImportDesc["kind"]]]: { readonly length: number } };
+
+/** How many there are of a kind, imported or defined. */
+const spaceSize = <K extends ImportDesc["kind"]>(
+  module: Pick<FunctionSpace, "imports"> & Pick<Populations, (typeof POPULATIONS)[K]>,
+  kind: K,
+): number => importCount(module, kind) + module[POPULATIONS[kind]].length;
 
 /** The definition at a flattened type index of one module, or undefined outside its index space. */
 type TypeLookup = (typeIndex: number) => FlatType | undefined;
@@ -160,19 +177,12 @@ export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>):
     positions.add(position);
   }
   if (positions.size !== module.functions.length) fail("function lacks minted ordinal");
-  if (module.functions.length + importCount(module, "func") >= STABLE_FUNC_BASE)
-    fail("physical function space overlaps stable handles");
-  for (const descriptor of [...module.tables, ...module.memories]) {
-    if (
-      !Number.isInteger(descriptor.min) ||
-      descriptor.min < 0 ||
-      (descriptor.max !== undefined && (!Number.isInteger(descriptor.max) || descriptor.max < descriptor.min))
-    )
-      fail("invalid table/memory limits");
-  }
+  if (spaceSize(module, "func") >= STABLE_FUNC_BASE) fail("physical function space overlaps stable handles");
+  for (const { min, max = min } of [...module.tables, ...module.memories])
+    if (![min, max].every(Number.isInteger) || min < 0 || max < min) fail("invalid table/memory limits");
   for (const data of module.dataSegments) {
     if (!data.passive) {
-      checkIndex(0, module.memories.length + importCount(module, "memory"), "active data memory");
+      checkIndex(0, spaceSize(module, "memory"), "active data memory");
       if (!Number.isInteger(data.offset) || data.offset < 0) fail("invalid active data offset");
     }
   }
@@ -186,7 +196,7 @@ export function physicalFunctionIndex(module: FunctionSpace, handle: FuncHandle)
     checkIndex(position, module.functions.length, "defined function");
     return importCount(module, "func") + position;
   }
-  checkIndex(handle, importCount(module, "func") + module.functions.length, "function");
+  checkIndex(handle, spaceSize(module, "func"), "function");
   return handle;
 }
 
@@ -216,6 +226,7 @@ function assertObjectOperation(typeAt: TypeLookup, instr: LoweredInstr): void {
     if (found.kind !== kind) fail(`wrong resource kind for ${instr.op}`);
     return found;
   };
+  if (instr.op.startsWith("sequence.") && "type" in instr) declared(instr.type as number, "array");
   switch (instr.op) {
     case "record.new":
     case "record.get":
@@ -225,19 +236,6 @@ function assertObjectOperation(typeAt: TypeLookup, instr: LoweredInstr): void {
         checkIndex(instr.field, record.fields.length, "record field");
       break;
     }
-    case "sequence.new":
-    case "sequence.new_default":
-    case "sequence.new_fixed":
-    case "sequence.get":
-    case "sequence.get_unsigned":
-    case "sequence.set":
-    case "sequence.get_lanes":
-    case "sequence.set_lanes":
-    case "sequence.fill":
-    case "sequence.scan":
-    case "sequence.matches":
-      declared(instr.type, "array");
-      break;
     case "sequence.copy":
       declared(instr.to, "array");
       declared(instr.from, "array");
@@ -274,48 +272,29 @@ export function assertPhysicalInstructions(
         (instr.op.startsWith("array.") && type.kind !== "array")
       )
         fail(`wrong resource kind for ${instr.op}`);
-      if (
-        instr.op === "call_indirect" ||
-        instr.op === "return_call_indirect" ||
-        instr.op === "call_ref" ||
-        instr.op === "return_call_ref"
-      )
-        signatureOf(type, instr.typeIdx);
+      if (SIGNATURE_OPS.has(instr.op)) signatureOf(type, instr.typeIdx);
       if ("fieldIdx" in instr && type.kind === "struct") checkIndex(instr.fieldIdx, type.fields.length, "struct field");
     }
-    if (instr.op === "array.copy") {
-      if (
-        unwrapped(typeAt(instr.dstTypeIdx), instr.dstTypeIdx).kind !== "array" ||
-        unwrapped(typeAt(instr.srcTypeIdx), instr.srcTypeIdx).kind !== "array"
-      )
-        fail("array.copy requires array types");
-    }
+    if (instr.op === "array.copy")
+      for (const index of [instr.dstTypeIdx, instr.srcTypeIdx])
+        if (unwrapped(typeAt(index), index).kind !== "array") fail("array.copy requires array types");
     if (instr.op === "global.get" || instr.op === "global.set")
-      checkIndex(instr.index, importCount(module, "global") + module.globals.length, "global");
-    if ("tableIdx" in instr) checkIndex(instr.tableIdx, importCount(module, "table") + module.tables.length, "table");
-    if ("tagIdx" in instr) checkIndex(instr.tagIdx, importCount(module, "tag") + module.tags.length, "tag");
+      checkIndex(instr.index, spaceSize(module, "global"), "global");
+    if ("tableIdx" in instr) checkIndex(instr.tableIdx, spaceSize(module, "table"), "table");
+    if ("tagIdx" in instr) checkIndex(instr.tagIdx, spaceSize(module, "tag"), "tag");
     if ("dataIdx" in instr) checkIndex(instr.dataIdx, module.dataSegments.length, "data segment");
-    if (instr.op.startsWith("memory.") || "align" in instr)
-      checkIndex(0, importCount(module, "memory") + module.memories.length, "memory");
+    if (instr.op.startsWith("memory.") || "align" in instr) checkIndex(0, spaceSize(module, "memory"), "memory");
     if ("blockType" in instr) {
       if (instr.blockType.kind === "val") assertValue(typeAt, instr.blockType.type);
       if (instr.blockType.kind === "type") signatureOf(typeAt(instr.blockType.typeIdx), instr.blockType.typeIdx);
     }
-    if ("body" in instr) assertPhysicalInstructions(module, instr.body, refTargets, typeAt);
-    if (instr.op === "if") {
-      assertPhysicalInstructions(module, instr.then, refTargets, typeAt);
-      if (instr.else) assertPhysicalInstructions(module, instr.else, refTargets, typeAt);
-    }
-    if (instr.op === "try" || instr.op === "try_table") {
+    if (instr.op === "try" || instr.op === "try_table")
       for (const clause of instr.catches) {
-        if (clause.tagIdx !== undefined)
-          checkIndex(clause.tagIdx, importCount(module, "tag") + module.tags.length, "catch tag");
+        if (clause.tagIdx !== undefined) checkIndex(clause.tagIdx, spaceSize(module, "tag"), "catch tag");
         else if ("kind" in clause && (clause.kind === "catch" || clause.kind === "catch_ref"))
           fail("tagged catch has no tag");
-        if ("body" in clause) assertPhysicalInstructions(module, clause.body, refTargets, typeAt);
       }
-      if (instr.op === "try" && instr.catchAll) assertPhysicalInstructions(module, instr.catchAll, refTargets, typeAt);
-    }
+    walkChildren(instr, (children) => assertPhysicalInstructions(module, children, refTargets, typeAt));
   }
 }
 
@@ -346,17 +325,10 @@ export function assertDeclaredFunctionReferences(
 }
 
 function assertExports(module: PhysicalModuleStorage<unknown>): void {
-  const spaces: Record<WasmExport["desc"]["kind"], number> = {
-    func: importCount(module, "func") + module.functions.length,
-    global: importCount(module, "global") + module.globals.length,
-    tag: importCount(module, "tag") + module.tags.length,
-    table: importCount(module, "table") + module.tables.length,
-    memory: importCount(module, "memory") + module.memories.length,
-  };
   const names = new Set<string>();
   for (const { name, desc } of module.exports) {
     claimExportName(names, name);
-    checkIndex(desc.index, spaces[desc.kind], `${desc.kind} export`);
+    checkIndex(desc.index, spaceSize(module, desc.kind), `${desc.kind} export`);
   }
 }
 

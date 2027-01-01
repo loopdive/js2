@@ -38,6 +38,8 @@ describe("#6463 strict-rerun elision", () => {
       ["if (true) { function g() {} }", "block-function-declaration"],
       ["undeclaredGlobal = 1;", "undeclared-assignment:undeclaredGlobal"],
       ["undeclaredCounter++;", "undeclared-update:undeclaredCounter"],
+      ['var f = Function("r = 1");', "function-text"],
+      ['new Function("r = 1")();', "function-text"],
       ["var x = ;", "parse-diagnostics"],
     ];
     for (const [body, reason] of cases) {
@@ -62,6 +64,11 @@ describe("#6463 strict-rerun elision", () => {
       includes: [],
       negative: { phase: "runtime", type: "Test262Error" },
     });
+    expect(a.strictRerun).toBeDefined();
+  });
+
+  it("keeps the rerun for a helper that runs texts", () => {
+    const a = assembleOriginalHarness(NEUTRAL, { flags: [], includes: ["sm/non262-strict-shell.js"] });
     expect(a.strictRerun).toBeDefined();
   });
 

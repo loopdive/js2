@@ -830,8 +830,7 @@ export interface IrInstrClosureCap extends IrInstrBase {
 }
 
 /**
- * Invoke a compiler-owned closure or a boundary callable. `args` must match
- * the callee signature's params arity and types.
+ * Invoke a compiler-owned closure or a boundary callable. The `args` are those of its signature.
  *
  * Lowering emits:
  *   <emit/unpack callee>   ;; pushes canonical-root self
@@ -845,13 +844,14 @@ export interface IrInstrClosureCap extends IrInstrBase {
  * canonical wrapper root. The typed funcref cast performs the exact signature
  * check; `call_ref` receives that field-0 funcref, never the wrapper itself.
  *
- * Result type: `signature.returnType`, or null for a void call in statement
- * position.
+ * Result type: `signature.returnType`, or null for a void call in a statement.
  */
 export interface IrInstrClosureCall extends IrInstrBase {
   readonly kind: "closure.call";
   readonly callee: IrValueId;
   readonly args: readonly IrValueId[];
+  /** (#10847) The code that it runs whenever it runs. The program lacks it where the source of the closure was refused. */
+  readonly only?: IrFuncRef;
 }
 
 /**
@@ -927,20 +927,20 @@ export interface IrInstrClassNew extends IrInstrBase {
 }
 
 /**
- * Read a named field from a class instance. `value` must be `IrType.class`
- * with a shape containing `fieldName`. Lowering emits:
+ * Read a named field from a class instance. `value` must be `IrType.class` with a shape containing `fieldName`.
+ * Lowering emits:
  *   <emit value>
  *   struct.get $<className> <wasmFieldIdx>
  *
  * The wasm field index accounts for the legacy `__tag` prefix at field 0
- * — see `IrLowerResolver.resolveClass`.
- *
- * Result type: the field's IrType (also placed in `resultType`).
+ * — see `IrLowerResolver.resolveClass`. The result has the field's IrType.
  */
 export interface IrInstrClassGet extends IrInstrBase {
   readonly kind: "class.get";
   readonly value: IrValueId;
   readonly fieldName: string;
+  /** (#10899) Nothing writes the field once the instance is there (`passes/steady-fields.ts`). */
+  readonly isSteady?: true;
 }
 
 /**
