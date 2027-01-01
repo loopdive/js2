@@ -46,7 +46,7 @@ describe("Python at a prompt", () => {
     expect(enter("'\u{10428}abc'.title()")).toBe("'\u{10400}abc'\n");
   });
   it.each([
-    ["{100, 1, 50}", "the order of this set is not supported: use sorted()"],
+    ["{100, 1, (50,)}", "the order of this set is not supported: use sorted()"],
     ["import json\njson.dumps(1)", "the module 'json' is not supported"],
     ["'\u{1f600}'.center(4)", "this method with a character beyond U+FFFF is not supported"],
   ])("says what js2 does not support, and goes on: %s", (command, message) => {
@@ -87,6 +87,7 @@ describe("Python at a prompt", () => {
   });
 
   it("does not guess the order of a set that has lost a large number", () => {
+    expect(started()("{100, 1, 50}")).toBe("{1, 50, 100}\n");
     expect(started()("s = {9}\ns.add(1)\ns.add(2)\ns.discard(9)\ns")).toContain("the order of this set");
   });
 

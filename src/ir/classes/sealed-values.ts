@@ -11,15 +11,9 @@ import { returnsCallOf } from "../../shared/function-returns.js";
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isA } from "../core/node-questions.js";
+import { hasIdentity } from "../core/sealed-header.js";
 import type { IrValueId } from "../core/nodes.js";
-import {
-  hasIdentity,
-  irDynamic,
-  irTypeIsBoolean,
-  PROTOTYPE_SLOT,
-  type IrClassShape,
-  type IrType,
-} from "../core/types.js";
+import { irDynamic, irTypeIsBoolean, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import {
@@ -145,19 +139,20 @@ function byReferent(
   content: IrValueId,
   storage: ReferenceStorage,
   of: ReferenceCases,
+  type: IrType = irDynamic(),
 ): IrValueId {
   const { absent } = storage;
   const instance = () => of.instance(content);
   if (absent === "never") return instance();
   const present = () =>
     absent === "both"
-      ? builder.emitIfElseValue(isUndefinedInstance(builder, content, storage), of.undefined, instance, irDynamic())
+      ? builder.emitIfElseValue(isUndefinedInstance(builder, content, storage), of.undefined, instance, type)
       : instance();
   return builder.emitIfElseValue(
     builder.emitRefIsNull(content),
     absent === "undefined" ? of.undefined : of.null,
     present,
-    irDynamic(),
+    type,
   );
 }
 
@@ -201,7 +196,7 @@ function fromOptionalNumber(
 }
 
 /** The null reference of a type. */
-const nullOf = (builder: IrFunctionBuilder, type: IrType): IrValueId =>
+export const nullOf = (builder: IrFunctionBuilder, type: IrType): IrValueId =>
   builder.emitConst({ kind: "null", ty: type }, type);
 
 /** The dynamic value null. */
@@ -256,8 +251,16 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
   const known = referenceOf(builder, value);
   if (known && agreeOnNull(known.storage.absent, absent)) {
     if (known.storage.classId === storage.classId) return known.content;
-    // An instance that stands for undefined is of the storage's own class, so that no test takes it for another.
     if (known.storage.absent !== "both") return builder.emitFrameHeld(known.content, storage.type);
+  }
+  // An instance that stands for undefined is of the storage's own class, so that no test takes it for another.
+  if (known && absent !== "never") {
+    const cases = {
+      null: () => nullOf(builder, storage.type),
+      undefined: () => emptyContent(builder, storage),
+      instance: (content: IrValueId) => builder.emitFrameHeld(content, storage.type),
+    };
+    return byReferent(builder, known.content, known.storage, cases, storage.type);
   }
   // Code that the facts say never gets here can have a number.
   const dynamic = boxed(builder, value);

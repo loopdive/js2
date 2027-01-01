@@ -251,14 +251,23 @@ export function sealedFacts(
   const layouts = sealedLayouts(types, arrays);
   const oneRun = hasGlobals ? namesOfOneRun(types, layouts) : [];
   const inGlobals = new Set<ts.Declaration>(oneRun.flatMap(({ declarations }) => declarations));
-  const isAtTop = (declaration: ts.Declaration): boolean => inGlobals.has(declaration) || types.isAtTop(declaration);
+  const namesItself = (node: ts.Node): boolean => api.isFunctionExpression(node) || api.isClassExpression(node);
+  const isAtTop = (declaration: ts.Declaration): boolean =>
+    inGlobals.has(declaration) || (!namesItself(declaration) && types.isAtTop(declaration));
   const known: KnownTypes = { ...types, isAtTop };
   const places = placesIn(...known.sources);
   const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody, oneRun };
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
-  return facts;
+  if (!arrays.exist || facts.constructors.length === 0) return facts;
+  // (#10837) The arrays of structs hold references, which only this tells. They were arrays of values before, and these take
+  // part in the same places, so the arrays and the structs stay the same ones.
+  const structs = new Set<unknown>(facts.constructors.map(({ layout }) => layout));
+  const isStruct = (object: AbstractObject): boolean => structs.has(layouts.ofInstance.get(object));
+  const lists = provenArrays(types, isVector, isStruct);
+  if (!lists.haveReferences) return facts;
+  return factsWith({ ...analysis, arrays: lists, layouts: sealedLayouts(types, lists) }, privateNames);
 }
 
 /** What the facts are read from, whichever private names are fixed. */

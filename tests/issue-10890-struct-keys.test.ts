@@ -2,7 +2,7 @@
 /** #10890: an object with a struct is found as the key of a collection as fast as any other object. */
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { IDENTITY_SLOT } from "../src/ir/core/types.js";
+import { IDENTIFIED_HEADER } from "../src/ir/core/sealed-header.js";
 import { instantiate } from "./helpers/neutral-programs.js";
 import { compiled, engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
@@ -103,12 +103,12 @@ describe.each(["standalone", "linear"] as const)("on %s", (target) => {
 });
 
 it("only a program with such keys has room for their numbers", async () => {
-  const headerWith = async (key: string) => {
+  const hasRoomWith = async (key: string) => {
     const source = `class Point { constructor(x) { this.x = x; } }
 function test() { const p = new Point(1), map = new Map(); map.set(${key}, p); return String(map.get(${key}).x); }`;
     const { wat } = await compiled(source, "real", { emitWat: true });
-    return /\(type \$SealedInstance .*/.exec(wat)?.[0];
+    return wat.includes(`(type $${IDENTIFIED_HEADER.className} `);
   };
-  expect(await headerWith("p")).toContain(IDENTITY_SLOT);
-  expect(await headerWith('"p"')).not.toContain(IDENTITY_SLOT);
+  expect(await hasRoomWith("p")).toBe(true);
+  expect(await hasRoomWith('"p"')).toBe(false);
 });

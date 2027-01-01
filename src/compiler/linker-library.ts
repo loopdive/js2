@@ -49,6 +49,10 @@ export function withoutLibraryCode(program: NeutralProgram, count: number): Neut
   return { ...program, functions };
 }
 
+/** Which functions a program on the library lacks. */
+export const givenPlaces = ({ added }: StoredLibrary): readonly number[] =>
+  added.flatMap((fn, place) => (fn ? [place] : []));
+
 /** The globals that the functions left out write. */
 export const writtenByLibrary = ({ functions }: StoredLibrary): ReadonlySet<number> =>
   new Set(functions.flatMap((fn) => ("facts" in fn ? (fn.facts.writtenGlobals ?? []) : [])));

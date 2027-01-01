@@ -5,12 +5,13 @@
  */
 import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../types.js";
-import type { PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
+import type { PhysicalModuleReservations, TypeReservation } from "../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import type { TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { hasIdentity, IDENTITY_FIELD, type IrClassShape, type IrType } from "../core/types.js";
+import { IDENTIFIED_HEADER, IDENTITY_FIELD, SEALED_HEADER } from "../core/sealed-header.js";
+import type { IrClassShape, IrType } from "../core/types.js";
 import type { IdentifiedStructs } from "../../runtime/wasmgc/values/key-hash-body.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 
@@ -79,7 +80,7 @@ export interface SealedClassTypes {
   readonly indices: ReadonlyMap<IrBindingId, number>;
   structOf(classId: IrClassId): number;
   /**
-   * (#10890) Where the structs can be keys: their header. A library under the program is compiled before they are known, so
+   * (#10890) The header of the structs that can be keys. A library under the program is compiled before they are known, so
    * there all have one hash.
    */
   readonly identified?: IdentifiedStructs;
@@ -107,8 +108,12 @@ export function reserveSealedClasses(
   functions: readonly PreparedIrFunction[],
   stringType: ValType | undefined,
   vectorType: (type: IrType) => ValType | undefined,
+  /** The type of the header that the vectors have already, where some hold instances. */
+  header: TypeReservation | undefined,
 ): SealedClassTypes {
-  const shapes = classes.map((row) => row.shape);
+  const shapes = classes
+    .map(({ shape }) => shape)
+    .filter(({ classId }) => !header || classId !== SEALED_HEADER.classId);
   // The structs are the program's: a library that is under it has none of them.
   const reserve = (key: string, type: TypeDef) => tx.reserveType(key, type, "program");
   const nextIndex = (): number => indexPhysicalTypes(types).entries.length;
@@ -121,6 +126,7 @@ export function reserveSealedClasses(
   }
   const root = nextIndex();
   const indexOf = new Map(shapes.map(({ classId }, member) => [classId, root + member]));
+  if (header) indexOf.set(SEALED_HEADER.classId, header.typeIndex);
   /** The struct for a class no body names, which has no instance: a slot of it only ever holds null. */
   let empty = shapes.length ? root : undefined;
   const reserveEmpty = (): number => {
@@ -159,9 +165,9 @@ export function reserveSealedClasses(
       ...(parent && !parents.has(classId) && { final: true }),
     });
   }
-  const header = shapes.find(hasIdentity);
+  const identified = indexOf.get(IDENTIFIED_HEADER.classId);
   return {
-    identified: header && { typeIdx: structOf(header.classId), identityField: IDENTITY_FIELD },
+    identified: identified === undefined ? undefined : { typeIdx: identified, identityField: IDENTITY_FIELD },
     indices: new Map(classes.map(({ bindingId, shape }) => [bindingId, structOf(shape.classId)])),
     structOf,
     resolveClassRecord: ({ classId, fields }) => ({

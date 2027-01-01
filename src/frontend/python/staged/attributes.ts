@@ -16,6 +16,7 @@ import { raiseInstance } from "./exceptions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { viewAttribute } from "./buffers.js";
 import { byteFactory } from "./byte-codecs.js";
+import { cInteger } from "./indices.js";
 import { integerBytes } from "./integer-bytes.js";
 import { complexAttribute } from "./complex.js";
 import { iteratorAttribute } from "./iterator-state.js";
@@ -38,8 +39,10 @@ import {
   isComplex,
   isType,
   ListObject,
+  sliceParts,
   type ModuleObject,
   NONE,
+  type Range,
   type Super,
   str,
   tuple,
@@ -179,20 +182,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     const result = complexAttribute(run, object, name);
     if (result) return result;
   }
-  if (
-    name === "__getitem__" &&
-    ["str", "tuple", "list", "dict", "bytes", "bytearray", "memoryview", "range"].includes(object.kind)
-  )
-    return {
-      kind: "builtin",
-      name,
-      self: object,
-      call: ({ values, keywords }, node) => {
-        if (values.length !== 1 || keywords.size)
-          return raise("TypeError", "__getitem__() takes exactly one argument", node);
-        return itemOf(run, object, values[0]!, node);
-      },
-    };
+  if (object.kind === "slice" || name === "__getitem__") {
+    const slot = sequenceSlot(run, object, name);
+    if (slot) return slot;
+  }
   if (name === "__getformat__" && (object.kind === "float" || object === run.builtins.get("float"))) return floatFormat;
   if (name === "fromhex" || name === "maketrans") {
     if (name === "maketrans" && (object.kind === "str" || object === run.builtins.get("str")))
@@ -260,6 +253,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__dict__" && object === run.type.builtin) return typeNamespace(run);
       if (name === "__type_params__" && isType(object)) return tuple([]);
       if (name === "__self__") return object.self;
+      if (object.name === "range" || object.name === "slice") {
+        const method = unboundMethod(run, object.name, name);
+        if (method) return method;
+      }
       if (name === "__qualname__") return str(object.name);
       if (name === "__module__" && isType(object) && run.builtins.get(object.name) === object) return str("builtins");
       if (name === "__module__" || name === "__reduce_ex__") {
@@ -399,26 +396,31 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
     }
     case "range":
-      if (name !== "__reduce__" && name !== "__reduce_ex__") return;
-      return {
-        kind: "builtin",
-        name,
-        self: object,
-        call: ({ values, keywords }, node) => {
-          if (values.length !== (name === "__reduce_ex__" ? 1 : 0) || keywords.size)
-            return raise("TypeError", "invalid reduction arguments", node);
-          return tuple([run.builtins.get("range")!, tuple([object.start, object.stop, object.step])]);
-        },
-      };
+      return rangeAttribute(run, object, name);
     case "memoryview":
       return viewAttribute(object, name, at) ?? methodOfBuiltin(run, object, name);
     case "super":
       return ofSuper(run, object, name, at);
     case "slice":
-      return name === "start" || name === "stop" || name === "step" ? object[name] : undefined;
+      return name === "start" || name === "stop" || name === "step" ? object[name] : methodOfBuiltin(run, object, name);
     default:
       return methodOfBuiltin(run, object, name);
   }
+}
+
+function rangeAttribute(run: Evaluator, object: Range, name: string): Value | undefined {
+  if (name === "__hash__") return { kind: "method", self: object, callee: hashMethod(run, "range") as Builtin };
+  if (name !== "__reduce__" && name !== "__reduce_ex__") return methodOfBuiltin(run, object, name);
+  return {
+    kind: "builtin",
+    name,
+    self: object,
+    call: ({ values, keywords }, node) => {
+      if (values.length !== (name === "__reduce_ex__" ? 1 : 0) || keywords.size)
+        return raise("TypeError", "invalid reduction arguments", node);
+      return tuple([run.builtins.get("range")!, tuple([object.start, object.stop, object.step])]);
+    },
+  };
 }
 
 /** Both with protocols look up special methods on the type, exit first. */
@@ -593,7 +595,11 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   )
     return found;
   if (name === "__module__" && object.kind === "none") return found;
-  if ((name === "__copy__" || name === "__deepcopy__") && object.kind === "dict" && object.factory) return found;
+  if (
+    (name === "__copy__" || name === "__deepcopy__") &&
+    (object.kind === "slice" || (object.kind === "dict" && object.factory))
+  )
+    return found;
   if (name === "__index__" && object.kind !== "class" && object.kind !== "builtin" && object.kind !== "module")
     return found;
   if (name === "__length_hint__" && (isType(object) || object.kind === "iterator")) return found;
@@ -716,4 +722,43 @@ export function isSubclassOf(run: Evaluator, type: Value, wanted: Value, at: Nod
 function isKnownInstance(run: Evaluator, value: Value, type: ClassObject, at: Node): boolean {
   const answer = run.special(type, "__instancecheck__", [value], at);
   return answer ? isKnownTrue(run, answer, at) : hasClass(value, type);
+}
+
+function sequenceSlot(run: Evaluator, object: Value, name: string): Value | undefined {
+  if (object.kind === "slice") {
+    if (name === "__hash__") return { kind: "method", self: object, callee: hashMethod(run, "slice") as Builtin };
+    if (name === "__repr__")
+      return { kind: "method", self: object, callee: builtinRepr(run, run.builtins.get("slice") as Builtin) };
+    if (name === "__reduce__" || name === "__reduce_ex__")
+      return {
+        kind: "builtin",
+        name,
+        self: object,
+        call: ({ values, keywords }, node) => {
+          const extended = name === "__reduce_ex__";
+          const method = extended ? "object.__reduce_ex__" : "slice.__reduce__";
+          if (keywords.size) return raise("TypeError", method + "() takes no keyword arguments", node);
+          if (values.length !== Number(extended)) {
+            const arity = extended ? "exactly one argument" : "no arguments";
+            return raise("TypeError", `${method}() takes ${arity} (${values.length} given)`, node);
+          }
+          if (extended) cInteger(run, values[0]!, node);
+          return tuple([run.builtins.get("slice")!, tuple(sliceParts(object))]);
+        },
+      };
+  }
+  if (
+    name === "__getitem__" &&
+    ["str", "tuple", "list", "dict", "bytes", "bytearray", "memoryview", "range"].includes(object.kind)
+  )
+    return {
+      kind: "builtin",
+      name,
+      self: object,
+      call: ({ values, keywords }, node) => {
+        if (values.length !== 1 || keywords.size)
+          return raise("TypeError", "__getitem__() takes exactly one argument", node);
+        return itemOf(run, object, values[0]!, node);
+      },
+    };
 }

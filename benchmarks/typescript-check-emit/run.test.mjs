@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkpointInputs, saveCheckpoint, readCheckpoint } from "./checkpoint.mjs";
+import { checkpointInputs, saveCheckpoint, readCheckpoint, workerInput } from "./checkpoint.mjs";
 import { buildInputs, checkAnswers, checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
 
 test("the pinned compiler produces Build 418's diagnostic summary and emitted JS", () => {
@@ -154,15 +154,25 @@ test("the full graph includes the installed TypeScript compiler and the typed en
   );
 });
 
-test("reject fixture results and differences in toolchain, budget or compile options", () => {
+test("reject fixture results and differences in resolved input, toolchain, budget or compile options", () => {
   const native = {
     system: "aarch64",
     tool: { compiler: "clang", version: "22" },
     maxTrainingBodyBytes: 32 * 1024 * 1024,
   };
-  const real = { fixture: false, native, options: { target: "linear", laneWidth: "open" } };
-  const pinned = (fixedRankSha256) => ({ ...real, training: { fixedRankSha256 } });
-  requireMatchingBuilds([real, pinned("a"), pinned("a")]);
+  const options = { target: "linear", laneWidth: "open" };
+  const files = { "entry.js": 'import "dep"', "a.js": "export {}", "b.js": "export {}" };
+  const resolved = (dep) => workerInput({ files, projectResolutions: { "entry.js": { dep } } }, options);
+  const graph = resolved("a.js");
+  const other = resolved("b.js");
+  assert.equal(graph.bytes, other.bytes);
+  const real = { fixture: false, native, options, graph };
+  const pinned = (fixedRankSha256) => ({ ...real, training: { graph, fixedRankSha256 } });
+  requireMatchingBuilds([real, pinned(), pinned("a"), pinned("a")]);
+  assert.throws(() => requireMatchingBuilds([real, { ...real, graph: other }]), /resolved worker inputs/);
+  assert.throws(() => requireMatchingBuilds([real, { ...real, training: { graph: other } }]), /field training graph/);
+  for (const invalid of [undefined, { ...graph, bytes: 0 }, { ...graph, sha256: "bad" }])
+    assert.throws(() => requireMatchingBuilds([{ ...real, graph: invalid }]), /invalid graph/);
   assert.throws(() => requireMatchingBuilds([real, pinned("a"), pinned("b")]), /different fixed/);
   for (const mismatch of [
     { fixture: true },

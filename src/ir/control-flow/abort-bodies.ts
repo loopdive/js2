@@ -86,9 +86,12 @@ const origins = new WeakMap<IrUnsupportedError, ts.Node>();
  * Anything but a named refusal passes through untouched: an invariant is never absorbed.
  */
 export function ownRefusal(error: unknown, node: ts.Node | undefined): unknown {
-  if (error instanceof IrUnsupportedError && node !== undefined && !origins.has(error)) origins.set(error, node);
+  if (error instanceof IrUnsupportedError && node && isWritten(node) && !origins.has(error)) origins.set(error, node);
   return error;
 }
+
+/** Not made by the lowering, which makes such a node anew in each retry: none of them may own a refusal. */
+const isWritten = (node: ts.Node): boolean => ts.getOriginalNode(node).pos >= 0;
 
 /** `lower()`, whose named refusals originate in `node` (see {@link ownRefusal}). */
 export function owningRefusals<T>(node: ts.Node, lower: () => T): T {

@@ -16,7 +16,7 @@ sprint: current
 related: [8482, 8948, 9486, 10767]
 assignee: "loopdive/claude-struct-keys"
 layer-budget-allow-middle:
-  count: 37
+  count: 41
   reason: "2027-01-01: the flow has to collect the keys of collections, and the header a place for their number. The makers of structs, which each built the header themselves, now share newStruct and newArrayStruct; that takes out fewer lines than the two add."
 layer-budget-allow-built-ins:
   count: 10
@@ -45,9 +45,10 @@ functions and proxies. The structs of #8948 are none of these, so they all had t
 
 ## Implementation Plan
 
-- The header of the structs (`sealed-shapes.ts`) gets a second field, `[[Identity]]`, which is null until the object is hashed. The key's
+- A class `IDENTIFIED_HEADER` (`sealed-header.ts`) stands between the header of the structs and those of the instances. It has a second
+  field, `[[Identity]]`, which is null until the object is hashed. The header itself is the same in every program (#10837) and stays so. The key's
   hash (`key-hash-body.ts`) reads it or puts the next number there, with the instructions that it already has for ordinary objects.
-- Only programs in which a struct can be a key get the field and the arm: the object flow collects what `set`, `add` and the
+- Only programs in which a struct can be a key get that class and the arm: the object flow collects what `set`, `add` and the
   constructors of Map, Set, WeakMap and WeakSet put in (`collectionKeys`), and `SealedFacts.areKeys` asks whether a struct is among it. A key
   that the flow misses is found as slowly as before and never wrongly.
 - Five places put the header's fields together by themselves. They now share `newStruct` and `newArrayStruct` (`sealed-values.ts`), and the

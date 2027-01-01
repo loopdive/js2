@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { numberTruth } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -46,26 +47,6 @@ const comparison: Partial<Record<string, Relation>> = {
   "i32.ge_u": "ge",
 };
 
-function comparisonBounds(relation: Relation, value: number, low: number, high: number): I32Range[] {
-  switch (relation) {
-    case "eq":
-      return [[value, value]];
-    case "ne":
-      return [
-        [low, value - 1],
-        [value + 1, high],
-      ];
-    case "lt":
-      return [[low, value - 1]];
-    case "le":
-      return [[low, value]];
-    case "gt":
-      return [[value + 1, high]];
-    case "ge":
-      return [[value, high]];
-  }
-}
-
 function narrowI32(range: I32Range, relation: Relation, constant: number, unsigned: boolean): I32Range | undefined {
   let min = Infinity,
     max = -Infinity;
@@ -77,15 +58,20 @@ function narrowI32(range: I32Range, relation: Relation, constant: number, unsign
       max = Math.max(max, high);
     }
   }
-  const [low, high] = unsigned ? [0, 2 * I32_SIGN - 1] : SIGNED_I32;
-  for (const [left, right] of comparisonBounds(relation, unsigned ? constant >>> 0 : constant | 0, low, high)) {
-    if (unsigned) {
-      // An unsigned interval can straddle the sign boundary. Intersect both
-      // pieces with the existing signed fact before taking their hull.
-      intersect(left, Math.min(right, I32_SIGN - 1));
-      intersect(Math.max(left, I32_SIGN) - 2 * I32_SIGN, right - 2 * I32_SIGN);
-    } else intersect(left, right);
+  function include(left: number, right: number) {
+    if (!unsigned) return intersect(left, right);
+    // An unsigned interval can straddle the sign boundary. Intersect both
+    // pieces with the existing signed fact before taking their hull.
+    intersect(left, Math.min(right, I32_SIGN - 1));
+    intersect(Math.max(left, I32_SIGN) - 2 * I32_SIGN, right - 2 * I32_SIGN);
   }
+  const value = unsigned ? constant >>> 0 : constant | 0;
+  // Partition the comparison into less, equal and greater without allocating
+  // an array of intervals. Empty pieces drop out at the signed bounds.
+  if (relation === "lt" || relation === "le" || relation === "ne") include(unsigned ? 0 : -I32_SIGN, value - 1);
+  if (relation === "eq" || relation === "le" || relation === "ge") include(value, value);
+  if (relation === "gt" || relation === "ge" || relation === "ne")
+    include(value + 1, unsigned ? 2 * I32_SIGN - 1 : I32_SIGN - 1);
   return min <= max ? [min, max] : undefined;
 }
 
@@ -129,11 +115,14 @@ function numbersIn(code: PackedCode, root: number, native: NumericProjection) {
   const nested = new Set<number>();
   let boxesNumber = false;
   for (const list of code.innerFirst(root)) {
-    const end = code.end(list);
-    for (let row = code.start(list); row < end; row++) {
+    const [start, end] = [code.start(list), code.end(list)];
+    for (let row = start; row < end; row++) {
       for (const inner of code.nestedIn(row)) (nested.has(inner) ? shared : nested).add(inner);
       if (code.is(row, "local.get") && native.isNumber(row + 1, end)) tested.add(code.word(row, 0));
-      boxesNumber ||= (code.is(row, "f64.const") || code.is(row, "f64.convert_i32_s")) && native.isBox(row + 1, end);
+      boxesNumber ||=
+        native.isBox(row, end) &&
+        (native.isTruth(row + 1, end) ||
+          (row > start && (code.is(row - 1, "f64.const") || code.is(row - 1, "f64.convert_i32_s"))));
     }
   }
   return { tested, shared, boxesNumber };
@@ -319,11 +308,25 @@ function specialize(
     }
     const [start, end] = [code.start(list), code.end(list)];
     for (let row = start; row < end; row++) {
-      const boxed = native.isBox(row + 1, end) ? boxOf(code, native, row, start, ranges) : undefined;
-      if (boxed) {
-        out.push(...boxed);
-        row++;
-        continue;
+      if (native.isBox(row, end)) {
+        const previous = row - 1;
+        const adjacent = previous >= start && out.at(-1) === previous;
+        if (native.isTruth(row + 1, end)) {
+          // The fresh box cannot escape. Only remove an untouched lossless
+          // conversion, preserving any effects that produced its operand.
+          if (adjacent && code.is(previous, "f64.convert_i32_s")) {
+            out.pop();
+            out.push({ op: "i32.eqz" }, { op: "i32.eqz" });
+          } else out.push(...numberTruth(true));
+          row++;
+          continue;
+        }
+        const boxed = adjacent && boxOf(code, native, previous, start, ranges);
+        if (boxed) {
+          out.pop();
+          out.push(...boxed);
+          continue;
+        }
       }
       const used = code.is(row, "local.get") && tested.has(code.word(row, 0)) ? useAt(row, end) : undefined;
       if (used !== undefined) {
