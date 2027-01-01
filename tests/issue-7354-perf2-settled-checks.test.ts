@@ -6,6 +6,7 @@
 // the allocation registry restore of src/ir/program/prepared-allocations.ts), and a body's emits share one layout
 // audit. These tests try to pass a mutated input through every one of those paths: each must be refused, never a stale
 // pass.
+import { type ListOf, NumberColumn } from "../src/ir/program/frozen-list.js";
 import { describe, expect, it } from "vitest";
 import {
   checkUnlessSettled,
@@ -161,11 +162,12 @@ describe("#7354 Perf2 — output requirements", () => {
     const first = collectNativeStringValueDemands(program, program.runtime[0]!);
     const options = Object.freeze({ emptyIdentity: true });
     expect("demands" in deriveNativeStringOutputRequirements(first, options)).toBe(true);
+    const reversed = (column: ListOf<number>) => new NumberColumn(Int32Array.from(column).reverse());
     const { bufferIndices, instructionIndices, kinds } = first.occurrences;
     const occurrences = {
-      bufferIndices: bufferIndices.toReversed(),
-      instructionIndices: instructionIndices.toReversed(),
-      kinds: kinds.toReversed(),
+      bufferIndices: reversed(bufferIndices),
+      instructionIndices: reversed(instructionIndices),
+      kinds: reversed(kinds),
     };
     const forged = { ...first, occurrences };
     expect(() => deriveNativeStringOutputRequirements(forged as typeof first, options)).toThrow(/census/);

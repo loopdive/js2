@@ -69,7 +69,7 @@ export interface NativeInvocationRequirements {
   readonly source: NativeSourceClosureRequirements;
   readonly runtimeCreated: NativePromiseSourceCensus;
   readonly uses: readonly NativeInvocationUse[];
-  /** Exact C1 issuer identity; its property/prototype gaps remain owned by C1. */
+  /** Exact C1 issuer identity. */
   readonly objectAccess?: NativeObjectAccessRequirements;
   readonly objectResults?: NativeObjectResultRequirements;
   readonly getterUses: readonly NativeGetterInvocationUse[];
@@ -209,7 +209,7 @@ function callableAllocation(
     fail(`${role} pack differs from its actual allocation signature`);
   const associations = source.allocations.filter((item) => {
     const occurrence = occurrenceAt(source.demands, item.occurrence);
-    const region = occurrence && source.demands.buffers[occurrence.bufferIndex];
+    const region = occurrence && source.demands.buffers.at(occurrence.bufferIndex);
     return (
       occurrence?.instruction === allocation &&
       region?.view === "projection" &&
@@ -310,7 +310,7 @@ function calculate(
           )))
     );
   for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
-    const buffer = demands.buffers[bufferIndex]!;
+    const buffer = demands.buffers.at(bufferIndex)!;
     if (buffer.view !== "projection") continue;
     const { binding } = call.target;
     if (binding.kind !== "intrinsic") continue;

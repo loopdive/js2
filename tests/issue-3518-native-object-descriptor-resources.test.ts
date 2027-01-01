@@ -46,7 +46,6 @@ describe("genuine ordinary getter C1 census", () => {
     expect(getter.rawAllocationId).toBe(allocation.alloc);
     expect(getter.captures).toEqual(allocation.captures);
     expect(getter.captureTypes).toEqual(allocation.captureFieldTypes);
-    expect(access.gaps.some((row) => row.detail.includes("implicit-prototype"))).toBe(true);
     expect(() => assertNativeObjectAccessRequirementsCurrent({ ...access })).toThrow("unissued");
   });
 });

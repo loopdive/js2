@@ -29,6 +29,7 @@ ${setsUpProcess ? `load.library.${SET_UP_PROCESS}();\n` : ""}export { load };
 export const NODE_IMAGE: LibraryImageContent = {
   holds: [...WEB_IMAGE.holds, NODE_ON_IMAGE.library.name],
   globals: [...WEB_IMAGE.globals, LOAD_GLOBAL],
+  onlyAdds: false,
   actsUnasked: true,
 };
 

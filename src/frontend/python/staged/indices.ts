@@ -4,7 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { type Slice, typeName, type Value } from "./values.js";
+import { int, type Slice, typeName, type Value } from "./values.js";
 
 /** Py_ssize_t on the 32-bit Python target. Slice endpoints are clipped separately. */
 export const MAX_SSIZE = 0x7fff_ffff;
@@ -16,12 +16,22 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
   run.special(value, "__index__", [], at) ?? value;
 
+/** operator.index, range and integer base conversion require an integer result. */
+export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {
+  const given = indexOf(run, value, at);
+  const bound = given.kind === "instance" && given.scalarValue?.kind === "int" ? given.scalarValue : given;
+  if (bound.kind === "bool") return int(Number(bound.value));
+  if (bound.kind === "int" || bound.kind === "wide" || (bound.kind === "dynamic" && bound.type === "int")) return bound;
+  if (value.kind === "instance" && value.type.find("__index__"))
+    return raise("TypeError", "__index__ returned non-int (type " + typeName(given) + ")", at);
+  return raise("TypeError", error ?? "'" + typeName(value) + "' object cannot be interpreted as an integer", at);
+}
+
 /** CPython converts both C int and long to signed 32-bit values on WASI. */
 export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
-  const x = indexOf(run, value, at);
+  const x = requireIndex(run, value, at, error);
   if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
-  if (x.kind === "int" || x.kind === "bool" || x.kind === "wide") return Number(x.value);
-  return raise("TypeError", x === value ? error : "__index__ returned non-int (type " + typeName(x) + ")", at);
+  return Number(x.value);
 }
 
 export function cInteger(
@@ -64,6 +74,27 @@ export function position(index: Value, length: number, what: string, at: Node): 
   return place >= 0 && place < length
     ? place
     : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
+}
+
+/** slice.indices() and range slicing keep arbitrary precision and convert the step first. */
+export function exactPlaces(run: Evaluator, slice: Slice, count: bigint, at: Node): readonly [bigint, bigint, bigint] {
+  if (count < 0n) return raise("ValueError", "length should not be negative", at);
+  const bound = (v: Value): bigint => {
+    const n = requireIndex(run, v, at, "slice indices must be integers or None or have an __index__ method");
+    if (n.kind === "dynamic") return refuse("a slice with bounds known only at run time is not supported here", at);
+    return BigInt(n.value);
+  };
+  const stride = slice.step.kind === "none" ? 1n : bound(slice.step);
+  if (!stride) return raise("ValueError", "slice step cannot be zero", at);
+  const low = stride > 0n ? 0n : -1n,
+    high = count + low;
+  const clip = (v: Value, otherwise: bigint) => {
+    if (v.kind === "none") return otherwise;
+    let n = bound(v);
+    if (n < 0n) n += count;
+    return n < low ? low : n > high ? high : n;
+  };
+  return [clip(slice.start, stride > 0n ? low : high), clip(slice.stop, stride > 0n ? high : low), stride];
 }
 
 /** Where a slice of `length` items starts, where it stops and its steps, as `slice.indices` gives them. */

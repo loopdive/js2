@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
+import { EXPORTS_LIST, FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
 import { STRERROR } from "./errno.js";
 import { TEMPORARY_FILES } from "./temporary-files.js";
 /** Compiler-supplied sources and a private writable wasm32-wasi /tmp. */
@@ -34,6 +34,7 @@ def umask(mask, /):
     _mask = mask & 0o777
     return previous
 class stat_result:
+    st_mtime=0.0
     st_blksize=0
     st_nlink=1
     def __init__(self, mode, size, ino=None, dev=None):
@@ -111,6 +112,26 @@ class _Pipe:
     limit=65536
     buffer=b""
     readable=writable=True
+    reset=False
+
+    def read(self,length,blocking,peek=False,waitall=False):
+        if self.reset and length and not self.buffer:
+            self.reset=False
+            _failure(ConnectionResetError,15)
+        if length and self.writable and (not self.buffer or (waitall and blocking and len(self.buffer)<length)):
+            _would_block(blocking)
+        data=self.buffer[:length]
+        if not peek: self.buffer=self.buffer[len(data):]
+        return data
+
+    def write(self,data,blocking,atomic=False):
+        if not data: return 0
+        if not self.readable: _failure(BrokenPipeError,64)
+        room=self.limit-len(self.buffer)
+        if not room or (atomic and len(data)>room): _would_block(blocking)
+        chunk=data[:room]
+        self.buffer+=chunk
+        return len(chunk)
 
 def _would_block(blocking):
     if blocking: _failure(OSError,16)
@@ -128,21 +149,10 @@ class _End:
         else: self.pipe.writable=False
     def read(self,length):
         if not self.reader: _failure(OSError,8)
-        p=self.pipe
-        if length and not p.buffer and p.writable: _would_block(self.blocking)
-        data=p.buffer[:length]
-        p.buffer=p.buffer[length:]
-        return data
+        return self.pipe.read(length,self.blocking)
     def write(self,data):
         if self.reader: _failure(OSError,8)
-        p=self.pipe
-        if not data: return 0
-        if not p.readable: _failure(BrokenPipeError,64)
-        room=p.limit-len(p.buffer)
-        if len(data)>room and (len(data)<=4096 or room==0): _would_block(self.blocking)
-        chunk=data[:room]
-        p.buffer+=chunk
-        return len(chunk)
+        return self.pipe.write(data,self.blocking,len(data)<=4096)
 
 # Descriptors 0-2 are streams and 3-4 are the guest's preopened directories.
 _first_fd=5
@@ -283,6 +293,7 @@ export const OS = `
 from posix import *
 import sys
 ${FS_CODEC}
+${EXPORTS_LIST}
 import posixpath as path
 name = "posix"
 supports_fd = {stat}

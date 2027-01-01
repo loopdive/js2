@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { verifyIrIntrinsicSignature } from "../analysis/intrinsics.js";
+import { isNeedlessShortcut, missedShortcut } from "../analysis/tested-numbers.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { isPlainCarrier } from "../core/node-questions.js";
-import type { IrFunction, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
 import { Kind } from "../packed/codes.js";
 import { renameEverywhere, replaceInstruction } from "../packed/edits.js";
 import { BOOLEAN_BOX, NUMBER_BOX, NUMBER_UNBOX, operation } from "../packed/operations.js";
@@ -15,13 +16,14 @@ import { F64 } from "./new-values.js";
 const Boxed = { nothing: 0, number: 1, boolean: 2, string: 3 } as const;
 
 const AS_STRING = operation("js.value.as_string");
+const STRICT_EQUAL = operation("js.value.strict_eq");
 
 /**
  * The native number carrier stores either an exact signed i31 or the original
  * f64 (including -0). Its inverse can use the same SSA snapshot even across
  * effects. Never chase a mutable home or substitute a new read of its value.
  * (#8941) A boolean box gives back its ToNumber, 0 or 1. (#9133) The carrier of
- * a string is the string.
+ * a string is the string. (#10874) Two number boxes are compared by their numbers.
  * Hygiene drops a box only when the last carrier consumer is gone.
  */
 export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
@@ -30,14 +32,15 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
   return found.areNone ? fn : onPacked(fn, (packed) => found.forward(packed));
 }
 
-/** What the conversions of a function give back that a box in front of them took. */
+/** What the conversions of a function give back that a box in front of them took, and the comparisons of such boxes. */
 class ForwardedBoxes {
   /** For each carrier the kind of what is in it, and the value itself. */
   readonly #kinds: Uint8Array;
   readonly #contents: Int32Array;
+  readonly #numberBoxes = { has: (value: number): boolean => this.#kinds[value] === Boxed.number };
   readonly #names = new Map<number, number>();
-  /** The conversions of a boolean to a number, and the booleans. */
-  readonly #converted: { readonly instr: number; readonly boolean: number }[] = [];
+  /** What the conversions of a boolean to a number and the comparisons of two boxes become. */
+  readonly #replaced = new Map<number, IrInstr>();
 
   constructor(packed: PackedFunction) {
     this.#kinds = new Uint8Array(packed.valueRange);
@@ -51,23 +54,20 @@ class ForwardedBoxes {
         const value = packed.operandOf(instr, 0);
         if (does === NUMBER_BOX) this.#box(packed.result[instr]!, value, Boxed.number);
         else if (does === BOOLEAN_BOX) this.#box(packed.result[instr]!, value, Boxed.boolean);
-        else this.#unbox(instr, packed.result[instr]!, value, does === AS_STRING);
-      }
+        else this.#unbox(packed, instr, value, does === AS_STRING);
+      } else if (does === STRICT_EQUAL) this.#compare(packed, instr);
+      else if (isNeedlessShortcut(packed, instr, this.#numberBoxes))
+        this.#replaced.set(instr, missedShortcut(packed.sources[instr]!));
     }
   }
 
   get areNone(): boolean {
-    return this.#names.size === 0 && this.#converted.length === 0;
+    return this.#names.size === 0 && this.#replaced.size === 0;
   }
 
   forward(packed: PackedFunction): true {
     renameEverywhere(packed, this.#names);
-    for (const { instr, boolean } of this.#converted) {
-      const { result, site } = packed.sources[instr]!;
-      const rand = boolean as IrValueId;
-      const number = { kind: "unary", op: "f64.convert_i32_s", rand, result, resultType: F64, site } as const;
-      replaceInstruction(packed, instr, number);
-    }
+    for (const [instr, object] of this.#replaced) replaceInstruction(packed, instr, object);
     return true;
   }
 
@@ -100,11 +100,23 @@ class ForwardedBoxes {
     if (kind === Boxed.number && isPlainCarrier(type)) this.#names.set(copy, this.#nameOf(value));
   }
 
-  #unbox(instr: number, result: number, carrier: number, asString: boolean): void {
+  #unbox(packed: PackedFunction, instr: number, carrier: number, asString: boolean): void {
     const kind = this.#kinds[carrier]!;
     if (kind === Boxed.nothing || (kind === Boxed.string) !== asString) return;
     const content = this.#contents[carrier]!;
-    if (kind === Boxed.boolean) this.#converted.push({ instr, boolean: content });
-    else this.#names.set(result, content);
+    const { result, site } = packed.sources[instr]!;
+    if (kind !== Boxed.boolean) this.#names.set(result!, content);
+    else {
+      const rand = content as IrValueId;
+      this.#replaced.set(instr, { kind: "unary", op: "f64.convert_i32_s", rand, result, resultType: F64, site });
+    }
+  }
+
+  #compare(packed: PackedFunction, instr: number): void {
+    const [left, right] = [packed.operandOf(instr, 0), packed.operandOf(instr, 1)];
+    if (!this.#numberBoxes.has(left) || !this.#numberBoxes.has(right)) return;
+    const { result, resultType, site } = packed.sources[instr]!;
+    const [lhs, rhs] = [this.#contents[left]! as IrValueId, this.#contents[right]! as IrValueId];
+    this.#replaced.set(instr, { kind: "binary", op: "f64.eq", lhs, rhs, result, resultType, site });
   }
 }
