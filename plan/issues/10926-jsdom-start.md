@@ -31,3 +31,6 @@ the parts that the compatibility page tests: undici 8.9 and the window read name
   `commonJsFacade` can add it for the run of Node's own tests. `CjsLoaderGraph.importTarget` asks for it for programs made
   for Node too.
 - `MessagePort` (PR 10642) and `node:worker_threads` without threads (issue 10925) come from the lane of the Node library.
+- jsdom reads `browser/default-stylesheet.css` beside its code when it loads. With `privateFs` the graph now takes such
+  text files of installed packages into the private filesystem (`src/resolve/package-data.ts`): a constant path from
+  `__dirname` in a call of `readFileSync` or `readFile`, inside the same package. Files of the program itself stay out.

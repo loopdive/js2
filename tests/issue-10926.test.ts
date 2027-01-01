@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterAll, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { compileProject } from "../src/index.js";
+import { resolveProject } from "../src/project-resolution.js";
 
 const root = mkdtempSync(join(tmpdir(), "js2-10926-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -29,4 +30,38 @@ export const isWhole = (): number => (marked === undefined || marked === ns.defa
   const { count, unit, isWhole } = instance.exports as Record<string, (at?: number) => number>;
   expect(String.fromCharCode(...Array.from({ length: count!() }, (_, at) => unit!(at)))).toBe(names);
   expect(isWhole!()).toBe(1);
+});
+
+it("puts the text files that a package reads beside its code into the private filesystem", () => {
+  const add = (name: string, text: string | Uint8Array): void => {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), text);
+  };
+  const read = (...parts: string[]): string =>
+    `fs.readFileSync(path.join(__dirname, ${parts.map((part) => JSON.stringify(part)).join()}), "utf8");\n`;
+  const reads = [
+    `fs.readFileSync(path.resolve(__dirname, "../style.css"), { encoding: "utf-8" });\n`,
+    read("..", "data", "x.txt"),
+    read("../missing.txt"),
+    read("../bytes.bin"),
+    read("../../../other/other.txt"),
+    `path.join(__dirname, "../unread.txt");\n`,
+    `((__dirname) => ${read("../shadowed.txt").replace(";\n", "")})("/");\n`,
+  ];
+  add("node_modules/pk/package.json", '{ "name": "pk", "main": "lib/deep/index.js" }');
+  add("node_modules/pk/lib/deep/index.js", `const fs = require("fs"), path = require("path");\n${reads.join("")}`);
+  for (const name of ["style.css", "data/x.txt", "unread.txt", "shadowed.txt"])
+    add(`node_modules/pk/lib/${name}`, `text of ${name}`);
+  add("node_modules/pk/lib/bytes.bin", new Uint8Array([0xff, 0x00]));
+  add("node_modules/other/other.txt", "another package's");
+  add("own.txt", "the program's");
+  add("own.cjs", `require("pk"); const fs = require("fs"), path = require("path");\n${read("own.txt")}`);
+  const filesFor = (privateFs: boolean | Record<string, string>) =>
+    resolveProject(join(root, "own.cjs"), { target: "standalone", platform: "node", privateFs }).options?.privateFs;
+  const lib = "/node_modules/pk/lib";
+  const held = { [`${lib}/style.css`]: "text of style.css", [`${lib}/data/x.txt`]: "text of data/x.txt" };
+  expect(filesFor(true)).toEqual(held);
+  const given = { [`${lib}/style.css`]: "the caller's", "/a.txt": "a" };
+  expect(filesFor(given)).toEqual({ ...held, ...given });
+  expect(filesFor(false)).toBe(false);
 });

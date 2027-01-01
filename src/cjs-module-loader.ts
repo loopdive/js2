@@ -54,7 +54,12 @@ export interface CommonJsLinks {
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
   /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
-  readonly paths?: { readonly filename: string; readonly resolve: (relative: string) => string | undefined };
+  readonly paths?: {
+    readonly filename: string;
+    readonly resolve: (relative: string) => string | undefined;
+    /** Hears of each use of `__dirname`. */
+    readonly readsFolder?: (dirname: ts.Node) => void;
+  };
 }
 
 /** `base`, or a longer name that the file's text does not have. */
@@ -198,6 +203,7 @@ function pathRead(
   if (what === "__filename" || what === "__dirname") {
     // Deleting a binding and deleting the value of a string literal give different results.
     if (isDeleteOperand(node)) return;
+    if (what === "__dirname") paths.readsFolder?.(node);
     const value =
       what === "__filename" ? paths.filename : paths.filename.slice(0, paths.filename.lastIndexOf("/")) || "/";
     const text = JSON.stringify(value);
