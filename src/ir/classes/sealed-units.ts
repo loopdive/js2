@@ -58,7 +58,10 @@ export function unitAround(node: ts.Node, identity: SealedIdentity): IrUnitId {
 /** The unit that the classes derive from which belong to no constructor. */
 export const unitOfShared = ({ inventory }: Pick<SealedIdentity, "inventory">): IrUnitId => inventory.allUnits[0]!.id;
 
-/** Structs share a header, while a fixed array has only its elements. */
+/**
+ * The structs that the program's objects can have. All extend the header but those of arrays, which extend a vector
+ * (#10959) or are one. A typed array has the header.
+ */
 export function objectCarriers(
   facts: SealedFacts | undefined,
   identity: SealedIdentity,
@@ -68,8 +71,7 @@ export function objectCarriers(
     if (shapes) return shapes;
     if (!facts) return (shapes = []);
     const { header, arrayOf } = arrayShapes(unitOfShared(identity));
-    shapes = [header];
-    for (const elements of facts.fixedElements()) shapes.push(arrayOf({ form: "fixed", elements }).shape);
-    return shapes;
+    const arrays = [...facts.arrayKinds()].filter(({ form }) => form !== "typed").map((kind) => arrayOf(kind).shape);
+    return (shapes = [header, ...new Set(arrays)]);
   };
 }

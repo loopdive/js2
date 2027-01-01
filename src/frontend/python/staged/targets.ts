@@ -6,13 +6,10 @@ import { attributeOf, deleteAttribute, setAttribute } from "./attributes.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
-import { lookupName, missingKey } from "./dicts.js";
 import { iteratorOf } from "./iteration.js";
-import { indexIn } from "./indices.js";
-import { writeBuffer } from "./buffers.js";
-import { changeSlice, indexOf, itemOf, position, setItem } from "./items.js";
+import { deleteItem, itemOf, setItem } from "./items.js";
 import type { Scope } from "./scope.js";
-import { bytes, isNumber, ListObject, typeName, type Value } from "./values.js";
+import { isNumber, ListObject, typeName, type Value } from "./values.js";
 
 export function assign(run: Evaluator, scope: Scope, target: Expression, value: Value): void {
   switch (target.kind) {
@@ -110,42 +107,5 @@ export function remove(run: Evaluator, scope: Scope, target: Expression): void {
     deleteAttribute(run, object, target.name, target);
     return;
   }
-  const index = evaluate(run, scope, target.index);
-  if (object.kind === "memoryview") {
-    raise(
-      "TypeError",
-      object.check(target).readOnly ? "cannot modify read-only memory" : "cannot delete memory",
-      target,
-    );
-  }
-  if (object.kind === "bytearray") {
-    const key = indexIn(run, index, target);
-    if (key.kind === "slice") {
-      writeBuffer(run, object, key, bytes(""), target);
-      return;
-    }
-    if (key.kind === "dynamic") refuse("deleting a byte needs a known index", target);
-    const i = position(key, object.value.length, "bytearray", target);
-    object.replace(run, object.value.slice(0, i) + object.value.slice(i + 1), target);
-    return;
-  }
-  if (object.kind === "list") {
-    if (index.kind === "slice") {
-      changeSlice(run, object, indexIn(run, index, target) as typeof index, target);
-      return;
-    }
-    const key = indexOf(run, index, target);
-    if (!object.known || key.kind === "dynamic")
-      refuse("deleting an item of a list needs a known index and list", target);
-    const place = position(key, object.known.length, "list assignment", target);
-    run.heap.change(object, (items) => items.splice(place, 1));
-    return;
-  }
-  if (object.kind !== "dict") {
-    if (!run.special(object, "__delitem__", [index], target)) refuse("'del' of this is not supported", target);
-    return;
-  }
-  const key = lookupName(run, object, index, target);
-  if (!object.cells.has(key)) missingKey(run, index, target);
-  run.heap.delete(object.cells, key);
+  deleteItem(run, object, evaluate(run, scope, target.index), target);
 }

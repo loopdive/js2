@@ -128,7 +128,7 @@ function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[])
   const target = type.kind === "instance" ? targetOf(type.layouts) : undefined;
   if (target) return referenceTo(target.classId, target.shape, type.nullable);
   if (type.nullable === "never") {
-    if (type.kind === "number") return { kind: "f64", type: F64 };
+    if (type.kind === "number") return NUMBER;
     if (type.kind === "int32") return { kind: "int32", type: I32 };
     if (type.kind === "boolean") return { kind: "boolean", type: BOOLEAN };
     if (type.kind === "string") return { kind: "string", type: { kind: "string" } };
@@ -153,6 +153,7 @@ export const ELEMENTS_SLOT = "elements";
 export const OTHERS_SLOT = "others";
 /** (#10720) Beside a vector of int32s: a vector with the numbers that are none, or null. */
 export const FAR_SLOT = "far";
+export const NUMBER = { kind: "f64", type: F64 } as const;
 /** An element of an array of numbers, and whatever else is a number or undefined. */
 export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undefined" } as const;
 const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;
@@ -173,20 +174,18 @@ const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => (
   slots: new Map(),
 });
 
-function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClassShape): StructShape {
+/** (#10959) The struct extends that of the vector, so it has no header above it: no general operation meets an array. */
+function growingArrayShape(classId: IrClassId, kind: ElementKind): StructShape {
   const element = ELEMENT_TYPES[kind];
   const elements = { kind: "elements", type: irVec(element), element } as const;
-  const hidden: [name: string, storage: HiddenStorage][] = [
-    [ELEMENTS_SLOT, elements],
+  const hidden: [name: string, storage: HiddenStorage, vector?: Partial<IrClassFieldDescriptor>][] = [
+    [ELEMENTS_SLOT, elements, { isInline: true }],
     [OTHERS_SLOT, OBJECT_OR_NULL],
   ];
-  const fields: IrClassFieldDescriptor[] = hidden.map(([name, { type }]) => ({ name, type }));
-  if (kind === "int32") {
-    hidden.push([FAR_SLOT, FAR_NUMBERS]);
-    fields.push({ name: FAR_SLOT, type: FAR_NUMBERS.type, isReplaced: true });
-  }
+  if (kind === "int32") hidden.push([FAR_SLOT, FAR_NUMBERS, { isReplaced: true }]);
+  const fields = hidden.map(([name, { type }, vector]): IrClassFieldDescriptor => ({ name, type, ...vector }));
   return {
-    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields], header),
+    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields]),
     slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
   };
 }
@@ -229,7 +228,7 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
     instance: shapeOfKind("instance"),
     "instance-or-null": shapeOfKind("instance-or-null"),
   });
-  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements, header);
+  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements);
   const lists = {
     growing: ofEach(ofVector),
     fixed: ofEach((elements) => fixedArrayShape(arrayId(), ELEMENT_TYPES[elements])),

@@ -15,7 +15,7 @@ import {
   type IrLabelId,
   type IrSlotDef,
 } from "../core/nodes.js";
-import { statementIf } from "../core/statements.js";
+import { readSlot, statementIf, writeSlot } from "../core/statements.js";
 import type { EmitCheck } from "./bound-checks.js";
 import { fillString } from "./fill-string.js";
 import { renameInstrOperands } from "./inline-small.js";
@@ -60,17 +60,20 @@ export function withChecks(fn: IrFunction, loops: readonly CheckedLoop[], alloca
 
 /** The check, and the copies behind it. The first one keeps the values of the loop. */
 function inTwoCopies(
-  { loop, unproven: { bounds, computations }, variables, labels, check, fill, checked }: CheckedLoop,
+  { loop, unproven: { bounds, computations, starts = [] }, variables, labels, check, fill, checked }: CheckedLoop,
   second: SecondCopy,
   slots: IrSlotDef[],
   values: NewValues,
 ): readonly IrInstr[] {
   const kept = withoutInstructions(loop, new Set(computations));
   const out = [...computations];
-  const { cond, replaced } = check(bounds, loop, values, out);
+  const started = starts.map((slot) => [slot, values.next()] as const);
+  for (const [slot, value] of started) out.push({ ...readSlot(slot, value), site: loop.site });
+  const { cond, replaced } = check([...bounds, ...started.map(([, value]) => value)], loop, values, out);
   const own = new OwnSlots(slots, "checked", () => values.next(), loop);
   for (const [slot, isHandedBack] of variables) own.add(slot, F64, isHandedBack);
-  const run = (body: IrInstr) => onOwnSlots(renameInstrOperands(body, replaced), own, labels);
+  const begun = started.map(([slot, value]) => ({ ...writeSlot(slot, replaced.get(value)!), site: loop.site }));
+  const run = (body: IrInstr) => onOwnSlots([...begun, renameInstrOperands(body, replaced)], own, labels);
   const first = fill ? fillString(fill, loop, bounds[0]!, values, run) : run(checked ? marked(kept, checked) : kept);
   out.push({ ...statementIf(cond, first, second.of(kept)), site: loop.site });
   return out;
@@ -82,10 +85,10 @@ function marked(instr: IrInstr, checked: ReadonlySet<IrInstr>): IrInstr {
   return next.kind === "for.loop" && checked.has(instr) ? { ...next, isChecked: true } : next;
 }
 
-/** `loop` on `own`, which hands its values back at each end of the loop. `labels` are the ones that the loop sets. */
-const onOwnSlots = (loop: IrInstr, own: OwnSlots, labels: ReadonlySet<IrLabelId>): readonly IrInstr[] => [
+/** `copy` on `own`, which hands its values back at each end of the loop. `labels` are the ones that the loop sets. */
+const onOwnSlots = (copy: readonly IrInstr[], own: OwnSlots, labels: ReadonlySet<IrLabelId>): readonly IrInstr[] => [
   ...own.taken(),
-  ...rewriteBuffer([loop], (instr, rewritten) => {
+  ...rewriteBuffer(copy, (instr, rewritten) => {
     if (instr.kind === "br.label" && !labels.has(instr.label)) rewritten.push(...own.handedBack());
     const isAccess = instr.kind === "slot.read" || instr.kind === "slot.write";
     rewritten.push(isAccess ? { ...instr, slotIndex: own.of(instr.slotIndex) } : instr);

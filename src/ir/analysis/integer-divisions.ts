@@ -14,6 +14,16 @@ export function roundedQuotientOf(value: IrValueId, defs: Definitions): IrValueI
   return isQuotient(quotient, defs) ? quotient : undefined;
 }
 
+/** The dividend and the divisor of a rounded quotient, also of one that `divideIntegers` made an i32. */
+export function divisionOf(value: IrValueId, defs: Definitions): readonly [IrValueId, IrValueId] | undefined {
+  const quotient = roundedQuotientOf(value, defs);
+  if (quotient !== undefined) return [defs.operandOf(quotient, 0), defs.operandOf(quotient, 1)];
+  const division = defs.operandUnder(Op["f64.convert_i32_s"], value);
+  if (division === undefined || defs.operationOf(division) !== Op["i32.div_s"]) return undefined;
+  const dividend = defs.operandUnder(Op["i32.trunc_sat_f64_s"], defs.operandOf(division, 0));
+  return dividend === undefined ? undefined : [dividend, defs.operandOf(division, 1)];
+}
+
 export const isQuotient = (value: IrValueId, defs: Definitions): boolean => defs.operationOf(value) === Op["f64.div"];
 
 /** The i64 remainder that `value` is as an f64, with the sign of the dividend. */

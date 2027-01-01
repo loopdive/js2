@@ -229,6 +229,7 @@
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/unproven-bounds.ts",
+        "src/ir/analysis/ordered-distance.ts",
         "src/ir/analysis/counter-conversions.ts",
         "src/ir/analysis/string-fill.ts",
         "src/ir/analysis/cyclic-index.ts",
@@ -249,6 +250,7 @@
         "src/ir/analysis/called-parameters.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
+        "src/ir/analysis/unsigned-indexes.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/index-numbers.ts",
         "src/ir/analysis/search-loops.ts",
@@ -9160,6 +9162,11 @@
     },
     {
       "path": "src/ir/analysis/index-conversions.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/unsigned-indexes.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

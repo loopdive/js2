@@ -48,7 +48,13 @@ export function codecInput(input: Value, errors: Value | undefined, name: string
 }
 
 /** Used also for the Python exception's __str__ after a handler has caught it. */
-export function codecErrorMessage(encoding: string, input: Input, start: number, end: number, reason: string): string {
+export function codecErrorMessage(
+  encoding: string | undefined,
+  input: Input,
+  start: number,
+  end: number,
+  reason: string,
+): string {
   const encode = input.kind === "str";
   const unit = encode ? "character" : "byte";
   const char = end === start + 1 ? (encode ? [...input.value][start] : input.value[start]) : undefined;
@@ -58,6 +64,7 @@ export function codecErrorMessage(encoding: string, input: Input, start: number,
     const shown = encode ? `'${escapedCode(code)}'` : `0x${code.toString(16).padStart(2, "0")}`;
     position = `${unit} ${shown} in position ${start}`;
   }
+  if (encoding === undefined) return `can't translate ${position}: ${reason}`;
   return `'${encoding}' codec can't ${encode ? "encode" : "decode"} ${position}: ${reason}`;
 }
 
