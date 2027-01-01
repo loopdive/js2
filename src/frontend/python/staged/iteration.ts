@@ -382,13 +382,17 @@ export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);
   let size = 8;
   while (elements.length * 5 >= (size - 1) * 3) size *= 2;
-  const numbers = elements.map((value) => (value.kind === "int" ? value.value : -1));
+  // False and True share hash slots with 0 and 1. Iteration must return
+  // the original key, including its type and identity.
+  const slot = (v: Value) => (v.kind === "int" || v.kind === "bool" ? Number(v.value) : -1);
   // Within the same aligned block the relative hash slots stay ordered
   // at every larger table size. Past deletions can displace an entry.
-  const block = set.deletedKey ? 0 : Math.floor(numbers[0]! / size);
-  if (numbers.some((n) => n < 0 || n >= 0x7fff_ffff || Math.floor(n / size) !== block))
-    return refuse(UNKNOWN_ORDER, at);
-  return numbers.sort((left, right) => left - right).map(int);
+  const block = set.deletedKey ? 0 : Math.floor(slot(elements[0]!) / size);
+  for (const element of elements) {
+    const n = slot(element);
+    if (n < 0 || n >= 0x7fff_ffff || Math.floor(n / size) !== block) return refuse(UNKNOWN_ORDER, at);
+  }
+  return [...elements].sort((a, b) => slot(a) - slot(b));
 }
 
 /** The values of `value` for a use that does not depend on their order. */

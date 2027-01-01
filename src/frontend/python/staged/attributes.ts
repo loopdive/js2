@@ -314,6 +314,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
         if (method) return method;
       }
       if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
+      if (name === "__dict__" && isType(object)) return typeNamespace(run, object);
       if (name !== "__name__" && run.builtinBases.has(object)) return run.builtinBases.get(object)!.find(name);
       return name === "__name__" ? str(object.name) : undefined;
     case "code": {
