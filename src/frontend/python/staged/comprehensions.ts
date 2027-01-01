@@ -12,6 +12,7 @@ import { hasLaterCount, iteratorOf, knownLength, valuesOf } from "./iteration.js
 import { itemsOf } from "./lists.js";
 import { overValues } from "./loops.js";
 import { isKnownTrue } from "./operators.js";
+import { iterableOrder } from "./set-order.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
 import {
@@ -46,6 +47,7 @@ export function comprehended(run: Evaluator, outer: Scope, at: Comprehension): V
     const [key, value] = at.key ? (entry as Tuple).items : [entry, NONE];
     enter(made, key!, value!, at, run);
   }
+  if (!at.key) iterableOrder(run, made, at);
   return made;
 }
 

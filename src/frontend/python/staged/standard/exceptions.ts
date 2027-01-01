@@ -117,21 +117,34 @@ EnvironmentError=IOError=OSError
   .join("")}
 _errno_types={${ERRNO_TYPES}}
 class SyntaxError(Exception):
-    filename = lineno = offset = text = end_lineno = end_offset = None
+    msg = filename = lineno = offset = text = None
+    end_lineno = end_offset = print_file_and_line = _metadata = None
+
     def __init__(self, *args):
         self.args = args
-        self.msg = args[0] if args else None
-        if len(args) == 2:
-            self.filename, self.lineno, self.offset, self.text = args[1][:4]
-            if len(args[1]) == 6:
-                self.end_lineno, self.end_offset = args[1][4:]
+        if args:
+            self.msg = args[0]
+        if len(args) != 2:
+            return
+        details = tuple(args[1])
+        size = len(details)
+        if not 4 <= size <= 7:
+            limit = "at least 4" if size < 4 else "at most 7"
+            raise TypeError("function takes " + limit + " arguments (" + str(size) + " given)")
+        self.filename, self.lineno, self.offset, self.text = details[:4]
+        self.end_lineno, self.end_offset, self._metadata = details[4:] + (None,) * (7 - size)
+        if size == 5:
+            raise TypeError("end_offset must be provided when end_lineno is provided")
 
     def __str__(self):
-        message = str(self.msg)
-        name = self.filename.rsplit("/", 1)[-1] if isinstance(self.filename, str) else ""
-        line = "line " + str(self.lineno) if isinstance(self.lineno, int) else ""
-        location = name + (", " if name and line else "") + line
-        return message + (" (" + location + ")" if location else "")
+        parts = []
+        if isinstance(self.filename, str):
+            parts.append(str.rsplit(self.filename, "/", 1)[-1])
+        if type(self.lineno) is int:
+            # CPython renders an overflow of the target C long as -1.
+            line = self.lineno if -2147483648 <= self.lineno <= 2147483647 else -1
+            parts.append("line " + str(line))
+        return str(self.msg) + (" (" + ", ".join(parts) + ")" if parts else "")
 
 class IndentationError(SyntaxError): pass
 class TabError(IndentationError): pass
