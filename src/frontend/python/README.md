@@ -877,7 +877,9 @@ import survey, extracted methods and the full `test_re` suite separate.
 See `tests/issue-10623-python-regular-expressions.test.ts`.
 
 Each evaluation starts in `/` with read-only UTF-8 copies of supplied sources
-and a private writable `/tmp`. The direct unittest driver changes to `/tmp`,
+and a private writable `/tmp`. Modules expose absolute virtual paths through
+`__file__` so a change of directory preserves access to their sources.
+The direct unittest driver changes to `/tmp`,
 as the embedded CPython driver does. Both `open` and `io.open` use CPython's
 Python stream classes over the staged descriptor table. Separate opens
 share contents, duplicates share an offset and unlink preserves open handles.

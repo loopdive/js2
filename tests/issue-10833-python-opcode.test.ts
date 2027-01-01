@@ -11,6 +11,26 @@ describe.each(["linear", "wasmgc"] as const)("CPython instruction metadata on %s
     expect(result.error).toBeUndefined();
     return result.output;
   }
+  it("reads imported source after chdir while the caller has a suspended generator", async () => {
+    const source = "\n\nx=42\n";
+    const text = `import os
+def pause():
+    yield 1
+caller=pause()
+print(next(caller))
+os.chdir("/tmp")
+import helper
+with open(helper.__file__,encoding="utf-8") as f:
+    data=f.read()
+print(helper.__file__, repr(data), compile(data, helper.__file__, "exec").co_firstlineno)
+`;
+    const binary = compileEvaluatedPython(
+      { name: "main.py", text },
+      (name) => (name === "helper" ? { name: "helper.py", text: source } : undefined),
+      { backend },
+    );
+    expect(await runPython(binary)).toMatchObject({ output: "1\n/helper.py '\\n\\nx=42\\n' 1\n", error: undefined });
+  });
   it("decodes extended arguments with the original dis module", async () => {
     expect(
       await run(String.raw`import opcode, dis

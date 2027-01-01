@@ -98,7 +98,13 @@ export function pythonStreams(archive, linesOf) {
     "import errno, stat\nfrom _thread import allocate_lock as Lock\n_setmode = None\nvalid_seek_flags = {0, 1, 2}\n",
     part("def open(", "def _open_code_with_warning("),
     part("class _BufferedIOMixin(", "class BytesIO("),
-    part("class BufferedReader(", "class TextIOBase("),
+    // FileIO.readall's final resize only discards unused capacity. Copy the
+    // populated prefix instead. Suspended callers may prevent the evaluator
+    // from proving that all temporary readinto views have expired.
+    part("class BufferedReader(", "class TextIOBase(").replace(
+      "        result.resize(bytes_read)\n        return bytes(result)",
+      "        return bytes(memoryview(result)[:bytes_read])",
+    ),
   ].join("\n");
   const textStreams = [
     "import codecs, os, sys\n",

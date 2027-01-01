@@ -54,3 +54,18 @@ compiler flags and opcode arguments share C integer conversion.
 - test.test_dis still stops at code.replace(co_linetable=...). The evaluator
   cannot produce CPython bytecode or line tables for staged functions.
   No import-only result is counted as a pass.
+
+## Integration after the temporary-file PR
+
+The unittest driver changes to /tmp. A relative __file__ caused
+test_setup_annotations_line to catch FileNotFoundError and pass without
+calling compile. Publish absolute virtual paths so the same module source
+is readable from every working directory. FileIO.readall now copies
+the populated prefix of its private bytearray directly. This avoids
+resizing a buffer with transient readinto views under suspended unittest
+generators and keeps the general buffer export checks intact.
+
+An independent unittest without the OSError handler opened the original
+ann_module.py in /tmp, compiled it and observed line 1 on each backend.
+The permanent test opens an imported source under the same conditions
+with a suspended caller. Neither the upstream tests nor the driver change.
