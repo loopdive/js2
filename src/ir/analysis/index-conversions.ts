@@ -9,7 +9,7 @@ import { type DefinitionOf, type Definitions, definitionsIn } from "../packed/de
 import { readingOf } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { testedConversion } from "./index-variables.js";
-import { decidedComparisons } from "./slot-tests.js";
+import { decidedComparisons, isLength } from "./slot-tests.js";
 
 /** An i32 that is never negative, or a constant of either size. */
 export interface TestedLength {
@@ -17,15 +17,10 @@ export interface TestedLength {
   readonly constant?: number;
 }
 
-/** (#10028) What a vector or a text has is below 2^31. The length of a text comes as a number. */
-const isLength = (bound: IrInstr, defs: DefinitionOf): boolean =>
-  bound.kind === "vec.len" ||
-  (bound.kind === "unary" && bound.op === "i32.trunc_sat_f64_s" && defs.get(bound.rand)?.kind === "string.len");
-
 /** `length` of the test `index < length`, which reads the index without its sign. */
 export function testedLength({ op, rhs }: IrInstrBinary, defs: DefinitionOf): TestedLength | undefined {
   const bound = defs.get(rhs);
-  if (op === "i32.lt_u" && bound && isLength(bound, defs)) return { value: rhs };
+  if (op === "i32.lt_u" && isLength(rhs, defs)) return { value: rhs };
   if ((op !== "i32.lt_u" && op !== "i64.lt_u") || bound?.kind !== "const" || !("value" in bound.value))
     return undefined;
   const constant = Number(bound.value.value);

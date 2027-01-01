@@ -16,8 +16,8 @@ sprint: current
 related: [9313, 10028, 10747]
 assignee: "loopdive/claude-tsc"
 layer-budget-allow-middle:
-  count: 7
-  reason: "2027-01-01: the length of a text in the question of #10028, and the end of a character behind its test"
+  count: 11
+  reason: "2027-01-01: the length of a text in the question of #10028, which three passes ask now instead of one, and the end of a character behind its test"
 ---
 
 # A loop counts in integers also where its list may be a text
@@ -35,7 +35,8 @@ two things which count as another use of the index, so that the counter stayed a
 ## Implementation Plan
 
 - `string-own-properties.ts`: the end is computed where the index is known to be one.
-- `index-conversions.ts`: the length of a text is a length as that of a vector is.
+- `slot-tests.ts`: one question `isLength` for vectors and texts. `index-conversions.ts`, what a test says about a slot, and the
+  comparison in i64 of `convert-indexes.ts` all ask it, where two of them knew vectors alone.
 - Acceptance: the loops of #10747 behind such writes count an i64, same answers as Node. No new analysis, no second test for texts.
 
 ## Result
