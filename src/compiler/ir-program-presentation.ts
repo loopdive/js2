@@ -870,7 +870,7 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
  * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
- * stays the completed one. (#10794) So does a program of numbers that holds arrays of its own. Answers whether it is
+ * stays the completed one. (#10794) So does a program of numbers that holds references. Answers whether it is
  * needed.
  */
 function checkResourceDemand(
