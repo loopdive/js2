@@ -12,6 +12,7 @@ import { ts } from "../../ts-api.js";
 
 import {
   destructuredMember,
+  globalName,
   importedId,
   requestBuilders,
   requestInitializer,
@@ -76,7 +77,7 @@ function urlBinding(callee: ts.Expression) {
   if (member && builtin(importedId(local))) return member;
   const source = callee.getSourceFile();
   if (!ts.isIdentifier(local) || bindsBelow(local, source)) return;
-  if (!member && local.text === "URL" && !resolvesToSourceBinding(local)) return "URL";
+  if (!member && globalName(local, "URL")) return "URL";
   for (const statement of source.statements) {
     if (
       ts.isImportDeclaration(statement) &&
@@ -300,10 +301,8 @@ class RequestValues {
       this.context.cwd &&
       !call.arguments.length &&
       ts.isPropertyAccessExpression(callee) &&
-      ts.isIdentifier(callee.expression) &&
-      callee.expression.text === "process" &&
       callee.name.text === "cwd" &&
-      !resolvesToSourceBinding(callee.expression)
+      globalName(callee.expression, "process")
     )
       return [this.context.cwd];
     const parents = this.context.created?.parents(call, "resolve");
@@ -318,7 +317,7 @@ class RequestValues {
     )
       return;
     if (ts.isPropertyAccessExpression(callee) && callee.getText() === "Reflect.apply") {
-      if (!ts.isIdentifier(callee.expression) || resolvesToSourceBinding(callee.expression)) return;
+      if (!globalName(callee.expression, "Reflect")) return;
       const [fn, , spread] = call.arguments;
       if (!fn || !spread || !ts.isIdentifier(spread)) return;
       const rest = argumentOf(spread, env);

@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { Buffer } from "node:buffer";
-import { resolvesToSourceBinding } from "../../ir/analysis/ast-scope.js";
+import { globalName } from "./cjs-request-builders.js";
 import { ts } from "../../ts-api.js";
-
-const globalName = (node: ts.Expression, name: string) =>
-  ts.isIdentifier(node) && node.text === name && !resolvesToSourceBinding(node);
 
 /** Only predict names. The original expression still runs, and the loader
  * checks the actual result even if the global function has been replaced. */

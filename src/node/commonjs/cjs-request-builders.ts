@@ -12,6 +12,9 @@ import {
 import { elementMember, namedElements, specifierOf } from "../library/module-statements.js";
 import { ts } from "../../ts-api.js";
 
+export const globalName = (node: ts.Expression, name: string) =>
+  ts.isIdentifier(node) && node.text === name && !resolvesToSourceBinding(node);
+
 export function requestInitializer(use: ts.Identifier) {
   const declaration = lexicalVariableDeclarationOf(use);
   if (!declaration || (declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
