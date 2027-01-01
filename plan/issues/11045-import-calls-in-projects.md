@@ -31,7 +31,7 @@ The IR path already runs a module that only `import()` reaches at the first call
 - `importCallSpecifiers` in `src/resolve/module-specifiers.ts` reads the literal names.
 - `CjsLoaderGraph` links them as it links an `import`: `linkImport` is the shared part. It does so after the graph of
   all that is loaded without them, so the order in which those files run does not change.
-- A name that leads to no file stays a rejected promise when it runs, not an error of the build.
+- A name that leads to no file, to a declaration file or to one with a syntax error stays a rejected promise when it runs, not an error of the build.
 
 ### Acceptance criteria
 
@@ -44,5 +44,7 @@ Test: `tests/issue-11045-import-calls-in-projects.test.ts`.
 
 ## Not covered
 
+- A file that parses but that the compiler refuses as a whole is an error of the build, also where only `import()`
+  names it.
 - Computed names. #10270 (PR 10054) gives the caller a way to list files for those.
 - A CommonJS file that loads the same name with `require` and with `import()`: both reach the loader, as before.

@@ -17,6 +17,8 @@ const FILES: Record<string, string> = {
   "of-module.js": `import { log } from "./log.js"; log.push("of module");`,
   "common.cjs": `exports.z = 7; exports.load = () => import("./late.mjs");`,
   "late.mjs": `import { log } from "./log.js"; log.push("late"); export default 8;`,
+  "broken.js": `export const = 1;`,
+  "types.d.ts": `export declare const t: number;`,
   "main.ts": `import { log } from "./log.js";
     const run = async () => {
       log.push("start");
@@ -26,7 +28,10 @@ const FILES: Record<string, string> = {
       const again = await import("./module.js");
       const common = await import("./common.cjs");
       log.push([x, again.y, common.z, common.default.z, (await common.load()).default].join());
-      await import("./none.js").catch((error) => log.push(error.constructor.name));
+      const failed = (error) => log.push(error.constructor.name);
+      await import("./none.js").catch(failed);
+      await import("./broken.js").catch(failed);
+      await import("./types.js").catch(failed);
     };
     run().catch((error) => log.push(String(error)));
     export const result = () => log.join(";");`,
@@ -39,5 +44,5 @@ it("loads the project's own files on demand", { timeout: 120_000 }, async () => 
   expect(compiled.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   const { instance } = await WebAssembly.instantiate(compiled.binary as BufferSource, {});
   const { result } = wrapCompiledExports(compiled, instance) as { result: () => string };
-  expect(result()).toBe("start;of module;module;after 6;typescript;late;5,6,7,7,8;TypeError");
+  expect(result()).toBe("start;of module;module;after 6;typescript;late;5,6,7,7,8;TypeError;TypeError;TypeError");
 });

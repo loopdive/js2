@@ -10,6 +10,7 @@
 
 import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
+import { syntaxErrors } from "../checker/source-program.js";
 import { cjsExportNames } from "../cjs-export-names.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
@@ -385,34 +386,45 @@ class CjsLoaderGraph {
     return this.resolve(specifier, filePath, (from) => this.resolver.resolveRequire(from, filePath));
   }
 
-  /** The module that an `import` of `specifier` in the file reaches, and the file it is for. */
-  private linkImport(specifier: string, filePath: string, file: LoadedFile): string | undefined {
+  /** The file that an `import` of `specifier` names. */
+  private importedFile(specifier: string, filePath: string, { requires }: LoadedFile): string | null {
     // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
     // A web project resolves its packages and browser replacements first.
-    if (!this.resolver.browserFiles && supplies(specifier, this.kind)) return undefined;
-    const target = this.resolve(specifier, filePath, (from) =>
-      file.requires.has(specifier)
+    if (!this.resolver.browserFiles && supplies(specifier, this.kind)) return null;
+    return this.resolve(specifier, filePath, (from) =>
+      requires.has(specifier)
         ? this.resolver.resolveRequireInModule(from, filePath)
         : this.resolver.resolve(from, filePath, "esm-import"),
     );
-    const module = target === null ? undefined : this.importTarget(target, specifier);
-    if (module === undefined) return undefined;
-    this.readMembers(filePath, file, specifier, target!);
+  }
+
+  /** Whether the program has the module that `specifier` of the file reaches in `target`. */
+  private linkImport(specifier: string, target: string, filePath: string, file: LoadedFile): boolean {
+    const module = this.importTarget(target, specifier);
+    if (module === undefined) return false;
+    this.readMembers(filePath, file, specifier, target);
     file.imports.set(specifier, module);
-    return target!;
+    return true;
   }
 
   private linkImports(filePath: string, file: LoadedFile): void {
     for (const specifier of file.specifiers) {
-      const target = this.linkImport(specifier, filePath, file);
-      if (target !== undefined && this.visited.has(target)) file.loads.push({ target, leading: true });
+      const target = this.importedFile(specifier, filePath, file);
+      if (target !== null && this.linkImport(specifier, target, filePath, file) && this.visited.has(target))
+        file.loads.push({ target, leading: true });
     }
   }
 
-  /** What an `import()` names is in the program and runs at the first such call, which fails where there is no module. */
+  /**
+   * What an `import()` names is in the program and runs at the first such call. Without a module that can run, the call
+   * fails then, and the build does not.
+   */
   private linkImportCalls(filePath: string, file: LoadedFile): void {
-    for (const specifier of file.calledSpecifiers)
-      if (!file.imports.has(specifier)) this.linkImport(specifier, filePath, file);
+    for (const specifier of file.calledSpecifiers) {
+      const target = file.imports.has(specifier) ? null : this.importedFile(specifier, filePath, file);
+      const called = target === null || /\.d\.[cm]?ts$/.test(target) ? undefined : this.load(target);
+      if (called && syntaxErrors(called.source).length === 0) this.linkImport(specifier, target!, filePath, file);
+    }
   }
 
   /** Keep literal requires left by the export rewrite, including calls inside functions, at their use sites. */

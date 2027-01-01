@@ -22,3 +22,14 @@ export const isImportExpression = (node: ts.Node): node is ImportCall =>
   ts.isCallExpression(node) && calleePhase(node.expression) !== undefined;
 
 export const importPhase = ({ expression }: ImportCall): ImportPhase => calleePhase(expression)!;
+
+/** The `import()` calls of `source` in the order of the text. */
+export function importExpressions(source: ts.SourceFile): readonly ImportCall[] {
+  const calls: ImportCall[] = [];
+  const visit = (node: ts.Node): void => {
+    if (isImportExpression(node)) calls.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return calls;
+}

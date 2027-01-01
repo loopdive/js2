@@ -5,7 +5,7 @@
 
 import { extractRequireSpecifier } from "../cjs-rewrite.js";
 import { boundIdentifiers } from "../shared/var-declaration-lists.js";
-import { importPhase, isImportExpression } from "../shared/import-calls.js";
+import { importExpressions, importPhase } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 
 function scriptKind(filePath: string): ts.ScriptKind {
@@ -75,16 +75,13 @@ export function importSpecifier(statement: ts.Statement): string | undefined {
 }
 
 /** The literal names of the modules that the file's `import()` calls evaluate. */
-export function importCallSpecifiers(source: ts.SourceFile): Set<string> {
-  const specifiers = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    ts.forEachChild(node, visit);
-    if (!isImportExpression(node) || importPhase(node) !== "evaluation") return;
-    const specifier = node.arguments[0];
-    if (specifier && ts.isStringLiteralLike(specifier)) specifiers.add(specifier.text);
-  };
-  if (/\bimport\b[^"'`;]*\(/.test(source.text)) visit(source);
-  return specifiers;
+export function importCallSpecifiers(source: ts.SourceFile): ReadonlySet<string> {
+  if (!/\bimport\b[^"'`;]*\(/.test(source.text)) return new Set();
+  return new Set(
+    importExpressions(source)
+      .filter((call) => importPhase(call) === "evaluation")
+      .flatMap(({ arguments: [name] }) => (name && ts.isStringLiteralLike(name) ? name.text : [])),
+  );
 }
 
 /** The names whose values a statement takes from a module, or hands on; a namespace and `export *` name none. */
