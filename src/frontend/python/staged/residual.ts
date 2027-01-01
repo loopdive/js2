@@ -68,9 +68,9 @@ export class Residual {
   }
 
   /** A call of `module.name`, for a module of Python that the typed frontend has itself. */
-  callOf(module: string, name: string, args: readonly Expression[]): Expression {
+  callOf(module: string, name: string, args: readonly Expression[], keywords: Keywords = []): Expression {
     this.modules.add(module);
-    return this.callMethod(this.name(module), name, args);
+    return this.callMethod(this.name(module), name, args, keywords);
   }
 
   callMethod(object: Expression, name: string, args: readonly Expression[], keywords: Keywords = []): Expression {
