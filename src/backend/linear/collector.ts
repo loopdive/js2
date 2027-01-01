@@ -46,7 +46,12 @@ const LEAST_GROWTH = { call: 1 << 22, loop: 1 << 20 } as const;
  * building it, so only much memory is worth it. A function around it sees what several have left.
  */
 const LEAST_AT_END = { "collects in recursion": 1 << 20, collects: 1 << 24 } as const;
-/** A loop's limit may stay as high as this, however small the heap is. */
+/**
+ * A function that is not recursive leaves its garbage while the heap is smaller than so many times what is in use in front
+ * of it. Its end would mostly read and move what stays, and often no more memory is needed after it (#10793).
+ */
+const SIZE_AT_END = 4;
+/** A loop's limit may stay as high as this, however small the heap is, and in a larger heap no function leaves garbage. */
 const SAFE_LIMIT = 1 << 30;
 /**
  * So many calls inside each other have to fit on the stack before anything moves. The collector's own go up to ten deep,
@@ -60,6 +65,7 @@ const MOST_COPIED = 1 << 28;
 const MOVED = 0;
 
 const maximum = (a: Instr, b: Instr): Instr[] => [a, b, a, b, op("i32.gt_u"), op("select")];
+const minimum = (a: Instr, b: Instr): Instr[] => [a, b, a, b, op("i32.lt_u"), op("select")];
 
 const firstLimit = (staticEnd: number, least: number): number => staticEnd + Math.max(least, staticEnd);
 
@@ -82,6 +88,8 @@ const START = {
   callLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.call),
   /** Behind this address it is collected before a pass of a loop. */
   loopLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.loop),
+  /** At most so many bytes were in use after the last collection. Garbage that a function has left does not count. */
+  inUse: (staticEnd: number): number => staticEnd,
   /** Minimum growth before a loop collects again, bounded by half the copying budget. */
   growth: (): number => LEAST_GROWTH.loop,
   /** So many bytes the last recursive function that collected had to keep. */
@@ -246,6 +254,9 @@ export class Collector {
     const [settled, repeats] = [this.#own.read("settled"), this.#own.read("repeats")];
     const isHalf = [get(work), i32(1), op("i32.shr_u"), op("i32.ge_u")];
     const body = (): Instr[] => [
+      // What the last collection kept behind `start` was often a result that nobody needs any more.
+      ...[top, i32(SIZE_AT_END), op("i32.div_u"), ...minimum(this.#own.read("inUse"), get(start)), op("i32.lt_u")],
+      ...[top, i32(SAFE_LIMIT), op("i32.lt_u"), op("i32.and"), when([i32(0), op("return")])],
       ...[top, get(start), op("i32.sub"), set(allocated)],
       // A smaller inner phase can use the space just reclaimed. Always reconsider
       // the outer region, or a heap that shrank below the previous start.
@@ -348,7 +359,17 @@ export class Collector {
       call(this.#begin()),
       when([{ op: "loop", blockType: { kind: "empty" }, body }]),
       ...(inLoop ? [] : this.#resetGrowth()),
+      this.#noteInUse(),
     ];
+  }
+  /** `[] -> []`, after a collection: all that is left behind `from` is in use, and in front of it no more than before. */
+  #noteInUse(): Instr {
+    const [from, inUse] = [this.#own.read("from"), this.#own.read("inUse")];
+    const body = (): Instr[] => [
+      ...minimum(from, inUse),
+      ...[this.#allocator.top, from, op("i32.sub"), op("i32.add"), this.#own.write("inUse")],
+    ];
+    return call(this.#sink.helper("__note_in_use", [], [], [], body));
   }
   #resetGrowth(): Instr[] {
     return [i32(LEAST_GROWTH.loop), this.#own.write("growth")];
@@ -437,10 +458,10 @@ export class Collector {
       ...maximum(top, get(growth)),
       set(growth),
       ...[...this.#rest(3), set(room)],
-      ...[get(growth), get(room), get(growth), get(room), op("i32.lt_u"), op("select"), top, op("i32.add")],
+      ...[...minimum(get(growth), get(room)), top, op("i32.add")],
     ];
-    const minimum = before === "loop" ? this.#own.read("growth") : i32(LEAST_GROWTH.call);
-    return [minimum, call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
+    const least = before === "loop" ? this.#own.read("growth") : i32(LEAST_GROWTH.call);
+    return [least, call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
   }
 
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */

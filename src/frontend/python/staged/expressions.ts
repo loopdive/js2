@@ -17,7 +17,7 @@ import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
 import { enter } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
-import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
+import { comparison, isItem, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { calculated, negated } from "./scalars.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
@@ -190,6 +190,12 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     );
   },
   or: (run, scope, at) => {
+    if (itemComparison(at.left, at.right)) {
+      const first = evaluate(run, scope, at.left.operands[0]!);
+      const second = evaluate(run, scope, at.left.operands[1]!);
+      if (first.kind === "dynamic" || second.kind === "dynamic") requireKnownIdentity(first, second, at.left);
+      return isItem(run, first, second, at.right);
+    }
     const left = evaluate(run, scope, at.left);
     return chosen(
       run,
@@ -278,6 +284,22 @@ function signed(
   return (
     (isNumber(value) ? ofNumber(value) : run.special(value, special, [], at)) ??
     refuse(`'${sign}' of a ${typeName(value)} is not supported`, at)
+  );
+}
+
+/** Python's identity-or-equality idiom. Reading the same two names again has
+ * no side effects. The disjunction can be known even when interning is not. */
+function itemComparison(left: Expression, right: Expression): left is ExpressionOf<"comparison"> {
+  if (left.kind !== "comparison" || right.kind !== "comparison") return false;
+  return (
+    left.operators.length === 1 &&
+    left.operators[0] === "is" &&
+    right.operators.length === 1 &&
+    right.operators[0] === "==" &&
+    left.operands.every((operand, i) => {
+      const other = right.operands[i];
+      return operand.kind === "name" && other?.kind === "name" && operand.name === other.name;
+    })
   );
 }
 

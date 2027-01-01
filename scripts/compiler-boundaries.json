@@ -34,6 +34,7 @@
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/value-bridge-abi.ts",
         "src/shared/contracts/node-library-files.ts",
+        "src/shared/contracts/web-stream-names.ts",
         "src/shared/contracts/text-copy-abi.ts",
         "src/shared/contracts/thrown-value-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
@@ -3661,6 +3662,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/pipe.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10798",
+      "nextBoundary": "A part of the library of the web platform's classes (#10798), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/request.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7098,6 +7107,30 @@
       "nextBoundary": "Loads module-files.ts for a program that imports a module of Node (#9439); moves with it."
     },
     {
+      "path": "src/node-library/needed-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10798",
+      "nextBoundary": "The frame of node-console.ts and node-web-streams.ts (#10798); moves with them."
+    },
+    {
+      "path": "src/node-library/node-console.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10768",
+      "nextBoundary": "Says for module-files.ts whether a program needs Node's console (#10768); moves with it."
+    },
+    {
+      "path": "src/node-library/node-web-streams.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10798",
+      "nextBoundary": "Says for module-files.ts whether a program needs Node's web streams (#10798); moves with it."
+    },
+    {
       "path": "src/node-library/outline.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7344,6 +7377,11 @@
     },
     {
       "path": "src/shared/contracts/node-library-files.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/web-stream-names.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -10012,6 +10050,14 @@
       "destination": "frontend-ts",
       "owner": "9117",
       "nextBoundary": "The forms of a call that runs one known function (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/idle-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10795",
+      "nextBoundary": "The functions whose function object nothing runs (#10795); moves with sealed-facts.ts."
     },
     {
       "path": "src/ir/classes/sealed-places.ts",

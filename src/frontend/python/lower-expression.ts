@@ -10,7 +10,7 @@ import type { ListValue, Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
 import { commonType } from "./common-types.js";
-import { comparison } from "./comparisons.js";
+import { canEqualNone, comparison, equalToNone } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
 import { indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { numberConstant, textConstant, truthConstant } from "./constants.js";
@@ -74,7 +74,7 @@ import {
 import { expectedFor, placed } from "./places.js";
 import { match } from "./open-types.js";
 import { isMixed, plain } from "./mixed-members.js";
-import { replaced } from "./data-instances.js";
+import { internalDataCall, replaced } from "./data-instances.js";
 import { required, requiredForOperator } from "./operands.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
@@ -185,8 +185,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const next = (left: PythonValue, index: number): PythonValue => {
       const operand = at.operands[index + 1]!;
       const operator = at.operators[index]!;
-      const missing = comparedToNothing(body, operator, left, operand);
-      if (missing && index + 1 === at.operators.length) return missing;
+      const missing = index + 1 === at.operators.length && comparedToNothing(body, operator, left, operand);
+      if (missing) return missing;
       // Only a literal gets its type from the other side: a comparison converts nothing.
       const right = lowerExpression(body, operand, isLiteral(body, operand) ? left.type : undefined);
       const result = comparison(body, operator, left, right, at);
@@ -291,8 +291,11 @@ function comparedToNothing(
   value: PythonValue,
   other: Expression,
 ): PythonValue | undefined {
-  const missing = ["is", "is not", "==", "!="].includes(operator) ? nothingOf(body, other) : undefined;
-  const id = missing === undefined ? undefined : isNothing(body, value, missing);
+  const isEquality = operator === "==" || operator === "!=";
+  const missing = isEquality || operator === "is" || operator === "is not" ? nothingOf(body, other) : undefined;
+  if (missing === undefined) return undefined;
+  const isAsked = isEquality && missing === NONE && canEqualNone(value.type);
+  const id = isAsked ? equalToNone(body, value, other) : isNothing(body, value, missing);
   if (id === undefined) return undefined;
   const isNegated = operator === "is not" || operator === "!=";
   return { type: "bool", id: isNegated ? body.builder.emitUnary("i32.eqz", id, irBool()) : id };
@@ -512,7 +515,7 @@ function callLibrary(
 ): PythonValue | undefined {
   const { module, definition } = generic;
   if (module.name === COLLECTIONS_MODULE) return classCall(body, generic, at, expected);
-  if (module.name === DATACLASSES_MODULE) {
+  if (module.name === DATACLASSES_MODULE && definition.name !== "asdict") {
     if (definition.name !== "replace") refuse(`${definition.name}() is only supported in front of or in a class`, at);
     return replaced(body, at, (value, type, { name }) => lowerAs(body, value, type, `the field '${name}'`));
   }
@@ -523,6 +526,9 @@ function callLibrary(
   }
   return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, module));
 }
+
+/** What the modules of the library can call that no program can. */
+const INTERNAL_CALLS = [internalDictCall, internalSetCall, internalDequeCall, internalDataCall];
 
 /** Call what `name` means in `module`. */
 function callNamed(
@@ -546,9 +552,10 @@ function callNamed(
       refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
-  const internal =
-    internalDictCall(body, name, at) ?? internalSetCall(body, name, at) ?? internalDequeCall(body, name, at);
-  if (internal) return internal;
+  for (const call of INTERNAL_CALLS) {
+    const internal = call(body, name, at);
+    if (internal) return internal;
+  }
   const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
   if (exception) return objectOf(body, exception, at);
   const iterable = iterableCall(body, name, at);

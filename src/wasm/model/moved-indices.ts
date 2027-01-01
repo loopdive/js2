@@ -3,6 +3,7 @@
 // (#10172) The indices that a neutral instruction names, for code that goes to another module.
 
 import type { BlockType, TryTableCatch, ValType } from "./instructions.js";
+import { replaceChildren } from "./instruction-walk.js";
 import type { NeutralInstr, RecordFactory } from "./neutral-instructions.js";
 
 export type IndexKind = "type" | "function" | "global" | "tag";
@@ -100,3 +101,9 @@ export function movedInstruction(instr: NeutralInstr, move: MoveNeutralIndex): N
   }
   return moved;
 }
+
+/** `code` with the indices moved in all of it. */
+export const movedInstructions = (code: readonly NeutralInstr[], move: MoveNeutralIndex): NeutralInstr[] =>
+  code.map((instr) =>
+    replaceChildren(movedInstruction(instr, move), (child) => movedInstructions(child as NeutralInstr[], move)),
+  );

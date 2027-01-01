@@ -82,7 +82,7 @@ export async function programSnapshot({ binary, library, extensions, prelinked }
   for (const [path, data] of Object.entries(bundled)) {
     if (files.has(path)) continue;
     if (/^tzdata-[^/]+\.dist-info\/METADATA$/.test(path)) tzdataVersion = /^Version: (.+)$/m.exec(data)?.[1];
-    runtime.addFile(LIBRARY + path, Buffer.from(data));
+    runtime.addLibraryFile(path, data);
   }
   for (const [path, data] of files) runtime.addFile(LIBRARY + path, data);
   runtime.start(new Map([...extensions].map(([name, data]) => [LIBRARY + name + ".so", data])));

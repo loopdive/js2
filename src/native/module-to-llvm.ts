@@ -30,7 +30,7 @@ import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
 import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
-import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
+import { numberedGlobalNames, StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { analyzeFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
@@ -53,6 +53,8 @@ export interface NativeEntries {
   readonly thrown?: string;
   /** What the names for C begin with in place of `js2_`. */
   readonly prefix?: string;
+  /** (#10767) Functions of another module are linked to this one: nothing is concluded from the functions it shows. */
+  readonly isLinked?: boolean;
 }
 
 /**
@@ -98,7 +100,8 @@ export function translateModule(
   const names = moduleNames(
     module,
     (signatureId, changes) => nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
-    new LoopReaders(module),
+    entries.isLinked ? undefined : new LoopReaders(module),
+    entries.isLinked,
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -151,6 +154,7 @@ export function moduleNames(
   module: NativeModule,
   machine: (signatureId: (type: number) => number, changes: (signature: Signature) => boolean) => Machine,
   readers?: LoopReaders,
+  isLinked = false,
 ): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
@@ -167,12 +171,12 @@ export function moduleNames(
       (type) => signatures[type]!,
       ({ key }) => changing.has(ids.get(key)!),
     ),
-    convention: (type) => (changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
+    convention: (type) => (isLinked || changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
     functionName: (index) => functionNames[index]!,
-    globals: new StableGlobalNames(functionNames),
-    mayThrow: (index) => throwing.has(index),
+    globals: isLinked ? numberedGlobalNames : new StableGlobalNames(functionNames),
+    mayThrow: (index) => isLinked || throwing.has(index),
     signatureId: (type) => signatures[type]!,
-    signatureMayThrow: (type) => throwingSignatures.has(signatures[type]!),
+    signatureMayThrow: (type) => isLinked || throwingSignatures.has(signatures[type]!),
     constant: (index) => {
       const { type, mutable, init } = module.globals[index]!;
       return mutable ? undefined : initial(names, type, init);
@@ -203,7 +207,7 @@ function instanceVariables(names: ModuleNames, threaded: boolean, system: string
   const { module } = names;
   const variables: LlvmVariable[] = [
     { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
-    ...memories(module),
+    ...memories(module, system),
     ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
       const kind = mutable ? "global" : "constant";
       return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
@@ -217,7 +221,7 @@ function instanceVariables(names: ModuleNames, threaded: boolean, system: string
   );
 }
 
-function memories({ memories, data }: NativeModule): LlvmVariable[] {
+function memories({ memories, data }: NativeModule, system: string): LlvmVariable[] {
   return [
     ...memories.map(
       ({ min, max }, i): LlvmVariable => ({
@@ -229,7 +233,7 @@ function memories({ memories, data }: NativeModule): LlvmVariable[] {
       }),
     ),
     ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
-      dataConstant(bytes, i),
+      dataConstant(bytes, i, system),
       // The start uses up a segment with an offset.
       { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),

@@ -527,6 +527,10 @@ export class PythonBody {
       if (module.origin === "program") this.useOfCallee({ module, name }, at);
   }
 
+  isInMethod(name: string): boolean {
+    return this.owner?.receiver !== undefined && this.owner.definition.name === name;
+  }
+
   /** Call the function `name` of the prelude, which returns a value. */
   callPrelude(name: string, ...args: PythonValue[]): PythonValue {
     return this.call(this.prelude.function(name)!, args, NOWHERE)!;

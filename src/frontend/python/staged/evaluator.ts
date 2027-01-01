@@ -108,6 +108,7 @@ export class Evaluator {
   /** Current statement scopes, including callers that may still hold buffer views. */
   readonly frames: Scope[] = [];
   weakCallbacks?: Cells;
+  monitorLine?: (scope: Scope, at: Node) => void;
   inCallback = false;
   /** Temporaries of unfinished expressions. Only needed after the first writable buffer export. */
   operands?: Value[];

@@ -3,6 +3,7 @@
 import { RE, RE_CASEFIX } from "../../../../stdlib/generated/python-re.js";
 import { RE_PARSER } from "../../../../stdlib/generated/python-re-parser.js";
 import { RE_COMPILER, RE_CONSTANTS } from "../../../../stdlib/generated/python-re-compiler.js";
+import { FILE_IO } from "../../../../stdlib/generated/python-file-io.js";
 import { SOURCE_IO } from "./source-io.js";
 import { SRE } from "./regular-expressions.js";
 import { AST } from "../../../../stdlib/generated/python-ast.js";
@@ -154,6 +155,11 @@ argv = [""]
 meta_path = []
 float_repr_style = "short"
 def __getattr__(name):
+    global monitoring
+    if name == "monitoring":
+        import _staged
+        monitoring = _staged.monitoring()
+        return monitoring
     assert name in ("winver","getwindowsversion","tracebacklimit","gettotalrefcount","getobjects","getandroidapilevel"), f"sys.{name} is not supported"
     raise AttributeError(f"module 'sys' has no attribute '{name}'")
 prefix = base_prefix = exec_prefix = base_exec_prefix = "/python"
@@ -348,12 +354,12 @@ def release_lock():
   ["encodings.koi8_r", { name: "encodings/koi8_r.py", text: KOI8_R }],
   ["encodings.koi8_u", { name: "encodings/koi8_u.py", text: KOI8_U }],
   ["encodings.koi8_t", { name: "encodings/koi8_t.py", text: KOI8_T }],
-  ["_pyio", { name: "_pyio.py", text: MEMORY_IO + "\n" + TEXT_IO + SOURCE_IO }],
+  ["_pyio", { name: "_pyio.py", text: MEMORY_IO + "\n" + TEXT_IO + "\n" + FILE_IO + SOURCE_IO }],
   [
     "io",
     {
       name: "io.py",
-      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, BytesIO, TextIOBase, TextIOWrapper, StringIO, UnsupportedOperation, open\n",
+      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, StringIO, UnsupportedOperation\nfrom builtins import open\n",
     },
   ],
   ["_struct", { name: "_struct.py", text: STRUCT_TYPES }],

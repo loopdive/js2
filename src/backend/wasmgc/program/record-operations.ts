@@ -24,6 +24,7 @@ export function recordOperations(
           constructible,
           closureLayout: index("js.object.has-source-closure-layout"),
           isOrdinary: index("js.object.is-ordinary-carrier"),
+          isProxy: index("js.object.is-proxy"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(
@@ -45,7 +46,7 @@ export function recordOperations(
     jsonWriter: writer && {
       object: tx.physicalIndex(writer.object),
       close: tx.physicalIndex(writer.close),
-      readObjectPrototype: tx.physicalIndex(k.kernel.functions.objectPrototype),
+      plainPrototype: tx.physicalIndex(writer.plainPrototype),
       quotedKey: tx.physicalIndex(writer.quotedKey),
       nameType: pack.strings.strings.layout.nativeStrTypeIdx,
       memberName: tx.physicalIndex(writer.memberName),

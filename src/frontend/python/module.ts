@@ -12,6 +12,7 @@ import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { COLLECTIONS_MODULE, isOwnCode, libraryNumber, replacedIn } from "./library.js";
+import { withEquality } from "./own-equality.js";
 import { longTupleOf } from "./long-tuples.js";
 import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
@@ -445,7 +446,7 @@ export class PythonModule {
   }
 
   private define(given: Definition, name = given.name): void {
-    const definition = given.kind === "class" ? withoutDecorator(this, given) : given;
+    const definition = given.kind === "class" ? withEquality(withoutDecorator(this, given)) : given;
     if (this.isOwnFunction(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
     if (definition.kind === "function")

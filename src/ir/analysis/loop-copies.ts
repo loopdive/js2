@@ -127,11 +127,16 @@ export function withoutInstructions(loop: IrLoop, left: ReadonlySet<IrInstr>): I
   return mapNestedBuffers(loop, without) as IrLoop;
 }
 
-/** How far the labels of a copy are from those of the function, and its labels for the way out of it and past it. */
+/**
+ * How far the labels of a copy are from those of the function, and its labels for the ways out of it: at a test that fails,
+ * at its end, past it, and past the loop behind it.
+ */
 export interface CopyLabels {
   readonly offset: number;
   readonly exit: IrLabelId;
+  readonly end: IrLabelId;
   readonly skip: IrLabelId;
+  readonly done: IrLabelId;
 }
 
 /** The labels of the function are below `range`, and those of the n-th copy between n and n + 1 times it. */
@@ -140,13 +145,14 @@ export class LabelRanges {
   private copies = 0;
 
   constructor(fn: IrFunction) {
-    // Two more than the function has: a copy's own ones.
-    this.range = labelRangeOf(fn) + 2;
+    // Four more than the function has: a copy's own ones.
+    this.range = labelRangeOf(fn) + 4;
   }
 
   next(): CopyLabels {
     const offset = ++this.copies * this.range;
-    return { offset, exit: asLabelId(offset + this.range - 1), skip: asLabelId(offset + this.range - 2) };
+    const own = (place: number): IrLabelId => asLabelId(offset + this.range - place);
+    return { offset, exit: own(1), end: own(2), skip: own(3), done: own(4) };
   }
 }
 

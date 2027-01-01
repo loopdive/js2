@@ -19,31 +19,48 @@ export const posixC = (threaded: boolean) => String.raw`
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <limits.h>
+#include <mach/mach.h>
 #include <sys/random.h>
 #endif
 extern char **environ;
 
 COLD int64_t system_write_error(const char *text, size_t length) { return write(2, text, length); }
 COLD __attribute__((noreturn)) void system_exit(int status) { _exit(status); }
+#define LARGE_PAGE ((u64)2 << 20)
+/* It begins where a large page does. */
 COLD u8 *memory_range(u64 length) {
   int flags = MAP_PRIVATE | MAP_ANON;
 #ifdef MAP_NORESERVE
   flags |= MAP_NORESERVE;
 #endif
-  void *base = mmap(0, length, PROT_NONE, flags, -1, 0);
-  return base == MAP_FAILED ? NULL : base;
+  u8 *all = mmap(0, length + LARGE_PAGE, PROT_NONE, flags, -1, 0);
+  if (all == MAP_FAILED) return NULL;
+  u64 before = -(uintptr_t)all % LARGE_PAGE;
+  if (before) munmap(all, before);
+  munmap(all + before + length, LARGE_PAGE - before);
+  return all + before;
 }
 COLD int memory_open(u8 *at, u64 length) { return mprotect(at, length, PROT_READ | PROT_WRITE); }
+/* Fewer misses in the table of pages for what a program with much memory reads all over the place. Linux gives such pages
+ * only on request on most machines. Where it does not, nothing is lost. */
+COLD void memory_in_large_pages(u8 *at, u64 length) {
+#ifdef MADV_HUGEPAGE
+  madvise(at, length, MADV_HUGEPAGE);
+#else
+  (void)at, (void)length;
+#endif
+}
 /* The pages of the file are read when they are used, and copied when they are written. */
 COLD int memory_move(u8 *to, const u8 *from, u64 length) {
-#if defined(__linux__)
   u64 page = (u64)sysconf(_SC_PAGESIZE);
   if (((uintptr_t)to | (uintptr_t)from | length) % page) return -1;
+#if defined(__APPLE__)
+  return vm_copy(mach_task_self(), (vm_address_t)from, length, (vm_address_t)to);
+#elif defined(__linux__)
   if (mremap((void *)from, length, length, MREMAP_MAYMOVE | MREMAP_FIXED, to) == MAP_FAILED) return -1;
   if (memory_open(to, length)) trap("out of memory");
   return 0;
 #else
-  (void)to, (void)from, (void)length;
   return -1;
 #endif
 }

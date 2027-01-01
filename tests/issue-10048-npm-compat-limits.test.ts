@@ -9,7 +9,6 @@ describe("#10048 bounded npm performance children", () => {
     "eslint",
     "glob",
     "iconv-lite",
-    "jest",
     "jsdom",
     "linkedom",
     "lodash",
@@ -34,7 +33,7 @@ describe("#10048 bounded npm performance children", () => {
     expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain("mime-db");
     expect(packagePerfLimits("mime-db")).toEqual({ timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] });
   });
-  it.each(["typescript", "webpack"])("uses the same %s override as the entry check", (name) => {
+  it.each(["typescript", "webpack", "jest"])("uses the same %s override as the entry check", (name) => {
     const entry = npmCompatCatalogEntry(name);
     const limits = packagePerfLimits(name);
     expect(limits).toEqual(packageEntryLimits(entry));

@@ -50,13 +50,10 @@ export interface PackageStore {
   set(key: string, module: Uint8Array): void;
 }
 
-const LIBRARY = "python/lib/python3.14/";
 const PACKAGES = "packages/";
 const PROGRAM = "program/";
 
 const utf8 = new TextEncoder();
-const libraryBytes = (data: string | readonly number[]) =>
-  typeof data === "string" ? utf8.encode(data) : new Uint8Array(data);
 const decoder = new TextDecoder();
 
 export async function interpretedPython(
@@ -106,7 +103,7 @@ async function withPackages(
   if (found) return RunningInterpreter.open(found);
   const start = async (): Promise<RunningInterpreter> => {
     const running = await RunningInterpreter.open(interpreter.module);
-    for (const [path, data] of Object.entries(interpreter.library)) running.addFile(LIBRARY + path, libraryBytes(data));
+    for (const [path, data] of Object.entries(interpreter.library)) running.addLibraryFile(path, data);
     for (const [path, data] of contents) running.addFile(PACKAGES + path, data);
     running.start(packages.extensions);
     running.prepare("import random, logging");

@@ -29,6 +29,7 @@ import {
 } from "./known.js";
 import {
   AbstractObject,
+  type Accessor,
   ANY,
   type Arguments,
   argumentsFrom,
@@ -76,6 +77,7 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ..."getOwnPropertyDescriptor getPrototypeOf isExtensible preventExtensions setPrototypeOf".split(" "),
 ]);
 
+type IsUsed = (name: string) => boolean;
 const isReadByBuiltIns = (key: Key): boolean => READ_BY_BUILT_INS.has(key) || isIndex(key);
 
 /** Whether the compiled function gets a number for every parameter, whatever the caller passes. */
@@ -117,7 +119,8 @@ export class Outside {
   readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
-  readonly #touched = new Set<AbstractObject>();
+  readonly #read = new Set<AbstractObject>();
+  readonly #written = new Set<AbstractObject>();
   /** (#10750) The objects that the language calls a method of by itself, as it does `toString` or an iterator. */
   readonly #calledByLanguage = new Set<AbstractObject>();
   /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
@@ -162,14 +165,20 @@ export class Outside {
     return this.#handedOut.has(object) || this.#builtInsHandedOut.has(object);
   }
 
-  /**
-   * Code that gets an object may read and write its properties, which runs the accessors.
-   * (#10750) `byLanguage`: the language only calls a method of it, and runs those under the names that it knows.
-   */
-  touch(values: Known, byLanguage = false): void {
-    const objects = byLanguage ? this.#calledByLanguage : this.#touched;
+  /** Code may read the properties of `read`, which runs the getters, and set those of `written` to any value. */
+  touch(read: Known, written = read): void {
+    this.#note(read, this.#read);
+    this.#note(written, this.#written);
+  }
+
+  /** (#10750) The language only calls a method of `values`, and runs the accessors under the names that it knows. */
+  callByLanguage(values: Known): void {
+    this.#note(values, this.#calledByLanguage);
+  }
+
+  #note(values: Known, noted: Set<AbstractObject>): void {
     for (const object of objectsOf(values))
-      if (!object.isBuiltIn) this.#give(object, objects.has(object), () => objects.add(object));
+      if (!object.isBuiltIn) this.#give(object, noted.has(object), () => noted.add(object));
   }
 
   /** Whether anything but the file reads what the file stores as `key` of the object, which is a built-in one. */
@@ -355,10 +364,14 @@ export class Outside {
     const runEach = (objects: Iterable<AbstractObject>, run: (object: AbstractObject) => void): void => {
       for (const object of objects) clock.at(this.#since.get(object)!, () => run(object));
     };
-    for (const object of this.flow.conversions.runGetters()) clock.at(object.born, () => this.touch(only(object)));
-    runEach(this.#touched, (object) => this.#runAccessors(object));
-    const onlyCalled = [...this.#calledByLanguage].filter((object) => !this.#touched.has(object));
-    runEach(onlyCalled, (object) => this.#runAccessors(object, isReadByBuiltIns));
+    for (const object of this.flow.conversions.runGetters())
+      clock.at(object.born, () => this.touch(only(object), NONE));
+    runEach(this.#read, (object) => this.#runGetters(object));
+    runEach(this.#written, (object) => this.#runSetters(object));
+    runEach(this.#calledByLanguage, (object) => {
+      if (!this.#read.has(object)) this.#runGetters(object, isReadByBuiltIns);
+      if (!this.#written.has(object)) this.#runSetters(object, isReadByBuiltIns);
+    });
     const holdersOf = this.#holders();
     this.flow.conversions.giveHeldTexts();
     const converted = this.flow.conversions.reached();
@@ -400,14 +413,20 @@ export class Outside {
     return { listed: typeof at === "object" && isFunction(at) ? at.parameters.map(passed) : [], more: any };
   }
 
-  #runAccessors(object: AbstractObject, isUsed?: (name: string) => boolean): void {
-    for (const each of object.chain()) {
-      const read = this.flow.call(each.accessors("get", isUsed), only(object), { listed: [] }, this.source);
-      this.handOut(read);
-      if (this.flow.audit) this.#share(ANY, read);
-      const written = { listed: [this.given(this.anything)] };
-      this.flow.call(each.accessors("set", isUsed), only(object), written, this.source);
-    }
+  #runGetters(object: AbstractObject, isUsed?: IsUsed): void {
+    const read = this.#runAccessors(object, "get", { listed: [] }, isUsed);
+    this.handOut(read);
+    // As `get toString() { return Array.prototype.push; }`, which the language calls on the object.
+    if (read.open || objectsOf(read).some(({ isBuiltIn, code }) => isBuiltIn && code)) this.touch(only(object));
+    if (this.flow.audit) this.#share(ANY, read);
+  }
+
+  #runSetters = (object: AbstractObject, isUsed?: IsUsed): void =>
+    void this.#runAccessors(object, "set", { listed: [this.given(this.anything)] }, isUsed);
+
+  #runAccessors(object: AbstractObject, accessor: Accessor, args: Arguments, isUsed?: IsUsed): Known {
+    const accessors = join(...[...object.chain()].map((each) => each.accessors(accessor, isUsed)));
+    return this.flow.call(accessors, only(object), args, this.source);
   }
 
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */

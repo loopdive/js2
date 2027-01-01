@@ -23,9 +23,12 @@ export function pythonStreams(archive, linesOf) {
     "028d2d9845d7acac2e1ceb565aacaee64e3f8019fba96174d65eff1609b50cd0",
   );
   const reg = checked(files, "copyreg.py", "6376eb5722806396f5842997ac18add369ea9ac3ff4fcfe1460c41a088cac425");
-  // Include registration and extension APIs. The omitted reducers need UnionType
-  // and super objects, and the legacy protocol 0/1 reducer needs C type flags.
-  const copyreg = reg.slice(0, reg.indexOf("def pickle_union(")) + reg.slice(reg.indexOf("def __newobj__("));
+  // Keep the original legacy reconstructor. The staged reducer uses the
+  // evaluator's class layout in place of CPython's private C type flags.
+  const copyreg =
+    reg.slice(0, reg.indexOf("def pickle_union(")) +
+    reg.slice(reg.indexOf("def _reconstructor("), reg.indexOf("_HEAPTYPE =")) +
+    reg.slice(reg.indexOf("def __newobj__("));
   const koi8 = [
     ["r", "4d4e353aee8039bb71e2145a6e68fe1e6833a1b4250b70ee0ac5ec70bbb8c51d"],
     ["t", "9c9043814abdbe7dc39ff98f3857d5d110a84c978ad2304158d810a4e9eacef1"],
@@ -77,7 +80,7 @@ export function pythonStreams(archive, linesOf) {
   const struct = checked(files, "struct.py", "50c14e55f94957804c1e45e975fedbe8e86f7e1dbb745b150370ff681155370a");
   const quopri = checked(files, "quopri.py", "744ae69027b180e7155b8be70ea2bb264c2358f7ea4e3af986a215d4c743390f");
   // Select complete method bodies. Omit IOBase.__del__: staged objects have
-  // no finalizers. BytesIO owns no descriptor and close() remains explicit.
+  // no finalizers. Use a context manager or close() to release descriptors.
   const part = (from, to) => {
     const start = io.indexOf("\n" + from);
     const stop = io.indexOf("\n" + to, start + 1);
@@ -93,6 +96,12 @@ export function pythonStreams(archive, linesOf) {
     part("class RawIOBase(", "io.RawIOBase.register("),
     part("class BufferedIOBase(", "io.BufferedIOBase.register("),
     part("class BytesIO(", "class BufferedReader("),
+  ].join("\n");
+  const fileStreams = [
+    "import errno, stat\nfrom _thread import allocate_lock as Lock\n_setmode = None\nvalid_seek_flags = {0, 1, 2}\n",
+    part("def open(", "def _open_code_with_warning("),
+    part("class _BufferedIOMixin(", "class BytesIO("),
+    part("class BufferedReader(", "class TextIOBase("),
   ].join("\n");
   const textStreams = [
     "import codecs, os, sys\n",
@@ -202,7 +211,7 @@ export function pythonStreams(archive, linesOf) {
         checked(
           files,
           "_sysconfigdata__wasi_wasm32-wasi.py",
-          "11969e0657c0ecfe0bdfe15f525a6466092babe5ee89187bd56a25142d9d5e3b",
+          "ee553de8f5b8e735a4fae2cbf7ca7ab9c327e17ba7fe93073bd9d1c09e274721",
         ),
       ),
       source(
@@ -416,6 +425,7 @@ export function pythonStreams(archive, linesOf) {
       source("COMPAT_PICKLE", compat),
       source("COPYREG", copyreg),
     ),
+    files: generated(source("FILE_IO", fileStreams)),
     text: generated(source("TEXT_IO", textStreams)),
   };
 }

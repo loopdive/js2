@@ -2,6 +2,7 @@
 //
 // (#9375) Independent LLVM inputs for a command. Choose the same boundaries on a clean build and after an edit.
 import {
+  canImportBody,
   declareFunction,
   declareVariable,
   defineFunction,
@@ -27,7 +28,7 @@ interface Part {
   readonly uses: Map<string, LlvmFunction | undefined>;
 }
 
-const part = (file: string): Part => ({ file, own: new Set(), uses: new Map() });
+const part = (file: string, ...own: LlvmFunction[]): Part => ({ file, own: new Set(own), uses: new Map() });
 
 /**
  * A change deep in the module graph can affect only the inlined code at the entry. Keep it
@@ -49,11 +50,7 @@ function partition({ functions, commandStart }: TranslatedModule): Part[] {
     parts.at(-1)!.own.add(fn);
     bytes += fn.body.length;
   }
-  if (split) {
-    const startup = part("entry.ll");
-    startup.own.add(split);
-    parts.push(startup);
-  }
+  if (split) parts.push(part("entry.ll", split));
   return parts;
 }
 
@@ -73,23 +70,23 @@ function references(program: TranslatedModule, parts: readonly Part[]) {
   const named = new Map(names.map((name, i) => [name, program.functions[i]!]));
   for (const current of parts) {
     const { uses, own } = current;
-    const visible = new Set(own);
     const visit = (text: string) => {
       for (const [name] of text.matchAll(/@[\w.]+/g)) {
         const fn = named.get(name);
         if (uses.has(name) || (fn && own.has(fn))) continue;
-        const imported = fn && fn !== entry && fn.body.length <= INLINE_BYTES ? fn : undefined;
+        const imported = fn && fn !== entry && canImportBody(fn, INLINE_BYTES) ? fn : undefined;
         uses.set(name, imported);
         // Variables live beside the wrappers and initializers in the first part.
         if (fn || current !== parts[0]) shared.add(name);
-        if (imported) visible.add(imported);
       }
     };
     if (current === parts[0]) {
       program.start.forEach(visit);
       for (const variable of program.variables) if (!variable.name.startsWith("@data")) visit(variable.value);
     }
-    for (const fn of visible) visit(fn.body);
+    for (const fn of own) visit(fn.body);
+    // Map iteration includes dependencies added by each imported body.
+    for (const fn of uses.values()) if (fn) visit(fn.body);
   }
   return { shared, names };
 }
