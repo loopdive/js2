@@ -26,7 +26,7 @@ import {
   nodePartsOf,
   programOnNodeLibrary,
   type RequireResolution,
-  type Searches,
+  type FileOptions,
   type RequireTarget,
 } from "../node-lib/commonjs.mts";
 import {
@@ -144,7 +144,7 @@ function collectRequests(
   const conditional: Absent = new Map();
   const unverified = new Set<string>();
   /** The files of the graph, each with what its specifiers name. */
-  const files = new Map<string, Map<string, RequireResolution> & Searches>();
+  const files = new Map<string, Map<string, RequireResolution> & FileOptions>();
   const searches = new Map<string, readonly SearchCall[]>();
   const directories = new Set([root]);
   /** Conditional references, followed only once everything the program always loads is known. */
@@ -152,7 +152,7 @@ function collectRequests(
   const modules = new Map<string, ImportLink[]>();
   const dynamic: DynamicLinks = new Map();
   const withoutLoader = new Set<string>();
-  const sloppy = new Set<string>();
+  const sloppy: FileOptions[] = [];
   const imports = new Set<string>();
   const vmRequests = new Map<ts.SourceFile, ((linked: boolean) => void)[]>();
   const isBuiltin = (specifier: string): boolean =>
@@ -290,7 +290,7 @@ function collectRequests(
   };
   const visit = (file: string, absent: Absent): void => {
     if (files.has(file)) return;
-    const resolved: Map<string, RequireResolution> & Searches = new Map();
+    const resolved: Map<string, RequireResolution> & FileOptions = new Map();
     files.set(file, resolved);
     if (file.endsWith(".json")) return;
     const facts = sourceFacts(file, readFileSync(file, "utf8"), requests, fixturesOf(root));
@@ -328,7 +328,7 @@ function collectRequests(
       }
     for (const read of facts.reads) reads.add(read);
     if (facts.esModule) modules.set(file, []);
-    else if (!facts.strict) sloppy.add(file);
+    else if (!facts.strict) sloppy.push(resolved);
     for (const reason of facts.withoutLoader) withoutLoader.add(reason);
     for (const reason of facts.unverified) unverified.add(reason);
     for (const reference of facts.references) {
@@ -360,10 +360,9 @@ function collectRequests(
     // the timers module selects Node's own task queues and installs its rejection listener.
     if (provides(library, "timers") && library.file(TASK_QUEUES, true)) imports.add("timers");
   }
-  if (nodeEntry || vm) {
-    // The ES start module wraps these functions in strict code.
-    for (const file of sloppy) unverified.add(`CommonJS file without a strict directive: ${file}`);
-  }
+  // The ES and vm launchers are modules. A script launcher already gives
+  // its nested functions the CommonJS file's own strictness.
+  if (nodeEntry || vm) for (const record of sloppy) record.separateBody = true;
   const plain = modules.size > 0 && !nodeEntry;
   const namesOf = (absent: Absent): string[] =>
     [...absent].flatMap(([name, provided]) => (provided && !plain ? [] : [name]));

@@ -17,6 +17,7 @@ import { typedModuleName } from "../../src/shared/contracts/typed-module.ts";
 import { isImportMeta } from "../../src/shared/new-target-reads.ts";
 import { ts } from "../../src/ts-api.ts";
 import {
+  fileWrapper,
   programOnNodeLibrary,
   type GivenFiles,
   type NodeParts,
@@ -118,21 +119,25 @@ function importFunction(fn: string, cases: string[], exported: boolean, options:
  * dispatch share START, where the runtime records any unexpected choice. */
 function importSites(
   sites: DynamicLinks,
+  graph: RequireGraph,
   keyOf: (file: string) => string | undefined,
   resolutions: ProjectModuleResolutions,
 ) {
   const links = resolutions[START]!;
-  const callers = new Map<string, { source: ts.SourceFile; changes: TextEdit[] }>();
+  type Caller = { source: ts.SourceFile; changes: TextEdit[]; helpers: string[] };
+  const callers = new Map<string, Caller>();
   const functions: string[] = [];
   for (const [call, targets] of sites) {
     const source = call.getSourceFile();
     const fileName = source.fileName;
-    const changes = callers.get(fileName)?.changes ?? [];
-    callers.set(fileName, { source, changes });
+    const site: Caller = callers.get(fileName) ?? { source, changes: [], helpers: [] };
+    callers.set(fileName, site);
+    const { changes, helpers } = site;
     const caller = keyOf(fileName);
     const local = caller ? resolutions[caller] : undefined;
     const argument = call.arguments[0]!;
-    const literal = ts.isStringLiteralLike(argument);
+    // Even a literal import needs the original caller's base outside the module.
+    const literal = ts.isStringLiteralLike(argument) && !graph.get(fileName)?.separateBody;
     if (literal && local) {
       // No rewrite needed. Static imports of the same URL use this map too.
       for (const [name, file] of targets) local[name] = keyOf(file)!;
@@ -156,12 +161,13 @@ function importSites(
       // or a local binding named runtime must still mean what the author wrote.
       local[fn] = START;
       changes.push({ start: source.text.length, end: source.text.length, text: `\nimport { ${fn} } from "${fn}";\n` });
-    }
+    } else helpers.push(fn);
     functions.push(importFunction(fn, cases, !!local, options));
   }
   const wrappers = new Map<string, string>();
-  for (const [file, { source, changes }] of callers)
-    if (!keyOf(file)) wrappers.set(file, applyEdits(source.text, changes));
+  for (const [file, { source, changes, helpers }] of callers)
+    if (!keyOf(file))
+      wrappers.set(file, fileWrapper(applyEdits(source.text, changes), !!graph.get(file)?.separateBody, helpers));
   return { callers, wrappers, helpers: functions.join("\n") };
 }
 
@@ -185,7 +191,7 @@ export function modulesOnNodeLibrary(
   }
   const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
   for (const key of modules.values()) projectResolutions[key] = Object.create(null);
-  const { callers, wrappers, helpers } = importSites(dynamic, keyOf, projectResolutions);
+  const { callers, wrappers, helpers } = importSites(dynamic, graph, keyOf, projectResolutions);
   const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
   const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {

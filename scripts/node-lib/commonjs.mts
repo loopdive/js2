@@ -33,8 +33,14 @@ export type RequireTarget =
 
 /** A path from require.resolve alone must never authorize loading a module. */
 export type RequireResolution = RequireTarget | { readonly pathOnly: string } | { readonly invalid: RequestError };
-export type Searches = { written?: string; search?: string; lookupPaths?: string; runtimeLookup?: boolean };
-type Targets = ReadonlyMap<string, RequireResolution> & Searches;
+export type FileOptions = {
+  separateBody?: boolean;
+  written?: string;
+  search?: string;
+  lookupPaths?: string;
+  runtimeLookup?: boolean;
+};
+type Targets = ReadonlyMap<string, RequireResolution> & FileOptions;
 export type RequireGraph = ReadonlyMap<string, Targets>;
 
 interface ModuleFiles {
@@ -42,10 +48,21 @@ interface ModuleFiles {
   readonly wrappers: ReadonlyMap<string, string>;
 }
 
-function contentsOf(file: string, modules?: ModuleFiles): [string, string] {
+/** A literal Function body is compiled as a separate script. In a module
+ * launcher that keeps CommonJS code out of the enclosing strict context.
+ * Pass import helpers to the factory, leaving Node's five arguments intact. */
+export function fileWrapper(text: string, separate: boolean, helpers: readonly string[] = []): string {
+  const wrapper = wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""));
+  if (!separate) return wrapper;
+  const parameters = helpers.join(",");
+  return `Function(${JSON.stringify(parameters)},${JSON.stringify("return " + wrapper)})(${parameters})`;
+}
+
+function contentsOf(file: string, targets: Targets, modules?: ModuleFiles): [string, string] {
   if (modules?.keys.has(file)) return ["url", JSON.stringify(pathToFileURL(file).href)];
-  const text = modules?.wrappers.get(file) ?? readFileSync(file, "utf8");
-  if (!file.endsWith(".json")) return ["compiled", wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""))];
+  if (!file.endsWith(".json"))
+    return ["compiled", modules?.wrappers.get(file) ?? fileWrapper(readFileSync(file, "utf8"), !!targets.separateBody)];
+  const text = readFileSync(file, "utf8");
   // Initialize only on load. A retry or cache eviction must get a fresh object or SyntaxError.
   const { helpers, value } = jsonInitializer(text, file);
   const factory = wrap("", `return ${value};`);
@@ -62,7 +79,7 @@ function fileRecord(file: string, targets: Targets, modules?: ModuleFiles): stri
   });
   return table([
     ["directory", JSON.stringify(dirname(file))],
-    contentsOf(file, modules),
+    contentsOf(file, targets, modules),
     ...(modules ? [["imports", "true"] as [string, string]] : []),
     ...(targets.runtimeLookup ? [["runtimeLookup", "true"] as [string, string]] : []),
     ...(["search", "lookupPaths", "written"] as const).flatMap((key): [string, string][] =>

@@ -27,7 +27,20 @@ const files = {
   "test/values.mjs": "export let x = 1; export function inc() { x++; }",
   "test/entry.cjs": "'use strict'; exports.value = 2; exports.main = require.main;",
   "test/dir/index.js": "'use strict'; module.exports = 1;",
-  "test/sloppy.cjs": "module.exports = (function() { return this; })();",
+  "test/sloppy.cjs": `#!/usr/bin/env node
+    function loose(arg) { arguments[0] = 87; return this === globalThis && arg === 87; }
+    function strict(arg) { "use strict"; arguments[0] = 87; return this === undefined && arg === 1; }
+    if (this !== exports || arguments.length !== 5 || !loose(1) || !strict(1)) throw Error("wrong wrapper mode");
+    const __node_import_0 = "local";
+    const source = "./values.mjs";
+    module.exports = {
+      data: require("./a.json"),
+      literal() { return import("./values.mjs"); },
+      computed() { if (__node_import_0 !== "local") throw Error("hidden binding"); return import(source); }
+    };`,
+  "test/strict.cjs": `"strict control"; "use strict";
+    module.exports = (function(arg) { arguments[0] = 87; return this === undefined && arg === 1; })(1);`,
+  "test/loose.js": "module.exports = (function(){ return this; })();",
   "test/v%61lues.cjs": "'use strict'; module.exports = 3;",
   "test/values.cjs": "'use strict'; module.exports = 4;",
   "test/json.mjs": 'export {default as other} from "./a.json" with {type:"json"};',
@@ -134,6 +147,21 @@ describe("ES module resolution", () => {
     expect(files[projectResolutions[key]!["./values.mjs"]!]).toContain("export let x");
   });
 
+  it("isolates non-strict CommonJS bodies only in a module launcher", () => {
+    const linked = graph('import "node:path"; import "./loose.js"; import "./strict.cjs";');
+    expect(linked.unverified).toEqual([]);
+    const start = linked.modules!.onLibrary().files["./start.js"]!;
+    expect(start.match(/Function\(/g)).toHaveLength(1);
+    const file = join(root, "test/only.cjs");
+    writeFileSync(file, 'require("node:path"); require("./loose.js");');
+    const script = loadTestGraph(file, root, library);
+    expect(script.unverified).toEqual([]);
+    expect(script.script!.onLibrary()).not.toContain("Function(");
+    expect(graph('import "node:path"; import "./sloppy.cjs"; import("never-resolved");').unverified.join()).toContain(
+      "dynamic import",
+    );
+  });
+
   it("keeps unresolved dynamic imports, unbound names and unknown metadata visible", () => {
     for (const code of [
       "if (true) import(globalThis.name)",
@@ -145,7 +173,6 @@ describe("ES module resolution", () => {
       "import.meta.resolve('path')",
     ])
       expect(graph("import 'node:path';" + code).unverified).not.toEqual([]);
-    expect(graph("import 'node:path'; import './sloppy.cjs';").unverified.join()).toContain("strict directive");
     const alias = "import { createRequire } from 'module'; const load = createRequire(import.meta.url);";
     for (const use of ["load.resolve(name);", "load(name);", "export default load;"])
       expect(graph(alias + use).unverified.join()).toContain("created require");
@@ -170,6 +197,43 @@ describe("ES entry on the same compiled Node library", () => {
     writeFileSync(join(root, "test/main.cjs"), "'use strict';\n" + source);
     return runner.compare(root, "main.cjs");
   }
+
+  it("keeps sloppy wrappers, strict siblings and ES callers in their own modes", async () => {
+    const result = await compare(`
+      import {createRequire} from "node:module";
+      import loose from "./sloppy.cjs";
+      import bare from "./loose.js";
+      import strict from "./strict.cjs";
+      import * as values from "./values.mjs";
+      const require = createRequire(import.meta.url);
+      if (!strict || bare !== globalThis || (function() { return this; })() !== undefined)
+        throw Error("wrong sibling mode");
+      if (require("./sloppy.cjs") !== loose || loose.data !== require("./a.json")) throw Error("cache");
+      if (await loose.literal() !== values || await loose.computed() !== values) throw Error("import identity");
+    `);
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it("keeps the original function mode when the vm binding needs a module launcher", async () => {
+    writeFileSync(
+      join(root, "test/vm-main.cjs"),
+      `
+      const vm = require("node:vm");
+      function loose(a) { arguments[0] = 9; return this === globalThis && a === 9; }
+      if (!loose(1) || vm.runInNewContext("value + 1", {value: 41}) !== 42) throw Error("vm wrapper");
+    `,
+    );
+    const result = await runner.compare(root, "vm-main.cjs");
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
 
   it("shares static, computed and CommonJS JSON imports without eager cache entries", async () => {
     const result = await compare(`
