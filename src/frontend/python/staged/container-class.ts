@@ -2,7 +2,7 @@
 /** The payload of a list or dict subclass is independent of its Python attributes. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { enterAll, keyName } from "./dicts.js";
+import { enterAll, lookupName } from "./dicts.js";
 import type { Evaluator } from "./evaluator.js";
 import { itemOf, setItem } from "./items.js";
 import { iteratorOf } from "./iteration.js";
@@ -56,7 +56,7 @@ export function containerBase(run: Evaluator, name: "list" | "dict"): ClassObjec
         const data = payload(self, at);
         if (data.kind === "dict" && self?.kind === "instance" && self.type.find("__missing__")) {
           if (!key || key.kind === "dynamic") return refuse("__missing__ needs a known key", at);
-          return data.cells.get(keyName(key, at)) ?? run.special(self, "__missing__", [key], at)!;
+          return data.cells.get(lookupName(run, data, key, at)) ?? run.special(self, "__missing__", [key], at)!;
         }
         return itemOf(run, data, key!, at);
       }),
