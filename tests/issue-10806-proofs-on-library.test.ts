@@ -44,6 +44,15 @@ const PROGRAMS: readonly (readonly [name: string, source: string, structs: reado
     [],
   ],
   [
+    "tests and texts of the program's own, which the console finds too",
+    `class V { constructor(x) { this.x = x; this.y = 1; } sum() { return this.x + this.y; } }
+     const isArray = Array.isArray, text = JSON.stringify;
+     Array.isArray = (each) => isArray(each) || (each && each.tag === "list");
+     JSON.stringify = (each, ...more) => text(each, ...more);
+     const v = new V(1), w = new V(2); console.log(v, [w]); console.log("%j", v); console.log(v.sum() + w.sum());`,
+    [],
+  ],
+  [
     "an object that says itself how it is shown",
     `class V { constructor(x) { this.x = x; this.y = 1; } sum() { return this.x + this.y; }
        [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) { inspect.prototype; return "V " + this.x; } }

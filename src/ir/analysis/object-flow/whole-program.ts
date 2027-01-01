@@ -12,7 +12,7 @@ import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
-import { isOnCompiledLibrary, leavesBuiltIns, libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { leavesBuiltIns, libraryGlobals, ownSources, runsWithLibrary } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
@@ -112,7 +112,7 @@ function lastRun(
 ): ProgramTypes | undefined {
   const suppliedGlobals = libraryGlobals(sourceFiles);
   const { mostCalls } = givenUp;
-  const hasLibrary = sourceFiles.length > sources.length || isOnCompiledLibrary(entry);
+  const hasLibrary = runsWithLibrary(sourceFiles);
   const parts = [...sources, ...suppliedGlobals, hasLibrary];
   const last = runs.get(entry);
   const isSameRun = last?.isScript === isScript && last.guardsKeys === guardsKeys && last.mostCalls === mostCalls;

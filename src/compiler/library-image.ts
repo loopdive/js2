@@ -24,7 +24,7 @@ export interface LibraryImageContent {
    * (#10806) Whether it only adds to the realm until a program names one of its libraries. A name that a program composes
    * may lead to one that is not proven (`structuredClone`, `WritableStream`): these store in objects of their own alone.
    */
-  readonly onlyAdds?: boolean;
+  readonly onlyAdds: boolean;
   /** Whether it picks built-ins by a value and reads the time unasked, so that no program tells what of it can run. */
   readonly actsUnasked?: boolean;
 }
@@ -117,7 +117,7 @@ function leavesBuiltIns(
   ast: MultiTypedAST,
 ): boolean {
   const shown = consoleLibrary(ast);
-  return onlyAdds === true && [...sources, ...(shown ? [shown] : [])].every(isProven);
+  return onlyAdds && [...sources, ...(shown ? [shown] : [])].every(isProven);
 }
 
 /**

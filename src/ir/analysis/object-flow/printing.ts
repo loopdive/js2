@@ -16,7 +16,7 @@ import { fieldNames, isPlainLiteral } from "./sealed-layouts.js";
 type PrintCall = ts.CallExpression & { readonly expression: ts.PropertyAccessExpression };
 
 /** (#10806) Whose methods the console calls while it prints: the program's in their place would get what is printed. */
-const CALLED_TO_PRINT = ["Array.prototype", "String.prototype", "Function.prototype"];
+const PRINTERS = ["Array", "JSON", "Array.prototype", "Function.prototype", "Object.prototype", "String.prototype"];
 
 /** `console.error(…)`, whose callee is no other function than that of the language. */
 export function isPrintCall(
@@ -34,7 +34,8 @@ export function isPrintCall(
   if (!outside.keepsBuiltIns || onlyBuiltIn(valueAt(callee)) !== `console.${method}`) return false;
   return (
     objectsOf(valueAt(callee.expression)).every((console) => outside.leaves(console, method)) &&
-    CALLED_TO_PRINT.every((path) => builtIns.keepsMethods(path))
+    PRINTERS.every((path) => builtIns.keepsMethods(path)) &&
+    builtIns.keepsMethods("%Iterator%.prototype", ["next"])
   );
 }
 

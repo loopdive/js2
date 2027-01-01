@@ -142,8 +142,8 @@ export function wholeProgram(
 /**
  * What is known of the objects that the program's constructors make and of its arrays; empty where it has neither.
  * `sourceFiles` stand in the order in which they run. (#9165) Several are analysed together, where the imports between
- * them say all that each gets of the others. A library and a program on one (#8635) have none: the analysis would take the
- * one for all of the program.
+ * them say all that each gets of the others. A library (#8635) has none: the analysis would take it for all of
+ * the program.
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],

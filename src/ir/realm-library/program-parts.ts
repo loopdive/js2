@@ -36,6 +36,10 @@ export function markOnCompiledLibrary(source: ts.SourceFile, library: CompiledAh
 /** Whether `source` runs on a compiled library. */
 export const isOnCompiledLibrary = (source: ts.SourceFile): boolean => compiledLibraries.has(source);
 
+/** Whether a library runs with the program of `sources`, compiled with it or before it. */
+export const runsWithLibrary = (sources: readonly ts.SourceFile[]): boolean =>
+  sources.some((source) => isLibrarySource(source) || isOnCompiledLibrary(source));
+
 /** (#10806) Whether `source` runs on a compiled library that leaves the built-ins as they are. */
 export const isOnProvenLibrary = (source: ts.SourceFile): boolean =>
   compiledLibraries.get(source)?.leavesBuiltIns === true;

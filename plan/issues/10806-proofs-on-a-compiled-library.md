@@ -17,10 +17,10 @@ goal: performance
 parent: 9038
 related: [8635, 9482, 9664, 10137, 10767]
 layer-budget-allow-middle:
-  count: 9
+  count: 10
   reason: "2027-01-01: the console no longer gets structs where the program replaced a method that it calls; that abort was on main"
 layer-budget-allow-built-ins:
-  count: 6
+  count: 8
   reason: "2027-01-01: a program is told whether its compiled library is proven, which nothing said before"
 ---
 
@@ -57,7 +57,7 @@ in the cache: see the table in the result.
    - The output of a library's console has to be readable where the program itself prints no text
      (`native-string-output-requirements.ts`).
    - A program that replaces a method that the console calls, such as `Array.prototype.push`, gets the console's own
-     values there, and trapped. `isPrintCall` asks for these methods now. This was wrong on main for whole builds, too.
+     values there, and trapped. `isPrintCall` asks for these methods now, and for `Array.isArray`, `JSON.stringify` and the `next` of arrays. This was wrong on main for whole builds, too.
 4. **Stored facts**: #10776 changed the texts of `TextEncoder` and `TextDecoder`, and nothing renewed their proofs
    (`build-library-facts.mts`), so each program with one of them lost its own.
 
@@ -66,3 +66,28 @@ two parameters, which one caller used with one value each.
 
 Acceptance: each program prints what Node prints, on WasmGC and native; the programs above run as fast as the proofs allow;
 a whole build stays byte for byte as it was.
+
+## Result
+
+2027-01-01, same box, main ebb6fe0c19 against the branch merged with it, one sequential run of each, library in the cache:
+
+| program | build, main (s) | build, branch (s) | run, main (ms) | run, branch (ms) |
+| --- | --- | --- | --- | --- |
+| deltablue | 15.3 | 12.5 | 17.9 | 0.67 |
+| raytrace | 17.1 | 13.1 | 103 | 1.74 |
+| richards | 12.7 | 8.8 | 10.3 | 0.26 |
+
+- 102 programs out of the repo's tests and 84 generated ones (classes, literals, arrays, accessors, computed keys, proxies)
+  print on the host image what Node prints.
+- Whole builds of 14 programs, each for WasmGC and linear memory: 12 programs are byte for byte as on main. The two others
+  replace `Array.prototype.push` and `String.prototype.slice`; they trapped on main while they printed.
+- Failing here as on main, for reasons of their own: two cases of `issue-9263-compiled-console` (the size of a program) and
+  one of `issue-10012-wasi-commands-on-node-library` (a new warning).
+
+Not done:
+
+- The array iterator whose `next` a program replaced, and `Object.prototype.toString`, still run in the library's console.
+- The library's console still calls the program's `String.prototype.slice` where the program replaced it, in whole builds
+  too; Node's does not.
+- Nothing fails where a text of a library changes and its stored proof does not. It happened twice within a week (#10776,
+  and the streams on main ebb6fe0c19), and now costs the development builds of each program with that library its speed.
