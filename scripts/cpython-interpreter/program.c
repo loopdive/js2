@@ -14,7 +14,7 @@
 
 // Each additional builtin has exactly one C initializer and one Python name.
 #define GUEST_MODULES(M) \
-  M(_hashlib) M(_ssl) M(mmap) M(zlib) M(_bz2) M(_lzma) M(_zstd) M(_ctypes) M(_sqlite3) \
+  M(_hashlib) M(_ssl) M(fcntl) M(grp) M(mmap) M(zlib) M(_bz2) M(_lzma) M(_zstd) M(_ctypes) M(_sqlite3) \
   M(_interpreters) M(_interpqueues) M(_interpchannels) M(_uuid)
 
 #define DECLARE(name) PyMODINIT_FUNC PyInit_##name(void);
@@ -47,7 +47,7 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   check(Py_PreInitialize(&before));
   PyConfig config;
   PyConfig_InitIsolatedConfig(&config);
-  config.write_bytecode = 0;
+  config.write_bytecode = JS2_WRITE_BYTECODE;
   // The order of a set of texts is the same in each run, as with PYTHONHASHSEED=0.
   config.use_hash_seed = 1;
   config.hash_seed = 0;

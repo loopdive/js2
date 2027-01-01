@@ -11,7 +11,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardExistingRecord } from "./compact-record-access.js";
 import { lastInline, storeValue, type RecordLayout } from "./compact-record-storage.js";
-import { setKeys } from "./operand-start.js";
+import { setKeys, setterType } from "./operand-start.js";
 import { literalOperands } from "./receiver-helper-sites.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
@@ -61,15 +61,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
   children: Children,
 ): M {
   const typeIdx = mod.functions[setter]!.typeIdx;
-  const signature = indexPhysicalTypes(mod.types).entries[typeIdx]?.definition;
-  if (
-    signature?.kind !== "func" ||
-    signature.params.length !== 4 ||
-    signature.params.some((p) => p.kind !== "anyref") ||
-    signature.results.length !== 1 ||
-    signature.results[0]?.kind !== "i32"
-  )
-    return mod;
+  if (!setterType(indexPhysicalTypes(mod.types).entries[typeIdx]?.definition)) return mod;
 
   const matches = directCallMatcher(mod);
   const keyOf = setKeys(mod);

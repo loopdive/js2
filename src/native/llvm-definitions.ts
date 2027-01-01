@@ -26,10 +26,15 @@ export interface LlvmVariable {
  */
 type Linkage = "internal" | "hidden" | "weak hidden";
 
+// Even a musttail call can be inlined, putting the slow path's frame back on every hit.
+export const outlined = (head: string) => head.includes("@fn__module_cold_chunk_");
+
+export const canImportBody = ({ head, body }: LlvmFunction, limit: number) => body.length <= limit && !outlined(head);
+
 export const defineFunction = (
   { head, body }: LlvmFunction,
   linkage: Linkage | "available_externally hidden",
-  attributes = "nounwind",
+  attributes = outlined(head) ? "noinline nounwind" : "nounwind",
 ): string => `define ${linkage} ${head} ${attributes} {\n${body}\n}`;
 
 export const declareFunction = ({ head }: LlvmFunction): string => `declare hidden ${head} nounwind`;

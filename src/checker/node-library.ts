@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9832) The part of the web's type library that is true in Node too. */
+import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 import { ts } from "../ts-api.js";
 
 /** The globals of a web page that Node 24 has as well, and js2 for it. */
@@ -16,9 +17,6 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "File",
   "FormData",
   "Headers",
-  "ReadableStream",
-  "ReadableStreamDefaultController",
-  "ReadableStreamDefaultReader",
   "Request",
   "Response",
   "SubtleCrypto",
@@ -26,9 +24,6 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "TextEncoder",
   "URL",
   "URLSearchParams",
-  "WritableStream",
-  "WritableStreamDefaultController",
-  "WritableStreamDefaultWriter",
   "atob",
   "btoa",
   "clearInterval",
@@ -40,18 +35,15 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "setInterval",
   "setTimeout",
   "structuredClone",
+  ...WEB_STREAM_CLASSES.own,
 ]);
 
 /**
- * Those of Node that js2 lacks and other declarations name: only their types, so that a program which reads one as a value
- * still gets the checker's hint.
+ * Those of Node that js2 lacks, or has for a command alone, and other declarations name: only their types, so that a
+ * program which reads one as a value still gets the checker's hint.
  */
 const TYPES_ONLY: ReadonlySet<string> = new Set([
   "BroadcastChannel",
-  "ByteLengthQueuingStrategy",
-  "CompressionStream",
-  "CountQueuingStrategy",
-  "DecompressionStream",
   "MessageChannel",
   "MessageEvent",
   "MessagePort",
@@ -62,14 +54,8 @@ const TYPES_ONLY: ReadonlySet<string> = new Set([
   "PerformanceObserver",
   "PerformanceObserverEntryList",
   "PerformanceResourceTiming",
-  "ReadableByteStreamController",
-  "ReadableStreamBYOBReader",
-  "ReadableStreamBYOBRequest",
-  "TextDecoderStream",
-  "TextEncoderStream",
-  "TransformStream",
-  "TransformStreamDefaultController",
   "WebSocket",
+  ...WEB_STREAM_CLASSES.lacking,
 ]);
 
 const isType = (statement: ts.Statement): boolean =>

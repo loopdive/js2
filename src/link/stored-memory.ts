@@ -5,6 +5,8 @@
 import { WasmEncoder } from "../emit/encoder.js";
 import { OP, SECTION } from "../emit/opcodes.js";
 import { MODULE_HEADER, readSections } from "../emit/wasm-sections.js";
+import { readExports } from "./reader.js";
+import { writeExport } from "./emit.js";
 import { ByteReader } from "./byte-reader.js";
 import { PAGE, type SharedImport, sharedSnapshot } from "./shared-snapshot.js";
 
@@ -60,19 +62,10 @@ function activeSegments(enc: WasmEncoder, memory: Uint8Array, start: number) {
 }
 
 function copyExports(content: Uint8Array, section: WasmEncoder, exported: (name: string) => boolean): void {
-  const reader = new ByteReader(content);
-  const entries = Array.from({ length: reader.u32() }, () => ({
-    name: reader.name(),
-    kind: reader.byte(),
-    index: reader.u32(),
-  }));
+  const entries = readExports(new ByteReader(content));
   section.vector(
     entries.filter(({ name }) => exported(name)),
-    ({ name, kind, index }) => {
-      section.name(name);
-      section.byte(kind);
-      section.u32(index);
-    },
+    writeExport,
   );
 }
 
