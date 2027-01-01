@@ -58,7 +58,7 @@ import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
-import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
+import type { PreparedWitExport, PreparedWitView } from "../component-model/wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { defersTopLevelInit } from "../target-profile.js";
 import {

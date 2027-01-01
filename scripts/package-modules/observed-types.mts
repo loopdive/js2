@@ -11,7 +11,7 @@ import type { PreparedBenchmarkBinary, PreparedBenchmarkProgram } from "../../sr
 import { normalizeMultiFileName } from "../../src/checker/multi-file-paths.ts";
 import { typedOperations } from "../../src/compiler/typed-operations.ts";
 import { proofCounts, type TypeProof } from "../../src/ir/text/type-proofs.ts";
-import { isNodeLibraryFile } from "../../src/shared/contracts/node-library-files.ts";
+import { isNodeLibraryFile } from "../../src/node/contracts/node-library-files.ts";
 import { ts } from "../../src/ts-api.ts";
 import { INSTALL } from "../npm-corpus/program.mts";
 import { wrappedSource } from "../lib/wrapped-source.mts";

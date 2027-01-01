@@ -5,7 +5,7 @@
 // Plan them anew even when the file did not change: another module can change a signature or startup order.
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { isNodeLibraryFile } from "../../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile } from "../../node/contracts/node-library-files.js";
 import { holdsBuiltins } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunction, IrFuncRef, IrGlobalRef, IrType } from "../core/nodes.js";

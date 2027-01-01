@@ -2,8 +2,8 @@
 /** #10749: with `evaluateStart`, a command for linear memory runs the modules before the first that asks its host. */
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
-import { providedModule } from "../src/ir-option/system-program.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
+import { providedModule } from "../src/wasi/system-program.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
 import { nonZeroSegments } from "../src/wasm/physical/image-inputs.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 

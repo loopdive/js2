@@ -13,7 +13,7 @@ import type { RealmLibrary } from "../ir/realm-library/demand.js";
 import { isLargeProgram, ownSources } from "../ir/realm-library/program-parts.js";
 import { EQUALITY_OPERATORS } from "../shared/ambient-intrinsics.js";
 import { isStoreOnlyTarget } from "../shared/binding-writes.js";
-import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile, LIBRARY_FILE } from "../node/contracts/node-library-files.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
   CONSOLE_BINARIES,

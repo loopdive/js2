@@ -5,7 +5,7 @@
 import { Worker } from "node:worker_threads";
 import { observeSharedGrowth } from "../../../src/link/shared-growth.ts";
 import { interpreterMemory } from "../../../src/link/shared-snapshot.ts";
-import { MOST_THREADS } from "../../../src/shared/contracts/thread-host.ts";
+import { MOST_THREADS } from "../../../src/wasi/contracts/thread-host.ts";
 
 const ENTRY = new URL("./wasm-worker.mjs", import.meta.url);
 

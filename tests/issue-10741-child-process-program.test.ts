@@ -19,7 +19,11 @@ const roles = {
     process.send("ready");
   },
   leave() { process.send("last words"); process.exit(5); },
-  tell() { log(JSON.stringify(process.env), process.argv.slice(3).join("|"), typeof process.send); },
+  tell() {
+    // CoreFoundation adds this even to an empty environment on the macOS host.
+    if (process.platform === "darwin") delete process.env.__CF_USER_TEXT_ENCODING;
+    log(JSON.stringify(process.env), process.argv.slice(3).join("|"), typeof process.send);
+  },
   fail() { throw new TypeError("oh"); },
   both() { process.stdout.write("o".repeat(600)); process.stderr.write("e".repeat(600)); },
   sleep() { setInterval(() => {}, 1000); console.log("sleeping"); },

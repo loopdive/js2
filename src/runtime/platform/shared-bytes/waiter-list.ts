@@ -4,7 +4,7 @@
  * each address (§25.4.1); a waiter here names its own. A free record is in a second list, through `next`.
  */
 import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes.js";
-import { THREAD_PLACES, THREAD_RECORD_SIZE } from "../../../shared/contracts/thread-host.js";
+import { THREAD_PLACES, THREAD_RECORD_SIZE } from "../../../wasi/contracts/thread-host.js";
 import { get, i32, I32, op, set, when } from "../../../wasm/model/instruction-builders.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {

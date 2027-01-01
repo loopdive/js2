@@ -10,7 +10,7 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["./**/*.ts", "./**/*.mjs", "./**/*.js", "./node-globals.d.ts"],
+  "include": ["./**/*.ts", "./**/*.mjs", "./**/*.js", "./node/globals.d.ts"],
   "exclude": [
     "./compiler-bundle.mjs",
     "./runner-bundle.mjs",

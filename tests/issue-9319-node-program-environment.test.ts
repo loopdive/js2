@@ -12,8 +12,8 @@ import {
   nodeLibraryScript,
   programOnNodeLibrary,
   nodePartsOf,
-} from "../scripts/node-lib/commonjs.mts";
-import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
+} from "../scripts/node/lib/commonjs.mts";
+import { NodeLibrary } from "../scripts/node/lib/lib-source.mts";
 
 const runtime = (name: string): string => new NodeLibrary("/none").runtime(name)!;
 /** What js2's file `name` exports; `given` are the names that its loader gives it. */

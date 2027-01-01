@@ -5,9 +5,9 @@ import { withReactor } from "../src/compiler/joined-reactor.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { defineFunction } from "../src/runtime/platform/host-functions.js";
-import { sharedMemoryCopies } from "../src/runtime/platform/wasi/system-calls.js";
+import { sharedMemoryCopies } from "../src/wasi/platform/system-calls.js";
 import { i32Const, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { systemContract } from "../src/shared/contracts/system-calls.js";
+import { systemContract } from "../src/wasi/contracts/system-calls.js";
 
 function command() {
   const module = createEmptyModule();

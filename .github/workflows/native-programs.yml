@@ -7,8 +7,9 @@ on:
   pull_request:
     paths: &paths
       - "src/native/**"
+      - "src/wasi/native/**"
       - "src/link/**"
-      - "src/shared/contracts/system-calls.ts"
+      - "src/wasi/contracts/system-calls.ts"
       - "tests/native-helpers.ts"
       - "tests/*-native-*.test.ts"
       - "tests/issue-10170-llvm-optimizer.test.ts"
