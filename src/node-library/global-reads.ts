@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Whether a file reads a variable that it does not declare itself. */
 import { ts } from "../ts-api.js";
+import { globalMember, globalObjectNames } from "./global-object.js";
 import { isMemberName } from "./module-names.js";
 
 const isFunctionScope = (node: ts.Node): boolean => ts.isFunctionLike(node) || ts.isSourceFile(node);
@@ -40,8 +41,8 @@ const isDeclaration = (node: ts.Node): node is ts.Declaration =>
   ts.isNamespaceImport(node) ||
   ts.isImportSpecifier(node);
 
-/** Whether `source` reads the global `name`. */
-export function readsGlobal(source: ts.SourceFile, name: string): boolean {
+/** Where `source` reads the global `name`. */
+function globalReads(source: ts.SourceFile, name: string): readonly ts.Identifier[] {
   const scopes: ts.Node[] = [];
   const reads: ts.Identifier[] = [];
   const visit = (node: ts.Node): void => {
@@ -49,10 +50,25 @@ export function readsGlobal(source: ts.SourceFile, name: string): boolean {
       const { parent } = node;
       if (isDeclaration(parent) && ts.getNameOfDeclaration(parent) === node) {
         if (!isAmbient(parent)) scopes.push(scopeOf(parent));
-      } else if (!isMemberName(node) && !ts.isPartOfTypeNode(node)) reads.push(node);
+      } else if (!isMemberName(node) && !ts.isPartOfTypeNode(node) && !ts.isTypeQueryNode(parent)) reads.push(node);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return reads.some((read) => !scopes.some((scope) => scope.pos <= read.pos && read.end <= scope.end));
+  return reads.filter((read) => !scopes.some((scope) => scope.pos <= read.pos && read.end <= scope.end));
+}
+
+/** Whether `source` reads the global `name`. */
+export const readsGlobal = (source: ts.SourceFile, name: string): boolean => globalReads(source, name).length > 0;
+
+/** Where `source` reads the global `name`, also as a member of the global object. */
+export function allGlobalReads(source: ts.SourceFile, name: string): readonly ts.Node[] {
+  const reads: ts.Node[] = [...globalReads(source, name)];
+  const globalObject = globalObjectNames(source);
+  const visit = (node: ts.Node): void => {
+    if (globalMember(node, globalObject) === name) reads.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return reads;
 }

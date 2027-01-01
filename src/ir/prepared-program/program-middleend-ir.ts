@@ -236,7 +236,10 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   const local = passes.beforeInliningAll(functions);
   const folded = foldProgramConstants(local, exported, passes.foldAnswers, passes.folding);
   // A constant answer can have replaced the last call to a whole tree. Avoid copying its bodies into one another.
-  replaceFunctions(functions, pipeline.standalone ? withoutReplacedBodies(input, exported, local, folded) : folded);
+  replaceFunctions(
+    functions,
+    pipeline.standalone ? withoutReplacedBodies(input, exported, local, folded, allocations) : folded,
+  );
   for (const fn of functions) analyzeEncoding(fn, allocations);
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
   if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
@@ -299,7 +302,9 @@ function withInlinedCalls(
       })
     : { functions };
   assertPreparedIrProgramPopulation({ ...input, derivedUnits: derived.records, ir: { ...input.ir, ...inlined } });
-  const bodies = standalone ? withoutReplacedBodies(input, exported, functions, inlined.functions) : inlined.functions;
+  const bodies = standalone
+    ? withoutReplacedBodies(input, exported, functions, inlined.functions, allocations)
+    : inlined.functions;
   const expanded = standalone && copies ? localCallbacks(bodies, allocations, direct?.callbacks) : undefined;
   const queries = new Map(
     functions.flatMap((fn) => (fn.literalFieldQuery ? [[fn.unitId, fn.literalFieldQuery] as const] : [])),

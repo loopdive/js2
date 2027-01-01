@@ -542,7 +542,7 @@ memory and exercises the four helpers. Other functions may need more imports.
 
 The staged frontend also supplies `io.BytesIO` and `quopri` from the
 repository's CPython 3.14.6 source archive. The generator selects the
-memory stream classes from `_pyio.py`, excluding the finalizer. Use
+memory, buffered and raw file stream classes from `_pyio.py`, excluding the IOBase finalizer. Use
 `close()` or a context manager for deterministic cleanup. The original quopri module uses CPython's quoted-printable routines in
 `binascii`. The same standalone Wasm object supplies hex, Base64, uuencode
 and checksums for known input buffers up to 32 MiB minus one byte.
@@ -876,8 +876,13 @@ surrogates and the private `_sre` API are still open. Keep the module
 import survey, extracted methods and the full `test_re` suite separate.
 See `tests/issue-10623-python-regular-expressions.test.ts`.
 
-The read-only `open` implementation uses in-memory UTF-8 copies of source
-files supplied to this evaluation. It cannot access the host filesystem.
+Each evaluation starts in `/` with read-only UTF-8 copies of supplied sources
+and a private writable `/tmp`. The direct unittest driver changes to `/tmp`,
+as the embedded CPython driver does. Both `open` and `io.open` use CPython's
+Python stream classes over the staged descriptor table. Separate opens
+share contents, duplicates share an offset and unlink preserves open handles.
+Files live only during evaluation and never reach the host filesystem.
+See `tests/issue-10819-python-tempfiles.test.ts`.
 
 The complex constructor and both byte and Unicode escape decoders
 report deprecations through the same filter list. A failing decode

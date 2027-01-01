@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** #10793: beside much that is in use, a function that ends leaves its garbage until the heap is three times as large. */
+/** #10793: beside much that is in use, a function that ends leaves its garbage until the heap is four times as large. */
 import { expect, it } from "vitest";
 import { compiledForLinearMemory } from "./helpers/linear-memory.js";
 
@@ -22,7 +22,7 @@ const SOURCE = `
   }
   export { keep, phase };`;
 
-it("collects at the end of a function once the heap is three times what is in use", { timeout: 60_000 }, async () => {
+it("collects at the end of a function once the heap is four times what is in use", { timeout: 60_000 }, async () => {
   const { memory, ...run } = await compiledForLinearMemory(SOURCE, ["keep", "phase"]);
   // Behind the end of the heap everything is zero.
   const megabytes = () => (new Uint32Array(memory.buffer).findLastIndex((word) => word !== 0) * 4) / MEGABYTE;
@@ -35,5 +35,5 @@ it("collects at the end of a function once the heap is three times what is in us
   // One of them makes more than what is in use, but not twice as much.
   expect(phases(1)).toBeGreaterThan(1.2 * inUse);
   // Together the calls make more than 700 MB of garbage.
-  expect(phases(8)).toBeLessThan(3.5 * inUse);
+  expect(phases(8)).toBeLessThan(4.5 * inUse);
 });

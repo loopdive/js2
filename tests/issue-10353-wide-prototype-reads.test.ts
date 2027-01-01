@@ -317,8 +317,9 @@ it.each(["linear", "wasmgc"] as const)(
       { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
       backend,
     );
-    expect(count("slow")).toBeGreaterThanOrEqual(reads);
-    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(2 * reads);
+    // #10809 The reader itself knows that `a` lacks the key.
+    expect(count("slow")).toBeLessThan(reads);
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(3 * reads);
     if (backend === "wasmgc") {
       const types = indexPhysicalTypes(mod.types).entries;
       const fields: string[] = [];
@@ -422,8 +423,9 @@ it("#10644 uses the current collection prototype for a method name with no own p
     method: /^__read_collection_method$/,
     slow: /^__module_cold_chunk_wide_key$/,
   });
-  expect(count("method")).toBeGreaterThanOrEqual(3 * reads);
-  checkHintMiss(mod, "has", count("slow") + 3 * reads);
+  // The loop over the array has a reader of its own.
+  expect(count("method")).toBeGreaterThanOrEqual(2 * reads);
+  checkHintMiss(mod, "has", count("slow") + reads);
 }, 180_000);
 
 it("#10644 preserves collection receivers and own indices in linear memory", async () => {
