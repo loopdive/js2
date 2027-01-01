@@ -44,7 +44,7 @@ export function comprehended(run: Evaluator, outer: Scope, at: Comprehension): V
   const made = new DictObject(at.key ? "dict" : "set");
   for (const entry of itemsOf(elements, at)) {
     const [key, value] = at.key ? (entry as Tuple).items : [entry, NONE];
-    enter(made, key!, value!, at);
+    enter(made, key!, value!, at, run);
   }
   return made;
 }

@@ -937,6 +937,21 @@ The two codec modules come from CPython's encodings package. The decoder
 keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
 source raise SyntaxError. Unsupported representations remain compile errors.
 
+### IP addresses, networks and Python keys
+
+The staged frontend compiles CPython 3.14.6's original `ipaddress.py` and
+`functools.cached_property`. IPv6 network iteration keeps arbitrary-precision
+range bounds and yields one address at a time. Only `len` needs the range
+length to fit the guest's signed 32-bit size type.
+
+For known strings, bytes and tuples, `hash` calls the guest's C algorithms
+in an import-free Wasm module. Its zero seed matches this WASI build.
+The staged compiler resolves custom keys within each dictionary or set,
+comparing colliding keys with Python equality. Rebuild the module with
+`node scripts/cpython-objects/build-hash.mjs "$CPYTHON" "$WASI_SDK"`
+using CPython 3.14.6 and WASI SDK 29. Append `--check` to verify it.
+Use `node scripts/build-python-library.mjs --check` for the Python sources.
+
 ### Syntax trees and forward references
 
 The staged frontend compiles CPython 3.14.6's complete `ast.py` and

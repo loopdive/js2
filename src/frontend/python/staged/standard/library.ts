@@ -63,6 +63,7 @@ import { SIGNAL } from "./signal.js";
 import { SIGNAL_PY, KEYWORD, REPRLIB } from "../../../../stdlib/generated/python-introspection.js";
 import { POSIX_PATH, GENERIC_PATH, STAT } from "../../../../stdlib/generated/python-paths.js";
 import { ERRNO } from "./errno.js";
+import { IPADDRESS } from "../../../../stdlib/generated/python-ipaddress.js";
 import { EXCEPTIONS } from "./exceptions.js";
 import { OS, POSIX } from "./posix.js";
 import { RANDOM } from "./random.js";
@@ -83,7 +84,6 @@ export const OPTIONAL_ACCELERATORS: ReadonlySet<string> = new Set([
   "_posixsubprocess",
   "_bisect",
   "_heapq",
-  "_operator",
   "_pickle",
   "_stat",
   "posix._path_normpath",
@@ -366,7 +366,15 @@ def release_lock():
   ["pickle", { name: "pickle.py", text: PICKLE + UNPICKLE }],
   ["copyreg", { name: "copyreg.py", text: COPYREG }],
   ["_compat_pickle", { name: "_compat_pickle.py", text: COMPAT_PICKLE }],
+  [
+    "_operator",
+    {
+      name: "_operator.py",
+      text: '__doc__="Operator helpers."\nimport _staged\ndef index(a, /): return _staged.index(a)\n',
+    },
+  ],
   ["operator", { name: "operator.py", text: OPERATOR }],
+  ["ipaddress", { name: "ipaddress.py", text: IPADDRESS }],
   ["struct", { name: "struct.py", text: STRUCT }],
   ["quopri", { name: "quopri.py", text: QUOPRI }],
   ...[...pythonFiles]

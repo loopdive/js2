@@ -5,7 +5,7 @@ import type { Node, Pattern, StatementOf } from "../syntax.js";
 import { attributeIfAny, isInstanceOf } from "./attributes.js";
 import { branched } from "./branches.js";
 import { type Completion, joinCompletions } from "./completions.js";
-import { enter, keyName, missingKey } from "./dicts.js";
+import { enter, lookupName, keyName, missingKey } from "./dicts.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, truthOf } from "./expressions.js";
@@ -167,9 +167,9 @@ function mapping(run: Evaluator, scope: Scope, value: Value, pattern: Form<"mapp
       () => {
         const rest = new DictObject();
         const items = value.kind === "dict" ? value.inOrder() : run.iterate(value, pattern);
-        for (const key of items) enter(rest, key, itemOf(run, value, key, pattern), pattern);
+        for (const key of items) enter(rest, key, itemOf(run, value, key, pattern), pattern, run);
         for (const key of keys) {
-          if (!rest.cells.delete(keyName(key, pattern))) missingKey(run, key, pattern);
+          if (!rest.cells.delete(lookupName(run, rest, key, pattern))) missingKey(run, key, pattern);
         }
         return rest;
       },

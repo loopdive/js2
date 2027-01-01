@@ -4,7 +4,7 @@ import { descriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
-import { numericHash } from "./number-hash.js";
+import { pythonHash } from "./number-hash.js";
 import { complexAbs } from "./complex-arithmetic.js";
 import { constructComplex } from "./complex.js";
 import { conversion } from "./number-conversions.js";
@@ -27,7 +27,8 @@ import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { importByName } from "./imports.js";
-import { indexOf, itemOf } from "./items.js";
+import { requireIndex } from "./indices.js";
+import { itemOf } from "./items.js";
 import { machineOf } from "./suspension.js";
 import { suspensionDirectory } from "./function-attributes.js";
 import { anext, asyncIterator } from "./resumable.js";
@@ -230,16 +231,14 @@ const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
     if (!values) return set;
     // An unhashable element leaves the rest of the iterator for the caller.
     const items = isSet(values) ? values.inOrder() : valuesOf(iteratorOf(run, values, at), at);
-    for (const value of items) enter(set, value, NONE, at);
+    for (const value of items) enter(set, value, NONE, at, run);
     return set;
   });
 
 function radixText(base: number, prefix: string): Signature<Call> {
   return takes(1, (run, [arg], at) => {
-    const value = indexOf(run, arg!, at);
+    const value = requireIndex(run, arg!, at);
     if (value.kind === "dynamic") return refuse("base conversion needs a known integer", at);
-    if (value.kind !== "wide" && value.kind !== "bool" && value.kind !== "int")
-      return raise("TypeError", `'${typeName(value)}' object cannot be interpreted as an integer`, at);
     const n = BigInt(value.value);
     return str(n < 0n ? "-" + prefix + (-n).toString(base) : prefix + n.toString(base));
   });
@@ -310,13 +309,10 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
   range: takes([1, 3], (run, args, at) => {
-    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : indexOf(run, value, at)));
-    const [start, stop, step] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
-    for (const bound of bounds)
-      if (typeName(bound) !== "int")
-        raise("TypeError", `'${typeName(bound)}' object cannot be interpreted as an integer`, at);
-    if (step && isConstant(step) && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
-    return { kind: "range", start: start as Scalar, stop: stop as Scalar, step: (step ?? int(1)) as Scalar };
+    const bounds = args.map((value) => requireIndex(run, value, at));
+    const [start, stop, step = int(1)] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
+    if (step.kind === "int" && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
+    return { kind: "range", start: start!, stop: stop!, step };
   }),
   str: takes(
     [0, 3],
@@ -478,7 +474,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     (run, [values], at, keywords) => {
       const dict = dictOf([]);
       if (values) enterAll(run, dict, values, at);
-      for (const [key, value] of keywords) enter(dict, str(key), value, at);
+      for (const [key, value] of keywords) enter(dict, str(key), value, at, run);
       return dict;
     },
     "**",
@@ -526,7 +522,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     const attr = attributeIfAny(run, value!, "__dict__", at);
     return attr ?? raise("TypeError", "vars() argument must have __dict__ attribute", at);
   }),
-  hash: takes(1, (run, [value], at) => numericHash(run, value!, at)),
+  hash: takes(1, (run, [value], at) => int(pythonHash(run, value!, at))),
   dir: takes([0, 1], (run, [value], at) => {
     if (value && machineOf(value)) return suspensionDirectory(typeName(value));
     if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);

@@ -5,6 +5,7 @@ import { binascii } from "./standard/binascii.js";
 import { SRE_CALLS } from "./standard/sre.js";
 import { suspensionType, machineOf } from "./suspension.js";
 import { dereference, refsTo, weakReference } from "./weak-references.js";
+import { requireIndex } from "./indices.js";
 import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { raise } from "./errors.js";
@@ -135,6 +136,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     ...SRE_CALLS,
     binascii: (args, at) => binascii(run(), args, at),
     monitoring: (_, at) => monitoringModule(run(), at),
+    index: ({ values: [value] }, at) => requireIndex(run(), value!, at),
     weak_reference: ({ values: [cls, target, callback] }, at) => weakReference(run(), cls!, target!, callback!, at),
     weak_target: ({ values: [ref] }, at) => dereference(run(), ref!, at),
     weak_refs: ({ values: [target] }, at) => new ListObject(refsTo(run(), target!, at)),

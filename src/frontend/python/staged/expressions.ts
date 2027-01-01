@@ -98,7 +98,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   list: (run, scope, { elements }) => new ListObject(valuesOf(run, scope, elements)),
   set: (run, scope, at) => {
     const set = new DictObject("set");
-    for (const value of valuesOf(run, scope, at.elements)) enter(set, value, NONE, at);
+    for (const value of valuesOf(run, scope, at.elements)) enter(set, value, NONE, at, run);
     return set;
   },
   dict: (run, scope, at) => {
@@ -106,8 +106,8 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     for (const { key, value } of at.entries) {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
-      if (name) enter(dict, name, given, key!);
-      else for (const [name, one] of mappingEntries(run, given, value)) enter(dict, name, one, at);
+      if (name) enter(dict, name, given, key!, run);
+      else for (const [name, one] of mappingEntries(run, given, value)) enter(dict, name, one, at, run);
     }
     return dict;
   },

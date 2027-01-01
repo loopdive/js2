@@ -4,7 +4,7 @@ import { typeText } from "./generics.js";
 import { machineOf } from "./suspension.js";
 import { escapedCode } from "../escapes.js";
 import { refuse } from "../diagnostics.js";
-import { aligned, complexText, floatText, fixed, numericText } from "./numeric-text.js";
+import { aligned, complexText, floatText, fixed, integerText, numericText } from "./numeric-text.js";
 import { FORMATS_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
@@ -244,12 +244,12 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   const own = run.special(value, "__format__", [str(spec)], at);
   if (isText(own)) return own;
   if (own) return raise("TypeError", `__format__ must return a str, not ${typeName(own)}`, at);
-  if (!spec || (value.kind === "wide" && spec === "d")) return textOf(run, value, at);
-  if (value.kind === "wide" && ["x", "X", "b", "o"].includes(spec)) {
-    const rendered = value.value.toString(spec === "b" ? 2 : spec === "o" ? 8 : 16);
-    return str(spec === "X" ? rendered.toUpperCase() : rendered);
-  }
+  if (!spec) return textOf(run, value, at);
   if (value.kind === "instance" && value.scalarValue) value = value.scalarValue;
+  if (value.kind === "wide" || value.kind === "int" || value.kind === "bool") {
+    const rendered = integerText(BigInt(value.value), spec, at);
+    if (rendered !== undefined) return str(rendered);
+  }
   if (value.kind === "later complex") return complexLater(run, value, spec);
   if (value.kind === "complex") return str(complexText(value, spec, at));
   if (!isScalar(value)) return refuse(`a format of a ${typeName(value)} is not supported`, at);
@@ -299,20 +299,7 @@ function formattedNow(
   const number = Number(value.value);
   const grouped = (text: string): string =>
     separator ? text.replace(/^-?\d+/, (digits) => digits.replace(/\B(?=(\d{3})+$)/g, separator)) : text;
-  if (type === undefined && precision === undefined && value.kind !== "float") return grouped(String(number));
   switch (type) {
-    case "b":
-    case "o":
-    case "x":
-    case "X": {
-      if (value.kind === "float" || precision !== undefined || separator === ",") break;
-      const digits = number.toString(type === "b" ? 2 : type === "o" ? 8 : 16);
-      const text = type === "X" ? digits.toUpperCase() : digits;
-      return separator ? text.replace(/\B(?=(?:[0-9a-fA-F]{4})+$)/g, separator) : text;
-    }
-    case "d":
-      if (value.kind !== "float") return grouped(String(number));
-      break;
     case "f":
     case "%":
       return grouped(fixed(type === "%" ? number * 100 : number, precision ?? 6)) + (type === "%" ? "%" : "");

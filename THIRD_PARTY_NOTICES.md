@@ -680,6 +680,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/enum.py`, `Lib/contextlib.py` and `Lib/inspect.py` as well as the full
 `Lib/copy.py` and `Lib/__future__.py`. The generator adapts imports and uses the staged library's base classes.
+`src/stdlib/generated/python-ipaddress.ts` contains CPython 3.14.6's original
+`Lib/ipaddress.py`. The introspection generator also extracts `cached_property`
+from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
+of `Python/pyhash.c`, `Objects/tupleobject.c` and `Include/internal/pycore_tuple.h`
+into `src/stdlib/generated/python-hash.ts` with adapters for compact strings, byte
+buffers and precomputed tuple item hashes.
+
 `src/stdlib/generated/python-library.ts` includes CPython 3.14.6's unmodified
 `Lib/string/templatelib.py`. The Python Software Foundation license
 is in `third_party/cpython/interpreter.LICENSE`.
