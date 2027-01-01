@@ -12,7 +12,9 @@ const here = import.meta.dirname;
 const caller = join(here, "measure.mjs");
 const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
 const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs", "checkpoint.mjs"];
-const artifacts = ["plain", "trained", "raw.wasm"];
+const programs = ["plain", "trained"];
+const artifacts = [...programs, "raw.wasm"];
+const calls = 12;
 const host = () => ({
   cpu: cpus()[0].model,
   platform: process.platform,
@@ -28,6 +30,24 @@ function fingerprints(dir, names) {
       return [name, fingerprint(data)];
     }),
   );
+}
+
+export function checkAnswers(output, expected) {
+  const answer = Buffer.from(expected, "utf16le");
+  assert.equal(output.length, calls * answer.length, "wrong native verification byte count");
+  for (let i = 0; i < calls; i++) {
+    const bytes = output.subarray(i * answer.length, (i + 1) * answer.length);
+    assert(answer.equals(bytes), "wrong native answer in round " + (i + 1));
+  }
+}
+
+function verifiedPrograms(folder, expected) {
+  return programs.map((name) => {
+    const exe = join(folder, name);
+    const output = execFileSync(exe, ["verify"], { timeout: 240000, maxBuffer: calls * expected.length * 2 });
+    checkAnswers(output, expected);
+    return { name, exe };
+  });
 }
 
 export function checked(output, native, expected) {
@@ -46,7 +66,7 @@ export function checked(output, native, expected) {
     delete row.text;
   }
   assert.equal(row.chars, expected.length);
-  assert.equal(row.times.length, 12);
+  assert.equal(row.times.length, calls);
   assert(row.times.every((t) => Number.isFinite(t) && (expected === "OK🌐" ? t >= 0 : t > 0)));
   const rss = native ? row.peakKiB : row.endKiB;
   assert(Number.isSafeInteger(rss) && rss > 0);
@@ -111,25 +131,47 @@ function compilerCommit() {
   return execFileSync("git", ["rev-parse", "HEAD"], options).trim();
 }
 
-export async function replay(trainingDir, identity, expected) {
-  const record = JSON.parse(readFileSync(join(trainingDir, "fields.json")));
-  assert.deepEqual(record.identity, identity, "field training requires identical compiler, inputs and host");
+export async function replay(trainingDir, identity, expected, fixedRankSha256) {
+  const manifest = readFileSync(join(trainingDir, "fields.json"));
+  const record = JSON.parse(manifest);
+  const producer = { ...identity };
+  if (fixedRankSha256 !== undefined) {
+    assert.equal(hash("sha256", manifest), fixedRankSha256, "wrong field training manifest");
+    assert.match(record.identity.commit, /^[a-f0-9]{40}$/);
+    producer.commit = record.identity.commit;
+  }
+  assert.deepEqual(record.identity, producer, "field training requires identical compiler, inputs and host");
   const bytes = readFileSync(join(trainingDir, "raw.wasm"));
   assert.deepEqual(record.artifacts, { "raw.wasm": fingerprint(bytes) }, "field training module changed");
   // A stale or edited ranking must never silently become the static control.
   const { checkWasm } = await import("./build.mjs");
   assert.deepEqual(await checkWasm(bytes, expected, true), record.profile);
-  return record;
+  return fixedRankSha256 === undefined ? record : { ...record, fixedRankSha256 };
 }
 
-async function build(dir, fixture, rank, trainingDir, resume) {
+export function buildInputs(mode, [out, ...folders]) {
+  const rank = mode.endsWith("rank");
+  const directory = (path) => {
+    assert(path && !path.startsWith("--"), "expected directory before flag");
+    return resolve(path);
+  };
+  const dir = directory(out);
+  const resume = mode.endsWith("resume") ? directory(folders.shift()) : undefined;
+  assert(folders.length <= (rank ? 0 : 2), "unexpected training arguments");
+  const trainingDir = folders.length ? directory(folders[0]) : undefined;
+  const flag = folders[1];
+  if (flag !== undefined) assert.match(flag, /^--fixed-rank=[0-9a-f]{64}$/);
+  return { dir, fixture: mode.startsWith("fixture"), rank, resume, trainingDir, fixedRankSha256: flag?.split("=")[1] };
+}
+
+async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 }) {
   const expected = fixture ? "OK🌐" : reference().text;
   const commit = compilerCommit();
   const sources = fingerprints(here, inputs);
   const identity = { fixture, commit, host: host(), sources };
   const { compileModule } = await import("./build.mjs");
   const order = { schema: "wasmgc-field-order-v1", layouts: [], wideFields: "instrument" };
-  const training = trainingDir ? await replay(trainingDir, identity, expected) : undefined;
+  const training = trainingDir ? await replay(trainingDir, identity, expected, fixedRankSha256) : undefined;
   const assertCurrent = () => {
     assert.deepEqual(fingerprints(here, inputs), sources);
     assert.equal(compilerCommit(), commit);
@@ -144,7 +186,7 @@ async function build(dir, fixture, rank, trainingDir, resume) {
   const original = fingerprints(dir, rank ? ["raw.wasm"] : artifacts);
   if (!rank) {
     assert.deepEqual(original["raw.wasm"], raw, "module changed during native build");
-    for (const name of ["plain", "trained"]) sample([join(dir, name)], true, expected);
+    for (const { exe } of verifiedPrograms(dir, expected)) sample([exe], true, expected);
   }
   assertCurrent();
   const result = rank
@@ -155,6 +197,8 @@ async function build(dir, fixture, rank, trainingDir, resume) {
 }
 
 export function requireMatchingBuilds(builds) {
+  const pins = builds.map((b) => b.training?.fixedRankSha256).filter((pin) => pin !== undefined);
+  assert(new Set(pins).size <= 1, "cannot compare different fixed field rankings");
   const first = builds[0];
   for (const build of builds) {
     assert.equal(build.fixture, false);
@@ -215,7 +259,7 @@ function compare(dir, folders) {
     ["Bun", [join(dir, "bun-aot")]],
   ]);
   folders.forEach((folder, i) => {
-    for (const name of ["plain", "trained"]) commands.set(i + "-" + name, [join(folder, name)]);
+    for (const { name, exe } of verifiedPrograms(folder, text)) commands.set(i + "-" + name, [exe]);
   });
   const keys = [...commands.keys()];
   const groups = [];
@@ -246,12 +290,8 @@ function compare(dir, folders) {
 if (import.meta.main) {
   const [mode, out, ...folders] = process.argv.slice(2);
   if (mode === "reference" && !out) console.log(reference().row);
-  else if (out && (mode === "rank" || mode === "fixture-rank") && !folders.length)
-    console.log(await build(resolve(out), mode === "fixture-rank", true));
-  else if (out && (mode === "build" || mode === "fixture") && folders.length <= 1)
-    console.log(await build(resolve(out), mode === "fixture", false, folders[0]));
-  else if (out && (mode === "resume" || mode === "fixture-resume") && [1, 2].includes(folders.length))
-    console.log(await build(resolve(out), mode === "fixture-resume", false, folders[1], resolve(folders[0])));
+  else if (["rank", "fixture-rank", "build", "fixture", "resume", "fixture-resume"].includes(mode))
+    console.log(await build(buildInputs(mode, [out, ...folders])));
   else if (mode === "compare" && out && folders.length)
     console.log(
       compare(
@@ -261,6 +301,6 @@ if (import.meta.main) {
     );
   else
     throw new Error(
-      "expected reference | [fixture-]rank DIR | fixture DIR [RANK_DIR] | build DIR [RANK_DIR] | [fixture-]resume NEW_DIR PARTIAL_DIR [RANK_DIR] | compare REPORT_DIR BUILD_DIR [...]",
+      "expected reference | [fixture-]rank DIR | (fixture | build | [fixture-]resume NEW_DIR) DIR [RANK_DIR [--fixed-rank=SHA256]] | compare REPORT_DIR BUILD_DIR [...]",
     );
 }

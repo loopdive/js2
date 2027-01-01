@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { censusRows } from "./helpers/census-occurrences.js";
+import { censusBuffers, censusRows } from "./helpers/census-occurrences.js";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
@@ -346,7 +346,7 @@ describe("complete prepared formatter demand joins", () => {
       ]);
       for (const row of requirements.supportBuffers) {
         expect(row.ownerUnitId).toBe(requirements.batch.implementation.body.unitId);
-        expect(census.buffers.some((ordinary) => ordinary.instructions === row.instructions)).toBe(false);
+        expect(censusBuffers(census).some((ordinary) => ordinary.instructions === row.instructions)).toBe(false);
       }
       for (const row of requirements.literals) {
         expect(row.representation).toBe("inline-wtf16");

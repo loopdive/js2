@@ -90,7 +90,7 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
     }
   const index = indexNativeStringValueOwners(demands);
   for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
-    const region = demands.buffers[bufferIndex]!;
+    const region = demands.buffers.at(bufferIndex)!;
     if (instruction.resultType) visitType(instruction.resultType, region.ownerUnitId);
     if (instruction.kind !== "refcell.new") continue;
     if (instruction.alloc === undefined || instruction.resultType?.kind !== "boxed")

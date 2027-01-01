@@ -39,7 +39,7 @@ import {
 import { sharedIn } from "../provenance.js";
 import { hasLayout } from "../conversions.js";
 import { ownDefinitions } from "../own-definitions.js";
-import { canNameSlot } from "../property-values.js";
+import { canNameSlot, SYMBOL } from "../property-values.js";
 import { type Call, first, itself, type Row } from "./calls.js";
 
 const ACCESSORS: readonly Accessor[] = ["get", "set"];
@@ -84,11 +84,13 @@ const offersAbove = (object: AbstractObject, name: string): boolean =>
 
 /**
  * Whether a define gives `type` a property as a store does: a function, whose text nothing reads, and the prototype that
- * it starts with, any, and (#9702) an object that has none by itself one that the file names.
+ * it starts with, any, and (#9702) an object that has none by itself one that the file names, or one under a symbol.
  */
-const getsAsProperty = (type: Type, key: Key): boolean =>
-  !hasLayout(type) ||
-  (typeof type !== "string" && !type.isIterable && !type.isBuiltIn && typeof key === "string" && canNameSlot(key));
+const getsAsProperty = (type: Type, key: Key): boolean => {
+  if (!hasLayout(type)) return true;
+  const isOwn = typeof type !== "string" && !type.isIterable && !type.isBuiltIn;
+  return isOwn && typeof key === "string" && (key === SYMBOL || canNameSlot(key));
+};
 
 function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: Defined, descriptor: Known): void {
   const others = keep(target, (type) => !getsAsProperty(type, key));

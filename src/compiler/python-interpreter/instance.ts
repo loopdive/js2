@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** CPython running inside of the compiler (`scripts/cpython-interpreter/`), up to the point where a program goes on. */
+import { callbacks } from "./callbacks.js";
 import { TYPE } from "../../emit/opcodes.js";
 import { interpreterMemory, type SharedImport } from "../../link/shared-snapshot.js";
 import { SharedLibraries } from "../../link/shared-libraries.js";
@@ -17,7 +18,8 @@ interface InterpreterExports {
   readonly memory: WebAssembly.Memory;
   _initialize(): void;
   readonly __indirect_function_table: WebAssembly.Table;
-  js2_add_initializer(file: number, name: number, address: number): number;
+  js2_add_callback(address: number, argument: number, kind: number): number;
+  js2_add_initializer(file: number, name: number, address: number, arity: number): number;
   js2_start(): void;
   js2_allocate(size: number): number;
   js2_add_file(name: number, nameLength: number, data: number, size: number): number;
@@ -108,16 +110,29 @@ export class RunningInterpreter {
 
   /** CPython selects the entry point from the requested module name, which may differ from the filename. */
   private addExtension(libraries: SharedLibraries, path: string, library: Uint8Array): void {
-    const entries = libraries.load(path, library, (symbol, { params, results }) => {
-      if (!/^PyInitU?_.+$/u.test(symbol) || symbol.includes("\0")) return false;
-      if (params.length || results.length !== 1 || results[0] !== TYPE.i32)
+    const arities = new Map<string, number>();
+    const entries = libraries.load(path, library, (symbol, type) => {
+      if (!symbol || symbol.includes("\0") || symbol.startsWith("__wasm_") || symbol === "wasi_thread_start")
+        return false;
+      if (type) arities.set(symbol, type.params.length);
+      if (!/^PyInitU?_.+$/u.test(symbol)) return true;
+      if (!type || type.params.length || type.results.length !== 1 || type.results[0] !== TYPE.i32)
         throw new Error(`${path}: ${symbol} must take no arguments and return a Python object pointer`);
       return true;
     });
+    for (const { address, argument, kind } of callbacks(path, library, entries, arities))
+      if (!this.exports.js2_add_callback(address, argument, kind))
+        throw new Error(`Could not register callback in ${path}`);
     const file = this.install(path, library).file;
     for (const [symbol, address] of entries)
-      if (!this.exports.js2_add_initializer(file, this.bytes(utf8.encode(symbol)), address))
+      if (!this.exports.js2_add_initializer(file, this.bytes(utf8.encode(symbol)), address, arities.get(symbol) ?? -1))
         throw new Error(`Could not register ${symbol} for ${path}`);
+  }
+
+  /** System TZif files live outside the importable standard library. */
+  addLibraryFile(path: string, data: string | readonly number[]): void {
+    const name = path.startsWith("usr/share/zoneinfo/") ? path : "python/lib/python3.14/" + path;
+    this.addFile(name, typeof data === "string" ? utf8.encode(data) : new Uint8Array(data));
   }
 
   /** The address of the file's contents, also in a snapshot taken before the program runs. */

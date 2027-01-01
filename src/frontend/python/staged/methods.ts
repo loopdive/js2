@@ -13,9 +13,9 @@ import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-m
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, enterAll, keyName, memberName, missingKey } from "./dicts.js";
+import { allKeysIn, storeKey, enter, enterAll, lookupName, memberName, missingKey, setFrom } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
-import { gathered, nextItem } from "./iteration.js";
+import { elementsOf, gathered, iteratorOf, nextItem, valuesOf } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
 import { comparison, isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
@@ -30,6 +30,7 @@ import {
   int,
   type IteratorObject,
   isNumber,
+  isSet,
   ListObject,
   NONE,
   type Scalar,
@@ -148,32 +149,34 @@ const DICT: typeof TABLE = {
   keys: view("dict_keys", (key) => key),
   values: view("dict_values", (_, value) => value),
   get: takes([1, 2], (run, self, [key, otherwise = NONE], at) => {
-    if (key!.kind !== "dynamic") return self.cells.get(keyName(key!, at)) ?? otherwise;
+    if (key!.kind !== "dynamic") return self.cells.get(lookupName(run, self, key!, at)) ?? otherwise;
     const [isThere, value] = [hasKey(run, self, key!, at), () => itemOf(run, self, key!, at)];
     return chosen(run, isThere, value, () => otherwise, at);
   }),
   popitem: takes(0, (run, self, _, at) => {
     const entry = self.entries().at(-1);
     if (!entry) return raise("KeyError", "popitem(): dictionary is empty", at);
-    run.heap.delete(self.cells, keyName(entry[0], at));
+    run.heap.delete(self.cells, [...self.cells.keys()].at(-1)!);
     return tuple([...entry]);
   }),
-  pop: takes([1, 2], (run, { cells }, [key, otherwise], at) => {
-    const name = keyName(key!, at);
+  pop: takes([1, 2], (run, self, [key, otherwise], at) => {
+    const { cells } = self;
+    const name = lookupName(run, self, key!, at);
     const found = cells.get(name) ?? otherwise ?? missingKey(run, key!, at);
     if (cells.has(name)) run.heap.delete(cells, name);
     return found;
   }),
   setdefault: takes([1, 2], (run, self, [key, otherwise = NONE], at) => {
-    const found = self.cells.get(keyName(key!, at));
-    if (!found) enter(self, key!, otherwise, at, run.heap);
+    const name = lookupName(run, self, key!, at);
+    const found = self.cells.get(name);
+    if (!found) storeKey(self, name, key!, otherwise, run);
     return found ?? otherwise;
   }),
   update: takes(
     [0, 1],
     (run, self, [values], at, keywords) => {
       if (values) enterAll(run, self, values, at);
-      for (const [name, value] of keywords) enter(self, str(name), value, at, run.heap);
+      for (const [name, value] of keywords) enter(self, str(name), value, at, run, true);
       return NONE;
     },
     "**",
@@ -183,8 +186,9 @@ const DICT: typeof TABLE = {
 const ORDERED: typeof DICT = {
   move_to_end: takes(
     [1, 2],
-    (run, { cells }, [key, last], at, keywords) => {
-      const name = keyName(key!, at);
+    (run, self, [key, last], at, keywords) => {
+      const { cells } = self;
+      const name = lookupName(run, self, key!, at);
       if (!cells.has(name)) missingKey(run, key!, at);
       const others = [...cells.keys()].filter((other) => other !== name);
       const isLast = isKnownTrue(run, last ?? keywords.get("last") ?? bool(true), at);
@@ -203,12 +207,12 @@ function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
     self.attributes && new Cells(),
     self.factory && new Cells(self.factory),
   );
-  for (const [key, value] of self.entries()) enter(made, key, value, at, run.heap);
+  for (const [key, value] of self.entries()) enter(made, key, value, at, run, true);
   return made;
 }
 
 function drop(run: Evaluator, set: DictObject, value: Value, at: Node, required: boolean): Value {
-  const name = memberName(value, at);
+  const name = memberName(run, set, value, at);
   if (!set.cells.has(name)) return required ? missingKey(run, value, at) : NONE;
   // A set has at least eight slots. Remember the strongest restriction seen.
   if (value.kind === "int" && value.value >= 0 && value.value < 8) set.deletedKey ??= "small";
@@ -221,14 +225,42 @@ const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at
   comparison(run, "in", key!, self, at),
 );
 
-const FROZEN: typeof TABLE = { __contains__: CONTAINS, copy: takes(0, (_, self) => self) };
+/** These predicates accept any iterable. A failing item leaves the rest untouched. */
+function setPredicate(expected: boolean): Signature<MethodOf<DictObject>> {
+  return takes(1, (run, self, [source], at) => {
+    if (isSet(source!)) return bool(allKeysIn(run, source!, self, at, expected));
+    for (const item of valuesOf(iteratorOf(run, source!, at), at)) {
+      if (self.cells.has(lookupName(run, self, item, at)) !== expected) return bool(false);
+    }
+    return bool(true);
+  });
+}
+const SET_OPERATIONS: typeof TABLE = {
+  issuperset: setPredicate(true),
+  isdisjoint: setPredicate(false),
+  issubset: takes(1, (run, self, [source], at) => {
+    const other = isSet(source!) ? source! : setFrom(run, "set", [source!], at);
+    return bool(allKeysIn(run, self, other, at));
+  }),
+  __contains__: CONTAINS,
+  union: takes([0, Infinity], (run, self, sources, at) =>
+    setFrom(run, self.kind === "frozenset" ? "frozenset" : "set", [self, ...sources], at),
+  ),
+};
+const FROZEN: typeof TABLE = { ...SET_OPERATIONS, copy: takes(0, (_, self) => self) };
 
 const SET: typeof TABLE = {
   ...TABLE,
-  __contains__: CONTAINS,
+  ...SET_OPERATIONS,
   add: takes(1, (run, self, [value], at) => {
-    enter(self, value!, NONE, at, run.heap);
+    enter(self, value!, NONE, at, run, true);
     return NONE;
+  }),
+  pop: takes(0, (run, self, _, at) => {
+    const first = elementsOf(self, at)[0];
+    if (!first) return raise("KeyError", "pop from an empty set", at);
+    drop(run, self, first, at, true);
+    return first;
   }),
   discard: takes(1, (run, self, [value], at) => drop(run, self, value!, at, false)),
   remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
@@ -277,7 +309,10 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   get tuple() {
     return { count: COUNT, index: INDEX };
   },
-  iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
+  iterator: {
+    __iter__: takes<MethodOf<IteratorObject>>(0, (_, self) => self),
+    __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)),
+  },
   dict: DICT,
   set: SET,
   frozenset: FROZEN,

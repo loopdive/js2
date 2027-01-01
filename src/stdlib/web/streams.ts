@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9351) `ReadableStream` with its default reader (Streams Standard §4). Byte streams, `pipeTo` and `pipeThrough` are not
- * there.
+ * (#9351) `ReadableStream` with its default reader (Streams Standard §4). Byte streams are not there. Pipes take whatever
+ * has the methods of a `WritableStream`, also one of Node's own library.
  */
+import { type Destination, pipe, type PipeOptions, pipeRequest } from "./pipe.js";
 import { ChunkQueue, invalidState, type Strategy } from "./stream-queue.js";
 import { concatenate, globalClass, isObject, OWN } from "./values.js";
 
@@ -258,6 +259,20 @@ class ReadableStream {
     return channels.get(this)!.cancel(reason);
   }
 
+  async pipeTo(destination: Destination, options?: PipeOptions | null): Promise<void> {
+    return pipe(pipeRequest(this, destination, "destination", options));
+  }
+
+  pipeThrough<Output>(
+    pair: { readonly readable: Output; readonly writable: Destination },
+    options?: PipeOptions | null,
+  ): Output {
+    const { readable, writable } = pair;
+    if (!isObject(readable)) throw new TypeError('The "transform.readable" property must be a ReadableStream.');
+    pipe(pipeRequest(this, writable, "transform.writable", options)).catch(() => {});
+    return readable;
+  }
+
   tee(): [ReadableStream, ReadableStream] {
     const reader = this.getReader();
     const branches: ReadableStreamDefaultController[] = [];
@@ -313,7 +328,11 @@ Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
   configurable: true,
 });
 
-export const isDisturbed = (stream: ReadableStream): boolean => channels.get(stream)!.isDisturbed;
+/** Node's library answers the question for its own streams under this name. */
+const DISTURBED = Symbol.for("nodejs.stream.disturbed");
+
+export const isDisturbed = (stream: ReadableStream): boolean =>
+  channels.get(stream)?.isDisturbed ?? (stream as unknown as Record<symbol, boolean>)[DISTURBED]!;
 
 /** Every chunk of `stream`, which must be bytes. */
 export async function readBytes(stream: ReadableStream): Promise<Uint8Array<ArrayBuffer>> {

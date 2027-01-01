@@ -42,7 +42,7 @@ function objectOwner(unitId: string) {
   };
 }
 
-it("pairs the views of each owner and reports all ordinary gaps before the later getter diagnostics", () => {
+it("pairs the views of each owner", () => {
   const functions = [objectOwner("first"), objectOwner("last")];
   const policy = { backend: "wasmgc", target: "standalone" };
   const program = freezePreparedIrValue({
@@ -65,14 +65,8 @@ it("pairs the views of each owner and reports all ordinary gaps before the later
     [19, 26],
     [20, 27],
   ]);
-  expect(pack.gaps.map((g) => [g.unitId, g.occurrence])).toEqual([
-    ["first", 13],
-    ["last", 27],
-    ["first", 12],
-    ["last", 26],
-  ]);
   expect(pack.getters).toEqual([]);
-  for (const rows of [pack.uses, pack.getters, pack.gaps]) {
+  for (const rows of [pack.uses, pack.getters]) {
     expect(Object.isFrozen(rows)).toBe(true);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

@@ -34,9 +34,12 @@ type Definition = JsonWriterDefinition;
 const I32: ValType = { kind: "i32" };
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 
-/** The writer's state: the text so far, and a stack on which each open object keeps the order of its entries. */
-const OUTPUT_FIELD = Object.freeze({ data: 0, length: 1, order: 2, top: 3 } as const);
-export const createJsonOutputType = (data: TypeHandle, order: TypeHandle): TypeDef => ({
+/**
+ * The writer's state: the text so far, a stack on which each open object keeps the order of its entries, and the last
+ * prototype that turned out to give its objects no `toJSON`. No code of the program runs before the text is finished.
+ */
+const OUTPUT_FIELD = Object.freeze({ data: 0, length: 1, order: 2, top: 3, prototype: 4 } as const);
+export const createJsonOutputType = (data: TypeHandle, order: TypeHandle, object: TypeHandle): TypeDef => ({
   kind: "struct",
   name: "$JsonOutput",
   fields: [
@@ -44,6 +47,7 @@ export const createJsonOutputType = (data: TypeHandle, order: TypeHandle): TypeD
     { name: "length", type: I32, mutable: true },
     { name: "order", type: { kind: "ref", typeIdx: order }, mutable: true },
     { name: "top", type: I32, mutable: true },
+    { name: "prototype", type: { kind: "ref", typeIdx: object }, mutable: true },
   ],
 });
 
@@ -54,6 +58,7 @@ export interface JsonOutputOperands {
   /** The functions below, each by its builder's name. */
   readonly room: FuncHandle;
   readonly units: FuncHandle;
+  readonly unit: FuncHandle;
   readonly append: FuncHandle;
   readonly integer: FuncHandle;
   readonly string: FuncHandle;
@@ -106,7 +111,11 @@ export function buildJsonRoom(d: JsonOutputOperands): Definition {
   };
 }
 
-/** `(output, text, count) -> ()`: the first `count` bytes of `text`, the lowest one first, each a code unit. */
+const LONGEST_WORD = "false".length;
+/**
+ * `(output, text, count) -> ()`: the first `count` bytes of `text`, the lowest one first, each a code unit. It writes as
+ * many as the longest word has, without a loop: what follows is overwritten, or stands behind the end of the text.
+ */
 export function buildJsonUnits(d: JsonOutputOperands): Definition {
   const [out, text, count] = [0, 1, 2];
   const type = d.strings.nativeStrDataTypeIdx;
@@ -118,40 +127,56 @@ export function buildJsonUnits(d: JsonOutputOperands): Definition {
     locals,
     body: [
       get(out),
-      get(count),
+      n(LONGEST_WORD),
       call(d.room),
       set(at.data),
       ...outputField(d, out, "length"),
       set(at.length),
-      ...writeOutputField(d, out, "length", [get(at.length), get(count), { op: "i32.add" }]),
-      blockLoop<NeutralInstr>([
+      ...Array.from({ length: LONGEST_WORD }, (_, i): NeutralInstr[] => [
         get(at.data),
         get(at.length),
+        n(i),
+        { op: "i32.add" },
         get(text),
+        i64Const(BigInt(8 * i)),
+        { op: "i64.shr_u" },
         { op: "i32.wrap_i64" },
         n(0xff),
         { op: "i32.and" },
         { op: "sequence.set", type },
-        ...increment(at.length),
-        get(text),
-        i64Const(8n),
-        { op: "i64.shr_u" },
-        tee(text),
-        i64Const(0n),
-        { op: "i64.ne" },
-        { op: "br_if", depth: 0 },
-      ]),
+      ]).flat(),
+      ...writeOutputField(d, out, "length", [get(at.length), get(count), { op: "i32.add" }]),
     ],
   };
 }
 
-/** Writes the ASCII `text`, at most eight characters. */
-export const units = (d: JsonOutputOperands, out: number, text: string): NeutralInstr[] => [
-  get(out),
-  i64Const([...text].reduceRight((packed, unit) => (packed << 8n) | BigInt(unit.charCodeAt(0)), 0n)),
-  n(text.length),
-  call(d.units),
-];
+/** `(output, unit) -> ()`: one code unit. */
+export function buildJsonUnit(d: JsonOutputOperands): Definition {
+  const [out, unit] = [0, 1];
+  return {
+    locals: [],
+    body: [
+      get(out),
+      n(1),
+      call(d.room),
+      ...outputField(d, out, "length"),
+      get(unit),
+      { op: "sequence.set", type: d.strings.nativeStrDataTypeIdx },
+      ...writeOutputField(d, out, "length", [...outputField(d, out, "length"), n(1), { op: "i32.add" }]),
+    ],
+  };
+}
+
+/** Writes the ASCII `text`, at most as long as the longest word. */
+export const units = (d: JsonOutputOperands, out: number, text: string): NeutralInstr[] =>
+  text.length === 1
+    ? [get(out), n(text.charCodeAt(0)), call(d.unit)]
+    : [
+        get(out),
+        i64Const([...text].reduceRight((packed, unit) => (packed << 8n) | BigInt(unit.charCodeAt(0)), 0n)),
+        n(text.length),
+        call(d.units),
+      ];
 
 /** `(output, text) -> ()`: the string `text` as it is. */
 export function buildJsonAppend(d: JsonOutputOperands): Definition {
@@ -204,6 +229,17 @@ export function buildJsonInteger(d: JsonOutputOperands): Definition {
   return {
     locals,
     body: [
+      get(value),
+      n(10),
+      { op: "i32.lt_u" },
+      ifEmpty<NeutralInstr>([
+        get(out),
+        get(value),
+        n("0".charCodeAt(0)),
+        { op: "i32.add" },
+        call(d.unit),
+        { op: "return" },
+      ]),
       ...magnitude,
       set(at.rest),
       blockLoop<NeutralInstr>([...increment(at.size), ...dropDigit, { op: "br_if", depth: 0 }]),

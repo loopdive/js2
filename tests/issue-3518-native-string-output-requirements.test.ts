@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { censusRows } from "./helpers/census-occurrences.js";
-import { occurrenceAt, occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
+import { censusBuffers, censusRows } from "./helpers/census-occurrences.js";
+import { borrowsSameObjects, occurrenceAt, occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -180,7 +180,7 @@ function record(name: string, demands: NativeStringValueDemands, output?: Native
         inventory: demands.program.inventory,
         derivedUnits: demands.program.derivedUnits,
         owners: demands.owners.map((owner) => ({ id: owner.unitId, name: owner.programFunction.name })),
-        buffers: demands.buffers.map(({ instructions, ...coordinate }) => ({
+        buffers: censusBuffers(demands).map(({ instructions, ...coordinate }) => ({
           ...coordinate,
           length: instructions.length,
         })),
@@ -241,12 +241,12 @@ describe("native string output requirements over the complete prepared family", 
         expect(demands.owners).toHaveLength(16);
         expect(demands.buffers).toHaveLength(84);
         expect(censusRows(demands)).toHaveLength(194);
-        expect(demands.buffers.filter((row) => row.path)).toHaveLength(16);
+        expect(censusBuffers(demands).filter((row) => row.path)).toHaveLength(16);
         expect(demands.allocations).toBe(program.allocations);
-        expect(new Set(demands.buffers.map((row) => row.root.kind))).toEqual(
+        expect(new Set(censusBuffers(demands).map((row) => row.root.kind))).toEqual(
           new Set(["block", "async-plan", "async-runtime"]),
         );
-        expect(demands.buffers.some((row) => row.path)).toBe(true);
+        expect(censusBuffers(demands).some((row) => row.path)).toBe(true);
         const output = requireOutput(demands, emptyIdentity);
         record(`${gvn}-${view}-${emptyIdentity}-after`, demands, output);
         expect(output.demands).toBe(demands);
@@ -267,7 +267,7 @@ describe("native string output requirements over the complete prepared family", 
         );
         for (const use of output.uses) {
           const row = occurrenceAt(demands, use.occurrence)!;
-          const buffer = demands.buffers[row.bufferIndex]!;
+          const buffer = demands.buffers.at(row.bufferIndex)!;
           expect(row.instruction).toBe(buffer.instructions[row.instructionIndex]);
           expect(buffer.view).toBe("projection");
           expect(buffer.root.kind).not.toBe("async-plan");
@@ -421,13 +421,8 @@ describe("native string output requirements over the complete prepared family", 
 
   it("refuses copied census instructions even when their data is equal", () => {
     const data = editable();
-    const detached = {
-      ...data.demands,
-      buffers: data.demands.buffers.map((row) => ({
-        ...row,
-        instructions: row.instructions.map((instruction) => ({ ...instruction })),
-      })),
-    };
+    const detached = { ...data.demands, buffers: editable().demands.buffers };
+    expect(borrowsSameObjects(data.demands, detached)).toBe(false);
     expect(() => deriveNativeStringOutputRequirements(detached, { emptyIdentity: false })).toThrow(/detached borrowed/);
   });
 
@@ -497,7 +492,7 @@ describe("native string output requirements over the complete prepared family", 
       ["projection", data.projection.prepared.functions],
     ] as const) {
       const demands = collectNativeStringValueDemands(data.program, data.projection);
-      const buffers = demands.buffers.filter(
+      const buffers = censusBuffers(demands).filter(
         (buffer) => buffer.view === view && buffer.root.kind === "block" && !buffer.path,
       );
       let inserted = false;

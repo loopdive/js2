@@ -15,6 +15,7 @@ function checked(files, name, digest) {
 
 export function pythonStreams(archive, linesOf) {
   const files = JSON.parse(brotliDecompressSync(readFileSync(archive)).toString());
+  const os = checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546");
   const io = checked(files, "_pyio.py", "16449264684c4dbccf370e254c414b7234577097391d735a4a8bc22628f57eea");
   const pickle = checked(files, "pickle.py", "c9998751cf3b94536b4c2cffd6bb719fa1ee6027bd1bd37235d597c9ecf9f98c");
   const compat = checked(
@@ -23,9 +24,12 @@ export function pythonStreams(archive, linesOf) {
     "028d2d9845d7acac2e1ceb565aacaee64e3f8019fba96174d65eff1609b50cd0",
   );
   const reg = checked(files, "copyreg.py", "6376eb5722806396f5842997ac18add369ea9ac3ff4fcfe1460c41a088cac425");
-  // Include registration and extension APIs. The omitted reducers need UnionType
-  // and super objects, and the legacy protocol 0/1 reducer needs C type flags.
-  const copyreg = reg.slice(0, reg.indexOf("def pickle_union(")) + reg.slice(reg.indexOf("def __newobj__("));
+  // Keep the original legacy reconstructor. The staged reducer uses the
+  // evaluator's class layout in place of CPython's private C type flags.
+  const copyreg =
+    reg.slice(0, reg.indexOf("def pickle_union(")) +
+    reg.slice(reg.indexOf("def _reconstructor("), reg.indexOf("_HEAPTYPE =")) +
+    reg.slice(reg.indexOf("def __newobj__("));
   const koi8 = [
     ["r", "4d4e353aee8039bb71e2145a6e68fe1e6833a1b4250b70ee0ac5ec70bbb8c51d"],
     ["t", "9c9043814abdbe7dc39ff98f3857d5d110a84c978ad2304158d810a4e9eacef1"],
@@ -47,10 +51,9 @@ export function pythonStreams(archive, linesOf) {
     "7728580177727fa3b295478cef4777a9d2a364c5cbd809efcea352db31144f85",
   );
   // Use the ordinary (non-contextvars) implementation. The compiler supplies
-  // the source frame, with no filesystem line cache or threaded interpreter.
+  // the source frame and resolves imported files from the virtual root.
   const section = (start, end) => extract(warnings, start, end);
-  const cache = checked(files, "linecache.py", "692daec68e2a419adf46bafc0eb2f8a2fb36c482183fa1ac47e00fec440f7d7e");
-  const lineCache = cache.slice(cache.indexOf("cache = {}"), cache.indexOf("def _getline_from_code"));
+  const lineCache = checked(files, "linecache.py", "692daec68e2a419adf46bafc0eb2f8a2fb36c482183fa1ac47e00fec440f7d7e");
   const warningCode = [
     section("__all__ =", "# Normally"),
     section("filters = []", "_lock ="),
@@ -77,7 +80,7 @@ export function pythonStreams(archive, linesOf) {
   const struct = checked(files, "struct.py", "50c14e55f94957804c1e45e975fedbe8e86f7e1dbb745b150370ff681155370a");
   const quopri = checked(files, "quopri.py", "744ae69027b180e7155b8be70ea2bb264c2358f7ea4e3af986a215d4c743390f");
   // Select complete method bodies. Omit IOBase.__del__: staged objects have
-  // no finalizers. BytesIO owns no descriptor and close() remains explicit.
+  // no finalizers. Use a context manager or close() to release descriptors.
   const part = (from, to) => {
     const start = io.indexOf("\n" + from);
     const stop = io.indexOf("\n" + to, start + 1);
@@ -93,6 +96,18 @@ export function pythonStreams(archive, linesOf) {
     part("class RawIOBase(", "io.RawIOBase.register("),
     part("class BufferedIOBase(", "io.BufferedIOBase.register("),
     part("class BytesIO(", "class BufferedReader("),
+  ].join("\n");
+  const fileStreams = [
+    "import errno, stat\nfrom _thread import allocate_lock as Lock\n_setmode = None\nvalid_seek_flags = {0, 1, 2}\n",
+    part("def open(", "def _open_code_with_warning("),
+    part("class _BufferedIOMixin(", "class BytesIO("),
+    // FileIO.readall's final resize only discards unused capacity. Copy the
+    // populated prefix instead. Suspended callers may prevent the evaluator
+    // from proving that all temporary readinto views have expired.
+    part("class BufferedReader(", "class TextIOBase(").replace(
+      "        result.resize(bytes_read)\n        return bytes(result)",
+      "        return bytes(memoryview(result)[:bytes_read])",
+    ),
   ].join("\n");
   const textStreams = [
     "import codecs, os, sys\n",
@@ -119,6 +134,7 @@ export function pythonStreams(archive, linesOf) {
     "collections/__init__.py",
     "dbd563752a57c6633b7566b1e9c95bc8ea81df1a1d213b23f61c5335424e5af5",
   );
+  const functools = checked(files, "functools.py", "9db56d38172c4c9e689b21cc58c8538008b09d86b682faf4dd193b529cdd79d5");
   const contexts = checked(files, "contextlib.py", "c1e0d67b2007de11ae93cd36cf6faf38d9ab32656a832d592a49325eec579f96");
   const inspect = checked(files, "inspect.py", "9e9793a663928e98cb7b5e300a6fd7a747bb977641eec94c22a6074009aa6c46");
   function extract(text, start, end) {
@@ -165,6 +181,9 @@ export function pythonStreams(archive, linesOf) {
       source("AST_NODES", astNodes()),
       source("AST", checked(files, "ast.py", "5ea9a796353544bea0d706153516f04ef3d92be305d15a73238403837d77e34c")),
     ),
+    socket: generated(
+      source("SOCKET", checked(files, "socket.py", "873ff8912562c0375e75a7301024e61e878eef101b566dc0f3b6644c81874c8e")),
+    ),
     processes: generated(
       source("LOCALE", checked(files, "locale.py", "4a33108f9a3bbb8bc7a3923df0dfd7e7e13a89840e01d26e6460e4e3c173de18")),
       source(
@@ -177,14 +196,8 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     platform: generated(
-      source(
-        "FS_CODEC",
-        extract(
-          checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546"),
-          "def _fscodec():",
-          "# Supply spawn*()",
-        ),
-      ),
+      source("EXPORTS_LIST", extract(os, "def _get_exports_list(", "# Any new dependencies")),
+      source("FS_CODEC", extract(os, "def _fscodec():", "# Supply spawn*()")),
       source(
         "CLASS_HELPERS",
         extract(
@@ -202,12 +215,18 @@ export function pythonStreams(archive, linesOf) {
         checked(
           files,
           "_sysconfigdata__wasi_wasm32-wasi.py",
-          "11969e0657c0ecfe0bdfe15f525a6466092babe5ee89187bd56a25142d9d5e3b",
+          "ee553de8f5b8e735a4fae2cbf7ca7ab9c327e17ba7fe93073bd9d1c09e274721",
         ),
       ),
       source(
         "IMPORTLIB",
         checked(files, "importlib/__init__.py", "72b07de4133a7e39b2f6a7920465669aa04626f217e800779587bc0713fe002e"),
+      ),
+    ),
+    ipaddress: generated(
+      source(
+        "IPADDRESS",
+        checked(files, "ipaddress.py", "4cba28ab40dc34c685950535cf9adf6251bee5b63c82eed1f315d93853d4eaca"),
       ),
     ),
     imports: generated(
@@ -283,15 +302,22 @@ export function pythonStreams(archive, linesOf) {
         checked(files, "dataclasses.py", "2dedf70270f45c6a909ae1eac734fcf3ae3f2764bb71a330f4825aca3a79784b"),
       ),
     ),
-    introspection: generated(
+    opcode: generated(
       source(
-        "ORDERING",
-        extract(
-          checked(files, "functools.py", "9db56d38172c4c9e689b21cc58c8538008b09d86b682faf4dd193b529cdd79d5"),
-          "def _gt_from_lt(",
-          "try:",
-        ),
+        "OPCODE_METADATA",
+        checked(files, "_opcode_metadata.py", "d9badc5ab19a66415e230bf8f4299491b2207d584981a92b6e7c447cfa1aeac3"),
       ),
+      source(
+        "OPCODE_PY",
+        checked(files, "opcode.py", "1036d90c917bb27c540ac3205d22896ee747214df1f2682458ab915758e4fdf2"),
+      ),
+    ),
+    dis: generated(
+      source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
+    ),
+    introspection: generated(
+      source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
+      source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
       source(
         "SIGNAL_PY",
         checked(files, "signal.py", "0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a"),
@@ -416,6 +442,7 @@ export function pythonStreams(archive, linesOf) {
       source("COMPAT_PICKLE", compat),
       source("COPYREG", copyreg),
     ),
+    files: generated(source("FILE_IO", fileStreams)),
     text: generated(source("TEXT_IO", textStreams)),
   };
 }

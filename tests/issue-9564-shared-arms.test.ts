@@ -215,6 +215,22 @@ it("keeps a child that a place outside the arm holds too, when it uses the arm's
   expect(share(program(...bodies)).functions).toHaveLength(3);
 });
 
+it("keeps a local written only by a nested tee when the caller reads it later", () => {
+  const write: Code = [constant(42), { op: "local.tee", index: 2 }];
+  const arm: Code = [...work(3), get(0), choice(write, write)];
+  const outside = twice(arm, [{ op: "drop" }, get(2)]);
+  const inside = twice(arm);
+  const before = program(...outside, ...inside);
+  const after = share(before);
+  expect(after.functions).toHaveLength(before.functions.length + 1);
+  expect(after.functions.slice(1, 3)).toEqual(before.functions.slice(1, 3));
+  for (const backend of ["wasmgc", "linear"] as const) {
+    const result = answers(after, backend);
+    expect(result).toEqual(answers(before, backend));
+    expect(result.slice(0, 3)).toEqual([42, 0, 0]);
+  }
+});
+
 it("gives the call the place of the code it replaces, and the shared code none", () => {
   const bodies = twice(LONG);
   for (const [at, body] of bodies.entries()) {

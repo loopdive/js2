@@ -9,6 +9,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { decidedTest, typeTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
+import { staticMethod } from "./instances.js";
 import { LambdaCompileError, PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
 import { FUNCTOOLS_MODULE, isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
@@ -193,11 +194,13 @@ function functionNamed(body: PythonBody, value: ExpressionOf<"name">): Constant 
   return { kind: "function", module, name };
 }
 
-/** The function that `math.sqrt` or `str.lower` is. */
+/** The function that `math.sqrt`, `str.lower` or a static method is. */
 function functionInside(body: PythonBody, value: Expression): Constant | undefined {
   if (value.kind !== "attribute") return undefined;
   const found = body.libraryNamed(value.object)?.offered(value.name);
   if (found) return { kind: "function", module: found.module, name: found.definition.name };
+  const method = staticMethod(body, value);
+  if (method) return { kind: "function", ...method };
   if (value.object.kind !== "name" || value.object.name !== "str") return undefined;
   if (body.isVariable("str") || body.module.isOwnFunction("str")) return undefined;
   const module = body.module.library(TEXTS_MODULE)!;

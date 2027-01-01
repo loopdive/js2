@@ -24,6 +24,7 @@ import {
 
 export function intrinsicType(run: Evaluator, name: string): Builtin {
   return {
+    intrinsicType: true,
     kind: "builtin",
     name,
     call: ({ values, keywords }, at) => {
@@ -97,7 +98,8 @@ export function changeSpecial(
   value: Value | undefined,
   at: Node,
 ): boolean {
-  if (name === "tb_next" && object.kind === "instance" && object.type === suspensionType(run, "traceback")) {
+  if (name.startsWith("tb_") && object.kind === "instance" && object.type === suspensionType(run, "traceback")) {
+    if (name !== "tb_next") return raise("AttributeError", "readonly attribute", at);
     setNext(run, object, value, at);
     return true;
   }

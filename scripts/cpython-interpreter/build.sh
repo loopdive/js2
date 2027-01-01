@@ -6,6 +6,11 @@ if [[ $# != 1 && ( $# != 2 || ( $mode != --test-modules && $mode != --threads ) 
   echo "Usage: build.sh <work folder> [--test-modules | --threads]" >&2
   exit 2
 fi
+write_bytecode=${JS2_PYTHON_WRITE_BYTECODE-0}
+if [[ $write_bytecode != 0 && $write_bytecode != 1 ]]; then
+  echo "JS2_PYTHON_WRITE_BYTECODE must be 0 or 1" >&2
+  exit 2
+fi
 PYTHON=3.14.6
 SDK=29
 ZLIB=1.3.1
@@ -135,10 +140,17 @@ fi
 if ! $threads && ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
   printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
 fi
-# CPython's os.pipe uses the guest descriptor table in files.c, including in cached builds.
-if ! grep -q '^#define HAVE_PIPE 1$' "$build/pyconfig.h"; then
-  printf '#define HAVE_PIPE 1\n#ifdef __cplusplus\nextern "C"\n#endif\nint pipe(int [2]);\n' >>"$build/pyconfig.h"
-fi
+# Add the declarations missing from wasi-libc in fresh and cached builds.
+guest_function() {
+  if ! grep -Fqx "#define HAVE_$1 1" "$build/pyconfig.h"; then
+    printf '#define HAVE_%s 1\n#ifdef __cplusplus\nextern "C"\n#endif\n%s\n' "$1" "$2" >>"$build/pyconfig.h"
+  fi
+}
+guest_function PIPE 'int pipe(int [2]);'
+guest_function WORKING_TZSET 'void tzset(void);'
+guest_function PIPE2 'int pipe2(int [2], int);'
+guest_function MKFIFO 'int mkfifo(const char *, unsigned);'
+guest_function MKFIFOAT 'int mkfifoat(int, const char *, unsigned);'
 # Preview 1 has socket types but no resolver header. Use the same SDK's
 # declarations with the conventional h_errno accessor for guest extensions.
 install_header() {
@@ -157,10 +169,15 @@ pyconfig_line() {
   grep -Fqx "$1" "$build/pyconfig.h" || printf '%s\n' "$1" >>"$build/pyconfig.h"
 }
 pyconfig_line '#include "copy-range.h"'
+install_header "$here/grp.h" "$build/grp.h"
+install_header "$here/xattr.h" "$build/sys/xattr.h"
+pyconfig_line '#define USE_XATTRS 1'
+pyconfig_line '#include "sys/xattr.h"'
 # CPython disables vector I/O and fdopendir for older WASI hosts. Our guest
 # handles every iovec, and SDK 29 uses our fd_readdir for directory handles.
 for feature in READV WRITEV PREADV PWRITEV FDOPENDIR COPY_FILE_RANGE \
                SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
+               SYS_XATTR_H GRP_H GETGRENT GETGRGID GETGID GETEGID \
                NETDB_H ADDRINFO GETADDRINFO GETNAMEINFO GAI_STRERROR GETHOSTBYNAME GETHOSTBYADDR; do
   pyconfig_line "#define HAVE_${feature} 1"
 done
@@ -177,7 +194,9 @@ compile_as() { # <object name prefix> <source files> -- <options>
   for file in "${files[@]}"; do $clang -Oz -DNDEBUG "$@" -c "$file" -o "$compiled/$prefix$(basename "$file" .c).o"; done
 }
 compile() { compile_as "" "$@"; }
-python=(-I"$source/Include" -I"$source/Include/internal" -I"$build" -DPy_BUILD_CORE_BUILTIN)
+source "$here/tzcode.sh"
+python=(-I"$source/Include" -I"$source/Include/internal" -I"$build" -DPy_BUILD_CORE_BUILTIN
+        "-DJS2_WRITE_BYTECODE=$write_bytecode")
 # The upstream WASI configuration omits the standard subinterpreter modules.
 compile "$source"/Modules/{_interpreters,_interpqueues,_interpchannels}module.c -- "${python[@]}"
 # CPython's original UUID binding with the WASI clock and entropy adapter.
@@ -277,15 +296,16 @@ ctypes="$source/Modules/_ctypes"
 awk '/^    cc = FFI_DEFAULT_ABI;/ {print "    flags |= FUNCFLAG_PYTHONAPI;"; n++} {print} END {exit n != 1}' \
   "$ctypes/callproc.c" >"$stage/callproc.c"
 ffi=(-I"$types" -I"$work/libffi/include" -I"$ctypes" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
-compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.c "$stage/callproc.c" \
+compile "$work/libffi/src/types.c" "$here/ctypes-conversions.c" "$ctypes"/{callbacks,cfield,stgdict}.c "$stage/callproc.c" \
   "$here"/{ffi-closures,foreign-calls}.c -- "${python[@]}" "${ffi[@]}"
 # Use the SDK's declarations. mappings.c supplies the operations on guest files.
 # Defer truncation until the guest has reserved the resized view. Only this module
 # performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
 compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
 compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
-compile "$here/program.c" -- "${python[@]}" -Wall
-compile "$here"/{blocks,copy-range,datagrams,files,loopback,modes,paths,pipes,resolver,rust-calls,sockets,storage,streams,system,tree}.c -- "${python[@]}" -Wall
+source "$here/file-control.sh"
+compile "$source/Modules/grpmodule.c" -- "${python[@]}"
+compile "$here"/{blocks,copy-range,datagrams,file-control,files,groups,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,streams,system,tree,xattr}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -310,9 +330,10 @@ compile "$here/symbols.c" -- -I"$stage" -Wall
 c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
   cat "$stage/api.txt"
+  echo tzset
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
   nm --defined-only "$compiled"/{files,rust-calls,sockets,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
-  nm --defined-only "$compiled"/{copy-range,datagrams,loopback,resolver,sockets}.o |
+  nm --defined-only "$compiled"/{copy-range,datagrams,loopback,resolver,sockets,xattr}.o |
     awk '$2 == "T" && $3 !~ /^(js2_|__wasi_|wasi_snapshot)/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
@@ -332,6 +353,6 @@ $clang "${reactor[@]}" "$compiled"/*.o "$xz/src/liblzma/.libs/liblzma.a" "$build
 
 if [[ -n $mode ]]; then source "$here/test-modules.sh"; fi
 if [[ $mode != --test-modules ]]; then
-  node "$here/library.mjs" "$source/Lib" "$out/interpreter-library.json.br" "$build"
+  node "$here/library.mjs" "$source/Lib" "$out/interpreter-library.json.br" "$build" "$stage/zic"
 fi
 ls -l "$out"/interpreter*

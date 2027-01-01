@@ -50,7 +50,7 @@ export function objectLookupFixture(offset = false, utf8 = false, withControlled
     literals: KEY_TEXTS.map((value) => ({ value, encoding: "wtf16" as const })),
   });
   const flatten = reserveNativeStringFlattenResources(tx, "flatten", strings);
-  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten, true);
+  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten);
   const symbols = reserveNativeSymbolCarrierResources(tx, "symbols", strings);
   const layoutRequirements = { key: "objects" },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
