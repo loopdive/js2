@@ -41,25 +41,36 @@ only as a guess that it checks; #9019 dropped the option to believe them.
 ## Implementation Plan
 
 - `tests/dogfood/own-tests/types.mjs` finds the definitions as TypeScript does: those in the package, otherwise
-  `@types/<name>`, pinned in `package.json`. All 53 popular packages have some. A test that imports one file of a package gets
-  the definitions of that file.
+  `@types/<name>`, pinned in `package.json`. All 53 popular packages have some. A test file that imports one file of its
+  package by a relative path gets the definitions of that file.
 - It describes each exported function as data. The test files then import a module that hands on the package with its
-  functions wrapped (`frameworks/returns.js`). A call whose arguments fit a signature has to return what that signature says.
-- Each function is one more test, after all others. Node decides whether it counts, as for the original tests: one
-  that no test calls, or whose definitions are wrong, does not.
-- `run.mjs --types` switches this on. Its report is `own-tests-<name>.types.standalone.json`. It is not the package's score: the
-  wrapped functions are other objects, so a few original tests that compare functions fail in Node.
+  functions wrapped (`frameworks/returns.js`). A call whose arguments fit a signature has to return what the first such
+  signature says.
+- The checks run after all tests and report apart from them (`types` in the report), merged over all programs that a package is
+  split into. Node decides whether a function counts: one that no test calls, or whose definitions are wrong, does not.
+  Neither does one whose return type is `void`, `any` or `unknown`.
+- `run.mjs --types` switches this on and writes `own-tests-<name>.types.standalone.json`. That is not the package's
+  score: the wrapped functions are other objects, so a few original tests that compare functions fail in Node.
 
 Reused: the registry, the runner and its reports of #11027.
 
-Not covered: methods of classes and of exported objects, constructors, and values inside promises. Descriptions go two
-levels into objects, and one level where that gives more than 500,000 characters (`@babel/types`).
+Not covered:
+
+- methods of classes and of exported objects, constructors, values inside promises and maps, index signatures;
+- objects more than two levels deep, or one level where two give more than 500,000 characters (`@babel/types`);
+  unions of more than 30 types;
+- imports of `name/file`, and imports in helper files of the tests;
+- a package with a CommonJS and an ES module build: an import by its name gets the one that `main` names.
 
 ## Result
 
-In Node (2027-01-01, 42 packages): 131 functions of 27 packages return what their definitions say. Five do not:
-`ms("☃")` gives `undefined` where a number is declared, and four functions of semver return a `SemVer` without the
-declared method `inspect`.
+In Node (2027-01-01, 42 packages): 118 functions of 25 packages return what their definitions say, and the tests do not call
+102 more as declared. Six do not fit: `ms("☃")` gives `undefined` where a number is declared, four functions of semver
+return a `SemVer` without the declared method `inspect`, and `createWebSocketStream` of ws (cause not looked into).
 
-Compiled by js2 (standalone WasmGC), original tests and checks together: path-key 2 of 2, escape-string-regexp 4 of 4,
-glob-parent 20 of 20.
+Compiled by js2 (standalone WasmGC), all original tests and all checks pass for path-key (1 and 1),
+escape-string-regexp (3 and 1), glob-parent (19 and 1) and mime-types (47 and 4).
+
+Review by an agent with fresh context: eight findings. Six are fixed: double counting over split programs, lenient checks of
+built-in classes, tuples, `true` and overloads, functions whose type says nothing, and functions on a callable CommonJS
+module. Two are limits stated above.

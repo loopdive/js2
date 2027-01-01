@@ -9,8 +9,8 @@ import ts from "typescript";
 import { cacheRoot } from "../popular/setup.mjs";
 import { SPECIFIER, testDependencies } from "./checkout.mjs";
 
-/** How the name of each test begins that checks a function's return values. */
-export const RETURNS = "returns as declared: ";
+/** The checks count as tests of this file, and not as the package's own. */
+export const TYPES_FILE = "type definitions";
 
 const OPTIONS = {
   module: ts.ModuleKind.ESNext,
@@ -20,7 +20,7 @@ const OPTIONS = {
   noEmit: true,
   types: [],
 };
-/** How deep the descriptions go into objects, and with too large ones how deep instead. Deeper values may be anything. */
+/** How deep the descriptions go into objects, and with too large ones how deep instead. Deeper objects may hold anything. */
 const DEPTHS = [2, 1];
 const TOO_LARGE = 500_000;
 /** One of more types than this may be anything: the nodes of a syntax tree say too little for their size. */
@@ -49,29 +49,40 @@ const NAMES = [
 
 function describer(program, source, allDepth) {
   const checker = program.getTypeChecker();
-  const isBuiltIn = ({ declarations = [] }) =>
+  const isBuiltIn = ({ declarations = [] } = {}) =>
     declarations.some((declaration) => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
   const typeOf = (symbol) => checker.getTypeOfSymbolAtLocation(symbol, source);
 
-  function describe(type, depth) {
+  function describe(declared, depth) {
+    const type = checker.getBaseConstraintOfType(declared) ?? declared;
     if (type.isUnion() && type.types.length > MANY) return null;
     if (type.isUnion()) return either(type.types.map((part) => describe(part, depth)));
     if (type.isStringLiteral() || type.isNumberLiteral()) return { is: type.value };
+    if (type.flags & ts.TypeFlags.BooleanLiteral) return { is: type.intrinsicName === "true" };
     if (type.flags & ts.TypeFlags.Null) return { is: null };
     for (const [flag, name] of NAMES) if (type.flags & flag) return name;
-    if (type.isIntersection()) return { allOf: type.types.map((part) => describe(part, depth)) };
-    if (!(type.flags & ts.TypeFlags.Object) || depth === 0) return null;
-    if (checker.isTupleType(type))
-      return {
-        tuple: type.target.hasRestElement
-          ? []
-          : checker.getTypeArguments(type).map((part) => describe(part, depth - 1)),
-      };
-    if (checker.isArrayType(type)) return { array: describe(checker.getTypeArguments(type)[0], depth - 1) };
+    if (type.isIntersection()) return all(type.types.map((part) => describe(part, depth)));
+    return type.flags & ts.TypeFlags.Object ? describeObject(type, depth) : null;
+  }
+
+  function describeObject(type, depth) {
     if (type.getCallSignatures().length > 0) return "function";
+    const { symbol } = type;
+    const describeInside = (part) => describe(part, depth - 1);
+    if (checker.isTupleType(type) && depth > 0) {
+      const { fixedLength, minLength, hasRestElement } = type.target;
+      const parts = checker.getTypeArguments(type).slice(0, fixedLength);
+      return { tuple: parts.map(describeInside), least: minLength, most: hasRestElement ? null : fixedLength };
+    }
+    if (checker.isTupleType(type) || checker.isArrayType(type))
+      return { array: depth > 0 ? describeInside(checker.getTypeArguments(type)[0]) : null };
+    // A class of the language, such as Map: its instances say so themselves.
+    if (symbol && symbol.flags & ts.SymbolFlags.Variable && isBuiltIn(symbol) && symbol.name !== "Object")
+      return { instanceOf: symbol.name.endsWith("Error") ? "Error" : symbol.name };
+    if (depth === 0) return { properties: {}, optional: [] };
     const members = type.getProperties().filter((member) => !member.name.startsWith("__") && !isBuiltIn(member));
     return {
-      properties: Object.fromEntries(members.map((member) => [member.name, describe(typeOf(member), depth - 1)])),
+      properties: Object.fromEntries(members.map((member) => [member.name, describeInside(typeOf(member))])),
       optional: members.filter((member) => member.flags & ts.SymbolFlags.Optional).map((member) => member.name),
     };
   }
@@ -93,14 +104,22 @@ function describer(program, source, allDepth) {
   }
   return (symbol) => {
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    return target.flags & ts.SymbolFlags.Value ? typeOf(target).getCallSignatures().map(signature) : [];
+    const signatures = target.flags & ts.SymbolFlags.Value ? typeOf(target).getCallSignatures().map(signature) : [];
+    // Where any value will do, there is nothing to check.
+    return signatures.some(({ returns }) => returns !== null) ? signatures : [];
   };
 }
 
 /** A part that may be anything makes the whole anything. */
 const either = (parts) => (parts.includes(null) ? null : { oneOf: parts });
 
-/** What each exported function takes and returns. `""` is the module itself, where it is a function. */
+/** A string with a brand, `string & { brand: true }`, is a string: the brand exists only in the types. */
+function all(parts) {
+  const primitives = parts.filter((part) => typeof part === "string" && part !== "function");
+  return { allOf: primitives.length > 0 ? primitives : parts };
+}
+
+/** What each exported function takes and returns, if that says anything. `""` is the module itself, where it is a function. */
 export function signaturesOf(file) {
   const program = ts.createProgram([file], OPTIONS);
   const checker = program.getTypeChecker();
@@ -155,33 +174,27 @@ const pathFrom = (directory, file) =>
 /** A module that stands for another and has its functions checked. */
 function typedModule({ specifier, label, signatures, isRequired }) {
   const path = JSON.stringify(specifier);
-  const wrapped = (name, value) =>
-    `returns(${JSON.stringify([label, name].filter(Boolean).join(" "))}, ${value}, ${JSON.stringify(signatures[name])})`;
-  const names = Object.keys(signatures).filter((name) => /^[\w$]+$/.test(name));
-  if (isRequired) {
-    const functions = names
-      .filter((name) => name !== "default")
-      .map((name) => `${name}: ${wrapped(name, `real.${name}`)}`);
-    return `const { returns } = require("../returns.js");
-const real = require(${path});
-module.exports = typeof real === "function" ? ${signatures[""] ? wrapped("", "real") : "real"} : { ...real, ${functions.join(", ")} };
+  if (isRequired)
+    return `const { checkedModule } = require("../returns.js");
+module.exports = checkedModule(${JSON.stringify(label)}, require(${path}), ${JSON.stringify(signatures)});
 `;
-  }
-  const functions = names
-    .filter((name) => name !== "default")
-    .map((name) => `const checked_${name} = ${wrapped(name, `real.${name}`)};\nexport { checked_${name} as ${name} };`);
+  const checked = (name, value) =>
+    `returns(${JSON.stringify(`${label} ${name}`.trim())}, ${value}, ${JSON.stringify(signatures[name])})`;
+  const functions = Object.keys(signatures)
+    .filter((name) => /^[\w$]+$/.test(name) && name !== "default")
+    .map((name) => `const checked_${name} = ${checked(name, `real.${name}`)};\nexport { checked_${name} as ${name} };`);
   const first = signatures.default ? "default" : "";
   return `import { returns } from "../returns.js";
 import * as real from ${path};
 export * from ${path};
 ${functions.join("\n")}
-export default ${signatures[first] ? wrapped(first, "real.default") : "real.default"};
+export default ${signatures[first] ? checked(first, "real.default") : "real.default"};
 `;
 }
 
-/** Makes the test files import checked modules. Answers whose definitions these are and how many functions they have. */
+/** Makes the test files import checked modules. Answers whose definitions these are and for how many files. */
 export function checkReturns({ root, base, name, testFiles }, definitions) {
-  if (!definitions) return { from: null, functions: 0, files: 0 };
+  if (!definitions) return { from: null, files: 0 };
   const entries = entryFiles(base);
   const directory = join(root, ".own-tests/typed");
   mkdirSync(directory, { recursive: true });
@@ -213,8 +226,6 @@ export function checkReturns({ root, base, name, testFiles }, definitions) {
     });
     if (rewritten !== source) writeFileSync(path, rewritten);
   }
-  const checked = [...signatures.values()]
-    .map((functions) => Object.keys(functions).length)
-    .filter((count) => count > 0);
-  return { from: definitions.from, functions: checked.reduce((sum, count) => sum + count, 0), files: checked.length };
+  const files = [...signatures.values()].filter((functions) => Object.keys(functions).length > 0).length;
+  return { from: definitions.from, files };
 }

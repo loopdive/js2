@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { compileProjectInWorker, summarizeUpstreamRuns, writeUpstreamReport } from "../upstream-suite-runner.mjs";
 import { announcementOf, setupOwnTests } from "./checkout.mjs";
 import { FILE_END, REGISTRY_EXPORTS, REGISTRY_IN_NODE_SOURCE, REGISTRY_SOURCE } from "./registry.mjs";
-import { RETURNS, checkReturns, definitionsOf } from "./types.mjs";
+import { TYPES_FILE, checkReturns, definitionsOf } from "./types.mjs";
 
 const PINS = JSON.parse(readFileSync(join(import.meta.dirname, "packages.json"), "utf8"));
 export const hasOwnTests = (name) => Object.hasOwn(PINS, name);
@@ -26,6 +26,9 @@ const COMPILE_LIMIT_MS = 600_000;
 /** Since this process began: a package has its own in CI, which gives it 350 minutes for everything. */
 const TOTAL_LIMIT_MS = 9_000_000;
 const NO_RESULT = { count: 0, names: [], statuses: [], errors: [] };
+
+/** As `returns.js` says it. */
+const UNCALLED = "no test calls it as its definition says";
 
 const LATE = "the time for this package was over";
 const OUT_OF_TIME = { failure: LATE, result: { ...NO_RESULT, fatal: LATE, compile: null, wasm: null } };
@@ -49,7 +52,7 @@ for (const name of Object.keys(all)) if (name.startsWith("test")) register(name,
 /** The last test of each program has to fail. Where it passes, the results of the program say nothing. */
 const CANARY = "a test that has to fail";
 const canary = (previous, typed) => `${previous ? `import ${JSON.stringify(`../${previous}`)};\n` : ""}
-${typed ? `import { registerReturns } from "./returns.js";\nregisterReturns(${JSON.stringify(RETURNS)});` : ""}
+${typed ? `import { registerReturns } from "./returns.js";\nregisterReturns(${JSON.stringify(TYPES_FILE)});` : ""}
 import { beginFile, register } from "./registry.ts";
 import { check, same } from "./checks.js";
 beginFile(${JSON.stringify(CANARY)});
@@ -112,6 +115,23 @@ export function resultOfFile(result, file) {
     statuses: at.map((index) => result.statuses[index]),
     errors: at.map((index) => result.errors?.[index] ?? ""),
   };
+}
+
+/**
+ * What the checks of `returns.js` say of each function over all programs: "fits" where one program calls it and none
+ * gets a wrong value, otherwise the first complaint about a value, or that no test calls it.
+ */
+function functionsThatFit(results) {
+  const all = new Map();
+  for (const result of new Set(results)) {
+    const { names, statuses, errors } = resultOfFile(result, TYPES_FILE);
+    names.forEach((name, index) => {
+      const outcome = statuses[index] === true ? "fits" : errors[index] || "failed";
+      const before = all.get(name) ?? UNCALLED;
+      if (before === UNCALLED || (before === "fits" && outcome !== UNCALLED)) all.set(name, outcome);
+    });
+  }
+  return all;
 }
 
 function failureOf({ compile, wasm }) {
@@ -206,11 +226,15 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
   });
   report.extraction.deferredFiles = Object.fromEntries(deferred);
   if (types) {
-    const checks = report.results.tests.filter((test) => test.name.startsWith(RETURNS));
-    const count = (...statuses) => checks.filter((test) => statuses.includes(test.status)).length;
-    report.types = { ...types, passed: count("passed"), total: checks.length - count("harness-incompatible") };
-    const passed = nativeOnly ? "" : `${report.types.passed} of `;
-    log(`return values as ${types.from} declares them: ${passed}${report.types.total} functions that count`);
+    const inNode = functionsThatFit(native.map(({ outcome }) => outcome.result));
+    const inWasm = functionsThatFit(compiled.flatMap(({ outcome }) => outcome.result.wasm ?? []));
+    const functions = [...inNode].map(([of, node]) => ({ of, node, wasm: inWasm.get(of) ?? null }));
+    const counting = functions.filter(({ node }) => node === "fits");
+    const passed = counting.filter(({ wasm }) => wasm === "fits").length;
+    report.types = { ...types, passed, total: counting.length, functions };
+    log(
+      `return values as ${types.from} declares them: ${nativeOnly ? "" : `${passed} of `}${counting.length} functions`,
+    );
   }
   const path = join(
     dirname(import.meta.dirname),
