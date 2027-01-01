@@ -252,6 +252,10 @@ int_info = int_info()
 export const STANDARD: StagedLibrary = {
   modules: new Map([
     ["builtins", EXCEPTIONS],
+    [
+      "_statistics",
+      '"""Accelerators for the statistics module."""\nfrom _staged import statistics_normal as _bind\n_normal_dist_inv_cdf = _bind()\ndel _bind\n',
+    ],
     ["sys", SYS],
     ["select", SELECT],
     ["_weakrefset", WEAK_SET],

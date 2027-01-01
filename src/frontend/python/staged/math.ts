@@ -2,6 +2,17 @@
 /** Python's `math` for evaluated programs: calculated now where the numbers are known, else by the typed frontend's. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { requireIndex } from "./indices.js";
+import {
+  nextAfter,
+  mathArguments,
+  decompose,
+  quantile,
+  reduceMath,
+  type Reduction,
+  special,
+} from "./standard/math-reductions.js";
+import { floatText } from "./numeric-text.js";
 import { asFloat } from "./wide-integers.js";
 import { toInteger } from "./arithmetic.js";
 import { numericMethod } from "./number-conversions.js";
@@ -12,7 +23,7 @@ import { membersOf } from "./iteration.js";
 import { operated } from "./operators.js";
 import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { bool, float, int, isNumber, isConstant, type ScalarType, type Value } from "./values.js";
+import { bool, float, int, isNumber, isConstant, typeName, type ScalarType, type Value } from "./values.js";
 
 /** `now`: the result for known numbers. */
 const calculation = (
@@ -40,9 +51,12 @@ const real = (
   compute: (value: number) => number,
   holds: (value: number) => boolean = Number.isFinite,
   most: 1 | 2 = 1,
+  expected?: string,
 ): Signature<Call> =>
   calculation(name, "float", [1, most] as const, (values, at) => {
-    if (!values.every((value) => holds(value) || Number.isNaN(value))) return raise("ValueError", DOMAIN, at);
+    for (const value of values)
+      if (!holds(value) && !Number.isNaN(value))
+        return raise("ValueError", expected ? "expected " + expected + ", got " + floatText(value) : DOMAIN, at);
     const [result, by] = values.map(compute);
     if (values.every(Number.isFinite) && !Number.isFinite(result))
       return raise("OverflowError", "math range error", at);
@@ -59,7 +73,7 @@ function argument(run: Evaluator, v: Value, at: Node) {
   const x = numericMethod(run, v, "__float__", at) ?? numericMethod(run, v, "__index__", at) ?? v;
   if (x.kind === "wide") return asFloat(x.value, at);
   if (isNumber(x)) return x;
-  return raise("TypeError", "must be real number", at);
+  return raise("TypeError", "must be real number, not " + typeName(v), at);
 }
 
 // Scale towards the desired binade in exact powers of two. Only the last multiplication may round.
@@ -78,12 +92,80 @@ function ldexp(x: number, n: number, at: Node): Value {
   return Number.isFinite(y) ? float(y) : raise("OverflowError", "math range error", at);
 }
 
+const unit = (value: number) => Math.abs(value) <= 1;
+const anyReal = () => true;
+const gammaDomain = (value: number) => value > 0 || (!Number.isInteger(value) && value !== -Infinity);
+const gammaInput = "a noninteger or positive integer";
+const unitInput = "a number in range from -1 up to 1";
+
+function reduction(name: Reduction): Signature<Call> {
+  return takes(name === "hypot" ? [0, Infinity] : name === "fsum" ? 1 : 2, (run, args, at) => {
+    const values = name === "hypot" ? args.map((v) => argument(run, v, at)) : args;
+    if (name === "hypot" && values.every(isNumber) && values.some((v) => v.kind === "dynamic"))
+      return calledLater(run.residual, "float", name, values, "math");
+    return reduceMath(run, name, values, at, (v) => knownReal(run, v, at));
+  });
+}
+
+export function normalQuantile(run: Evaluator): Value {
+  const name = "_normal_dist_inv_cdf";
+  const signature = takes(3, undefined);
+  return {
+    kind: "builtin",
+    name,
+    self: run.modules.get("_statistics"),
+    call(args, at) {
+      mathArguments(name, signature, args, at);
+      const values = args.values.map((v) => knownReal(run, v, at));
+      return quantile(values[0]!, values[1]!, values[2]!, at);
+    },
+  };
+}
+
+function knownReal(run: Evaluator, v: Value, at: Node): number {
+  const x = argument(run, v, at);
+  if (x.kind === "dynamic") return refuse("math function needs a known number", at);
+  return Number(x.value);
+}
+
 const MATH: Readonly<Record<string, Signature<Call>>> = {
-  acos: real("acos", Math.acos, (value) => Math.abs(value) <= 1),
+  nextafter: takes(
+    2,
+    (run, [a, b], at, keywords) => {
+      const x = knownReal(run, a!, at),
+        y = knownReal(run, b!, at);
+      const steps = keywords.get("steps");
+      if (!steps || steps.kind === "none") return nextAfter(x, y, undefined, at);
+      const index = requireIndex(run, steps, at);
+      if (index.kind === "dynamic") return refuse("math.nextafter needs a known step count", at);
+      return nextAfter(x, y, BigInt(index.value), at);
+    },
+    "steps",
+  ),
+  frexp: takes(1, (run, [x], at) => decompose(knownReal(run, x!, at))),
+  ulp: real("ulp", special("ulp"), anyReal),
+  acos: real("acos", Math.acos, unit, 1, unitInput),
+  asin: real("asin", Math.asin, unit, 1, unitInput),
+  atan: real("atan", Math.atan, anyReal),
+  atan2: calculation("atan2", "float", 2, ([y, x]) => float(Math.atan2(y!, x!))),
+  acosh: real("acosh", Math.acosh, (x) => x >= 1),
+  asinh: real("asinh", Math.asinh, anyReal),
+  atanh: real("atanh", Math.atanh, (x) => Math.abs(x) < 1),
+  cosh: real("cosh", Math.cosh, anyReal),
+  sinh: real("sinh", Math.sinh, anyReal),
+  tanh: real("tanh", Math.tanh, anyReal),
+  tan: real("tan", Math.tan, Number.isFinite, 1, "a finite input"),
+  erf: real("erf", special("erf"), anyReal),
+  erfc: real("erfc", special("erfc"), anyReal),
+  gamma: real("gamma", special("gamma"), gammaDomain, 1, gammaInput),
+  hypot: reduction("hypot"),
+  dist: reduction("dist"),
+  fsum: reduction("fsum"),
+  sumprod: reduction("sumprod"),
   ceil: whole("ceil", Math.ceil),
   cos: real("cos", Math.cos),
-  exp: real("exp", Math.exp, () => true),
-  fabs: real("fabs", Math.abs, () => true),
+  exp: real("exp", Math.exp, anyReal),
+  fabs: real("fabs", Math.abs, anyReal),
   floor: whole("floor", Math.floor),
   isfinite: calculation("isfinite", "bool", 1, ([value]) => bool(Number.isFinite(value))),
   isnan: calculation("isnan", "bool", 1, ([x]) => bool(Number.isNaN(x))),
@@ -99,14 +181,12 @@ const MATH: Readonly<Record<string, Signature<Call>>> = {
     return float(y < 0 || Object.is(y, -0) ? -x : x);
   }),
   ldexp: takes(2, (run, [a, b], at) => {
-    const v = argument(run, a!, at);
-    if (v.kind === "dynamic") return refuse("math function needs a known number", at);
-    const x = Number(v.value);
+    const x = knownReal(run, a!, at);
     if (b?.kind !== "int" && b?.kind !== "bool" && b?.kind !== "wide")
       return raise("TypeError", "Expected an int as second argument to ldexp.", at);
     return ldexp(x, Number(b.value), at);
   }),
-  lgamma: takes(1, (_, __, at) => refuse("math.lgamma is not supported", at)),
+  lgamma: real("lgamma", special("lgamma"), (x) => x === -Infinity || gammaDomain(x), 1, gammaInput),
   log: real("log", Math.log, isPositive, 2),
   log2: real("log2", Math.log2, isPositive),
   prod: takes(1, (run, [values], at) =>
@@ -119,7 +199,7 @@ const MATH: Readonly<Record<string, Signature<Call>>> = {
 
 export const mathModule = (run: () => Evaluator): Map<string, Value> =>
   new Map([
-    ...bind(run, MATH),
+    ...bind(run, MATH, mathArguments),
     ["pi", float(Math.PI)],
     ["tau", float(2 * Math.PI)],
     ["e", float(Math.E)],
