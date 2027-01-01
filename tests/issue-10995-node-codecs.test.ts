@@ -3,7 +3,7 @@
 import { createContext, runInContext } from "node:vm";
 import * as zlib from "node:zlib";
 import { expect, it } from "vitest";
-import { withCodecs } from "../src/compiler/joined-codecs.js";
+import { finishCodecs } from "../src/compiler/joined-codecs.js";
 import { decodeLibrary } from "../src/compiler/program-library.js";
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections } from "../src/emit/wasm-sections.js";
@@ -29,7 +29,7 @@ it("leaves deflate-only programs free of the codec bridge", () => {
 function codec() {
   const module = createEmptyModule();
   module.memories.push({ min: 1 });
-  expect(withCodecs(module)).toBe(module);
+  expect(finishCodecs(module)).toBe(module);
   const number = { kind: "f64" } as const;
   const index = defineFunction(
     module,
@@ -38,7 +38,7 @@ function codec() {
     { locals: [], body: [{ op: "local.get", index: 0 }] },
   );
   module.exports.push({ name: "codec", desc: { kind: "func", index } });
-  const binary = emitBinary(withCodecs(module));
+  const binary = emitBinary(finishCodecs(module));
   const compiled = new WebAssembly.Module(binary as BufferSource);
   expect(WebAssembly.Module.imports(compiled)).toEqual([]);
   return new WebAssembly.Instance(compiled).exports.codec;

@@ -31,12 +31,6 @@ function unpack() {
   return parseObject("Node codecs", bytes.subarray(0, CODEC_SIZE));
 }
 
-export function withCodecs<M extends PhysicalModuleStorage>(program: M): M {
-  const stub = askedPosition(program, CODEC);
-  if (stub === undefined) return program;
-  return install(program, stub).module;
-}
-
 /** A program on a stored library inherits the codec entry's index, but its
  * bytes live in the library. Patch just that body as the two binaries join. */
 export function codecsBehindLibrary(
