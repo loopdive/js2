@@ -50,6 +50,8 @@ export class ArrayUses {
   readonly skipped: Known[] = [];
   /** (#10807) What `sort` runs on, which leaves holes behind undefined. */
   readonly sorted: Known[] = [];
+  /** (#10831) What `fill` and `reverse` run on, which keep undefined and holes apart. */
+  readonly moved: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -184,6 +186,7 @@ export class ArrayUses {
     const call = parent as ts.CallExpression;
     const method = isStoreTarget(access) ? undefined : this.methodAt(call);
     if (method === "sort") this.sorted.push(receiver);
+    if (method === "fill" || method === "reverse") this.moved.push(receiver);
     if (isVisiting(method) || (method === "indexOf" && this.#mayBeUndefined(call.arguments[0]!)))
       this.skipped.push(receiver);
     if (isCopying(method)) this.#copy(call, receiver);
