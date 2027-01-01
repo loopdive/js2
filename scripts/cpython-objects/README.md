@@ -21,6 +21,18 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
 A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.
 
+## Bisection
+
+Run `node scripts/cpython-objects/build-bisect.mjs <cpython-3.14.6> <wasi-sdk-29>`
+from the repository root. Append `--check` to verify the generated kernel.
+The build checks both the C source and its Argument Clinic header. It compiles
+the original left and right searches and the four method implementations.
+The WebAssembly imports are limited to seven evaluator callbacks. Python
+objects stay in the current call frame, including across nested searches.
+Comparisons use CPython's generic branch so the evaluator can perform the
+reflected operation and convert the result to a truth value. The emitted
+program has no dependency on these compiler callbacks.
+
 ## File modes
 
 Run `node scripts/cpython-objects/build-stat.mjs <cpython-3.14.6> <wasi-sdk-29>`
