@@ -25,8 +25,8 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
   });
   for (const file of files) await addMockedModules(root, file);
   const name = `program-${framework.replace(":", "-")}`;
-  const entryFile = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
-  const result = await runInNode(root, entryFile);
+  const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
+  const result = await runInNode(entry);
   return files.map((file) => {
     const { names, statuses, errors } = resultOfFile(result, file);
     return Object.fromEntries(
@@ -210,5 +210,31 @@ describe("the npm packages' own tests", () => {
       { CommonJS: "" },
       { resets: "" },
     ]);
+  });
+
+  it.each([
+    ["tap", 'import t from "tap"; const { test, testdir } = t; const link = t.fixture("symlink", "file");'],
+    [
+      "ubqtest",
+      'import { test as run, testdir } from "ubqtest"; const link = ""; const test = (name, body) => run(name, () => body());',
+    ],
+  ])("makes the directories that tests of %s describe", async (framework, imports) => {
+    const [result] = await outcomes(
+      framework,
+      `import { existsSync, readFileSync } from "node:fs";
+       ${imports}
+       const shared = testdir({ "file": "of all", "deep": { "er": "" }, link });
+       let own;
+       const check = (holds) => { if (!holds) throw new Error("no"); };
+       test("first", async () => {
+         own = testdir({ a: "1" });
+         check(readFileSync(own + "/a", "utf8") === "1" && own !== shared);
+       });
+       test("second", async () => {
+         check(!existsSync(own) && existsSync(shared + "/deep/er"));
+         check(readFileSync(shared + "/link", "utf8") === (link === "" ? "" : "of all"));
+       });`,
+    );
+    expect(result).toEqual({ first: "", second: "" });
   });
 });

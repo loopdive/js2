@@ -14,7 +14,8 @@ import {
   text,
   thrownBy,
 } from "./checks.js";
-import { fileName, group, register } from "./registry.ts";
+import { makeDirectory } from "./directories.js";
+import { afterAll, fileName, group, register } from "./registry.ts";
 import { Snapshots } from "./snapshots.js";
 export { afterAll, afterEach, beforeAll, beforeEach } from "./registry.ts";
 
@@ -119,13 +120,11 @@ export function fakeClock(options = {}) {
   };
 }
 
-const unavailable = (what) => () => {
-  throw new Error(what + " is not available in this test setup");
-};
 /** Without mocks it is an import. With them, `mocks.mjs` put a maker of new instances in the place of the import. */
 export const mockImport = async (subject, mocks) =>
   mocks.length === 0 ? subject() : subject.instance(mocks.map(([, exports]) => exports));
-export const testdir = unavailable("testdir");
+/** One outside of any test lasts as long as its file. */
+export const testdir = (entries) => makeDirectory(runningTest() ?? { cleanup: afterAll }, entries);
 
 export const any = {
   number: matcher((value) => typeof value === "number"),

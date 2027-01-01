@@ -5,14 +5,14 @@
 //
 //   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--json]
 import { execFile } from "node:child_process";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 
 import { compileProjectInWorker, summarizeUpstreamRuns, writeUpstreamReport } from "../upstream-suite-runner.mjs";
-import { announcementOf, setupOwnTests } from "./checkout.mjs";
+import { LINKS, announcementOf, setupOwnTests } from "./checkout.mjs";
 import { FILE_END, REGISTRY_EXPORTS, REGISTRY_IN_NODE_SOURCE, REGISTRY_SOURCE } from "./registry.mjs";
 import { readSnapshots } from "./snapshots.mjs";
 
@@ -59,11 +59,8 @@ beginFile(${JSON.stringify(CANARY)});
 register("", () => check(same({ a: [1] }, { a: [2] }), undefined, "as it has to"));
 `;
 
-/**
- * One program of all these test files. Its entry is at the root of the repository, because js2 gives file names to the
- * modules below the folder of the entry.
- */
-export function writeProgram(root, files, { name, framework, registry }) {
+/** One program of all these test files. It starts in the package's directory, which a compiled program has as its root. */
+export function writeProgram(root, files, { name, framework, registry, first = "" }) {
   const frameworks = join(root, ".own-tests");
   writeFileSync(join(frameworks, "registry.ts"), registry);
   const registersItself = framework !== "script" && framework !== "exports";
@@ -73,21 +70,22 @@ export function writeProgram(root, files, { name, framework, registry }) {
     return `import "./.own-tests/${announcementOf(file)}";${registersItself ? `\nimport ${JSON.stringify(`./${file}`)};` : ""}`;
   });
   writeFileSync(join(frameworks, "canary.js"), canary(registersItself ? files.at(-1) : undefined));
-  const source = `${lines.join("\n")}\nimport "./.own-tests/canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "./.own-tests/registry.ts";\n`;
-  const entryFile = `own-tests-${name}.ts`;
-  writeFileSync(join(root, entryFile), source);
-  return entryFile;
+  const source = `${first}${lines.join("\n")}\nimport "./.own-tests/canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "./.own-tests/registry.ts";\n`;
+  const entry = join(root, `own-tests-${name}.mts`);
+  writeFileSync(entry, source);
+  return entry;
 }
 
-export function runInNode(root, entryFile) {
-  const output = join(root, ".own-tests", `${entryFile}.json`);
+export function runInNode(entry) {
+  const root = dirname(entry);
+  const output = `${entry}.json`;
   rmSync(output, { force: true });
   const worker = join(import.meta.dirname, "native-worker.mjs");
   const args = [
     "--import",
     pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
     worker,
-    join(root, entryFile),
+    entry,
     output,
     join(root, ".own-tests/registry-of-node.ts"),
   ];
@@ -141,18 +139,19 @@ async function runInHalves(files, run) {
 export async function runOwnTests(name, { quiet = false, only = "", nativeOnly = false } = {}) {
   const log = quiet ? () => {} : (line) => process.stderr.write(`[own tests] ${line}\n`);
   const pin = PINS[name];
-  const { root, version, testFiles, deferred, guestFiles } = await setupOwnTests(name, pin);
+  const { root, version, testFiles, deferred, privateFiles } = await setupOwnTests(name, pin);
   const selected = testFiles.filter((file) => !deferred.has(file) && file.includes(only));
   log(`${name}@${version}: ${selected.length} of ${testFiles.length} test files`);
 
   let programCount = 0;
   const native = await runInHalves(selected, async (files) => {
-    const entryFile = writeProgram(root, files, {
-      name: `node-${programCount++}`,
-      framework: pin.framework,
-      registry: REGISTRY_IN_NODE_SOURCE,
-    });
-    const result = await runInNode(root, entryFile);
+    const result = await runInNode(
+      writeProgram(root, files, {
+        name: `node-${programCount++}`,
+        framework: pin.framework,
+        registry: REGISTRY_IN_NODE_SOURCE,
+      }),
+    );
     if (result.fatal) log(`Node, ${files.length} files: ${result.fatal.slice(0, 400)}`);
     return { result, failure: result.fatal };
   });
@@ -172,17 +171,18 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
     nativeOnly || measured.length === 0
       ? []
       : await runInHalves(measured, async (files) => {
-          const entryFile = writeProgram(root, files, {
+          const entry = writeProgram(root, files, {
             name: `js2-${programCount++}`,
             framework: pin.framework,
             registry: REGISTRY_SOURCE,
+            first: existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "",
           });
           const result = await compileProjectInWorker({
             generatedRoot: root,
-            entryFile,
+            entryFile: basename(entry),
             files: {},
             timeoutMs: COMPILE_LIMIT_MS,
-            workerEnv: { DOGFOOD_PLATFORM: "node", ...(guestFiles && { DOGFOOD_PRIVATE_FS: guestFiles }) },
+            workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles },
           });
           const failure = failureOf(result);
           log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);

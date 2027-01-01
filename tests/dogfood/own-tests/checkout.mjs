@@ -8,13 +8,14 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -86,6 +87,33 @@ function addPublishedFiles(from, to) {
   }
 }
 
+/** Larger ones are data that no test reads as a file. */
+const MOST_BYTES = 1 << 18;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** The text files and links of a directory, by the paths that a program has whose root directory is `root`. */
+function filesIn(root, directory, found = { texts: {}, links: [] }) {
+  for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
+    if (["node_modules", ".git", ".own-tests"].includes(entry.name) || entry.name.startsWith("own-tests-")) continue;
+    const path = join(directory, entry.name);
+    const inProgram = `/${path.replaceAll("\\", "/")}`;
+    if (entry.isDirectory()) filesIn(root, path, found);
+    if (entry.isSymbolicLink()) found.links.push([readlinkSync(join(root, path)), inProgram]);
+    if (!entry.isFile() || statSync(join(root, path)).size > MOST_BYTES) continue;
+    try {
+      found.texts[inProgram] = utf8.decode(readFileSync(join(root, path)));
+    } catch {
+      // Not a text, which is all that the option takes.
+    }
+  }
+  return found;
+}
+
+/** The module that makes the repository's symbolic links in a compiled program, which begins with texts alone. */
+export const LINKS = "links.js";
+const linksSource = (links) =>
+  `import { symlinkSync } from "node:fs";\nfor (const [target, path] of ${JSON.stringify(links)}) symlinkSync(target, path);\n`;
+
 /** The module that says which file's tests come next, inside the folder of frameworks. */
 export const announcementOf = (file) => `begin/${file.replaceAll("/", "__")}.js`;
 
@@ -124,8 +152,7 @@ export function addFrameworks(root) {
 
 /**
  * @returns {Promise<{ root: string, version: string, testFiles: string[], deferred: Map<string, string>,
- * guestFiles?: string }>} `deferred`: the test files that do not run here, each with the reason. `guestFiles`: the list
- * of the files that the tests may read, if they read any
+ * privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `privateFiles`: the JSON file of what a compiled program can read
  */
 export async function setupOwnTests(name, pin) {
   const release = setupPopular(name);
@@ -143,10 +170,7 @@ export async function setupOwnTests(name, pin) {
   for (const file of testFiles) writeFileSync(join(frameworks, announcementOf(file)), "");
   const isTestCode = (file) => pattern.test(file) || /(?:^|\/)(?:tests?|specs?|__tests__|__utils)\//.test(file);
   const deferred = new Map(Object.entries(pin.deferred ?? {}));
-  const testCode = files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path));
-  const readsFiles = testCode.some((file) => READS_FILES.test(readFileSync(join(root, file), "utf8")));
-  const guestFiles = readsFiles ? writeGuestFiles(root, files) : undefined;
-  for (const file of testCode) {
+  for (const file of files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path))) {
     const path = join(root, file);
     const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
     const usesMocha = pin.framework === "mocha" && pattern.test(file);
@@ -161,5 +185,9 @@ export async function setupOwnTests(name, pin) {
     );
   }
   for (const file of testFiles) await addMockedModules(root, file);
-  return { root, version: release.version, testFiles, deferred, guestFiles };
+  const privateFiles = join(frameworks, "files.json");
+  const { texts, links } = filesIn(root, pin.directory ?? "");
+  writeFileSync(privateFiles, JSON.stringify(texts));
+  if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
+  return { root, version: release.version, testFiles, deferred, privateFiles };
 }
