@@ -279,7 +279,7 @@ export function parseObject(name: string, bytes: Uint8Array): ParsedObject {
         parseGlobalSection(r, sectionEnd, result);
         break;
       case SECTION_EXPORT:
-        parseExportSection(r, sectionEnd, result);
+        readExports(r, result.exports);
         break;
       case SECTION_START:
         result.start = r.u32();
@@ -408,14 +408,10 @@ function parseGlobalSection(r: ByteReader, _end: number, obj: ParsedObject): voi
   }
 }
 
-function parseExportSection(r: ByteReader, _end: number, obj: ParsedObject): void {
+export function readExports(r: ByteReader, entries: ExportEntry[] = []): ExportEntry[] {
   const count = r.u32();
-  for (let i = 0; i < count; i++) {
-    const name = r.name();
-    const kind = r.byte();
-    const index = r.u32();
-    obj.exports.push({ name, kind, index });
-  }
+  for (let i = 0; i < count; i++) entries.push({ name: r.name(), kind: r.byte(), index: r.u32() });
+  return entries;
 }
 
 /**

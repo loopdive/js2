@@ -20,11 +20,13 @@ export const isModuleExports = (node: ts.Node): boolean =>
   (ts.isPropertyAccessExpression(node) && node.expression.getText() === "module" && node.name.text === "exports") ||
   (ts.isIdentifier(node) && node.text === "exports");
 
-/** Whether `node` is the name of a member and not a variable. */
+/** Whether `node` is the name of a member, or of an import or export, and not a variable. */
 export function isMemberName(node: ts.Identifier): boolean {
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
-  if (ts.isBindingElement(parent)) return parent.propertyName === node;
+  if (ts.isBindingElement(parent) || ts.isImportSpecifier(parent)) return parent.propertyName === node;
+  if (ts.isExportSpecifier(parent))
+    return parent.parent.parent.moduleSpecifier !== undefined || (parent.propertyName ?? node) !== node;
   return (
     (ts.isTypeElement(parent) ||
       ts.isEnumMember(parent) ||

@@ -42,7 +42,7 @@ import type { IrModuleInitPlan } from "../program/startup.js";
 import { libraryBrings } from "../realm-library/program-parts.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { unitAround, unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
-import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
+import { type SealedBody, sealedBodies, type SharedBody, unreachedBody } from "./sealed-calls.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { holdsNumber } from "../analysis/object-flow/sealed-layouts.js";
 import type { NameOfOneRun } from "./names-of-one-run.js";
@@ -84,7 +84,7 @@ export interface SealedBodyApart extends SealedBody {
 
 export interface SealedTextBodies {
   /** The one for every call, also of the function object. */
-  readonly shared: SealedBody | undefined;
+  readonly shared: SharedBody | undefined;
   /** Those that only direct calls reach. */
   readonly apart: readonly SealedBodyApart[];
 }
@@ -261,7 +261,8 @@ export function prepareSealedProgram(
       before: before && bodies.get(before),
       fields: api.isClassLike(fn) ? classFields(fn, "instance") : [],
     });
-    byText.set(fn, isApart ? { shared, apart: [...apart, bodyApart()] } : { shared: body, apart });
+    const sharedBody = (): SharedBody => ({ ...body, hasIdleObject: facts.hasIdleObject(fn) });
+    byText.set(fn, isApart ? { shared, apart: [...apart, bodyApart()] } : { shared: sharedBody(), apart });
   }
   const allApart = [...byText.values()].flatMap(({ apart }) => apart);
   const derived = [...bodies.values()].filter(isDerived);
