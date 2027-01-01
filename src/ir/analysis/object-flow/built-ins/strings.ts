@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
+import { madeOfTexts } from "../texts.js";
 import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
 import { From, join, type Known, WHOLE, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
-import { type Call, callAdded, first, type Row } from "./calls.js";
+import { type Call, callAdded, first, GETTER, type Row } from "./calls.js";
 
 /** What the method of a string gives, unless its argument finds a method of the file for it. */
 const unlessDelegated =
-  (row: (call: Call) => Known): Row =>
-  (call) => {
+  (row: (call: Call) => Known) =>
+  (call: Call): Known => {
     const { self, args } = call;
     const pattern = first(call);
     return join(
@@ -18,6 +19,14 @@ const unlessDelegated =
       callAdded(call, pattern, "exec", { listed: [STRING] }),
     );
   };
+
+/** The same for two texts in place of a pattern and a function, where all three are known. */
+const replaceKnown =
+  (method: "replace" | "replaceAll"): Row =>
+  (call) =>
+    madeOfTexts([call.self, argument(call.args, 0), argument(call.args, 1)], (text, from, to) =>
+      call.in.machine.leadingKeys.made(text![method](from!, to!)),
+    ) ?? unlessDelegated(replace)(call);
 
 const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
 
@@ -40,12 +49,17 @@ export const STRINGS: Record<string, Row> = {
   "String.prototype.search": unlessDelegated(() => WHOLE),
   "String.prototype.match": unlessDelegated(matches),
   "String.prototype.matchAll": unlessDelegated(({ at, in: builtIns }) => builtIns.iterator(at, builtIns.match(at))),
-  "String.prototype.replace": unlessDelegated(replace),
-  "String.prototype.replaceAll": unlessDelegated(replace),
+  "String.prototype.replace": replaceKnown("replace"),
+  "String.prototype.replaceAll": replaceKnown("replaceAll"),
   "String.raw": (call) => {
     call.in.readAll(first(call), call.at);
     call.in.machine.convert(argumentsFrom(call.args, 1), "part of a text", call.at);
     return STRING;
   },
-  "RegExp.prototype.exec": matches,
+  "RegExp.prototype.exec": (call) => call.in.patterns.exec(call) ?? matches(call),
+  "RegExp.prototype.compile": ({ self, in: { patterns } }) => {
+    patterns.forget(self);
+    return self;
+  },
+  [`${GETTER}RegExp.prototype.source`]: ({ self, in: { patterns } }) => patterns.sourceOf(self),
 };

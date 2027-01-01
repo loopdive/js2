@@ -40,7 +40,7 @@ export interface Machine {
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
   runByStartUp(node: ts.Node): StartUpRun;
   ownKey(key: Key): Key;
-  readonly leadingKeys: Pick<LeadingKeys, "apart" | "areFollowed" | "canBe" | "lose" | "ofText" | "parseJson">;
+  readonly leadingKeys: Pick<LeadingKeys, "apart" | "areFollowed" | "canBe" | "lose" | "made" | "ofText" | "parseJson">;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;

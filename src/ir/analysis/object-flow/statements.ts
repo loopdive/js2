@@ -4,6 +4,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isGlobalObject } from "./built-ins.js";
+import { clausesThatRun } from "./conditions.js";
 import type { Evaluation } from "./evaluation.js";
 import { join, type Known, NONE, objectsOf, open, STRING, UNDEFINED } from "./known.js";
 import { enumerated, listedNames, textOfNames, withPrototypes } from "./listed-names.js";
@@ -43,6 +44,7 @@ export class Statements {
     } else if (api.isReturnStatement(node))
       this.evaluation.place.fn?.result.add(node.expression ? this.evaluation.expression(node.expression) : UNDEFINED);
     else if (api.isIfStatement(node)) this.#if(node);
+    else if (api.isSwitchStatement(node)) this.#switch(node);
     else if (api.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
     else if (api.isForInStatement(node)) this.#forIn(node);
     else if (api.isForOfStatement(node)) {
@@ -70,6 +72,18 @@ export class Statements {
     if (holds !== false && (!store || store.canRun(this.evaluation.valueOf(store.tested))))
       this.statement(node.thenStatement);
     if (holds !== true && node.elseStatement) this.statement(node.elseStatement);
+  }
+
+  #switch(node: ts.SwitchStatement): void {
+    const { clauses } = node.caseBlock;
+    this.evaluation.expression(node.expression);
+    for (const clause of clauses) if (api.isCaseClause(clause)) this.evaluation.expression(clause.expression);
+    const running = clausesThatRun(node, this.evaluation.valueOf(node.expression));
+    // All clauses have the functions of each.
+    for (const clause of clauses)
+      clause.statements
+        .filter((each) => running.includes(clause) || api.isFunctionDeclaration(each))
+        .forEach(this.statement);
   }
 
   #exports(node: ts.ExportDeclaration): void {

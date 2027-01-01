@@ -1,0 +1,66 @@
+---
+id: 10885
+title: "The analysis knows the few texts that a value can be"
+status: done
+sprint: current
+created: 2027-01-01
+updated: 2027-01-01
+completed: 2027-01-01
+priority: high
+horizon: m
+feasibility: hard
+reasoning_effort: high
+task_type: performance
+area: ir
+goal: performance
+depends_on: [10835]
+related: [10757, 9698, 9943, 10719]
+layer-budget-allow-middle:
+  count: 266
+  reason: "2027-01-01: types for texts, what the language's functions make of them and decided comparisons are new; step 2 of #10757"
+---
+
+# #10885: The analysis knows the few texts that a value can be
+
+Step 2 of the design in #10757 (animation in three.js).
+
+## Problem
+
+`PropertyBinding` of three.js cuts the name of the field that it animates out of a text, and looks it up:
+
+```js
+const matches = /^.*\.([^.]+)$/.exec(trackName); // ".position" gives "position"
+const property = targetObject[matches[1]];
+```
+
+For the analysis that was any key of any object. So no class of an app with animation got fixed fields.
+
+## Implementation Plan
+
+- `object-flow/texts.ts` (new): the type of a value that is one text (`exactly`), up to eight of them for a value
+  (`MOST_TEXTS`) and for an access over all its calls. What is more, or stands beside any other text, is "string" as before
+  and keeps only what #9698 asks for (has to do with "constructor" or `__proto__`).
+- **Changed against #10757:** instead of a second kind of type ("cut out of one of these") the language's own functions run
+  at compile time where everything they get is known: `+`, templates, `replace`, `RegExp.prototype.exec` and `source`.
+  That gives exactly "position", and not every name that is a part of ".position".
+- `built-ins/patterns.ts` (new): the pattern of each RegExp of the program. `compile`, code outside, the flags `g` and `y`
+  and texts of more than 24 characters end it (a pattern can take twice as long for each further character).
+- `conditions.ts`: `k === "a"`, `switch (k)` and `k === undefined` are decided where no text of `k` is that one.
+- `textsOfKey` and `namesPassed` (#10719) stay: in an audit, which follows no texts, and with `guardKeys` they are all
+  that tells the key.
+- An access keeps at most eight texts over all its calls. Once the analysis has to take "constructor" for a key that any
+  text can be (`Growth.everywhere`), nobody asks a text for it any more, and the marks of #9698 are left away.
+- Quality: one module for text types, one class (`LeadingKeys`) that makes them, no name of three.js.
+
+## Result (2027-01-01, on PR 10639's head)
+
+- In the unchanged app the keys of `this.targetObject[this.propertyName]` are `position`, `quaternion`, `scale` and
+  undefined. The app is not faster yet: the classes are refused for the reasons that step 3 (#10886) removes.
+- Work of the analysis, calls that it follows, before and after: Acorn's module 1,209,567 and 1,209,490, Acorn as a
+  script 1,227,722 and 1,242,080, semver none. Esprima as a script, without the limit of 2,000,000: 1,154,506 and
+  3,019,077. That is no cost of the texts: written as `error.column = column` instead of `Object.defineProperty(error,
+  "column", …)`, the base takes 2,883,339. It took the key for any key in the first round and gave up everything at once.
+  Esprima has no fixed fields before and after, its module has the same bytes, and as an npm package it compiles in 23 s
+  at both states.
+- Two errors that the first version had and the tests pin: a function that stands in a clause of a `switch` which never runs
+  can be called from another clause; `compile` on an instance of a class that extends RegExp.

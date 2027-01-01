@@ -15,6 +15,7 @@ import {
   isNullish,
   isNumber,
   isPrimitive,
+  isText,
   join,
   keep,
   type Known,
@@ -27,7 +28,7 @@ import {
   open,
   openPart,
   ownObjects,
-  PROTOTYPE_OWNERS,
+  prototypeOwner,
   STRING,
   type Type,
   UNDEFINED,
@@ -54,13 +55,14 @@ import {
 import { GLOBAL_OBJECT, HOST_NAMES } from "./audit.js";
 import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
 import { ARRAYS } from "./built-ins/arrays.js";
-import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
+import { type Call, GETTER, PROMISE, type Row } from "./built-ins/calls.js";
 import { holdsNumbers, isBuffer } from "./built-ins/buffers-and-views.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
 import { ERROR_KINDS, ERRORS, fillThrown } from "./built-ins/errors.js";
 import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
+import { Patterns } from "./built-ins/patterns.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { regExpFlags, STRINGS } from "./built-ins/strings.js";
@@ -80,8 +82,8 @@ const MAKES_ANOTHER =
 const JOINS_ARRAYS = "Array.prototype.concat";
 
 /** Begins the path of the function behind an accessor. */
-const GETTER = "get ";
 const GET_FLAGS = `${GETTER}RegExp.prototype.flags`;
+const GET_SOURCE = `${GETTER}RegExp.prototype.source`;
 
 const WRITES_LAST_INDEX = /^RegExp\.prototype\.(?!toString$)/;
 
@@ -129,6 +131,7 @@ const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : 
 
 export class BuiltIns {
   readonly runs: Runs;
+  readonly patterns: Patterns;
   /** The places whose built-in functions run, each called by the one before. */
   readonly #running: ts.Node[] = [];
   /** Those where one of them called another, or itself. */
@@ -159,6 +162,7 @@ export class BuiltIns {
     readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
     this.runs = new Runs(machine);
+    this.patterns = new Patterns(machine);
     this.buffers = machine.cell();
     this.missing = machine.cell();
     this.#flagGetters = machine.cell();
@@ -251,8 +255,10 @@ export class BuiltIns {
     return made;
   }
 
-  match(at: ts.Node): Known {
-    const match = this.array(at, only("string", "undefined"));
+  /** `parts`: what it holds, where that is known. */
+  match(at: ts.Node, parts?: readonly Known[]): Known {
+    const match = parts ? this.array(at) : this.array(at, only("string", "undefined"));
+    parts?.forEach((part, index) => this.machine.define(match, String(index), part));
     this.machine.define(match, "index", only("number", "undefined"));
     this.machine.define(match, "input", only("string", "undefined"));
     for (const name of ["groups", "indices"])
@@ -334,7 +340,7 @@ export class BuiltIns {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
     }
-    if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
+    if ([...from.types].some(isText)) this.machine.store(into, INDEX, STRING);
     this.machine.leadingKeys.lose(from);
     if (from.open) this.machine.store(into, ANY, from);
   }
@@ -373,6 +379,8 @@ export class BuiltIns {
       if (property && run && path === "RegExp.prototype" && canMeet(key, "flags")) {
         if (this.machine.audit || !isNothing(this.#flagGetters)) run(only(this.#object(GET_FLAGS)));
       }
+      if (run && path === "RegExp.prototype" && key === "source" && !this.machine.audit)
+        return run(only(this.#object(GET_SOURCE)));
       return property;
     };
     return this.machine.objectAt(path, role, {
@@ -540,6 +548,7 @@ export class BuiltIns {
 
   /** (#9765) Code outside the file gets the object: it can shorten a buffer, also that of a view. */
   handedOut(object: AbstractObject): void {
+    this.patterns.forget(only(object));
     if (object.isTypedArray || isBuffer(object)) this.missing.add(UNDEFINED);
   }
 
@@ -565,7 +574,7 @@ export class BuiltIns {
 
   /** The object that the language makes of a primitive value. That calls nothing, so it is no run of the constructor. */
   #boxed(type: string, at: ts.Node): Known {
-    const owner = PROTOTYPE_OWNERS[type]!;
+    const owner = prototypeOwner(type)!;
     const made = constructorAt(owner);
     if (!made) return open(`object for a ${type}`, at, From.given);
     const box = only(this.make(owner, at));
@@ -665,9 +674,8 @@ export class BuiltIns {
 
   /** A typed array does what an array does, where no table has another row for it. */
   readonly #rowOf = (path: string): Row | undefined =>
-    path.startsWith(GETTER)
-      ? this.#getterRow(path.slice(GETTER.length))
-      : (this.#rows.get(path) ?? this.#rows.get(asOfArray(path)));
+    this.#rows.get(path) ??
+    (path.startsWith(GETTER) ? this.#getterRow(path.slice(GETTER.length)) : this.#rows.get(asOfArray(path)));
 
   /** What the tables say of a function, or anything that can come of its arguments. */
   #result(path: string, call: Call): Known {

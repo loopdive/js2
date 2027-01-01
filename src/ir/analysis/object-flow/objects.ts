@@ -35,6 +35,7 @@ import {
   spells,
   SYMBOL,
 } from "./property-values.js";
+import { blurred } from "./texts.js";
 
 export { ANY, canNameSlot, INDEX, isIndexName, isPrivate, type Key, NUMBERED, SYMBOL };
 
@@ -60,6 +61,14 @@ export class Cell extends Fact implements Known {
     return this.#open;
   }
 
+  /** (#10885) Keeps the texts apart only while they are few. */
+  #blur(): void {
+    const types = blurred(this.#types, this.growth.everywhere);
+    if (types === this.#types) return;
+    for (const type of this.#types) if (!types.has(type)) this.#types.delete(type);
+    for (const type of types) this.#types.add(type);
+  }
+
   add(value: Known): void {
     const widest = wider(this.#open, value.open);
     if (widest !== this.#open) {
@@ -68,9 +77,13 @@ export class Cell extends Fact implements Known {
       for (const type of this.#types) if (!isListed(type)) this.#types.delete(type);
     }
     const before = this.#types.size;
-    for (const type of value.types) if (!widest || isListed(type)) this.#types.add(type);
+    const given = this.#types.has("string")
+      ? blurred(new Set([...value.types, "string"]), this.growth.everywhere)
+      : value.types;
+    for (const type of given) if (!widest || isListed(type)) this.#types.add(type);
     if (this.#types.size === before) return;
     this.growth.values += this.#types.size - before;
+    this.#blur();
     this.changed();
   }
 }

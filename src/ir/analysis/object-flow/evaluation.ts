@@ -28,10 +28,12 @@ import {
   keep,
   numeric,
   only,
+  onlyHolds,
   objectsOf,
   open,
   ownObjects,
   STRING,
+  textOf,
   type Type,
   UNDEFINED,
   Reason,
@@ -53,7 +55,6 @@ import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys, textsOfKey } from "./keys.js";
-import { textOfSum, textOfTemplate } from "./leading-keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, leavesWhole, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -68,6 +69,7 @@ import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
 import { type Access, isAccess, isBinding, isFunction } from "./source-index.js";
 import { TestedValues } from "./tested-values.js";
+import { leadingsOf, MOST_TEXTS } from "./texts.js";
 
 /** The code being walked. */
 export interface Place {
@@ -89,6 +91,7 @@ interface Reached {
 }
 
 export class Evaluation {
+  readonly #textsAt = new Map<ts.Expression, Set<string>>();
   readonly flow: ProgramFlow;
   readonly names: Names;
   readonly definitions: Definitions;
@@ -261,6 +264,11 @@ export class Evaluation {
     const ofUnknown = (): readonly Key[] => [ANY, ...leadingKeys.apart()];
     const ofType = (type: Type): readonly Key[] => {
       if (typeof type !== "string") return ofUnknown();
+      const text = textOf(type);
+      if (text !== undefined) {
+        if (leadingsOf(type).some(({ share }) => share === "around")) leadingKeys.lose(only(type));
+        return node && this.#isOneOfMany(node, text) ? ofUnknown() : [text];
+      }
       const { key, share } = leadingOf(type) ?? {};
       // Whoever goes through the names of the object gets the text, which nothing tells from others there.
       if (share === "around") leadingKeys.lose(only(type));
@@ -268,6 +276,13 @@ export class Evaluation {
       return isText(type) ? texts : keysOfType(type);
     };
     return unknown ? ofUnknown() : [...new Set([...types].flatMap(ofType))];
+  }
+
+  /** Whether `text` is one of more than an access tells apart, over all calls that are followed on their own. */
+  #isOneOfMany(key: ts.Expression, text: string): boolean {
+    const texts = this.#textsAt.get(key) ?? new Set();
+    this.#textsAt.set(key, texts.add(text));
+    return texts.size > MOST_TEXTS;
   }
 
   /** (#10154) `x + i`, where `i` is an int32: a number, or a text to which the digits of `i` are added. */
@@ -330,7 +345,7 @@ export class Evaluation {
     if (api.isTemplateExpression(node)) {
       const parts = node.templateSpans.map(({ expression }) => this.expression(expression));
       this.flow.conversions.addOperands(join(...parts));
-      return textOfTemplate(parts, node);
+      return this.flow.leadingKeys.ofTemplate(parts, node);
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
     if (api.isAwaitExpression(node)) return this.flow.settled(this.expression(node.expression), node);
@@ -348,8 +363,11 @@ export class Evaluation {
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) return this.flow.leadingKeys.ofLiteral(node);
     if (api.isRegularExpressionLiteral(node)) {
-      const source = this.flow.leadingKeys.ofText(node.text.slice(1, node.text.lastIndexOf("/")));
-      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [source] }, node);
+      const end = node.text.lastIndexOf("/");
+      const listed = [node.text.slice(1, end), node.text.slice(end + 1)].map((text) =>
+        this.flow.leadingKeys.ofText(text),
+      );
+      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed }, node);
     }
     if (api.isMetaProperty(node)) {
       const isTarget = node.keywordToken === api.SyntaxKind.NewKeyword;
@@ -372,12 +390,11 @@ export class Evaluation {
     }
   }
 
-  /** Nothing declares the name, as `process` in `typeof process`, or is stored in the property that it spells. */
+  /** Nothing declares the name, as `process` in `typeof process`, or the value is never anything but undefined. */
   #isAbsent(node: ts.Expression): boolean {
-    const { types, open } = this.valueOf(node);
-    if (api.isPropertyAccessExpression(node) && api.isIdentifier(node.name))
-      return !open && types.size === 1 && types.has("undefined");
-    return api.isIdentifier(node) && isNothing({ types, open }) && this.names.isMissing(this.symbolOf(node), node.text);
+    const value = this.valueOf(node);
+    if (!isNothing(value)) return onlyHolds(value, (type) => type === "undefined");
+    return api.isIdentifier(node) && this.names.isMissing(this.symbolOf(node), node.text);
   }
 
   /**
@@ -401,7 +418,7 @@ export class Evaluation {
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return decided(condition, this.#certain);
+    return decided(condition, this.#certain, this.valueOf);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
@@ -522,7 +539,12 @@ export class Evaluation {
 
   #sum(a: Known, b: Known, node: ts.BinaryExpression): Known {
     const sum = add(a, b);
-    return sum.types.has("string") ? join(sum, textOfSum([a, b], node)) : sum;
+    return sum.types.has("string")
+      ? join(
+          keep(sum, (type) => type !== "string"),
+          this.flow.leadingKeys.ofSum([a, b], node),
+        )
+      : sum;
   }
 
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {

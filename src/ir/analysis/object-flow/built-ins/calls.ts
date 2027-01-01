@@ -17,6 +17,8 @@ export interface Call {
 export type Row = Known | ((call: Call) => Known);
 
 export const PROMISE = "Promise<any>";
+/** Begins the path of the function that gives a property of the language. */
+export const GETTER = "get ";
 
 export const first = ({ args }: Call): Known => argument(args, 0);
 

@@ -12,7 +12,18 @@ import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
-import { isNumber, isPrimitive, join, type Known, NONE, only, onlyHolds, withoutLeadingTexts } from "./known.js";
+import {
+  isNumber,
+  isPrimitive,
+  isText,
+  join,
+  type Known,
+  NONE,
+  only,
+  onlyHolds,
+  type Type,
+  withoutTexts,
+} from "./known.js";
 import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -64,7 +75,11 @@ export interface Assumptions {
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
-  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && [...types].some(isNumber));
+  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && ![...types].some(narrows(type));
+
+/** Tells more of a value than `type` does. */
+const narrows = (type: string): ((known: Type) => boolean) =>
+  type === "number" ? isNumber : type === "string" ? isText : () => false;
 
 /**
  * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. For a
@@ -171,7 +186,7 @@ function knownTypesOf(
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
-    if (contradicts(held, value) || (held === "number" && onlyHolds(value, isNumber))) return value;
+    if (contradicts(held, value) || onlyHolds(value, narrows(held))) return value;
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
@@ -242,14 +257,14 @@ function knownTypesOf(
     flow,
     sources: modules.sources,
     covers: (node) => modules.sources.has(node.getSourceFile()),
-    expression: (node) => withoutLeadingTexts(evaluation.valueHere(node)),
+    expression: (node) => withoutTexts(evaluation.valueHere(node)),
     keysOf: (node) => evaluation.keysHere(node.argumentExpression),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
         return isBinding(node) ? names.declared(node) : undefined;
       };
-      return withoutLeadingTexts(join(...flow.contexts.each(node, declared).map((known) => known ?? NONE)));
+      return withoutTexts(join(...flow.contexts.each(node, declared).map((known) => known ?? NONE)));
     },
     declarationOf(name) {
       const symbol = evaluation.symbolOf(name);

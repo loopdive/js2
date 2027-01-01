@@ -154,13 +154,17 @@ const FOUND: readonly string[] = [
   // (#10782) The built-in gets its object before the analysis has met the text.
   `var s={v:"x"},k=s.v.concat("");(function(){s.v="constructor"})();k=s.v.concat("");«k»`,
   `var t=Object.prototype.toString,o={};function f(){return t.call(o)}f();(function(){o[Symbol.toStringTag]="constructor"})();«f().slice(8,-1)»`,
+  // (#10885) What the language makes of known texts alone.
+  `var a="con";«\`\${a}structor\`»`,
+  `var k="con"+"structor";«k»`,
+  `var x="con";x+="structor";«x»`,
+  `«"con%s".replace("%s","structor")»`,
+  `«"con-structor".replace("-","")»`,
+  `«"c0nstruct0r".replaceAll("0","o")»`,
 ];
 
 /** Known only where the program also has the whole text, wherever that goes. This holds for (#9943), too. */
 const BESIDE: readonly string[] = [
-  `var a="con";«\`\${a}structor\`»`,
-  `var k="con"+"structor";«k»`,
-  `var x="con";x+="structor";«x»`,
   `«["con","structor"].join("")»`,
   `var o={toString(){return "structor"}};«"con"+o»`,
   `var e=Object.entries({constructor:1});«e[0][0]»`,
@@ -168,11 +172,9 @@ const BESIDE: readonly string[] = [
   `"x,constructor".split(",").forEach(function(m){if(m.length>2)«m»})`,
   `var x="CONSTRUCTOR".toLowerCase();«x»`,
   `var p=new Proxy({},{get(t,k){«k»}});p.constructor`,
-  `«"con%s".replace("%s","structor")»`,
   `«"con%s".replaceAll("%s",()=>"structor")»`,
   `«"con".padEnd(11,"structor")»`,
   `«"structor".padStart(11,"con")»`,
-  `«"con-structor".replace("-","")»`,
   `«"con_structor".split("_").join("")»`,
   `var k="";for(var p of "con-struct-or".split("-"))k+=p;«k»`,
   `«Object.values({["con"+"structor"]:function(){}})[0].name»`,
@@ -183,7 +185,6 @@ const BESIDE: readonly string[] = [
 const CUT: readonly string[] = [
   `"a constructor".slice(2)`,
   `"c"+"onstructor".slice(0)`,
-  `"c0nstruct0r".replaceAll("0","o")`,
   `"rotcurtsnoc".split("").reverse().join("")`,
   `decodeURIComponent("%63onstructor")`,
 ];
