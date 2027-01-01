@@ -100,3 +100,5 @@ A reviewer without the author's context ran about 190 programs, 2027-01-01. Four
 Quality: two stores into globals became one (`storeIdentifierWrite`), `mayBeNullish` replaces four copies, a name of a list
 is found by `nameInList` alone, a cast and stale comments are gone, and names that said the same in several ways are one.
 Kept: the state `#kept` in `stores-found.ts`, because classes and functions nest in the statements that the walk visits.
+
+A second review looked at the last rule alone (methods are there when the first instance is) and found no fault.
