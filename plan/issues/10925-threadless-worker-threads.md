@@ -43,3 +43,6 @@ With `platform: "node"`, a program without a command host gets the module too, w
 
 `tests/issue-10925-threadless-worker-threads.test.ts`. Left out: `BroadcastChannel`, `locks`, `moveMessagePortToContext`
 and `postMessageToThread`. A command gets the new members once PR 10305, which rebuilds its module, is on main.
+
+Issue 10867 had changed the text of `AbortController` without `npm run build:library-facts`, so programs with it lost
+the proof that js2's library leaves their built-ins alone, and with it known types. The list is current again.
