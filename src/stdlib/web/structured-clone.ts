@@ -9,9 +9,12 @@ import {
   defineHidden,
   defineMember,
   ERROR_MEMBERS,
+  MOVE,
   errorOf,
   errorParts,
   cloneKindOf,
+  isMovable,
+  type Movable,
   type NewerBuffer,
   refuse,
   transferable,
@@ -88,20 +91,38 @@ function cloneView(from: Uint8Array, clones: Clones): object {
   return viewOn(viewKind(from), cloneOf(from.buffer, clones), from.byteOffset, from.length ?? from.byteLength);
 }
 
-/** The ArrayBuffers that the caller gives away. */
-function givenAway(options: unknown): NewerBuffer[] {
+/** What the caller gives away. */
+export function transferOf(options: unknown): Iterable<unknown> {
   if (options === undefined || options === null) return [];
-  if (!isObject(options)) throw new TypeError("The options of structuredClone are no object");
-  return transferable((options as { readonly transfer?: Iterable<unknown> }).transfer);
+  if (!isObject(options)) throw new TypeError("The options of a structured clone are no object");
+  return (options as { readonly transfer?: Iterable<unknown> }).transfer ?? [];
+}
+
+export interface Clone {
+  readonly value: unknown;
+  /** The objects that moved, in the order of the list. */
+  readonly moved: readonly object[];
+}
+
+/** The clone of `value` for somebody who also gets the objects of the list `transfer`. */
+export function cloneGiving(value: unknown, transfer: Iterable<unknown>): Clone {
+  const moves = new Map<Movable, ReturnType<Movable[typeof MOVE]>>();
+  const others: unknown[] = [];
+  for (const item of transfer) {
+    if (isMovable(item) && !moves.has(item)) moves.set(item, item[MOVE]());
+    else others.push(item);
+  }
+  const buffers = transferable(others);
+  const clone = cloneOf(value, new Map([...moves].map(([from, { moved }]) => [from, moved])));
+  // The clone has the bytes by now; an error above leaves all as it was.
+  for (const buffer of buffers) buffer.transfer();
+  for (const { finish } of moves.values()) finish();
+  return { value: clone, moved: [...moves.values()].map(({ moved }) => moved) };
 }
 
 function structuredClone(value: unknown, options: unknown = undefined): unknown {
   argumentCount(arguments, 1, 'The "value" argument must be specified');
-  const given = givenAway(options);
-  const clone = cloneOf(value, new Map());
-  // The clone has the bytes by now; an error above leaves the caller's buffers as they were.
-  for (const buffer of given) buffer.transfer();
-  return clone;
+  return cloneGiving(value, transferOf(options)).value;
 }
 
 Object.defineProperty(globalThis, "structuredClone", globalValue(structuredClone));

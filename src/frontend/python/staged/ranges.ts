@@ -5,8 +5,8 @@ import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import { integer } from "./wide-integers.js";
 import type { Evaluator } from "./evaluator.js";
-import { MAX_SSIZE } from "./indices.js";
-import { Cells, IteratorObject, NONE, type Range, type Value, typeName } from "./values.js";
+import { exactPlaces, MAX_SSIZE, requireIndex } from "./indices.js";
+import { Cells, IteratorObject, NONE, type Range, tuple, type Value, typeName } from "./values.js";
 
 export function needsExactRange({ start, stop, step }: Range): boolean {
   return (
@@ -30,6 +30,12 @@ export function exactRange({ start, stop, step }: Range) {
   const span = by < 0n ? first - end : end - first;
   const count = span <= 0n ? 0n : 1n + (span - 1n) / (by < 0n ? -by : by);
   return { first, by, count };
+}
+
+/** The sequence identity used by CPython's range_hash, independent of the written stop. */
+export function rangeKey(range: Range, at: Node) {
+  const { count, first, by } = exactRange(range) ?? refuse("range bounds must be known to determine its key", at);
+  return tuple([integer(count), count ? integer(first) : NONE, count > 1n ? integer(by) : NONE]);
 }
 
 export function knownLength(range: Range): number | bigint | undefined {
@@ -106,39 +112,19 @@ export function longIterator(run: Evaluator, range: Range): IteratorObject | und
   );
 }
 
-export function itemOfRange(range: Range, index: Value, at: Node): Value {
+export function itemOfRange(run: Evaluator, range: Range, index: Value, at: Node): Value {
   const bounds = exactRange(range);
-  if (!bounds || index.kind === "dynamic")
-    return refuse("an item of a range known only at run time is not supported", at);
+  if (!bounds) return refuse("an item of a range known only at run time is not supported", at);
   const { first, by, count } = bounds;
   const item = (place: bigint) => integer(first + place * by);
-  if (index.kind !== "slice") {
-    if (index.kind !== "int" && index.kind !== "wide" && index.kind !== "bool")
-      return raise("TypeError", "range indices must be integers or slices, not " + typeName(index), at);
-    let place = BigInt(index.value);
-    if (place < 0n) place += count;
-    if (place < 0n || place >= count) return raise("IndexError", "range object index out of range", at);
-    return item(place);
+  if (index.kind === "slice") {
+    const [start, stop, stride] = exactPlaces(run, index, count, at);
+    return { kind: "range", start: item(start), stop: item(stop), step: integer(by * stride) };
   }
-  const bound = (v: Value): bigint => {
-    if (v.kind === "dynamic") return refuse("a slice with bounds known only at run time is not supported here", at);
-    if (v.kind === "int" || v.kind === "wide" || v.kind === "bool") return BigInt(v.value);
-    return raise("TypeError", "slice indices must be integers or None or have an __index__ method", at);
-  };
-  const stride = index.step.kind === "none" ? 1n : bound(index.step);
-  if (!stride) return raise("ValueError", "slice step cannot be zero", at);
-  const low = stride > 0n ? 0n : -1n,
-    high = count + low;
-  const clip = (v: Value, otherwise: bigint) => {
-    if (v.kind === "none") return otherwise;
-    let n = bound(v);
-    if (n < 0n) n += count;
-    return n < low ? low : n > high ? high : n;
-  };
-  return {
-    kind: "range",
-    start: item(clip(index.start, stride > 0n ? low : high)),
-    stop: item(clip(index.stop, stride > 0n ? high : low)),
-    step: integer(by * stride),
-  };
+  const pos = requireIndex(run, index, at, "range indices must be integers or slices, not " + typeName(index));
+  if (pos.kind === "dynamic") return refuse("a range index known only at run time is not supported", at);
+  let place = BigInt(pos.value);
+  if (place < 0n) place += count;
+  if (place < 0n || place >= count) return raise("IndexError", "range object index out of range", at);
+  return item(place);
 }

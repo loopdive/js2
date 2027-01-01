@@ -145,8 +145,8 @@ export function forCall(fn: FunctionObject): FunctionObject {
   return call;
 }
 
-export function localNamespace(scope: Scope): DictObject {
-  if (typeof scope.running !== "object") return scope.namespace;
+export function localNamespace(scope: Scope): Value {
+  if (typeof scope.running !== "object") return scope.locals;
   const snapshot = new Cells(scope.cells);
   const { code, captured } = closureOf(scope.running.callee);
   captured.forEach(({ key, bindings }, i) => {
