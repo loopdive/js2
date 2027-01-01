@@ -18,6 +18,7 @@ import { raiseInstance } from "./exceptions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { viewAttribute } from "./buffers.js";
 import { byteFactory } from "./byte-codecs.js";
+import { sequenceWrapper } from "./repetition.js";
 import { cInteger } from "./indices.js";
 import { integerBytes } from "./integer-bytes.js";
 import { complexAttribute } from "./complex.js";
@@ -222,6 +223,16 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
   if (isComplex(object) || (object.kind === "builtin" && object.name === "complex")) {
     const result = complexAttribute(run, object, name);
     if (result) return result;
+  }
+  if (
+    name === "__mul__" ||
+    name === "__rmul__" ||
+    name === "__imul__" ||
+    name === "__setitem__" ||
+    name === "__delitem__"
+  ) {
+    const slot = sequenceWrapper(run, object, name);
+    if (slot) return slot;
   }
   if (object.kind === "slice" || name === "__getitem__") {
     const slot = sequenceSlot(run, object, name);
