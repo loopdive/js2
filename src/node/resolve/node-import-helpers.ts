@@ -1,4 +1,5 @@
 // Copyright (c) 2027 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { IMPORT_TRACE } from "../library/generated/commonjs.js";
 import { requestGuard } from "../commonjs/cjs-computed-require.js";
 import { errorCodeSource } from "./package-errors.js";
 
@@ -40,10 +41,7 @@ export async function rejectImport(message, code, url, options) {
 
 const traceSource = `
 import { tracingChannel } from "node:diagnostics_channel";
-const channel = tracingChannel("module.import");
-export function traceImport(url, parentURL, load) {
-  return channel.tracePromise(load, { __proto__: null, parentURL, url });
-}
+export const traceImport = ${IMPORT_TRACE}(tracingChannel);
 `;
 
 // Getters and non-string values reject before Node starts the channel.

@@ -2,7 +2,7 @@
 /** The private cache of a WASI project that can inspect or replace CommonJS modules. */
 import * as path from "path";
 import { packageErrorSource, type PackageErrors } from "../resolve/package-errors.js";
-import { EXPERIMENTAL_WARNING, REQUIRE_ADDRESS, REQUIRE_TRACE } from "../library/generated/commonjs.js";
+import { EXPERIMENTAL_WARNING, IMPORT_TRACE, REQUIRE_ADDRESS, REQUIRE_TRACE } from "../library/generated/commonjs.js";
 import { missingModule } from "./cjs-request-error.js";
 import { getDefaultEnvironment } from "../../env.js";
 import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
@@ -31,6 +31,7 @@ export function cacheSource({
   requests,
   startup,
   trace,
+  guest,
   local,
 }: {
   errors?: PackageErrors;
@@ -38,6 +39,7 @@ export function cacheSource({
   requests?: ReadonlySet<string>;
   startup?: "quiet" | "warn";
   trace?: boolean;
+  guest?: boolean;
   local?: string;
 }): string {
   const warning = warningSource(requests, startup);
@@ -51,6 +53,10 @@ export const requireAddress = ${REQUIRE_ADDRESS}(creatorPath,{URL:creatorURL,fil
     : "";
   const mapped = errors?.length ? packageErrorSource(errors) : "";
   const tracing = trace ? 'import { tracingChannel as requireChannel } from "node:diagnostics_channel";\n' : "";
+  const observers = trace
+    ? `\n  trace: ${REQUIRE_TRACE}(requireChannel),` +
+      (guest ? `\n  traceImport: ${IMPORT_TRACE}(requireChannel),` : "")
+    : "";
   return `${warning}${mapped}${creator}${tracing}class Module {
   #parent;
   constructor(id, filename, path, parent) {
@@ -65,7 +71,7 @@ export const requireAddress = ${REQUIRE_ADDRESS}(creatorPath,{URL:creatorURL,fil
   get parent() { return this.#parent; }
   set parent(value) { this.#parent = value; }
 }
-${local ? "const " + local : "export const registry"} = {${trace ? `\n  trace: ${REQUIRE_TRACE}(requireChannel),` : ""}
+${local ? "const " + local : "export const registry"} = {${observers}
   record(id, filename, path, parent) { return new Module(id, filename, path, parent); },
   cache: Object.create(null),
   main: undefined,${warning ? "\n  lookup," : ""}

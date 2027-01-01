@@ -277,6 +277,7 @@ class CjsLoaderGraph {
           requests: this.resolver.packageRequests,
           startup: warning,
           trace: this.kind.traceRequests,
+          guest: !!this.kind.guestLoader,
         }) + (this.kind.guestLoader?.(this.dynamicGuest, this.dataImports) ?? ""),
       );
       this.computed?.finish(this.files, this.cacheFile);
@@ -338,14 +339,21 @@ class CjsLoaderGraph {
         (filePath === entry || (!first.isCommonJs && first.loads[0]?.target === filePath)) &&
         loads.length === 0;
       const cache = this.cache(filePath, source, filePath === entry, withPaths);
-      const dynamic = cache?.guest
-        ? guestImportEdits(
-            source,
-            cache.importer(),
-            (id) => imports.has(id) || this.supplied(id) || this.resolver.hasImportTarget(id, filePath),
-            this.dataImports,
-          )
-        : [];
+      const guest = this.kind.guestLoader;
+      const dynamic =
+        cache && guest
+          ? guestImportEdits(
+              source,
+              cache.importer(),
+              (id, literal) => {
+                // Share the guest URL cache even when a project file also
+                // requires this builtin. require does not create an ES job.
+                if (this.supplied(id)) return !guest.registerBuiltin(id);
+                return literal && (imports.has(id) || this.resolver.hasImportTarget(id, filePath));
+              },
+              this.dataImports,
+            )
+          : [];
       if (dynamic.length) this.dynamicGuest = true;
       const base = factory?.wrapper;
       const owner = base && this.guestPaths?.(filePath);

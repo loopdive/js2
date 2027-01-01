@@ -8,7 +8,7 @@ module.exports = function guestEsModules(
   urls,
   builtins,
   { format, maps, json, commonNames },
-  { cache, executing },
+  { cache, executing, traceImport },
   linkExports,
   embedded,
 ) {
@@ -223,18 +223,29 @@ module.exports = function guestEsModules(
       if (typeof value !== "string") throw new TypeError("Import attribute value must be a string");
     return entries;
   }
+  async function loadImport(specifier, parent, attributes, require) {
+    const pending = new Map();
+    const job = dependency(specifier, parent, pending, attributes);
+    commit(pending);
+    await job;
+    if (!job.ready) await (job.instantiating ??= instantiate(job));
+    const completion = evaluate(job, require);
+    if (completion) await completion;
+    return job.namespace;
+  }
+
   function importer(parent, require) {
-    return async function (request, options) {
-      const specifier = `${request}`;
-      const attributes = optionsEntries(options);
-      const pending = new Map();
-      const job = dependency(specifier, parent, pending, attributes);
-      commit(pending);
-      await job;
-      if (!job.ready) await (job.instantiating ??= instantiate(job));
-      const completion = evaluate(job, require);
-      if (completion) await completion;
-      return job.namespace;
+    return function (request, options) {
+      // Conversion and attribute getters run before Node invokes the
+      // loader. Their exceptions reject without a channel event.
+      try {
+        const specifier = `${request}`;
+        const attributes = optionsEntries(options);
+        if (!traceImport) return loadImport(specifier, parent, attributes, require);
+        return traceImport(specifier, parent, () => loadImport(specifier, parent, attributes, require));
+      } catch (error) {
+        return Promise.reject(error);
+      }
     };
   }
   function factory(file, source) {

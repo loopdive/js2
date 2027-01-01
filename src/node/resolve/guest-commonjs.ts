@@ -78,12 +78,13 @@ function registrations(root: string, names: readonly string[]) {
 
 function builtinImports(builtins: ReadonlySet<string>) {
   const creator = builtins.has("node:module") || builtins.has("module");
-  const imports = [...builtins].map(
-    (id, i) => `import { ${LOADER_EXPORT} as guestBuiltin${i} } from ${JSON.stringify(id)};`,
-  );
-  const built = [...builtins].flatMap((id, i) => {
+  // Both public spellings refer to one loader, including when a
+  // computed request names both. Scheme-only modules keep one key.
+  const ids = [...builtins].filter((id) => id.startsWith("node:") || !builtins.has("node:" + id));
+  const imports = ids.map((id, i) => `import { ${LOADER_EXPORT} as guestBuiltin${i} } from ${JSON.stringify(id)};`);
+  const built = ids.flatMap((id, i) => {
     const alias = id.startsWith("node:") ? id.slice(5) : "node:" + id;
-    const keys = !builtins.has(alias) && GUEST_BUILTINS.has(alias) ? [id, alias] : [id];
+    const keys = GUEST_BUILTINS.has(alias) ? [id, alias] : [id];
     return keys.map((key) => `[${JSON.stringify(key)}]:guestBuiltin${i}`);
   });
   return { creator, imports, built };
@@ -187,5 +188,12 @@ registry.importFrom=guestImportFrom;`
 }
 `;
   };
-  return Object.assign(emit, { traceRequests: [...builtins].some(diagnosticsChannel) });
+  return Object.assign(emit, {
+    traceRequests: [...builtins].some(diagnosticsChannel),
+    registerBuiltin(id: string) {
+      if (!GUEST_BUILTINS.has(id)) return false;
+      builtins.add(id);
+      return true;
+    },
+  });
 }

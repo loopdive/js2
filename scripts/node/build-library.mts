@@ -121,6 +121,7 @@ export const EXPERIMENTAL_WARNING = ${JSON.stringify(experimentalWarning(library
 export const REQUIRE_ADDRESS = ${JSON.stringify(requireAddress(library))};
 export const GUEST_PACKAGES = ${JSON.stringify(packageResolution(library))};
 export const GUEST_BUILTINS: ReadonlySet<string> = new Set(${JSON.stringify(names)});
+export const IMPORT_TRACE = ${JSON.stringify(own(library, "import-trace"))};
 export const REQUIRE_TRACE = ${JSON.stringify(own(library, "require-trace"))};
 export const COMMONJS_LOAD = ${JSON.stringify(own(library, "commonjs-load"))};
 export const GUEST_EXPORTS = ${JSON.stringify(own(library, "guest-exports"))};
