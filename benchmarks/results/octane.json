@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2027-01-01T08:40:16.811Z",
-  "js2Commit": "6e7d1ec9a2f0728729b4afd849269e2c3132ff9e",
+  "generatedAt": "2027-01-01T13:39:25.190Z",
+  "js2Commit": "b9bfd629fe78ac64d0666bc0e13b8ea66c37c545",
   "octaneCommit": "570ad1ccfe86e3eecba0636c8f932ac08edec517",
   "node": "v25.7.0",
   "compilerPath": "prepared-ir",
@@ -9,172 +9,172 @@
       "bench": "richards",
       "name": "Richards",
       "target": "standalone",
-      "wasmUs": 87.362,
-      "jsUs": 95.413,
-      "coldWasmUs": 3555.072000000003,
-      "coldJsUs": 3226.8059999999964
+      "wasmUs": 61.421,
+      "jsUs": 64.815,
+      "coldWasmUs": 2787.2729999999992,
+      "coldJsUs": 2186.0539999999987
     },
     {
       "bench": "richards",
       "name": "Richards",
       "target": "linear",
-      "wasmUs": 126.227,
-      "jsUs": 95.413,
-      "coldWasmUs": 3401.4450000000097,
-      "coldJsUs": 3226.8059999999964
+      "wasmUs": 96.95,
+      "jsUs": 64.815,
+      "coldWasmUs": 2404.2499999999977,
+      "coldJsUs": 2186.0539999999987
     },
     {
       "bench": "richards",
       "name": "Richards",
       "target": "native",
-      "wasmUs": 97.23,
-      "jsUs": 95.413,
-      "coldWasmUs": 257.343,
-      "coldJsUs": 3226.8059999999964
+      "wasmUs": 66.483,
+      "jsUs": 64.815,
+      "coldWasmUs": 153.584,
+      "coldJsUs": 2186.0539999999987
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
       "target": "standalone",
-      "wasmUs": 175.183,
-      "jsUs": 65.488,
-      "coldWasmUs": 5476.213000000002,
-      "coldJsUs": 6136.620999999998
+      "wasmUs": 113.525,
+      "jsUs": 48.584,
+      "coldWasmUs": 3963.9899999999952,
+      "coldJsUs": 4063.2810000000036
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
       "target": "linear",
-      "wasmUs": 292.457,
-      "jsUs": 65.488,
-      "coldWasmUs": 7311.557999999991,
-      "coldJsUs": 6136.620999999998
+      "wasmUs": 169.19,
+      "jsUs": 48.584,
+      "coldWasmUs": 4734.7760000000035,
+      "coldJsUs": 4063.2810000000036
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
       "target": "native",
-      "wasmUs": 243.751,
-      "jsUs": 65.488,
-      "coldWasmUs": 522.6,
-      "coldJsUs": 6136.620999999998
+      "wasmUs": 122.652,
+      "jsUs": 48.584,
+      "coldWasmUs": 257.605,
+      "coldJsUs": 4063.2810000000036
     },
     {
       "bench": "crypto",
       "name": "Crypto",
       "target": "standalone",
-      "wasmUs": 1993.453,
-      "jsUs": 1402.677,
-      "coldWasmUs": 45549.240999999995,
-      "coldJsUs": 13728.651000000007
+      "wasmUs": 1466.414,
+      "jsUs": 1069.025,
+      "coldWasmUs": 26055.779000000006,
+      "coldJsUs": 9600.186999999998
     },
     {
       "bench": "crypto",
       "name": "Crypto",
       "target": "linear",
-      "wasmUs": 2311.62,
-      "jsUs": 1402.677,
-      "coldWasmUs": 36981.21200000001,
-      "coldJsUs": 13728.651000000007
+      "wasmUs": 1527.041,
+      "jsUs": 1069.025,
+      "coldWasmUs": 22547.075,
+      "coldJsUs": 9600.186999999998
     },
     {
       "bench": "crypto",
       "name": "Crypto",
       "target": "native",
-      "wasmUs": 1838.543,
-      "jsUs": 1402.677,
-      "coldWasmUs": 5758.628,
-      "coldJsUs": 13728.651000000007
+      "wasmUs": 1275.41,
+      "jsUs": 1069.025,
+      "coldWasmUs": 3637.74,
+      "coldJsUs": 9600.186999999998
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
       "target": "standalone",
-      "wasmUs": 578.6,
-      "jsUs": 783.472,
-      "coldWasmUs": 10580.688000000002,
-      "coldJsUs": 13627.889000000003
+      "wasmUs": 412.653,
+      "jsUs": 463.753,
+      "coldWasmUs": 7212.291999999998,
+      "coldJsUs": 9034.709999999997
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
       "target": "linear",
-      "wasmUs": 635.659,
-      "jsUs": 783.472,
-      "coldWasmUs": 12273.761,
-      "coldJsUs": 13627.889000000003
+      "wasmUs": 404.65,
+      "jsUs": 463.753,
+      "coldWasmUs": 9772.447,
+      "coldJsUs": 9034.709999999997
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
       "target": "native",
-      "wasmUs": 459.49,
-      "jsUs": 783.472,
-      "coldWasmUs": 798.444,
-      "coldJsUs": 13627.889000000003
+      "wasmUs": 320.059,
+      "jsUs": 463.753,
+      "coldWasmUs": 485.738,
+      "coldJsUs": 9034.709999999997
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
       "target": "standalone",
-      "wasmUs": 4124.279,
-      "jsUs": 3786.306,
-      "coldWasmUs": 84897.98599999999,
-      "coldJsUs": 81539.85900000001
+      "wasmUs": 2994.751,
+      "jsUs": 2582.139,
+      "coldWasmUs": 60012.22900000001,
+      "coldJsUs": 61133.933
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
       "target": "linear",
-      "wasmUs": 4067.44,
-      "jsUs": 3786.306,
-      "coldWasmUs": 98338.15099999998,
-      "coldJsUs": 81539.85900000001
+      "wasmUs": 3027.941,
+      "jsUs": 2582.139,
+      "coldWasmUs": 69332.092,
+      "coldJsUs": 61133.933
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
       "target": "native",
-      "wasmUs": 4043.286,
-      "jsUs": 3786.306,
-      "coldWasmUs": 63934.87,
-      "coldJsUs": 81539.85900000001
+      "wasmUs": 2764.848,
+      "jsUs": 2582.139,
+      "coldWasmUs": 44768.269,
+      "coldJsUs": 61133.933
     },
     {
       "bench": "splay",
       "name": "Splay",
       "target": "standalone",
-      "wasmUs": 231.117,
-      "jsUs": 166.472,
-      "coldWasmUs": 40019.505000000005,
-      "coldJsUs": 82276.801
+      "wasmUs": 172.689,
+      "jsUs": 150.636,
+      "coldWasmUs": 27697.288,
+      "coldJsUs": 58185.284
     },
     {
       "bench": "splay",
       "name": "Splay",
       "target": "linear",
-      "wasmUs": 297.482,
-      "jsUs": 166.472,
-      "coldWasmUs": 212931.89699999997,
-      "coldJsUs": 82276.801
+      "wasmUs": 309.416,
+      "jsUs": 150.636,
+      "coldWasmUs": 135597.727,
+      "coldJsUs": 58185.284
     },
     {
       "bench": "splay",
       "name": "Splay",
       "target": "native",
-      "wasmUs": 232.531,
-      "jsUs": 166.472,
-      "coldWasmUs": 162928.051,
-      "coldJsUs": 82276.801
+      "wasmUs": 257.544,
+      "jsUs": 150.636,
+      "coldWasmUs": 101035.185,
+      "coldJsUs": 58185.284
     },
     {
       "bench": "regexp",
       "name": "RegExp",
       "target": "standalone",
-      "wasmUs": 26051.716,
-      "jsUs": 10665.32,
-      "coldWasmUs": 307062.11100000003,
-      "coldJsUs": 54164.132999999994
+      "wasmUs": 18086.673,
+      "jsUs": 7259.435,
+      "coldWasmUs": 203259.45900000003,
+      "coldJsUs": 37357.16300000001
     },
     {
       "bench": "regexp",
@@ -192,55 +192,55 @@
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
       "target": "standalone",
-      "wasmUs": 3201.343,
-      "jsUs": 2072.359,
-      "coldWasmUs": 60655.05100000001,
-      "coldJsUs": 36091.37199999999
+      "wasmUs": 2288.031,
+      "jsUs": 1690.782,
+      "coldWasmUs": 40718.32399999999,
+      "coldJsUs": 23482.229
     },
     {
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
       "target": "linear",
-      "wasmUs": 3449.058,
-      "jsUs": 2072.359,
-      "coldWasmUs": 69912.915,
-      "coldJsUs": 36091.37199999999
+      "wasmUs": 2568.477,
+      "jsUs": 1690.782,
+      "coldWasmUs": 46925.310999999994,
+      "coldJsUs": 23482.229
     },
     {
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
       "target": "native",
-      "wasmUs": 2970.074,
-      "jsUs": 2072.359,
-      "coldWasmUs": 17937.893,
-      "coldJsUs": 36091.37199999999
+      "wasmUs": 1989.315,
+      "jsUs": 1690.782,
+      "coldWasmUs": 10424.88,
+      "coldJsUs": 23482.229
     },
     {
       "bench": "box2d",
       "name": "Box2D",
       "target": "standalone",
-      "wasmUs": 6781.839,
-      "jsUs": 4824.648,
-      "coldWasmUs": 82452.34700000001,
-      "coldJsUs": 73772.825
+      "wasmUs": 4036.756,
+      "jsUs": 2914.092,
+      "coldWasmUs": 54434,
+      "coldJsUs": 54328.18899999999
     },
     {
       "bench": "box2d",
       "name": "Box2D",
       "target": "linear",
-      "wasmUs": 7183.736,
-      "jsUs": 4824.648,
-      "coldWasmUs": 77122.169,
-      "coldJsUs": 73772.825
+      "wasmUs": 4267.138,
+      "jsUs": 2914.092,
+      "coldWasmUs": 60984.530000000006,
+      "coldJsUs": 54328.18899999999
     },
     {
       "bench": "box2d",
       "name": "Box2D",
       "target": "native",
-      "wasmUs": 5746.446,
-      "jsUs": 4824.648,
-      "coldWasmUs": 9195.81,
-      "coldJsUs": 73772.825
+      "wasmUs": 3603.195,
+      "jsUs": 2914.092,
+      "coldWasmUs": 6472.226,
+      "coldJsUs": 54328.18899999999
     },
     {
       "bench": "zlib",
@@ -282,28 +282,28 @@
       "bench": "typescript",
       "name": "Typescript",
       "target": "standalone",
-      "wasmUs": 2037263.77,
-      "jsUs": 207725.757,
-      "coldWasmUs": 2776859.705,
-      "coldJsUs": 646886.053
+      "wasmUs": 1247470.868,
+      "jsUs": 158802.585,
+      "coldWasmUs": 1713140.716,
+      "coldJsUs": 394118.532
     },
     {
       "bench": "typescript",
       "name": "Typescript",
       "target": "linear",
-      "wasmUs": 1728282.187,
-      "jsUs": 207725.757,
-      "coldWasmUs": 2692085.4329999997,
-      "coldJsUs": 646886.053
+      "wasmUs": 968566.777,
+      "jsUs": 158802.585,
+      "coldWasmUs": 1690244.535,
+      "coldJsUs": 394118.532
     },
     {
       "bench": "typescript",
       "name": "Typescript",
       "target": "native",
-      "wasmUs": 1381565.628,
-      "jsUs": 207725.757,
-      "coldWasmUs": 1549348.096,
-      "coldJsUs": 646886.053
+      "wasmUs": 821638.366,
+      "jsUs": 158802.585,
+      "coldWasmUs": 979256.056,
+      "coldJsUs": 394118.532
     },
     {
       "bench": "mandreel",
@@ -1472,6 +1472,180 @@
           "target": "native",
           "wasmUs": 801185.325,
           "jsUs": 138273.868
+        }
+      ]
+    },
+    {
+      "generatedAt": "2027-01-01T08:40:16.811Z",
+      "js2Commit": "6e7d1ec9a2f0728729b4afd849269e2c3132ff9e",
+      "programs": [
+        {
+          "name": "Richards",
+          "target": "standalone",
+          "wasmUs": 87.362,
+          "jsUs": 95.413
+        },
+        {
+          "name": "Richards",
+          "target": "linear",
+          "wasmUs": 126.227,
+          "jsUs": 95.413
+        },
+        {
+          "name": "Richards",
+          "target": "native",
+          "wasmUs": 97.23,
+          "jsUs": 95.413
+        },
+        {
+          "name": "DeltaBlue",
+          "target": "standalone",
+          "wasmUs": 175.183,
+          "jsUs": 65.488
+        },
+        {
+          "name": "DeltaBlue",
+          "target": "linear",
+          "wasmUs": 292.457,
+          "jsUs": 65.488
+        },
+        {
+          "name": "DeltaBlue",
+          "target": "native",
+          "wasmUs": 243.751,
+          "jsUs": 65.488
+        },
+        {
+          "name": "Crypto",
+          "target": "standalone",
+          "wasmUs": 1993.453,
+          "jsUs": 1402.677
+        },
+        {
+          "name": "Crypto",
+          "target": "linear",
+          "wasmUs": 2311.62,
+          "jsUs": 1402.677
+        },
+        {
+          "name": "Crypto",
+          "target": "native",
+          "wasmUs": 1838.543,
+          "jsUs": 1402.677
+        },
+        {
+          "name": "RayTrace",
+          "target": "standalone",
+          "wasmUs": 578.6,
+          "jsUs": 783.472
+        },
+        {
+          "name": "RayTrace",
+          "target": "linear",
+          "wasmUs": 635.659,
+          "jsUs": 783.472
+        },
+        {
+          "name": "RayTrace",
+          "target": "native",
+          "wasmUs": 459.49,
+          "jsUs": 783.472
+        },
+        {
+          "name": "NavierStokes",
+          "target": "standalone",
+          "wasmUs": 4124.279,
+          "jsUs": 3786.306
+        },
+        {
+          "name": "NavierStokes",
+          "target": "linear",
+          "wasmUs": 4067.44,
+          "jsUs": 3786.306
+        },
+        {
+          "name": "NavierStokes",
+          "target": "native",
+          "wasmUs": 4043.286,
+          "jsUs": 3786.306
+        },
+        {
+          "name": "Splay",
+          "target": "standalone",
+          "wasmUs": 231.117,
+          "jsUs": 166.472
+        },
+        {
+          "name": "Splay",
+          "target": "linear",
+          "wasmUs": 297.482,
+          "jsUs": 166.472
+        },
+        {
+          "name": "Splay",
+          "target": "native",
+          "wasmUs": 232.531,
+          "jsUs": 166.472
+        },
+        {
+          "name": "RegExp",
+          "target": "standalone",
+          "wasmUs": 26051.716,
+          "jsUs": 10665.32
+        },
+        {
+          "name": "EarleyBoyer",
+          "target": "standalone",
+          "wasmUs": 3201.343,
+          "jsUs": 2072.359
+        },
+        {
+          "name": "EarleyBoyer",
+          "target": "linear",
+          "wasmUs": 3449.058,
+          "jsUs": 2072.359
+        },
+        {
+          "name": "EarleyBoyer",
+          "target": "native",
+          "wasmUs": 2970.074,
+          "jsUs": 2072.359
+        },
+        {
+          "name": "Box2D",
+          "target": "standalone",
+          "wasmUs": 6781.839,
+          "jsUs": 4824.648
+        },
+        {
+          "name": "Box2D",
+          "target": "linear",
+          "wasmUs": 7183.736,
+          "jsUs": 4824.648
+        },
+        {
+          "name": "Box2D",
+          "target": "native",
+          "wasmUs": 5746.446,
+          "jsUs": 4824.648
+        },
+        {
+          "name": "Typescript",
+          "target": "standalone",
+          "wasmUs": 2037263.77,
+          "jsUs": 207725.757
+        },
+        {
+          "name": "Typescript",
+          "target": "linear",
+          "wasmUs": 1728282.187,
+          "jsUs": 207725.757
+        },
+        {
+          "name": "Typescript",
+          "target": "native",
+          "wasmUs": 1381565.628,
+          "jsUs": 207725.757
         }
       ]
     }

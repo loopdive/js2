@@ -240,6 +240,8 @@ export class Evaluator {
       scalarClass(this, "bytes"),
       containerBase(this, "list"),
       containerBase(this, "dict"),
+      containerBase(this, "set"),
+      containerBase(this, "frozenset"),
     ])
       bases.set(base.builtin!, base);
     this.builtinBases = bases;
