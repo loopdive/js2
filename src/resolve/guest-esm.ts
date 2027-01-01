@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Compile a registered source once. Its path, module instance and dependency
 // namespaces are supplied by the WASI loader at the point of require().
-import { isBuiltin } from "node:module";
+import { GUEST_BUILTINS } from "../node-library/generated/commonjs.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import { parseDiagnosticsOf } from "../checker/misread-syntax.js";
 import { applyEdits, freshName, replacement, type TextEdit } from "../cjs-module-loader.js";
@@ -32,7 +32,7 @@ export function templateImports(source: ts.SourceFile, importer: string, builtin
     source,
     importer,
     (id) => {
-      if (isBuiltin(id)) builtins.add(id);
+      if (GUEST_BUILTINS.has(id)) builtins.add(id);
       return false;
     },
     data,
@@ -52,7 +52,7 @@ export function guestEsModule(source: ts.SourceFile, builtins: Set<string>, data
   };
   if (parseDiagnosticsOf(source).length) invalid("Invalid syntax");
   for (const { specifier } of CreatedRequire.of(source)?.requires ?? [])
-    if (isBuiltin(specifier)) builtins.add(specifier);
+    if (GUEST_BUILTINS.has(specifier)) builtins.add(specifier);
   const job = freshName(source, "__guestJob");
   const publish = freshName(source, "__guestPublish");
   const fallback = freshName(source, "__guestDefault");
@@ -75,7 +75,7 @@ export function guestEsModule(source: ts.SourceFile, builtins: Set<string>, data
   function edge(node: ts.ExportDeclaration | ts.ImportDeclaration) {
     edits.push(replacement(node, ";"));
     const request = importSpecifier(node);
-    if (request && isBuiltin(request)) builtins.add(request);
+    if (request && GUEST_BUILTINS.has(request)) builtins.add(request);
     if (request && /^data:/i.test(request)) data.add(request);
     const names: string[] = [];
     const value = (name?: string): Import => {
