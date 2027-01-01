@@ -13,6 +13,7 @@ import { countFields } from "./count-fields.js";
 import {
   calledIntrinsic,
   initializesFunction,
+  answerForFunction,
   isKindQuestion,
   isPlainCarrier,
   suspendsFunction,
@@ -86,12 +87,11 @@ function discardInitialization(creation: number, facts: RecordFacts, rewrite: Re
     packed.result[use] === NONE &&
     holders.has(packed.operandOf(use, 0)) &&
     !hasHolder(packed, use, 1, packed.useCount[use]!, holders);
-  if (!uses.every((use) => isInitialization(use) || isKindQuestion(packed.sources[use]!))) return;
+  if (!uses.every((use) => isInitialization(use) || answerForFunction(packed.sources[use]!) !== undefined)) return;
   for (const use of uses) {
     const source = packed.sources[use]!;
-    const callable = source.kind === "intrinsic" && source.id === "js.value.is_function";
     if (source.kind === "call") rewrite.replace(use);
-    else rewrite.replace(use, bitConst(source, callable ? 1 : 0));
+    else rewrite.replace(use, bitConst(source, answerForFunction(source)!));
   }
 }
 

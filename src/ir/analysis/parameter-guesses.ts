@@ -83,9 +83,9 @@ function guessFrom(
     for (const kind of byKind.keys()) if (passed?.get(position)?.has(kind) === false) byKind.delete(kind);
     if (byKind.size === 0) weights.delete(position);
   }
-  const best = [...weights].map(([position, byKind]) => {
-    const [first] = [...byKind].sort(([, a], [, b]) => b - a);
-    return [position, ...first!] as const;
+  const best = [...weights].flatMap(([position, byKind]) => {
+    const [kind, weight] = [...byKind].sort(([, a], [, b]) => b - a)[0]!;
+    return weight > (uses.classTests.get(position) ?? 0) ? [[position, kind, weight] as const] : [];
   });
   // A list and a text are read alike by an index. One wrong guess would cost the others their version.
   const sure = best.filter(([position, kind]) => kind !== "string" || uses.isText(position));
@@ -112,6 +112,8 @@ interface HandedOn {
 class ParameterUses {
   readonly tests: Weights = new Map();
   readonly handedOn: HandedOn[] = [];
+  /** (#10811) How often it asks for a class instead: what it does with an instance then outweighs a test behind that. */
+  readonly classTests = new Map<number, number>();
   readonly #packed: PackedFunction;
   /** The parameter that a value is, or was when a local variable got it, or `NONE`. */
   readonly #origins: Int32Array;
@@ -183,6 +185,7 @@ class ParameterUses {
     else if (source.kind === "coerce.to_externref") this.#origins[source.result!] = this.#origins[source.value]!;
     else if (source.kind === "intrinsic") this.#noteTest(source);
     else if (source.kind === "call") this.#noteCall(source);
+    else if (source.kind === "class.instanceof") this.#noteClassTest(this.#origins[source.value]!);
     if (packed.flagsOf(instr) & Part.isBranch) {
       this.#visitBuffer(packed.bufferOf(instr, 0));
       const tested = this.#testedBy[packed.operandOf(instr, 0)]!;
@@ -211,6 +214,11 @@ class ParameterUses {
     this.#testedBy[result!] = parameter;
     if (!this.#failed.includes(parameter) && !this.#forIndexes.has(result!))
       add(this.tests, parameter, kind!, this.#weightOf(parameter));
+  }
+
+  #noteClassTest(parameter: number): void {
+    if (parameter !== NONE)
+      this.classTests.set(parameter, (this.classTests.get(parameter) ?? 0) + this.#weightOf(parameter));
   }
 
   #noteText(instr: number, source: IrInstr): void {

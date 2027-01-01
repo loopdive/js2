@@ -911,7 +911,9 @@ import survey, extracted methods and the full `test_re` suite separate.
 See `tests/issue-10623-python-regular-expressions.test.ts`.
 
 Each evaluation starts in `/` with read-only UTF-8 copies of supplied sources
-and a private writable `/tmp`. The direct unittest driver changes to `/tmp`,
+and a private writable `/tmp`. Modules expose absolute virtual paths through
+`__file__` so a change of directory preserves access to their sources.
+The direct unittest driver changes to `/tmp`,
 as the embedded CPython driver does. Both `open` and `io.open` use CPython's
 Python stream classes over the staged descriptor table. Separate opens
 share contents, duplicates share an offset and unlink preserves open handles.
@@ -936,6 +938,20 @@ query that depends on a runtime string.
 The two codec modules come from CPython's encodings package. The decoder
 keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
 source raise SyntaxError. Unsupported representations remain compile errors.
+
+### Opcode metadata in evaluated programs
+
+The evaluator loads CPython 3.14.6's original `opcode`, `_opcode_metadata`
+and `dis` modules. A standalone Wasm object supplies the C predicates
+and stack effects used by `_opcode`. Instruction names, inline caches,
+jump targets and extended arguments can be inspected on supplied
+CPython byte strings. Module code returned by `compile` starts on line
+one in all three modes.
+
+The evaluator does not emit CPython bytecode for its functions.
+Disassembling a staged function and replacing its bytecode or location
+table still need a CPython code representation. As in the WASI guest,
+specialization statistics and tier 2 executors are unavailable.
 
 ### Syntax trees and forward references
 

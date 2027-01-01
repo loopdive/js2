@@ -14,6 +14,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, join, only } from "../analysis/object-flow/known.js";
 import { isPrintCall, type PrintedFields, printedFields, printedWith } from "../analysis/object-flow/printing.js";
 import { isSameArrayKind, type ListKind } from "../analysis/object-flow/array-forms.js";
+import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
@@ -26,7 +27,11 @@ import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { when } from "./proven-array-forms.js";
 import { provenArray } from "./proven-array-views.js";
 import { elementKey, number } from "./proven-array-keys.js";
+import { typedArrayShapeOf } from "./proven-typed-arrays.js";
+import { ordinaryTypedArray } from "./typed-array-lists.js";
+import { memoryIn } from "./sealed-array-facts.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import type { SealedMemory } from "./sealed-facts.js";
 import { CARRIER, F64, I32, type SealedShape, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-values.js";
 
@@ -34,6 +39,7 @@ import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-v
 export interface SealedPrint {
   readonly objects: ReadonlyMap<SealedConstructor, PrintedFields>;
   readonly arrays: readonly ListKind[];
+  readonly typedArrays: readonly SealedMemory[];
 }
 
 /** What is known of a call that prints structs. */
@@ -49,13 +55,20 @@ export function sealedPrintAt(
   );
   const objects = new Map<SealedConstructor, PrintedFields>();
   const kinds: ListKind[] = [];
+  const typed = new Map<string, AbstractObject[]>();
   for (const object of printedWith(join(...given))) {
     const maker = constructors.of(object);
     if (maker) objects.set(maker, printedFields(object)!);
     const kind = arrays.kindOf(only(object));
-    if (kind && kind.form !== "typed" && !kinds.some((other) => isSameArrayKind(kind, other))) kinds.push(kind);
+    if (kind?.form === "typed") typed.set(kind.elements, [...(typed.get(kind.elements) ?? []), object]);
+    else if (kind && !kinds.some((other) => isSameArrayKind(kind, other))) kinds.push(kind);
   }
-  return objects.size > 0 || kinds.length > 0 ? { objects, arrays: kinds } : undefined;
+  const typedArrays = [...typed.values()].map((alike) => ({
+    ...memoryIn(only(...alike), arrays)!,
+    mayBeNullish: false,
+  }));
+  const isAny = objects.size > 0 || kinds.length > 0 || typedArrays.length > 0;
+  return isAny ? { objects, arrays: kinds, typedArrays } : undefined;
 }
 
 const DYNAMIC = irDynamic();
@@ -63,12 +76,16 @@ const VIEW: IrClosureSignature = Object.freeze({ params: [DYNAMIC, DYNAMIC], ret
 
 /** The `this` of the call: an object with the function. */
 export function lowerStructView(
-  { objects, arrays }: SealedPrint,
+  { objects, arrays, typedArrays }: SealedPrint,
   host: LiftedFunctionHost & { readonly builder: IrFunctionBuilder },
   shapes: SealedShapes,
 ): IrValueId {
   const views = [
     ...arrays.map((kind) => arrayView(kind, shapes)),
+    ...typedArrays.map((memory) => ({
+      shape: typedArrayShapeOf(memory, shapes).shape,
+      show: (on: IrFunctionBuilder, value: IrValueId) => ordinaryTypedArray(on, value, memory, shapes),
+    })),
     ...[...objects].map(([maker, fields]) => objectView(shapes.of.get(maker)!, fields)),
   ];
   const fill = (builder: IrFunctionBuilder, [value, index]: readonly IrValueId[]): readonly IrValueId[] => {
