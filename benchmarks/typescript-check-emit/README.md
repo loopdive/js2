@@ -196,6 +196,25 @@ share the same program order and the same prebuilt objects for large bodies.
 Their compilation and timing are separate. More jobs can increase peak
 memory. Keep the measurement machine idle for the comparison.
 
+### Reuse unchanged LLVM units between builds
+
+With `JS2_LLVM_JOBS`, optionally set `JS2_LLVM_OBJECTS` to a trusted local
+directory outside the output folders. For a small repeatable check run
+
+```sh
+JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-first
+JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-next
+```
+
+In `build.json`, `native.objects.training` and `native.objects.control`
+count eligible LLVM units (`lookups`) and successful compilations
+(`compiled`) separately. Their difference counts reused units.
+Zero lookups means no units were eligible or the store was inactive,
+for example when clang could not be identified. Writes are best effort.
+Start with an empty directory for a cold build and report repeat builds
+separately. Each build links fresh executables, compiles the C driver,
+runs training, merges its own counters and applies that new profile.
+
 ## Retry after an interrupted native build
 
 A fresh `build` always compiles the program. It writes `checkpoint.json`
@@ -217,7 +236,8 @@ the checkout, dependencies, host, Node and clang unchanged. The retry
 replays any field training and checks the compiler commit, benchmark files,
 resolved worker input including options, reference answer, module bytes
 and recorded timings. It repeats the full Wasm checks, then builds and
-checks both executables from scratch. No partial native output is reused.
+checks both executables. By default all native units are rebuilt. Only
+the opt-in object store above can supply matching units across builds.
 Only trusted local files may be used. The checks detect accidental changes.
 
 `build.json` retains the original graph and compile times. On a retry,
