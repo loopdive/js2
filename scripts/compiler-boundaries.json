@@ -244,6 +244,7 @@
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/known-callers.ts",
         "src/ir/analysis/value-calls.ts",
+        "src/ir/analysis/called-parameters.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
@@ -4456,6 +4457,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Four validation primitives and source-global key grammar now live in the clean core leaf; remaining binding-reference factories and node/type/runtime contracts still need separation."
+    },
+    {
+      "path": "src/ir/analysis/arguments-alias.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10811",
+      "nextBoundary": "Another name of the arguments object (#10811), read from the AST alone; moves with ast-scope.ts."
     },
     {
       "path": "src/ir/analysis/ast-scope.ts",

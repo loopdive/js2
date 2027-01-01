@@ -48,6 +48,8 @@ export class ArrayUses {
   readonly copies: ArrayCopy[] = [];
   /** (#9848) What the methods run on that pass a hole over. */
   readonly skipped: Known[] = [];
+  /** (#10807) What `sort` runs on, which leaves holes behind undefined. */
+  readonly sorted: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -65,7 +67,7 @@ export class ArrayUses {
     /** Whether iterating an array reads one index after the other and runs no other code. */
     private readonly iteratesByIndex: boolean,
     private readonly methodAt: (call: ts.CallExpression) => ArrayMethod | undefined,
-    private readonly typedArrays: Pick<NumberMemoryUses, "isAnswered">,
+    private readonly typedArrays: Pick<NumberMemoryUses, "isAnswered" | "isListed">,
   ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
@@ -145,7 +147,12 @@ export class ArrayUses {
     if (isReceiver) {
       if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);
-    } else if (this.#isInTurn(outer, parent) || this.#isAskedFor(outer, parent)) this.receivers.push(value);
+    } else if (
+      this.#isInTurn(outer, parent) ||
+      this.#isAskedFor(outer, parent) ||
+      this.typedArrays.isListed(outer, value)
+    )
+      this.receivers.push(value);
     else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
 
@@ -181,6 +188,7 @@ export class ArrayUses {
     const { parent } = outermostParenthesized(access);
     const call = parent as ts.CallExpression;
     const method = isStoreTarget(access) ? undefined : this.methodAt(call);
+    if (method === "sort") this.sorted.push(receiver);
     if (isVisiting(method) || (method === "indexOf" && this.#mayBeUndefined(call.arguments[0]!)))
       this.skipped.push(receiver);
     if (isCopying(method)) this.#copy(call, receiver);
@@ -217,7 +225,7 @@ export class ArrayUses {
   #mayShorten(access: Access): boolean {
     if (!api.isPropertyAccessExpression(access)) return false;
     const { parent } = outermostParenthesized(access);
-    return isStoreTarget(access) || this.methodAt(parent as ts.CallExpression) !== "push";
+    return isStoreTarget(access) || this.methodAt(parent as ts.CallExpression) === "pop";
   }
 
   #storesNumber(store: ts.Node): boolean {

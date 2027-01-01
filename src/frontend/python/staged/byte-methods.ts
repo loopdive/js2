@@ -6,7 +6,7 @@ import { ByteArray, isBuffer, snapshot } from "./buffers.js";
 import { locate, occurrences } from "./byte-search.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { MAX_SSIZE, ssize } from "./indices.js";
+import { MAX_SSIZE, ssize, cInteger, numericIndex } from "./indices.js";
 import { repeated } from "./scalars.js";
 import { type MethodOf, type Signature, takes } from "./signatures.js";
 import { bool, bytes, byteUnit, int, typeName, type Value } from "./values.js";
@@ -72,15 +72,11 @@ export function contiguous(value: Value, at: Node): string {
 }
 
 export function byteIndex(run: Evaluator, value: Value, at: Node, error: string): number {
-  const x = run.special(value, "__index__", [], at) ?? value;
-  if (x.kind === "dynamic") return refuse("a byte index known only at run time is not supported", at);
-  if (x.kind === "int" || x.kind === "bool" || x.kind === "wide") return Number(x.value);
-  return raise("TypeError", x === value ? error : "__index__ returned non-int (type " + typeName(x) + ")", at);
+  return numericIndex(run, value, at, error, "a byte index");
 }
 
 export function byteWidth(run: Evaluator, value: Value, at: Node, cInt = false) {
-  const size = byteIndex(run, value, at, "'" + typeName(value) + "' object cannot be interpreted as an integer");
-  return ssize(size, at, cInt ? "Python int too large to convert to C int" : undefined);
+  return cInteger(run, value, at, cInt ? "int" : "ssize_t", "a byte index");
 }
 
 export function repeatBytes(run: Evaluator, self: Binary, times: Value, at: Node): Binary {

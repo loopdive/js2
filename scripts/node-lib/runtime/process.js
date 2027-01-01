@@ -147,6 +147,10 @@ module.exports = {
   stdout: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
 };
 const process = module.exports;
+// The compiler adds the modules that the program names in a call of it (`src/node-library/module-files.ts`).
+process.getBuiltinModule = function getBuiltinModule(id) {
+  return requireBuiltin.library.internalBinding("modules/get-builtin").getBuiltinModule(id);
+};
 
 // Node's process keeps its own constructor above EventEmitter, even after listeners are installed.
 const Process = function process() {};
@@ -170,8 +174,7 @@ absent(process, [
   "_debugEnd", "_debugProcess", "_fatalException", "_getActiveHandles", "_getActiveRequests", "_kill",
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
   "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
-  "getActiveResourcesInfo", "getBuiltinModule",
-  "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
+  "getActiveResourcesInfo", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
   "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setegid",
   "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref",
 ]);

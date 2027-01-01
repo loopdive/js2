@@ -33,8 +33,8 @@ import {
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
-  /** Whether any typed array remains proven after all uses agree. */
-  readonly hasTypedMemory: boolean;
+  /** Whether `value` is a proven typed array of which the program asks for nothing but its memory; undefined where none is. */
+  readonly isOnlyMemory?: (value: Known) => boolean;
   /** Fixed arrays have their own carriers instead of the common struct header. */
   fixedElements(): ReadonlySet<ElementKind>;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
@@ -76,12 +76,12 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   };
   const madeAt = new Map<ts.Expression, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
-  const typedArrays = new NumberMemoryUses(known, isVector);
+  const typedArrays = new NumberMemoryUses(known, isVector, isOrdinary);
   const printed = flow.conversions.printed();
   const kindAtFirst = (array: AbstractObject, at: ts.Expression): ArrayKind | undefined => {
     if (array.isHandedOut || array.enumerated || (printed.has(array) && !hasStart(array))) return undefined;
     if (isNew(at) && array.isTypedArray) {
-      const elements = printed.has(array) ? undefined : typedArrays.madeAt(at, isOrdinary);
+      const elements = typedArrays.madeAt(at);
       return elements && { elements, form: "typed" };
     }
     const elements = kindHeldBy(array);
@@ -112,6 +112,9 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
   const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
   for (const on of uses.skipped) if (isLacking(on)) objectsOf(on).forEach(refuse);
+  // The console shows which of the two an element is, and so does the length of an array that gets shorter in between.
+  const tellsHoles = (array: AbstractObject): boolean => printed.has(array) || uses.shortened.has(array);
+  for (const on of uses.sorted) if (isLacking(on) && objectsOf(on).some(tellsHoles)) objectsOf(on).forEach(refuse);
   const setAll = (arrays: readonly AbstractObject[], kind: ArrayKind | undefined): void => {
     for (const array of arrays) {
       if (kind) accepted.set(array, kind);
@@ -156,6 +159,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
         objectsOf(taken).forEach(refuse);
     for (const pair of typedArrays.copies)
       if (!pair.every((array) => kindOf(array)?.form === "typed")) pair.flatMap(objectsOf).forEach(refuse);
+    for (const [made, list] of typedArrays.lists) if (!kindOf(made)) objectsOf(list).forEach(refuse);
     isSettled = accepted.size === size;
   }
   const leastLengthOf = (array: AbstractObject): number => {
@@ -169,7 +173,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
       for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
       return fixed;
     },
-    hasTypedMemory: [...accepted.values()].some((kind) => kind.form === "typed"),
+    isOnlyMemory: onlyMemory(),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
     leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),
@@ -177,6 +181,19 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
     methodAt,
     isCompared: (node) => uses.isCompared(node),
   };
+
+  function onlyMemory(): ProvenArrays["isOnlyMemory"] {
+    const asked = new Set([...typedArrays.asked, ...printed]);
+    const places = [...uses.receivers, ...typedArrays.copies.map((pair) => join(...pair))].map(objectsOf);
+    // An ordinary array makes ordinary ones of all that share a place with it.
+    for (let size = -1; size !== asked.size; ) {
+      size = asked.size;
+      for (const arrays of places)
+        if (arrays.some((array) => asked.has(array))) arrays.forEach((each) => asked.add(each));
+    }
+    const isAny = [...accepted].some(([array, { form }]) => form === "typed" && !asked.has(array));
+    return isAny ? (value) => objectsOf(value).every((array) => !asked.has(array)) : undefined;
+  }
 
   function isOnly({ types, open }: Known, object: AbstractObject): boolean {
     return !open && types.has(object) && [...types].every((type) => typeof type !== "string");

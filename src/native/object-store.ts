@@ -2,35 +2,21 @@
 //
 // Store the inputs to the linker independently. The linker still sees today's libraries and output location.
 
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commandBodies, type BodyTranslation } from "./command-bodies.js";
 import { commandInputs } from "./command-data.js";
 import { run } from "./clang.js";
-
-/** One store per version of the compiler that produces LLVM. */
-export interface NativeObjectStore {
-  read(question: string): Uint8Array | undefined;
-  write(question: string, answer: Uint8Array): void;
-}
-
-const hash = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
-const checksum = (key: string, bytes: Uint8Array) => createHash("sha256").update(key).update(bytes).digest();
-
-function read(store: NativeObjectStore, key: string): Uint8Array | undefined {
-  const saved = store.read(key);
-  if (!saved || saved.length <= 32) return undefined;
-  const bytes = saved.subarray(32);
-  return checksum(key, bytes).equals(saved.subarray(0, 32)) ? bytes : undefined;
-}
-
-function write(store: NativeObjectStore, key: string, bytes: Uint8Array): void {
-  store.write(key, Buffer.concat([checksum(key, bytes), bytes]));
-}
+import {
+  type NativeObjectStore,
+  objectHash as hash,
+  readObject as read,
+  writeObject as write,
+} from "./llvm-objects.js";
 
 interface Compilation {
   readonly compiler: string;
+  readonly system: string;
   readonly invocation: string;
   readonly flags: string[];
   readonly folder: string;
@@ -51,13 +37,13 @@ interface Plan {
 
 /** The runtime needs today's headers. LLVM inputs have no includes, so their keys suffice on a repeat build. */
 export function nativeObjects(
-  { compiler, invocation, flags, folder, store, output }: Compilation,
+  { compiler, system, invocation, flags, folder, store, output }: Compilation,
   binary: Uint8Array,
   sources: (translate: BodyTranslation) => Record<string, string>,
 ) {
   const pending: ObjectTask[] = [];
   const tool = hash(JSON.stringify([invocation, flags]));
-  const inputs = commandInputs(binary);
+  const inputs = commandInputs(binary, system);
   const question = `plan:${tool}:${inputs.code}`;
   const data = `${tool}:data.ll:${inputs.data}`;
   const previous = read(store, question);
@@ -99,14 +85,13 @@ export function nativeObjects(
     plan = { modules: keys, runtime: runtime! };
   }
   const modules = plan.modules.map((key) => object(key ?? data));
-  const text = plan.runtime;
   return {
     pending,
     // Independent of the LLVM inputs. Its key is only known after preprocessing.
     runtime() {
       const runtime = join(folder, "runtime.c");
       const input = runtime + ".i";
-      writeFileSync(runtime, text);
+      writeFileSync(runtime, plan.runtime);
       run(compiler, [...flags, "-E", "-P", runtime, "-o", input]);
       const key = `${tool}:runtime:${hash(readFileSync(input))}`;
       if (!restore(key)) {

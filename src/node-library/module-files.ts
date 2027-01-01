@@ -25,7 +25,7 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
-import { CONSOLE, PROCESS } from "./module-names.js";
+import { CONSOLE, GET_BUILTIN, isNamedBuiltin, PROCESS } from "./module-names.js";
 import { withConsoleAsNeeded } from "./node-console.js";
 import { withStreamsAsNeeded } from "./node-web-streams.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
@@ -207,6 +207,25 @@ function notProvided<Import extends NodeImport>(
   return imports.filter(({ id }) => ids.has(id));
 }
 
+/** What the files take of the modules that they get by a name from `process.getBuiltinModule`, which needs no import. */
+function namedBuiltins(files: ProgramFiles["files"], options: NodeImportOptions): ModuleUses {
+  const all: ModuleUses = new Map();
+  const naming = Object.fromEntries(Object.entries(files).filter(([, text]) => text.includes(GET_BUILTIN)));
+  for (const source of sourcesOf(naming)) {
+    const uses = moduleUsesOf(source.fileName, source.text);
+    const visit = (node: ts.Node): void => {
+      if (isNamedBuiltin(node)) {
+        const [{ text: name }] = node.arguments;
+        const id = shippedModule(name, options.provided !== undefined, options.privateFs, options.isForNode);
+        if (id) addUse(all, id, uses.get(name) ?? "all");
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return all;
+}
+
 /** Makes the global `name`, which its module has, a property of the global object, as in Node, where no loop over it finds it. */
 function definedGlobal(name: string): string {
   const { member } = GLOBALS.find((global) => global.name === name)!;
@@ -309,6 +328,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
   }
   if (taken.size === 0) return program;
+  if (uses.has(PROCESS)) for (const [id, members] of namedBuiltins(program.files, options)) addUse(uses, id, members);
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
   // A self-contained module supplies its own exports and needs no Node loader.
   const standalone = (id: string, text: string) => {

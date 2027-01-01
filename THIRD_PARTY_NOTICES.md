@@ -684,6 +684,20 @@ from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/string/templatelib.py`. The Python Software Foundation license
 is in `third_party/cpython/interpreter.LICENSE`.
 
+`src/stdlib/generated/python-opcode-tables.ts` and
+`src/stdlib/generated/python-dis.ts` include the original
+`Lib/opcode.py`, `Lib/_opcode_metadata.py` and `Lib/dis.py` from CPython
+3.14.6. `scripts/cpython-objects/build-opcode.mjs` adapts the predicates
+from `Modules/_opcode.c` and compiles the opcode headers and stack effects
+from `Python/flowgraph.c` into `src/stdlib/generated/python-opcode.ts`.
+The description tables come from the same module, `Python/intrinsics.c`
+and `Python/ceval.c`. See `third_party/cpython/interpreter.LICENSE`.
+
+`src/stdlib/generated/python-file-io.ts` uses CPython 3.14.6's
+`Lib/_pyio.py`. The generator provides the staged platform bindings and
+copies the populated buffer prefix in `FileIO.readall` without resizing
+the scratch buffer. See `third_party/cpython/interpreter.LICENSE`.
+
 `src/stdlib/generated/python-warnings.ts` includes adapted sections of
 CPython 3.14.6's `Lib/_py_warnings.py` and `Lib/linecache.py`. The staged
 compiler supplies frame and source lookup and warning filter patterns.

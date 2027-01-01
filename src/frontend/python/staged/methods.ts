@@ -13,9 +13,9 @@ import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-m
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, enterAll, keyName, memberName, missingKey } from "./dicts.js";
+import { enter, enterAll, keyName, memberName, missingKey, setFrom } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
-import { gathered, nextItem } from "./iteration.js";
+import { elementsOf, gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
 import { comparison, isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
@@ -221,14 +221,26 @@ const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at
   comparison(run, "in", key!, self, at),
 );
 
-const FROZEN: typeof TABLE = { __contains__: CONTAINS, copy: takes(0, (_, self) => self) };
+const SET_OPERATIONS: typeof TABLE = {
+  __contains__: CONTAINS,
+  union: takes([0, Infinity], (run, self, sources, at) =>
+    setFrom(run, self.kind === "frozenset" ? "frozenset" : "set", [self, ...sources], at),
+  ),
+};
+const FROZEN: typeof TABLE = { ...SET_OPERATIONS, copy: takes(0, (_, self) => self) };
 
 const SET: typeof TABLE = {
   ...TABLE,
-  __contains__: CONTAINS,
+  ...SET_OPERATIONS,
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run.heap);
     return NONE;
+  }),
+  pop: takes(0, (run, self, _, at) => {
+    const first = elementsOf(self, at)[0];
+    if (!first) return raise("KeyError", "pop from an empty set", at);
+    drop(run, self, first, at, true);
+    return first;
   }),
   discard: takes(1, (run, self, [value], at) => drop(run, self, value!, at, false)),
   remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
@@ -277,7 +289,10 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   get tuple() {
     return { count: COUNT, index: INDEX };
   },
-  iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
+  iterator: {
+    __iter__: takes<MethodOf<IteratorObject>>(0, (_, self) => self),
+    __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)),
+  },
   dict: DICT,
   set: SET,
   frozenset: FROZEN,

@@ -279,7 +279,7 @@ const OTHERS: Readonly<Record<string, Case>> = {
         a.d[0] = 1.5; b.d[0] = 1.5; t(() => a.d[0] * 10 + b.d[0]);
         return out.join();
       }`,
-    accesses: [0, 4],
+    accesses: [4, 4],
   },
   "with a view of their bytes": {
     source: `

@@ -572,7 +572,7 @@ export function reserveNativeStringValueResources(
       : undefined;
   const equality =
     input.plan.equality && flatten
-      ? reserveNativeStringEqualityResources(tx, input.plan.key + ":equality", flatten, true)
+      ? reserveNativeStringEqualityResources(tx, input.plan.key + ":equality", flatten)
       : undefined;
   let number: NativeStringValueReservations["number"];
   if (input.plan.mode !== "literals") {
@@ -664,7 +664,7 @@ export function reserveNativeStringValueResources(
     fn(flatten.flatten);
     fn(flatten.nonFlat);
   }
-  if (equality) fn(equality.equals);
+  if (equality) [equality.equals, equality.rest].forEach(fn);
   if (number) {
     fn(number.scanner.toNumber);
     const { types, powers, functions } = number.scanner.decimal;
