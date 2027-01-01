@@ -3,11 +3,10 @@
  * What the counters of a loop would need for an end (#9659): in `for (let i = 0; i < n; i++) sum += list[i]`, any number
  * `n` may be the bound, so `i` has none, and each read converts it.
  */
-import { directUses, type IrInstr, type IrInstrSlotRead, type IrValueId } from "../core/nodes.js";
+import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { int32Range } from "./integer-range.js";
-import { midpointOf } from "./midpoints.js";
 import { isIrLoop, type IrLoop } from "./slot-ssa.js";
-import { slotTestsOf } from "./slot-tests.js";
+import { type SlotTest, slotTestsOf } from "./slot-tests.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 /** A loop with all instructions in it, itself included, and the slots that they write. */
@@ -24,8 +23,8 @@ export interface UnprovenBounds {
   readonly computations: readonly IrInstr[];
   /** The slots of the counters, each with a read of it at such a comparison. */
   readonly counters: ReadonlyMap<number, IrValueId>;
-  /** Whether the counters limit each other, and are checked themselves in front of the loop. */
-  readonly isSearch?: true;
+  /** The counters that are checked themselves in front of the loop, as they limit each other. */
+  readonly starts?: readonly number[];
 }
 
 /** More would seldom be a bound, and each of them runs also where the loop does not. */
@@ -60,17 +59,16 @@ export function unprovenBoundsOf(contents: LoopContents, ranges: IntegerRanges):
 }
 
 /**
- * (#10912) The ends of a binary search, whose middle is between them: as soon as both are indexes in front of the loop, all
- * that it computes from them is one.
+ * (#10912) The variables of a loop that runs while one is below the other, like the ends of a binary search: as soon as both
+ * are indexes in front of it, they limit each other.
  */
-export function unprovenEndsOf({ inside, written }: LoopContents, ranges: IntegerRanges): UnprovenBounds | undefined {
-  for (const { result } of inside) {
-    const ends = result === null ? undefined : midpointOf(result, ranges.defs, ranges.reaching);
-    if (!ends || int32Range(ranges.rangeOf(result!))) continue;
-    const reads = [ends.low, ends.high].map((end) => ranges.defs.get(end));
-    if (!reads.every((read) => read?.kind === "slot.read" && written.has(read.slotIndex))) continue;
-    const counters = new Map((reads as IrInstrSlotRead[]).map(({ slotIndex, result }) => [slotIndex, result!]));
-    return { bounds: [], computations: [], counters, isSearch: true };
+export function unprovenStartsOf({ loop, written }: LoopContents, ranges: IntegerRanges): UnprovenBounds | undefined {
+  for (const { slot, reads, bound } of limitsIn(loop, ranges)) {
+    const other = ranges.defs.get(bound);
+    if (other?.kind !== "slot.read" || !written.has(slot) || !written.has(other.slotIndex)) continue;
+    if ([reads[0]!, bound].some((end) => int32Range(ranges.rangeOf(end)))) continue;
+    const counters = new Map([[slot, reads[0]!]]).set(other.slotIndex, bound);
+    return { bounds: [], computations: [], counters, starts: [...counters.keys()] };
   }
   return undefined;
 }
@@ -134,15 +132,15 @@ class SteadyValues {
   }
 }
 
-/**
- * The comparisons that hold in each pass of `loop` of a counter that is no int32 with a number without a limit. A counter
- * that may be a fraction stays one behind any check.
- */
-function unlimitedTestsOf(loop: IrLoop, ranges: IntegerRanges) {
-  if (loop.kind === "while.loop" && loop.postCond) return [];
-  return slotTestsOf(loop.condValue, true, ranges.defs).filter(({ relation, reads, bound }) => {
+/** The comparisons of order that hold in each pass of `loop`. */
+const limitsIn = (loop: IrLoop, { defs }: IntegerRanges): readonly SlotTest[] =>
+  loop.kind === "while.loop" && loop.postCond
+    ? []
+    : slotTestsOf(loop.condValue, true, defs).filter(({ relation }) => relation !== "eq" && relation !== "ne");
+
+/** Those of a counter that is no int32 with a number without a limit. One that may be a fraction stays one behind any check. */
+const unlimitedTestsOf = (loop: IrLoop, ranges: IntegerRanges): readonly SlotTest[] =>
+  limitsIn(loop, ranges).filter(({ reads, bound }) => {
     const counter = ranges.rangeOf(reads[0]!);
-    const isLimit = relation !== "eq" && relation !== "ne" && !ranges.numbersOf(bound);
-    return isLimit && counter !== undefined && !int32Range(counter);
+    return counter !== undefined && !int32Range(counter) && !ranges.numbersOf(bound);
   });
-}

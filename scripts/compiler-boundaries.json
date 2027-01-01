@@ -229,7 +229,7 @@
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/unproven-bounds.ts",
-        "src/ir/analysis/midpoints.ts",
+        "src/ir/analysis/ordered-distance.ts",
         "src/ir/analysis/counter-conversions.ts",
         "src/ir/analysis/string-fill.ts",
         "src/ir/analysis/cyclic-index.ts",

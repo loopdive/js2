@@ -22,7 +22,7 @@ import { stringFillOf } from "../analysis/string-fill.js";
 import {
   LIMITED_BY_OPERANDS,
   unprovenBoundsOf,
-  unprovenEndsOf,
+  unprovenStartsOf,
   type LoopContents,
   type UnprovenBounds,
 } from "../analysis/unproven-bounds.js";
@@ -125,9 +125,9 @@ class LoopChoice {
    * already is not asked for small sizes as well.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
-    const searches = loops.filter(({ unproven }) => unproven.isSearch);
-    const counted = loops.filter(({ unproven }) => !unproven.isSearch);
-    return [...this.tried(searches, areIndexes), ...this.bestOfCounted(counted)];
+    const started = loops.filter(({ unproven }) => unproven.starts);
+    const counted = loops.filter(({ unproven }) => !unproven.starts);
+    return [...this.tried(started, areIndexes), ...this.bestOfCounted(counted)];
   }
 
   private bestOfCounted(loops: readonly Candidate[]): readonly Trial[] {
@@ -218,7 +218,7 @@ class LoopChoice {
     const size = sizeOf(loop);
     if (!new CopyBudget().allows(size) || !this.examined.take(size)) return undefined;
     const contents: LoopContents = { loop, inside: instructionsOf(loop), written: slotsWrittenIn(loop) };
-    const unproven = unprovenBoundsOf(contents, this.ranges) ?? unprovenEndsOf(contents, this.ranges);
+    const unproven = unprovenBoundsOf(contents, this.ranges) ?? unprovenStartsOf(contents, this.ranges);
     if (!unproven || valuesReadOutside(this.fn, contents.inside, new Set(unproven.computations)).length > 0)
       return undefined;
     const conversions = conversionsFrom(unproven.counters.keys(), [...contents.inside]);
