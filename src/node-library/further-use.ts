@@ -2,6 +2,7 @@
 /** (#10926) Whether a program reaches the `further` members of an object, also under the names that it hands it on as. */
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { outermostTransparent } from "../shared/transparent-expressions.js";
+import { nodesOf } from "../shared/syntax-nodes.js";
 import { ts } from "../ts-api.js";
 import { scopeOfVariable } from "./global-reads.js";
 import { isAssignment, isMemberName } from "./module-names.js";
@@ -12,22 +13,17 @@ const WALK = /^(?:Object\.(?:keys|values|entries|assign|getOwnProperty\w+)|Refle
 /** Calls that give their first argument as `this`, and that of a method of its own: `console.log.bind(console)`. */
 const BINDS = /^(?:apply|bind|call)$/;
 
-/** Gives a visitor every node of the files that have `word`. */
-type Search = (word: string, visit: (node: ts.Node) => void) => void;
+/** The nodes of the files that have `word`, those that `is` takes. */
+type Search = (word: string, is: (node: ts.Node) => boolean) => readonly ts.Node[];
 
 function searchOf(texts: readonly string[]): Search {
   const parsed = new Map<string, ts.SourceFile>();
-  return (word, visit) => {
-    const walk = (node: ts.Node): void => {
-      visit(node);
-      ts.forEachChild(node, walk);
-    };
-    for (const text of texts) {
-      if (!text.includes(word)) continue;
-      if (!parsed.has(text)) parsed.set(text, ts.createSourceFile("file.ts", text, ts.ScriptTarget.Latest, true));
-      walk(parsed.get(text)!);
-    }
+  const parse = (text: string): ts.SourceFile => {
+    const file = parsed.get(text) ?? ts.createSourceFile("file.ts", text, ts.ScriptTarget.Latest, true);
+    parsed.set(text, file);
+    return file;
   };
+  return (word, is) => texts.filter((text) => text.includes(word)).flatMap((text) => nodesOf(parse(text), is));
 }
 
 const nameIs = (name: ts.Node | undefined, text: string): boolean =>
@@ -66,23 +62,16 @@ export function usesFurther(
     const known = scopes.get(name.text) ?? new Set();
     if (known.has(scope)) return;
     scopes.set(name.text, known.add(scope));
-    const visit = (node: ts.Node): void => {
-      if (nameIs(node, name.text) && node !== name && !isMemberName(node as ts.Identifier)) held.add(node);
-      ts.forEachChild(node, visit);
-    };
-    visit(scope);
+    for (const node of nodesOf(scope, ts.isIdentifier))
+      if (node.text === name.text && node !== name && !isMemberName(node)) held.add(node);
   };
   const followProperty = (name: string): void => {
     if (followed.has(name)) return;
     followed.add(name);
-    search(name, (node) => {
-      const key = ts.isPropertyAccessExpression(node)
-        ? node.name
-        : ts.isBindingElement(node)
-          ? (node.propertyName ?? node.name)
-          : undefined;
-      if (nameIs(key, name)) held.add(node);
-    });
+    const isRead = (node: ts.Node): boolean =>
+      (ts.isPropertyAccessExpression(node) && nameIs(node.name, name)) ||
+      (ts.isBindingElement(node) && nameIs(node.propertyName ?? node.name, name));
+    search(name, isRead).forEach((node) => held.add(node));
   };
   const followArgument = (
     { expression, arguments: given }: ts.CallExpression | ts.NewExpression,
@@ -94,14 +83,11 @@ export function usesFurther(
     const key = `${name}(${at})`;
     if (!name || BINDS.test(name) || followed.has(key)) return;
     followed.add(key);
-    search(name, (made) => {
-      const owner = ts.isConstructorDeclaration(made) ? made.parent : made;
-      const parameter =
-        ts.isFunctionLike(made) &&
-        nameIs(ts.getNameOfDeclaration(owner as ts.Declaration), name) &&
-        made.parameters[at];
-      if (parameter) store(parameter.name);
-    });
+    for (const made of search(name, ts.isFunctionLike) as readonly ts.SignatureDeclaration[]) {
+      const parameter = made.parameters[at];
+      const named = ts.isConstructorDeclaration(made) ? made.parent : made;
+      if (parameter && nameIs(ts.getNameOfDeclaration(named), name)) store(parameter.name);
+    }
   };
   /** Follows the object into `target`. Answers whether that takes a further member of it. */
   const store = (target: ts.Node): boolean => {
