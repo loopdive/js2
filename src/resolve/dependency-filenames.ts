@@ -49,7 +49,7 @@ export class DependencyFilenames {
 }
 
 /** Only the suffix below the innermost node_modules can contribute to a guest name. */
-function installation(file: string) {
+export function installation(file: string) {
   const marker = path.sep + "node_modules" + path.sep;
   const index = file.lastIndexOf(marker);
   if (index < 0) return;

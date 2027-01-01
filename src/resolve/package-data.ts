@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#10926) Text files of an installed package that its code names by a constant path from its own folder: jsdom its style
+ * sheet, with `fs.readFileSync(path.resolve(__dirname, "../default-stylesheet.css"))`. They are as much a part of the package as
+ * the modules it loads. A program with a private filesystem has no other way to them. Files of the program itself and
+ * hidden ones stay out: one of those can hold what its author does not want in the output (`.env`).
+ */
+import * as path from "path";
+import { memberName } from "../cjs-wrapper-names.js";
+import { getDefaultEnvironment } from "../env.js";
+import { constantStringValue } from "../shared/literal-string-value.js";
+import { ts } from "../ts-api.js";
+import { installation } from "./dependency-filenames.js";
+
+const PATHS: ReadonlyMap<string | undefined, (...parts: string[]) => string> = new Map([
+  ["join", path.join],
+  ["resolve", path.resolve],
+  ["normalize", path.normalize],
+]);
+
+/** The path that the code makes of `folder`, which `dirname` (a use of `__dirname`) stands for, as far as it is constant. */
+export function pathMadeOf(dirname: ts.Node, folder: string): string {
+  const fold = (node: ts.Node): string | undefined => constantStringValue(node as ts.Expression, known);
+  const known = (node: ts.Node): string | undefined => {
+    if (node === dirname) return folder;
+    if (ts.isTemplateExpression(node)) {
+      const parts = node.templateSpans.map(({ expression }) => fold(expression));
+      return parts.includes(undefined)
+        ? undefined
+        : node.head.text + node.templateSpans.map(({ literal }, at) => parts[at] + literal.text).join("");
+    }
+    if (!ts.isCallExpression(node)) return undefined;
+    const { expression: callee, arguments: given } = node;
+    const make = PATHS.get(ts.isIdentifier(callee) ? callee.text : memberName(callee));
+    const parts = given.map(fold);
+    return parts.includes(undefined) ? undefined : make?.(...(parts as string[]));
+  };
+  const around = ({ parent }: ts.Node): ts.Node => (ts.isTemplateSpan(parent) ? parent.parent : parent);
+  let made = folder;
+  for (let node = dirname, value = fold(node); value !== undefined; node = around(node), value = fold(node))
+    made = value;
+  return path.normalize(made);
+}
+
+/** The name that the program, which knows `file` as `filename`, has for `target` if both are of one installed package. */
+export function nameBeside(
+  filename: string,
+  file: string,
+  target: string,
+  canonicalize: (file: string) => string,
+): string | undefined {
+  const root = installation(file)?.root;
+  if (root === undefined || installation(target)?.root !== root || canonicalize(target) !== target) return undefined;
+  const relative = path.relative(path.dirname(file), target).split(path.sep).join("/");
+  return path.posix.resolve(path.posix.dirname(filename), relative);
+}
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** The text of `file`, undefined where it is none (private files hold text) or hidden (`.env`, `.npmrc`). */
+export function packageText(file: string): string | undefined {
+  if (path.basename(file).startsWith(".")) return undefined;
+  try {
+    return UTF8.decode(getDefaultEnvironment().fs!.readFileSync(file));
+  } catch {
+    return undefined;
+  }
+}

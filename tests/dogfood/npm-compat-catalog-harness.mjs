@@ -14,6 +14,7 @@ export function createNpmCompatCatalogHarness(name) {
     issue: entry.issue ?? null,
     setup: () => setupNpmCompatCatalogPackage(name, { entryOnly: true }),
     limits: packageEntryLimits(entry),
+    prefer: entry.prefer,
   });
 }
 

@@ -654,7 +654,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   platform?: "web" | "node" | "deno";
   /**
    * Provide node:fs and node:fs/promises in memory, local to each standalone instance.
-   * Pass true for empty storage, or a map of absolute guest paths to UTF-8 text.
+   * Pass true for storage without files of yours, or a map of absolute guest paths to UTF-8 text.
+   * The compile adds text files of an installed package that its code names by a constant path from `__dirname` (#10926).
    * Project modules have virtual file URLs. No host files are mounted.
    * Incompatible with a WASI command.
    */

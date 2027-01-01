@@ -40,6 +40,8 @@ export function projectGuestPaths(
 
 /** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
 export interface KeyedProjectGraph {
+  /** Text files that the packages of the program read beside their code, for its private filesystem. */
+  readonly packageData?: Readonly<Record<string, string>>;
   /** Private names for already linked dependencies outside the project. */
   readonly dependencyFilenames?: ReadonlyMap<string, string>;
   /** Each file's source, keyed by its path from the virtual root (`./`-prefixed unless it starts with a dot). */

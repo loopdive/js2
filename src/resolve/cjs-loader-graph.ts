@@ -8,6 +8,7 @@
 // anyway, a file is evaluated as a module (`cjs-load-order.ts`). An ES module that CommonJS requires is evaluated
 // with its importers, before the `require` runs: ES modules have no lazy evaluation.
 
+import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { cjsExportNames } from "../cjs-export-names.js";
 import { CreatedRequire } from "../cjs-created-require.js";
@@ -46,6 +47,7 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
+import { nameBeside, packageText, pathMadeOf } from "./package-data.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -118,6 +120,8 @@ class CjsLoaderGraph {
   /** The files whose imports are being visited: a `require` of one closes a cycle. */
   private readonly open = new Set<string>();
   private needsStaticEntry = false;
+  /** What the packages read of their own files, by the names that the program has for those. */
+  readonly packageData: Record<string, string> = {};
 
   constructor(
     private readonly resolver: ModuleResolver,
@@ -169,7 +173,7 @@ class CjsLoaderGraph {
         linked,
         main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
         freshModule,
-        paths,
+        paths: paths && { ...paths, readsFolder: (use: ts.Node) => this.takeData(filePath, paths.filename, use) },
       };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
@@ -199,13 +203,26 @@ class CjsLoaderGraph {
     for (const filePath of later) emit(filePath, this.dependentPaths(filePath, this.dependencies.names));
   }
 
+  /** Gives the program the text that the file, which it knows as `filename`, names from its folder at `dirname`. */
+  private takeData(filePath: string, filename: string, dirname: ts.Node): void {
+    const target = this.kind.privateFs ? pathMadeOf(dirname, path.dirname(filePath)) : undefined;
+    const name = target && nameBeside(filename, filePath, target, this.canonicalize);
+    const text = name && packageText(target);
+    if (name && text !== undefined) this.packageData[name] = text;
+  }
+
   /** The paths a file reads once the dependencies have names: only a file of the program has one (#10792). */
   private dependentPaths(filePath: string, names: ReadonlyMap<string, string>): CommonJsLinks["paths"] {
     const local = this.guestPaths?.(filePath);
     const filename = local?.filename ?? names.get(filePath);
     if (filename === undefined) return undefined;
-    const resolve = (specifier: string) =>
-      local?.resolve(specifier) ?? names.get(this.resolver.resolveRequire(specifier, filePath) ?? "");
+    const resolve = (specifier: string) => {
+      const known = local?.resolve(specifier);
+      const target = known ?? this.resolver.resolveRequire(specifier, filePath);
+      if (known !== undefined || target === null) return known;
+      // A file of the same package has its name beside this one, also where nothing loads it.
+      return names.get(target) ?? nameBeside(filename, filePath, target, this.canonicalize);
+    };
     return { filename, resolve };
   }
 
@@ -224,7 +241,7 @@ class CjsLoaderGraph {
     const file = this.visit(filePath, importedAs);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
-      commonJsFacade(MADE_FOR, this.exportNames(filePath)),
+      commonJsFacade(MADE_FOR, this.exportNames(filePath), this.kind.hasSystem || this.kind.hasProcess),
     );
   }
 
@@ -515,5 +532,9 @@ export function resolveCjsLoaderGraph(
   const { modules, entryModule } = built;
   const graph = keyedProjectGraph(modules.files, rootDir, modules);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
-  return modules.dependencies?.names.size ? { ...graph, dependencyFilenames: modules.dependencies.names } : graph;
+  return {
+    ...graph,
+    packageData: modules.packageData,
+    dependencyFilenames: modules.dependencies?.names.size ? modules.dependencies.names : undefined,
+  };
 }

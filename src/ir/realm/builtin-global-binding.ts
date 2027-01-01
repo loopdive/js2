@@ -18,6 +18,7 @@ import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isTypeofOperand } from "../bindings/identifier-read.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
+import { nodesOf } from "../../shared/syntax-nodes.js";
 import { ts } from "../../ts-api.js";
 import {
   sourceComputedGlobalReads,
@@ -74,10 +75,10 @@ import {
   computedKeys,
   memberKey,
   describedKeys,
+  keysReplacedByName,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
-  replacesByName,
 } from "./global-names-by-key.js";
 import { memberIsRealms, prototypesArePristine } from "./pristine-prototypes.js";
 import { isMathUnreached } from "./unreached-math.js";
@@ -330,7 +331,7 @@ function builtinGlobalFacts(
     argumentKeys,
     askedMemberKey,
     patternKeys,
-    computedKeys(sourceFiles, replacesByName),
+    keysReplacedByName(sourceFiles),
     describedKeys,
   );
   const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
@@ -640,19 +641,13 @@ export function globalMemberValues(
   sourceFiles: readonly ts.SourceFile[],
   unchangedMember: (expr: ts.Expression) => string | undefined,
 ): ReadonlySet<string> {
-  const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (
-      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-      unchangedMember(node) !== undefined &&
-      !ts.isTypeOfExpression(outermostParenthesized(node).parent) &&
-      !asksOnlyTruth(node)
-    )
-      names.add(literalFieldName(node)!);
-    ts.forEachChild(node, visit);
-  };
-  for (const file of sourceFiles) if (sourceNamesGlobalObject(file)) visit(file);
-  return names;
+  const isMember = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
+    (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+    unchangedMember(node) !== undefined &&
+    !ts.isTypeOfExpression(outermostParenthesized(node).parent) &&
+    !asksOnlyTruth(node);
+  const members = sourceFiles.filter(sourceNamesGlobalObject).flatMap((file) => nodesOf(file, isMember));
+  return new Set(members.map((node) => literalFieldName(node)!));
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */
