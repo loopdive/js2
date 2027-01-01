@@ -391,19 +391,20 @@ export function fillNativeDynamicValueResources(
     tx.fillFunction(pack.stringCompare, buildStringCompareDefinition(strings!.layout, strings!.flatten.handle));
   // The admitted carriers are the number and Boolean boxes, the `undefined` singleton, the null reference,
   // (#7354 Str) a native string, falsy when empty, and (#7732) the realm's BigInt carriers where they can reach it.
-  const carrierStrings = owner.dependencies.strings;
+  const anyStrTypeIdx = carrierStringPack(owner.dependencies).layout.anyStrTypeIdx;
   if (pack.toBoolean)
     tx.fillFunction(
       pack.toBoolean,
       buildToBooleanDefinition({
         anyValueTypeIdx: values.types.anyValue.typeIndex,
+        undefinedOnly: true,
+        ordinaryObjectTypeIdx: ordinaryObject && tx.physicalIndex(ordinaryObject),
         schedule: "boolean-first",
         boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
         boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
         bigIntTypeIdx: bigIntArms?.type.typeIndex,
         ...(bigIntArms ? { wideBigIntTypeIdx: bigIntArms.wide.typeIndex } : {}),
-        anyStringTypeIdx:
-          carrierStrings.kind === "native-string" ? carrierStrings.stringPack.layout.anyStrTypeIdx : undefined,
+        anyStringTypeIdx: anyStrTypeIdx,
         ...(pack.emulatesUndefined && { emulatesUndefinedIdx: pack.emulatesUndefined.handle }),
       }),
     );
@@ -417,7 +418,6 @@ export function fillNativeDynamicValueResources(
       locals: [],
       body: buildIsUndefinedBody(tx.physicalIndex(values.globals.undefined)),
     });
-  const anyStrTypeIdx = carrierStringPack(owner.dependencies).layout.anyStrTypeIdx;
   if (pack.isString) tx.fillFunction(pack.isString, { locals: [], body: buildExternRefTestBody(anyStrTypeIdx) });
   // Called only on a value `is_string` answered: the cast cannot fail.
   if (pack.asString)
