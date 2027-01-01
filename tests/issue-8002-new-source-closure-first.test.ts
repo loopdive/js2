@@ -9,7 +9,8 @@
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import type { WasmModule } from "../src/ir/types.js";
+import { BFN_ID_FIELD_IDX } from "../src/runtime/wasmgc/values/closure-layouts.js";
+import type { Instr, WasmModule } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { importCount, physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
@@ -99,12 +100,62 @@ it(
   SLOW,
 );
 
-it(
-  "rejects a matching builtin from another instance when reading function slots",
-  async () => {
-    const mod = await emitted(counted);
+/** On a diagnostic module expose both ends of the table and manufacture impostors by
+ * copying the first function's fields. Normal JavaScript cannot forge this layout. */
+function exposeIndexedCandidates(mod: WasmModule) {
+  const template = mod.functions.find((fn) => fn.name.endsWith("%BigInt%:getter"))!;
+  function expose(name: string, body: Instr[]) {
+    const pos = mod.functions.push({ ...template, name, body }) - 1;
+    mod.exports.push({ name, desc: { kind: "func", index: importCount(mod, "func") + pos } });
+  }
+  const slots = mod.globals.flatMap(({ name, type }, i) =>
+    /builtins:(function-prototype$|throw-type-error$|%)/.test(name) && type.kind === "ref_null"
+      ? [{ index: i + importCount(mod, "global"), typeIdx: type.typeIdx }]
+      : [],
+  );
+  expect(slots.length).toBeGreaterThan(64);
+  const { index, typeIdx } = slots[0]!;
+  const shape = mod.types[typeIdx]!;
+  if (shape.kind !== "struct") throw new Error("expected a built-in function");
+  for (const [name, id] of [
+    ["clone", 0],
+    ["negative", -1],
+    ["pastEnd", slots.length],
+  ] as const) {
+    const fields = shape.fields.flatMap((_, fieldIdx): Instr[] =>
+      fieldIdx === BFN_ID_FIELD_IDX
+        ? [{ op: "i32.const", value: id }]
+        : [
+            { op: "global.get", index },
+            { op: "struct.get", typeIdx, fieldIdx },
+          ],
+    );
+    expose(name, [...fields, { op: "struct.new", typeIdx }]);
+  }
+  for (const [name, slot] of [
+    ["first", slots[0]!],
+    ["last", slots.at(-1)!],
+  ] as const)
+    expose(name, [{ op: "global.get", index: slot.index }]);
+  return slots.length;
+}
+
+it.each([
+  { indexed: false, source: counted },
+  {
+    indexed: true,
+    source:
+      counted +
+      "\nglobalThis.exposed = [Object, Object.keys, Array, Array.from, Map, Set, WeakMap, Symbol, Number, Math.abs];",
+  },
+])(
+  "rejects a matching builtin from another instance with an indexed catalog $indexed",
+  async ({ indexed, source: program }) => {
+    const mod = await emitted(program);
+    expect(mod.globals.some((g) => g.name.endsWith("builtins:ordinals"))).toBe(indexed);
     for (const [name, suffix] of Object.entries({
       builtin: "%BigInt%:getter",
+      match: "builtins:match",
       source: "has-source-closure-layout",
       bag: "builtins:bag",
     })) {
@@ -112,12 +163,22 @@ it(
       expect(position, suffix).toBeGreaterThanOrEqual(0);
       mod.exports.push({ name, desc: { kind: "func", index: importCount(mod, "func") + position } });
     }
+    const length = indexed ? exposeIndexedCandidates(mod) : 0;
     const local = instantiate(mod);
     const foreign = instantiate(mod);
     const own = (local.builtin as () => unknown)();
     const other = (foreign.builtin as () => unknown)();
     const source = local.source as (v: unknown) => number;
     const bag = local.bag as (v: unknown) => unknown;
+    const match = local.match as (v: unknown) => number;
+    expect(match(own)).toBeGreaterThan(0);
+    expect(match(other)).toBe(0);
+    if (indexed) {
+      const read = (name: string) => match((local[name] as () => unknown)());
+      expect(read("first")).toBe(1);
+      expect(read("last")).toBe(length);
+      for (const name of ["clone", "negative", "pastEnd"]) expect(read(name)).toBe(0);
+    }
     expect(source(own)).toBe(0);
     expect(source(other)).toBe(0);
     expect(bag(own)).not.toBeNull();
@@ -139,9 +200,13 @@ it(
   async () => {
     const mod = await emitted(neither);
     // The conversion of a function to a primitive value, which the sum asks for, takes one of its own.
-    expect(callersOf(mod, "has-source-closure-layout").filter((name) => !name.startsWith("__to_primitive"))).toEqual(
-      [],
-    );
+    const readers = callersOf(mod, "has-source-closure-layout").flatMap((name) => {
+      if (!name.startsWith("__shared_arm_")) return [name];
+      const parents = callersOf(mod, name);
+      expect(parents.length).toBeGreaterThan(0);
+      return parents;
+    });
+    expect(readers.filter((name) => !name.startsWith("__to_primitive"))).toEqual([]);
     expect(() => (instantiate(mod).__module_init as () => void)()).not.toThrow();
   },
   SLOW,

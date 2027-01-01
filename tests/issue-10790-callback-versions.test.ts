@@ -128,8 +128,8 @@ describe("#10790 versions for callbacks", { timeout: 240_000 }, () => {
   });
 
   /** The versions of functions that a program has whose `test` is `body`. */
-  const versionsIn = async (body: string): Promise<string[]> => {
-    const source = `${HELPERS}\nfunction test() { ${body} }`;
+  const versionsIn = async (body: string, helper = ""): Promise<string[]> => {
+    const source = `${HELPERS}\n${helper}\nfunction test() { ${body} }`;
     const { wat } = await compiled(source, "real", { emitWat: true });
     return watFunctionNames(wat).filter((name) => name.endsWith("$caller"));
   };
@@ -141,9 +141,16 @@ describe("#10790 versions for callbacks", { timeout: 240_000 }, () => {
     expect(versions.map((name) => name.replace(/__.*/, "")).sort()).toEqual(["each", "each", "reduce"]);
   });
 
-  it("few versions of one function", async () => {
-    const calls = Array.from({ length: 12 }, (_, i) => `each(N, (x) => { s += x * ${i}; });`).join(" ");
-    expect(await versionsIn(`let s = 0; ${calls} return s;`)).toHaveLength(8);
+  it.each(["big", "wrap"])("few versions of a big function (%s)", async (called) => {
+    const steps = Array.from({ length: 24 }, (_, i) => `t += show(list[k] + ${i});`).join(" ");
+    const big = `function big(list, f) { let t = ""; for (let k = 0; k < list.length; k++) { f(list[k]); ${steps} } return t; }`;
+    const calls = Array.from({ length: 40 }, (_, i) => `s += ${called}(N, (x) => { s += x * ${i}; });`).join(" ");
+    const helpers = `${big} function wrap(list, f) { return big(list, f); }`;
+    const versions = (await versionsIn(`let s = ""; ${calls} return s;`, helpers)).filter((name) =>
+      name.startsWith("big"),
+    );
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.length).toBeLessThan(40);
   });
 
   it("a literal that is used elsewhere too has none", async () => {

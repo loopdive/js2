@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { execFile } from "node:child_process";
-import { clangFailure, NativeBuildError } from "./clang.js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { llvmObjectStore, objectHash, type NativeObjectStore } from "./llvm-objects.js";
+import { clangFailure, NativeBuildError, type ClangTool, type LlvmObjects } from "./clang.js";
 import type { ObjectTask } from "./object-store.js";
 
 interface Task extends Pick<ObjectTask, "args"> {
@@ -37,11 +40,26 @@ export async function compileTasks(compiler: string, tasks: readonly Task[], lim
   for (const result of done) if (result.status === "rejected") throw result.reason;
 }
 
+/** Restore a unit in its link slot or save it after a successful compilation. */
+export function llvmTask(cache: LlvmObjects, source: string, variant: string, key: string): ObjectTask | undefined {
+  const object = source + ".o";
+  const kept = cache.read(key, variant);
+  if (kept) {
+    writeFileSync(object, kept);
+    return;
+  }
+  return {
+    args: [...cache.tool.flags, source, "-o", object],
+    save: () => cache.write(key, variant, readFileSync(object)),
+  };
+}
+
 export type ProfileObjects = (paths: readonly string[]) => void | Promise<void>;
+type Stage = { capture?: ProfileObjects; objects?: NativeObjectStore };
 
 /** Preserve input order even when clang finishes out of order. Precompiled large bodies stay unchanged. */
 export function profileLinker(
-  compiler: string,
+  chosen: Pick<ClangTool, "compiler" | "version">,
   flags: string[],
   files: string[],
   link: (files: string[], output: string, extra: string[]) => void,
@@ -50,10 +68,18 @@ export function profileLinker(
   const object = (path: string) => (path.endsWith(".o") ? path : path + ".o");
   const sources = files.filter((path) => !path.endsWith(".o"));
   const objects = files.map(object);
-  return async (output: string, extra: string[], capture?: ProfileObjects) => {
-    const options = [...flags, ...extra];
-    const tasks = sources.map((source) => ({ args: [...options, "-c", source, "-o", object(source)] }));
-    await compileTasks(compiler, tasks, jobs);
+  return async (output: string, extra: string[], { capture, objects: store }: Stage = {}) => {
+    const options = [...flags, ...extra, "-c"];
+    const cache = store && llvmObjectStore(store, { ...chosen, flags: options });
+    const tasks: Task[] = [];
+    for (const source of sources) {
+      if (cache && source.endsWith(".ll")) {
+        // Hash the file after the training callback. Keep only the digest while jobs wait.
+        const task = llvmTask(cache, source, "control:" + basename(source), objectHash(readFileSync(source)));
+        if (task) tasks.push(task);
+      } else tasks.push({ args: [...options, source, "-o", object(source)] });
+    }
+    await compileTasks(chosen.compiler, tasks, jobs);
     link(objects, output, extra);
     if (capture) await capture(sources.filter((source) => source.endsWith(".ll")).map(object));
   };

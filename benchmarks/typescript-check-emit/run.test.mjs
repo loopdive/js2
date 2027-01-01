@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkpointInputs, saveCheckpoint, readCheckpoint } from "./checkpoint.mjs";
-import { checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
+import { checkAnswers, checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
 
 test("the pinned compiler produces Build 418's diagnostic summary and emitted JS", () => {
   const { text, row } = reference();
@@ -37,7 +37,46 @@ test(
   },
 );
 
-test("native answers include every UTF-16 code unit and all eight warm calls", () => {
+test("native verification requires exactly twelve complete UTF-16 answers", () => {
+  const expected = "OK🌐";
+  const answers = Buffer.from(expected.repeat(12), "utf16le");
+  checkAnswers(answers, expected);
+  assert.throws(() => checkAnswers(answers.subarray(1), expected), /byte count/);
+  assert.throws(() => checkAnswers(Buffer.concat([answers, Buffer.of(0)]), expected), /byte count/);
+});
+
+test("the native driver reads each answer before the next call", { skip: process.platform === "win32" }, async (t) => {
+  const { assemble, nativeProgram } = await import("../../tests/native-helpers.ts");
+  // Change the low surrogate of 🌐 only in round six. Reading just the last answer misses it.
+  const wasm = await assemble(String.raw`(module
+    (memory (export "memory") 1)
+    (data (i32.const 0) "O\00K\00\3c\d8\10\df")
+    (global $round (mut i32) (i32.const 0))
+    (func (export "__npmCompatStandaloneBenchmark") (param $run f64) (param $index f64) (result f64)
+      (if (f64.eq (local.get $run) (f64.const 0))
+        (then (return (f64.convert_i32_u (i32.load16_u (i32.mul (i32.trunc_f64_u (local.get $index)) (i32.const 2)))))))
+      (global.set $round (i32.add (global.get $round) (i32.const 1)))
+      (i32.store8 (i32.const 6) (select (i32.const 17) (i32.const 16) (i32.eq (global.get $round) (i32.const 6))))
+      (f64.const 4)))`);
+  const program = nativeProgram(
+    wasm,
+    { optimize: false },
+    {
+      text: readFileSync(join(import.meta.dirname, "native.c"), "utf8"),
+      entries: { names: ["__npmCompatStandaloneBenchmark"] },
+    },
+  );
+  t.after(program.remove);
+  const timed = program.run();
+  assert.equal(timed.status, 0, String(timed.stderr));
+  checked(timed.stdout, true, "OK🌐");
+  const verify = program.run(["verify"]);
+  assert.equal(verify.status, 0, String(verify.stderr));
+  assert.deepEqual(verify.stdout, Buffer.from("OK🌐".repeat(5) + "OK🌑" + "OK🌐".repeat(6), "utf16le"));
+  assert.throws(() => checkAnswers(verify.stdout, "OK🌐"), /round 6/);
+});
+
+test("native timing includes the final UTF-16 answer and all eight warm calls", () => {
   const original = "A🌐Z";
   const times = [90, 30, 20, 10, 1, 2, 3, 4, 5, 6, 7, 8];
   function encode(value, samples = times) {
