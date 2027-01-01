@@ -29,6 +29,11 @@ def _signature_from_callable(obj, *, sigcls, follow_wrapper_chains, globals, loc
         obj = obj.__func__
     if follow_wrapper_chains:
         obj = unwrap(obj)
+    if obj is object.__init__:
+        # Objects/typeobject.c, tp_init slot wrapper shared by types such as CodeType.
+        return sigcls([Parameter('self', _POSITIONAL_ONLY),
+                       Parameter('args', _VAR_POSITIONAL),
+                       Parameter('kwargs', _VAR_KEYWORD)])
     if not isfunction(obj):
         def signature_of(target):
             return sigcls.from_callable(target, follow_wrapped=follow_wrapper_chains,

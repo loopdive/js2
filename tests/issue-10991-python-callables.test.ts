@@ -8,6 +8,21 @@ describe.each(["linear", "wasmgc"] as const)("CPython callable objects on %s", (
     const binary = compileEvaluatedPython({ name: "main.py", text }, () => undefined, { backend });
     expect(await runPython(binary)).toMatchObject({ output, error: undefined });
   }
+  it("binds the shared object initializer when unittest.mock inspects a code type", async () => {
+    await check(
+      `import inspect,types,functools
+print(types.CodeType.__init__ is object.__init__)
+print(inspect.signature(object.__init__))
+print(inspect.signature(types.CodeType.__init__))
+print(inspect.signature(functools.partial(types.CodeType.__init__,None)))
+`,
+      `True
+(self, /, *args, **kwargs)
+(self, /, *args, **kwargs)
+(*args, **kwargs)
+`,
+    );
+  });
   it("uses class descriptors for implicit calls and signatures", async () => {
     await check(
       `import operator, inspect
