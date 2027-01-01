@@ -447,10 +447,10 @@ print(sysconfig.get_platform())
       "False 0 wasm32-wasi\n/ True True False\nwasi-0.0.0-wasm32\n",
     );
   });
-  it("does not simulate a wakeup or silently discard user finalizers", () => {
+  it("refuses a blocking lock and runs finalizers during shutdown", async () => {
     expect(() => compile("import _thread\nl=_thread.allocate_lock()\nl.acquire()\nl.acquire(timeout=0.1)")).toThrow(
       /waiting for a held lock/,
     );
-    expect(() => compile("class X:\n    def __del__(self): pass\nx=X()")).toThrow(/instances with __del__/);
+    await check("class X:\n    def __del__(self): print('finalized')\nx=X()", "finalized\n");
   });
 });
