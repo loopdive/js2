@@ -11,6 +11,7 @@ import { mapArray, type IrFunction, type IrInstr, type IrModule } from "../nodes
 import { Kind, Op } from "../packed/codes.js";
 import { readingOf } from "../packed/reading.js";
 import { answerElementTests } from "../passes/answer-element-tests.js";
+import { callOnlyClosures } from "../passes/call-only-closures.js";
 import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -163,7 +164,7 @@ export function optimizePreparedIrProgramIr(
   };
   // (#9931) One list, in which every stage puts its functions in the place of those it got. A list for each stage would
   // hold all versions of the program until the last one is done, which was more than half of a large compile's memory.
-  const functions = [...input.ir.functions];
+  const functions = [...callOnlyClosures(input.ir.functions)];
   adoptFunctions?.(functions);
   const { truthTells, directStringIdentities } = specializeFunctions(functions, pipeline);
   const optimize = (work: IrFunction[]) =>

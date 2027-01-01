@@ -843,6 +843,8 @@ export interface IrFromAstResolver
   dynamicClosureSignature?(expression: ts.FunctionLikeDeclaration): IrClosureSignature | undefined;
   /** (#9173) What every function that `call` can reach gets and gives, where the compiler knows them all. */
   knownCallSignature?(call: ts.CallExpression): IrClosureSignature | undefined;
+  /** (#10847) The one of them that `call` runs, where it can run no other. */
+  onlyClosureOf?(call: ts.CallExpression): ts.FunctionLikeDeclaration | undefined;
   /** (#9173) Every call of the function is such a call, so no other one has to find it. */
   isOnlyCalledDirectly?(expression: ts.Node): boolean;
   /** (#7354 Fa) The script `var` holds its function-expression initializer from its declaration on. */

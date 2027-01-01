@@ -693,7 +693,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
-import { constantTarget } from "./functions/constant-callees.js";
+import { constantTarget, onlyCodeOf } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
 import {
@@ -6441,7 +6441,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const signature = known ?? constant?.signature;
   if (signature) {
     const callee = lowerExpr(expr.expression, cx, irDynamic());
-    return lowerClosureCall(callee, signature, expr.arguments, cx, statementPosition, { target: constant?.target });
+    const code = constant ?? { only: onlyCodeOf(expr, cx) };
+    return lowerClosureCall(callee, signature, expr.arguments, cx, statementPosition, code);
   }
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
@@ -6722,8 +6723,11 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
-  /** For a call that reaches only functions which do not read how they are called: the code, if it is always the same. */
-  known?: { readonly target: IrFuncRef | undefined },
+  /**
+   * For a call that reaches only functions which do not read how they are called: the code, where it is always the same.
+   * That of `only` can lie in a function that is refused.
+   */
+  known?: { readonly target?: IrFuncRef; readonly only?: IrFuncRef },
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
@@ -6763,15 +6767,10 @@ function lowerClosureCall(
   for (const argument of further) lowerDiscardedExpression(argument, cx);
   if (!known && cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
-  if (known?.target) {
-    const self = functionObjects.closureOf(callee, signature, cx.builder);
-    return cx.builder.emitCall(known.target, [self, ...args], signature.returnType);
-  }
-  return cx.builder.emitClosureCall(
-    functionObjects.knownCallee(callee, signature, cx.builder),
-    args,
-    signature.returnType,
-  );
+  const calleeOf = known?.target || known?.only ? functionObjects.closureOf : functionObjects.knownCallee;
+  const self = calleeOf(callee, signature, cx.builder);
+  if (known?.target) return cx.builder.emitCall(known.target, [self, ...args], signature.returnType);
+  return cx.builder.emitClosureCall(self, args, signature.returnType, known?.only);
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {
