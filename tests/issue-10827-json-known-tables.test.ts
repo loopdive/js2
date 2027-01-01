@@ -56,6 +56,23 @@ const LITERALS = `${JSON_PUT}
     if (i % 3) o.left = 1; else o.right = 2;
     out += JSON.stringify(o) + ";";
   }
+  // Many forms that are not known, so that few are looked up, then known ones again, and both in turn.
+  for (var i = 0; i < 300; i++) { var o = {}; o["n" + i] = i; o.last = 1; out += JSON.stringify(o) + ";"; }
+  for (var i = 0; i < 300; i++) out += JSON.stringify(i % 5 ? { again: i, name: "x" } : { ["r" + i]: i }) + ";";
+  // Only names like toJSON need a look at it, which an enumerable or a hidden property can hold.
+  for (var i = 0; i < 70; i++) {
+    var o = { ["w" + i]: i, title1: 1, tables: 2, t: 3 };
+    if (i % 4 === 1) o.toJSON = function () { return "own " + this.t; };
+    if (i % 4 === 2) Object.defineProperty(o, "toJSON", { value: function () { return "hidden"; } });
+    if (i % 4 === 3) o.toJSON = i;
+    out += JSON.stringify(o) + ";" + JSON.stringify([o, { a: o }]) + ";";
+  }
+  // More names than the places that every text uses for their order, also in an object within one.
+  for (var i = 0; i < 3; i++) {
+    var o = { inner: {} };
+    for (var j = 0; j < 50; j++) { o["a" + i + "_" + j] = j; o.inner["b" + i + "_" + j] = j; }
+    out += JSON.stringify(o) + ";";
+  }
   // Keys that are cut out of a large text.
   var source = "abcdefgh".repeat(400);
   for (var i = 0; i < 20; i++) { var o = {}; o[source.slice(i % 4, 5)] = i; o.x = 1; out += JSON.stringify(o) + ";"; }

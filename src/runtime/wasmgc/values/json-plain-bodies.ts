@@ -10,10 +10,12 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { type DenseArrayTypes, denseArrayField, denseLength, denseLocals, requireDense } from "./dense-array-bodies.js";
 import {
+  block,
   blockLoop,
   counterLoopInstrs,
   equals,
   globalGet,
+  globalSet,
   i32Const as n,
   i32Local,
   i64Const,
@@ -23,6 +25,7 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  miss,
   nullableRef,
   objectAs,
   objectIs,
@@ -63,6 +66,10 @@ const LARGEST_ORDER_PER_PLACE = 4;
 /** Longer names of members are quoted each time. */
 const LARGEST_QUOTED_KEY = 64;
 const FIRST_ROOM = 64;
+/** So many places for the order of entries serve every text. One that needs more gets an array of its own. */
+const KEPT_ORDER = 64;
+/** From so many unknown objects on (`unknownTables`) only one of as many is looked up. A power of two. */
+export const MOST_UNKNOWN = 64;
 /** A buffer up to this size serves the next text too. Growing one for each text costs as much as writing it. */
 const LARGEST_KEPT_ROOM = 2 ** 16;
 
@@ -79,6 +86,8 @@ export const createJsonOrderType = (): TypeDef => ({
   element: I32,
   mutable: true,
 });
+
+export const keptOrder = (type: TypeHandle): NeutralInstr[] => [n(KEPT_ORDER), { op: "sequence.new_default", type }];
 
 /** A program that begins with its start already done has no buffer again (`role`). */
 export const createJsonKeptRoomType = (data: TypeHandle): TypeDef => ({
@@ -126,8 +135,12 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly close: FuncHandle;
   /** An array with one place, for the buffer of the last text. */
   readonly keptRoom: { readonly type: TypeHandle; readonly global: number };
+  /** The global with the places that every text uses for the order of entries ({@link keptOrder}). */
+  readonly keptOrder: number;
   /** What is known of an object's table, and the writer that uses it (`json-known-tables.ts`). */
   readonly tableTypeIdx: TypeHandle;
+  /** The global that counts the objects without a known table, less those that had one. */
+  readonly unknownTables: number;
   readonly knownTable: FuncHandle;
   readonly knownObject: FuncHandle;
 }
@@ -417,11 +430,12 @@ export const entryField = (
 /**
  * The names of the object `object` in the order they came: `open` makes the places `base` to `top` of the order empty and
  * this object's, and `list` puts the number of the map's place `cursor`, from 1, where `entry`, which it holds, belongs.
+ * It also tells whether an entry can be `toJSON`, by the length of its name or since it is hidden.
  */
 function entryOrder(
   d: JsonPlainOperands,
   out: number,
-  at: Readonly<Record<"object" | "capacity" | "cursor" | "entry" | "order" | "base" | "top", number>>,
+  at: Readonly<Record<"object" | "capacity" | "cursor" | "entry" | "order" | "base" | "top" | "mayHaveToJson", number>>,
 ): { open: NeutralInstr[]; list: NeutralInstr[] } {
   const nextSeq: NeutralInstr[] = [get(at.object), recordGet(d.objectTypeIdx, OBJECT_FIELD.nextSeq)];
   const field = (name: keyof typeof PROP_ENTRY_FIELD) => entryField(d, at.entry, name);
@@ -463,25 +477,36 @@ function entryOrder(
       ...field("flags"),
       n(flags.enumerable),
       { op: "i32.and" },
-      ifEmpty([
-        ...endWhere([
-          ...field("flags"),
-          n(flags.accessor | flags.moduleBinding),
-          { op: "i32.and" },
+      ifEmpty(
+        [
+          ...endWhere([
+            ...field("flags"),
+            n(flags.accessor | flags.moduleBinding),
+            { op: "i32.and" },
+            ...field("key"),
+            objectIs(d.strings.anyStrTypeIdx),
+            { op: "i32.eqz" },
+            { op: "i32.or" },
+          ]),
+          get(at.order),
+          get(at.base),
+          ...field("seq"),
+          { op: "i32.add" },
+          get(at.cursor),
+          n(1),
+          { op: "i32.add" },
+          { op: "sequence.set", type: d.order },
           ...field("key"),
-          objectIs(d.strings.anyStrTypeIdx),
-          { op: "i32.eqz" },
+          objectAs(d.strings.anyStrTypeIdx),
+          recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN),
+          n("toJSON".length),
+          { op: "i32.eq" },
+          get(at.mayHaveToJson),
           { op: "i32.or" },
-        ]),
-        get(at.order),
-        get(at.base),
-        ...field("seq"),
-        { op: "i32.add" },
-        get(at.cursor),
-        n(1),
-        { op: "i32.add" },
-        { op: "sequence.set", type: d.order },
-      ]),
+          set(at.mayHaveToJson),
+        ],
+        [n(1), set(at.mayHaveToJson)],
+      ),
     ],
   };
 }
@@ -506,6 +531,8 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
     start: i32Local("start"),
     separator: i32Local("separator"),
     result: i32Local("result"),
+    mayHaveToJson: i32Local("mayHaveToJson"),
+    unknown: i32Local("unknown"),
     known: { name: "known", type: nullableRef(d.tableTypeIdx) },
   });
   const order = entryOrder(d, out, at);
@@ -542,12 +569,26 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
       ...endWhere(isExotic(d, at.object)),
       ...endWhere([get(out), get(at.object), call(d.plainPrototype), { op: "i32.eqz" }]),
       ...d.wrapperTypes.flatMap((type) => endWhere([get(value), objectIs(type)])),
-      get(at.object),
-      call(d.knownTable),
-      tee(at.known),
-      { op: "object.is_null" },
-      { op: "i32.eqz" },
-      ifEmpty<NeutralInstr>([
+      block([
+        // Where many objects had no known table, only some are looked up.
+        globalGet(d.unknownTables),
+        tee(at.unknown),
+        n(MOST_UNKNOWN),
+        { op: "i32.ge_u" },
+        ifEmpty<NeutralInstr>([
+          ...increment(at.unknown),
+          get(at.unknown),
+          globalSet(d.unknownTables),
+          get(at.unknown),
+          n(MOST_UNKNOWN - 1),
+          { op: "i32.and" },
+          { op: "br_if", depth: 1 },
+        ]),
+        get(at.object),
+        call(d.knownTable),
+        tee(at.known),
+        { op: "object.is_null" },
+        miss,
         get(out),
         get(at.object),
         get(at.known),
@@ -555,7 +596,6 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
         call(d.knownObject),
         { op: "return" },
       ]),
-      ...endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)]),
       get(at.object),
       recordGet(d.objectTypeIdx, OBJECT_FIELD.props),
       tee(at.map),
@@ -567,6 +607,8 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
         at,
         order.list,
       ),
+      get(at.mayHaveToJson),
+      ifEmpty(endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)])),
       n(OPEN),
       set(at.separator),
       get(at.base),
@@ -597,9 +639,8 @@ const firstRoom = (d: JsonPlainOperands): NeutralInstr[] => [
 const newOutput = (d: JsonPlainOperands, data: readonly NeutralInstr[]): NeutralInstr[] => [
   ...data,
   n(0),
-  // Most objects need no order.
-  n(0),
-  { op: "sequence.new_default", type: d.order },
+  globalGet(d.keptOrder),
+  { op: "object.non_null" },
   n(0),
   ...objectPrototype(d),
   { op: "record.new", type: d.output },
@@ -735,11 +776,6 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
   const notPlain: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
   const place: NeutralInstr[] = [globalGet(d.keptRoom.global), n(0)];
   const keptRoom: NeutralInstr[] = [...place, { op: "sequence.get", type: d.keptRoom.type }];
-  const keepRoom = (data: readonly NeutralInstr[]): NeutralInstr[] => [
-    ...place,
-    ...data,
-    { op: "sequence.set", type: d.keptRoom.type },
-  ];
   return {
     locals,
     body: [
@@ -754,9 +790,10 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       ...hasToJson(d),
       ifEmpty(notPlain),
       ...keptRoom,
+      tee(at.data),
       { op: "object.is_null" },
-      ifEmpty(keepRoom(firstRoom(d))),
-      ...newOutput(d, [...keptRoom, { op: "object.non_null" }]),
+      ifEmpty([...firstRoom(d), set(at.data)]),
+      ...newOutput(d, [get(at.data), { op: "object.non_null" }]),
       tee(at.out),
       { op: "object.non_null" },
       get(value),
@@ -766,11 +803,22 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       n(WRITTEN),
       { op: "i32.ne" },
       ifEmpty(notPlain),
+      // It is a new one where the last was too small.
       ...outputField(d, at.out, "data"),
-      { op: "sequence.length" },
-      n(LARGEST_KEPT_ROOM),
-      { op: "i32.le_u" },
-      ifEmpty(keepRoom(outputField(d, at.out, "data"))),
+      ...keptRoom,
+      { op: "object.same" },
+      { op: "i32.eqz" },
+      ifEmpty<NeutralInstr>([
+        ...outputField(d, at.out, "data"),
+        { op: "sequence.length" },
+        n(LARGEST_KEPT_ROOM),
+        { op: "i32.le_u" },
+        ifEmpty<NeutralInstr>([
+          ...place,
+          ...outputField(d, at.out, "data"),
+          { op: "sequence.set", type: d.keptRoom.type },
+        ]),
+      ]),
       ...outputText(d, at.out, at.data),
       { op: "value.from_object" },
     ],

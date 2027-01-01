@@ -13,6 +13,7 @@ import {
   counterLoopInstrs,
   eqz,
   globalGet,
+  globalSet,
   i32Const as n,
   i32Local,
   ifEmpty,
@@ -20,6 +21,8 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  maximum,
+  minimum,
   miss,
   nullableRef,
   objectAs,
@@ -28,18 +31,21 @@ import {
   recordGet,
 } from "./emit-idioms.js";
 import type { JsonWriterDefinition as Definition } from "./json-output-bodies.js";
-import { entryField, type JsonPlainOperands, limitText, memberValue, OPEN } from "./json-plain-bodies.js";
+import { entryField, type JsonPlainOperands, limitText, memberValue, MOST_UNKNOWN, OPEN } from "./json-plain-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD, NATIVE_STR_FIELD_DATA } from "./string-layouts.js";
 
-/** So many tables are kept, a power of two. Each has its place by the hash of a key and its two sizes. */
+/**
+ * So many tables are kept, a power of two. Each has its place by the hash of a key and its two sizes, or the neighbour
+ * of that place, so that two forms that differ in a later key do not throw each other out.
+ */
 const KEPT_TABLES = 64;
 /** Objects with more members are rarely built alike. */
 const LARGEST_TABLE = 32;
-/** So many objects that a place does not know come between two that it learns, a power of two. */
-const MISSES_PER_TABLE = 256;
+/** Of so many objects that a place does not know it learns two, a power of two. */
+const MISSES_PER_TABLE = 1024;
 /** A key that shares the units of a larger text is not kept. */
 const LARGEST_KEY_DATA = 1024;
 
@@ -112,10 +118,15 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
     cursor: i32Local("cursor"),
     slot: i32Local("slot"),
     misses: i32Local("misses"),
+    neighbour: i32Local("neighbour"),
+    unknown: i32Local("unknown"),
   });
   const none: NeutralInstr[] = [objectNull(known.table), ret];
   const memberField = (field: number): NeutralInstr[] => [get(at.member), recordGet(known.member, field)];
   const keptAt = (global: number): NeutralInstr[] => [globalGet(global), get(at.slot)];
+  const keptTable: NeutralInstr[] = [...keptAt(known.kept), { op: "sequence.get", type: known.tables }];
+  const toNeighbour: NeutralInstr[] = [get(at.slot), n(1), { op: "i32.xor" }, set(at.slot)];
+  const oneMoreUnknown: NeutralInstr[] = [get(at.unknown), n(1), { op: "i32.add" }, globalSet(d.unknownTables)];
   const entryAt = (place: readonly NeutralInstr[]): NeutralInstr[] => [
     get(at.map),
     ...place,
@@ -162,12 +173,19 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
         { op: "br_if", depth: 2 },
       ],
     }),
+    get(at.unknown),
+    ifEmpty([
+      ...maximum([...minimum([get(at.unknown)], [n(MOST_UNKNOWN)]), n(1), { op: "i32.sub" }], [n(0)]),
+      globalSet(d.unknownTables),
+    ]),
     get(at.table),
     ret,
   ]);
   return {
     locals,
     body: [
+      globalGet(d.unknownTables),
+      set(at.unknown),
       // Without a member, with many or with one that was deleted. 0 - 1 is large without its sign.
       ...objectField(d, object, "count"),
       tee(at.count),
@@ -207,10 +225,17 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
       n(KEPT_TABLES - 1),
       { op: "i32.and" },
       set(at.slot),
-      ...keptAt(known.kept),
-      { op: "sequence.get", type: known.tables },
-      set(at.table),
-      answerKept,
+      blockLoop<NeutralInstr>([
+        ...keptTable,
+        set(at.table),
+        answerKept,
+        ...toNeighbour,
+        get(at.neighbour),
+        eqz,
+        tee(at.neighbour),
+        { op: "br_if", depth: 0 },
+      ]),
+      ...oneMoreUnknown,
       // Objects that share a place, and those with names of their own, must not pay for a new table each time.
       ...keptAt(known.misses),
       ...keptAt(known.misses),
@@ -222,12 +247,20 @@ export function buildJsonKnownTable(d: JsonPlainOperands, known: JsonKnownTables
       { op: "i32.and" },
       { op: "sequence.set", type: d.order },
       get(at.misses),
+      n(1),
+      { op: "i32.gt_u" },
       ifEmpty(none),
       get(object),
       call(known.learn),
       tee(at.table),
       { op: "object.is_null" },
       ifEmpty(none),
+      globalGet(known.kept),
+      get(at.slot),
+      n(1),
+      { op: "i32.xor" },
+      ...keptTable,
+      { op: "sequence.set", type: known.tables },
       ...keptAt(known.kept),
       get(at.table),
       { op: "sequence.set", type: known.tables },

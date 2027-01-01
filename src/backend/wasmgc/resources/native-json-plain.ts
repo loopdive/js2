@@ -13,6 +13,7 @@ import {
   buildJsonValue,
   createJsonKeptRoomType,
   createJsonOrderType,
+  keptOrder,
   type JsonPlainOperands,
 } from "../../../runtime/wasmgc/values/json-plain-bodies.js";
 import {
@@ -64,12 +65,14 @@ export function reserveJsonPlainWriter(
   const table = tx.reserveType(`${key}table`, createJsonTableType(member.typeIndex));
   const tables = tx.reserveType(`${key}tables`, createJsonTablesType(table.typeIndex));
   const room = tx.reserveType(`${key}kept-room-type`, createJsonKeptRoomType(strings.nativeStrDataTypeIdx));
-  const global = (name: string, type: typeof order) =>
-    tx.reserveGlobal(key + name, key + name, nullableRef(type.typeIndex), true);
+  const global = (name: string, type: ValType) => tx.reserveGlobal(key + name, key + name, type, true);
+  const orders = nullableRef(order.typeIndex);
   const globals = {
-    kept: global("kept-tables", tables),
-    misses: global("table-misses", order),
-    room: global("kept-room", room),
+    kept: global("kept-tables", nullableRef(tables.typeIndex)),
+    misses: global("table-misses", orders),
+    unknown: global("unknown-tables", I32),
+    order: global("kept-order", orders),
+    room: global("kept-room", nullableRef(room.typeIndex)),
   };
   const out = nullableRef(output.typeIndex);
   const object = nullableRef(layouts.object.typeIndex);
@@ -149,6 +152,8 @@ export function fillJsonPlainWriter(
     numberToString: numberToString.handle,
     ...handles,
     keptRoom: { type: room.typeIndex, global: tx.physicalIndex(globals.room) },
+    keptOrder: tx.physicalIndex(globals.order),
+    unknownTables: tx.physicalIndex(globals.unknown),
     tableTypeIdx: known.table.typeIndex,
   };
   const tables: JsonKnownTables = {
@@ -161,6 +166,8 @@ export function fillJsonPlainWriter(
   };
   tx.fillGlobal(globals.kept, noKeptTables(tables.tables));
   tx.fillGlobal(globals.misses, noKeptTables(d.order));
+  tx.fillGlobal(globals.unknown, [{ op: "i32.const", value: 0 }]);
+  tx.fillGlobal(globals.order, keptOrder(d.order));
   tx.fillGlobal(globals.room, [
     { op: "i32.const", value: 1 },
     { op: "sequence.new_default", type: room.typeIndex },
