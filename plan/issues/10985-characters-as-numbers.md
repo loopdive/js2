@@ -1,8 +1,7 @@
 ---
 id: 10985
 title: "A text of at most one character is a number in fields, parameters and comparisons"
-status: done
-completed: 2027-01-01
+status: in-progress
 sprint: current
 created: 2027-01-01
 updated: 2027-01-01
@@ -86,3 +85,18 @@ A review with fresh context compared ten programs with Node and found three wron
 
 It also found that the name of an accessor (`get a`) counted as one character. Of its points on quality, one is not taken: the order of
 characters is asked by both lowerings of `<` and not through a function like `knownEquality`, because no other known form has an order.
+
+## Left before a PR (handed over on 2027-01-01)
+
+The branch `claude/characters` stands on all branches named under Result, merged by hand; it goes on main once they have landed.
+
+1. A second reviewer looked for more general rules (the project's rule of 2027-01-01). Three of the findings belong before the PR:
+   - `fromContent` should note the content and the storage of a value once, and one table by kind of storage should answer: is it
+     absent, is it true, is it equal, which is less, what is its empty content. These answers are spread over `sealed-values.ts` and
+     `sealed-characters.ts` now. `knownTruth` has no arm for numbers, and `keepDynamic` in `sealed-locals.ts` keeps only references.
+   - One `joinTypes` beside `FieldType` instead of the two in `sealed-results.ts` and `sealed-families.ts`.
+   - `isNext` should go through `withoutOffset` of `index-bounds/linear.ts`. One table should say for `slice`, `substr`, `substring`,
+     `charAt` and `at` which place they read; `built-ins/strings.ts` and `unit-reads.ts` each have their own.
+2. About 100 of 284 older test files that touch the analysis have run. Red and not yet compared with main: 10024 (only its exit), 10215
+   (1), 10383 (1), 10597 (2), 8944-object-flow-in-compiler (2), 9083-helper-prototypes (7), 9479-integers-carried-in-loops (1).
+3. The source gates (`bash scripts/hooks/quality-ratchets.sh BASE --all`) and the PR text.
