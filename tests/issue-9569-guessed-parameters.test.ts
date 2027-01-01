@@ -68,4 +68,18 @@ describe("#9569 in a build", () => {
     expect(watFunction(wat, "inSet$guessed").split("\n")[0]).toContain("(param f64 eqref)");
     expect(wat).not.toContain("$sized$guessed");
   }, 60_000);
+
+  it("(#10811) takes what is asked for a class first for no number", async () => {
+    const source = `function Pair(car, cdr) { this.car = car; this.cdr = cdr; }
+      let depth;
+      depth = function (x) {
+        if (!(x instanceof Pair)) return typeof x === "number" ? 1 : 0;
+        const a = depth(x.car), b = depth(x.cdr);
+        return (a > b ? a : b) + 1;
+      };
+      export function run(n) { return depth(new Pair(n, new Pair("a", null))); }`;
+    const { wat = "" } = await compile(source, { fileName: "a.js", target: "standalone", emitWat: true, ir: true });
+    expect(wat).toContain("closure_1 ");
+    expect(wat).not.toContain("closure_1$guessed");
+  }, 60_000);
 });

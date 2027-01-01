@@ -24,6 +24,7 @@ import {
   createBuiltinFunctionType,
 } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import {
+  BUILTIN_BUCKETS,
   buildBuiltinFunctionAlgorithmDefinition,
   buildBuiltinFunctionInitializer,
   readBuiltinRealmGlobal,
@@ -235,6 +236,7 @@ export interface NativeBuiltinFunctionReservations {
     readonly objectPrototype: GlobalReservation;
     readonly state: GlobalReservation;
     readonly realmReady: GlobalReservation;
+    readonly ordinalTable?: GlobalReservation;
   };
   /** (#7354 G1) The held families' ordinary objects, by catalog id. */
   readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
@@ -499,9 +501,14 @@ const enumeratesStoredKeys = (requests: NativeBuiltinFunctionRequests): boolean 
 const listsLeftOutKeys = ({ requirements: { intrinsics, objects = [] } }: NativeBuiltinFunctionRequests): boolean =>
   objects.some((row) => row.id !== GLOBAL_OBJECT_ID && partialShape(row) !== undefined) ||
   intrinsics.some((row) => row.identityOnly && unstoredOwnKeys(row.id) !== undefined);
-function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
+function resourceKeys(
+  requests: NativeBuiltinFunctionRequests,
+  holdsString: boolean,
+  indexed: boolean,
+): readonly string[] {
   const key = requests.requirements.key;
   return [
+    ...(indexed ? [key + ":global:ordinals"] : []),
     key + ":realm-type",
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
@@ -535,22 +542,29 @@ export function reserveNativeBuiltinFunctionResources(
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
-  const keys = Object.freeze(resourceKeys(d.requests, holdsString));
+  const bindings = nativeClosureBindings(d.closures).metadata;
+  const rows = d.requests.requirements.intrinsics;
+  // The bucket search only starts sharing buckets beyond BUILTIN_BUCKETS. Cap the extra
+  // realm storage and the number of operands pushed by the fixed array initializer.
+  // Sparse ids and shared metadata still need the singleton comparisons in each bucket.
+  const indexed =
+    rows.length > BUILTIN_BUCKETS &&
+    rows.length <= 1024 &&
+    rows.every((row, i) => bindings.get(row.metadataId)!.metadataOrdinal === i);
+  const keys = Object.freeze(resourceKeys(d.requests, holdsString, indexed));
   tx.assertReservationKeysAvailable(keys);
   const key = d.requests.requirements.key,
     realmType = tx.reserveType(key + ":realm-type", createBuiltinFunctionRealmType(key + ":realm"));
-  const realm = tx.reserveGlobal(
-    key + ":global:realm",
-    key + ":realm",
-    { kind: "ref_null", typeIdx: realmType.typeIndex },
-    true,
-  );
-  const objectPrototype = tx.reserveGlobal(key + ":global:object-prototype", key + ":object-prototype", ext, true);
-  const state = tx.reserveGlobal(key + ":global:state", key + ":state", i32, true);
+  const global = (role: string, type: ValType, mutable = true) =>
+    tx.reserveGlobal(key + ":global:" + role, key + ":" + role, type, mutable);
+  const realm = global("realm", { kind: "ref_null", typeIdx: realmType.typeIndex });
+  const objectPrototype = global("object-prototype", ext);
+  const state = global("state", i32);
   // Intentionally never raised by kernel completion. The actual standard realm graph is still missing.
-  const realmReady = tx.reserveGlobal(key + ":global:realm-ready", key + ":realm-ready", i32, false);
-  const bindings = nativeClosureBindings(d.closures).metadata;
-  const entries = d.requests.requirements.intrinsics.map((row) => {
+  const realmReady = global("realm-ready", i32, false);
+  const ref = ({ typeIndex }: TypeReservation): ValType => ({ kind: "ref", typeIdx: typeIndex });
+  const args = ref(input.arguments.carrier);
+  const entries = rows.map((row) => {
     const metadata = bindings.get(row.metadataId)!;
     const prefix = key + ":" + row.id;
     const type = tx.reserveType(
@@ -569,15 +583,11 @@ export function reserveNativeBuiltinFunctionResources(
       true,
     );
     const algorithm = tx.reserveFunction(prefix + ":algorithm", prefix + ":algorithm", {
-      params: [ext, { kind: "ref", typeIdx: input.arguments.carrier.typeIndex }],
+      params: [ext, args],
       results: [ext],
     });
     const lifted = tx.reserveFunction(prefix + ":lifted", prefix + ":lifted", {
-      params: [
-        { kind: "ref", typeIdx: d.closures.root.typeIndex },
-        ext,
-        { kind: "ref", typeIdx: input.arguments.carrier.typeIndex },
-      ],
+      params: [ref(d.closures.root), ext, args],
       results: [ext],
     });
     if (lifted.object.typeIdx !== metadata.signature.liftedFuncTypeIndex)
@@ -585,20 +595,17 @@ export function reserveNativeBuiltinFunctionResources(
     const getter = tx.reserveFunction(prefix + ":getter", prefix + ":getter", { params: [], results: [ext] });
     return Object.freeze({ id: row.id, metadata, type, singleton, algorithm, lifted, getter });
   });
-  const entryRef = {
-    kind: "ref" as const,
-    typeIdx: d.descriptorDependencies.storageDependencies.lookupDependencies.layouts.propEntry.typeIndex,
-  };
+  const { layouts } = d.descriptorDependencies.storageDependencies.lookupDependencies;
+  const entryRef = ref(layouts.propEntry);
+  const optionalEntry: ValType = { kind: "ref_null", typeIdx: layouts.propEntry.typeIndex };
   const signature = (role: FunctionRole): { params: ValType[]; results: ValType[] } => {
     if (role === "initialize") return { params: [], results: [] };
     if (role === "objectPrototype" || role === "realmIdentity") return { params: [], results: [ext] };
     if (role.startsWith("method"))
       return { params: Array.from({ length: Number(role.slice(6)) + 2 }, () => ext), results: [ext] };
-    if (role === "callVector" || role === "construct")
-      return { params: [ext, ext, { kind: "ref", typeIdx: input.arguments.carrier.typeIndex }], results: [ext] };
-    if (role === "findOwn") return { params: [ext, ext], results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }] };
-    if (role === "lookup")
-      return { params: [ext, ext], results: [i32, { kind: "ref_null", typeIdx: entryRef.typeIdx }] };
+    if (role === "callVector" || role === "construct") return { params: [ext, ext, args], results: [ext] };
+    if (role === "findOwn") return { params: [ext, ext], results: [optionalEntry] };
+    if (role === "lookup") return { params: [ext, ext], results: [i32, optionalEntry] };
     if (role === "ownDescriptor") return { params: [ext, ext], results: [i32, i32, ext, ext, ext] };
     if (role === "getOwn" || role === "get") return { params: [ext, ext, ext], results: [i32, ext] };
     if (role === "defineData") return { params: [ext, ext, ext, f64], results: [ext] };
@@ -614,46 +621,27 @@ export function reserveNativeBuiltinFunctionResources(
       results: [["match", "arity", "isExtensible", "preventExtensions"].includes(role) ? i32 : ext],
     };
   };
+  const reserve = (role: string, type: ReturnType<typeof signature>) =>
+    tx.reserveFunction(key + ":function:" + role, key + ":" + role, type);
   const functions = Object.freeze(
-    Object.fromEntries(
-      functionRoles.map((role) => [
-        role,
-        tx.reserveFunction(key + ":function:" + role, key + ":" + role, signature(role)),
-      ]),
-    ),
+    Object.fromEntries(functionRoles.map((role) => [role, reserve(role, signature(role))])),
   ) as Readonly<Record<FunctionRole, FunctionReservation>>;
   const stringVirtualOwn = holdsString
-    ? tx.reserveFunction(key + ":function:stringVirtualOwn", key + ":stringVirtualOwn", {
-        params: [
-          {
-            kind: "ref",
-            typeIdx: d.descriptorDependencies.storageDependencies.lookupDependencies.layouts.object.typeIndex,
-          },
-          ext,
-        ],
-        results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
-      })
+    ? reserve("stringVirtualOwn", { params: [ref(layouts.object), ext], results: [optionalEntry] })
     : undefined;
-  const storedOwnKeys = enumeratesStoredKeys(d.requests)
-    ? tx.reserveFunction(key + ":function:storedOwnKeys", key + ":storedOwnKeys", signature("ownKeys"))
-    : undefined;
+  const storedOwnKeys = enumeratesStoredKeys(d.requests) ? reserve("storedOwnKeys", signature("ownKeys")) : undefined;
   const heldInPartMiss = listsLeftOutKeys(d.requests)
-    ? tx.reserveFunction(key + ":function:heldInPartMiss", key + ":heldInPartMiss", {
-        params: [ext, ext],
-        results: [i32],
-      })
+    ? reserve("heldInPartMiss", { params: [ext, ext], results: [i32] })
     : undefined;
   const globalKeys =
     d.requests.requirements.globalKeys &&
     Object.freeze({
-      state: tx.reserveFunction(key + ":function:globalKeyState", key + ":globalKeyState", {
-        params: [ext],
-        results: [i32],
-      }),
+      state: reserve("globalKeyState", { params: [ext], results: [i32] }),
       // Mutable: a program on a compiled library stores its own table before the realm is initialized.
-      table: tx.reserveGlobal(key + ":global:global-keys", key + ":global-keys", ext, true),
+      table: global("global-keys", ext),
     });
-  const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
+  const ordinalTable = indexed && global("ordinals", { kind: "ref_null", typeIdx: input.arguments.array.typeIndex });
+  const globals = Object.freeze({ realm, objectPrototype, state, realmReady, ...(ordinalTable && { ordinalTable }) });
   const objects = Object.freeze(
     (d.requests.requirements.objects ?? []).map(({ id }) =>
       Object.freeze({ id, global: tx.reserveGlobal(key + ":object:" + id, key + ":" + id, ext, true) }),
@@ -834,6 +822,7 @@ function operands(
     }),
     ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
     ...(pack.heldInPartMiss && { heldInPartMiss: pack.heldInPartMiss.handle }),
+    ...(pack.globals.ordinalTable && { ordinalTable: tx.physicalIndex(pack.globals.ordinalTable) }),
     state: tx.physicalIndex(pack.globals.state),
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     initializer: pack.functions.initialize.handle,
@@ -1056,6 +1045,8 @@ export function fillNativeBuiltinFunctionResources(
   completedDependencies(tx, pack, owner);
   const d = nativeBuiltinFunctionOperands(tx, pack),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
+  if (pack.globals.ordinalTable)
+    tx.fillGlobal(pack.globals.ordinalTable, [{ op: "object.null", type: d.vectorArrayTypeIdx }]);
   tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
   tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);

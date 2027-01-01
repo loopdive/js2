@@ -750,7 +750,7 @@ export function legalizeDynamicValues(
           guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined,
         );
       case "dyn.instanceof":
-        return dynamicInstanceOf(functionOperations, instr);
+        return dynamicInstanceOf(objectStatics, instr);
       case "dyn.eq":
         return withSense(fresh, instr, instr.negate, (result) =>
           instr.loose

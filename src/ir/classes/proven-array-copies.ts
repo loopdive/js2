@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9888) The arrays that take the elements of proven ones: by `slice` and `concat`, and by `...` in a literal. */
 import { ts } from "../../ts-api.js";
-import { emitRelativePlace } from "../array-methods/relative-index.js";
+import { emitRelativePlaces } from "../array-methods/relative-index.js";
 import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -26,12 +26,7 @@ export function sliceArray(
 ): IrValueId {
   const array = provenArray(builder, receiver, known, shapes);
   const places = call.arguments.map((argument) => numberOf(builder, value(argument), false));
-  const length = array.length();
-  const [start = number(builder, 0), end = length] = places.map((place) => {
-    const from = emitRelativePlace(builder, place, () => length);
-    return builder.emitSelect(builder.emitBinary("f64.lt", from, length, I32), from, length, F64);
-  });
-  return partOf(builder, array, known, { start, end }, known.made, shapes);
+  return partOf(builder, array, known, emitRelativePlaces(builder, places, array.length()), known.made, shapes);
 }
 
 /** Gives `store` each of the `count` elements from `start` on, by its distance from there, and no hole. */

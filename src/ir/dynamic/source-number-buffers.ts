@@ -69,7 +69,7 @@ export interface NumberMemory {
   readonly length?: number;
   readonly buffer?: IrNumberBuffer;
   /** (#10028) The array is an object of the program, a struct that holds the memory. */
-  readonly struct?: Pick<SealedMemory, "mayBeNullish">;
+  readonly struct?: Pick<SealedMemory, "kinds" | "mayBeNullish">;
 }
 
 export interface NumberBufferAccess {
@@ -177,17 +177,16 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     return holder && memoryOfHolder(holder);
   };
   /** (#10028) Whatever is done with it is proven. No access names its property "undefined". */
-  const memoryOfStruct = ({ element, mayBeNullish }: SealedMemory): KnownMemory => {
-    const alike = mayBeNullish ? nullableStructs : structs;
-    if (!alike.has(element)) {
+  const memoryOfStruct = ({ element, ...struct }: SealedMemory): KnownMemory => {
+    const alike = [element, struct.mayBeNullish, struct.kinds].join();
+    if (!structs.has(alike)) {
       const uses = { allocator: undefined, isUsedOtherwise: () => false, accesses: () => [] };
-      alike.set(element, { element, struct: { mayBeNullish }, ...uses });
+      structs.set(alike, { element, struct, ...uses });
     }
-    return alike.get(element)!;
+    return structs.get(alike)!;
   };
   // The answers below are remembered by the memory they are about, so that alike ones have to be one object.
-  const structs = new Map<NumberBufferElement, KnownMemory>();
-  const nullableStructs = new Map<NumberBufferElement, KnownMemory>();
+  const structs = new Map<string, KnownMemory>();
   const memoryOfHolder = (holder: ts.VariableDeclaration | TypedArrayGroup): KnownMemory | undefined => {
     if (!described.has(holder)) described.set(holder, "places" in holder ? describeGroup(holder) : describe(holder));
     return described.get(holder);
@@ -351,7 +350,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     memoryOf,
     allocationOf: (allocation) => {
       const memory = memoryOf(allocation);
-      // `NumberMemoryUses.madeAt` has proven the source to be a length or a literal of numbers.
+      // `NumberMemoryUses.madeAt` has proven the source to be a length, or a literal or a list of numbers.
       if (memory?.struct) return { memory, source: allocationIn(allocation)!.source as ts.Expression };
       const source = memory && numbersFor(allocation);
       return source && { memory, source };

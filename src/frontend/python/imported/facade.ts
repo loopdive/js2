@@ -5,7 +5,7 @@
  * what is numbered instead has another `$` there.
  */
 import { type InstanceType, isInstance } from "../classes.js";
-import type { IrClassShape } from "../../../ir/core/nodes.js";
+import type { NumberArrays } from "../../../ir/arrays/number-arrays.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import { writtenMember } from "../member-names.js";
@@ -87,7 +87,7 @@ export function facadeOf(
   code: PythonCode,
   exits: readonly Exit[],
   files: readonly ImportedFile[],
-  numberArrays?: IrClassShape,
+  numberArrays?: NumberArrays,
 ): Facade {
   const entries = new Entries(code, numberArrays);
   return {
