@@ -217,14 +217,14 @@ import type { SealedFunction } from "./classes/sealed-callables.js";
 import { storeFields } from "./classes/sealed-instances.js";
 import type { SealedBodyApart } from "./classes/sealed-program.js";
 import {
-  callFromEntry,
+  runFromEntry,
   enterSealedBody,
   inputsOf,
   liftSealedEntry,
   resultTypesOf,
   runBody,
-  type SealedBody,
   type SealedSignature,
+  type SharedBody,
 } from "./classes/sealed-calls.js";
 import { bindParameter, declareEmptyLocal, declareSealedLocal, orDefault, typed } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
@@ -238,7 +238,6 @@ import {
   numberOf,
   sameKnown,
   resultOfCall,
-  unboxed,
   valueType,
 } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
@@ -14931,7 +14930,7 @@ function lowerClosureExpressionWithSignature(
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
   const entry = sealed
-    ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, {
+    ? liftSealedEntry(liftedTarget, signature, sealed, cx, {
         readThis: (from) => from.emitDynCurrentThis(exact?.ambientThisStrict ?? false),
         isOnlyCalledDirectly: cx.resolver?.isOnlyCalledDirectly?.(expr),
       })
@@ -15188,16 +15187,16 @@ function bindSealedParameters(
 /** (#9410) The unit of a declaration or a class member that direct calls reach is an entry too: its own body runs. */
 function lowerSealedDeclaration(
   fn: SealedFunction,
-  { identity, signature }: SealedBody,
+  sealed: SharedBody,
   args: readonly IrValueId[],
   cx: LowerCtx,
   options: ExactClosureLoweringOptions,
 ): void {
   const { builder, returnType } = cx;
-  addSealedBody({ identity: identity as IrLiftedFunctionArtifactIdentity, signature }, fn, cx, options);
+  const identity = sealed.identity as IrLiftedFunctionArtifactIdentity;
+  addSealedBody({ identity, signature: sealed.signature }, fn, cx, options);
   const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
-  const value = callFromEntry(builder, irUnitFuncRef(identity), signature, args, readThis);
-  builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
+  runFromEntry(builder, irUnitFuncRef(identity), sealed, args, returnType, readThis);
 }
 
 /** (#9117) The bodies that only direct calls run: those of `fn` or, (#9530) in the unit of a class's fields, theirs. */

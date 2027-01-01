@@ -10021,6 +10021,14 @@
       "nextBoundary": "The forms of a call that runs one known function (#9117); moves with sealed-facts.ts."
     },
     {
+      "path": "src/ir/classes/idle-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10795",
+      "nextBoundary": "The functions whose function object nothing runs (#10795); moves with sealed-facts.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-places.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
