@@ -319,6 +319,11 @@ export function evaluate(run: Evaluator, scope: Scope, expression: Expression, d
   // A completed expression replaces its operands on the Python value stack.
   const base = run.operands?.length ?? 0;
   const value = (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression, discard);
+  if (
+    run.candidates &&
+    (value.kind === "list" || value.kind === "dict" || value.kind === "instance" || value.kind === "set")
+  )
+    run.candidates.add(value);
   if (run.operands) {
     run.operands.length = base;
     if (
