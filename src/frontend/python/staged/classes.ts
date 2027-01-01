@@ -21,6 +21,7 @@ function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassOb
   for (const value of bases) {
     if (value.kind === "builtin" && value.name === "TypeAliasType")
       return raise("TypeError", "type 'typing.TypeAliasType' is not an acceptable base type", at);
+    if (value === run.builtins.get("bool")) return raise("TypeError", "type 'bool' is not an acceptable base type", at);
     if (value === run.object || value.kind === "annotation") continue;
     const base = value.kind === "class" ? value : run.builtinBases.get(value);
     if (!base) return refuse("only a class of the program can be extended", at);
