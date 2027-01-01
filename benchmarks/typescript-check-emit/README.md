@@ -63,7 +63,12 @@ node "$driver" compare .tmp/ts-report .tmp/ts-pair
 ```
 
 To compare several commits, repeat `build` with these same benchmark files
-in each checkout. Supply all output directories to one comparison, for example
+in each checkout. Every `build.json` must carry the same `graph` fingerprint.
+It covers resolved sources, import edges, guest files and compiler options
+before field ranking. Static and ranked builds can therefore be compared
+even though their layout inputs differ. A missing fingerprint or a changed
+resolution stops the comparison before timing. Supply all output directories
+to one comparison, for example
 
 ```sh
 node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integrated-pair

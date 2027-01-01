@@ -25,7 +25,16 @@ import { callListMethod, callTupleMethod } from "./list-methods.js";
 import { elementsIn, isAnyTuple, isLongTuple, tupleFrom } from "./long-tuples.js";
 import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
-import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf, staticMethod } from "./instances.js";
+import {
+  argumentOf,
+  construct,
+  forTypeScript,
+  isInstanceValue,
+  none,
+  readField,
+  receiverOf,
+  staticMethod,
+} from "./instances.js";
 import { iterableCall, lowerForLibrary } from "./iteration.js";
 import { isLambda, noteUsedNow } from "./lambda-type.js";
 import { callLambda, isLambdaValue, type LambdaValue, newLambda } from "./lambdas.js";
@@ -67,6 +76,8 @@ import {
   isBitOperator,
   type ArithmeticOperator,
   type ComparisonOperator,
+  MAPPING,
+  SEQUENCE,
   type Expression,
   type ExpressionOf,
   type Node,
@@ -148,6 +159,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return textConstant(body, at.value);
   },
   name: (body, at) => {
+    if (at.name === SEQUENCE || at.name === MAPPING)
+      refuse("a pattern with brackets or braces needs a value that is known to be a list, a tuple or a dict", at);
     // A constant of a library is one of its variables, too.
     const float = body.isLocal(at.name) ? undefined : body.module.floats.get(at.name);
     if (float !== undefined) return numberConstant(body, float);
@@ -227,7 +240,9 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     const object = own?.self ?? lowerExpression(body, at.object);
     if (isDequeValue(object) && at.name === "maxlen") return askDeque(body, "_maxlen", [object], at);
-    return object.type === OBJECT ? attribute(body, object, at.name, at) : readField(body, object, at.name, at);
+    return object.type === OBJECT
+      ? attribute(body, object, at.name, at)
+      : readField(body, object, at.argument === undefined ? at.name : argumentOf(object, at.argument, at), at);
   },
   index: (body, at) => {
     const object = lowerExpression(body, at.object);
