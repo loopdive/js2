@@ -43,21 +43,27 @@ function libraryFiles(): [string, string][] {
   return [...files];
 }
 
-export function stageProgram(stage: Stage): string {
-  const lines = readFileSync(join(LIB, "typescript.js"), "utf8").split("\n");
+/** The files of `lib/typescript.js` (its `text`) from the first one up to `last`, and the bundler's helpers they use. */
+export function compilerText(last: string, text: string): string {
+  const lines = text.split("\n");
   const banner = (file: string): number => {
     const line = lines.indexOf(`// src/${file}`);
     if (line < 0) throw new Error(`typescript.js has no part ${file}`);
     return line;
   };
-  const last = banner(`compiler/${STAGES[stage]}`);
-  const end = lines.findIndex((line, index) => index > last && line.startsWith("// src/"));
+  const start = banner(last);
+  const end = lines.findIndex((line, index) => index > start && line.startsWith("// src/"));
   const helpers = lines
     .slice(lines.indexOf("var __defProp = Object.defineProperty;"), banner("typescript/typescript.ts"))
     .filter((line) => !line.startsWith("var __toCommonJS"));
+  return [...helpers, ...lines.slice(banner("compiler/corePublic.ts"), end)].join("\n");
+}
+
+export function stageProgram(stage: Stage): string {
+  const compiler = compilerText(`compiler/${STAGES[stage]}`, readFileSync(join(LIB, "typescript.js"), "utf8"));
   const driver = readFileSync(new URL(`drivers/${stage}.js`, import.meta.url), "utf8");
   const libs = stage === "checker" ? [`const LIBS = ${JSON.stringify(libraryFiles())};`] : [];
-  return [...helpers, ...lines.slice(banner("compiler/corePublic.ts"), end), ...libs, driver, EXPORTS].join("\n");
+  return [compiler, ...libs, driver, EXPORTS].join("\n");
 }
 
 /** What the program at `path` gives in Node, and where the functions end that it called for that. */

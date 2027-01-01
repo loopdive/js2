@@ -101,6 +101,16 @@ it("distinguishes a blocked API and both failed benchmarks from passing utility 
   expect(text(".speed-factor")).not.toContain("×");
 });
 
+it("shows TypeScript's compiler cases, or why there are none", () => {
+  const { text } = page([
+    { name: "typescript", tests: { ...ok, compilerCases: { passed: 13690, total: 13690, nativeFailed: 25 } } },
+  ]);
+  expect(text(".rows")).toContain("13690/13690 gave the release's own results, 25 that fail in Node too left out");
+  const reason = "the runner exceeded the 5400000ms budget";
+  const stopped = page([{ name: "typescript", tests: { ...ok, compilerCases: { status: "blocked", reason } } }]);
+  expect(stopped.text(".rows")).toContain("Time limit reached");
+});
+
 it("keeps historical ratios dated and separate from the latest outcome", () => {
   const { text } = page(
     [

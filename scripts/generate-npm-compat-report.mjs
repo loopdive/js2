@@ -79,6 +79,7 @@ import { runHarness as runStyledComponentsUpstreamSuite } from "../tests/dogfood
 import { runHarness as runWebpackUpstreamSuite } from "../tests/dogfood/webpack-upstream-suite.mjs";
 import { runHarness as runJestUpstreamSuite } from "../tests/dogfood/jest-upstream-suite.mjs";
 import { runHarness as runTailwindcssUpstreamSuite } from "../tests/dogfood/tailwindcss-upstream-suite.mjs";
+import { typescriptCasesRow } from "../tests/dogfood/typescript-cases/run.mjs";
 import { runHarness as runTypescriptUpstreamSuite } from "../tests/dogfood/typescript-upstream-suite.mjs";
 import { packagePerfLimits } from "./lib/npm-compat-limits.mjs";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfood/npm-compat-catalog.mjs";
@@ -1678,6 +1679,7 @@ for (const entry of NPM_COMPAT_CATALOG) {
           ...evidence.tests,
           quarantined: 0,
           packageApiWorkload: workload?.tests ?? undefined,
+          ...(entry.name === "typescript" ? { compilerCases: typescriptCasesRow() } : {}),
         }
       : null) ??
     workload?.tests ??

@@ -368,6 +368,15 @@ class NpmCompatChart extends HTMLElement {
     return fallback;
   }
 
+  /** A row for results beside the package's test suite, if it has any. */
+  _workload(label, workload, matched) {
+    if (!workload) return "";
+    const value = this._hasCounts(workload)
+      ? `${workload.passed}/${workload.total} ${matched}${workload.nativeFailed > 0 ? `, ${workload.nativeFailed} that fail in Node too left out` : ""}`
+      : this._blocker(workload.reason, workload.status === "blocked" ? "Blocked" : "Not measured");
+    return this._row(label, `<span class="mono">${this._esc(value)}</span>`);
+  }
+
   _requiresRuntimeInput(lane) {
     return (
       lane?.status === "skipped" &&
@@ -759,13 +768,8 @@ class NpmCompatChart extends HTMLElement {
       tests = this._row("tests", `${score} <span class="tag">${this._esc(label)}</span>${this._testScope(pkg)}`);
     }
 
-    const workload = pkg.tests?.packageApiWorkload;
-    if (workload) {
-      const value = this._hasCounts(workload)
-        ? `${workload.passed}/${workload.total} matched Node`
-        : this._blocker(workload.reason, workload.status === "blocked" ? "Blocked" : "Not measured");
-      tests += this._row("API check", `<span class="mono">${this._esc(value)}</span>`);
-    }
+    tests += this._workload("API check", pkg.tests?.packageApiWorkload, "matched Node");
+    tests += this._workload("compiler cases", pkg.tests?.compilerCases, "gave the release's own results");
     const { durationMs, binaryBytes, categories } = pkg.compile ?? {};
     const samples = Object.values(categories ?? {}).map((item) => item?.sample);
     const entry = [];
