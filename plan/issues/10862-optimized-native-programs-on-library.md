@@ -1,0 +1,72 @@
+---
+id: 10862
+title: "Optimized native programs can take the runtime from objects that are built once"
+status: done
+completed: 2027-01-01
+sprint: current
+created: 2027-01-01
+updated: 2027-01-01
+priority: high
+horizon: l
+feasibility: hard
+reasoning_effort: high
+task_type: performance
+area: compiler
+language_feature: native-programs
+goal: performance
+parent: 9038
+related: [9375, 10145, 10767, 10806]
+layer-budget-allow-output:
+  count: 76
+  reason: "2027-01-01: optimized programs on a library are a kind of build that did not exist; the separate path of #10767 for the library's object is gone"
+---
+
+# #10862: Optimized native programs can take the runtime from objects that are built once
+
+## Problem
+
+Since #10767 a development build (`--native -O0 --cache-dir`) is linked with the compiled library. An optimized build still
+compiles js2's whole runtime with every program: 13.3 s for a program that prints one object.
+
+## Implementation Plan
+
+1. **On request.** `--native --library-link static --cache-dir` links the library on Linux. Without the option nothing
+   changes, because programs run slower on the library (below).
+2. **The library in parts** (`native/linked-library.ts`). It goes through the same `commandSources` and object store as a
+   program, so clang builds its parts in parallel and the store keeps them. This replaces the one large object of #10767
+   and its own path through clang. A `Division` says which functions each side defines, with which linkage, and which
+   it may copy.
+3. **Short functions of the library** are given to clang beside the program (`available_externally`), so that it can
+   inline them.
+4. **What can throw.** The translation learns from the library which of its functions can, instead of a check after each call.
+5. **A first program of js2's own** makes the library's module. Before, it was the user's first one, whose functions then
+   came from the library's object, out of reach of the optimizer.
+6. wasm-opt does not run on a program without its library's functions, since it could not read it.
+
+Target structure: one path to clang for programs and libraries, in `build-executable.ts`'s `executable()`; `prepare()` loses its
+library case. Quality criterion: no second partition, cache or clang call for libraries.
+
+## Results
+
+2027-01-01, a cloud box with four cores, clang 18, Node 25.9, on the branch of #10806. Warm cache, seconds to build and
+milliseconds for the best run, whole program against library:
+
+| program | build whole | build on library | run whole | run on library |
+| --- | --- | --- | --- | --- |
+| prints one object | 13.3 | 6.0 to 8.0 | | |
+| richards | 14.3 | 7.3 | 0.058 | 0.074 |
+| deltablue | 16.5 | 14.5 | 0.176 | 0.212 |
+| raytrace | 17.1 | 19.7 | 0.312 | 0.547 |
+
+The first build of all takes 98 s. 60 programs of the tests and of our own print what Node prints.
+
+## What is left
+
+- clang still gets 5 MB of LLVM text for deltablue. Half are copied short functions: fewer of them (up to 2 KB, or only
+  direct callees) saved no time. The rest are the program's own forms of large shared algorithms (`__construct_list`,
+  `__object_set`): they know more cases than the library's, so they are not the same functions. Making them differ less would
+  shorten builds of larger programs.
+- Another 46 functions, 0.9 MB, differ from the library's only in the numbers of globals and addresses of constants, which
+  move with the program's own.
+- raytrace: why it loses more than the others.
+- The option can become the default once programs run at most 5 % slower.

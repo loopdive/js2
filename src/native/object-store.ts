@@ -18,14 +18,15 @@ export interface NativeObjectStore {
 const hash = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 const checksum = (key: string, bytes: Uint8Array) => createHash("sha256").update(key).update(bytes).digest();
 
-function read(store: NativeObjectStore, key: string): Uint8Array | undefined {
+/** What `store` has for `key`, if it is undamaged. */
+export function read(store: NativeObjectStore, key: string): Uint8Array | undefined {
   const saved = store.read(key);
   if (!saved || saved.length <= 32) return undefined;
   const bytes = saved.subarray(32);
   return checksum(key, bytes).equals(saved.subarray(0, 32)) ? bytes : undefined;
 }
 
-function write(store: NativeObjectStore, key: string, bytes: Uint8Array): void {
+export function write(store: NativeObjectStore, key: string, bytes: Uint8Array): void {
   store.write(key, Buffer.concat([checksum(key, bytes), bytes]));
 }
 
@@ -37,6 +38,10 @@ interface Compilation {
   readonly folder: string;
   readonly store: NativeObjectStore;
   readonly output?: string;
+  /** (#10862) The library that the program is linked with. */
+  readonly library?: Uint8Array;
+  /** Whether another module has the data, so that the objects do not depend on it. */
+  readonly lacksData?: boolean;
 }
 
 export interface ObjectTask {
@@ -52,12 +57,12 @@ interface Plan {
 
 /** The runtime needs today's headers. LLVM inputs have no includes, so their keys suffice on a repeat build. */
 export function nativeObjects(
-  { compiler, system, invocation, flags, folder, store, output }: Compilation,
+  { compiler, system, invocation, flags, folder, store, output, library, lacksData }: Compilation,
   binary: Uint8Array,
   sources: (translate: BodyTranslation) => Record<string, string>,
 ) {
   const pending: ObjectTask[] = [];
-  const tool = hash(JSON.stringify([invocation, flags]));
+  const tool = hash(JSON.stringify([invocation, flags, ...(library ? [hash(library)] : [])]));
   const inputs = commandInputs(binary, system);
   const question = `plan:${tool}:${inputs.code}`;
   const data = `${tool}:data.ll:${inputs.data}`;
@@ -116,12 +121,13 @@ export function nativeObjects(
       }
       return object(key);
     },
-    inputs(runtime: string) {
+    /** Without `runtime` the modules alone. */
+    inputs(runtime?: string) {
       // Large modules can embed data in code objects. Only a separate data slot
       // lets a plan keyed by layout survive edits to the payload.
-      if (!previous && (!inputs.hasData || plan.modules.includes(null)))
+      if (!previous && (lacksData || !inputs.hasData || plan.modules.includes(null)))
         write(store, question, Buffer.from(JSON.stringify(plan)));
-      return [...modules, runtime];
+      return runtime ? [...modules, runtime] : modules;
     },
   };
 }

@@ -130,6 +130,13 @@ command that uses more of Node on a library (see `--cache-dir`).
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
 
+On Linux, `--native --library-link static --cache-dir <dir>` makes an optimized executable on
+libraries that clang compiled once: after the first build, which takes one to two minutes longer, a
+small program builds in about half the time, a larger one sometimes in no less. Binaryen does not
+run, and functions of the program are not optimized together with those of the library. Three
+Octane programs ran 1.2 to 1.75 times as long as compiled whole. With
+`--native-webgpu`, `--train` or a profile the program is compiled as without the option.
+
 ### `--package-link <whole-program|static>`
 
 How a program gets its npm packages. `--package-link=<m>` also works.

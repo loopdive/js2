@@ -140,7 +140,7 @@ export const machineFlags = (cpu: string, quiet = true) => [
   `${processorFlag}=${cpu}`,
 ];
 export const nativeLevel = "-O3";
-export const objectFlags = (cpu: string) => [...machineFlags(cpu), nativeLevel];
+export const objectFlags = (cpu: string, level = nativeLevel) => [...machineFlags(cpu), level];
 
 const canInspect = (compiler: string) => process.platform !== "win32" && !compiler.includes(" ");
 const inspection = (cpu: string) => [...objectFlags(cpu), "-###", "-c", "-x", "ir", "-", "-o", "program.o"];

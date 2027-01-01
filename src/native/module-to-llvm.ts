@@ -43,6 +43,12 @@ import { isWasiSpawn, wasiWorkerEntries, type WasiWorkers } from "./wasi-threads
 
 const MOST_PAGES = 65536;
 
+/** (#10862) What is known of functions that another module has for this one. */
+export interface LinkedCode {
+  /** Whether an exception can leave the function at `place` behind the imports, if only the other module has its code. */
+  throws(place: number): boolean;
+}
+
 /** What C beside the module can call, after `js2_initialize`. */
 export interface NativeEntries {
   /** Exported functions, each of which becomes `js2_<name>`. With shared memory, requesting
@@ -53,8 +59,8 @@ export interface NativeEntries {
   readonly thrown?: string;
   /** What the names for C begin with in place of `js2_`. */
   readonly prefix?: string;
-  /** (#10767) Functions of another module are linked to this one: nothing is concluded from the functions it shows. */
-  readonly isLinked?: boolean;
+  /** (#10767) Functions of another module are linked to this one. */
+  readonly linked?: LinkedCode;
 }
 
 /**
@@ -81,6 +87,10 @@ export interface TranslatedModule {
   /** Function index in the translated array, which begins with adapters for imports. */
   readonly commandStart?: number;
   readonly functions: readonly LlvmFunction[];
+  /** How many adapters these are. */
+  readonly imported: number;
+  /** Whether an exception can leave the function of that index. */
+  mayThrow(index: number): boolean;
   readonly variables: readonly LlvmVariable[];
   /** What C calls and reads. It names functions and variables of the module. */
   readonly start: readonly string[];
@@ -100,8 +110,8 @@ export function translateModule(
   const names = moduleNames(
     module,
     (signatureId, changes) => nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
-    entries.isLinked ? undefined : new LoopReaders(module),
-    entries.isLinked,
+    entries.linked ? undefined : new LoopReaders(module),
+    entries.linked,
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -114,6 +124,8 @@ export function translateModule(
     workers,
     commandStart: module.exports.find((item) => item.kind === "func" && item.name === "_start")?.index,
     functions: [...host.functions, ...functions],
+    imported: module.imports.length,
+    mayThrow: names.mayThrow,
     variables: instanceVariables(names, !!workers, system),
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
@@ -154,14 +166,14 @@ export function moduleNames(
   module: NativeModule,
   machine: (signatureId: (type: number) => number, changes: (signature: Signature) => boolean) => Machine,
   readers?: LoopReaders,
-  isLinked = false,
+  linked?: LinkedCode,
 ): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
     if (!ids.has(key)) ids.set(key, ids.size + 1);
     return ids.get(key)!;
   });
-  const { throwing, changing, inlineSites } = analyzeFunctions(module, signatures, readers);
+  const { throwing, changing, inlineSites } = analyzeFunctions(module, signatures, readers, linked);
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
   const functionNames = stableFunctionNames(module);
   const names: ModuleNames = {
@@ -171,12 +183,12 @@ export function moduleNames(
       (type) => signatures[type]!,
       ({ key }) => changing.has(ids.get(key)!),
     ),
-    convention: (type) => (isLinked || changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
+    convention: (type) => (linked || changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
     functionName: (index) => functionNames[index]!,
-    globals: isLinked ? numberedGlobalNames : new StableGlobalNames(functionNames),
-    mayThrow: (index) => isLinked || throwing.has(index),
+    globals: linked ? numberedGlobalNames : new StableGlobalNames(functionNames),
+    mayThrow: (index) => throwing.has(index),
     signatureId: (type) => signatures[type]!,
-    signatureMayThrow: (type) => isLinked || throwingSignatures.has(signatures[type]!),
+    signatureMayThrow: (type) => linked !== undefined || throwingSignatures.has(signatures[type]!),
     constant: (index) => {
       const { type, mutable, init } = module.globals[index]!;
       return mutable ? undefined : initial(names, type, init);

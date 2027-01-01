@@ -534,8 +534,8 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   libraryLink?: LibraryLink;
   /**
-   * @internal (#10767) For a native development build: the functions of a compiled library may be left out of the module,
-   * which is no program without {@link CompileResult.nativeLibrary} then.
+   * @internal (#10767, #10862) For a native build: the functions of a compiled library may be left out of the module,
+   * which is no program without {@link CompileResult.nativeLibrary} then. No optimizer of WebAssembly can read it.
    */
   linksLibrary?: boolean;
   /**
