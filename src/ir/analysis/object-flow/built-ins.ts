@@ -398,15 +398,24 @@ export class BuiltIns {
     // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
     const isCommon = this.machine.leadingKeys.areFollowed && path === "Object.prototype";
     if (isCommon && !this.machine.leadingKeys.canBe("constructor")) return undefined;
-    if (!audit && !this.machine.limit.followKey())
-      return open("built-in property under a key that is not spelled", this.source);
-    return isCommon ? this.#property(path, "constructor") : this.anyProperty(path);
+    return this.#follow(() => (isCommon ? this.#property(path, "constructor") : this.anyProperty(path)));
+  }
+
+  /** What a key that is not spelled finds, or an unknown value in an analysis that may not follow such keys. */
+  #follow(find: () => Known | undefined): Known | undefined {
+    const { audit, limit } = this.machine;
+    return audit || limit.followKey() ? find() : open("built-in property under a key that is not spelled", this.source);
   }
 
   /** (#10174) Whether the methods of the built-in object at `path` are those of the language whenever code runs. */
   keepsMethods(path: string, names: readonly string[] = engineProperties(path)): boolean {
     const object = this.#object(path);
     return names.every((name) => this.machine.outside.leaves(object, name));
+  }
+
+  /** (#10751) What a key that is not spelled finds of the functions alone that the object at `path` holds. */
+  anyFunction(path: string): Known {
+    return this.#follow(() => only(this.#object(path + ANY_FUNCTION)))!;
   }
 
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */

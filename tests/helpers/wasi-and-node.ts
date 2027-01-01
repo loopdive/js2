@@ -16,6 +16,8 @@ interface Given {
   readonly input?: string;
   /** Whether it may start itself as a child process. */
   readonly startsItself?: boolean;
+  /** Whether `source` is a CommonJS file. */
+  readonly isCommonJs?: boolean;
 }
 
 interface Finished {
@@ -27,15 +29,15 @@ interface Finished {
 }
 
 /**
- * Runs the ES module `source` as a WASI command of js2 and in Node, each in a directory of its own. The command is compiled in
+ * Runs the module `source` as a WASI command of js2 and in Node, each in a directory of its own. The command is compiled in
  * a process of its own, for the reasons that `ir-path-program.ts` names.
  */
 export async function runOnWasiAndNode(
   source: string,
-  { clients, input = "", startsItself }: Given = {},
+  { clients, input = "", startsItself, isCommonJs }: Given = {},
 ): Promise<{ readonly wasi: Finished; readonly node: Finished }> {
   const folder = mkdtempSync(join(tmpdir(), "js2-wasi-and-node-"));
-  const file = join(folder, "program.mjs");
+  const file = join(folder, isCommonJs ? "program.cjs" : "program.mjs");
   writeFileSync(file, source);
   const [wasiRoot, nodeRoot] = ["wasi-", "node-"].map((name) => mkdtempSync(join(folder, name))) as [string, string];
   const script = fileURLToPath(new URL("run-on-wasi.ts", import.meta.url));

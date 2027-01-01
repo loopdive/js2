@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's built-in functions. */
+import { isMixed, plain } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { askAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
@@ -93,13 +94,15 @@ const ofInteger =
 const extreme =
   (name: string, operator: NumberComparison): Builtin =>
   (body, args, at) => {
-    const given = args.some(isInteger) ? args.map((arg) => adapted(body, arg, INTEGER)) : args;
-    if (given.length < 2 || given.some((value) => value.type !== given[0]!.type || !isNumber(value)))
+    const areAlike = args.every(({ type }) => type === args[0]!.type);
+    const numbers = areAlike ? args : args.map((arg) => (isMixed(arg) ? adapted(body, arg, "int") : arg));
+    const given = args.some(isInteger) ? numbers.map((arg) => adapted(body, arg, INTEGER)) : numbers;
+    if (given.length < 2 || given.some((value) => value.type !== given[0]!.type || !isNumber(plain(body, value))))
       return refuse(`${name} takes two or more numbers of one type`, at);
     return given.reduce((best, next) =>
       body.choose(
         best.type,
-        comparedExactly(body, operator, next, best, at),
+        comparedExactly(body, operator, plain(body, next), plain(body, best), at),
         () => next.id,
         () => best.id,
       ),

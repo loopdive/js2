@@ -20,6 +20,7 @@ import { none, present } from "./instances.js";
 import { fieldsOf, IteratorType } from "./iterators.js";
 import { Known } from "./known.js";
 import { withCaches } from "./cached-functions.js";
+import { withEnums } from "./enums.js";
 import { derived } from "./derived.js";
 import { libraryCode } from "./library.js";
 import { LOWERING, lowerAs } from "./lower-expression.js";
@@ -139,7 +140,7 @@ export class PythonCode implements ModuleStorage {
     written: readonly Statement[],
     private readonly home: CodeHome,
   ) {
-    const statements = derived(written, withCaches);
+    const statements = derived(written, (each) => withCaches(withEnums(each)));
     this.statements = statements;
     // What another language throws is no object of ours.
     const callsOut = home.raise && home.foreign;

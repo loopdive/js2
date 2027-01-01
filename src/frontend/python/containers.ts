@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's strings and lists: their length, their elements, and the text of every value. */
+import { plain, plainOrNone } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
@@ -93,10 +94,11 @@ export const indexType = (type: ValueType): ValueType | undefined => {
 const hasPlaces = (value: PythonValue): boolean =>
   isListValue(value) || isLongTupleValue(value) || value.type === "str";
 
-export function indexed(body: PythonBody, given: PythonValue, index: PythonValue, at: Node): PythonValue {
-  const of = required(body, given, "_none_not_subscriptable");
-  if (hasAny(of)) return askAny(body, "_item", [of, index], at);
-  if (isDictValue(of)) return itemOf(body, of, index, at);
+export function indexed(body: PythonBody, container: PythonValue, given: PythonValue, at: Node): PythonValue {
+  const of = required(body, container, "_none_not_subscriptable");
+  if (hasAny(of)) return askAny(body, "_item", [of, given], at);
+  if (isDictValue(of)) return itemOf(body, of, given, at);
+  const index = plain(body, given);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
   if (isDequeValue(of)) return askDeque(body, "_item", [of, placeIn(body, index, at)], at);
   if (!hasPlaces(of)) refuse(`a value of type ${of.type} has no elements`, at);
@@ -139,7 +141,7 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
 
 /** `value` as a bound of a slice, which can lie anywhere behind the end. */
 export function sliceBound(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const bound = clampedInteger(body, adapted(body, value, "int"), at);
+  const bound = clampedInteger(body, adapted(body, plain(body, value), "int"), at);
   return bound.type === "int" ? bound : refuse(`an index has to be an int, not ${bound.type}`, at);
 }
 
@@ -244,7 +246,8 @@ export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonVal
   };
 }
 
-export function truth(body: PythonBody, value: PythonValue): IrValueId {
+export function truth(body: PythonBody, given: PythonValue): IrValueId {
+  const value = plainOrNone(body, given);
   if (value.type === "bool") return value.id;
   if (value.type === OBJECT) return truthOfObject(body, value);
   // The NaN of a long integer is not 0 either.

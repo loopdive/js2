@@ -8,7 +8,7 @@ const { Job } = library.internalBinding("crypto/jobs");
 const { readKey } = library.internalBinding("crypto/key-documents");
 const { times } = library.internalBinding("cryptography/group");
 const { bytesOfNumber, numberOfBytes } = library.internalBinding("cryptography/number-bytes");
-const { drawBelow } = library.internalBinding("cryptography/random");
+const { drawBelow } = library.internalBinding("cryptography/random-number");
 
 const refusal = (text, code = "ERR_CRYPTO_OPERATION_FAILED") => failure(new Error(text), code);
 const buffered = (bytes) => requireBuiltin("buffer").Buffer.from(bytes.buffer);

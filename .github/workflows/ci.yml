@@ -749,6 +749,45 @@ jobs:
             echo "Requested cancellation of ${REQUESTED} Test262 sibling run(s)."
           fi
 
+  # (#10787) Writes on the PR how much longer its compiler takes than the one before it in the queue. For information
+  # only (project-lead decision of 2026-12-31): the job is no required check, and a failure of it does not fail the run.
+  compile-time:
+    name: compile time (report only)
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write # the comment
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # HEAD^1 is the entry before this one, or main.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Does the compiler differ from the base?
+        id: compiler
+        run: |
+          rc=0
+          git diff --quiet HEAD^1 HEAD -- src || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          echo "run=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.compiler.outputs.run == 'true'
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
+      - if: steps.compiler.outputs.run == 'true'
+        name: Compile the same programs with both compilers
+        run: |
+          git submodule update --init --checkout --depth 1 test262
+          npm run -s check:compile-time -- --base HEAD^1 --out "$RUNNER_TEMP/compile-time.md"
+      - if: steps.compiler.outputs.run == 'true'
+        name: Write the result on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/comment-compile-time.mjs "$RUNNER_TEMP/compile-time.md"
+
   # #4448 — Run the `tests/issue-*.test.ts` and `tests/ir/*.test.ts` files a PR
   # actually touches, plus a tiny pinned set. NO required check executes those
   # suites (equivalence-gate = tests/equivalence/, quality = lint/ratchets/named

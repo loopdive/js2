@@ -250,7 +250,11 @@ export function sealedSites(
     if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
     const array = arrays.accesses.get(node);
     if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
-    if (facts.indexed.has(node)) return new IndexedInstance(shapes.header);
+    const indexed = facts.indexed.get(node);
+    if (indexed) {
+      const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
+      return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
+    }
     const property = facts.keptReads.get(node);
     const home = property && homes.property(property);
     return home && new KeptMember(property.key, home);

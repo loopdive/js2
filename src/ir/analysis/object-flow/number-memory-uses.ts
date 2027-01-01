@@ -17,7 +17,8 @@ import {
 import { isDiscardedValue } from "../i32-slots.js";
 import { isNumberCompoundAssignOperator } from "../operand-admissibility.js";
 import { keepsTypedArrayMembers } from "./array-prototypes.js";
-import { type Access, isCallee, isNumberOrHole, isPlainStore } from "./array-uses.js";
+import { isCallee, isNumberOrHole, isPlainStore } from "./array-uses.js";
+import type { Access } from "./source-index.js";
 import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import type { KnownTypes } from "./known-types.js";
 import { type Known, mayBeNullish, objectsOf } from "./known.js";
