@@ -130,20 +130,36 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
     run.frames.push(scope);
   }
   try {
+    if (entered && run.trace && typeof scope.running === "object")
+      run.trace(scope, scope.running.callee.definition, "call");
     for (const [index, statement] of statements.entries()) {
       scope.statement = current = statement;
       if (run.operands) run.operands.length = base;
       run.residual.position = run.lineOf(scope, statement);
-      if (run.monitorLine && (index ? statements[index - 1] : previous)?.position.line !== statement.position.line)
-        run.monitorLine(scope, statement);
+      if (
+        (run.monitorLine || run.trace) &&
+        (index ? statements[index - 1] : previous)?.position.line !== statement.position.line
+      ) {
+        run.monitorLine?.(scope, statement);
+        run.trace?.(scope, statement, "line");
+      }
       if (statement.kind in CONTROL) {
         const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
           run,
           scope,
           statement,
         );
-        if (end)
-          return resumed(run, end, "end", () => runStatements(run, scope, statements.slice(index + 1)), statement);
+        if (end) {
+          const result = resumed(
+            run,
+            end,
+            "end",
+            () => runStatements(run, scope, statements.slice(index + 1)),
+            statement,
+          );
+          if (entered && run.trace && typeof result === "object") run.trace(scope, statement, "return", result.value);
+          return result;
+        }
       } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
       if (run.finalizers?.size || run.weakCallbacks?.size) {
         if (run.operands) run.operands.length = base;
@@ -151,9 +167,13 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
         deliverCallbacks(run, statement);
       }
     }
+    if (entered && current) run.trace?.(scope, current, "return");
     return undefined;
   } catch (error) {
-    if (error instanceof Raised && current) crossedFrame(error, scope, current);
+    if (error instanceof Raised && current) {
+      if (crossedFrame(error, scope, current)) run.trace?.(scope, current, "exception", error);
+      if (entered) run.trace?.(scope, current, "return");
+    }
     throw error;
   } finally {
     scope.statement = previous;

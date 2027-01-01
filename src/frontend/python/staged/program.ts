@@ -31,22 +31,11 @@ import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
-import { OPTIONAL_ACCELERATORS, ORIGINALS } from "./standard/library.js";
+import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
-import { activeFrame } from "./tracebacks.js";
-import { exceptionOf } from "./exceptions.js";
-import {
-  NONE,
-  Cells,
-  type Dynamic,
-  type Instance,
-  ModuleObject,
-  moduleCode,
-  str,
-  tuple,
-  type Value,
-} from "./values.js";
+import { installSys } from "./standard/sys.js";
+import { Cells, type Dynamic, type Instance, ModuleObject, moduleCode, str, tuple, type Value } from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -181,7 +170,7 @@ export function evaluation({
     }
     if (!own && !definitionOf) {
       if (isStandardCodec(name)) refuse(`the codec '${name}' is not supplied`, at);
-      if (OPTIONAL_ACCELERATORS.has(name)) return undefined;
+      if (OPTIONAL_MODULES.has(name)) return undefined;
       if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);
       if (parent ? parent.origin === "program" : !isStandard(name)) return undefined;
       if (live && !run.isInLibrary) refuse(`the module '${name}' is not supported`, at);
@@ -199,42 +188,7 @@ export function evaluation({
     if (name === "sys" && library) {
       run.heap.set(module.cells, "modules", run.publishModules());
       run.heap.set(module.cells, "getrefcount", getRefcount(run));
-      for (const field of ["exc_info", "exception"])
-        run.heap.set(module.cells, field, {
-          kind: "builtin",
-          name: field,
-          call: ({ values, keywords }, node) => {
-            if (values.length || keywords.size) return raise("TypeError", field + "() takes no arguments", node);
-            const error = run.handled.at(-1);
-            const instance = error && exceptionOf(run, error);
-            if (field === "exception") return instance ?? NONE;
-            return instance
-              ? tuple([instance.type, instance, instance.cells.get("__traceback__") ?? NONE])
-              : tuple([NONE, NONE, NONE]);
-          },
-        });
-      for (const field of ["_getframe", "_getframemodulename"])
-        run.heap.set(module.cells, field, {
-          kind: "builtin",
-          name: field,
-          call: ({ values, keywords }, node) => {
-            const depth = values[0];
-            if (values.length > 1 || keywords.size || (depth && depth.kind !== "int"))
-              return raise("TypeError", "expected an integer depth", node);
-            return field === "_getframe"
-              ? activeFrame(run, depth?.value ?? 0, node)
-              : run.frameModule(depth?.value ?? 0);
-          },
-        });
-      run.heap.set(module.cells, "intern", {
-        kind: "builtin",
-        name: "intern",
-        call: ({ values, keywords }, node) => {
-          if (values.length !== 1 || keywords.size)
-            return raise("TypeError", "intern() takes exactly one argument", node);
-          return run.identities.intern(values[0]!, node);
-        },
-      });
+      installSys(run, module.cells);
     }
     if (parent) run.heap.set(parent.cells, name.slice(parentName.length + 1), module);
     if (library && module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));

@@ -289,7 +289,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
           return int(3 | flags | object.futureFlags);
         }
         case "co_positions":
-          return codePositions(run, object);
+        case "co_lines":
+          return codePositions(run, object, name);
         case "co_firstlineno":
           return int(object.definition.position.line);
         case "co_filename":
