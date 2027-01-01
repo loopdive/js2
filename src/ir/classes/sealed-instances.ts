@@ -191,7 +191,8 @@ export interface SealedSites {
   isInt32(expr: ts.Expression): boolean;
   /**
    * Whether only the dynamic value fits a local that starts with a value of one proven type: it gets another type later,
-   * or it is a string that is stored again, for which there is no slot.
+   * or it is a string that is stored again, for which there is no slot. A missing element of a number vector is no other
+   * type where the local only holds numbers.
    */
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
@@ -230,6 +231,8 @@ export function sealedSites(
   bodies: SealedBodies,
   /** Whether the console asks for a view of the structs that it prints. */
   showsStructs: boolean,
+  /** (#11011) Every value of the local is a number. Its uses cannot tell a missing element of a number vector from NaN. */
+  onlyHoldsNumbers: (local: ts.VariableDeclaration) => boolean,
 ): SealedSites {
   const { accesses, choices, constructions, arrays } = facts;
   const memberOf = (access: SealedAccess) => new SealedMember(access, shapes, homes, bodies);
@@ -325,11 +328,17 @@ export function sealedSites(
       return kind === "int32" && nullable === "never";
     },
     changesType(local) {
+      if (onlyHoldsNumbers(local)) return false;
       const first = local.initializer && primitiveOf(facts.typeOf(local.initializer));
       if (first === "string") return declarationBindingWritten(local);
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
-    localStorage: (local) => localStorage(local, facts, shapes),
+    localStorage(local) {
+      const storage = localStorage(local, facts, shapes);
+      // Only the slot that also holds `undefined` is given up: an int32 slot stays one.
+      const isNumber = storage?.kind === "optional-f64" && ts.isVariableDeclaration(local) && onlyHoldsNumbers(local);
+      return isNumber ? undefined : storage;
+    },
     storageAfterDefault: (parameter) => passedStorage(facts.typeOfLocal(parameter), shapes),
     joinStorage: (expr) => joinStorage(expr, facts, shapes),
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
