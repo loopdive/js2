@@ -13,6 +13,7 @@ import {
   takesNamespace,
   type ModuleStatement,
 } from "../../src/node-library/module-statements.ts";
+import { typedModuleName } from "../../src/shared/contracts/typed-module.ts";
 import { isImportMeta } from "../../src/shared/new-target-reads.ts";
 import { ts } from "../../src/ts-api.ts";
 import {
@@ -103,8 +104,8 @@ function builtinNames(library: NodeLibrary, id: string, requests: readonly Modul
 
 export type DynamicLinks = Map<ts.CallExpression, Map<string, string>>;
 
-function importFunction(fn: string, cases: string[], exported: boolean) {
-  return `${exported ? "export " : ""}function ${fn}(value) {
+function importFunction(fn: string, cases: string[], exported: boolean, options: string) {
+  return `${exported ? "export " : ""}function ${fn}(value${options}) {
   try {
     const name = \`\${value}\`;
     ${cases.join("\n    ")}
@@ -115,7 +116,11 @@ function importFunction(fn: string, cases: string[], exported: boolean) {
 
 /** Preserve each ES caller's own URL map. CommonJS wrappers and computed
  * dispatch share START, where the runtime records any unexpected choice. */
-function importSites(sites: DynamicLinks, keys: ReadonlyMap<string, string>, resolutions: ProjectModuleResolutions) {
+function importSites(
+  sites: DynamicLinks,
+  keyOf: (file: string) => string | undefined,
+  resolutions: ProjectModuleResolutions,
+) {
   const links = resolutions[START]!;
   const callers = new Map<string, { source: ts.SourceFile; changes: TextEdit[] }>();
   const functions: string[] = [];
@@ -124,22 +129,23 @@ function importSites(sites: DynamicLinks, keys: ReadonlyMap<string, string>, res
     const fileName = source.fileName;
     const changes = callers.get(fileName)?.changes ?? [];
     callers.set(fileName, { source, changes });
-    const caller = keys.get(fileName);
+    const caller = keyOf(fileName);
     const local = caller ? resolutions[caller] : undefined;
     const argument = call.arguments[0]!;
     const literal = ts.isStringLiteralLike(argument);
     if (literal && local) {
       // No rewrite needed. Static imports of the same URL use this map too.
-      for (const [name, file] of targets) local[name] = keys.get(file)!;
+      for (const [name, file] of targets) local[name] = keyOf(file)!;
       continue;
     }
     const cases: string[] = [];
+    const options = call.arguments.length === 2 ? ", options" : "";
     for (const [name, file] of targets) {
-      const key = keys.get(file)!;
+      const key = keyOf(file)!;
       links[key] = key;
       const request = JSON.stringify(key);
       if (literal) changes.push(replacement(argument, request));
-      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${request});`);
+      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${request}${options});`);
     }
     if (literal) continue;
     // Replace just the keyword. Evaluation stays at the call site and ToString failures reject.
@@ -151,11 +157,11 @@ function importSites(sites: DynamicLinks, keys: ReadonlyMap<string, string>, res
       local[fn] = START;
       changes.push({ start: source.text.length, end: source.text.length, text: `\nimport { ${fn} } from "${fn}";\n` });
     }
-    functions.push(importFunction(fn, cases, !!local));
+    functions.push(importFunction(fn, cases, !!local, options));
   }
   const wrappers = new Map<string, string>();
   for (const [file, { source, changes }] of callers)
-    if (!keys.has(file)) wrappers.set(file, applyEdits(source.text, changes));
+    if (!keyOf(file)) wrappers.set(file, applyEdits(source.text, changes));
   return { callers, wrappers, helpers: functions.join("\n") };
 }
 
@@ -169,9 +175,17 @@ export function modulesOnNodeLibrary(
   dynamic: DynamicLinks = new Map(),
 ) {
   const modules = new Map([...imports.keys()].map((file, i) => [file, `./es${i}.mjs`]));
+  // Keep the JSON factory in the CommonJS file table. Every URL spelling
+  // reaches one typed namespace and evaluation reads the same cached value.
+  const json = new Map<string, string>();
+  function keyOf(file: string) {
+    if (!file.endsWith(".json")) return modules.get(file);
+    if (!json.has(file)) json.set(file, typedModuleName(`./data${json.size}`, "json"));
+    return json.get(file);
+  }
   const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
   for (const key of modules.values()) projectResolutions[key] = Object.create(null);
-  const { callers, wrappers, helpers } = importSites(dynamic, modules, projectResolutions);
+  const { callers, wrappers, helpers } = importSites(dynamic, keyOf, projectResolutions);
   const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
   const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
@@ -187,8 +201,9 @@ export function modulesOnNodeLibrary(
     const links = projectResolutions[key]!;
     for (const { declaration, target } of requests) {
       const name = specifierOf(declaration);
-      if ("file" in target && modules.has(target.file)) {
-        links[name] = modules.get(target.file)!;
+      const key = "file" in target && keyOf(target.file);
+      if (key) {
+        links[name] = key;
         continue;
       }
       const builtin = "builtin" in target;
@@ -199,6 +214,7 @@ export function modulesOnNodeLibrary(
       links[name] = facade.key;
     }
   }
+  for (const [file, key] of json) files[key] = NODE + `export default runtime.commonJS(${JSON.stringify(file)});`;
   // Only the static closure reserves CommonJS records before entry. Lazy imports
   // must not populate require.cache until the guest actually imports them.
   const eager = new Set([main]);

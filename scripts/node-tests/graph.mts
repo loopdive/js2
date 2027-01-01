@@ -17,6 +17,7 @@ import { libraryFacts } from "../../src/node-library/library-file.ts";
 import { parseModule } from "../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../src/resolve/cjs-search.ts";
 import type { RequestContext } from "../../src/resolve/cjs-request-values.ts";
+import { requestedType } from "../../src/shared/requested-module.ts";
 import { invalidRequire } from "../../src/shared/cjs-request-error.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
 import {
@@ -46,6 +47,19 @@ import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedIn
 
 /** Node's module that counts what a program still has to do, and hears of its rejections. */
 const TASK_QUEUES = "internal/process/task_queues";
+
+/** Only a literal JSON type can authorize a JSON import. Dynamic options
+ * with getters or spreads remain unverified, as do legacy assertions. */
+function matchesFormat(
+  file: string,
+  request: ts.CallExpression | ts.ImportDeclaration | ts.ExportDeclaration,
+): boolean {
+  const dynamic = ts.isCallExpression(request);
+  const json = file.endsWith(".json");
+  if (!json) return dynamic ? request.arguments.length === 1 : !request.attributes;
+  if (!dynamic && request.attributes?.token !== ts.SyntaxKind.WithKeyword) return false;
+  return requestedType(dynamic ? request.arguments[0]! : request.moduleSpecifier!) === "json";
+}
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
 export interface TestProgram {
@@ -212,9 +226,14 @@ function collectRequests(
       else if (required) files.get(file)!.set(specifier, target);
     };
     const target = targetOf(ref, file);
-    if (ref.dynamic && target?.startsWith(root + sep) && !target.endsWith(".json") && provides(library, "process")) {
+    if (
+      ref.dynamic &&
+      target?.startsWith(root + sep) &&
+      matchesFormat(target, ref.dynamic) &&
+      provides(library, "process")
+    ) {
       visit(target, absent);
-      if (modules.has(target)) {
+      if (modules.has(target) || target.endsWith(".json")) {
         const choices = dynamic.get(ref.dynamic) ?? new Map<string, string>();
         choices.set(specifier, target);
         dynamic.set(ref.dynamic, choices);
@@ -224,8 +243,10 @@ function collectRequests(
     }
     if (!declaration && !required) unverified.add(`dynamic import: ${specifier}`);
     if (target?.startsWith(root + sep)) {
-      if (declaration && (target.endsWith(".json") || declaration.attributes))
-        unverified.add(`unverified ES request: ${specifier}`);
+      if (declaration) {
+        if (!matchesFormat(target, declaration)) unverified.add(`unverified ES request: ${specifier}`);
+        else if (target.endsWith(".json")) usesNode = true;
+      }
       if (required && options["--require-module"] === false) {
         const denied = deniedModule(target);
         if (denied) {

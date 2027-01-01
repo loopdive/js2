@@ -205,7 +205,7 @@ export function sourceFacts(
       requests &&
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length === 1
+      (node.arguments.length === 1 || node.arguments.length === 2)
         ? node
         : undefined;
     const urls = dynamic && requests && requestValues(dynamic.arguments[0]!, { ...requests, url: () => url });

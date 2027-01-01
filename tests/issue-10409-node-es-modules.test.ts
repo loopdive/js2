@@ -30,6 +30,9 @@ const files = {
   "test/sloppy.cjs": "module.exports = (function() { return this; })();",
   "test/v%61lues.cjs": "'use strict'; module.exports = 3;",
   "test/values.cjs": "'use strict'; module.exports = 4;",
+  "test/json.mjs": 'export {default as other} from "./a.json" with {type:"json"};',
+  "test/json.cjs": `"use strict"; module.exports = () => import("./later.json", { with: {type:"json"} });`,
+  "test/later.json": '{"n":2}',
   "test/a.json": '{"n":1}',
   "test/dep.mjs": `import { createRequire as make } from "module";
     const read = make(import.meta.filename);
@@ -69,6 +72,33 @@ describe("ES module resolution", () => {
     expect(graph("import * as Module from 'module';").missingModules).toContain("module");
     expect(graph("import 'node:path'; import data from './a.json';").unverified).not.toEqual([]);
     expect(graph("import 'node:path' with {type:'json'};").unverified).not.toEqual([]);
+  });
+
+  it("only links JSON with a verified type attribute and a local file", () => {
+    const linked = graph(`
+      import data from "./a.json" with { type: "json" };
+      export { default as reexported } from "./a.json" with { "type": "json" };
+      import("./%61.json", { with: { type: "json" } });
+    `);
+    expect(linked.unverified).toEqual([]);
+    const { files, projectResolutions } = linked.modules!.onLibrary();
+    const links = Object.values(projectResolutions).find((row) => row["./a.json"])!;
+    expect(links["./a.json"]).toBe(links["./%61.json"]);
+    expect(files[links["./a.json"]!]).toContain("runtime.commonJS(");
+    for (const code of [
+      "import data from './a.json';",
+      "import data from './a.json' with {type:'text'};",
+      "import data from './a.json' assert {type:'json'};",
+      "import('./a.json')",
+      "import('./a.json', {with:{type:'json', extra:'value'}})",
+      "import('./a.json', {with:{get type(){return 'json'}}})",
+      "import('./a.json', options)",
+      "import('./a.json?query', {with:{type:'json'}})",
+      "import('./values.mjs', {with:{type:'json'}})",
+    ]) {
+      const bad = graph("import 'node:path';" + code);
+      expect([...bad.unverified, ...bad.missingModules], code).not.toEqual([]);
+    }
   });
 
   it("bounds file URLs to the checkout and keeps unsupported imports visible", () => {
@@ -140,6 +170,29 @@ describe("ES entry on the same compiled Node library", () => {
     writeFileSync(join(root, "test/main.cjs"), "'use strict';\n" + source);
     return runner.compare(root, "main.cjs");
   }
+
+  it("shares static, computed and CommonJS JSON imports without eager cache entries", async () => {
+    const result = await compare(`
+      import {createRequire} from "node:module";
+      import first from "./a.json" with {type:"json"};
+      import {other} from "./json.mjs";
+      const require = createRequire(import.meta.url);
+      const path = require.resolve("./later.json");
+      if (require.cache[path]) throw Error("not lazy");
+      if (first.n !== 1 || first !== other || first !== require("./a.json")) throw Error("not shared");
+      const ns = await import("./%61.json", {with:{type:"json"}});
+      if (ns.default !== first || Object.keys(ns).join() !== "default") throw Error("wrong namespace");
+      const source = "./later.json";
+      const lazy = await import(source, {with:{type:"json"}});
+      if (lazy.default.n !== 2 || lazy.default !== require("./later.json")) throw Error("wrong lazy value");
+      if (await require("./json.cjs")() !== lazy) throw Error("wrong CJS import");
+    `);
+    expect(result, result.stderr || result.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
 
   it("preserves ES import timing, metadata, namespace identity and evaluation failures", async () => {
     const result = await compare(`
