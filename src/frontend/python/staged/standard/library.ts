@@ -81,8 +81,9 @@ import { BINASCII } from "./binascii.js";
 import { TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
 
-/** Raise ImportError for absent accelerators so Python libraries can choose their own implementation. */
-export const OPTIONAL_ACCELERATORS: ReadonlySet<string> = new Set([
+/** These extensions may be absent from the guest. Explicit sources and native bindings take precedence. */
+export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
+  "_testinternalcapi",
   "_abc",
   "msvcrt",
   "_winapi",

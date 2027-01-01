@@ -75,7 +75,10 @@ export function runLoop(run: Evaluator, scope: Scope, at: StatementOf<"for" | "w
 
 function iterationBody(run: Evaluator, scope: Scope, at: StatementOf<"for" | "while">): Completion {
   const end = runStatements(run, scope, at.body);
-  if (!end || end === "continue") run.monitorLine?.(scope, at);
+  if (!end || end === "continue") {
+    run.monitorLine?.(scope, at);
+    run.trace?.(scope, at, "line");
+  }
   return end;
 }
 
@@ -233,7 +236,7 @@ function passesFrom(
 }
 
 function repeatedLive(run: Evaluator, live: Live, at: Node, next: NextPass, source: HotSource | undefined): Completion {
-  const watch = source && live.tier?.watch(source.at, source.scope, source, run.callsLeft);
+  const watch = source && !run.tracing ? live.tier?.watch(source.at, source.scope, source, run.callsLeft) : undefined;
   for (let index = 0; ; index++) {
     live.proceed(at);
     for (let skipped = watch?.skip(index); skipped; skipped = watch!.skip(index)) {

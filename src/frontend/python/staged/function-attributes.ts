@@ -98,6 +98,16 @@ export function changeSpecial(
   value: Value | undefined,
   at: Node,
 ): boolean {
+  if (name.startsWith("f_") && object.kind === "instance" && object.type === suspensionType(run, "frame")) {
+    if (name === "f_lineno") return refuse("jumping to another line in a trace callback is not supported", at);
+    if (name === "f_trace_lines" || name === "f_trace_opcodes") {
+      if (!value) return raise("TypeError", "can't delete numeric/char attribute", at);
+      if (value.kind !== "bool") return raise("TypeError", "attribute value type must be bool", at);
+      if (name === "f_trace_opcodes" && value.value) return refuse("opcode tracing is not supported", at);
+    } else if (name !== "f_trace") return raise("AttributeError", "readonly attribute", at);
+    run.heap.set(object.cells, name, value ?? NONE);
+    return true;
+  }
   if (name.startsWith("tb_") && object.kind === "instance" && object.type === suspensionType(run, "traceback")) {
     if (name !== "tb_next") return raise("AttributeError", "readonly attribute", at);
     setNext(run, object, value, at);

@@ -10,6 +10,7 @@ export function rootsOf(run: Evaluator): References {
   const refs = new References();
   for (const frame of run.frames) refs.cells(frame.cells);
   refs.cells(run.modules);
+  refs.cells(run.settings);
   for (const err of run.handled) {
     refs.keep(err.value);
     for (const arg of err.args ?? []) refs.keep(arg);

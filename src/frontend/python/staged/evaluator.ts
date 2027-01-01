@@ -7,7 +7,7 @@ import { attributeOf } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
-import { exceptionOf, isException } from "./exceptions.js";
+import { exceptionOf, isException, recursionError } from "./exceptions.js";
 import { intrinsicType } from "./function-attributes.js";
 import { noteCaller } from "./tracebacks.js";
 import { forCall } from "./closures.js";
@@ -50,7 +50,6 @@ import {
 } from "./values.js";
 
 const MAX_DEPTH = 200;
-const TOO_DEEP = "maximum recursion depth exceeded";
 
 /** What the library does around a loop, so that its body can use the same memory again. */
 export interface LoopMemory {
@@ -144,6 +143,20 @@ export class Evaluator {
   /** The exceptions whose handlers run, the innermost last. */
   readonly handled: Raised[] = [];
   private depth = 0;
+  /** Unlike the evaluator's safety budget, the Python limit is mutable and rolls back with speculative writes. */
+  readonly settings = new Cells();
+  trace?: (scope: Scope, at: Node, event: "call" | "line" | "return" | "exception", arg?: Value | Raised) => void;
+  get tracing(): boolean {
+    return !!this.trace && (this.settings.get("trace") ?? NONE) !== NONE;
+  }
+  get recursionLimit(): number {
+    const limit = this.settings.size ? this.settings.get("recursion") : undefined;
+    return limit?.kind === "int" ? limit.value : 1000;
+  }
+  configure(name: "gc" | "trace" | "recursion", value: Value): Value {
+    this.heap.set(this.settings, name, value);
+    return NONE;
+  }
   /** Whether the code that runs belongs to a library. */
   get isInLibrary(): boolean {
     return this.files.at(-1)?.isLibrary ?? false;
@@ -299,28 +312,28 @@ export class Evaluator {
       const running = {
         callee,
         self: args.values[0],
-        discard: discard && !callee.isAsync && !callee.facts.isGenerator,
+        discard: discard && !this.tracing && !callee.isAsync && !callee.facts.isGenerator,
       };
       const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
       scope.declare(body);
       if (callee.isAsync || callee.facts.isGenerator)
         return generatorOf(this, scope, callee, (node, step) => this.within(callee, node, step));
       const interpret = (): Value => returned(new Joiner(this), runStatements(this, scope, body), at);
-      const tier = this.live?.tier;
+      const tier = !this.tracing && this.live?.tier;
       return tier ? tier.call(callee, scope, this.callsLeft, at, interpret) : interpret();
     });
   }
 
   /** How many calls can still be nested in a session. */
   get callsLeft(): number {
-    return (this.live?.maxDepth ?? MAX_DEPTH) - this.depth;
+    return Math.min((this.live?.maxDepth ?? MAX_DEPTH) - this.depth, this.recursionLimit - this.frames.length);
   }
 
   /** Run code of `callee`, which `at` asks for. */
   private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
     const { live } = this;
     live?.proceed(at);
-    if (live && this.depth >= live.maxDepth) raise("RecursionError", TOO_DEEP, at);
+    if (this.frames.length >= this.recursionLimit || (live && this.depth >= live.maxDepth)) recursionError(this, at);
     if (!live && this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
     const { position } = this.residual;
     this.depth++;
@@ -329,7 +342,7 @@ export class Evaluator {
     } catch (error) {
       if (error instanceof Raised) noteCaller(error, at);
       // JavaScript's own stack can end first.
-      if (live && isStackOverflow(error)) raise("RecursionError", TOO_DEEP, at);
+      if (live && isStackOverflow(error)) recursionError(this, at);
       throw error;
     } finally {
       this.depth--;
