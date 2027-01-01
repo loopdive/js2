@@ -119,12 +119,11 @@ export class ObjectLowering {
   }
   #writeField(owner: number, field: number, stack: OperandStack): ValType {
     const { type } = this.#types.record(owner).fields[field]!;
-    const identity = this.#module.layouts.record(owner).fields[field]!.storage === "identity";
-    if (identity && !this.#isProven(stack.peek(), SMALL_INTEGER))
-      throw new Error("linear backend: invalid object identity");
+    const i31 = this.#module.layouts.record(owner).fields[field]!.storage === "i31";
+    if (i31 && !this.#isProven(stack.peek(), SMALL_INTEGER)) throw new Error("linear backend: invalid i31 field");
     this.popTo(this.#module.places.field(owner, field), stack, type);
     // The barrier needs only the carrier for a value that can never be an address.
-    return identity ? I64 : type;
+    return i31 ? I64 : type;
   }
   /** An operand comes from `place`. */
   pushFrom(place: Place, stack: OperandStack, type: ValType): void {
@@ -183,9 +182,9 @@ export class ObjectLowering {
           this.#popAddress(stack);
           stack.emit(kept === undefined ? load(layout) : [op("drop"), get(kept)]);
         }
-        // A constructor may copy the identity before the first round of value analysis.
+        // A constructor may copy the i31 before the first round of value analysis.
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
-        const result = layout.storage === "identity" ? ({ kind: "ref_null", typeIdx: SMALL_INTEGER } as const) : type;
+        const result = layout.storage === "i31" ? ({ kind: "ref_null", typeIdx: SMALL_INTEGER } as const) : type;
         this.pushFrom(places.field(instr.type, instr.field), stack, result);
         break;
       }

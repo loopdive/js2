@@ -37,9 +37,20 @@ avoid an entire heap expansion on programs that allocate many ordinary objects.
   Require matching results, unchanged GC modules and a repeatable reduction in
   peak memory on two allocation-heavy workloads.
 
+## Review plan
+
+Keep the meaning of each field with its record role. The private backend
+should store any agreed nullable i31 slot in a word. Compute the intersection
+across canonical declarations, including declarations with no such field.
+Check both alias orders and an ambiguous field name. The layout and the
+collector must continue to agree, including for fields copied before analysis.
+
 ## Result
 
-The private identity now uses a four-byte slot. A shared table defines each
+Record roles now declare which fields can only contain null or a boxed
+small integer. The private layout uses a four-byte slot for each such
+field that all canonical aliases agree on. The identity hash is the first
+field with that contract. A shared table defines each
 storage width and the corresponding load and store. Canonical types that
 disagree on the field keep wide slots. Initial values and later stores must
 be null or boxed small integers. The collector skips the integer, while a

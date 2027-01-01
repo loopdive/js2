@@ -29,7 +29,7 @@ it("narrows only the inherited private identity and traces only the peer", () =>
   const layouts = new Layouts(new DeclaredTypes([owner, child], true, 0));
   expect(layouts.record(1).fields).toEqual([
     { storage: "i64", offset: 0 },
-    { storage: "identity", offset: 8 },
+    { storage: "i31", offset: 8 },
     { storage: "i32", offset: 12 },
   ]);
   expect(layouts.references(1).map(({ at }) => at.offset)).toEqual([0]);
@@ -60,9 +60,18 @@ it("keeps both references wide when canonical aliases disagree on the identity s
   for (const index of [0, 1]) expect(layouts.record(index).fields.map((f) => f.storage)).toEqual(["i64", "i64"]);
 });
 
+it("rejects ambiguous field names and respects an empty intersection in either alias order", () => {
+  const ordinary = { ...owner, fields: [peer, peer] };
+  const duplicate = { ...owner, fields: [hash, hash] };
+  for (const types of [[duplicate], [ordinary, owner, owner], [owner, ordinary, owner]]) {
+    const layout = new Layouts(new DeclaredTypes(types, true, 0));
+    for (const index of types.keys()) expect(layout.references(index)).toHaveLength(2);
+  }
+});
+
 it("rejects an inherited identity with an incompatible carrier", () => {
   const other = { ...child, fields: [peer, { ...hash, type: nullable(0) }] };
-  expect(() => new Layouts(new DeclaredTypes([owner, other], true, 0)).record(1)).toThrow(/identity/i);
+  expect(() => new Layouts(new DeclaredTypes([owner, other], true, 0)).record(1)).toThrow(/i31/i);
 });
 
 function program(bad?: "static" | "new" | "set") {
@@ -108,5 +117,5 @@ it.each(BACKENDS)("preserves the full boxed identity, null and the adjacent word
 });
 
 it.each(["static", "new", "set"] as const)("rejects an object in a private identity slot during %s", (bad) => {
-  expect(() => lower("linear", program(bad))).toThrow(/identity/i);
+  expect(() => lower("linear", program(bad))).toThrow(/i31/i);
 });

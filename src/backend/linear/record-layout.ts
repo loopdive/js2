@@ -66,7 +66,7 @@ const ACCESS = {
     encode: () => [i32(JS_STRING_WIDE), op("i32.or")],
   },
   "string-start": { ...WORD, decode: () => [i32(1), op("i32.shr_u")], encode: () => [i32(1), op("i32.shl")] },
-  identity: { ...WORD, decode: () => [op("i64.extend_i32_u")], encode: () => [op("i32.wrap_i64")] },
+  i31: { ...WORD, decode: () => [op("i64.extend_i32_u")], encode: () => [op("i32.wrap_i64")] },
 } as const;
 const width = (storage: Storage) => 1 << ACCESS[storage].align;
 export const align = (offset: number, size: number): number => (offset + size - 1) & -size;
@@ -138,7 +138,7 @@ export class Layouts {
     return this.#types
       .record(type)
       .fields.flatMap(({ type }, index) =>
-        fields[index]!.storage !== "identity" && this.#types.isReference(type) ? [{ type, at: fields[index]! }] : [],
+        fields[index]!.storage !== "i31" && this.#types.isReference(type) ? [{ type, at: fields[index]! }] : [],
       );
   }
 
@@ -151,15 +151,15 @@ export class Layouts {
     const placement = role && PLACEMENTS[role];
     const fields: FieldLayout[] = [...(parent?.fields ?? [])];
     const declared = this.#types.record(type).fields;
-    if (fields.some((f, i) => f.storage === "identity" && declared[i]?.type.kind !== "eqref"))
-      throw new Error("linear backend: incompatible inherited identity");
+    if (fields.some((f, i) => f.storage === "i31" && declared[i]?.type.kind !== "eqref"))
+      throw new Error("linear backend: incompatible inherited i31");
     const own = declared.slice(fields.length);
     const missing = Object.keys(placement?.at ?? {}).filter((name) => own.every((field) => field.name !== name));
     if (missing.length) throw new Error(`linear backend: a ${role} has no field ${missing.join(" and no field ")}`);
     let size = placement?.end ?? parent?.size ?? 0;
-    const identity = this.#types.identityField(type);
+    const small = this.#types.smallFields(type);
     for (const field of own) {
-      const storage = fields.length === identity ? "identity" : this.#storage(field.type);
+      const storage = small?.includes(fields.length) ? "i31" : this.#storage(field.type);
       const offset = align(size, width(storage));
       const placed = placement?.at[field.name];
       if (!placed) size = offset + width(storage);

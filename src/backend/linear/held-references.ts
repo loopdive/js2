@@ -44,7 +44,7 @@ export class HeldReferences {
       const object = this.#blocks.object(this.#memory, objectIn(at));
       for (const { type, field, at, storage } of this.#blocks.slots(object, isReference)) {
         const value =
-          storage === "identity"
+          storage === "i31"
             ? BigInt(this.#memory.getUint32(at, true))
             : storage === "i64"
               ? this.#memory.getBigInt64(at, true)
@@ -85,16 +85,10 @@ export class HeldReferences {
     const { encoding } = this.#shapes.types;
     if (value === encoding.nil) return NULL;
     if (holdsAddress(encoding, value)) return this.#ofAddress(Number(BigInt.asUintN(32, value)));
-    switch (Number(value >> 32n)) {
-      case JS_TAG.INT:
-        return { nonNull: true, type: SMALL_INTEGER };
-      case JS_TAG.BOOL:
-        return this.#ofRole("boolean");
-      case JS_TAG.UNDEFINED:
-        return this.#ofRole("undefined");
-      default:
-        return this.#ofRole("number");
-    }
+    const tag = Number(value >> 32n);
+    if (tag === JS_TAG.INT) return { nonNull: true, type: SMALL_INTEGER };
+    if (tag === JS_TAG.BOOL) return this.#ofRole("boolean");
+    return this.#ofRole(tag === JS_TAG.UNDEFINED ? "undefined" : "number");
   }
   /** The value does not say which of several types with the role it has. */
   #ofRole(role: RecordRole): Known {

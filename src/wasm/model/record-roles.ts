@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { StructTypeDef } from "./module-records.js";
+
 /**
  * (#8381) What a declared type is for, where a backend may give it a form of its own. The runtime that declares the
  * type says so; nothing reads it off the type's name. A type without a role is laid out field by field.
@@ -30,3 +32,14 @@ export type RecordRole =
 
 /** The optional mutable eqref of an ordinary js-object. It holds only null or a boxed i31. */
 export const IDENTITY_HASH = "[[IdentityHash]]";
+
+/** The field names a role reserves for null or a boxed small integer. An ambiguous declaration guarantees nothing. */
+const I31_FIELDS = new Map<RecordRole, readonly string[]>([["js-object", [IDENTITY_HASH]]]);
+
+export function nullableI31Fields({ role, fields }: StructTypeDef): number[] {
+  return ((role && I31_FIELDS.get(role)) ?? []).flatMap((name) => {
+    const slots = fields.flatMap((f, i) => (f.name === name ? [i] : []));
+    const field = fields[slots[0]!];
+    return slots.length === 1 && field?.mutable && field.type.kind === "eqref" ? slots : [];
+  });
+}

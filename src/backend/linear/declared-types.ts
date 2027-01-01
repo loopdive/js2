@@ -14,7 +14,7 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
 import { isPacked, isScalar } from "../../wasm/physical/numeric-signatures.js";
 import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
-import { IDENTITY_HASH, type RecordRole } from "../../wasm/model/record-roles.js";
+import { nullableI31Fields, type RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes, isExtensible } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
@@ -43,7 +43,7 @@ export class DeclaredTypes {
    */
   readonly #ranges: Interval[] = [];
 
-  readonly #identities = new Map<number, number>();
+  readonly #smallFields = new Map<number, number[]>();
   readonly encoding: ValueEncoding;
 
   /**
@@ -58,7 +58,7 @@ export class DeclaredTypes {
       const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
       return parent === null || parent === -1 ? undefined : parent;
     });
-    const roles = this.#definitions.flatMap((_, type) => {
+    const roles = this.#objects.flatMap((type) => {
       const role = this.role(type);
       return role ? [[type, role] as const] : [];
     });
@@ -68,15 +68,15 @@ export class DeclaredTypes {
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
     this.encoding = this.#encoding(closed);
-    // Canonical types ignore field names. Every alias must agree on the same slot.
-    if (this.encoding === PRIVATE_ENCODING) {
-      for (const type of this.objects()) {
-        const d = this.definition(type);
-        if (d.kind !== "struct" || d.role !== "js-object" || this.parent(type) !== undefined) continue;
-        const id = this.#canonical[type]!;
-        const index = d.fields.findIndex((f) => f.name === IDENTITY_HASH && f.mutable && f.type.kind === "eqref");
-        this.#identities.set(id, (this.#identities.get(id) ?? index) === index ? index : -1);
-      }
+    // Canonical types ignore field names. Keep only the slots every alias guarantees.
+    if (this.encoding !== PRIVATE_ENCODING) return;
+    for (const [type] of roles) {
+      const d = this.definition(type);
+      if (d.kind !== "struct" || this.parent(type) !== undefined) continue;
+      const id = this.#canonical[type]!;
+      const slots = nullableI31Fields(d);
+      const known = this.#smallFields.get(id);
+      this.#smallFields.set(id, known ? known.filter((i) => slots.includes(i)) : slots);
     }
   }
 
@@ -129,9 +129,9 @@ export class DeclaredTypes {
     return privateTags ? PRIVATE_ENCODING : PUBLIC_ENCODING;
   }
 
-  /** A closed program can store the whole encoded value of this field in one word. */
-  identityField(type: number): number | undefined {
-    return this.#identities.get(this.#canonical[type]!);
+  /** A closed program can store each of these encoded fields in one word. */
+  smallFields(type: number): readonly number[] | undefined {
+    return this.#smallFields.get(this.#canonical[type]!);
   }
   /** Every record and sequence type. */
   objects(): readonly number[] {
@@ -181,10 +181,8 @@ export class DeclaredTypes {
 
   /** What the code of a library with so many types asks about them where the rest of the program decides. */
   answers(count: number): readonly unknown[] {
-    return [
-      this.encoding === PRIVATE_ENCODING,
-      Array.from({ length: count }, (_, type) => [this.range(type), this.identityField(type)]),
-    ];
+    const layouts = Array.from({ length: count }, (_, type) => [this.range(type), this.smallFields(type)]);
+    return [this.encoding === PRIVATE_ENCODING, layouts];
   }
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
   range(type: number): Interval {
