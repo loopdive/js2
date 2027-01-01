@@ -59,8 +59,9 @@ const isText = (value: Value | undefined): value is Scalar =>
 export function textOf(run: Evaluator, value: Value, at: Node): Scalar {
   if (isText(value)) return value;
   if (isScalar(value) && !isConstant(value)) return laterText(run, value);
-  if (value.kind === "instance") {
-    if (value.strValue && value.type.find("__str__") === run.object.find("__str__")) return value.strValue;
+  if (value.kind === "class" || value.kind === "instance") {
+    if (value.kind === "instance" && value.strValue && value.type.find("__str__") === run.object.find("__str__"))
+      return value.strValue;
     const own = run.special(value, "__str__", [], at);
     if (isText(own)) return own;
     if (own) return raise("TypeError", `__str__ returned non-string (type ${typeName(own)})`, at);
@@ -184,18 +185,20 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.type === "int" || value.type === "float" || value.type === "bool") return laterText(run, value);
       if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
       break;
+    case "instance":
     case "class": {
+      const own = run.special(value, "__repr__", [], at);
+      if (isText(own)) return own;
+      if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
+      if (value.kind === "instance") {
+        if (value.scalarValue) return reprOf(run, value.scalarValue, at);
+        break;
+      }
       if (run.builtins.get(value.name) === value) return str("<class '" + value.name + "'>");
       const module = value.find("__module__");
       if (module?.kind === "str") return str(`<class '${module.value}.${value.name}'>`);
       if (!value.isFromLibrary) return str(`<class '__main__.${value.name}'>`);
       break;
-    }
-    case "instance": {
-      const own = run.special(value, "__repr__", [], at);
-      if (isText(own)) return own;
-      if (!own && value.scalarValue) return reprOf(run, value.scalarValue, at);
-      if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
     }
   }
   const described = run.live?.describe(value);

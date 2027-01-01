@@ -514,7 +514,7 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     if (!items || [value, ...items].some(({ kind }) => kind === "dynamic"))
       return comparedLater(run, "in", value, container, at);
   }
-  if (container.kind === "iterator" || container.kind === "instance") {
+  if (container.kind === "iterator" || container.kind === "instance" || container.kind === "class") {
     const it = iteratorOf(run, container, at);
     for (let i = 0; i < MAX_PASSES; i++) {
       const item = it.next(at);
@@ -553,9 +553,10 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
   if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
   if (isScalar(value)) return truth(run, lengthOf(run, value, at), at);
   if (value.kind === "none") return bool(false);
-  if (value.kind === "instance") {
+  if (value.kind === "instance" || value.kind === "class") {
     const own = run.special(value, "__bool__", [], at) ?? run.special(value, "__len__", [], at);
-    return own ? truth(run, own, at) : value.scalarValue ? truth(run, value.scalarValue, at) : bool(true);
+    if (own) return truth(run, own, at);
+    return value.kind === "instance" && value.scalarValue ? truth(run, value.scalarValue, at) : bool(true);
   }
   return ["tuple", "list", "dict", "set", "frozenset", "view", "range"].includes(value.kind)
     ? truth(run, lengthOf(run, value, at), at)
@@ -592,10 +593,11 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
       return run.residual.once(`len(${value.name})`, () =>
         run.residual.hold("int", run.residual.call("len", [run.residual.of(value)])),
       );
+    case "class":
     case "instance": {
       const own = run.special(value, "__len__", [], at);
       if (own && isScalar(own)) return own;
-      if (!own && value.sequenceValue) return lengthOf(run, value.sequenceValue, at);
+      if (!own && value.kind === "instance" && value.sequenceValue) return lengthOf(run, value.sequenceValue, at);
     }
   }
   return raise("TypeError", `object of type '${typeName(value)}' has no len()`, at);

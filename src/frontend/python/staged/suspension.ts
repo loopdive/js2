@@ -59,6 +59,7 @@ export class Machine {
   private count = 0;
   private refused?: PythonCompileError;
   private handled: Raised[] = [];
+  bareYield?: Node;
   running = false;
   finished = false;
   delegate?: Value;
@@ -125,6 +126,7 @@ export class Machine {
     }
     if (!this.started && send.kind !== "none" && !error)
       raise("TypeError", "can't send non-None value to a just-started " + flavor.replace("_", " "), at);
+    this.bareYield = undefined;
     this.running = true;
     const base = run.handled.length;
     run.handled.push(...this.handled);
