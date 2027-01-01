@@ -66,11 +66,15 @@ describe("#9593 lengths of arrays and calls of built-ins", () => {
     SLOW,
   );
 
-  it(
-    "a loop reads the length from the array",
-    async () => {
+  // (#10791) Where a receiver may be a proxy, the reads have another form.
+  it.each([
+    ["a loop", ""],
+    ["a loop beside a proxy", "var proxy = new Proxy({}, {}); "],
+  ])(
+    "%s reads the length from the array",
+    async (_, before) => {
       const result = await compileAfterRpc(
-        `var out = 0; [[1, 2]].forEach(function (a) { a.push(3); for (var i = 0; i < a.length; i++) out += a[i]; });`,
+        `${before}var out = 0; [[1, 2]].forEach(function (a) { a.push(3); for (var i = 0; i < a.length; i++) out += a[i]; });`,
         { ...runnerOptions(), emitWat: true },
       );
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);

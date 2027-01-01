@@ -4,8 +4,8 @@ import { instructionsUsing } from "../analysis/function-uses.js";
 import { namedBy } from "../analysis/known-callers.js";
 import { calledUnit } from "../analysis/parameter-guesses.js";
 import {
-  calledIntrinsic,
   forEachBodyInstruction,
+  initializesFunction,
   isPlainCarrier,
   isView,
   matchesLiftedSignature,
@@ -38,11 +38,6 @@ interface Declaration {
 /** Passing the same function again as an argument can expose its identity inside the call. */
 function onlyAsSelf(user: IrInstr, id: IrValueId): user is IrInstrCall {
   return user.kind === "call" && user.args[0] === id && user.args.lastIndexOf(id) === 0;
-}
-
-function initializesFunction(instr: IrInstr): boolean {
-  const name = calledIntrinsic(instr);
-  return name === "js.object.init-source-function" || name === "js.object.init-function";
 }
 
 /** Stop before any code can observe a cell, including through a callback. Only fresh local cells participate. */
