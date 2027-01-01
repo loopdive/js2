@@ -3,11 +3,12 @@
 import { refuse } from "../diagnostics.js";
 import { isBitOperator, isShift, type ArithmeticOperator, type BitOperator, type Node } from "../syntax.js";
 import { raise } from "./errors.js";
-import { float, int, type Value } from "./values.js";
+import { float, int, type Value, type Constant, type Wide } from "./values.js";
 
 export const MAX_BITS = 4_000_000;
 const LIMIT = BigInt(Number.MAX_SAFE_INTEGER);
-export const integer = (n: bigint): Value => (n <= LIMIT && n >= -LIMIT ? int(Number(n)) : { kind: "wide", value: n });
+export const integer = (n: bigint): Constant | Wide =>
+  n <= LIMIT && n >= -LIMIT ? int(Number(n)) : { kind: "wide", value: n };
 
 export function bitResult(op: BitOperator, a: bigint, b: bigint, at: Node): bigint {
   if (isShift(op) && b < 0n) return raise("ValueError", "negative shift count", at);

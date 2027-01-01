@@ -126,7 +126,7 @@ describe("source-produced method and apply execution through the native consumer
         expect(sourceRequirements).toBeDefined();
         const allocationViews = sourceRequirements!.allocations.map((row) => {
           const occurrence = occurrenceAt(sourceRequirements!.demands, row.occurrence)!;
-          const buffer = sourceRequirements!.demands.buffers[occurrence.bufferIndex]!;
+          const buffer = sourceRequirements!.demands.buffers.at(occurrence.bufferIndex)!;
           expect(buffer.ownerUnitId).toBe(row.ownerUnitId);
           expect(buffer.instructions[occurrence.instructionIndex]).toBe(occurrence.instruction);
           return buffer.view;

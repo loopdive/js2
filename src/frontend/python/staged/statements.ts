@@ -10,13 +10,13 @@ import type {
   StatementOf,
 } from "../syntax.js";
 import { prepareAnnotations, recordAnnotation } from "./deferred.js";
-import { enter, keyName } from "./dicts.js";
+import { enter, lookupName } from "./dicts.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
-import { contained, exceptionOf, runRaise, runTry } from "./exceptions.js";
+import { contained, exceptionOf, runRaise, runTry, whileHandling } from "./exceptions.js";
 import { deliverCallbacks } from "./weak-references.js";
 import { crossedFrame, tracebackOf } from "./tracebacks.js";
 import { Raised } from "./errors.js";
@@ -188,8 +188,10 @@ export function changedInPlace(
   if (old.kind === "set" && isSet(value) && ["|", "&", "-", "^"].includes(operator)) {
     const next = operated(run, operator, old, value, at);
     if (!isSet(next)) return next;
-    for (const key of old.inOrder()) if (!next.cells.has(keyName(key, at))) run.callMethod(old, "discard", [key], at);
-    for (const key of next.inOrder()) if (!old.cells.has(keyName(key, at))) enter(old, key, NONE, at, run.heap);
+    for (const key of old.inOrder())
+      if (!next.cells.has(lookupName(run, next, key, at))) run.callMethod(old, "discard", [key], at);
+    for (const key of next.inOrder())
+      if (!old.cells.has(lookupName(run, old, key, at))) enter(old, key, NONE, at, run, true);
     return old;
   }
   if (old.kind === "dict" && operator === "|") {
@@ -234,17 +236,11 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
   } catch (error) {
     if (!(error instanceof Raised)) throw error;
     const exception = exceptionOf(run, error);
-    // Builtin failures start with just a name and a message. Reuse the
-    // materialized exception in outer managers, handlers and bare raises.
-    const active = error.value ? error : new Raised(error.exception, error.text, error.at, exception, error.args);
-    run.handled.push(active);
-    try {
+    return whileHandling(run, error, () => {
       const values: Value[] = [exception.type, exception, tracebackOf(run, error, exception, scope)];
       if (isKnownTrue(run, run.call(exit, { values, keywords: new Map() }, at), at)) return undefined;
-      throw active;
-    } finally {
-      run.handled.pop();
-    }
+      throw error;
+    });
   }
   run.call(exit, { values: [NONE, NONE, NONE], keywords: new Map() }, at);
   return end;

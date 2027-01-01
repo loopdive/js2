@@ -14,11 +14,10 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IrFunction } from "../nodes.js";
-import type { IrUnsupportedError } from "../outcomes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { emitThrowNativeError } from "../realm/throw-reference-error.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
-import { AbortBodies, owningRefusals, type AbortSiteRow, type SourcePlace } from "./abort-bodies.js";
+import { AbortBodies, owningRefusals, type AbortSiteRow, type Refusal, type SourcePlace } from "./abort-bodies.js";
 
 /** One place of a compiled program that is not supported. */
 export interface UnsupportedCode extends Partial<SourcePlace> {
@@ -114,7 +113,7 @@ export class UnsupportedThrows extends AbortBodies {
   }
 
   /** The refusals inside `owner` are gone with its code. */
-  protected override refuse(owner: ts.Node, error: IrUnsupportedError): void {
+  protected override refuse(owner: ts.Node, error: Refusal): void {
     for (const inner of this.refusals.keys())
       if (ts.findAncestor(inner, (node) => node === owner)) this.refusals.delete(inner);
     super.refuse(owner, error);

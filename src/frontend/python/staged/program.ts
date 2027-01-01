@@ -10,6 +10,7 @@ import { decodeSource } from "./source-decoding.js";
 import { PythonCompileError, PythonSyntaxError, refuse } from "../diagnostics.js";
 import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
+import { gcModule, getRefcount } from "./garbage.js";
 import { builtins } from "./builtins.js";
 import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
@@ -34,7 +35,17 @@ import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { activeFrame } from "./tracebacks.js";
 import { exceptionOf } from "./exceptions.js";
-import { NONE, Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
+import {
+  NONE,
+  Cells,
+  type Dynamic,
+  type Instance,
+  ModuleObject,
+  moduleCode,
+  str,
+  tuple,
+  type Value,
+} from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -129,6 +140,7 @@ export function evaluation({
           sourceError(run, error, text, file.name, "exec", at);
         }
         scope.futureFlags = importedFlags(body);
+        scope.code = moduleCode(file.name, scope.futureFlags, "exec", body, text);
         runStatements(run, scope, body);
       });
     } catch (error) {
@@ -161,8 +173,8 @@ export function evaluation({
     const file = library ? { name, text: library.modules.get(name)! } : find(name);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
-    if (!own && !definitionOf && name === "unicodedata") {
-      const module = unicodeModule();
+    if (!own && !definitionOf && (name === "unicodedata" || name === "gc")) {
+      const module = name === "gc" ? gcModule(run) : unicodeModule();
       run.heap.set(run.modules, name, module);
       return module;
     }
@@ -185,6 +197,7 @@ export function evaluation({
     }
     if (name === "sys" && library) {
       run.heap.set(module.cells, "modules", run.publishModules());
+      run.heap.set(module.cells, "getrefcount", getRefcount(run));
       for (const field of ["exc_info", "exception"])
         run.heap.set(module.cells, field, {
           kind: "builtin",

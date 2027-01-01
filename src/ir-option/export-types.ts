@@ -19,7 +19,7 @@ import { isAsyncFunction, isGeneratorFunction } from "../ir/async/generator-sele
 import { declaredFlow } from "../ir/functions/found-types.js";
 import { preparedBindingRewritten } from "../ir/modules/module-binding-script-var.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
-import { ownSources } from "../ir/realm-library/program-parts.js";
+import { ownSources, runsWithLibrary } from "../ir/realm-library/program-parts.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
@@ -203,8 +203,7 @@ function flowOver(
   const sources = ownSources(sourceFiles);
   const exports = createModuleExports(checker, sourceFiles);
   const modules = programModules({ sources, entry, isScript: false }, checker, exports);
-  const hasLibrary = sourceFiles.length > sources.length;
-  return modules && declaredFlow(entry, checker, { modules, proven, hasLibrary });
+  return modules && declaredFlow(entry, checker, { modules, proven, hasLibrary: runsWithLibrary(sourceFiles) });
 }
 
 /** The function that the program shows for a declaration, which may be one of its overloads. */

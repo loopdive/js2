@@ -790,7 +790,15 @@ An `except*` suite receives only its matched subgroup. The remaining handlers se
 the unhandled portion of the original tree. The staged evaluator merges bare
 reraises in their original order and keeps new exceptions separate. Suspending
 inside the same try statement and handling exception groups in typed code remain
-unsupported. Traceback metadata and custom group subclasses need further work.
+unsupported. Custom group subclasses need further work.
+
+Frame and traceback objects share the code object's operation table.
+`tb_lasti` indexes that table in two-byte units. The table follows staged
+operations, so the numeric offsets can differ from CPython bytecode.
+`traceback.extract_tb` uses `co_positions()` to report source lines and
+UTF-8 byte columns. A missing token end leaves the columns unspecified.
+Calls made while entering or advancing a for loop point to its iterable.
+Bare reraises retain the current exception through `finally` and `__exit__`.
 
 ### Template strings in evaluated programs
 
@@ -898,6 +906,23 @@ closure cells for `exec`. Nested source evaluation, arbitrary mappings,
 bytecode construction and changes between generator and regular code
 are outside this subset.
 
+### Enumeration and reversal in evaluated programs
+
+`enumerate` and its subclasses preserve the original iterator and the next
+integer index through pickling. A unary `map` calling the built-in `id`,
+`len`, `type` or `bool` may borrow a reusable pair. Other consumers get
+independent tuples. `reversed` honors `__reversed__` and otherwise reads
+the original sequence at descending indices. A sequence can change between
+calls. Reversal of dictionaries and their views checks for size changes.
+
+`sys.getrefcount` counts references in the evaluator's visible Python roots
+and the argument, excluding compiler bookkeeping. `gc.is_tracked` and
+`gc.collect()` cover explicit tracking of reachable tuples and cycles of
+mutable containers and instances observed after the module loads. The
+evaluator retains candidates until collection. Generation control,
+automatic collection timing, exact temporary reference counts and
+finalizer behavior remain outside this model.
+
 ### Monitoring in evaluated programs
 
 `from sys import monitoring` exposes the CPython 3.14 event constants
@@ -917,8 +942,10 @@ or instrumentation in the emitted Wasm.
 `warnings` uses CPython 3.14.6's Python filters, registries, warning
 records, display hooks, `catch_warnings` and `deprecated`. Each evaluation
 has a single global context. The source position comes from the call
-stack. The line cache can read only files supplied to the evaluator.
-It cannot look up loaders, read arbitrary paths or trace allocations.
+stack. CPython's `linecache.py` reads supplied sources, lazy loaders
+and the guest filesystem. A deterministic modification counter lets
+`checkcache` detect rewrites in the private temporary directory.
+The guest cannot read arbitrary host paths or trace allocations.
 The warning filters use the same `re` module as application code. Warning
 contexts are global in this evaluator.
 
@@ -967,6 +994,20 @@ The two codec modules come from CPython's encodings package. The decoder
 keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
 source raise SyntaxError. Unsupported representations remain compile errors.
 
+### IP addresses, networks and Python keys
+
+The staged frontend compiles CPython 3.14.6's original `ipaddress.py` and
+`functools.cached_property`. IPv6 network iteration keeps arbitrary-precision
+range bounds and yields one address at a time. Only `len` needs the range
+length to fit the guest's signed 32-bit size type.
+
+For known strings, bytes and tuples, `hash` calls the guest's C algorithms
+in an import-free Wasm module. Its zero seed matches this WASI build.
+The staged compiler resolves custom keys within each dictionary or set,
+comparing colliding keys with Python equality. Rebuild the module with
+`node scripts/cpython-objects/build-hash.mjs "$CPYTHON" "$WASI_SDK"`
+using CPython 3.14.6 and WASI SDK 29. Append `--check` to verify it.
+Use `node scripts/build-python-library.mjs --check` for the Python sources.
 ### Opcode metadata in evaluated programs
 
 The evaluator loads CPython 3.14.6's original `opcode`, `_opcode_metadata`

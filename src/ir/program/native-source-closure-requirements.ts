@@ -156,7 +156,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   }
   const index = indexNativeStringValueOwners(demands);
   for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
-    const buffer = demands.buffers[bufferIndex]!;
+    const buffer = demands.buffers.at(bufferIndex)!;
     if (instruction.resultType) type(instruction.resultType, buffer.ownerUnitId);
     if (instruction.kind !== "closure.new") continue;
     if (instruction.liftedFunc.binding.kind !== "unit") invalid("source allocation does not refer to a lifted unit");

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // The instruction spellings the linear backend's modules share.
 
+import type { PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import { op, when } from "../../wasm/model/instruction-builders.js";
 
@@ -24,3 +25,8 @@ export const loop = (body: Instr[]): Instr => ({
   blockType: { kind: "empty" },
   body: [{ op: "loop", blockType: { kind: "empty" }, body: [...body, { op: "br", depth: 0 }] }],
 });
+
+/** Unsigned subtraction also rules out slots below the first one, including null. */
+export function slotTest(first: number, count: number): PlainInstr[] {
+  return [{ op: "i32.const", value: first }, { op: "i32.sub" }, { op: "i32.const", value: count }, { op: "i32.lt_u" }];
+}

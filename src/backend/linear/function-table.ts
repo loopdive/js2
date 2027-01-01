@@ -8,11 +8,12 @@ import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { groupMethodResults } from "./method-results.js";
 import { factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32 } from "./emit.js";
 import type { FunctionPlaces } from "./function-places.js";
-import { type LibraryPart, ROOM, roomFor } from "./library-part.js";
+import { type LibraryPart, NO_LIBRARY, ROOM, roomFor } from "./library-part.js";
 
 /** The table of a program on a library grows in such steps, so that a check against its size stays the same too. */
 const SIZE_STEP = 1024;
@@ -34,6 +35,7 @@ export interface FunctionValue {
 
 export class FunctionTable {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
+  readonly methods?: ReadonlyMap<number, NeutralInstr[]>;
   readonly #types: DeclaredTypes;
   /** The function index in every slot that has one. */
   readonly #functions: (number | undefined)[] = [undefined];
@@ -59,13 +61,18 @@ export class FunctionTable {
     });
     const ofLibrary = this.#byNumber(shared.values);
     const added = this.#byNumber([...values].filter((index) => !shared.values.has(index)));
+    const plan = library === NO_LIBRARY ? groupMethodResults(program, types) : undefined;
     for (const number of ascending(shared.numbers)) {
       const own = ofLibrary.get(number) ?? [];
       const others = added.get(number) ?? [];
       this.#place(number, [...own, ...others], own.length + roomFor(others.length, ROOM.functions));
       added.delete(number);
     }
-    for (const number of ascending(added.keys())) this.#place(number, added.get(number)!, added.get(number)!.length);
+    for (const number of ascending(added.keys())) {
+      const indices = added.get(number)!;
+      this.#place(number, plan?.order(number, indices, this.#functions.length) ?? indices);
+    }
+    this.methods = plan?.bodies();
     this.#slots = new Map(this.#functions.flatMap((index, slot) => (index === undefined ? [] : [[index, slot]])));
     const step = shared.numbers.size ? SIZE_STEP : 1;
     this.#size = Math.ceil(this.#functions.length / step) * step;
@@ -86,7 +93,7 @@ export class FunctionTable {
     return { values, numbers };
   }
 
-  #place(number: number, functions: readonly number[], count: number): void {
+  #place(number: number, functions: readonly number[], count = functions.length): void {
     const first = this.#functions.length;
     this.#intervals.set(number, { first, count });
     functions.forEach((index, position) => (this.#functions[first + position] = index));

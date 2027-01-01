@@ -274,7 +274,8 @@ class StatementParser extends PatternParser {
   }
 
   /** `statement`, which has to be the last thing on its line or in front of a semicolon. */
-  private simple<T>(statement: T): T {
+  private simple<T extends Node | undefined>(statement: T): T {
+    if (statement) this.recordEnd(statement);
     const { token } = this;
     if (this.accept(";")) {
       if (this.atA("newline")) this.take();
