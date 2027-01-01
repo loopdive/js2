@@ -73,6 +73,9 @@ contains #10780 and #10790:
 The last five rows are from 2027-01-01, main ff657ff22f against this branch with #10807 and #10831. Without those two, `sort` and `reverse` of a
 copy would have got slower here, as the copy put the numbers into boxes again. So this one lands after both.
 
+`realmNeeds.neverRuns` took a statement for a function that nothing runs. So where the whole-program analysis ran, a script `var` of a global that the
+program reads before (`typeof parseInt; var parseInt = 7`) silently read undefined, in programs with a class already on main. Now it is refused by name everywhere.
+
 Five npm files of 15 to 100 KB without constructors compile in the same time to modules of the same size: their literals in functions opened the
 gate before. The small programs above grow by 0 to 15 KB.
 
