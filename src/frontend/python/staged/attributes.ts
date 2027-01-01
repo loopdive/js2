@@ -339,8 +339,14 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
         if (method) return method;
       }
       if (object.descriptorSlots && !found) return descriptorAttribute(run, object, name, at);
-      if (object.tupleValue && found?.kind === "builtin" && name !== "__new__" && found === run.tupleBase.find(name))
-        return { kind: "method", self: object, callee: found };
+      if (found?.kind === "builtin" && name !== "__new__") {
+        const base = object.iteratorValue
+          ? run.builtinBases.get(run.builtins.get(object.iteratorValue.name)!)
+          : object.tupleValue
+            ? run.tupleBase
+            : undefined;
+        if (base?.find(name) === found) return { kind: "method", self: object, callee: found };
+      }
       if (found) return bound(run, found, object, object.type, at);
       if (name === "__reduce_ex__") return { kind: "method", self: object, callee: run.object.find(name) as Builtin };
       const fallback = object.type.find("__getattr__");

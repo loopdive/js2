@@ -684,6 +684,10 @@ from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/string/templatelib.py`. The Python Software Foundation license
 is in `third_party/cpython/interpreter.LICENSE`.
 
+`src/frontend/python/staged/enumeration.ts` includes the `enumerate`
+docstring from CPython 3.14.6's `Objects/enumobject.c`. See
+`third_party/cpython/interpreter.LICENSE`.
+
 `src/stdlib/generated/python-opcode-tables.ts` and
 `src/stdlib/generated/python-dis.ts` include the original
 `Lib/opcode.py`, `Lib/_opcode_metadata.py` and `Lib/dis.py` from CPython

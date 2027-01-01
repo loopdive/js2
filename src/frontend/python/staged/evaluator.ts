@@ -21,6 +21,7 @@ import { hasClass, newObject, objectClass, scalarClass, typeClass } from "./obje
 import { descriptorBases, descriptorOf } from "./descriptors.js";
 import { complexClass } from "./complex.js";
 import { containerBase } from "./container-class.js";
+import { enumerateClass } from "./enumeration.js";
 import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
@@ -107,6 +108,7 @@ export class Evaluator {
   readonly heap: Heap;
   /** Current statement scopes, including callers that may still hold buffer views. */
   readonly frames: Scope[] = [];
+  candidates?: Set<Value>;
   weakCallbacks?: Cells;
   monitorLine?: (scope: Scope, at: Node) => void;
   inCallback = false;
@@ -203,6 +205,7 @@ export class Evaluator {
     bases.set(this.type.builtin!, this.type);
     bases.set(this.tupleBase.builtin!, this.tupleBase);
     for (const base of [
+      enumerateClass(this),
       scalarClass(this, "int"),
       complexClass(this),
       scalarClass(this, "str"),
