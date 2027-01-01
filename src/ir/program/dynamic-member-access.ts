@@ -27,7 +27,6 @@ import {
   nativeObjectPrototypeMethod,
   NATIVE_STRING_METHOD_NAMES,
   V8_ERROR_KEYS,
-  isFamilyPrimitive,
   primitivePrototypeName,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -64,6 +63,7 @@ import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   TO_OBJECT,
   accessFunctionArguments,
+  fixedPrototype,
   namedKey,
   realmCall,
   realmConstructorOf,
@@ -461,22 +461,9 @@ function constantRead(
   result: IrValueId,
   receiverKinds = b.kindsOf(instr.recv),
 ): IrInstr[] {
-  // (#7561) A wrapper constructor's, (#7352) Array's, (#7574) Object's or (#7557) Function's `prototype` is read only
-  // and non-configurable: the realm's prototype object.
   const ctor = realmConstructorOf(instr.recv, b.definitions);
-  const heldFamilyPrototype =
-    ctor?.family === "array" ||
-    ctor?.family === "date" ||
-    ctor?.family === "object" ||
-    ctor?.family === "function" ||
-    (ctor !== undefined && isFamilyPrimitive(ctor.family)) ||
-    ctor?.family === "collection" ||
-    ctor?.family === "weakHolder" ||
-    ctor?.family === "promise" ||
-    ctor?.family === "disposableStack" ||
-    ctor?.family === "asyncDisposableStack" ||
-    (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
-  if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
+  const prototype = name === "prototype" ? fixedPrototype(ctor, b.objects) : undefined;
+  if (prototype !== undefined) return b.realmIntrinsic(prototype, result);
   // (#7934) A well-known symbol is read only and non-configurable on the unchanged `Symbol`: the realm's interned one.
   const wellKnown = ctor?.family === "symbol" ? wellKnownSymbolNamed(name) : undefined;
   if (wellKnown !== undefined) {
