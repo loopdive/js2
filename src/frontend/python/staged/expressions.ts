@@ -18,6 +18,7 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { enter, keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
+import { lettersOf } from "./indices.js";
 import { itemOf } from "./items.js";
 import { literalOrder } from "./set-order.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
@@ -185,9 +186,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     return value.kind === "str" &&
       isConstant(at) &&
       // CPython flowgraph.c limits folded repetitions to 4096 code points.
-      (at.operator === "+" ||
-        (at.operator === "*" &&
-          (value.value.length <= 4096 || (value.value.length <= 8192 && [...value.value].length <= 4096))))
+      (at.operator === "+" || (at.operator === "*" && lettersOf(value).length <= 4096))
       ? run.identities.literal(scope.module, value.value)
       : value;
   },
