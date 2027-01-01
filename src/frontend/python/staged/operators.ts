@@ -157,12 +157,28 @@ export function operated(
     return sum;
   }
   if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
-  const name = SPECIAL[operator];
-  return (
-    run.special(left, `__${name}__`, [right], at) ??
-    run.special(right, `__r${name}__`, [left], at) ??
-    withoutOperator(operator, sign, left, right, at)
-  );
+  const forward = "__" + SPECIAL[operator] + "__";
+  const reflected = "__r" + SPECIAL[operator] + "__";
+  const a = left.kind === "instance" ? left.type : left.kind === "class" ? left.metaclass : undefined;
+  const b = right.kind === "instance" ? right.type : right.kind === "class" ? right.metaclass : undefined;
+  const reverse = a && b && a !== b && b.order.includes(a) && b.find(reflected) !== a.find(reflected);
+  const attempt = (self: Value, slot: string, other: Value) => {
+    const value = run.special(self, slot, [other], at);
+    return value?.kind === "NotImplementedType" ? undefined : value;
+  };
+  if (reverse) {
+    const result = attempt(right, reflected, left);
+    if (result) return result;
+  }
+  const result = attempt(left, forward, right) ?? (!reverse && a !== b ? attempt(right, reflected, left) : undefined);
+  if (result) return result;
+  if ((a || b) && (a || knownOrdering(left)) && (b || knownOrdering(right)))
+    return raise(
+      "TypeError",
+      "unsupported operand type(s) for " + sign + ": '" + typeName(left) + "' and '" + typeName(right) + "'",
+      at,
+    );
+  return withoutOperator(operator, sign, left, right, at);
 }
 
 /** Python's own types whose operators are all here, but for those of two sets. */

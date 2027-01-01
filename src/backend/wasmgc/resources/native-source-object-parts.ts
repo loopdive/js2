@@ -3,6 +3,7 @@
  * The parts of the source objects that only some programs ask for, each with types, globals and several functions of its
  * own, so that no `OwnHelper` row fits: the function it `serves` a contract with is the helper of the contract's adapter.
  */
+import type { NumberTextFunctions } from "./native-number-format.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import type {
   FunctionReservation,
@@ -25,7 +26,7 @@ interface SourceObjectPart {
   readonly types?: readonly TypeReservation[];
   readonly globals?: readonly GlobalReservation[];
   readonly serves: readonly (readonly [NativeSourceObjectFeature, FunctionReservation])[];
-  readonly fill: (numberToString: FunctionReservation | undefined) => void;
+  readonly fill: (numberTexts: NumberTextFunctions | undefined) => void;
 }
 
 export type SourceObjectParts = ReturnType<typeof reserveSourceObjectParts>;
@@ -57,9 +58,9 @@ export function reserveSourceObjectParts(
       types: plain.types,
       globals: Object.values(plain.globals),
       serves: [["js.object.json-plain-text", plain.functions.text]],
-      fill: (numberToString) => {
-        if (!numberToString) throw new Error("native source objects: the JSON writer requires the number formatter");
-        fillJsonPlainWriter(tx, plain, dependencies, literalKey(tx, dependencies)(TO_JSON), numberToString);
+      fill: (numberTexts) => {
+        if (!numberTexts) throw new Error("native source objects: the JSON writer requires the number formatter");
+        fillJsonPlainWriter(tx, plain, dependencies, literalKey(tx, dependencies)(TO_JSON), numberTexts.toBuffer);
       },
     },
     casing && {
