@@ -13,6 +13,7 @@ import { compilePreparedBenchmark, compileSharedBenchmark } from "../src/benchma
 import { decodeTruthinessSite, recordTruthinessProfile } from "./dogfood/wasmgc-truthiness.js";
 import { type ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { keepStartCode } from "./helpers/dynamic-locals.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
@@ -139,8 +140,8 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   for (const result of [mixed, reversed, anyOnly]) {
     const body = inspectBody(result);
     expect(body.match(/ref.test/g)).toHaveLength(result === anyOnly ? 1 : 2);
-    expect(body).toContain("i32.gt_u");
-    expect(body).toContain("struct.get");
+    expect(body).not.toContain("i32.gt_u");
+    expect(body).not.toContain("struct.get");
     expect(body).toContain("call " + fallback);
   }
   const ordinaryBody = inspectBody(ordinary);
@@ -166,6 +167,7 @@ it.each(["direct", "single"] as const)(
   async (form) => {
     // A direct indexed read can split the null and data arms into different profile sites.
     const subject = `
+    ${ORDINARY_INSTANCES}
     const list: any[] = [true, null, {}, 0, "", 2.5];
     ${
       form === "direct"
@@ -406,6 +408,12 @@ it("keeps the existing Boolean budget and separately bounds profiled Ordinary an
     expect(chosen.filter((op) => op.op === "object.is")).toEqual([{ op: "object.is", type: 0 }]);
   }
 
+  // Training selects a carrier, not its payload. Without the singleton proof, read the tag.
+  useRows([{ ...site(71), anyValueSamples: 100 }]);
+  const general = applyTruthinessProfile(mod, mod).functions[1]!.body.find((op) => op.op === "if");
+  expect(general?.then).toContainEqual({ op: "record.get", type: 0, field: 0 });
+  expect(general?.then).toContainEqual({ op: "i32.gt_u" });
+
   // An ordinary object may emulate undefined. Never assume a truthy result
   // when this program did not register the ordinary-object shortcut.
   recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0, anyValue: 0 });
@@ -439,10 +447,16 @@ it.each([
   ).toThrow("Invalid Prepared truthiness sample");
 });
 
-it("trains a mixed object and AnyValue site and preserves single evaluation on both shared targets", async () => {
-  const program = {
-    files: {
-      "main.ts": `
+it.each([
+  { name: "mixed", prelude: ORDINARY_INSTANCES, rows: [0, 1] },
+  { name: "undefined with unseen objects", prelude: "", rows: [0] },
+])(
+  "trains $name and preserves single evaluation on both shared targets",
+  async ({ prelude, rows }) => {
+    const program = {
+      files: {
+        "main.ts": `
+        ${prelude}
         let count = 0;
         const list: any[] = [undefined, {}, false, 1, null, "", "truth"];
         function select(n: number): any { count++; return list[n]; }
@@ -453,36 +467,40 @@ it("trains a mixed object and AnyValue site and preserves single evaluation on b
           return count * 10 + hit;
         }
       `,
-    },
-    entry: "main.ts",
-  };
-  const map = await compilePreparedBenchmark(program, { target: "standalone", truthinessProfiling: { mode: "map" } });
-  if (!map.ok) throw Error(JSON.stringify(map));
-  const runs = [0, 1].map((n) => (e: WebAssembly.Exports) => {
-    for (let i = 0; i < 16; i++) expect((e.probe as CallableFunction)(n)).toBe(10 + n);
-  });
-  const profile = recordTruthinessProfile(map.binary, runs, "start");
-  expect(profile.sites).toContainEqual(
-    expect.objectContaining({ samples: 32, ordinarySamples: 16, anyValueSamples: 16 }),
-  );
-  const before = await compileSharedBenchmark(program);
-  const after = await compileSharedBenchmark(program, {
-    unsupportedCode: "throw",
-    truthinessProfiling: { mode: "use", profile },
-  });
-  for (const key of ["standalone", "linear"] as const) {
-    const a = before[key],
-      b = after[key];
-    if (!a.ok || !b.ok) throw Error(JSON.stringify([a.ok ? null : a, b.ok ? null : b]));
-    expect(Buffer.from(a.binary).equals(b.binary), key).toBe(false);
-    expect(b.binary.length - a.binary.length, key).toBeLessThan(80);
-    expect(Buffer.from(b.binary).includes("__truth_pgo_"), key).toBe(false);
-    for (const item of [a, b]) {
-      const mod = new WebAssembly.Module(Uint8Array.from(item.binary));
-      expect(WebAssembly.Module.imports(mod)).toEqual([]);
-      const e = new WebAssembly.Instance(mod).exports;
-      (e.__module_init as CallableFunction | undefined)?.();
-      expect([0, 1, 2, 3, 4, 5, 6].map((i) => (e.probe as CallableFunction)(i))).toEqual([10, 11, 10, 11, 10, 10, 11]);
+      },
+      entry: "main.ts",
+    };
+    const map = await compilePreparedBenchmark(program, { target: "standalone", truthinessProfiling: { mode: "map" } });
+    if (!map.ok) throw Error(JSON.stringify(map));
+    const runs = rows.map((n) => (e: WebAssembly.Exports) => {
+      for (let i = 0; i < 16; i++) expect((e.probe as CallableFunction)(n)).toBe(10 + n);
+    });
+    const profile = recordTruthinessProfile(map.binary, runs, "start");
+    expect(profile.sites).toContainEqual(
+      expect.objectContaining({ samples: rows.length * 16, ordinarySamples: prelude ? 16 : 0, anyValueSamples: 16 }),
+    );
+    const before = await compileSharedBenchmark(program);
+    const after = await compileSharedBenchmark(program, {
+      unsupportedCode: "throw",
+      truthinessProfiling: { mode: "use", profile },
+    });
+    for (const key of ["standalone", "linear"] as const) {
+      const a = before[key],
+        b = after[key];
+      if (!a.ok || !b.ok) throw Error(JSON.stringify([a.ok ? null : a, b.ok ? null : b]));
+      expect(Buffer.from(a.binary).equals(b.binary), key).toBe(false);
+      expect(b.binary.length - a.binary.length, key).toBeLessThan(80);
+      expect(Buffer.from(b.binary).includes("__truth_pgo_"), key).toBe(false);
+      for (const item of [a, b]) {
+        const mod = new WebAssembly.Module(Uint8Array.from(item.binary));
+        expect(WebAssembly.Module.imports(mod)).toEqual([]);
+        const e = new WebAssembly.Instance(mod).exports;
+        (e.__module_init as CallableFunction | undefined)?.();
+        expect([0, 1, 2, 3, 4, 5, 6].map((i) => (e.probe as CallableFunction)(i))).toEqual([
+          10, 11, 10, 11, 10, 10, 11,
+        ]);
+      }
     }
-  }
-}, 120000);
+  },
+  120000,
+);

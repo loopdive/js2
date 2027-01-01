@@ -112,6 +112,7 @@ import {
 import { GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
 import { selectNativeValueResources } from "./native-value-selection.js";
 import {
+  preparedTruthLayout,
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
   fillNativeDynamicValueResources,
@@ -794,6 +795,7 @@ export function fillNativeStringValueResources(
         check: pack.number.dynamicValues.toBoolean.handle,
         boxedBoolean: pack.number.values.types.boxedBoolean.typeIndex,
         anyValue: pack.number.values.types.anyValue.typeIndex,
+        undefinedOnly: preparedTruthLayout.undefinedOnly,
         ordinaryObject: pack.number.dynamicValues.emulatesUndefined ? undefined : realm?.ordinaryObject.typeIndex,
       });
   }

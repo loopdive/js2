@@ -31,7 +31,8 @@ import { declareAlias } from "./type-parameters.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
 import { textOf } from "./text.js";
-import { isSet, type ListObject, NONE, str, type Value } from "./values.js";
+import { multiplySequence } from "./repetition.js";
+import { isSet, NONE, str, type Value } from "./values.js";
 
 type Run<K extends Statement["kind"], Result> = (run: Evaluator, scope: Scope, statement: StatementOf<K>) => Result;
 
@@ -221,19 +222,19 @@ export function changedInPlace(
     run.callMethod(old, "update", [value], at);
     return old;
   }
-  if (old.kind === "bytearray" && (operator === "+" || operator === "*")) {
-    const result = operated(run, operator, old, value, at, `${operator}=`);
+  if (operator === "*" && (old.kind === "bytearray" || old.kind === "list"))
+    return multiplySequence(run, old, value, at, "inplace");
+  if (operator === "+" && old.kind === "bytearray") {
+    const result = operated(run, operator, old, value, at, "+=");
     if (result.kind !== "bytearray") return result;
     old.replace(run, result.value, at);
     return old;
   }
-  if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
-  if (operator === "+") run.callMethod(old, "extend", [value], at);
-  else {
-    const { content } = operated(run, operator, old, value, at, `${operator}=`) as ListObject;
-    run.heap.set(old.cells, "items", content);
+  if (operator === "+" && old.kind === "list") {
+    run.callMethod(old, "extend", [value], at);
+    return old;
   }
-  return old;
+  return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
 }
 
 /** Nested managers protect the assignment and all subsequent __enter__ calls. */

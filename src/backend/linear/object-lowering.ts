@@ -117,6 +117,14 @@ export class ObjectLowering {
   popTo(place: Place, stack: OperandStack, type: ValType): void {
     this.#module.facts.write(place, type, this.popAs(stack, type).known);
   }
+  #writeField(owner: number, field: number, stack: OperandStack): ValType {
+    const { type } = this.#types.record(owner).fields[field]!;
+    const i31 = this.#module.layouts.record(owner).fields[field]!.storage === "i31";
+    if (i31 && !this.#isProven(stack.peek(), SMALL_INTEGER)) throw new Error("linear backend: invalid i31 field");
+    this.popTo(this.#module.places.field(owner, field), stack, type);
+    // The barrier needs only the carrier for a value that can never be an address.
+    return i31 ? I64 : type;
+  }
   /** An operand comes from `place`. */
   pushFrom(place: Place, stack: OperandStack, type: ValType): void {
     stack.push(type, { known: this.#module.facts.read(place, type) });
@@ -158,29 +166,30 @@ export class ObjectLowering {
       case "record.new": {
         if (this.#types.role(instr.type) === "cache") throw new Error("linear backend: a cache made at run time");
         const { fields } = this.#types.record(instr.type);
-        for (let field = fields.length - 1; field >= 0; field--)
-          this.popTo(places.field(instr.type, field), stack, fields[field]!.type);
+        for (let field = fields.length - 1; field >= 0; field--) this.#writeField(instr.type, field, stack);
         const primitive = this.#types.primitive(instr.type);
         const code = primitive ? PRIMITIVES[primitive].box() : this.#makeRecord(instr);
         this.#produce(stack, code, reference(instr.type));
         break;
       }
       case "record.get": {
+        const layout = this.#field(instr);
         const primitive = this.#types.primitive(instr.type);
         if (primitive) stack.emit([...this.#trapOnNull(stack.pop()), ...PRIMITIVES[primitive].unbox()]);
         else {
           const { of } = stack.peek();
           const kept = of && this.#locals.kept({ ...instr, local: of.local });
           this.#popAddress(stack);
-          stack.emit(kept === undefined ? load(this.#field(instr)) : [op("drop"), get(kept)]);
+          stack.emit(kept === undefined ? load(layout) : [op("drop"), get(kept)]);
         }
+        // A constructor may copy the i31 before the first round of value analysis.
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
-        this.pushFrom(places.field(instr.type, instr.field), stack, type);
+        const result = layout.storage === "i31" ? ({ kind: "ref_null", typeIdx: SMALL_INTEGER } as const) : type;
+        this.pushFrom(places.field(instr.type, instr.field), stack, result);
         break;
       }
       case "record.set": {
-        const { type } = this.#types.record(instr.type).fields[instr.field]!;
-        this.popTo(places.field(instr.type, instr.field), stack, type);
+        const type = this.#writeField(instr.type, instr.field, stack);
         const { nonNull = false } = this.known(this.#unboxBelow(stack));
         stack.emit([...this.#beforeWrite(instr.type, type, nonNull), ...store(this.#field(instr))]);
         break;

@@ -7,8 +7,7 @@ import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
 import { isPythonBuiltin } from "./python-names.js";
-import { loaderAttribute } from "./standard/frozen.js";
-import { namespaceValue } from "./builtin-namespace.js";
+import { moduleAttribute, moduleLabel, moduleTypeAttribute, moduleMetadata } from "./module-attributes.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
@@ -18,6 +17,7 @@ import { raiseInstance } from "./exceptions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { viewAttribute } from "./buffers.js";
 import { byteFactory } from "./byte-codecs.js";
+import { sequenceWrapper } from "./repetition.js";
 import { cInteger } from "./indices.js";
 import { ratioMethod } from "./math-integers.js";
 import { integerBytes } from "./integer-bytes.js";
@@ -27,7 +27,7 @@ import { iteratorOf } from "./iteration.js";
 import { itemOf, missingItem } from "./items.js";
 import { unboundMethod, unboundText, methodOfBuiltin } from "./methods.js";
 import { builtinRepr } from "./text.js";
-import { annotationProvider } from "./deferred.js";
+import { annotationMetadata, annotationProvider } from "./deferred.js";
 import { hashMethod } from "./number-hash.js";
 import { readSlot } from "./slots.js";
 import { Slot } from "./values.js";
@@ -44,7 +44,6 @@ import {
   isSet,
   ListObject,
   sliceParts,
-  type ModuleObject,
   NONE,
   type Range,
   type Super,
@@ -127,6 +126,8 @@ function bound(run: Evaluator, found: Value, self: Value, type: Value, at: Node)
   return role === "staticmethod" ? callee : { kind: "method", self: type, callee };
 }
 
+const objectWrappers = new Set(["__str__", "__init__", "__lt__", "__le__", "__gt__", "__ge__"]);
+
 /** Implicit class operations look on the metaclass even when the class shadows the name. */
 export function metaclassMethod(run: Evaluator, cls: ClassObject, name: string, at: Node): Value | undefined {
   const meta = cls.metaclass ?? run.type;
@@ -166,9 +167,7 @@ export function classAttribute(run: Evaluator, object: ClassObject, name: string
   const found =
     object.find(name) ??
     (name === "__eq__" || name === "__ne__" ? objectComparison(run, name) : undefined) ??
-    (["__new__", "__init__", "__lt__", "__le__", "__gt__", "__ge__"].includes(name)
-      ? run.object.find(name)
-      : undefined);
+    (name === "__new__" || objectWrappers.has(name) ? run.object.find(name) : undefined);
   if (!found && object.order.some((cls) => cls.builtin === run.builtins.get("complex"))) {
     const method = complexAttribute(run, object, name);
     if (method) return method;
@@ -202,7 +201,7 @@ export function classAttribute(run: Evaluator, object: ClassObject, name: string
 }
 
 export function findAttribute(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
-  if (name === "__get__" && (object.kind === "function" || object.kind === "descriptor")) {
+  if (name === "__get__" && (object.kind === "function" || descriptorOf(object))) {
     return {
       kind: "builtin",
       name,
@@ -229,6 +228,16 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
   if (isComplex(object) || (object.kind === "builtin" && object.name === "complex")) {
     const result = complexAttribute(run, object, name);
     if (result) return result;
+  }
+  if (
+    name === "__mul__" ||
+    name === "__rmul__" ||
+    name === "__imul__" ||
+    name === "__setitem__" ||
+    name === "__delitem__"
+  ) {
+    const slot = sequenceWrapper(run, object, name);
+    if (slot) return slot;
   }
   if (object.kind === "slice" || name === "__getitem__") {
     const slot = sequenceSlot(run, object, name);
@@ -293,12 +302,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return annotationAttribute(run, object, name, at);
     case "module":
       if (name === "__warningregistry__" && object.origin !== "program") return object.cells.get(name);
-      if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      if (name === "__dict__" && (object.hasKnownExports || object.name === "errno" || object.name === "builtins"))
-        return object.dict;
-      if (object.name === "builtins")
-        return namespaceValue(run, object.dict, name, at) ?? moduleAttribute(run, object, name, at);
-      return object.cells.get(name) ?? moduleAttribute(run, object, name, at);
+      return moduleAttribute(run, object, name, at);
     case "class": {
       const hook = object.metaclass?.find("__getattribute__");
       const lookup =
@@ -310,6 +314,14 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return found ?? run.special(object, "__getattr__", [str(name)], at);
     }
     case "builtin":
+      if (object.intrinsicType && object.name === "module") {
+        const value = moduleTypeAttribute(run, name);
+        if (value) return value;
+      }
+      if (object.name === "__annotate__") {
+        const metadata = annotationMetadata(object, name);
+        if (metadata) return metadata;
+      }
       if (name === "__doc__" && object.doc !== undefined) return str(object.doc);
       if (name === "__module__" && object.self?.kind === "module") return str(object.self.name);
       if (name === "__repr__" && isType(object)) return builtinRepr(run, object);
@@ -495,6 +507,10 @@ export function instanceAttribute(
     if (method) return method;
   }
   if (object.descriptorSlots && !found) return descriptorAttribute(run, object, name, at);
+  if (objectWrappers.has(name)) {
+    const inherited = run.object.find(name);
+    if (inherited && (!found || found === inherited)) return { kind: "method", self: object, callee: inherited };
+  }
   if (found?.kind === "builtin" && name !== "__new__") {
     const base = object.iteratorValue
       ? run.builtinBases.get(run.builtins.get(object.iteratorValue.name)!)
@@ -571,17 +587,6 @@ export function contextMethods(run: Evaluator, obj: Value, at: Node, asyncMode =
   );
 }
 
-/** PEP 562. Only the bundled libraries have implicit submodules here. */
-function moduleAttribute(run: Evaluator, module: ModuleObject, name: string, at: Node): Value | undefined {
-  if (name === "__spec__" || name === "__loader__") {
-    const value = loaderAttribute(run, module, name, at);
-    if (value) return value;
-  }
-  const part = module.origin === "library" ? run.partOf(module, name, at) : undefined;
-  const fallback = part ? undefined : module.cells.get("__getattr__");
-  return part ?? (fallback && run.call(fallback, { values: [str(name)], keywords: new Map() }, at));
-}
-
 export function pythonType(run: Evaluator, object: Value): Value | undefined {
   if (object.kind === "iterator") {
     if (machineOf(object)) return suspensionType(run, object.name);
@@ -597,11 +602,12 @@ export function pythonType(run: Evaluator, object: Value): Value | undefined {
       return run.intrinsicType(typeName(object));
     case "generic":
       return aliasType;
+    case "method":
+      return run.intrinsicType(object.callee.kind === "builtin" ? "method-wrapper" : "method");
     case "module":
     case "cell":
     case "code":
     case "function":
-    case "method":
     case "NotImplementedType":
     case "ellipsis":
       return run.intrinsicType(object.kind);
@@ -724,7 +730,8 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
     const type = object.kind === "class" ? object : object.type;
     if (posix?.kind === "module" && type === posix.cells.get("stat_result")) return found;
   }
-  if (name === "__module__" && object.kind === "str") return found;
+  if (name === "__module__" && !["class", "instance", "function", "method", "builtin", "dynamic"].includes(object.kind))
+    return found;
   if (
     name === "__next__" &&
     ["dict", "set", "frozenset", "range", "str", "bytes", "bytearray", "memoryview"].includes(object.kind)
@@ -736,7 +743,6 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
     object.type.order.includes(run.builtins.get("BaseException") as ClassObject)
   )
     return found;
-  if (name === "__module__" && object.kind === "none") return found;
   if (
     (name === "__copy__" || name === "__deepcopy__") &&
     (isSet(object) || object.kind === "slice" || (object.kind === "dict" && object.factory))
@@ -758,8 +764,9 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
     ["__enter__", "__exit__", "__aenter__", "__aexit__"].includes(name)
   )
     return found;
-  if (object.kind === "function" && ["__func__", "__text_signature__", "__wrapped__"].includes(name)) return found;
-  if (name === "__wrapped__" && object.kind !== "dynamic" && object.kind !== "module") return found;
+  if (object.kind === "function" && ["__func__", "__text_signature__"].includes(name)) return found;
+  if (name === "__wrapped__" && object.kind !== "dynamic") return found;
+  if (object.kind === "module" && (moduleMetadata.has(name) || name === "__name__")) return found;
   if (name === "__dataclass_fields__" || name === "__dataclass_params__" || name === "__set_name__") return found;
   if (name === "__isabstractmethod__" || name === "__abstractmethods__") return found;
   // Names belong to functions and classes. Instances may supply their own
@@ -798,7 +805,7 @@ export const attributeOf = (run: Evaluator, object: Value, name: string, at: Nod
     run,
     "AttributeError",
     object.kind === "module"
-      ? `module '${object.name}' has no attribute '${name}'`
+      ? `${moduleLabel(object)} has no attribute '${name}'`
       : `${object.kind === "class" ? `type object '${object.name}'` : `'${typeName(object)}' object`} has no attribute '${name}'`,
     at,
     { name: str(name), obj: object },
@@ -847,7 +854,9 @@ export function isInstanceOf(run: Evaluator, value: Value, type: Value, at: Node
   if (type.kind !== "builtin" || !isType(type))
     return raise("TypeError", "isinstance() arg 2 must be a type, a tuple of types, or a union", at);
   return (
-    (value.kind !== "instance" && typeName(value) === type.name) ||
+    (type.intrinsicType
+      ? pythonType(run, value) === type
+      : value.kind !== "instance" && typeName(value) === type.name) ||
     (type.name === "dict" && value.kind === "dict") ||
     (type.name === "int" && value.kind !== "instance" && typeName(value) === "bool") ||
     (type.name === "type" && (value.kind === "class" || (value.kind === "builtin" && isType(value)))) ||

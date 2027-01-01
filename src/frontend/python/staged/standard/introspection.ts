@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { CLEANDOC, SUSPENSION_STATES } from "../../../../stdlib/generated/python-collections.js";
 import { UNWRAP } from "../../../../stdlib/generated/python-dispatch.js";
+import { INSPECTION } from "../../../../stdlib/generated/python-inspect-discovery.js";
 import { SIGNATURES } from "../../../../stdlib/generated/python-introspection.js";
 // ABCMeta assigns __abstractmethods__ after type.__new__ runs __init_subclass__.
 // In that hook the namespace and bases already describe the eventual class.
@@ -15,8 +16,7 @@ CO_VARARGS=4
 CO_VARKEYWORDS=8
 _sentinel = object()
 
-def isfunction(obj):
-    return type(obj) is types.FunctionType
+${INSPECTION}
 
 def _signature_from_callable(obj, *, sigcls, follow_wrapper_chains, globals, locals, eval_str,annotation_format):
     bound = isinstance(obj, (type,types.MethodType))

@@ -38,7 +38,7 @@ import {
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
 import { OUTPUT_MODULE } from "../node-lib/output.mts";
 import { provides, unknownOfProcess } from "../node-lib/program.mts";
-import { startupOptions, type StartupOptions } from "../node-lib/startup-options.mts";
+import { STREAM_ITER, type StartupOptions, startupOptions } from "../node-lib/startup-options.mts";
 import { readsWrittenModule, writtenModules, isFileRequest } from "./written-modules.mts";
 import { fixturesOf, givenFiles } from "./given-files.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
@@ -76,6 +76,8 @@ export interface TestGraph {
   /** The JavaScript files of the graph. */
   readonly sources: readonly string[];
 }
+
+const iteratorModules = new Set(["stream/iter", "zlib/iter"]);
 
 /** A Node module's name without its scheme; a missing file keeps its specifier. */
 const moduleName = (specifier: string): string => specifier.replace(/^node:/, "");
@@ -141,18 +143,24 @@ function collectRequests(
   const sloppy = new Set<string>();
   const imports = new Set<string>();
   const vmRequests = new Map<ts.SourceFile, ((linked: boolean) => void)[]>();
-  const isBuiltin = (specifier: string): boolean =>
-    isNodeModule(specifier) || (options["--expose-internals"] === true && specifier.startsWith("internal/"));
+  // Availability depends on the guest flags, even for an explicit node: URL.
+  const isIterator = (name: string) => iteratorModules.has(moduleName(name));
+  const isPublic = (name: string) => (isIterator(name) ? options[STREAM_ITER] === true : isNodeModule(name));
+  const isInternal = (name: string) => options["--expose-internals"] === true && name.startsWith("internal/");
+  const isBuiltin = (name: string) => isPublic(name) || isInternal(name);
+  // Externals exclude whole packages. Disabled subpaths can still be local packages.
+  let local: ModuleResolver | undefined;
   // A provably invalid CommonJS name has a complete answer at the call site.
   // Never clear a missing implementation or an unresolved ES import this way.
   const linkFailure = (name: string, file: string): boolean => {
+    if (isIterator(name)) return false;
     const invalid = invalidRequire(name);
     if (!invalid) return false;
     files.get(file)!.set(name, { invalid });
     return true;
   };
   const nodeFilename = (specifier: string, file: string, bases?: string[]) => {
-    if (isNodeModule(specifier)) return;
+    if (isPublic(specifier)) return;
     if (
       bases &&
       bases.some(
@@ -162,9 +170,13 @@ function collectRequests(
       )
     )
       return;
-    const target = resolver.lookupRequire(specifier, file, bases);
+    const lookup = iteratorModules.has(specifier)
+      ? (local ??= new ModuleResolver(root, { allowJs: true, target: "standalone" }))
+      : resolver;
+    const target = lookup.lookupRequire(specifier, file, bases);
     if (target) return target.startsWith(root + sep) ? target : undefined;
     if (
+      isIterator(specifier) ||
       specifier.startsWith("internal/") ||
       specifier.startsWith("#") ||
       (specifier.startsWith(".") && !resolve(dirname(file), specifier).startsWith(root + sep))
@@ -180,7 +192,7 @@ function collectRequests(
     paths,
     cwd: root,
     filename: (file) => file,
-    resolve: (file, name, dirs) => (isNodeModule(name) ? name : (nodeFilename(name, file, dirs) ?? undefined)),
+    resolve: (file, name, dirs) => (isPublic(name) ? name : (nodeFilename(name, file, dirs) ?? undefined)),
     readJson: (file, name) => {
       const target = nodeFilename(name, file);
       return target?.endsWith(".json") ? readFileSync(target, "utf8") : undefined;
@@ -285,7 +297,7 @@ function collectRequests(
     // Fill these first. A real require of the same name replaces the path with a loadable target.
     for (const name of facts.lookups) {
       if (linkFailure(name, file)) continue;
-      const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
+      const builtin = isPublic(name) || (isInternal(name) && library.ids().includes(name));
       const pathOnly = builtin ? name : nodeFilename(name, file);
       if (pathOnly === null) recordMiss(file, name);
       else if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);

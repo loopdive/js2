@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A global/nonlocal directive belongs to an entire lexical block, even in a dead branch. */
-import { invalidDeclaration, type PythonPosition } from "./diagnostics.js";
+/** Declarations and star imports are checked by lexical block, including dead branches. */
+import { invalidDeclaration } from "./diagnostics.js";
+import { endOf } from "./expressions.js";
 import { eachStatement, expressionsIn, localNames } from "./names.js";
 import type { Definition, Expression, Node, Statement, StatementOf } from "./syntax.js";
 
+export const LATE_FUTURE = "from __future__ imports must occur at the beginning of the file";
 type Directive = StatementOf<"global" | "nonlocal">;
 type Body = readonly Statement[];
 const blocks = new WeakMap<Body, ReadonlyMap<string, Directive>>();
@@ -36,39 +38,30 @@ function binding(block: Block, name: string): "local" | "type" | undefined {
   return undefined;
 }
 
-export function checkDirectives(
-  body: Body,
-  ends: ReadonlyMap<Node, PythonPosition>,
-  parent?: Block,
-  definition?: Definition,
-): void {
+export function checkDirectives(body: Body, parent?: Block, definition?: Definition): void {
   const block: Block = { parent, definition, body };
   const declarations = new Map<string, Directive>();
   const children: Definition[] = [];
+  let star = false;
   eachStatement(body, (stmt) => {
     if (stmt.kind === "function" || stmt.kind === "class") children.push(stmt);
+    if (stmt.kind === "from" && stmt.names[0]?.name === "*") star = true;
     if (stmt.kind === "global" || stmt.kind === "nonlocal")
       for (const name of stmt.names) if (!declarations.has(name)) declarations.set(name, stmt);
   });
-  if (declarations.size) {
-    blocks.set(body, declarations);
-    validate(block, declarations, ends);
-  }
-  for (const child of children) if (child.body) checkDirectives(child.body, ends, block, child);
+  if (declarations.size) blocks.set(body, declarations);
+  if (declarations.size || star) validate(block, declarations);
+  for (const child of children) if (child.body) checkDirectives(child.body, block, child);
 }
 
-function validate(
-  block: Block,
-  declarations: ReadonlyMap<string, Directive>,
-  ends: ReadonlyMap<Node, PythonPosition>,
-): void {
+function validate(block: Block, declarations: ReadonlyMap<string, Directive>): void {
   const { body, definition } = block;
   const parameters = new Set(definition?.kind === "function" ? definition.parameters.map((p) => p.name) : []);
   const assigned = new Set<string>();
   const used = new Set<string>();
   const annotated = new Set<string>();
   const seen = new Set<string>();
-  const fail = (at: Node, message: string): never => invalidDeclaration(message, at, ends.get(at)!);
+  const fail = (at: Node, message: string): never => invalidDeclaration(message, at, endOf(at)!);
 
   function declare(at: Directive): void {
     const { kind } = at;
@@ -108,6 +101,14 @@ function validate(
     }
     const node = part as Statement | Expression;
     switch (node.kind) {
+      case "from": {
+        const alias = node.names[0];
+        if (alias?.name === "*") {
+          if (definition) fail(alias, "import * only allowed at module level");
+          if (node.module === "__future__") fail(node, LATE_FUTURE);
+        }
+        return;
+      }
       case "global":
       case "nonlocal":
         declare(node);

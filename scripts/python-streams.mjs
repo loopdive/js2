@@ -326,7 +326,7 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     dispatch: generated(
-      source("SINGLE_DISPATCH", extract(functools, "def _c3_merge(", "# Descriptor version")),
+      source("SINGLE_DISPATCH", extract(functools, "def _c3_merge(", "_NOT_FOUND = object()")),
       source(
         "UNWRAP",
         extract(inspect, "def unwrap(", "# -------------------------------------------------- source code extraction"),
@@ -362,6 +362,28 @@ export function pythonStreams(archive, linesOf) {
       source("WRAPPERS", extract(functools, "WRAPPER_ASSIGNMENTS = ", "########################")),
       source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
       source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
+    ),
+    inspection: generated(
+      source(
+        "INSPECTION",
+        extract(inspect, "def ismodule(", "def _has_code_flag(") +
+          extract(inspect, "def istraceback(", "def isabstract(").replace(
+            "    return (isbuiltin(",
+            "    import functools\n    return (isbuiltin(",
+          ) +
+          extract(inspect, "def _getmembers(", "def getmembers_static(") +
+          extract(inspect, "def getmro(", "def unwrap(") +
+          extract(inspect, "def indentsize(", "def cleandoc(") +
+          // Signature and type checks don't need the filesystem modules.
+          extract(inspect, "def getfile(", "class ClassFoundException(")
+            .replace("    fname = os.path", "    import os, importlib.machinery\n    fname = os.path")
+            .replace(
+              "    filename = getfile(object)",
+              "    import os, importlib.machinery, linecache\n    filename = getfile(object)",
+            )
+            .replace("    return os.path.normcase", "    import os\n    return os.path.normcase")
+            .replace("    for modname, module in sys.modules", "    import os\n    for modname, module in sys.modules"),
+      ),
     ),
     introspection: generated(
       source(
@@ -430,6 +452,7 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     collections: generated(
+      source("MAPPING_POP", extract(abc, "    __marker = object()", "    def popitem(self):")),
       source("CHECK_METHODS", extract(abc, "def _check_methods(", "class Hashable(")),
       source(
         "MAPPING_EQUAL",
