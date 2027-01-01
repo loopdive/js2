@@ -91,21 +91,22 @@ const globals = `
 const stored = new WeakMap();
 const descriptor = Object.getOwnPropertyDescriptor;
 const put = Reflect.set;
-function globalsOf(sandbox) {
-  let own = stored.get(sandbox);
-  if (!own) {
-    own = Object.create(null);
-    stored.set(sandbox, own);
-  }
-  return own;
+function globalOwner(sandbox, key) {
+  if (key in sandbox) return sandbox;
+  const own = stored.get(sandbox);
+  return own && key in own ? own : undefined;
 }
 function setGlobal(sandbox, key, value) {
   const prop = descriptor(sandbox, key);
   const updated = put(sandbox, key, value);
   if (lookup(sandbox) === sandbox) return updated;
   if (prop && !("value" in prop)) return true;
-  const own = globalsOf(sandbox);
-  if (prop && !prop.writable && !(key in own)) return false;
+  let own = stored.get(sandbox);
+  if (prop && !prop.writable && !(own && key in own)) return false;
+  if (!own) {
+    own = Object.create(null);
+    stored.set(sandbox, own);
+  }
   own[key] = value;
   return true;
 }
@@ -127,7 +128,8 @@ export function runInContext(code, sandbox, options) {
     if (options.lineOffset !== undefined && (options.lineOffset | 0) !== options.lineOffset) return ${REALM_CODE_STOP};
     if (options.displayErrors !== undefined && typeof options.displayErrors !== "boolean") return ${REALM_CODE_STOP};
   }
-  if (code === "this") return realm === sandbox ? realm : ${REALM_CODE_STOP};
+  if (code === "globalThis" && realm !== sandbox && code in sandbox) return sandbox[code];
+  if (code === "this" || code === "globalThis") return realm === sandbox ? realm : ${REALM_CODE_STOP};
   ${[...bodies].join("\n")}
   if (!known(code)) return ${REALM_CODE_STOP};
   if (code in sandbox) return sandbox[code];
@@ -141,7 +143,7 @@ export function vmSource(file: string, count: number, uses: VmUses, besideNodes 
   const parts = ["// @ts-nocheck", check(besideNodes)];
   const methods = uses.methods;
   const scripts = methods.has("runInContext") || methods.has("runInNewContext");
-  if (scripts) parts.push(uses.reused.size ? globals : "const setGlobal = Reflect.set;");
+  if (uses.reused.size || uses.bodies.size) parts.push(globals);
   if (uses.bodies.size || methods.has("createContext")) parts.push(registry(count, scripts));
   if (uses.bodies.size) parts.push(runInNewContext(uses.bodies));
   if (methods.has("createContext")) parts.push(create(count, methods.has("constants")));

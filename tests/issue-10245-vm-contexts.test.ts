@@ -47,7 +47,9 @@ it("returns the global itself and reads its own intrinsics in a fresh context", 
     const a=vm.createContext(vm.constants.DONT_CONTEXTIFY);
     const b=vm.createContext(vm.constants.DONT_CONTEXTIFY);
     if(!vm.isContext(a) || !vm.isContext(b) || vm.isContext({}))return 1;
-    if(vm.runInContext("this",a)!==a||a===b)return 2;
+    if(vm.runInContext("this",a)!==a||vm.runInContext("globalThis",a)!==a||a===b)return 2;
+    const shadow=vm.createContext({globalThis:42});
+    if(vm.runInContext("globalThis",shadow)!==42)return 6;
     const name="Object";
     const other=vm.runInContext(name,a);
     if(other===Object||other===vm.runInContext(name,b)||other!==a.Object)return 3;
@@ -110,7 +112,10 @@ it("uses the same realm across vm methods and reads the current sandbox", async 
     obj.x = 2;
     if(vm.runInContext("x",ctx)!==2 || vm.runInContext("y = 3",ctx)!==3 || obj.y!==3) return 2;
     delete obj.y;
-    if (vm.runInContext("y",ctx)!==3 || "y" in obj) return 9;
+    if (vm.runInContext("y",ctx)!==3 || vm.runInNewContext("y",obj)!==3 || "y" in obj) return 9;
+    vm.runInNewContext("z = 14",obj);
+    delete obj.z;
+    if (vm.runInContext("z",ctx)!==14) return 10;
     const a=vm.runInContext("({})",ctx);
     if (vm.createContext(ctx)!==obj) return 3;
     const b=vm.runInNewContext("({})",obj);
@@ -145,8 +150,8 @@ it("observes accessors in order, preserves exceptions and builds the result in t
   expect(run()).toBe(3);
 });
 
-it("keeps the contextified global distinct from its sandbox", async () => {
-  const run = await program(`const ctx=vm.createContext({}); return vm.runInContext("this",ctx);`);
+it.each(["this", "globalThis"])("does not expose the private realm through %s", async (name) => {
+  const run = await program(`const ctx=vm.createContext({}); return vm.runInContext("${name}",ctx);`);
   expect(run).toThrow(WebAssembly.RuntimeError);
 });
 
