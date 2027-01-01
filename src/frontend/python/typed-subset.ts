@@ -36,13 +36,18 @@ export function requireExceptionClass(definition: ClassDefinition): void {
   if (code) refuse("an exception with code of its own is not supported", code);
 }
 
+/** `__match_args__ = …` in a class. */
+export const isMatchArgs = (statement: Statement): boolean =>
+  statement.kind === "assign" && statement.target.kind === "name" && statement.target.name === "__match_args__";
+
 function requireMember(statement: Statement): void {
   if (statement.kind === "function" && !statement.isStatic && !statement.parameters.length)
     refuse(`the method '${statement.name}' needs a parameter for the instance`, statement);
-  if (statement.kind === "assign") refuse("a value of the class itself is not supported", statement);
+  if (statement.kind === "assign" && !isMatchArgs(statement))
+    refuse("a value of the class itself is not supported", statement);
   const isMember = ["function", "declaration", "pass"].includes(statement.kind);
   const isText = statement.kind === "expression" && statement.value.kind === "str";
-  if (!isMember && !isText) refuse("code in a class is not supported", statement);
+  if (!isMember && !isText && !isMatchArgs(statement)) refuse("code in a class is not supported", statement);
 }
 
 export const typeOfParameter = (parameter: Parameter): NonNullable<Parameter["annotation"]> =>

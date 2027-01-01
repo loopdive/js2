@@ -22,6 +22,7 @@ const FIXTURES = [
   "asdict",
   "equality",
   "properties",
+  "matches",
   "enums",
   "functools-functions",
   "dictionaries",

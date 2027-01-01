@@ -168,8 +168,8 @@ function sealedResolver(
   return {
     sealedSites,
     sealedBodiesOf,
-    oneRunHome(name, body) {
-      const home = oneRunHome(name, body);
+    oneRunHome(name, scope) {
+      const home = oneRunHome(name, scope);
       return home && unitBinding(home);
     },
     closureCodeStrictness,
