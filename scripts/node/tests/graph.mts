@@ -5,7 +5,6 @@
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { builtinModules, isBuiltin as isNodeModule } from "node:module";
-import { pathToFileURL } from "node:url";
 import { totalmem } from "node:os";
 import * as paths from "node:path";
 import { dirname, resolve, sep } from "node:path";
@@ -18,8 +17,8 @@ import { libraryFacts } from "../../../src/node/library/library-file.ts";
 import { parseModule } from "../../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-search.ts";
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
-import { dataModule } from "../../../src/node/resolve/data-url.ts";
-import { fileTarget, type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
+import { dynamicTarget, embeddedTarget } from "./import-target.mts";
+import { type LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { requestedType } from "../../../src/shared/requested-module.ts";
 import type { PackageFailure } from "../../../src/node/resolve/package-errors.ts";
 import { invalidRequire } from "../../../src/node/commonjs/cjs-request-error.ts";
@@ -58,12 +57,6 @@ const TASK_QUEUES = "internal/process/task_queues";
 function matchesFormat(file: string, request: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
   if (!file.endsWith(".json")) return !request.attributes;
   return request.attributes?.token === ts.SyntaxKind.WithKeyword && requestedType(request.moduleSpecifier!) === "json";
-}
-
-function dynamicTarget(file: string, call: ts.CallExpression): LocalTarget | undefined {
-  const type = requestedType(call.arguments[0]!);
-  if (type !== "javascript" && type !== "json") return;
-  return fileTarget(file, pathToFileURL(file).href, type);
 }
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
@@ -265,30 +258,22 @@ function collectRequests(
       else if (required) files.get(file)!.set(specifier, target);
     };
     if ((declaration || ref.dynamic) && /^data:/i.test(specifier)) {
-      const url = URL.parse(specifier);
-      // Node reads the MIME type from pathname. A comma in the query
-      // alone does not delimit a module body.
-      const data = url?.pathname.includes(",") ? dataModule(url) : undefined;
       const arg = declaration?.moduleSpecifier ?? ref.dynamic?.arguments[0];
-      if (
-        !url ||
-        data?.format !== "javascript" ||
-        !arg ||
-        requestedType(arg) !== "javascript" ||
-        !provides(library, "process")
-      ) {
+      const result = arg && embeddedTarget(specifier, arg);
+      if (!result || (!ref.dynamic && "code" in result) || !provides(library, "process")) {
         unverified.add(`unverified ES request: ${specifier}`);
         return;
       }
-      usesNode = true;
-      const target = { file: url.href };
-      if (ref.dynamic) addDynamic(ref.dynamic, specifier, target);
-      else link(target);
-      visit(url.href, absent, data.text);
+      if (ref.dynamic) addDynamic(ref.dynamic, specifier, result);
+      if ("file" in result) {
+        usesNode = true;
+        link({ file: result.file });
+        if (result.source !== undefined) visit(result.file, absent, result.source);
+      }
       return;
     }
     // A data URL has no directory or package scope.
-    if (file.startsWith("data:") && (required || !isBuiltin(specifier))) {
+    if (file.startsWith("data:") && (required || (!isBuiltin(specifier) && !/^file:\/\/\//.test(specifier)))) {
       unverified.add(`unsupported request from data URL: ${specifier}`);
       return;
     }

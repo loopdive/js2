@@ -25,8 +25,12 @@ function hint(owner: Owner, id: string) {
 
 // The format and the attributes must agree before the file runs. Leave
 // non-literal options to the normal import operation and its getter checks.
-export function fileTarget(file: string, href: string, type: RequestedType): LocalTarget {
-  const json = file.endsWith(".json");
+export function fileTarget(
+  file: string,
+  href: string,
+  type: RequestedType,
+  json = file.endsWith(".json"),
+): LocalTarget {
   if (json && type === "javascript")
     return {
       code: "ERR_IMPORT_ATTRIBUTE_MISSING",

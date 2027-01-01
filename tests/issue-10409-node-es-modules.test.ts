@@ -118,6 +118,7 @@ describe("ES module resolution", () => {
       import("./%65ntry.cjs");
       import("./a.json");
       import("./sloppy.cjs", { with: { type: "json" } });
+      import("./values.cjs", { with: { type: "unknown" } });
       import("./values.mjs", { with: { type: "json" } });
     `);
     expect(linked.unverified).toEqual([]);
@@ -128,6 +129,7 @@ describe("ES module resolution", () => {
     expect(files[links["./entry.cjs"]!]).toContain("module.exports");
     expect(files["./start.js"]).toContain("ERR_IMPORT_ATTRIBUTE_MISSING");
     expect(files["./start.js"]).toContain("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE");
+    expect(files["./start.js"]).toContain("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED");
   });
 
   it("bounds file URLs to the checkout and keeps unsupported imports visible", () => {
@@ -180,7 +182,7 @@ describe("ES module resolution", () => {
   it("keeps unresolved dynamic imports, unbound names and unknown metadata visible", () => {
     for (const code of [
       "if (true) import(globalThis.name)",
-      "import('./values.cjs', {with:{type:'unknown'}})",
+      "import('./values.cjs', {with:{type:unknown}})",
       "import('./values.mjs?query')",
       "import(flag ? './values.mjs' : './absent.mjs')",
       "typeof require",

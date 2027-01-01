@@ -25,6 +25,8 @@ import { importFailureSource, rejectionArguments } from "../../../src/node/resol
 import type { LocalTarget } from "../../../src/node/resolve/node-import-target.ts";
 import { suspendsAtAwait } from "../../../src/ir/async/generator-selection.ts";
 import { directExportNames } from "../../../src/resolve/module-specifiers.ts";
+import { dataModule } from "../../../src/node/resolve/data-url.ts";
+import { jsonInitializer } from "../../../src/shared/json-initializer.ts";
 import { typedModuleName } from "../../../src/shared/contracts/typed-module.ts";
 import { isImportMeta } from "../../../src/shared/new-target-reads.ts";
 import { ts } from "../../../src/ts-api.ts";
@@ -160,6 +162,7 @@ function importSites(
   const callers = new Map<string, Caller>();
   const functions: string[] = [];
   let rejects = false;
+  let dataErrors = false;
   for (const [call, targets] of sites) {
     const source = call.getSourceFile();
     const fileName = source.fileName;
@@ -177,6 +180,7 @@ function importSites(
       const match = `if (name === ${JSON.stringify(name)}) return `;
       if ("code" in target) {
         rejects = true;
+        dataErrors ||= /^data:/i.test(name);
         cases.push(`${match}rejectImport(${rejectionArguments(target)}${options});`);
         continue;
       }
@@ -206,7 +210,7 @@ function importSites(
   for (const [file, { source, changes, helpers }] of callers)
     if (!modules.has(file))
       wrappers.set(file, fileWrapper(applyEdits(source.text, changes), !!graph.get(file)?.separateBody, helpers));
-  if (rejects) functions.push(importFailureSource);
+  if (rejects) functions.push(importFailureSource(dataErrors));
   return { callers, wrappers, helpers: functions.join("\n") };
 }
 
@@ -280,7 +284,7 @@ export function modulesOnNodeLibrary(
   function keyOf(file: string, declaration?: ModuleStatement) {
     const module = modules.get(file);
     if (module) return module;
-    if (!file.endsWith(".json")) return facade(file, false, declaration);
+    if (!file.endsWith(".json") && !file.startsWith("data:")) return facade(file, false, declaration);
     if (!json.has(file)) json.set(file, typedModuleName(`./data${json.size}`, "json"));
     return json.get(file)!;
   }
@@ -304,7 +308,16 @@ export function modulesOnNodeLibrary(
         "file" in target ? keyOf(target.file, declaration) : facade(target.builtin, true, declaration);
     }
   }
-  for (const [file, key] of json) files[key] = NODE + `export default runtime.commonJS(${JSON.stringify(file)});`;
+  for (const [file, key] of json) {
+    if (!file.startsWith("data:")) {
+      files[key] = NODE + `export default runtime.commonJS(${JSON.stringify(file)});`;
+      continue;
+    }
+    const data = dataModule(new URL(file));
+    if (data?.format !== "json") throw Error("Expected an embedded JSON module");
+    const { helpers, value } = jsonInitializer(data.text);
+    files[key] = helpers + `export default ${value};`;
+  }
   // Only the static closure reserves CommonJS records before entry. Lazy imports
   // must not populate require.cache until the guest actually imports them.
   const eager = staticClosure(imports, main);

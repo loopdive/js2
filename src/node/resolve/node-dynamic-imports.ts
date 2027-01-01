@@ -17,7 +17,15 @@ export type LinkFailures = ReadonlyMap<string, Rejection>;
 type Paths = ReturnType<typeof projectGuestPaths>;
 // Keep constructors outside the importing scope. Each call creates its
 // own rejection, after evaluating the options and reading its attributes.
-export const importFailureSource = `function object(value) {
+export function importFailureSource(data = false) {
+  const construct = data
+    ? `if (code === "SyntaxError") throw new SyntaxError(message);
+  const error = code === "ERR_UNKNOWN_MODULE_FORMAT" ? new RangeError(message) :
+    code === "ERR_INVALID_URL" || url === null ? new TypeError(message) : new Error(message);
+  if (code === "ERR_INVALID_URL") error.input = url;
+  else if (url) error.url = url;`
+    : `const error = url === null ? new TypeError(message) : new Error(message);`;
+  return `function object(value) {
   return typeof value === "function" || (value !== null && typeof value === "object");
 }
 export async function rejectImport(message, code, url, options) {
@@ -31,11 +39,12 @@ export async function rejectImport(message, code, url, options) {
     }
   }
   await undefined;
-  const error = url === null ? new TypeError(message) : new Error(message);
+  ${construct}
   ${errorCodeSource}
-  if (url) error.url = url;
+  ${data ? "" : "if (url) error.url = url;"}
   throw error;
 }`;
+}
 
 export function rejectionArguments(target: Exclude<LocalTarget, { file: string }>): string {
   return [target.message, target.code, target.url].map((s) => JSON.stringify(s)).join(",");
@@ -219,7 +228,7 @@ export class NodeDynamicImports {
     if (needed.size)
       files.set(
         helper,
-        (needed.has("rejectImport") ? importFailureSource : "") +
+        (needed.has("rejectImport") ? importFailureSource() : "") +
           (needed.has("unlinked") ? requestGuard("import") : ""),
       );
   }

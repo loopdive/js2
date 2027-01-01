@@ -70,11 +70,11 @@ function unverifiedName(node: ts.Identifier | ts.StringLiteralLike, inModule: bo
   if (reason !== undefined && !NODE_GLOBALS.has(text)) return reason;
   if (isMemberName(node)) return undefined;
   if (!MODULE_SCOPE.has(text)) return reason;
-  if (!inModule) return isProvidedUse(node) ? reason : lacksName(text);
-  // An ES lexical binding is independent of the CommonJS wrapper.
+  // A block binding is independent of the CommonJS wrapper.
   // Keep globalThis.exports distinct and leave require to createdNames.
   const property = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
   if (!property && text !== "require" && lexicalVariableDeclarationOf(node)) return;
+  if (!inModule) return isProvidedUse(node) ? reason : lacksName(text);
   return lacksName(text);
 }
 
@@ -225,19 +225,25 @@ export function unverifiedInLibrary(file: LibraryFile): ReadonlySet<string> {
   return reasons;
 }
 
+/** Parse only. Embedded modules have no physical file to pass to Node. */
+export function sourceError(file: string, input?: string): string | undefined {
+  const args = input === undefined ? ["--check", file] : ["--input-type=module", "--check"];
+  const { status, stderr, error } = spawnSync(process.execPath, args, {
+    input,
+    encoding: "utf8",
+    env: { ...process.env, NODE_OPTIONS: "" },
+  });
+  if (error) throw error;
+  if (status !== 0) return /^\w*Error\b.*$/m.exec(stderr)?.[0] ?? (stderr || "Node syntax check failed");
+}
+
 /** The files of `sources` that Node refuses to load: js2 does not report every early error. */
 export function rejectedSources(sources: readonly string[]): string[] {
   return sources.flatMap((file) => {
     const data = file.startsWith("data:") ? dataModule(new URL(file)) : undefined;
     if (file.startsWith("data:") && data?.format !== "javascript") return ["Unknown data module"];
-    const args = data ? ["--input-type=module", "--check"] : ["--check", file];
-    const { status, stderr } = spawnSync(process.execPath, args, {
-      input: data?.text,
-      encoding: "utf8",
-      env: { ...process.env, NODE_OPTIONS: "" },
-    });
-    if (status === 0) return [];
-    const error = /^\w*Error\b.*$/m.exec(stderr)?.[0] ?? stderr;
+    const error = sourceError(file, data?.text);
+    if (error === undefined) return [];
     return [`Node rejects the source of ${basename(file)}: ${error}`];
   });
 }

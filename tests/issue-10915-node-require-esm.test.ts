@@ -251,19 +251,87 @@ it("verifies data module source as ESM and refuses unsupported requests", () => 
   expect(rejectedSources([invalid]).join()).toContain("SyntaxError");
   const valid = "data:text/javascript,throw Error('must never execute')";
   expect(rejectedSources([valid])).toEqual([]);
-  for (const id of [
-    "data:text/plain,x",
-    "data:text/javascript;?,export default 1",
-    "data:text/javascript;base64,!!!",
-    "data:application/json,1",
-    "data:text/javascript,import './other.mjs'",
-  ]) {
-    const result = graph(`import("${id}");`);
-    expect(result.unverified.join(), id).toContain(
-      id.includes("other") ? "unsupported request from data URL" : "unverified ES request",
-    );
-  }
-  expect(graph('import("data:text/javascript,export default 1", {with:{type:"json"}});').unverified.join()).toContain(
-    "unverified ES request",
+  expect(graph(`import("data:text/javascript,import './other.mjs'");`).unverified.join()).toContain(
+    "unsupported request from data URL",
   );
+  for (const code of [
+    'import("data:text/javascript,export default 1", {with:{type:unknown}});',
+    'import("data:application/json,1", {with:{get type(){return "json"}}});',
+    'import("data:application/wasm;base64,AGFzbQ==");',
+    'import("data:application/json,1", {with:{type:"json",other:"cache-sensitive"}});',
+    'import("data:text/javascript,export{}",{with:{other:"cache-sensitive"}});',
+  ])
+    expect(graph(code).unverified.join(), code).toContain("unverified ES request");
+  const file = write("test/unlinked.mjs", 'import "data:application/json,1";');
+  expect(loadTestGraph(file, root, library).unverified.join()).toContain("unverified ES request");
+});
+
+it("shares typed data across static and dynamic imports without entering require.cache", async () => {
+  const id = "data:application/json," + encodeURIComponent('{"__proto__":8,"value":42}');
+  write("test/typed.mjs", `export {default as data} from "${id}" with {type:"json"};`);
+  await compare(
+    "typed.cjs",
+    `
+    'use strict';
+    const { data } = require('./typed.mjs');
+    (async () => {
+      const first = await import("${id}",{with:{type:"json"}});
+      const second = await import("${id}",{with:{type:"json"}});
+      const other = await import("${id}#other",{with:{type:"json"}});
+      if (first !== second || first.default !== data || other.default === data) throw Error("module identity");
+      if (data.value !== 42 || data.__proto__ !== 8 || require.cache["${id}"]) throw Error("JSON");
+      if ((await import("data:application/json;base64,MA==",{with:{type:"json"}})).default !== 0) throw Error("base64");
+    })();
+  `,
+  );
+}, 600_000);
+
+it("rejects data imports at the call site in Node loader order", async () => {
+  await compare(
+    "errors.cjs",
+    `
+    'use strict';
+    async function check(p, kind, code, message) {
+      try { await p; } catch (e) {
+        if (!(e instanceof kind) || e.code !== code || message && e.message !== message) throw e;
+        return e;
+      }
+      throw Error("import succeeded");
+    }
+    (async () => {
+      await check(import("data:text/plain,x",{with:{type:"css"}}),RangeError,"ERR_UNKNOWN_MODULE_FORMAT",
+        "Unknown module format: text/plain for URL data:text/plain,x");
+      await check(import("data:text/css,x",{with:{extra:"no"}}),TypeError,"ERR_IMPORT_ATTRIBUTE_UNSUPPORTED");
+      const bad = await check(import("data:text/javascript;base64,!!!"),TypeError,"ERR_INVALID_URL");
+      if(bad.input !== "data:text/javascript;base64,!!!") throw Error("invalid input");
+      await check(import("data:text/javascript,throw Error('must never execute')",{with:{type:"json"}}),
+        TypeError,"ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE");
+      await check(import("data:application/json,1"),TypeError,"ERR_IMPORT_ATTRIBUTE_MISSING");
+      await check(import("data:application/json,1",{assert:{type:"json"}}),TypeError,"ERR_IMPORT_ATTRIBUTE_MISSING");
+      await check(import("data:text/javascript,export const = 1"),SyntaxError,undefined);
+      await check(import("data:text/javascript,import 'data:application/json,1'"),TypeError,"ERR_IMPORT_ATTRIBUTE_MISSING");
+      await check(import("data:application/json,%7B",{with:{type:"json"}}),SyntaxError,undefined);
+    })();
+  `,
+  );
+}, 600_000);
+
+it("links only bounded encoded requests and respects local bindings", () => {
+  const valid = graph(`
+    {const module = import("data:text/javascript," + encodeURIComponent("export default 1")); module.then(()=>{});}
+    import("data:application/javascript;base64," + Buffer.from("export default 42").toString("base64"));
+  `);
+  expect(valid.sources.filter((file) => file.startsWith("data:"))).toEqual([
+    "data:text/javascript,export%20default%201",
+    "data:application/javascript;base64,ZXhwb3J0IGRlZmF1bHQgNDI=",
+  ]);
+  expect(valid.unverified.join()).not.toContain("lacks the name module");
+  for (const code of [
+    'function f(encodeURIComponent){return import(encodeURIComponent("a"));}',
+    'function f(Buffer){return import(Buffer.from("a").toString("base64"));}',
+    'import(Buffer.from("a","hex").toString("base64"));',
+    "import(encodeURIComponent(globalThis.input));",
+  ])
+    expect(graph(code).unverified.join(), code).toContain("dynamic import");
+  expect(graph("module.unknown;").unverified.join()).toContain("lacks the name module");
 });

@@ -18,6 +18,7 @@ import {
   type Builder,
   type BuilderContext,
 } from "./cjs-request-builders.js";
+import { encodedNames } from "./cjs-request-encoding.js";
 import { dataNames, firstCallbackValues, REQUEST_LIMIT as LIMIT, type ReadJson } from "./cjs-request-data.js";
 export { importedId };
 
@@ -349,16 +350,14 @@ class RequestValues {
       return paths.every((name): name is string => name !== undefined) ? paths : undefined;
     }
     if (search) return;
-    // Quoted string literals can form another request inside a data URL.
-    // The guest still evaluates the call and checks the actual specifier.
     if (
-      member === "stringify" &&
-      ts.isIdentifier(object) &&
-      object.text === "JSON" &&
-      !resolvesToSourceBinding(object) &&
-      args.every((row) => row.length === 1)
-    )
-      return args.map(([value]) => JSON.stringify(value));
+      member === "stringify" ||
+      member === "toString" ||
+      (ts.isIdentifier(callee) && callee.text === "encodeURIComponent")
+    ) {
+      const encoded = encodedNames(member, object, args, (node) => this.values(node, env));
+      if (encoded) return encoded;
+    }
     if (member === "join" && args.length === 1 && args[0]!.length === 1) {
       const separator = args[0]![0];
       if (ts.isArrayLiteralExpression(object))
