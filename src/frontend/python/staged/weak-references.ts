@@ -6,6 +6,8 @@ import type { Evaluator } from "./evaluator.js";
 import { visible, forReleased } from "./lifetimes.js";
 import { bool, Cells, Instance, NONE, type Value } from "./values.js";
 
+import type { References } from "./references.js";
+
 const references = new WeakMap<Value, Instance>();
 const targets = new WeakMap<Instance, Value>();
 
@@ -16,6 +18,7 @@ export function weakReference(run: Evaluator, cls: Value, target: Value, callbac
     target.kind !== "class" &&
     target.kind !== "function" &&
     target.kind !== "method" &&
+    !(target.kind === "dict" && target.attributes) &&
     !(target.kind === "instance" && target.type.hasWeakRef)
   ) {
     if (["builtin", "iterator", "memoryview", "set", "frozenset", "dynamic", "descriptor"].includes(target.kind))
@@ -69,4 +72,18 @@ export function dereference(run: Evaluator, ref: Value, at: Node): Value {
   if (ref.kind === "instance" && ref.cells.has("_dead")) return NONE;
   const target = ref.kind === "instance" && targets.get(ref);
   return target ? visible(run, target, at) : refuse("expected a weak reference", at);
+}
+
+export const isWeakReference = (ref: Instance): boolean => targets.has(ref);
+
+/** A referent can predate the first import of gc. Inspect reachable weakrefs
+ * during collection rather than relying on the allocation candidates list. */
+export function sweepWeakRefs(run: Evaluator, roots: References, refs: readonly Instance[]): void {
+  if (roots.uncertain) return;
+  for (const ref of refs) {
+    const target = targets.get(ref);
+    if (!target || roots.has(target) || ref.cells.has("_dead") || ref.cells.get("_callback") !== NONE) continue;
+    if (target.kind === "class" || (target.kind === "instance" && target.type.find("__del__"))) continue;
+    run.heap.set(ref.cells, "_dead", bool(true));
+  }
 }

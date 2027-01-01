@@ -213,7 +213,7 @@ describe("#9508 instanceof with structs", { timeout: 120_000 }, () => {
     [
       "a let that is not there yet",
       `t(() => pair instanceof Late); let Late = class { constructor(a) { this.a = a; } }; function run() { t(() => pair instanceof Late); t(() => new Late(1) instanceof Late); }`,
-      { "pair instanceof Late": "fail" },
+      { "pair instanceof Late": "fail", "new Late(1) instanceof Late": "Late,none" },
     ],
     [
       "the order of the operands",
