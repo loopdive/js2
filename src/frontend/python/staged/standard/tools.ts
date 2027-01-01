@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Small modules of Python's library, each with the part that libraries ask for. */
 import { COPY_MODULE } from "../../../../stdlib/generated/python-collections.js";
+import { GROUPBY_API } from "./groupby.js";
 import { WEAKREF } from "./weakref.js";
 import { SINGLE_DISPATCH } from "../../../../stdlib/generated/python-dispatch.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
@@ -56,6 +57,7 @@ ${SINGLE_DISPATCH}
 
 const ITERTOOLS = `
 from _staged import islice, zip_longest
+${GROUPBY_API}
 
 def count(start=0, step=1):
     while True:
@@ -184,13 +186,6 @@ def accumulate(iterable):
 
 def repeat(value, times):
     return iter([value] * times)
-
-
-def product(*iterables, repeat=1):
-    found = [()]
-    for values in [tuple(values) for values in iterables] * repeat:
-        found = [(*one, value) for one in found for value in values]
-    return iter(found)
 
 `;
 
