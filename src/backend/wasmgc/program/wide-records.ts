@@ -258,6 +258,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
               write,
               initializers: new Set(slots.initializers),
               isOrdinary: source.construction?.isOrdinary,
+              isProxy: source.construction?.isProxy,
               undefinedGlobal: source.undefinedGlobal,
             });
       const fixed = chooseFixedKeys(
