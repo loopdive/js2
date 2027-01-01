@@ -62,6 +62,7 @@ for (const [target, output] of [
   [path("src/stdlib/generated/python-koi8.ts"), streams.encodings],
   [path("src/stdlib/generated/python-pickle.ts"), streams.pickle],
   [path("src/stdlib/generated/python-streams.ts"), streams.binary],
+  [path("src/stdlib/generated/python-file-io.ts"), streams.files],
   [path("src/stdlib/generated/python-text-io.ts"), streams.text],
 ]) {
   if (!process.argv.includes("--check")) writeFileSync(target, output);

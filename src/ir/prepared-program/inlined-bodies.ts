@@ -4,10 +4,13 @@
 // Keep each unit and its ABI slot, but no instructions for the remaining passes to process.
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrUnitKind } from "../../shared/contracts/ir-unit-inventory.js";
 import { rememberedByFunction } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { functionsWithKnownCallers } from "../analysis/known-callers.js";
 import { mapArray, type IrFunction } from "../core/nodes.js";
+import { retireAllocsOf } from "../passes/alloc-discipline.js";
 import type { PreparedIrProgramProducerInput } from "../program/prepared-contracts.js";
 
 // A folded program can consist entirely of initializers and private stubs.
@@ -17,24 +20,13 @@ export function hasUnitReferences(functions: readonly IrFunction[]) {
   return functions.some((fn) => functionContents(fn).callables.some(({ ref }) => ref.binding.kind === "unit"));
 }
 
-/** Only straight-line computations without allocation sites or other resources to retire. */
-function disposable(fn: IrFunction) {
-  const block = fn.blocks[0];
-  return (
-    !fn.closureSubtype &&
-    !fn.slots?.length &&
-    fn.blocks.length === 1 &&
-    block?.terminator.kind === "return" &&
-    block.instrs.every(
-      (i) =>
-        i.alloc === undefined &&
-        (i.kind === "const" ||
-          i.kind === "binary" ||
-          i.kind === "unary" ||
-          (i.kind === "call" && i.target.binding.kind === "unit")),
-    )
-  );
-}
+/** Others, as the members of a class, are also found by what they belong to. */
+const NAMED_BY_CALLS: ReadonlySet<IrUnitKind> = new Set<IrUnitKind>([
+  "top-level-function",
+  "nested-function",
+  "function-expression",
+  "arrow-function",
+]);
 
 /** A re-export can name either a declaration or one of its aliases. */
 function candidatesOf(input: PreparedIrProgramProducerInput, exported: ReadonlySet<string>) {
@@ -42,13 +34,10 @@ function candidatesOf(input: PreparedIrProgramProducerInput, exported: ReadonlyS
   const sources = new Set(
     input.inventory.sources.filter((s) => s.kind === "source" || s.kind === "entry").map((s) => s.id),
   );
-  for (const unit of input.inventory.terminalUnits) {
-    if (unit.kind === "top-level-function" && sources.has(unit.sourceId)) candidates.add(unit.id);
-  }
-  for (const unit of input.derivedUnits) {
-    candidates.delete(unit.parentId);
-    if (unit.terminalOwnerId) candidates.delete(unit.terminalOwnerId);
-  }
+  for (const { id, kind, sourceId } of input.inventory.allUnits)
+    if (NAMED_BY_CALLS.has(kind) && sources.has(sourceId)) candidates.add(id);
+  // (#10795) Only direct calls name the body that they run.
+  for (const { id, role } of input.derivedUnits) if (role === "sealed-body") candidates.add(id);
   if (exported.size && input.abi.entries) {
     for (const { id, intent } of input.abi.entries()) {
       if (intent.kind !== "callable" || !exported.has(id)) continue;
@@ -64,6 +53,7 @@ export function withoutReplacedBodies(
   exported: ReadonlySet<string>,
   before: readonly IrFunction[],
   after: readonly IrFunction[],
+  allocations?: AllocSiteRegistry,
 ): readonly IrFunction[] {
   if (before === after || input.wholeRuntime || !input.abi.entries) return after;
   const candidates = candidatesOf(input, exported);
@@ -88,7 +78,7 @@ export function withoutReplacedBodies(
   const live = new Set<IrFunction>();
   for (const fn of after) {
     if (fn.asyncPlan) return after;
-    if (candidates.has(fn.unitId) && direct.has(fn.unitId) && disposable(fn)) copies.set(fn.unitId, fn);
+    if (candidates.has(fn.unitId) && direct.has(fn.unitId) && !fn.closureSubtype) copies.set(fn.unitId, fn);
     else live.add(fn);
   }
   if (!copies.size) return after;
@@ -101,12 +91,16 @@ export function withoutReplacedBodies(
     }
   }
   if (live.size === after.length) return after;
-  return mapArray(after, (fn) => (live.has(fn) ? fn : emptyBody(fn)));
+  return mapArray(after, (fn) => {
+    if (live.has(fn)) return fn;
+    retireAllocsOf(fn, allocations);
+    return emptyBody(fn);
+  });
 }
 
 // The reachability decision above belongs to the current program. The empty slot itself
 // depends only on the original function, so an unchanged slot keeps its analysis results.
 const emptyBody = rememberedByFunction((fn): IrFunction => {
   const block = fn.blocks[0]!;
-  return { ...fn, blocks: [{ ...block, instrs: [], terminator: { kind: "unreachable" } }] };
+  return { ...fn, slots: [], blocks: [{ ...block, instrs: [], terminator: { kind: "unreachable" } }] };
 });
