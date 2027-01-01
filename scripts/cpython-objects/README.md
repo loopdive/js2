@@ -9,6 +9,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 | --- | --- |
 | `resolver.c` | IPv4 address and service conversion using the guest [resolver](../cpython-interpreter/resolver.c), rebuilt with `node scripts/cpython-objects/build-resolver.mjs <wasi-sdk-29>` (append `--check` to verify) |
 | `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
+| [build-frozen.mjs](build-frozen.mjs) | Derive the frozen module registry and alias sources from the pinned CPython tree with `node scripts/cpython-objects/build-frozen.mjs <cpython-3.14.6> [--check]`. |
 | `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
 | `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
 | `alone.c` | what `integers.c` needs of CPython in `integers.wasm`: memory, exceptions and the text of digits |

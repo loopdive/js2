@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Evaluate known Python source in the caller's dictionaries, using the ordinary staged parser and evaluator. */
-import { PythonSyntaxError, refuse } from "../diagnostics.js";
+import { PythonIndentationError, PythonSyntaxError, refuse } from "../diagnostics.js";
 import { type AstPositions, ExpressionParser } from "../expressions.js";
 import { importedFlags } from "../future.js";
 import { eachStatement } from "../names.js";
@@ -130,7 +130,8 @@ export function sourceError(
     int(end.line),
     multiline ? int(multilineEnd(raw, lines[end.line - 1] ?? "", end.column)) : offset(end.line, end.column),
   ]);
-  const failure = new Raised("SyntaxError", error.detail, at, undefined, [str(error.detail), details]);
+  const kind = error instanceof PythonIndentationError ? "IndentationError" : "SyntaxError";
+  const failure = new Raised(kind, error.detail, at, undefined, [str(error.detail), details]);
   if (!error.declaration) throw failure;
   const instance = exceptionOf(run, failure);
   instance.cells.set("args", tuple([str(error.detail)]));

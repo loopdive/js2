@@ -7,12 +7,13 @@ import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
 import { isPythonBuiltin } from "./python-names.js";
+import { loaderAttribute } from "./standard/frozen.js";
 import { namespaceValue } from "./builtin-namespace.js";
 import { ofFunction, suspensionNames } from "./function-attributes.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { dictOf, enter } from "./dicts.js";
+import { dictOf, enter, lookupName, storeKey } from "./dicts.js";
 import { raiseInstance } from "./exceptions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { viewAttribute } from "./buffers.js";
@@ -39,6 +40,7 @@ import {
   float,
   isComplex,
   isType,
+  isSet,
   ListObject,
   sliceParts,
   type ModuleObject,
@@ -88,7 +90,12 @@ const dictOfKeys = (run: Evaluator): Builtin => ({
   name: "fromkeys",
   call: ({ values: [keys, value = NONE] }, at) => {
     const dict = dictOf([]);
-    for (const key of run.iterate(keys!, at)) enter(dict, key, value, at, run);
+    if (keys && (isSet(keys) || keys.kind === "dict")) {
+      for (const name of keys.cells.keys()) {
+        const key = keys.keyOf(name);
+        storeKey(dict, lookupName(run, dict, key, at, name), key, value);
+      }
+    } else for (const key of run.iterate(keys!, at)) enter(dict, key, value, at, run);
     return dict;
   },
 });
@@ -99,6 +106,10 @@ function bound(run: Evaluator, found: Value, self: Value, type: Value, at: Node)
     return readSlot(found, self, at) ?? raise("AttributeError", found.member, at);
   if (found.kind === "function") return self === NONE ? found : { kind: "method", self, callee: found };
   const wrapped = descriptorOf(found);
+  if (found.kind === "builtin" && self.kind === "instance" && self.container && found.name !== "__new__") {
+    const base = run.builtinBases.get(run.builtins.get(self.container.kind)!);
+    if (base?.find(found.name) === found) return { kind: "method", self, callee: found };
+  }
   if (!wrapped) return run.special(found, "__get__", [self, type], at) ?? found;
   const { role, callee } = wrapped;
   if (role === "property") {
@@ -290,7 +301,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__init__" && object.intrinsicType && object.name === "code") return run.object.find(name);
       if (name === "__type_params__" && isType(object)) return tuple([]);
       if (name === "__self__") return object.self;
-      if (object.name === "range" || object.name === "slice") {
+      if (object.name === "range" || object.name === "slice" || object.name === "set" || object.name === "frozenset") {
         const method = unboundMethod(run, object.name, name);
         if (method) return method;
       }
@@ -523,6 +534,10 @@ export function contextMethods(run: Evaluator, obj: Value, at: Node, asyncMode =
 
 /** PEP 562. Only the bundled libraries have implicit submodules here. */
 function moduleAttribute(run: Evaluator, module: ModuleObject, name: string, at: Node): Value | undefined {
+  if (name === "__spec__" || name === "__loader__") {
+    const value = loaderAttribute(run, module, name, at);
+    if (value) return value;
+  }
   const part = module.origin === "library" ? run.partOf(module, name, at) : undefined;
   const fallback = part ? undefined : module.cells.get("__getattr__");
   return part ?? (fallback && run.call(fallback, { values: [str(name)], keywords: new Map() }, at));
@@ -681,7 +696,13 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   if (name === "__module__" && object.kind === "none") return found;
   if (
     (name === "__copy__" || name === "__deepcopy__") &&
-    (object.kind === "slice" || (object.kind === "dict" && object.factory))
+    (isSet(object) || object.kind === "slice" || (object.kind === "dict" && object.factory))
+  )
+    return found;
+  if (
+    name === "__getitem__" &&
+    object.kind === "builtin" &&
+    ["int", "bool", "float", "complex", "set", "frozenset", "object", "NoneType"].includes(object.name)
   )
     return found;
   if (name === "__index__" && object.kind !== "class" && object.kind !== "builtin" && object.kind !== "module")

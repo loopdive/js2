@@ -126,6 +126,9 @@ export function classFromNamespace(
   const qualified = namespace.cells.get("__qualname__") ?? name;
   if (qualified.kind !== "str") return raise("TypeError", "type __qualname__ must be a str", at);
   const type = new ClassObject(name.value, classes, statement, isLibrary, qualified.value, meta);
+  // type(name, bases, namespace) inherits __module__ from the caller's globals.
+  const moduleName = run.frames.at(-1)?.module.cells.get("__name__");
+  if (moduleName && !namespace.cells.has("__module__")) type.cells.set("__module__", moduleName);
   for (const [key, value] of namespace.entries()) {
     if (key.kind !== "str") return refuse("a class attribute needs a name", at);
     type.cells.set(key.value, value);
