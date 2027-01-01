@@ -30,6 +30,7 @@ const structs = {
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
+  holdsInstances: false,
   /** (#10795) The functions whose function object never runs, by what they are assigned to or their names. */
   idle: [] as string[],
 };
@@ -51,6 +52,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.names = functions!.map(({ layout }) => layout.name).sort();
   structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();
   structs.hasArrays = real.arrays.exist;
+  structs.holdsInstances = real.arrays.holdInstances;
   if (structs.claims === "no-calls") {
     const [ofClasses, ofFunctions] = [true, false].map((isClass) =>
       [...real.constructions].filter(([, { maker }]) => ts.isClassLike(maker.layout.declaration) === isClass),
@@ -138,6 +140,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.accessors = [];
   structs.tests = {};
   structs.hasArrays = false;
+  structs.holdsInstances = false;
   structs.idle = [];
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
@@ -193,6 +196,8 @@ export async function answerIn(binary: Uint8Array): Promise<string> {
 export const idleObjects = (): readonly string[] => structs.idle;
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
+/** (#10837) Whether some of them hold references to structs. */
+export const hadInstanceArrays = (): boolean => structs.holdsInstances;
 /** (#9395) The callees of the last program's direct calls that are no names, in order and each once. */
 export const directCalls = (): readonly string[] => structs.calls;
 /** (#9609) The functions that the last program calls directly by their names. */

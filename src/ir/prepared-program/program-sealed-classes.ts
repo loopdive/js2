@@ -7,9 +7,14 @@ import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir
 import type { ValType } from "../types.js";
 import type { PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import {
+  nativeVectorPhysicalType,
+  type NativeVectorTypeReservations,
+} from "../../backend/wasmgc/resources/native-vectors.js";
 import type { TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { SEALED_HEADER } from "../core/sealed-header.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 
@@ -100,9 +105,13 @@ export function reserveSealedClasses(
   classes: readonly PhysicalSealedClass[],
   functions: readonly PreparedIrFunction[],
   stringType: ValType | undefined,
-  vectorType: (type: IrType) => ValType | undefined,
+  vectors: NativeVectorTypeReservations | undefined,
 ): SealedClassTypes {
-  const shapes = classes.map((row) => row.shape);
+  // The vectors have the type of the header already, where some hold instances.
+  const header = vectors?.header;
+  const shapes = classes
+    .map(({ shape }) => shape)
+    .filter(({ classId }) => !header || classId !== SEALED_HEADER.classId);
   const nextIndex = (): number => indexPhysicalTypes(types).entries.length;
   // Wasm compares types by structure, but one recursive group has no two equal members. A type before the classes that
   // refers to the last of them puts all into one, so a test can tell twins apart.
@@ -113,6 +122,7 @@ export function reserveSealedClasses(
   }
   const root = nextIndex();
   const indexOf = new Map(shapes.map(({ classId }, member) => [classId, root + member]));
+  if (header) indexOf.set(SEALED_HEADER.classId, header.typeIndex);
   /** The struct for a class no body names, which has no instance: a slot of it only ever holds null. */
   let empty = shapes.length ? root : undefined;
   const reserveEmpty = (): number => {
@@ -125,7 +135,7 @@ export function reserveSealedClasses(
   if (!shapes.length && hasReferences(functions)) empty = reserveEmpty();
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
-    const vector = vectorType(type);
+    const vector = vectors && nativeVectorPhysicalType(vectors, type);
     if (vector) return vector;
     if (type.kind !== "val") throw new Error(`a sealed instance has no slot for ${type.kind}`);
     if (type.typeRef?.binding.kind === "class")

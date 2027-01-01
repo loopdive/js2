@@ -87,7 +87,7 @@ import {
 } from "./program.js";
 import type { ValType } from "../types.js";
 import { planF64Leaves, type PhysicalF64Leaf } from "./program-f64-leaves.js";
-import { isVectorCallableElement } from "../runtime/vector-callables.js";
+import { vectorElementOf } from "../runtime/vector-callables.js";
 import { deriveNativeVectorResourcePlan, type NativeVectorResourcePlan } from "../program/native-vector-resources.js";
 import { assertNativeValueResourcePlanFor } from "../program/native-value-resources.js";
 
@@ -900,14 +900,7 @@ function physicalSignatureConverter(
         out.push(nativeStringCarrier(type, context));
         continue;
       }
-      if (
-        type.kind === "vec" &&
-        !type.layout &&
-        type.elementType.kind === "val" &&
-        !type.elementType.typeRef &&
-        isVectorCallableElement(type.elementType.val.kind) &&
-        vectors.layouts.includes(type.elementType.val.kind)
-      ) {
+      if (type.kind === "vec" && vectors.layouts.some((element) => element === vectorElementOf(type))) {
         out.push(type);
         continue;
       }
@@ -1053,11 +1046,9 @@ function planSourceClosureSetup(
     const requireCarrier = (type: IrType): void => {
       if (type.kind === "string" && !nativeStrings)
         gaps.add("source closure string needs its actual native string carrier owner");
-      if (type.kind === "vec" && type.elementType.kind === "val") {
-        const elementKind = type.elementType.val.kind;
-        if (!vectors.layouts.some((element) => element === elementKind))
-          gaps.add("source closure vector needs its actual native vector carrier owner");
-      }
+      const element = type.kind === "vec" ? vectorElementOf(type) : undefined;
+      if (element && !vectors.layouts.includes(element))
+        gaps.add("source closure vector needs its actual native vector carrier owner");
     };
     for (const row of sourceClosures.signatures) {
       row.signature.params.forEach(requireCarrier);

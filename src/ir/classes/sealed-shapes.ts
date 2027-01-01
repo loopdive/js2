@@ -21,6 +21,7 @@ import {
   irVal,
   irVec,
 } from "../core/types.js";
+import { ANY_INSTANCE, SEALED_HEADER } from "../core/sealed-header.js";
 import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
 import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
@@ -159,7 +160,13 @@ const OBJECT_OR_NULL = { kind: "object", type: CARRIER } as const;
 export const FAR_NUMBERS = { kind: "object", type: irVec(F64) } as const;
 
 /** What the vector holds for an element, by kind. */
-export const ELEMENT_TYPES: Readonly<Record<ElementKind, IrType>> = { number: F64, value: CARRIER, int32: I32 };
+export const ELEMENT_TYPES: Readonly<Record<ElementKind, IrType>> = {
+  number: F64,
+  value: CARRIER,
+  instance: ANY_INSTANCE,
+  "instance-or-null": ANY_INSTANCE,
+  int32: I32,
+};
 
 const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => ({
   shape: { ...shapeOf(classId, "FixedArray", []), elements },
@@ -199,29 +206,29 @@ interface Target {
   shape(): StructShape;
 }
 
-/** The class of the header, which derives from the unit `parentId`. */
-export const headerShape = (parentId: IrUnitId): IrClassShape =>
-  shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [HEADER]);
-
 /** Array layouts share a stable identity even in programs that keep general objects. */
 export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "arrayOf"> {
-  const header = headerShape(parentId);
+  const header = SEALED_HEADER;
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const growing = (first: number) => ({
+  const twice = (shape: StructShape) => ({ instance: shape, "instance-or-null": shape });
+  const growing = (first: number, instance: number) => ({
     number: growingArrayShape(arrayId(first), "number", header),
     value: growingArrayShape(arrayId(first + 1), "value", header),
+    ...twice(growingArrayShape(arrayId(instance), "instance", header)),
   });
+  const last = 7 + NUMBER_BUFFER_ELEMENTS.length;
   const arrays = {
     growing: {
-      ...growing(0),
-      int32: growingArrayShape(arrayId(7 + NUMBER_BUFFER_ELEMENTS.length), "int32", header),
+      ...growing(0, last + 1),
+      int32: growingArrayShape(arrayId(last), "int32", header),
     },
     fixed: {
       number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
       value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
       int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+      ...twice(fixedArrayShape(arrayId(last + 2), ELEMENT_TYPES.instance)),
     },
-    dense: growing(5 + NUMBER_BUFFER_ELEMENTS.length),
+    dense: growing(last - 2, last + 3),
   };
   const typed = new Map(
     NUMBER_BUFFER_ELEMENTS.map((element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)]),

@@ -127,6 +127,8 @@ export interface SealedDefinitions extends OwnDefinitions {
 export interface SealedArrays {
   /** Whether the program has such arrays. */
   readonly exist: boolean;
+  /** (#10837) Whether some of them have vectors of references to instances. */
+  readonly holdInstances: boolean;
   /** (#10028) The memory that the typed array `node` is. */
   memoryOf(node: ts.Expression): SealedMemory | undefined;
   /** The array that `node` makes, other than by a method. */
@@ -245,7 +247,13 @@ export function sealedFacts(
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
-  return facts;
+  if (!arrays.exist || facts.constructors.length === 0) return facts;
+  // (#10837) The lists of structs hold references, which only this tells. No object becomes or ceases to be a struct by it.
+  const structs = new Set<unknown>(facts.constructors.map(({ layout }) => layout));
+  const isStruct = (object: AbstractObject): boolean => structs.has(layouts.ofInstance.get(object));
+  const lists = provenArrays(types, isVector, isStruct);
+  if (!lists.holdInstances) return facts;
+  return factsWith({ ...analysis, arrays: lists, layouts: sealedLayouts(types, lists) }, privateNames);
 }
 
 /** What the facts are read from, whichever private names are fixed. */

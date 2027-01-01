@@ -21,6 +21,7 @@ import { NumberMemoryUses } from "./number-memory-uses.js";
 import {
   type ArrayKind,
   type ElementKind,
+  holdsInstances,
   hasOmission,
   hasStart,
   isNew,
@@ -33,6 +34,8 @@ import {
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
+  /** Whether some of them hold instances alone. */
+  readonly holdInstances: boolean;
   /** Whether any typed array remains proven after all uses agree. */
   readonly hasTypedMemory: boolean;
   /** Fixed arrays have their own carriers instead of the common struct header. */
@@ -52,8 +55,15 @@ export interface ProvenArrays {
 
 const NO_ARRAYS: ReadonlySet<AbstractObject> = new Set();
 
-/** `isVector`: (#10028) the typed array that the expression makes has a form already (`dynamic/typed-array-vectors.ts`). */
-export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): ProvenArrays {
+/**
+ * `isVector`: (#10028) the typed array that the expression makes has a form already (`dynamic/typed-array-vectors.ts`).
+ * `isStruct`: (#10837) the object is an instance of a sealed constructor, as far as that is known.
+ */
+export function provenArrays(
+  known: KnownTypes,
+  isVector: (allocation: ts.NewExpression) => boolean,
+  isStruct: (object: AbstractObject) => boolean = () => false,
+): ProvenArrays {
   const { flow } = known;
   const isOrdinary = iteratesByIndex(flow);
   const makesArrays = copiesToArrays(flow);
@@ -169,6 +179,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
       for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
       return fixed;
     },
+    holdInstances: [...accepted.values()].some((kind) => holdsInstances(kind.elements)),
     hasTypedMemory: [...accepted.values()].some((kind) => kind.form === "typed"),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
@@ -182,16 +193,20 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
     return !open && types.has(object) && [...types].every((type) => typeof type !== "string");
   }
 
-  function fixedElementsOf(array: AbstractObject, elements: ArrayKind["elements"]): ElementKind {
+  function fixedElementsOf(array: AbstractObject, elements: ElementKind): ElementKind {
     if (isPacked(array)) return "int32";
-    return elements === "value" ? "value" : "number";
+    return elements === "int32" ? "number" : elements;
   }
 
   function kindHeldBy(array: AbstractObject): ElementKind | undefined {
     const { types, open } = array.indexed();
     if (open) return undefined;
     const present = [...types].filter((type) => type !== "undefined");
-    if (present.length === 0 || !present.every(isNumber)) return "value";
+    if (present.length === 0) return "value";
+    const others = present.filter((type) => type !== "null");
+    if (others.length > 0 && others.every((type) => typeof type !== "string" && isStruct(type)))
+      return others.length < present.length ? "instance-or-null" : "instance";
+    if (!present.every(isNumber)) return "value";
     return present.every(isWhole) ? "int32" : "number";
   }
 }

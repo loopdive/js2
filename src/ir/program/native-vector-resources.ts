@@ -7,10 +7,10 @@ import type { IrType } from "../core/types.js";
 import {
   VECTOR_CALLABLES,
   VECTOR_CALLABLE_DECLARATIONS,
-  VECTOR_CALLABLE_ELEMENT,
+  elementOfCallable,
   VECTOR_CALLABLE_ELEMENTS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
-  isVectorCallableElement,
+  vectorElementOf,
   collectVectorCallableDemands,
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
@@ -99,10 +99,8 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
   const layouts = new Set<VectorCallableElement>();
   const supported = input.target === "standalone";
   const note = (type: IrType): void => {
-    if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
-      return;
-    const { kind } = type.elementType.val;
-    if (isVectorCallableElement(kind)) layouts.add(kind);
+    const element = supported && type.kind === "vec" ? vectorElementOf(type) : undefined;
+    if (element) layouts.add(element);
   };
   for (const fn of input.functions) {
     fn.params.forEach((param) => note(param.type));
@@ -130,7 +128,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
         vectorHelperPlan(callable, input),
       )
     : [];
-  helpers.forEach((helper) => layouts.add(VECTOR_CALLABLE_ELEMENT[helper.callable]));
+  helpers.forEach((helper) => layouts.add(elementOfCallable(helper.callable)));
   return freezePreparedIrValue({
     layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => input.wholeRuntime || layouts.has(element)),
     demands,

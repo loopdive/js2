@@ -9,9 +9,13 @@ import type { AbstractObject } from "./objects.js";
 
 /**
  * `number`: the elements are numbers, and undefined. `int32`: (#9480) in a fixed array they are nothing else. (#10720) In a
- * growing one most of them are, by the operations that give them, and the others have a place of their own.
+ * growing one most of them are, by the operations that give them, and the others have a place of their own. (#10837)
+ * `instance`: they are structs of sealed constructors, and undefined. `instance-or-null`: and null.
  */
-export type ElementKind = "int32" | "number" | "value";
+export type ElementKind = "int32" | "number" | "instance" | "instance-or-null" | "value";
+
+export const holdsInstances = (elements: ArrayKind["elements"]): boolean =>
+  elements === "instance" || elements === "instance-or-null";
 
 /**
  * (#9480) `fixed`: a literal without holes makes the array, and nothing changes it after that. (#9664) `dense`: the
@@ -72,7 +76,8 @@ export function kindOfAll(
   const decided = arrays.filter((array) => !undecided.has(array));
   const held = new Set(decided.map((array) => kinds.get(array)!.elements));
   if (held.size === 0) return { elements: "value", form };
-  if (held.has("value")) return held.size === 1 ? { elements: "value", form } : undefined;
+  const widest = (["value", "instance-or-null", "instance"] as const).find((elements) => held.has(elements));
+  if (widest) return held.has("int32") || held.has("number") ? undefined : { elements: widest, form };
   return held.has("int32") && held.size === 1 && form !== "dense"
     ? { elements: "int32", form }
     : { elements: "number", form };
