@@ -21,14 +21,14 @@ const builtinName = (name) => (name.startsWith("node:") ? name : `node:${name}`)
 
 /**
  * What the modules from `specifiers` on import, as esbuild finds it: keys are files, or the names of Node's modules.
- * `commonJs`: the files that are no ES modules.
+ * `commonJs`: the files that are no ES modules. `keyOf`: the module that a specifier names for `import` or `require`.
  */
 async function moduleGraph(root, directory, specifiers) {
-  const entry = { contents: specifiers.map((name) => `import(${JSON.stringify(name)});`).join("\n"), loader: "ts" };
+  const lines = specifiers.map(JSON.stringify).map((name) => `import(${name}); try { require(${name}); } catch {}`);
   const { metafile } = await build({
     ...SETTINGS,
     absWorkingDir: root,
-    stdin: { ...entry, sourcefile: ENTRY, resolveDir: directory },
+    stdin: { contents: lines.join("\n"), loader: "ts", sourcefile: ENTRY, resolveDir: directory },
     external: [join(root, ".own-tests/*")],
     metafile: true,
   });
@@ -39,19 +39,23 @@ async function moduleGraph(root, directory, specifiers) {
     graph.set(resolve(root, file), imports.map(keyOf));
     if (format === "cjs") commonJs.add(resolve(root, file));
   }
-  return { graph, commonJs, keys: graph.get(join(directory, ENTRY)) };
+  const entry = Object.entries(metafile.inputs).find(([file]) => resolve(root, file) === join(directory, ENTRY));
+  const named = (specifier, kind) => {
+    const found = entry[1].imports.find((part) => part.kind === kind && (part.original ?? part.path) === specifier);
+    return found && !(found.external && !isBuiltin(found.path)) ? keyOf(found) : undefined;
+  };
+  return { graph, commonJs, keyOf: named };
 }
 
 /** The modules that a new instance has: those that reach a mock and, if `isFresh`, all files of the project. */
-function modulesToCopy(graph, [subject, ...mocks], isFresh) {
+function modulesToCopy(graph, subject, mocks, isFresh) {
   const copied = new Set(isFresh ? [...graph.keys()].filter((file) => !PACKAGE.test(file)) : []);
   for (let size = -1; size !== copied.size; ) {
     size = copied.size;
-    for (const [file, imports] of graph)
-      if (imports.some((key) => mocks.includes(key) || copied.has(key))) copied.add(file);
+    for (const [file, imports] of graph) if (imports.some((key) => mocks.has(key) || copied.has(key))) copied.add(file);
   }
   copied.add(subject);
-  for (const mock of mocks) if (!PACKAGE.test(mock) && !isBuiltin(mock)) copied.add(mock);
+  for (const mock of mocks.keys()) if (!PACKAGE.test(mock) && !isBuiltin(mock)) copied.add(mock);
   return copied;
 }
 
@@ -69,13 +73,17 @@ async function exportNames(root, key) {
 }
 
 /** The real module, with the exports that the mock has in the place of its own. */
-async function mockSource(root, key, mock) {
+async function mockSource(root, key, mock, isCommonJs) {
+  const real = JSON.stringify(`real:${key}`);
+  const given = `const mock = __mocks[${JSON.stringify(mock)}] ?? {};`;
+  if (isCommonJs)
+    return `const real = require(${real});\n${given}\nmodule.exports = Object.keys(mock).length > 0 ? { ...real, ...mock } : real;`;
   const names = (await exportNames(root, key)).filter((name) => NAME.test(name));
   const valueOf = (name) => `${JSON.stringify(name)} in mock ? mock.${name} : real.${name}`;
   const lines = names.map((name) =>
     name === "default" ? `export default ${valueOf(name)};` : `export const ${name} = ${valueOf(name)};`,
   );
-  return `import * as real from ${JSON.stringify(`real:${key}`)};\nconst mock = __mocks[${JSON.stringify(mock)}] ?? {};\n${lines.join("\n")}`;
+  return `import * as real from ${real};\n${given}\n${lines.join("\n")}`;
 }
 
 function awaits(node) {
@@ -106,44 +114,54 @@ function asFunction(source, moreImports, isCommonJs) {
 /**
  * The source of a module whose function `instance(mocks)` loads `subject` with `mocks` in the place of the modules
  * `mocked`, all as a file in `directory` names them. Each of `mocked` has the name of a module and the key of its mock.
+ * `kind`: how the subject is named, `"dynamic-import"` or `"require-call"`.
  */
-export async function instanceSource(root, { directory, output, subject, mocked, isFresh = false }) {
+export async function instanceSource(root, { directory, output, subject, kind, mocked, isFresh }) {
   const names = [subject, ...mocked.map(({ name }) => name)];
-  const { graph, commonJs, keys } = await moduleGraph(root, directory, names);
-  const mocks = keys.slice(1);
-  const copied = modulesToCopy(graph, keys, isFresh);
+  const { graph, commonJs, keyOf } = await moduleGraph(root, directory, names);
+  const subjectKey = keyOf(subject, kind);
+  // A package can have one file for `import` and another for `require`: the mock stands for both.
+  const mocks = new Map(
+    mocked.flatMap(({ name, key }) => ["dynamic-import", "require-call"].map((by) => [keyOf(name, by), key])),
+  );
+  mocks.delete(undefined);
+  const copied = modulesToCopy(graph, subjectKey, mocks, isFresh);
   const pathOf = (key) => (isBuiltin(key) ? key : relative(dirname(output), key).replaceAll("\\", "/"));
   const external = (key) => ({ external: true, path: pathOf(key) });
   // `require` of a module that is not copied: the module imports it, and hands it on.
   const required = [];
   const place = (key, isRequired) => {
-    const index = mocks.indexOf(key);
-    if (index >= 0) return { path: key, namespace: "mock", pluginData: mocked[index].key };
+    if (mocks.has(key)) return { path: key, namespace: "mock" };
+    return placeReal(key, isRequired);
+  };
+  const placeReal = (key, isRequired) => {
     if (copied.has(key)) return { path: key };
     return isRequired ? { path: key, namespace: "required" } : external(key);
   };
   const plugin = {
     name: "mocks",
     setup(builder) {
-      builder.onResolve({ filter: /^real:/ }, ({ path }) => {
-        const key = path.slice("real:".length);
-        return copied.has(key) ? { path: key } : external(key);
-      });
+      builder.onResolve({ filter: /^real:/ }, ({ path, kind }) =>
+        placeReal(path.slice("real:".length), kind === "require-call"),
+      );
       builder.onResolve({ filter: /./ }, async ({ path, importer, resolveDir, kind, pluginData }) => {
         if (pluginData === "resolved") return undefined;
         if (isBuiltin(path)) return place(builtinName(path), kind === "require-call");
         const found = await builder.resolve(path, { importer, resolveDir, kind, pluginData: "resolved" });
         return found.errors.length > 0 ? found : place(found.path, kind === "require-call");
       });
-      builder.onLoad({ filter: /./, namespace: "mock" }, async ({ path, pluginData }) => ({
-        contents: await mockSource(root, path, pluginData),
+      builder.onLoad({ filter: /./, namespace: "mock" }, async ({ path }) => ({
+        contents: await mockSource(root, path, mocks.get(path), commonJs.has(path)),
         loader: "js",
         resolveDir: root,
       }));
       builder.onLoad({ filter: /./, namespace: "required" }, ({ path }) => {
         if (!required.includes(path)) required.push(path);
         const value = `__required${required.indexOf(path)}`;
-        return { contents: `module.exports = ${value}${isBuiltin(path) || commonJs.has(path) ? ".default" : ""};` };
+        const isValue = isBuiltin(path) || commonJs.has(path);
+        return {
+          contents: `module.exports = ${isValue ? `${value}["module.exports"] ?? ${value}.default ?? ${value}` : value};`,
+        };
       });
       builder.onLoad({ filter: /\.[cm]?[jt]s$/ }, ({ path }) => ({
         contents: readFileSync(path, "utf8").replaceAll("import.meta.url", JSON.stringify(pathToFileURL(path).href)),
@@ -151,12 +169,12 @@ export async function instanceSource(root, { directory, output, subject, mocked,
       }));
     },
   };
-  const isCommonJs = commonJs.has(keys[0]);
+  const isCommonJs = commonJs.has(subjectKey);
   const { outputFiles } = await build({
     ...SETTINGS,
     absWorkingDir: root,
     stdin: {
-      contents: `export ${isCommonJs ? "{ default }" : "*"} from ${JSON.stringify(subject)};`,
+      contents: `export ${isCommonJs ? "{ default }" : "*"} from ${JSON.stringify(subjectKey)};`,
       loader: "ts",
       resolveDir: directory,
       sourcefile: ENTRY,
@@ -250,8 +268,12 @@ export async function addMockedModules(root, file) {
   const isModule = ts.isExternalModule(ts.createSourceFile(path, source, ts.ScriptTarget.ESNext));
   let [text, imports, end] = ["", "", 0];
   for (const [index, { at, subject, mocked, isFresh, replacement }] of calls.entries()) {
+    const kind = isModule ? "dynamic-import" : "require-call";
     const output = join(directory, `${file.replaceAll("/", "__")}-${index}.js`);
-    writeFileSync(output, await instanceSource(root, { directory: dirname(path), output, subject, mocked, isFresh }));
+    writeFileSync(
+      output,
+      await instanceSource(root, { directory: dirname(path), output, subject, kind, mocked, isFresh }),
+    );
     const from = relative(dirname(path), output).replaceAll("\\", "/");
     const name = JSON.stringify(from.startsWith("..") ? from : `./${from}`);
     imports += isModule ? `import * as __mocked${index} from ${name};` : `const __mocked${index} = require(${name});`;

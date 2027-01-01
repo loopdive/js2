@@ -118,7 +118,8 @@ export function resultOfFile(result, file) {
 }
 
 function failureOf({ compile, wasm }) {
-  const failure = compile?.errors?.[0]?.message ?? compile?.validationError ?? wasm?.fatal;
+  const failure =
+    compile?.errors?.find(({ severity }) => severity !== "warning")?.message ?? compile?.validationError ?? wasm?.fatal;
   if (failure !== undefined && failure !== null) return failure;
   if (!wasm) return "no result";
   return resultOfFile(wasm, CANARY).statuses[0] === false ? undefined : "a test that has to fail did not fail";
@@ -164,30 +165,34 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
       ];
     }),
   );
-  const measured = selected.filter((file) => runs.get(file).result.native.count > 0);
+  // Files that Node cannot run in one program do not run in one compiled program either.
+  const measured = nativeOnly ? [] : native.filter(({ file }) => runs.get(file).result.native.count > 0);
+  const groups = [...Map.groupBy(measured, ({ outcome }) => outcome).values()];
 
   const programs = new Set();
-  const compiled =
-    nativeOnly || measured.length === 0
-      ? []
-      : await runInHalves(measured, async (files) => {
-          const entry = writeProgram(root, files, {
-            name: `js2-${programCount++}`,
-            framework: pin.framework,
-            registry: REGISTRY_SOURCE,
-            first: existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "",
-          });
-          const result = await compileProjectInWorker({
-            generatedRoot: root,
-            entryFile: basename(entry),
-            files: {},
-            timeoutMs: COMPILE_LIMIT_MS,
-            workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles },
-          });
-          const failure = failureOf(result);
-          log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
-          return { result, failure };
-        });
+  const compiled = [];
+  for (const group of groups) {
+    const files = group.map(({ file }) => file);
+    const outcomes = await runInHalves(files, async (files) => {
+      const entry = writeProgram(root, files, {
+        name: `js2-${programCount++}`,
+        framework: pin.framework,
+        registry: REGISTRY_SOURCE,
+        first: existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "",
+      });
+      const result = await compileProjectInWorker({
+        generatedRoot: root,
+        entryFile: basename(entry),
+        files: {},
+        timeoutMs: COMPILE_LIMIT_MS,
+        workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles },
+      });
+      const failure = failureOf(result);
+      log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
+      return { result, failure };
+    });
+    compiled.push(...outcomes);
+  }
   for (const { file, outcome } of compiled) {
     const { compile, wasm } = outcome.result;
     const run = runs.get(file);
