@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 /** The names that zlib, Brotli and Zstandard give their options and errors, as Node hands them out (`node_zlib.cc`). */
-module.exports = Object.freeze({
+module.exports = {
+  __proto__: null,
   Z_NO_FLUSH: 0,
   Z_PARTIAL_FLUSH: 1,
   Z_SYNC_FLUSH: 2,
@@ -26,7 +27,7 @@ module.exports = Object.freeze({
   Z_RLE: 3,
   Z_FIXED: 4,
   Z_DEFAULT_STRATEGY: 0,
-  ZLIB_VERNUM: 4897,
+  ZLIB_VERNUM: 5120,
   DEFLATE: 1,
   INFLATE: 2,
   GZIP: 3,
@@ -103,6 +104,7 @@ module.exports = Object.freeze({
   BROTLI_DECODER_ERROR_FORMAT_PADDING_2: -15,
   BROTLI_DECODER_ERROR_FORMAT_DISTANCE: -16,
   BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH: -17,
+  BROTLI_DECODER_ERROR_COMPOUND_DICTIONARY: -18,
   BROTLI_DECODER_ERROR_DICTIONARY_NOT_SET: -19,
   BROTLI_DECODER_ERROR_INVALID_ARGUMENTS: -20,
   BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MODES: -21,
@@ -173,4 +175,4 @@ module.exports = Object.freeze({
   ZSTD_error_dstBuffer_null: 74,
   ZSTD_error_noForwardProgress_destFull: 80,
   ZSTD_error_noForwardProgress_inputEmpty: 82,
-});
+};

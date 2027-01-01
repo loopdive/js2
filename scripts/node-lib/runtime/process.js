@@ -26,22 +26,64 @@ function firstCall(name) {
   });
 }
 
+const arch = "x64";
+const abi = 137;
+const node = "24.24.0";
+const version = "v" + node;
+const download = `https://nodejs.org/download/release/${version}/node-${version}`;
+
+// As in Node's bootstrap, freeze the whole configuration, including its children.
+// These describe the guest, independently of the machine running the compiler.
+const config = Object.freeze({
+  target_defaults: Object.freeze({ default_configuration: "Release" }),
+  variables: Object.freeze({
+    asan: 0,
+    host_arch: arch,
+    target_arch: arch,
+    node_module_version: abi,
+    shlib_suffix: "so." + abi,
+    node_builtin_shareable_builtins: Object.freeze([]),
+    node_shared: false,
+    node_shared_openssl: false,
+    node_use_amaro: false,
+    node_use_node_code_cache: false,
+    node_use_node_snapshot: false,
+    node_use_quic: false,
+    node_without_node_options: true,
+    icu_small: false,
+    v8_enable_i18n_support: 0,
+    v8_enable_pointer_compression: 0,
+    v8_enable_sandbox: 0,
+  }),
+});
+
+// Node's metadata fields are read-only but configurable. The objects can still gain new keys.
+function readOnly(object, names = Object.keys(object)) {
+  for (const name of names) Object.defineProperty(object, name, { __proto__: null, writable: false });
+  return object;
+}
+
 // Each member for itself: a program holds of Node's files what the members ask for that it reads (`outline.ts`).
 module.exports = {
   platform: "linux",
-  arch: "x64",
-  version: "v24.24.0",
-  // js2 has none of those without a value. Node has no such key then either, but the build asks for a word on each one
-  // read. Its `crypto` answers as one over this OpenSSL, in a program that has it: Node's files go by that.
-  versions: {
-    node: "24.24.0",
+  arch,
+  version,
+  config,
+  release: readOnly({
+    name: "node",
+    lts: "Krypton",
+    sourceUrl: download + ".tar.gz",
+    headersUrl: download + "-headers.tar.gz",
+  }),
+  versions: readOnly({
+    node,
     amaro: undefined,
-    // Of Node's native addons, which js2 cannot load, and its engine. Packages tell a newer Node by them (webpack).
-    modules: "137",
+    modules: String(abi),
     v8: "13.6.233.17-node.66",
-    openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
+    // The crypto implementation targets this OpenSSL API only in programs that include it.
+    openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.10",
     sqlite: undefined,
-  },
+  }),
   // Node 24 says true for `ipv6` and `uv` whatever it was built with; the others name what js2 lacks.
   features: {
     inspector: false,
@@ -58,18 +100,12 @@ module.exports = {
     require_module: false,
     typescript: false,
   },
-  // As the binding `config` says.
-  config: {
-    target_defaults: { default_configuration: "Release" },
-    variables: { asan: 0, node_shared: false, node_use_amaro: false, v8_enable_i18n_support: 0 },
-  },
   env: {},
   noDeprecation: undefined,
   noProcessWarnings: undefined,
   throwDeprecation: undefined,
   traceDeprecation: undefined,
   traceProcessWarnings: undefined,
-  release: { name: "node" },
   // js2 has no process id: that of the first process of a system stands for it.
   pid: 1,
   argv0: "node",
@@ -146,7 +182,7 @@ module.exports = {
   stderr: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
   stdout: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
 };
-const process = module.exports;
+const process = readOnly(module.exports, ["platform", "arch", "version", "versions", "config", "release"]);
 // The compiler adds the modules that the program names in a call of it (`src/node-library/module-files.ts`).
 process.getBuiltinModule = function getBuiltinModule(id) {
   return requireBuiltin.library.internalBinding("modules/get-builtin").getBuiltinModule(id);
@@ -167,7 +203,6 @@ absentValues(process.versions, [
   "acorn", "ada", "ares", "brotli", "cldr", "icu", "llhttp", "merve", "napi", "nbytes", "ncrypto", "nghttp2",
   "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "zlib", "zstd",
 ], "versions.");
-absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
 // `entry.js` gives a CommonJS program its `exit` and its `umask`, `printed.js` its outputs a `write`.
 // prettier-ignore
 absent(process, [
