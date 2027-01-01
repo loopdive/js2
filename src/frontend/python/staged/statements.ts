@@ -87,8 +87,10 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   future: (run, scope, at) => runFrom(run, scope, { ...at, kind: "from", module: "__future__" }),
   declaration: recordAnnotation,
   expression: (run, scope, { value }) => {
-    const given = evaluate(run, scope, value, !run.live);
-    run.live?.show(scope, given, value);
+    const interactive = scope.code?.sourceMode === "single";
+    const given = evaluate(run, scope, value, !run.live && !interactive);
+    if (interactive) run.callMethod(run.importModule("sys", value), "displayhook", [given], value);
+    else run.live?.show(scope, given, value);
   },
   assign: (run, scope, stmt) => {
     const given = evaluate(run, scope, stmt.value);

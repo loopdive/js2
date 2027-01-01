@@ -72,6 +72,10 @@ function textCodec(method: "encode" | "decode"): Signature<MethodOf<Value>> {
 }
 
 const TEXT: TextMethods = {
+  __eq__: takes(1, (run, self, [other]) => {
+    const value = other?.kind === "instance" ? other.strValue : other;
+    return value?.kind === "str" ? bool(self.value === value.value) : run.builtins.get("NotImplemented")!;
+  }),
   ...Object.fromEntries(
     CASE_METHODS.map((name) => [
       name,
