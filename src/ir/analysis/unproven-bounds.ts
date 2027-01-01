@@ -3,8 +3,9 @@
  * What the counters of a loop would need for an end (#9659): in `for (let i = 0; i < n; i++) sum += list[i]`, any number
  * `n` may be the bound, so `i` has none, and each read converts it.
  */
-import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { directUses, type IrInstr, type IrInstrSlotRead, type IrValueId } from "../core/nodes.js";
 import { int32Range } from "./integer-range.js";
+import { midpointOf } from "./midpoints.js";
 import { isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { slotTestsOf } from "./slot-tests.js";
 import type { IntegerRanges } from "./value-ranges.js";
@@ -23,6 +24,8 @@ export interface UnprovenBounds {
   readonly computations: readonly IrInstr[];
   /** The slots of the counters, each with a read of it at such a comparison. */
   readonly counters: ReadonlyMap<number, IrValueId>;
+  /** The slots of the loop whose numbers in front of it are checked too. */
+  readonly starts?: readonly number[];
 }
 
 /** More would seldom be a bound, and each of them runs also where the loop does not. */
@@ -50,6 +53,22 @@ export function unprovenBoundsOf(contents: LoopContents, ranges: IntegerRanges):
   }
   if (bounds.size === 0) return undefined;
   return { bounds: [...bounds], computations: [...inside].filter((instr) => steps.has(instr)), counters };
+}
+
+/**
+ * (#10912) The ends of a binary search, whose middle is between them: as soon as both are indexes in front of the loop, all
+ * that it computes from them is one.
+ */
+export function unprovenEndsOf({ inside, written }: LoopContents, ranges: IntegerRanges): UnprovenBounds | undefined {
+  for (const { result } of inside) {
+    const ends = result === null ? undefined : midpointOf(result, ranges.defs, ranges.reaching);
+    if (!ends || int32Range(ranges.rangeOf(result!))) continue;
+    const reads = [ends.low, ends.high].map((end) => ranges.defs.get(end));
+    if (!reads.every((read) => read?.kind === "slot.read" && written.has(read.slotIndex))) continue;
+    const counters = new Map((reads as IrInstrSlotRead[]).map(({ slotIndex, result }) => [slotIndex, result!]));
+    return { bounds: [], computations: [], counters, starts: [...counters.keys()] };
+  }
+  return undefined;
 }
 
 /**

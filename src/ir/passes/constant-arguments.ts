@@ -120,7 +120,7 @@ function versionFor(
   const body = tidy(
     redefiningParameters(copy, constants, (value, { value: result, type }, _, site) => ({
       type,
-      made: { kind: "const", value: { kind: "f64", value }, result, resultType: F64, site },
+      made: [{ kind: "const", value: { kind: "f64", value }, result, resultType: F64, site }],
     })),
   );
   if (hasShorterLoop(fn, body)) return { fn, constants, provenance, body };

@@ -22,13 +22,14 @@ import { stringFillOf } from "../analysis/string-fill.js";
 import {
   LIMITED_BY_OPERANDS,
   unprovenBoundsOf,
+  unprovenEndsOf,
   type LoopContents,
   type UnprovenBounds,
 } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
 import { usersIn } from "../packed/reading.js";
-import { areFinite, areWhole, areWords, fitsString, type EmitCheck } from "./bound-checks.js";
+import { areFinite, areIndexes, areWhole, areWords, fitsString, type EmitCheck } from "./bound-checks.js";
 import { withChecks, type CheckedLoop, type UnprovenLoop } from "./checked-loop-copies.js";
 import { countInstrs } from "./inline-small.js";
 
@@ -124,6 +125,12 @@ class LoopChoice {
    * already is not asked for small sizes as well.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
+    const searches = loops.filter(({ unproven }) => unproven.starts);
+    const counted = searches.length === 0 ? loops : loops.filter(({ unproven }) => !unproven.starts);
+    return [...this.tried(searches, areIndexes), ...this.bestOfCounted(counted)];
+  }
+
+  private bestOfCounted(loops: readonly Candidate[]): readonly Trial[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
     const byBounds = moreSaving(finite, this.tried(loops, areWhole));
@@ -210,7 +217,7 @@ class LoopChoice {
     const size = sizeOf(loop);
     if (!new CopyBudget().allows(size) || !this.examined.take(size)) return undefined;
     const contents: LoopContents = { loop, inside: instructionsOf(loop), written: slotsWrittenIn(loop) };
-    const unproven = unprovenBoundsOf(contents, this.ranges);
+    const unproven = unprovenBoundsOf(contents, this.ranges) ?? unprovenEndsOf(contents, this.ranges);
     if (!unproven || valuesReadOutside(this.fn, contents.inside, new Set(unproven.computations)).length > 0)
       return undefined;
     const conversions = conversionsFrom(unproven.counters.keys(), [...contents.inside]);

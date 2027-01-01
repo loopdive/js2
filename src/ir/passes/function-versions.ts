@@ -40,9 +40,12 @@ export interface VersionedFunctions {
   readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
 
+/** Whether the body of `fn` can know a parameter by another value. */
+export const canRedefineParameters = (fn: IrFunction): boolean =>
+  !fn.asyncRuntime && fn.realmOfParameter === undefined && !suspendsFunction(fn) && !hasCountedStringAppend(fn);
+
 export function canHaveVersions(fn: IrFunction): boolean {
-  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
-  if (hasCountedStringAppend(fn)) return false;
+  if (!canRedefineParameters(fn)) return false;
   const packed = readingOf(fn);
   const instructions = packed.inOrder();
   if (instructions.length > MAX_INSTRUCTIONS) return false;
@@ -133,10 +136,11 @@ export const guessedBody = ({ body, guesses, guessed }: Version, registry?: Allo
     guesses,
     (kind, { value: result }, value, site) => ({
       type: KINDS[kind].type,
-      made:
+      made: [
         kind === "number"
           ? intrinsicOf("js.number.box", value, result, { site })
           : { kind: "coerce.to_externref", value, result, resultType: CARRIER, site },
+      ],
     }),
   );
 
@@ -147,7 +151,13 @@ export const guessedBody = ({ body, guesses, guessed }: Version, registry?: Allo
 export function redefiningParameters<T>(
   fn: IrFunction,
   replaced: ReadonlyMap<number, T>,
-  define: (by: T, param: IrParam, value: IrValueId, site: IrInstr["site"]) => { type: IrType; made: IrInstr },
+  define: (
+    by: T,
+    param: IrParam,
+    value: IrValueId,
+    site: IrInstr["site"],
+    fresh: NewValues,
+  ) => { type: IrType; made: readonly IrInstr[] },
 ): IrFunction {
   const [entry, ...others] = fn.blocks;
   const first = entry!.instrs[0];
@@ -156,8 +166,8 @@ export function redefiningParameters<T>(
   const params = fn.params.map((param, position): IrParam => {
     if (!replaced.has(position)) return param;
     const value = fresh.next();
-    const { type, made } = define(replaced.get(position)!, param, value, first?.site);
-    defined.push(made);
+    const { type, made } = define(replaced.get(position)!, param, value, first?.site, fresh);
+    defined.push(...made);
     return { ...param, value, type };
   });
   // Field regions and guarded exits need the installed receiver at entry.

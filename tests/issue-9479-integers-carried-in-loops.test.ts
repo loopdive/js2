@@ -165,7 +165,12 @@ describe("#9479 integers that a loop carries", { timeout: 240_000 }, () => {
   };
 
   it("keeps the counters in i32 and the carry in i64", () => {
-    const copy = copyIn(callOf(CALLS["limbs that are full"]!, 0));
+    // Two calls that differ, as the arguments that all calls share are constants (#10912).
+    const calls = callOf(CALLS["limbs that are full"]!, 0).replace(
+      "return ",
+      "c += a.am(1, 77777, w, 1, 5, 4); return ",
+    );
+    const copy = copyIn(calls);
     expect(copy).toMatch(/i32 = loop\.param name=i#turn/);
     expect(copy).toMatch(/i32 = loop\.param name=j#turn/);
     expect(copy).toMatch(/i64 = slot\.read \$c#turn/);

@@ -45,6 +45,7 @@ import { comparedNumbers, testedConversion } from "./index-variables.js";
 import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { midpointOf, rangeBetweenEnds } from "./midpoints.js";
 import { numberChoiceOf } from "./number-choices.js";
 import { isQuotient, roundedQuotientOf, signedRemainderOf } from "./integer-divisions.js";
 import { computeSlotSsa, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
@@ -110,7 +111,8 @@ export interface ProgramPlaces {
 export class IntegerRanges {
   readonly defs: Definitions;
   private readonly parameters: ReadonlyMap<IrValueId, number>;
-  private readonly reaching: SlotSsa["reaching"];
+  /** Behind the tests in front of each read. */
+  readonly reaching: SlotSsa["reaching"];
   private readonly checked: CheckedMagnitudes;
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values: (Found | undefined)[];
@@ -334,6 +336,8 @@ export class IntegerRanges {
     if (zerosAreAlike && signedRemainderOf(value, defs) !== undefined) return left;
     const cutQuotient = this.rangeOfCutQuotient(value);
     if (cutQuotient) return cutQuotient;
+    const betweenEnds = this.rangeOfMidpoint(value);
+    if (betweenEnds) return betweenEnds;
     return (
       binaryRange(
         defs.get(value) as IrInstrBinary,
@@ -342,6 +346,12 @@ export class IntegerRanges {
         zerosAreAlike,
       ) ?? null
     );
+  }
+
+  private rangeOfMidpoint(value: IrValueId): IntegerRange | undefined {
+    const ends = midpointOf(value, this.defs, this.reaching);
+    const [low, high] = [ends && this.rangeOf(ends.low), ends && this.rangeOf(ends.high)];
+    return low && high && rangeBetweenEnds(low, high);
   }
 
   /**
