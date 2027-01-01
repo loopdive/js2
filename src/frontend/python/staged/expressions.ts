@@ -7,6 +7,7 @@ import { integer } from "./wide-integers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeIfAny, attributeOf } from "./attributes.js";
+import { builtinValue } from "./builtin-namespace.js";
 import { exact } from "./arithmetic.js";
 import { chosen } from "./branches.js";
 import { comprehended } from "./comprehensions.js";
@@ -76,7 +77,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   str: (_, __, { value }) => str(value),
   name: (run, scope, at) => {
     if (at instanceof Captured) return at.value;
-    if (at.name === "super" && scope.method && !scope.find("super", at))
+    const local = scope.find(at.name, at);
+    if (local) return local;
+    const value = builtinValue(run, at.name, at, scope.module.builtinDict);
+    if (at.name === "super" && scope.method && value === run.builtins.get("super"))
       return {
         kind: "builtin",
         name: "super",
@@ -85,14 +89,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
             ? run.call(run.builtins.get("super")!, args, site)
             : superOf(scope, site),
       };
-    return (
-      scope.find(at.name, at) ??
-      (scope.module.builtinDict?.cells ?? run.builtins).get(at.name) ??
-      (!scope.module.builtinDict && isPythonBuiltin(at.name)
-        ? refuse(`'${at.name}' is not supported here`, at)
-        : undefined) ??
-      raise("NameError", `name '${at.name}' is not defined`, at)
-    );
+    if (value) return value;
+    if (!scope.module.builtinDict && isPythonBuiltin(at.name) && !run.builtins.has(at.name))
+      return refuse(`'${at.name}' is not supported here`, at);
+    return raise("NameError", `name '${at.name}' is not defined`, at);
   },
   tuple: (run, scope, { elements }) => tuple(valuesOf(run, scope, elements)),
   list: (run, scope, { elements }) => new ListObject(valuesOf(run, scope, elements)),
@@ -322,7 +322,11 @@ export function evaluate(run: Evaluator, scope: Scope, expression: Expression, d
   const value = (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression, discard);
   if (
     run.candidates &&
-    (value.kind === "list" || value.kind === "dict" || value.kind === "instance" || value.kind === "set")
+    (value.kind === "list" ||
+      value.kind === "dict" ||
+      value.kind === "instance" ||
+      value.kind === "set" ||
+      value.kind === "slice")
   )
     run.candidates.add(value);
   if (run.operands) {

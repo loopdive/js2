@@ -70,8 +70,9 @@ export function checked(output, native, expected) {
   assert(row.times.every((t) => Number.isFinite(t) && (expected === "OK🌐" ? t >= 0 : t > 0)));
   const rss = native ? row.peakKiB : row.endKiB;
   assert(Number.isSafeInteger(rss) && rss > 0);
-  const sum = row.times.reduce((a, b) => a + b, 0);
-  return { ...row, firstMs: row.times[0], warmMs: row.times.slice(4).reduce((a, b) => a + b, 0) / 8, totalMs: sum };
+  const sum = (start) => row.times.slice(start).reduce((a, b) => a + b, 0);
+  const mean = (start) => sum(start) / (calls - start);
+  return { ...row, firstMs: row.times[0], warmMs: mean(4), lateMs: mean(8), totalMs: sum(0) };
 }
 
 function sample([exe, ...args], native, expected) {
@@ -109,13 +110,12 @@ export function summary(groups, keys) {
   return Object.fromEntries(
     keys.map((key) => {
       const values = groups.map((group) => group[key]);
-      const metrics = ["firstMs", "warmMs", "processMs", "residualMs"];
+      const metrics = ["firstMs", "warmMs", "lateMs", "processMs", "residualMs"];
       for (const field of ["init", "peakKiB", "endKiB"]) if (values[0][field] !== undefined) metrics.push(field);
       const result = Object.fromEntries(metrics.map((m) => [m, median(values.map((v) => v[m]))]));
-      const vs = Object.fromEntries(
-        keys.map((base) => [base, median(groups.map((g) => g[base].warmMs / g[key].warmMs))]),
-      );
-      return [key, { ...result, vs }];
+      const paired = (field) =>
+        Object.fromEntries(keys.map((base) => [base, median(groups.map((g) => g[base][field] / g[key][field]))]));
+      return [key, { ...result, vs: paired("warmMs"), vsLate: paired("lateMs") }];
     }),
   );
 }
@@ -200,8 +200,13 @@ export function requireMatchingBuilds(builds) {
   const pins = builds.map((b) => b.training?.fixedRankSha256).filter((pin) => pin !== undefined);
   assert(new Set(pins).size <= 1, "cannot compare different fixed field rankings");
   const first = builds[0];
+  const graph = first.graph;
+  assert(Number.isSafeInteger(graph?.bytes) && graph.bytes > 0, "missing or invalid graph size");
+  assert.match(graph.sha256, /^[a-f0-9]{64}$/, "missing or invalid graph digest");
   for (const build of builds) {
     assert.equal(build.fixture, false);
+    assert.deepEqual(build.graph, graph, "resolved worker inputs differ");
+    if (build.training) assert.deepEqual(build.training.graph, graph, "field training graph differs");
     assert.deepEqual(build.options, first.options);
     assert.deepEqual(build.native.tool, first.native.tool);
     assert.equal(build.native.system, first.native.system);

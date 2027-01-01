@@ -1293,6 +1293,7 @@ export function requireCompletedNativeRuntimeSlots(
       : undefined;
   const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
   const dynamic = number?.dynamicValues;
+  const truth = dynamic?.toBoolean && tx.physicalIndex(dynamic.toBoolean);
   const predicates = [dynamic?.isUndefined, dynamic?.isString, k?.booleans.isBoolean].filter(
     (p): p is FunctionReservation => p !== undefined,
   );
@@ -1360,13 +1361,13 @@ export function requireCompletedNativeRuntimeSlots(
               },
             }),
           ...(values &&
-            number?.dynamicValues?.toBoolean && {
+            truth !== undefined && {
               fieldTest: {
-                truth: tx.physicalIndex(number.dynamicValues.toBoolean),
+                truth,
                 boolean: values.types.boxedBoolean.typeIndex,
-                undefinedTest: number.dynamicValues.isUndefined && tx.physicalIndex(number.dynamicValues.isUndefined),
+                undefinedTest: dynamic?.isUndefined && tx.physicalIndex(dynamic.isUndefined),
                 isNumber: tx.physicalIndex(values.functions.isNumber),
-                ...(number.booleanBoxes?.mode === "interned" && {
+                ...(number?.booleanBoxes?.mode === "interned" && {
                   falseGlobal: tx.physicalIndex(number.booleanBoxes.globals[1]),
                 }),
               },
@@ -1431,6 +1432,7 @@ export function requireCompletedNativeRuntimeSlots(
           }),
         isNumber: tx.physicalIndex(values.functions.isNumber),
         boxNumber: tx.physicalIndex(values.functions.boxNumber),
+        toBoolean: truth,
         unboxNumber: tx.physicalIndex(values.functions.unboxNumber),
         boxedNumber: values.types.boxedNumber.typeIndex,
         codeUnitAt: intrinsicIndex("js.object.string-char-code-at"),

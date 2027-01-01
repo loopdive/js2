@@ -22,7 +22,7 @@ import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
 import { irVecOperationSymbol } from "../core/vector-runtime.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
-import { type ArrayElements, clearElements, setElement } from "./proven-array-elements.js";
+import { type ArrayElements, blankContent, clearElements, setElement, storeElement } from "./proven-array-elements.js";
 import {
   type ElementKey,
   indexBelow,
@@ -210,12 +210,12 @@ export class GrowingArray extends ProvenArray {
     this.builder.emitVecSet(this.vector, index, this.elements.stored(content), IN_BOUNDS);
   }
 
-  /** The same for any index below `VECTOR_LIMIT`. */
-  protected put(index: IrValueId, content: IrValueId): void {
-    setElement(this.builder, this.elements, this.vector, index, content);
+  /** The same for any index below `VECTOR_LIMIT`, or for the one behind the last. */
+  protected put(index: IrValueId, content: IrValueId, isNext = false): void {
+    (isNext ? storeElement : setElement)(this.builder, this.elements, this.vector, index, content);
   }
 
-  /** Makes holes of the elements from `start` to `end`, the length of the vector. */
+  /** Empties the elements from `start` to `end`, the length of the vector. */
   protected clear(start: IrValueId, end: IrValueId): void {
     clearElements(this.builder, this.elements, this.vector, start, end);
   }
@@ -304,7 +304,7 @@ export class GrowingArray extends ProvenArray {
     };
     const quickly = () => {
       const after = (index: number) => builder.emitBinary("i32.add", length, word(builder, index), I32);
-      contents.forEach((content, index) => this.put(index ? after(index) : length, content));
+      contents.forEach((content, index) => this.put(index ? after(index) : length, content, true));
       return builder.emitUnary("f64.convert_i32_s", after(count), F64);
     };
     const isFull = builder.emitBinary("i32.ge_u", length, word(builder, VECTOR_LIMIT - count + 1), I32);
@@ -327,7 +327,7 @@ export class GrowingArray extends ProvenArray {
     const quickly = () => {
       const last = builder.emitBinary("i32.sub", builder.emitVecLenI32(this.vector), word(builder, 1), I32);
       const content = this.get(last);
-      this.set(last, elements.hole());
+      this.set(last, blankContent(elements));
       builder.emitVecSetLength(this.vector, last);
       return content;
     };
