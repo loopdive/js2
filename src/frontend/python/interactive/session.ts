@@ -2,7 +2,7 @@
 /** Python at a prompt: each command runs at once, and what it leaves is there for the next one. */
 import { PythonCompileError, PythonSyntaxError } from "../diagnostics.js";
 import { parsePython } from "../parser.js";
-import { raise, Raised } from "../staged/errors.js";
+import { Raised } from "../staged/errors.js";
 import { type Evaluator, isStackOverflow } from "../staged/evaluator.js";
 import { type Evaluation, evaluation, type FindModule, START } from "../staged/program.js";
 import type { FileScope } from "../staged/scope.js";
@@ -46,9 +46,8 @@ export interface Outcome {
 /** Python's own limit. */
 const MAX_DEPTH = 1000;
 
-/** What ends a program or a command from outside; a compiled program has neither. */
+/** What ends a session; a compiled program has none of it. */
 const ENDING = `
-class KeyboardInterrupt(BaseException): pass
 class SystemExit(BaseException): pass
 def exit(code=None):
     raise SystemExit(code)
@@ -95,7 +94,7 @@ export class PythonSession {
         proceed: (at) => {
           if (!isInterrupted()) return;
           this.hasToStop = false;
-          raise("KeyboardInterrupt", "", at);
+          throw new Raised("KeyboardInterrupt", "", at, undefined, []);
         },
       },
     });

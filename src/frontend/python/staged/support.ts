@@ -5,6 +5,7 @@ import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
 import { resolveAddress } from "./standard/resolver.js";
 import { SRE_CALLS } from "./standard/sre.js";
+import { sreMatch, sreParts } from "./standard/sre-parts.js";
 import { opcodeTest, opcodeEffect, opcodeExecutor } from "./standard/opcode.js";
 import { suspensionType, machineOf } from "./suspension.js";
 import { dereference, refsTo, weakReference } from "./weak-references.js";
@@ -17,6 +18,7 @@ import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { libraryCode } from "../library.js";
 import { elementOf, readExpression } from "./lists.js";
+import { supportsMethod } from "./standard/typing.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
@@ -138,6 +140,8 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
     resolve_address: resolveAddress,
     ...SRE_CALLS,
+    sre_match: sreMatch,
+    sre_parts: (args, at) => sreParts(run(), args, at),
     opcode_test: (args, at) => opcodeTest(run(), args, at),
     opcode_effect: (args, at) => opcodeEffect(run(), args, at),
     opcode_executor: (args, at) => opcodeExecutor(run(), args, at),
@@ -205,6 +209,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
       if (value?.kind !== "int") return refuse("integer enum requires an integer value", at);
       return new Instance(type, undefined, undefined, value);
     },
+    supports_method: ({ values: [type, name, obj] }, at) => bool(supportsMethod(type!, nameIn(name, at), obj)),
     typing_type: ({ values: [name] }, at) => run().intrinsicType(nameIn(name, at)),
     type_origin: ({ values: [tp] }, at) =>
       tp?.kind === "generic"
