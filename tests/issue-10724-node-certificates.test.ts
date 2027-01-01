@@ -4,8 +4,8 @@
 import * as native from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { bits, identifier, nothing, part, sequence } from "../src/stdlib/cryptography/der.js";
 import * as make from "./helpers/certificates.js";
 import { nodeBindings } from "./helpers/node-bindings.js";

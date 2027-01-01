@@ -18,7 +18,7 @@ import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { isTypeScriptName, ownSources } from "./javascript-program.js";
 import { isGuarded, isInheritedGlobal, valueSymbol } from "./name-reads.js";
-import { isBareProcess, type SystemUse } from "./system-program.js";
+import { isBareProcess, type SystemUse } from "../wasi/system-program.js";
 import { isWebgpuName, type WebgpuUse } from "./webgpu-program.js";
 
 /** What a program asks for, in words, and the first place that does. */

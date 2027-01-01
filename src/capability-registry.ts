@@ -7,7 +7,7 @@ import type { ModuleHeader, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
-import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
+import { THREAD_HOST_IMPORT } from "./wasi/contracts/thread-host.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { INTL_HOST, INTL_IMPORTS } from "./shared/contracts/direct-intl.js";

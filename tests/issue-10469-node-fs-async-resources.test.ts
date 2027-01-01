@@ -4,8 +4,8 @@ import { mkdtempSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { commands } from "./helpers/commands-with-threads.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 

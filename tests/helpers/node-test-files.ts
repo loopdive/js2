@@ -2,7 +2,7 @@
 import { fork, spawnSync } from "node:child_process";
 import { on } from "node:events";
 import { join } from "node:path";
-import type { Row } from "../../scripts/node-tests/summary.mts";
+import type { Row } from "../../scripts/node/tests/summary.mts";
 import { REPO_ROOT } from "./repo-paths.js";
 
 /** Reuse the runner's compiler in a child with room for a Node library. */

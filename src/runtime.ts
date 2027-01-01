@@ -30,7 +30,7 @@ import { splitValueBridge } from "./runtime/value-bridge.js";
 import { THROWN_VALUE_EXPORTS, wasmExceptions } from "./shared/contracts/thrown-value-abi.js";
 export { instantiateBesideLibrary, libraryBeside, linkLibrary } from "./runtime/library-link.js";
 export { linkRegExpModule } from "./runtime/regexp-link.js";
-export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
+export { buildWasiPolyfill } from "./wasi/runtime/wasi-polyfill.js";
 
 type Exports = Record<string, any>;
 

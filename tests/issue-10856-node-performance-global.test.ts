@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10856: the global `performance` with marks and measures, and its classes, as in Node. */
 import { describe, expect, it } from "vitest";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { LIBRARY_FILE } from "../src/node/contracts/node-library-files.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const PROGRAM = `

@@ -3,15 +3,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { constants, createContext, runInContext } from "node:vm";
+import { GuestLibrary, runGuest } from "./helpers/node-guest.js";
 import { afterAll, describe, expect, it } from "vitest";
-import { END, nodeLibraryScript } from "../scripts/node-lib/commonjs.mts";
-import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { startupOptions } from "../scripts/node-lib/startup-options.mts";
-import { loadTestGraph } from "../scripts/node-tests/graph.mts";
-import { NODE_SCRIPT_OPTIONS } from "../scripts/node-tests/stored-library.mts";
+import { nodeLibraryScript } from "../scripts/node/lib/commonjs.mts";
+import { startupOptions } from "../scripts/node/lib/startup-options.mts";
+import { loadTestGraph } from "../scripts/node/tests/graph.mts";
+import { NODE_SCRIPT_OPTIONS } from "../scripts/node/tests/stored-library.mts";
 import { decodeLibrary } from "../src/compiler/program-library.js";
-import { FILES, MODULE_IDS, STAND_INS } from "../src/node-library/generated/node-files.js";
 import { createRandomHost } from "../src/runtime/random-host.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
@@ -19,17 +17,7 @@ import { storedLibrary } from "./helpers/stored-library.js";
 const root = mkdtempSync(join(tmpdir(), "js2-startup-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// Use the checked-in library sources with the CommonJS loader from scripts/.
-class Library extends NodeLibrary {
-  override ids(): string[] {
-    return [...MODULE_IDS];
-  }
-
-  protected override text(id: string, standIn: boolean): string | undefined {
-    return (standIn ? STAND_INS : FILES)[id];
-  }
-}
-const library = new Library(root);
+const library = new GuestLibrary(root);
 
 function graph(flags: string, body: string) {
   const file = join(root, "main.js");
@@ -37,22 +25,10 @@ function graph(flags: string, body: string) {
   return loadTestGraph(file, root, library);
 }
 
-/** Run a fresh instance, keeping the program's output and the default warning handler's output separate. */
 function run(...scripts: string[]) {
-  const log: string[] = [];
-  const warnings: string[] = [];
-  const context = createContext(constants.DONT_CONTEXTIFY);
-  Object.assign(context, {
-    console: { log: (line: string) => log.push(line), error: (line: string) => warnings.push(line) },
-    __js2wasm_has_slot: () => false,
-    __js2wasm_slot() {},
-    __js2wasm_async_context() {},
-    __js2wasm_track_rejections() {},
-    __js2wasm_run_jobs() {},
-  });
-  for (const script of scripts) runInContext(script, context);
-  expect(log.at(-1)).toBe(END + "null");
-  return { log: log.slice(0, -1), warnings };
+  const { log, warnings, reason } = runGuest(...scripts);
+  expect(reason).toBeNull();
+  return { log, warnings };
 }
 
 function whole(flags: string, body: string) {

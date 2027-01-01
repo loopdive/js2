@@ -8,7 +8,7 @@ import {
   __js2b_load_word,
   __js2b_store_bytes,
   __js2b_store_word,
-} from "../system/memory.js";
+} from "../../wasi/stdlib/system/memory.js";
 
 /** The compiler puts the host's function in place of calls of this (`system-calls.ts`). */
 export function __js2b_webgpu(operation: number, _address: number, _length: number): number {

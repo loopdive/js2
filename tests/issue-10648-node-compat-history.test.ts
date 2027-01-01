@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
-import { measurement, history } from "../scripts/node-compat-history.mjs";
+import { measurement, history } from "../scripts/node/compat-history.mjs";
 
 const source = (file: string) => readFileSync(new URL("../website/" + file, import.meta.url), "utf8");
 const records = JSON.parse(source("public/node-compatibility/history.json"));

@@ -5,8 +5,8 @@
 import { constants, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { SHIPPED_LIBRARY, WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { SHIPPED_LIBRARY, WASI_LIBRARY } from "../src/node/library/shipped-library.js";
 import { nodeBindings, UVException } from "./helpers/node-bindings.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 

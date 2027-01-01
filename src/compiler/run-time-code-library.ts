@@ -2,7 +2,7 @@
 /** (#10218) The library that gives texts to QuickJS, and brings the engine into a program that has it. */
 import { globalNamesIn, holdsTextRunner, runTimeTextIn } from "../ir/eval/run-time-text.js";
 import { RUN_IN_FUNCTION, RUN_TEXTS } from "../shared/contracts/engine-abi.js";
-import { filesOfProgram } from "../shared/contracts/node-library-files.js";
+import { filesOfProgram } from "../node/contracts/node-library-files.js";
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { GUEST, RUN_TIME_CODE, RUN_TIME_CODE_REFUSED } from "../stdlib/generated/run-time-code-library.js";
 import type { ts } from "../ts-api.js";

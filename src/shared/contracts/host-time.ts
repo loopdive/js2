@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8920) The questions about time a program asks its environment. A closed program answers them itself, without a clock;
- * what makes a program for a host with one (`src/runtime/platform/wasi`) finds the functions by these names and gives
+ * what makes a program for a host with one (`src/wasi/platform`) finds the functions by these names and gives
  * them the host's answer.
  */
 /** `() -> f64`: the time value of now (§21.4.1.3). Without a clock it starts at the epoch, and passes with each question. */
