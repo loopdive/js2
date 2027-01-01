@@ -4,7 +4,7 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { adapted, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
+import { adapted, armsOf, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
 import { isOptionalValue, isOptional, NONE, unboxed, withoutNothing } from "./optionals.js";
 import { numberConstant, textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
@@ -60,6 +60,12 @@ export interface PythonValue {
 
 export type ListValue = PythonValue & { readonly type: ListType };
 
+export interface Block {
+  readonly label: IrLabelId;
+  /** What was bound at each `leave`. */
+  readonly leaves: Bound[];
+}
+
 export interface Loop {
   readonly continueLabel: IrLabelId;
   readonly breakLabel: IrLabelId;
@@ -102,6 +108,8 @@ export interface Lowering {
 export class PythonBody {
   bound: Bound = Known.NOTHING;
   readonly loops: Loop[] = [];
+  /** The blocks around the code here, by their names. */
+  readonly blocks = new Map<string, Block>();
   readonly moduleCalls: ModuleCall[] = [];
   /** The slot with the exception of each `except` around this place; undefined for a `finally`. */
   readonly handled: (number | undefined)[] = [];
@@ -279,6 +287,8 @@ export class PythonBody {
     const constant = this.constants.get(name);
     if (constant?.kind === "number") return intConstant(this, constant.value);
     if (constant) refuse(`'${name}' is None or a function here, which is no value`, at);
+    if (!place && this.module.isOwnFunction(name))
+      refuse(`the class or function '${name}' is not supported as a value here`, at);
     if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);
@@ -353,10 +363,14 @@ export class PythonBody {
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
 
-  /** The instance that `__init__` works on, where `object` names it. */
-  unfinished(object: Expression): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
+  /** The instance that `__init__` works on, where `object` names it and `member` is a field. */
+  unfinished(
+    object: Expression,
+    member: string,
+  ): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
     const { initialization } = this;
     if (object.kind !== "name" || object.name !== initialization?.self) return undefined;
+    if (initialization.type.isProperty(member)) return undefined;
     return { initialization, self: this.valueOf(object.name, object) };
   }
 
@@ -414,7 +428,23 @@ export class PythonBody {
   /** From here on, `facts` about variables hold (`narrowing.ts`). Control does not get to where no type is left. */
   learn(facts: readonly Fact[]): void {
     this.bound = this.bound?.learning(facts);
-    if (facts.some(({ name }) => !this.possibleTypes(name).length && !this.canBeNone(name))) this.bound = undefined;
+    if (facts.some(({ name }) => this.isExhausted(name) && !this.canBeNone(name))) this.bound = undefined;
+  }
+
+  /** Whether the variable `name` can have no value here but None: none of its types, or no member of its enum. */
+  private isExhausted(name: string): boolean {
+    const type = this.typeOf(name);
+    if (!type) return false;
+    return armsOf(type).every((arm) => {
+      const { members = [] } = (isInstance(arm) && arm.definition.enumeration) || {};
+      const isNoMember = members.length > 0 && members.every((each) => this.bound?.excludes(name, each));
+      return isNoMember || this.bound?.excludes(name, keyOf(arm));
+    });
+  }
+
+  /** Whether control only gets here if a variable with the type of a class is None. */
+  get isOnlyForNone(): boolean {
+    return this.bound?.names().some((name) => isInstance(this.typeOf(name)!) && this.isExhausted(name)) ?? false;
   }
 
   /** Forget what the code has found out about variables that it can change before it comes back here. */
@@ -479,7 +509,7 @@ export class PythonBody {
 
   private canBeNone(name: string): boolean {
     const type = this.typeOf(name);
-    return type !== undefined && isOptional(type) && !this.bound?.excludes(name, NONE);
+    return type !== undefined && (isOptional(type) || isInstance(type)) && !this.bound?.excludes(name, NONE);
   }
 
   /** The types that the value of the variable `name` can have here if it is not None. */

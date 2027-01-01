@@ -10,7 +10,12 @@ import {
   requiredPreparedUnsupportedCode,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { UNSUPPORTED_PREFIX } from "../src/ir/control-flow/unsupported-throws.js";
+import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { owningRefusals } from "../src/ir/control-flow/abort-bodies.js";
+import { UNSUPPORTED_PREFIX, UnsupportedThrows } from "../src/ir/control-flow/unsupported-throws.js";
+import { makeUnitSynthetic } from "../src/ir/modules/module-init.js";
+import { demoteToLegacy } from "../src/shared/contracts/ir-preparation-errors.js";
+import { ts } from "../src/ts-api.js";
 import { captureNativeStdout } from "../scripts/test262-native-drain.mjs";
 import { isWasmTrap } from "../scripts/lib/wasm-exn-render.mjs";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
@@ -162,6 +167,18 @@ try { f("a"); } catch (e) { console.log(e instanceof Error, e.message); }`);
       expect(result.success).toBe(false);
     },
   );
+
+  it("(#10860) a refusal raised at a function the lowering makes anew is the unit's, not each of theirs", () => {
+    const source = ts.createSourceFile("test.js", "class A {}", ts.ScriptTarget.Latest, true);
+    let tries = 0;
+    const lower = () => {
+      if (++tries > 3) throw new Error("no end");
+      owningRefusals(makeUnitSynthetic("made", []), () => demoteToLegacy("body-shape-rejected", "always"));
+    };
+    const refused = new UnsupportedThrows();
+    expect(() => refused.lower(new AllocSiteRegistry(), source.statements[0], lower)).toThrow(/always/);
+    expect(refused.unsupported()).toMatchObject([{ kind: "code", line: 1, column: 1, reason: "always" }]);
+  });
 
   it(
     "without the option the function is an abort body, and there is no such report",

@@ -12,7 +12,7 @@ import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { buildExecutable, linkFlags, runClang } from "../../src/native/build-executable.ts";
 import { madeFor, nativeLevel, selectClang } from "../../src/native/clang.ts";
 
-import { checkpointInputs, readCheckpoint, saveCheckpoint } from "./checkpoint.mjs";
+import { checkpointInputs, readCheckpoint, saveCheckpoint, workerInput } from "./checkpoint.mjs";
 
 const entry = "__npmCompatStandaloneBenchmark";
 const signature = [{ name: entry, arity: 2 }];
@@ -171,11 +171,15 @@ export async function compileModule(dir, expected, fixture, fieldOrderProfile, c
   const graphMs = performance.now() - start;
   const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
   const inputs = ranking ? undefined : checkpointInputs(checkpoint, program, settings, expected, tool);
+  // Static builds already fingerprint the unranked input for the checkpoint.
+  const graph = fieldOrderProfile ? workerInput(program, options) : inputs.worker;
+  const training = checkpoint?.training;
+  if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
   const from = checkpoint?.resume;
   const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
   const profile = await checkWasm(binary, expected, ranking);
   writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
-  const metrics = { options, ...timings, graphFiles: Object.keys(program.files).length };
+  const metrics = { options, graph, ...timings, graphFiles: Object.keys(program.files).length };
   if (ranking) return { ...metrics, profile };
   checkpoint.assertCurrent();
   const raw = saveCheckpoint(dir, inputs, binary, timings);

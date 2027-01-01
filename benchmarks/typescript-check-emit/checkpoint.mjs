@@ -11,12 +11,16 @@ export function fingerprint(data) {
 
 // Hash the same wire format as compileInOwnProcess, including resolutions,
 // guest files and field-order options. No program text goes into the manifest.
+export function workerInput(program, options) {
+  return fingerprint(serialize({ program, options }));
+}
+
 export function checkpointInputs({ identity, training }, program, options, expected, tool) {
   return {
     schema: 1,
     identity,
     training: training ?? null,
-    worker: fingerprint(serialize({ program, options })),
+    worker: workerInput(program, options),
     answer: fingerprint(Buffer.from(expected, "utf16le")),
     tool,
   };

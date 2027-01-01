@@ -486,3 +486,21 @@ it("checks values used in lowering but rebinds duplicated untouched references i
   build(0, 3);
   expect(calls).toBe(4);
 });
+
+it("distinguishes method slot plans for otherwise identical images", () => {
+  let runs = 0;
+  function build(n: number, arity: number) {
+    const program = record(n);
+    program.invocationContext = {
+      globals: [1, 2, 3],
+      constructRecord: [],
+      adapters: [0],
+      sourceMethods: { undefinedGlobal: 0, dispatchers: [{ handle: 0, arity }], targets: [] },
+    };
+    codeForImage(program, [], 0, 128, () => ({ funcOrdinalToPosition: [++runs] }));
+  }
+  for (const n of [1, 2, 3, 4]) build(n, 1);
+  expect(runs).toBe(3);
+  build(5, 2);
+  expect(runs).toBe(4);
+});

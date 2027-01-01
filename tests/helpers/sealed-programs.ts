@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
+import { holdsInstances } from "../../src/ir/analysis/object-flow/array-forms.js";
 import { constructionOf } from "../../src/ir/classes/constructed-instances.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
@@ -31,6 +32,7 @@ const structs = {
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
+  holdsInstances: false,
   /** (#10795) The functions whose function object never runs, by what they are assigned to or their names. */
   idle: [] as string[],
 };
@@ -72,6 +74,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
     return { ...real, ...others, constructions, bodies };
   }
   const views = [real, ...real.bodies.values()];
+  structs.holdsInstances = views
+    .flatMap(({ arrays: { accesses, calls } }) => [...accesses.values(), ...calls.values()])
+    .some(({ elements }) => holdsInstances(elements));
   const calls = views.flatMap((view) => [...view.calls.keys()]);
   const [named, others] = [true, false].map((ofNames) =>
     calls.flatMap(({ expression }) => (ts.isIdentifier(expression) === ofNames ? [expression.getText()] : [])),
@@ -141,6 +146,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.accessors = [];
   structs.tests = {};
   structs.hasArrays = false;
+  structs.holdsInstances = false;
   structs.idle = [];
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
@@ -196,6 +202,8 @@ export async function answerIn(binary: Uint8Array): Promise<string> {
 export const idleObjects = (): readonly string[] => structs.idle;
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
+/** (#10837) Whether some of them hold references to structs. */
+export const hadInstanceArrays = (): boolean => structs.holdsInstances;
 /** (#9395) The callees of the last program's direct calls that are no names, in order and each once. */
 export const directCalls = (): readonly string[] => structs.calls;
 /** (#9609) The functions that the last program calls directly by their names. */
