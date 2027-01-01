@@ -25,15 +25,30 @@ extern char **environ;
 
 COLD int64_t system_write_error(const char *text, size_t length) { return write(2, text, length); }
 COLD __attribute__((noreturn)) void system_exit(int status) { _exit(status); }
+#define LARGE_PAGE ((u64)2 << 20)
+/* It begins where a large page does. */
 COLD u8 *memory_range(u64 length) {
   int flags = MAP_PRIVATE | MAP_ANON;
 #ifdef MAP_NORESERVE
   flags |= MAP_NORESERVE;
 #endif
-  void *base = mmap(0, length, PROT_NONE, flags, -1, 0);
-  return base == MAP_FAILED ? NULL : base;
+  u8 *all = mmap(0, length + LARGE_PAGE, PROT_NONE, flags, -1, 0);
+  if (all == MAP_FAILED) return NULL;
+  u64 before = -(uintptr_t)all % LARGE_PAGE;
+  if (before) munmap(all, before);
+  munmap(all + before + length, LARGE_PAGE - before);
+  return all + before;
 }
 COLD int memory_open(u8 *at, u64 length) { return mprotect(at, length, PROT_READ | PROT_WRITE); }
+/* Fewer misses in the table of pages for what a program with much memory reads all over the place. Linux gives such pages
+ * only on request on most machines. Where it does not, nothing is lost. */
+COLD void memory_in_large_pages(u8 *at, u64 length) {
+#ifdef MADV_HUGEPAGE
+  madvise(at, length, MADV_HUGEPAGE);
+#else
+  (void)at, (void)length;
+#endif
+}
 /* The pages of the file are read when they are used, and copied when they are written. */
 COLD int memory_move(u8 *to, const u8 *from, u64 length) {
 #if defined(__linux__)
