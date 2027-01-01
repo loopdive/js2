@@ -63,3 +63,15 @@ into the job.
 
 The page's own check, `tests/dogfood/jsdom-harness.mjs`, run on a box of 16 GB with 4 cores: "compiled + valid + workload
 matched native Node", 35 minutes, 13.0 GB in all. Before the settings for `malloc` the system ended it for its memory.
+
+## Landing review
+
+The selector on `1b21b9d046` missed quoted keys and bracket assignments that main `f66db30f0b` handled. It now
+matches writes and reads by property key, including bracket reads across files. A string constant gives the key
+within its scope. A write whose key remains unknown can reach any member read. Following a parameter also checks
+the members its binding pattern takes.
+
+For eight ways to store the console, two spellings of the read and a renamed import, `joinNodeModules` made the
+right choice in 25 of 34 cases on main, 20 on the first revision tested and all 34 after this fix. All 17 calls to
+`count` get Node's console and all 17 calls to `log` keep js2's. Joining the 652 JavaScript files under
+`jsdom@30.0.1/lib` gave the same 657 files and module resolutions before and after the fix.

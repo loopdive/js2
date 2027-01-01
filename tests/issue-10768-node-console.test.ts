@@ -60,6 +60,37 @@ describe("the choice of the console", () => {
     joinNodeModules({ files: { [name]: text, "b.js": "console.log(1);" } }, { provided: () => undefined }).files;
 
   it.each([
+    "const keep = { console };",
+    "const keep = { console: console };",
+    'const keep = { "console": console };',
+    'const keep = { ["console"]: console };',
+    'const keep = {}; keep["console"] = console;',
+    "const keep = {}; keep.console = console;",
+    'const k = "console"; const keep = {}; keep[k] = console;',
+    'const k = "console"; const keep = { [k]: console };',
+  ])("follows a stored console in %s", (store) => {
+    for (const read of ["keep.console", 'keep["console"]']) {
+      expect(isNodes(`${store} ${read}.count();`)).toBe(true);
+      expect(isNodes(`${store} ${read}.log(1);`)).toBe(false);
+    }
+  });
+
+  it("follows a stored console through a renamed import", () => {
+    const files = {
+      "a.ts": 'export const holder = { "logger": console };',
+      "b.ts": 'import { holder as renamed } from "./a.js"; renamed["logger"].count();',
+    };
+    expect(LIBRARY_FILE in joinNodeModules({ files }, { provided: () => undefined }).files).toBe(true);
+  });
+
+  it("uses a constant key only in its declaring scope", () => {
+    const stored = 'const k = "console"; const keep = { [k]: console };';
+    expect(isNodes(`${stored} keep[k].count();`)).toBe(true);
+    expect(isNodes(`${stored} keep[k].log(1); obj.unrelated.count();`)).toBe(false);
+    expect(isNodes(`${stored} function put(k) { keep[k] = console; keep.logger.count(); } put("logger");`)).toBe(true);
+  });
+
+  it.each([
     "console.table([]);",
     "globalThis.console.table([]);",
     "const { console: c } = globalThis; c.table([]);",
@@ -69,6 +100,7 @@ describe("the choice of the console", () => {
     "class Logger { out = console; open() { this.out.group(); } }",
     "const keep = { console }; export const has = () => !!keep.console.profile;",
     'import { Console } from "node:console";',
+    "function forward({ count }) { count(); } forward(console);",
     "function forwardTo(anyConsole) { return Object.keys(anyConsole); } forwardTo(console);",
     "console.log(Object.entries(globalThis.console).length);",
     "const print = (console) => { for (const name in console) name; }; print(console);",
