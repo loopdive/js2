@@ -39,7 +39,7 @@ import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import { libraryBrings } from "../realm-library/program-parts.js";
+import { isOnProvenLibrary, libraryBringsConsole } from "../realm-library/program-parts.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { unitAround, unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, type SharedBody, unreachedBody } from "./sealed-calls.js";
@@ -127,13 +127,16 @@ type WholeProgramInput = Pick<
   "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
 >;
 
-/** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
+/**
+ * `sourceFiles` as one program for the object flow; undefined for a library (#8635), and for a program on one that may
+ * have changed the built-ins.
+ */
 export function wholeProgram(
   sourceFiles: readonly ts.SourceFile[],
   { entrySource, entrySourceGoal, libraryRole, guardsKeys, prefer }: WholeProgramInput,
 ): WholeProgram | undefined {
   const entry = entrySource ?? ownSources(sourceFiles)[0];
-  if (libraryRole || !entry) return undefined;
+  if (!entry || (libraryRole && !isOnProvenLibrary(entry))) return undefined;
   const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
   return { sourceFiles, entry, isScript, guardsKeys, prefer };
 }
@@ -141,8 +144,8 @@ export function wholeProgram(
 /**
  * What is known of the objects that the program's constructors make and of its arrays; empty where it has neither.
  * `sourceFiles` stand in the order in which they run. (#9165) Several are analysed together, where the imports between
- * them say all that each gets of the others. A library and a program on one (#8635) have none: the analysis would take the
- * one for all of the program.
+ * them say all that each gets of the others. A library (#8635) has none: the analysis would take it for all of
+ * the program.
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
@@ -248,7 +251,7 @@ export function prepareSealedProgram(
     place && isFunctionPlace(place) ? arrayType(place) : undefined;
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   // The realm's own console ends at an object, and the program is then compiled again with the library.
-  const showsStructs = libraryBrings(identity.moduleInitUnitIdBySourceFile.keys(), "console", "log");
+  const showsStructs = libraryBringsConsole(identity.moduleInitUnitIdBySourceFile.keys());
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, showsStructs);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();

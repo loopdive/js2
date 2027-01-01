@@ -616,7 +616,8 @@ export class BuiltIns {
     }
     const { outside } = this.machine;
     outside.touch(readBy(path, self, args), writtenBy(path, self, args));
-    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
+    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine, this))
+      this.machine.print(argumentsFrom(args, 0));
     else {
       // The console can be the library's, which runs methods and accessors of all that it prints.
       if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
