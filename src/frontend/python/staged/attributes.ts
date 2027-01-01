@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `object.name`: what an object, its class or a module holds under a name. */
+import { builtinMetadata } from "./builtin-metadata.js";
 import { classAnnotations, resolutionOrder, typeNamespace } from "./objects.js";
 import { annotationAttribute } from "./type-parameters.js";
 import { aliasAttribute, aliasType } from "./generics.js";
@@ -242,6 +243,11 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
   if (object.kind === "slice" || name === "__getitem__") {
     const slot = sequenceSlot(run, object, name);
     if (slot) return slot;
+  }
+  if (name === "__doc__" || name === "__text_signature__") {
+    const owner = metadataOwner(run, object, name);
+    const metadata = builtinMetadata(run, owner, name);
+    if (metadata) return metadata;
   }
   if (name === "__getformat__" && (object.kind === "float" || object === run.builtins.get("float"))) return floatFormat;
   if (name === "fromhex" || name === "maketrans") {
@@ -624,6 +630,19 @@ export function pythonType(run: Evaluator, object: Value): Value | undefined {
   }
 }
 
+/** Instance dictionaries and descriptors handle their own docs. Text signatures never pass to instances. */
+function metadataOwner(run: Evaluator, object: Value, name: string) {
+  if (object.kind === "builtin" || object.kind === "class") return object;
+  if (
+    name === "__text_signature__" ||
+    object.kind === "instance" ||
+    object.kind === "descriptor" ||
+    object.kind === "super"
+  )
+    return undefined;
+  return pythonType(run, object);
+}
+
 const nameOf = (object: Value): string => (object.kind === "module" ? object.name : typeName(object));
 
 /** All attributes that Python's own types have, besides those with underscores around. */
@@ -690,6 +709,14 @@ export function requirePresent(run: Evaluator, found: Value, at: Node): void {
 export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   const found = findAttribute(run, object, name, at);
   if (found) requirePresent(run, found, at);
+  if (
+    !found &&
+    name === "__text_signature__" &&
+    object.kind !== "builtin" &&
+    object.kind !== "class" &&
+    builtinMetadata(run, pythonType(run, object), name)
+  )
+    return undefined;
   if (object.kind === "builtin" && !isType(object) && (name === "__type_params__" || name === "__dict__")) return found;
   if (
     !found &&
