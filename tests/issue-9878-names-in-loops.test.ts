@@ -118,7 +118,7 @@ describe("#9878 names that a loop goes through", () => {
   it.each([
     ["the loop changes its variable", `for (var key in from) { key = key + "x"; to[key] = from[key]; }`],
     ["the names are not known", `for (const key in JSON.parse('{"a":1}')) to[key] = "text";`],
-    ["another function lists them", `for (const key of Object.values(from)) to[key.toLowerCase()] = "text";`],
+    ["another function lists them", `for (const key of Object.values(from)) to[key.slice(0)] = "text";`],
   ])("where %s, any property can be the one", (_, loop) => {
     const { typesOf } = flowOf(`var from = { a: "text" }, to = { b: 1 }; ${loop}
       export function run() { return to.b; }`);
