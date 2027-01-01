@@ -2,9 +2,9 @@
 /**
  * Native Number::toString integer fast path.
  *
- * Safe integers delegate to the radix-10 formatter. They must do so before the
- * generic Ryū path allocates its 256-code-unit scratch buffer; the scratch is
- * otherwise dead for the dominant counter/index formatting regime.
+ * Small integers delegate to the radix-10 formatter. They do so before the
+ * generic path looks for NaN and the infinities and takes its buffer, which
+ * the dominant counter/index formatting regime does not need.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -41,19 +41,19 @@ async function numberToStringWat(disabled: boolean): Promise<string> {
 }
 
 describe("native Number::toString integer fast path", () => {
-  it("returns safe integers before allocating the Ryū scratch buffer", async () => {
+  it("returns small integers before the tests of the generic path", async () => {
     const wat = await numberToStringWat(false);
     const integerCheck = wat.indexOf("f64.floor");
-    const scratchAllocation = wat.indexOf("array.new_default");
+    const notANumber = wat.indexOf("f64.ne");
     expect(integerCheck).toBeGreaterThanOrEqual(0);
-    expect(scratchAllocation).toBeGreaterThan(integerCheck);
+    expect(notANumber).toBeGreaterThan(integerCheck);
   });
 
-  it("keeps a kill switch that restores the allocation-before-check control", async () => {
+  it("keeps a kill switch that restores the order of the control", async () => {
     const wat = await numberToStringWat(true);
     const integerCheck = wat.indexOf("f64.floor");
-    const scratchAllocation = wat.indexOf("array.new_default");
-    expect(scratchAllocation).toBeGreaterThanOrEqual(0);
-    expect(integerCheck).toBeGreaterThan(scratchAllocation);
+    const notANumber = wat.indexOf("f64.ne");
+    expect(notANumber).toBeGreaterThanOrEqual(0);
+    expect(integerCheck).toBeGreaterThan(notANumber);
   });
 });
