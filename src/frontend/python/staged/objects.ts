@@ -22,6 +22,8 @@ import {
   DictObject,
   Instance,
   isSet,
+  isType,
+  ListObject,
   NONE,
   typeName,
   type Value,
@@ -87,6 +89,12 @@ export function newObject(type: ClassObject, at: Node): Instance {
   return new Instance(type);
 }
 
+function descriptorOn(self: Value, name: string): Value | undefined {
+  if (self.kind === "instance") return self.type.find(name);
+  if (self.kind === "class") return self.metaclass?.find(name);
+  return undefined;
+}
+
 const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplemented")!);
 const OF_OBJECT: Methods = {
   __lt__: unordered,
@@ -114,7 +122,7 @@ const OF_OBJECT: Methods = {
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
     const name = nameIn(attribute, at);
     if (changeSpecial(run, self!, name, value, at)) return NONE;
-    const found = self!.kind === "instance" ? self.type.find(name) : undefined;
+    const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
     if (changeDescriptor(run, found, self!, value, at)) return NONE;
     const inherited = descriptorOf(found);
@@ -131,7 +139,7 @@ const OF_OBJECT: Methods = {
   __delattr__: takes(2, (run, [self, attribute], at) => {
     const name = nameIn(attribute, at);
     if (changeSpecial(run, self!, name, undefined, at)) return NONE;
-    const found = self!.kind === "instance" ? self.type.find(name) : undefined;
+    const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, undefined, at);
     if (changeDescriptor(run, found, self!, undefined, at)) return NONE;
     const inherited = descriptorOf(found);
@@ -148,7 +156,33 @@ const OF_OBJECT: Methods = {
   }),
 };
 
+/** A Python MRO exposes builtin type objects, not their internal base records. */
+export function resolutionOrder(run: Evaluator, cls: Value, at: Node): Value[] {
+  if (cls.kind === "builtin" && isType(cls)) {
+    const base =
+      cls.name === "bool" ? "int" : cls.name === "defaultdict" || cls.name === "OrderedDict" ? "dict" : undefined;
+    return base ? [cls, run.builtins.get(base)!, run.object] : [cls, run.object];
+  }
+  if (cls.kind !== "class") return raise("TypeError", "mro() requires a type", at);
+  const order = cls.order.map((base) => base.builtin ?? base);
+  if (!order.includes(run.object)) order.push(run.object);
+  return order;
+}
+
 const OF_TYPE: Methods = {
+  mro: takes(1, (run, [cls], at) => new ListObject(resolutionOrder(run, cls!, at))),
+  __call__: takes(
+    [0, Infinity],
+    (run, [cls, ...values], at, keywords) => {
+      if (!cls) return raise("TypeError", "descriptor '__call__' of 'type' object needs an argument", at);
+      if (cls.kind === "class") return run.construct(cls, { values, keywords }, at);
+      if (cls.kind === "builtin" && isType(cls)) return run.call(cls, { values, keywords }, at);
+      return raise("TypeError", `descriptor '__call__' requires a 'type' object but received a '${typeName(cls)}'`, at);
+    },
+    "**",
+  ),
+  __setattr__: OF_OBJECT.__setattr__!,
+  __delattr__: OF_OBJECT.__delattr__!,
   __prepare__: takes([0, Infinity], () => new DictObject(), "**"),
   __new__: takes(
     [1, Infinity],

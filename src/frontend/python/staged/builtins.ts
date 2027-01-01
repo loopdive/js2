@@ -519,12 +519,12 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   dir: takes([0, 1], (run, [value], at) => {
     if (value && machineOf(value)) return suspensionDirectory(typeName(value));
     if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);
-    if (value?.kind === "module" && value.origin === "program") {
-      const hook = value.cells.get("__dir__");
-      if (hook) return run.call(run.builtins.get("sorted")!, positional(run.call(hook, positional(), at)), at);
-      return new ListObject([...value.cells.keys()].sort().map(str));
-    }
-    if (value?.kind === "class" && value.definition && !value.metaclass?.find("__dir__")) {
+    const module = value?.kind === "module" && value.origin === "program" ? value : undefined;
+    const hook = module?.cells.get("__dir__");
+    const names = hook ? run.call(hook, positional(), at) : value && run.special(value, "__dir__", [], at);
+    if (names) return run.call(run.builtins.get("sorted")!, positional(names), at);
+    if (module) return new ListObject([...module.cells.keys()].sort().map(str));
+    if (value?.kind === "class" && value.definition) {
       const names = new Set([
         "__class__",
         "__delattr__",

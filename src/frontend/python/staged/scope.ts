@@ -43,6 +43,10 @@ export class Scope {
   }
 
   private dictionary?: DictObject;
+  get locals(): Value {
+    return this.namespace;
+  }
+
   get namespace(): DictObject {
     return (this.dictionary ??= new DictObject("dict", this.cells));
   }

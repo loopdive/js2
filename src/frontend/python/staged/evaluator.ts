@@ -2,8 +2,8 @@
 /** The state of an evaluation, and the calls of what the program defines. */
 import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.js";
 import { RAISED } from "../exceptions.js";
-import type { Node, StatementOf } from "../syntax.js";
-import { attributeOf } from "./attributes.js";
+import type { ClassDefinition, Node, StatementOf } from "../syntax.js";
+import { attributeOf, metaclassMethod } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
@@ -122,6 +122,8 @@ export class Evaluator {
     }
     return type;
   }
+  /** A metaclass can copy the mapping before forwarding it to type.__new__. */
+  buildingClass?: { name: string; statement: ClassDefinition; isLibrary: boolean };
   evaluating = false;
   readonly identities = new Identities();
   readonly object = objectClass(this);
@@ -149,6 +151,7 @@ export class Evaluator {
     return value?.kind === "str" ? value : NONE;
   }
   private readonly sites: Node[] = [];
+  private readonly callbackErrors = new WeakSet<Raised>();
 
   /** A warning names the calling frame, even when warn() is imported under an alias. */
   warningSite([level, prefixes]: readonly Value[], at: Node): Value {
@@ -229,8 +232,10 @@ export class Evaluator {
         return this.call(callee.callee, { ...args, values: [callee.self, ...args.values] }, at, discard);
       case "builtin":
         return callee.call(args, at);
-      case "class":
-        return this.construct(callee, args, at);
+      case "class": {
+        const hook = callee.metaclass && metaclassMethod(this, callee, "__call__", at);
+        return hook ? this.call(hook, args, at, discard) : this.construct(callee, args, at);
+      }
       case "descriptor":
       case "instance": {
         if (callee.kind === "instance" && callee.type.find("__call__"))
@@ -262,6 +267,10 @@ export class Evaluator {
 
   /** The result of the special method `name`, if the class of `self` has it. */
   special(self: Value, name: string, values: readonly Value[], at: Node): Value | undefined {
+    if (self.kind === "class" && self.metaclass) {
+      const hook = metaclassMethod(this, self, name, at);
+      return hook && this.call(hook, { values, keywords: NO_KEYWORDS }, at);
+    }
     const method = self.kind === "instance" ? self.type.find(name) : undefined;
     return method && this.call(method, { values: [self, ...values], keywords: NO_KEYWORDS }, at);
   }
@@ -397,8 +406,11 @@ export class Evaluator {
     try {
       return run();
     } catch (error) {
-      // The library met its own limits, or values that it does not expect.
-      if (error instanceof Raised && file.isLibrary && !error.value) refuse(error.text, at);
+      // Errors from user callbacks must survive a library frame (e.g. a descriptor's getter).
+      if (error instanceof Raised && !error.value) {
+        if (!file.isLibrary && this.files.at(-2)?.isLibrary) this.callbackErrors.add(error);
+        if (file.isLibrary && !this.callbackErrors.has(error)) refuse(error.text, at);
+      }
       if (!(error instanceof PythonCompileError) || error.file) throw error;
       throw file.isLibrary ? new PythonCompileError(error.detail, at.position) : error.in(file.fileName);
     } finally {

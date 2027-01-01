@@ -204,7 +204,7 @@ export function pythonStreams(archive, linesOf) {
         extract(
           checked(files, "types.py", "8c54d3d5ffc1d1204237e6c69b25c27c7b05b483128f185eeed9ba7ef2229ac2"),
           "def new_class(",
-          "class DynamicClassAttribute",
+          "class _GeneratorWrapper:",
         ),
       ),
       source(

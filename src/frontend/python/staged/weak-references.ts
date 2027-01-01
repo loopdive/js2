@@ -16,6 +16,7 @@ export function weakReference(run: Evaluator, cls: Value, target: Value, callbac
     target.kind !== "class" &&
     target.kind !== "function" &&
     target.kind !== "method" &&
+    !(target.kind === "dict" && target.attributes) &&
     !(target.kind === "instance" && target.type.hasWeakRef)
   ) {
     if (["builtin", "iterator", "memoryview", "set", "frozenset", "dynamic", "descriptor"].includes(target.kind))
