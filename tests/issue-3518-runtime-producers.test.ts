@@ -303,7 +303,7 @@ describe("#3518 complete-program runtime producers", () => {
     expect(result.runtime.manifest.intrinsicUses).toHaveLength(0);
   });
 
-  it("keeps same-name functions and initializer uses source-qualified", () => {
+  it("keeps same-name functions source-qualified and names the first use of an intrinsic", () => {
     const units = [terminal(ENTRY, 0, true), terminal(OTHER, 0)];
     const input = program(units, units.map(math));
     const result = prepareWholeProgramRuntimeManifest({ ...input, demands: demandsFor(input) });
@@ -312,7 +312,6 @@ describe("#3518 complete-program runtime producers", () => {
     expect(result.runtime.functions).toHaveLength(2);
     expect(result.runtime.manifest.intrinsicUses.map((use) => use.location)).toEqual([
       { file: "dependency.ts", line: 12, column: 4 },
-      { file: "entry.ts", line: 12, column: 4 },
     ]);
     expect(result.runtime.manifest.providers.some((provider) => provider.feature === "math.sin")).toBe(true);
   });

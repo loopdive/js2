@@ -57,7 +57,7 @@ function collected(run: Evaluator, scope: Scope, at: Comprehension, outermost: V
   const fromNowOnLater = (): ListObject => (made ??= new ListObject(items));
 
   const inClause = (depth: number, values: Value): void => {
-    const { target, conditions } = at.clauses[depth]!;
+    const { target, conditions, iterable } = at.clauses[depth]!;
     const next = at.clauses[depth + 1];
     const element = (): void => {
       if (next) {
@@ -86,8 +86,8 @@ function collected(run: Evaluator, scope: Scope, at: Comprehension, outermost: V
     };
     if (hasLaterCount(values) || staysLoop(run, values, tryFirst)) {
       fromNowOnLater();
-      overValues(run, values, at, pass);
-    } else for (const value of valuesOf(iteratorOf(run, values, at), at)) pass(value);
+      overValues(run, values, iterable, pass);
+    } else for (const value of valuesOf(iteratorOf(run, values, iterable), iterable)) pass(value);
   };
   inClause(0, outermost);
   return made ?? new ListObject(items);
@@ -144,7 +144,7 @@ function generated(run: Evaluator, scope: Scope, at: Comprehension, outermost: V
     ["depth", int(0)],
     ["isNew", bool(true)],
   ]);
-  if (!isLater) state.set("0", iteratorOf(run, outermost, at));
+  if (!isLater) state.set("0", iteratorOf(run, outermost, at.clauses[0]!.iterable));
   const last = at.clauses.length - 1;
   const goTo = (depth: number): void => run.heap.set(state, "depth", int(depth));
   const next = (node: Node): Value | undefined => {
@@ -155,7 +155,7 @@ function generated(run: Evaluator, scope: Scope, at: Comprehension, outermost: V
     run.heap.set(state, "isNew", bool(false));
     while (depth >= 0) {
       const { target, conditions } = at.clauses[depth]!;
-      const value = (state.get(String(depth)) as IteratorObject).next(node);
+      const value = (state.get(String(depth)) as IteratorObject).next(at.clauses[depth]!.iterable);
       if (!value) {
         goTo(--depth);
         continue;

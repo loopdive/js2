@@ -30,8 +30,14 @@ const NAMED: Readonly<Record<string, readonly string[]>> = {
   splitlines: ["keepends"],
 };
 
-/** Half of a character beyond U+FFFF, which the code in Python takes for two. */
-const SEARCH = new Set([
+/** These methods index by Python characters throughout, including supplementary code points. */
+const CODE_POINTS = new Set([
+  "splitlines",
+  "partition",
+  "rpartition",
+  "strip",
+  "rstrip",
+  "lstrip",
   "translate",
   "count",
   "find",
@@ -58,7 +64,7 @@ export function textMethod(run: Evaluator, self: Scalar, name: string): Builtin 
     for (const [parameter, value] of method.parameters.map(named)) {
       if (!value || parameter === "table") continue;
       requireType(name, parameter, value, at);
-      requireWhole(value, at, SEARCH.has(name));
+      requireWhole(value, at, CODE_POINTS.has(name));
     }
     return run.call(method, { values: [self, ...values], keywords }, at);
   };
@@ -107,15 +113,12 @@ type Part = string | number;
 
 /** What the typed frontend has in `runtime-calls.ts`. */
 const PARTS: Readonly<Record<string, (...args: never[]) => Part | boolean | Scalar>> = {
-  _code_at: (text: string, place: number) => text.charCodeAt(place),
   _index_of: (text: string, part: string, start: number) => search(text, part, start),
   _last_index_of: (text: string, part: string, start: number) => search(text, part, start, true),
   _lower: (text: string) => text.toLowerCase(),
   _number_of: (text: string) => float(Number(text)),
   _with_sign: (value: number, sign: number) =>
     float(sign < 0 || Object.is(sign, -0) ? -Math.abs(value) : Math.abs(value)),
-  _part_of: (text: string, start: number, stop: number) =>
-    HALF.test(text) ? [...text].slice(start, stop).join("") : text.slice(start, stop),
   _repeat: (text: string, count: number) => text.repeat(count),
   _starts_with: (text: string, part: string, place: number) =>
     HALF.test(text) ? search(text, part, place) === place : text.startsWith(part, place),
@@ -139,7 +142,22 @@ const scalar = (part: Part | boolean | Scalar): Scalar =>
         : int(part);
 
 export function textPartsModule(): ModuleObject {
-  const calls = Object.entries(PARTS).map(([name, make]): Builtin => {
+  // A scan such as splitlines must not expand the same source once per character.
+  let previous: string | undefined, chars: string[] | undefined;
+  function characters(text: string) {
+    if (previous !== text) {
+      previous = text;
+      chars = HALF.test(text) ? [...text] : undefined;
+    }
+    return chars;
+  }
+  const parts: typeof PARTS = {
+    ...PARTS,
+    _code_at: (text: string, place: number) => characters(text)?.[place]?.codePointAt(0) ?? text.charCodeAt(place),
+    _part_of: (text: string, start: number, stop: number) =>
+      characters(text)?.slice(start, stop).join("") ?? text.slice(start, stop),
+  };
+  const calls = Object.entries(parts).map(([name, make]): Builtin => {
     const call = ({ values }: Arguments) =>
       scalar(make(...(values.map((value) => (value as { readonly value: Part }).value) as never[])));
     return { kind: "builtin", name, call };

@@ -25,7 +25,7 @@ import { callListMethod, callTupleMethod } from "./list-methods.js";
 import { elementsIn, isAnyTuple, isLongTuple, tupleFrom } from "./long-tuples.js";
 import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
-import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf } from "./instances.js";
+import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf, staticMethod } from "./instances.js";
 import { iterableCall, lowerForLibrary } from "./iteration.js";
 import { isLambda, noteUsedNow } from "./lambda-type.js";
 import { callLambda, isLambdaValue, type LambdaValue, newLambda } from "./lambdas.js";
@@ -223,7 +223,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const number = module && (libraryNumber(module.name, at.name) ?? module.floats.get(at.name));
     if (number !== undefined) return numberConstant(body, number);
     if (module) refuse(`${module.name}.${at.name} is not supported as a value`, at);
-    const own = body.unfinished(at.object);
+    const own = body.unfinished(at.object, at.name);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     const object = own?.self ?? lowerExpression(body, at.object);
     if (isDequeValue(object) && at.name === "maxlen") return askDeque(body, "_maxlen", [object], at);
@@ -613,7 +613,7 @@ function callOwn(
 ): { readonly result: PythonValue | undefined } | undefined {
   const definition = module.definition(name);
   if (definition?.kind !== "function") return undefined;
-  const given = receiver ? [receiver] : [];
+  const given = receiver && !definition.isStatic ? [receiver] : [];
   if (!module.isUntyped(name)) {
     const callee = module.function(name)!;
     return { result: body.call(callee, [...given, ...argumentsOf(body, at, name, callee, given.length)], at) };
@@ -674,6 +674,8 @@ function lowerAttributeCall(
     const own = callOwn(body, body.module, methodName(object.name, name), at);
     if (own) return own.result;
   }
+  const named = staticMethod(body, callee);
+  if (named) return callOwn(body, named.module, named.name, at)!.result;
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);

@@ -20,24 +20,34 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
 import { listRewriter, rowsBetween } from "../../../wasm/physical/packed-lists.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { type FixedReader, readFixedFirst } from "./wide-record-fixed-first.js";
 import { FIXED, type WideLayout } from "./wide-record-layout.js";
 import type { PlacedAccess, PlacedKey } from "./wide-record-places.js";
 import { fixedKeysGlobal } from "./wide-record-shapes.js";
 import { projectExpectedFields } from "./wide-record-projections.js";
 import { vacantFixed } from "./wide-record-markers.js";
+import type { ReceiverCalls } from "./wide-record-receiver-tests.js";
 import { getFixed, setFixed } from "./wide-record-values.js";
 
 const [OBJECT, VALUE] = [0, 2];
+/** (object, key, place) or (object, key, value, place) */
+const ARITY = { read: 3, write: 4 } as const;
 
-/** The access of a literal key with a place, for the key with the fixed slot `fixed`. */
+const generalAccess = (kind: PlacedAccess["kind"], withPlace: number): NeutralInstr[] => [
+  ...Array.from({ length: ARITY[kind] }, (_, i) => get(i)),
+  { op: "call", funcIdx: withPlace },
+];
+
+/** The access of a literal key with a place, for the key with the fixed slot `fixed`. `missed` runs where it misses. */
 function fixedAccess(
   d: WideLayout,
   { kind, withPlace }: PlacedAccess,
   { typeIdx }: { readonly typeIdx: number },
   fixed: number,
+  name = `__${kind}_fixed_field_${fixed}`,
+  missed = generalAccess(kind, withPlace),
 ): WasmFunction<NeutralInstr> {
-  // (object, key, place) or (object, key, value, place)
-  const arity = kind === "read" ? 3 : 4;
+  const arity = ARITY[kind];
   const guard: NeutralInstr[] = [
     get(OBJECT),
     objectIs(d.record),
@@ -51,17 +61,13 @@ function fixedAccess(
       ? [getFixed(d, fixed), tee(arity), { op: "object.is_null" }, miss, ...fieldHit(d, 2), get(arity)]
       : [tee(arity), ...vacantFixed(d, fixed), miss, ...setFixed(d, arity, fixed, get(VALUE)), n(1)];
   return {
-    name: `__${kind}_fixed_field_${fixed}`,
+    name,
     typeIdx,
     exported: false,
     locals: [
       kind === "read" ? { name: "value", type: { kind: "anyref" } } : { name: "record", type: nullableRef(d.record) },
     ],
-    body: [
-      block([...guard, ...hit, { op: "return" }]),
-      ...Array.from({ length: arity }, (_, i) => get(i)),
-      { op: "call", funcIdx: withPlace },
-    ],
+    body: [block([...guard, ...hit, { op: "return" }]), ...missed],
   };
 }
 
@@ -110,6 +116,7 @@ export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   keys: ReadonlyMap<number, PlacedKey>,
   fixed: ReadonlyMap<number, number>,
   list: number,
+  tests: ReceiverCalls,
   projection?: number,
 ): Packed<M> {
   const { code } = mod;
@@ -118,14 +125,22 @@ export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   const added: WasmFunction<NeutralInstr>[] = [];
   const known = new Map<string, number>();
   const expectedReads = new Map<number, number>();
+  const readers = new Map<number, FixedReader>();
   const accessOf = (access: PlacedAccess, slot: number): number => {
     const id = `${access.withPlace} ${slot}`;
     const index = known.get(id);
     if (index !== undefined) return index;
-    known.set(id, mod.functions.length + added.length);
-    if (access.kind === "read" && d.expected?.has(slot)) expectedReads.set(mod.functions.length + added.length, slot);
-    added.push(fixedAccess(d, access, mod.functions[access.withPlace]!, slot));
-    return mod.functions.length + added.length - 1;
+    const made = mod.functions.length + added.length;
+    known.set(id, made);
+    const type = mod.functions[access.withPlace]!;
+    added.push(fixedAccess(d, access, type, slot));
+    if (access.kind === "read") {
+      if (d.expected?.has(slot)) expectedReads.set(made, slot);
+      const first = () =>
+        fixedAccess(d, access, type, slot, `__read_fixed_field_${slot}_first`, [{ op: "object.null" }]);
+      readers.set(made, { general: access.withPlace, first });
+    }
+    return made;
   };
   const accessAt = (row: number) => accesses.find(({ withPlace }) => calls(row, withPlace));
   const rewrite = listRewriter(
@@ -144,7 +159,9 @@ export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   const globals = mod.globals.map((global, i) => (i === list ? fixedKeysGlobal(d, [...fixed.keys()]) : global));
   const result = { ...mod, globals, functions: [...functions, ...added.map((fn) => packFunction(code, fn))] };
   // A projected numeric read would skip the observation in the fixed reader.
-  return !d.countReads && projection !== undefined && expectedReads.size
-    ? { ...result, functions: projectExpectedFields(result, d, expectedReads, projection) }
-    : result;
+  const projected =
+    !d.countReads && projection !== undefined && expectedReads.size
+      ? { ...result, functions: projectExpectedFields(result, d, expectedReads, projection) }
+      : result;
+  return readFixedFirst(projected, readers, tests);
 }
