@@ -40,17 +40,14 @@ const textLength = (functions: readonly LlvmFunction[]): number =>
 export const digest = ({ body }: LlvmFunction): string => createHash("sha1").update(body).digest("base64");
 
 /** All functions of `program`, each of which gives way to another module's. */
-export const weakText = ({ functions, variables, frame }: TranslatedModule): string =>
+const weakText = ({ functions, variables, frame }: TranslatedModule): string =>
   frame([...variables.map(declareVariable), ...functions.map((fn) => defineFunction(fn, "weak hidden"))]);
 
 /** `program` with the functions that are its own. */
-export const ownText = (
-  { functions, variables, start, frame }: TranslatedModule,
-  isOwn: (fn: LlvmFunction, index: number) => boolean,
-): string =>
+const ownText = ({ functions, variables, start, frame }: TranslatedModule, own: ReadonlySet<LlvmFunction>): string =>
   frame([
     ...variables.map((variable) => defineVariable(variable, "hidden")),
-    ...functions.map((fn, index) => (isOwn(fn, index) ? defineFunction(fn, "hidden") : declareFunction(fn))),
+    ...functions.map((fn) => (own.has(fn) ? defineFunction(fn, "hidden") : declareFunction(fn))),
     ...start,
   ]);
 
@@ -75,7 +72,7 @@ export function withSharedFunctions(
     shared = writeShared(folder, { frame: frame([]), texts }, (object) => compile(weakText(program), object));
   }
   const own = new Set(differing(shared));
-  return { text: ownText(program, (fn) => own.has(fn)), linked: [shared.object, WITHOUT_UNUSED] };
+  return { text: ownText(program, own), linked: [shared.object, WITHOUT_UNUSED] };
 }
 
 const listIn = (folder: string): string => join(folder, "functions.json");
