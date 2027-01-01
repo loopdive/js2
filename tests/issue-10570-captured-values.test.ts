@@ -196,11 +196,12 @@ describe.each(["wasmgc", "linear"] as const)("%s", (backend) => {
     if (backend === "linear" && name === "typed forwarding of two exposed functions") {
       // read(k) passes its environment on to the callback (#10920). The two
       // references in it must fit next to each other without tagging either.
-      // Only k is a tagged value.
-      const body = watFunction(b.wat!, "factory__closure_2__closure_3");
+      // k is a plain number: nothing in the function is tagged.
+      const body = watFunction(b.wat!, "factory__body_0__closure_2__closure_3");
       expect(body).toContain("i32.load offset=16");
       expect(body).toContain("i32.load offset=20");
-      expect(body.match(/i64\.load offset=\d+/g)).toEqual(["i64.load offset=24"]);
+      expect(body).toContain("f64.load offset=24");
+      expect(body).not.toContain("i64.load");
     }
     if (backend === "wasmgc" && name === "two back edges share one published binding") {
       // Both leaves can capture the same cell for hub. The hub itself
