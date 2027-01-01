@@ -50,6 +50,8 @@ export interface MainModule {
 export interface CommonJsLinks {
   /** The specifiers the graph has a module for. */
   readonly linked: ReadonlySet<string>;
+  /** For a specifier that the program computes: the text that it has then, undefined where it can't have it. */
+  readonly computed?: ReadonlyMap<string, string | undefined>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
   /** This file starts in an unmodified realm before any other user module can run. */
@@ -272,7 +274,7 @@ export const strictnessOf = (source: ts.SourceFile): string =>
   hasUseStrictPrologue(source.statements) ? "" : SLOPPY_DIRECTIVE;
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, { linked, computed, main, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
   const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
@@ -287,7 +289,13 @@ function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }:
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
   const closed = names.moduleAlias === "closed" || (freshModule === true && names.moduleAlias === "fresh");
-  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts, closed) : "";
+  const byName = new Map(
+    [...loaders].flatMap(([specifier, loader]) => {
+      const name = computed?.has(specifier) ? computed.get(specifier) : specifier;
+      return name === undefined ? [] : [[name, loader] as const];
+    }),
+  );
+  const requireText = leavesRequire ? requireFunction("require", names, byName, aborts, closed) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
   return {
     prelude: strictnessOf(source) + imports.join("") + [...aborts.functions.values()].join("") + requireText,
