@@ -35,6 +35,9 @@ module.exports = {
   versions: {
     node: "24.24.0",
     amaro: undefined,
+    // Of Node's native addons, which js2 cannot load, and its engine. Packages tell a newer Node by them (webpack).
+    modules: "137",
+    v8: "13.6.233.17-node.66",
     openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
     sqlite: undefined,
   },
@@ -139,8 +142,9 @@ module.exports = {
   removeListener: firstCall("removeListener"),
   setMaxListeners: firstCall("setMaxListeners"),
   // WASI and the standalone runner can install lazy streams. Until then, Node can still query terminal capabilities.
-  stderr: { isTTY: false, columns: undefined, ...firstCalls },
-  stdout: { isTTY: false, columns: undefined, ...firstCalls },
+  // Node also looks for _write to recognize a stream.
+  stderr: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
+  stdout: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
 };
 const process = module.exports;
 
@@ -156,8 +160,8 @@ absentValues(process, [
 ]);
 // prettier-ignore
 absentValues(process.versions, [
-  "acorn", "ada", "ares", "brotli", "cldr", "llhttp", "merve", "modules", "napi", "nbytes", "ncrypto", "nghttp2",
-  "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "v8", "zlib", "zstd",
+  "acorn", "ada", "ares", "brotli", "cldr", "llhttp", "merve", "napi", "nbytes", "ncrypto", "nghttp2",
+  "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
 // `entry.js` gives a CommonJS program its `exit` and its `umask`, `printed.js` its outputs a `write`.

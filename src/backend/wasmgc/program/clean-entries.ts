@@ -19,10 +19,11 @@ const GLOBAL_WRITE = opNumber("global.set");
 export function cleanEntries<M extends Packed<PhysicalModuleStorage<NeutralInstr>>>(
   mod: M,
   slots: InvocationContextSlots,
+  writtenElsewhere: ReadonlySet<number> = new Set(),
 ): M {
   const { code } = mod;
   const state = new Set([...slots.globals, ...slots.constructRecord]);
-  const written = new Set<number>();
+  const written = new Set([...state].filter((index) => writtenElsewhere.has(index)));
   for (const fn of mod.functions)
     code.walk(fn.list, (row) => {
       if (code.op[row] === GLOBAL_WRITE && state.has(code.word(row, 0))) written.add(code.word(row, 0));

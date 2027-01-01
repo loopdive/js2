@@ -26,7 +26,8 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { atPosition } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import {
   packFunction,
   type CodeEntry,
@@ -34,7 +35,7 @@ import {
   type PackedCode,
   withChangedLists,
 } from "../../../wasm/physical/packed-code.js";
-import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { calleeIn, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalOperands, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
@@ -148,14 +149,28 @@ export interface PlacedAccess {
   };
 }
 
+/** What the value of a write shows: a small integer, a float, or the result of an operation on 32 bits. */
+type WrittenKind = "small" | "float" | "word";
+
 /** The global of a key's place, and how many accesses the program has. */
 export interface PlacedKey {
   readonly place: number;
   read: number;
   write: number;
   readonly name?: string;
-  /** Storage hint only. Even these sites may hand the record to an unknown writer. */
-  numeric?: "i32" | "f64";
+  /** The writes whose value is visibly a number. */
+  readonly numbers: Record<WrittenKind, number>;
+}
+
+/**
+ * The representation to expect of a key's values, where that helps its reads. A hint only: even these sites may hand the
+ * record to an unknown writer. A slot for any value is better where a number is a rare exception, and for words of 32
+ * bits: an integer slot cannot have all of them, and a float would be converted by each read.
+ */
+export function expectedKind({ read, write, numbers }: PlacedKey): "i32" | "f64" | undefined {
+  const { small, float, word } = numbers;
+  if (!read || word || !(small + float) || 8 * (small + float) < write) return;
+  return float ? "f64" : "i32";
 }
 
 /** Resolve each alternate once per module. Fixed fields must see both ordinary and alternate calls. */
@@ -212,12 +227,24 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       { op: "record.new", type: d.place },
     ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
-    const placed = { place, name, read: 0, write: 0 };
+    const placed = { place, name, read: 0, write: 0, numbers: { small: 0, float: 0, word: 0 } };
     keys.set(key, placed);
     return placed;
   };
   const own = new Set(accesses.flatMap(({ index, withPlace }) => [index, withPlace]));
   const isSought = code.holding((row) => accesses.some(({ index }) => calls(row, index)));
+  const calleeOf = calleeIn(mod);
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  const writtenKind = (value: number | undefined): WrittenKind | undefined => {
+    if (value === undefined) return;
+    if (code.is(value, "integer.box")) return "small";
+    const callee = calleeOf(value);
+    if (callee === undefined) return;
+    if (callee === boxNumber) return code.is(value - 1, "f64.convert_i32_s") ? "word" : "float";
+    // The box of a word that may be too large for a small integer is a helper of `number-projection.ts`.
+    const { params } = signatures[mod.functions[callee]!.typeIdx]!.definition as FuncTypeDef;
+    return params.length === 1 && params[0]!.kind === "i32" ? "word" : undefined;
+  };
   const functions = mod.functions.map((fn, index) => {
     if (own.has(index) || !isSought(fn.list)) return fn;
     const { key: literalKey, producer } = operands(fn);
@@ -237,13 +264,10 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
         const placed = placeOf(key, name);
         // The Get behind a probe counts for both.
         if (access.replacesLast) placed[access.kind]++;
-        if (access.kind === "write" && placed.numeric !== "f64") {
+        if (access.kind === "write") {
           // setKeyRows requires a one-row receiver after the value.
-          const value = producer(row - 2);
-          if (value !== undefined) {
-            if (code.is(value, "integer.box")) placed.numeric = "i32";
-            else if (boxNumber !== undefined && calls(value, boxNumber)) placed.numeric = "f64";
-          }
+          const kind = writtenKind(producer(row - 2));
+          if (kind) placed.numbers[kind]++;
         }
         if (access.replacesLast) out.pop();
         const call: NeutralInstr = { op: "call", funcIdx };

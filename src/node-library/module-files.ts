@@ -26,7 +26,8 @@ import {
   takesNamespace,
 } from "./module-statements.js";
 import { WORKER_THREADS_GLOBAL } from "../shared/contracts/thread-host.js";
-import { PROCESS } from "./module-names.js";
+import { CONSOLE, PROCESS } from "./module-names.js";
+import { withConsoleAsNeeded } from "./node-console.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
@@ -62,6 +63,7 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
   { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
+  { name: CONSOLE, id: CONSOLE, statement: `import ${CONSOLE} from` },
 ];
 
 const TIMERS = ["setImmediate", "setInterval", "setTimeout"] as const;
@@ -156,7 +158,9 @@ function nodeImports(
   const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
     const isRead = files[name]!.includes(global) && readsGlobal(source, global);
     if (!isRead && !ofGlobalObject.has(global)) return [];
-    const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
+    // `console` is one object, of which nothing can be left out.
+    const members =
+      id === CONSOLE ? "all" : member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
     if (members === undefined) return [];
     const taking = { source, id, members, whole: false, typeOnly: false };
     return [
@@ -260,8 +264,11 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     file.endsWith(".json") ? [] : [{ file, source: ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) }],
   );
   const vm = withScriptsVm(
-    sources.flatMap(({ file, source }) =>
-      nodeImports(source, file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+    withConsoleAsNeeded(
+      sources.flatMap(({ file, source }) =>
+        nodeImports(source, file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+      ),
+      Object.values(program.files),
     ),
   );
   if ("what" in vm) {
@@ -337,7 +344,8 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const alias = taken.has("global");
   if (alias) standalone("global", "globalThis.global = globalThis; export {};");
   if (fetchHttp) addUse(uses, HTTP, new Set(["request"]));
-  const http = compiled ? undefined : uses.get(HTTP);
+  // The lean server waits for connections through the system.
+  const http = isCommand && !compiled ? uses.get(HTTP) : undefined;
   const parsed = http ? sources.map(({ source }) => source) : [];
   if (http && isLeanEnough(http, uses.keys(), parsed)) {
     const hasNodesBuffer = taken.get(BUFFER)?.ofGlobalObject || !isLeanBufferEnough(uses, parsed);
