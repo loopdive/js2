@@ -213,6 +213,7 @@ import {
 import { remainderFastPathPlan } from "./analysis/remainder-fast-path.js";
 import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
+import { emitConstant } from "./classes/constant-reads.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
 import { storeFields } from "./classes/sealed-instances.js";
 import type { SealedBodyApart } from "./classes/sealed-program.js";
@@ -4080,16 +4081,10 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     const dynamicNull =
       (hint.kind === "dynamic" || (!admissible && functionObjects.onPreparedDynamicLane(cx.resolver))) &&
       cx.resolver?.dynamicCarrierIsExternref?.() === true;
-    if (dynamicNull || admissible) {
-      const ty = dynamicNull || hint.kind === "extern" ? irVal({ kind: "externref" }) : hint;
-      const value = cx.builder.emitConst({ kind: "null", ty }, ty);
-      return dynamicNull ? cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.Null)) : value;
-    }
-    // (#7106) On a lane whose dynamic carrier is externref, JS `null` is that
-    // carrier's null, exactly legacy's `ref.null.extern` (`undefined` is the
-    // distinct value `emitDynUndefined` pushes).
-    if (hint.kind === "dynamic" && cx.resolver?.dynamicCarrierIsExternref?.() === true) {
-      return cx.builder.emitConst({ kind: "null", ty: irDynamic() }, irDynamic());
+    if (dynamicNull) return emitConstant(cx.builder, null);
+    if (admissible) {
+      const ty = hint.kind === "extern" ? irVal({ kind: "externref" }) : hint;
+      return cx.builder.emitConst({ kind: "null", ty }, ty);
     }
     throw new IrUnsupportedError(
       "nullish-value-unsupported",
@@ -4137,8 +4132,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         return functionObjects.lowerTopLevelFunctionValue(read.plan, functionObjectLoweringHost(cx));
       case "module-binding": {
         const sites = cx.resolver?.sealedSites;
-        const constant = sites?.constantOf(expr);
-        if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const constant = sites?.constant(expr, cx.builder);
+        if (constant !== undefined) return constant;
         const buffer = lowerPassedBuffer(expr, numberBufferHost(cx));
         if (buffer !== undefined) return buffer;
         const binding = sites?.isInitialized(expr)
@@ -4946,10 +4941,10 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   if (argumentsLength !== undefined) return argumentsLength;
   const bufferLength = lowerNumberBufferRead(expr, numberBufferHost(cx));
   if (bufferLength !== undefined) return bufferLength;
-  const constant =
-    cx.resolver?.sealedSites?.constantOf(expr) ??
-    constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
-  if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
+  const constant = cx.resolver?.sealedSites?.constant(expr, cx.builder);
+  if (constant !== undefined) return constant;
+  const member = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
+  if (member !== undefined) return cx.builder.emitConst({ kind: "f64", value: member }, IR_F64);
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
   if (ordinary !== null) return ordinary;
   // #3000 — a private field (`this.#x`) has the mangled struct-slot key that the legacy path registers
@@ -14241,7 +14236,7 @@ function tryFoldNullCompare(
     if (plan.evaluate) lowerExpr(plan.evaluate, cx, IR_F64);
     return { result: cx.builder.emitConst({ kind: "bool", value: plan.result }, IR_BOOL) };
   }
-  const other = nullComparedOperand(expr);
+  const other = nullComparedOperand(expr, (operand) => cx.resolver?.sealedSites?.isNull(operand) === true);
   if (other === null) return null;
 
   // `null === undefined` is intercepted by the null fold before the strict

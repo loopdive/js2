@@ -29,7 +29,7 @@ import {
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type KeptProperty, keptReads } from "./kept-properties.js";
-import { type ConstantRead, constantReads } from "./constant-reads.js";
+import { type Constant, type ConstantRead, constantReads } from "./constant-reads.js";
 import { type KnownCallees, knownCallees } from "./known-callees.js";
 import { generalConstruction } from "./general-constructions.js";
 import { generalUses, mayCallBuiltIn, namesOf, spelledKey } from "./general-uses.js";
@@ -185,8 +185,8 @@ export interface SealedView {
   readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
-  /** The number that every read of the name or the property gives, where it is a constant of the program. */
-  constantOf(read: ConstantRead): number | undefined;
+  /** What every read of the name or the property gives, where it is a constant of the program. */
+  constantOf(read: ConstantRead): Constant | undefined;
   /** (#9530) Whether every use of what the private name refers to reaches a struct. */
   isFixed(name: ts.PrivateIdentifier): boolean;
   readonly callees: KnownCallees;

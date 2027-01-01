@@ -130,7 +130,11 @@ export class Evaluation {
       audit,
     );
     this.names = names(this.flow);
-    this.tested = new TestedValues(this.names.prior, (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
+    this.tested = new TestedValues(
+      this.names.prior,
+      (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name),
+      this,
+    );
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
     this.stores = new Stores(this, entry);
@@ -462,6 +466,15 @@ export class Evaluation {
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node), this.names.inherited(node));
     return builtIn ?? this.names.undeclared(symbol, node);
+  }
+
+  /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
+  onlyValue(name: ts.Identifier): ts.Expression | undefined {
+    const symbol = this.imported(symbolNamed(this.checker, name));
+    const declaration = symbol?.valueDeclaration;
+    return declaration && api.isVariableDeclaration(declaration) && this.names.hasOneValue(symbol, name)
+      ? declaration.initializer
+      : undefined;
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */

@@ -543,11 +543,15 @@ export function planNullishEquality(
   return isPrimitiveLiteral(other) ? { result: !positive } : undefined;
 }
 
-/** The operand an equality compares with a direct `null` literal (`null === null`: none to type). */
-export function nullComparedOperand(expr: ts.BinaryExpression): ts.Expression | null {
+/** The operand an equality compares with `null`: a direct literal or what `isNull` says (`null === null`: none to type). */
+export function nullComparedOperand(
+  expr: ts.BinaryExpression,
+  isNull: (operand: ts.Expression) => boolean = () => false,
+): ts.Expression | null {
   if (!isEqualityOperator(expr.operatorToken.kind)) return null;
-  const leftNull = expr.left.kind === ts.SyntaxKind.NullKeyword;
-  const rightNull = expr.right.kind === ts.SyntaxKind.NullKeyword;
+  const [leftNull, rightNull] = [expr.left, expr.right].map(
+    (operand) => operand.kind === ts.SyntaxKind.NullKeyword || isNull(operand),
+  );
   if (leftNull === rightNull) return null;
   return leftNull ? expr.right : expr.left;
 }

@@ -13,7 +13,6 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
 import { isNumber, isPrimitive, join, type Known, NONE, only, onlyHolds, withoutLeadingTexts } from "./known.js";
-import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Key } from "./objects.js";
@@ -261,12 +260,6 @@ function knownTypesOf(
     isAtTop: index.isAtTop,
     isDynamicOnlyElsewhere: index.isDynamicOnlyElsewhere,
     isInitialized: (name) => names.isInitialized(name),
-    onlyValue(name) {
-      const symbol = evaluation.imported(symbolNamed(checker, name));
-      const declaration = symbol?.valueDeclaration;
-      return declaration && api.isVariableDeclaration(declaration) && names.hasOneValue(symbol, name)
-        ? declaration.initializer
-        : undefined;
-    },
+    onlyValue: (name) => evaluation.onlyValue(name),
   };
 }

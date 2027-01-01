@@ -37,10 +37,17 @@ export class TestedValues {
    */
   hasAll = false;
 
-  /** `declarationOf`: the declaration of what a name means, where it gives the variable its only value. */
+  /**
+   * `declarationOf`: the declaration of what a name means, where it gives the variable its only value. `found`: what the
+   * flow has found so far.
+   */
   constructor(
     private readonly prior: PriorTests,
     private readonly declarationOf: (name: ts.Identifier) => ts.Declaration | undefined,
+    private readonly found: {
+      valueOf(node: ts.Expression): Known;
+      onlyValue(name: ts.Identifier): ts.Expression | undefined;
+    },
   ) {}
 
   /** What is left of `value`, all that the variable can be, where `name` reads it. `tests`: those of `typeof` (#10164). */
@@ -87,15 +94,31 @@ export class TestedValues {
     if (kind === (holds ? SyntaxKind.AmpersandAmpersandToken : SyntaxKind.BarBarToken))
       return [left, right].flatMap((each) => this.#told(each, holds, declaration));
     const other = isTested(left) ? right : isTested(right) ? left : undefined;
-    const nullish = other && EQUALITY_OPERATORS.has(kind) && nullishOf(skipOuterExpressions(other));
-    if (!nullish) return [];
+    if (!other || !EQUALITY_OPERATORS.has(kind) || !this.#nullishOf(other)) return [];
     const isLoose = kind === SyntaxKind.EqualsEqualsToken || kind === SyntaxKind.ExclamationEqualsToken;
     const isEqual = holds !== NEGATED_EQUALITIES.has(kind);
-    return [(type) => (isLoose ? isNullish(type) : type === nullish) === isEqual];
+    return [
+      (type) => {
+        const nullish = this.#nullishOf(other);
+        return !nullish || (isLoose ? isNullish(type) : type === nullish) === isEqual;
+      },
+    ];
+  }
+
+  /** The same for the name of a constant, as `NONE` behind `const NONE = null`. */
+  #nullishOf(operand: ts.Expression): Nullish | undefined {
+    const node = skipOuterExpressions(operand);
+    const stored = api.isIdentifier(node) ? this.found.onlyValue(node) : undefined;
+    const nullish = nullishLiteral(stored ? skipOuterExpressions(stored) : node);
+    if (!nullish || !stored) return nullish;
+    const { types, open } = this.found.valueOf(node);
+    return !open && [...types].every((type) => type === nullish) ? nullish : undefined;
   }
 }
 
-function nullishOf(node: ts.Expression): "null" | "undefined" | undefined {
+type Nullish = "null" | "undefined";
+
+function nullishLiteral(node: ts.Expression): Nullish | undefined {
   if (node.kind === SyntaxKind.NullKeyword) return "null";
   return api.isVoidExpression(node) || isUnshadowedUndefined(node) ? "undefined" : undefined;
 }

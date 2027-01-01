@@ -17,6 +17,7 @@ import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import { type ConstantRead, emitConstant, isConstantRead } from "./constant-reads.js";
 import type { GeneralConstructionSite } from "./general-constructions.js";
 import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
@@ -183,7 +184,10 @@ export interface SealedSites {
   primitiveOf(expr: ts.Expression): Primitive | undefined;
   /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
-  constantOf: SealedView["constantOf"];
+  /** A number, a boolean or null, where `read` is a constant of the program. */
+  constant(read: ConstantRead, builder: IrFunctionBuilder): IrValueId | undefined;
+  /** Whether `expr` is a constant of the program that holds null. */
+  isNull(expr: ts.Expression): boolean;
   isInitialized: SealedView["isInitialized"];
   readonly callees: SealedView["callees"];
   /** Whether every value of `expr` is an int32, and none is -0. */
@@ -306,7 +310,11 @@ export function sealedSites(
       const site = { ...shape, prototypeHome: homes.prototype(maker), isTemporary: false };
       return allocateSealedInstance(builder, site, () => literalPrototype(builder), given);
     },
-    constantOf: facts.constantOf,
+    constant(read, builder) {
+      const value = facts.constantOf(read);
+      return value === undefined ? undefined : emitConstant(builder, value);
+    },
+    isNull: (expr) => isConstantRead(expr) && facts.constantOf(expr) === null,
     isInitialized: facts.isInitialized,
     callees: facts.callees,
     numericOf(expr) {
