@@ -5,7 +5,7 @@ import { methodOfBuiltin } from "./methods.js";
 import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
-import { instanceAttribute } from "./attributes.js";
+import { classAttribute, instanceAttribute } from "./attributes.js";
 import { reprOf } from "./text.js";
 import { reduceObject } from "./reduce.js";
 import { raiseInstance } from "./exceptions.js";
@@ -17,6 +17,7 @@ import { writeSlot } from "./slots.js";
 import { Slot } from "./values.js";
 import { changeDescriptor, descriptorOf } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
+import { replaceBases } from "./class-bases.js";
 import {
   type Arguments,
   bool,
@@ -101,6 +102,11 @@ const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplem
 const OF_OBJECT: Methods = {
   __getattribute__: takes(2, (run, [self, attr], at) => {
     const name = nameIn(attr, at);
+    if (self?.kind === "class")
+      return (
+        classAttribute(run, self, name, at) ??
+        raise("AttributeError", "type object '" + self.name + "' has no attribute '" + name + "'", at)
+      );
     if (self?.kind !== "instance") return refuse("object.__getattribute__ requires an instance here", at);
     return (
       instanceAttribute(run, self, name, at) ??
@@ -131,6 +137,7 @@ const OF_OBJECT: Methods = {
   ),
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
     const name = nameIn(attribute, at);
+    if (self?.kind === "class" && name === "__bases__") return replaceBases(run, self, value!, at);
     if (changeSpecial(run, self!, name, value, at)) return NONE;
     const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
@@ -180,6 +187,7 @@ export function resolutionOrder(run: Evaluator, cls: Value, at: Node): Value[] {
 }
 
 const OF_TYPE: Methods = {
+  __getattribute__: OF_OBJECT.__getattribute__!,
   mro: takes(1, (run, [cls], at) => new ListObject(resolutionOrder(run, cls!, at))),
   __call__: takes(
     [0, Infinity],
@@ -233,6 +241,7 @@ export function classWith(
     type.cells.set(name, {
       kind: "builtin",
       name,
+      self: name === "__new__" ? type : undefined,
       call: (args, at) => {
         checkArguments(name, signature, args, at);
         return signature.call(run, args.values, at, args.keywords);

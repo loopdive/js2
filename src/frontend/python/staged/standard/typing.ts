@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `typing` and `typing_extensions`: annotation names and distinct type parameters. */
-const ANNOTATIONS = `Any Callable ClassVar Concatenate Final Generic Iterable Iterator Literal Mapping NoReturn Optional
+import { TYPED_NAMED_TUPLE } from "../../../../stdlib/generated/python-containers.js";
+
+const ANNOTATIONS = `Any Callable ClassVar Concatenate Final Iterable Iterator Literal Mapping NoReturn Optional
 Self Sequence TypeAlias Union Annotated Dict List Set Tuple Type Never Required NotRequired ReadOnly DefaultDict Match Pattern`.split(
   /\s+/,
 );
@@ -99,4 +101,47 @@ class Protocol(metaclass=_ProtocolMeta):
 
 def deprecated(message, *, category=None, stacklevel=1):
     return _unchanged
+
+
+# Adapt typing's special forms to the staged annotation representation.
+def _type_check(arg, msg):
+    arg = _type_convert(arg)
+    if arg in (ClassVar, Final, Generic, Protocol, Optional, Union, Literal, Annotated, Required, NotRequired, ReadOnly, Unpack, Concatenate):
+        raise TypeError(f"Plain {arg} is not valid as type argument")
+    if type(arg) is tuple:
+        raise TypeError(f"{msg} Got {arg!r:.100}.")
+    return arg
+
+
+import sys
+import collections
+from types import GenericAlias as _GenericAlias
+_sentinel = object()
+${TYPED_NAMED_TUPLE}
+
+
+def _typevar_prepare_subst(param, alias, args):
+    index = alias.__parameters__.index(param)
+    if index < len(args):
+        return args
+    if index == len(args) and param.has_default():
+        return args + (param.__default__,)
+    raise TypeError(f"Too few arguments for {alias}; actual {len(args)}, expected at least {index+1}")
+
+
+class Generic:
+    __slots__ = ()
+    __class_getitem__ = classmethod(_generic_class_getitem)
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        bases = cls.__dict__.get("__orig_bases__", cls.__bases__)
+        if Generic in bases:
+            raise TypeError("Cannot inherit from plain Generic")
+        declared = [b.__parameters__ for b in bases if get_origin(b) is Generic]
+        if len(declared) > 1:
+            raise TypeError("Cannot inherit from Generic[...] multiple times.")
+        params = _GenericAlias(cls, bases).__parameters__
+        cls.__parameters__ = declared[0] if declared else params
+
 `;
