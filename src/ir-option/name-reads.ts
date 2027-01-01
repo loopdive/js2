@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9168, #9177, #9298) What a name in the source stands for, for names whose value the host may have. */
-import { isModuleObject } from "../cjs-module-loader.js";
+import { isModuleObject } from "../node/commonjs/cjs-module-loader.js";
 import { asksOnlyTruth } from "../ir/analysis/condition-position.js";
 import { foldAmbientTypeofComparison } from "../ir/realm/ambient-typeof.js";
-import { globalMember } from "../node-library/global-object.js";
-import { hasFallback } from "../node-library/module-names.js";
+import { globalMember } from "../node/library/global-object.js";
+import { hasFallback } from "../node/library/module-names.js";
 import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isLabelName, isPropertyKeyName } from "../shared/identifier-positions.js";
 import { ts } from "../ts-api.js";

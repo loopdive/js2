@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { serialize, deserialize } from "node:v8";
 import type { CommandPassStore, SavedPasses } from "../compiler/command-pass-store.js";
 import type { StoredCode, LinearCodeStore } from "../backend/linear/previous-code.js";
-import type { PreviousImports } from "../resolve/cjs-loader-graph.js";
+import type { PreviousImports } from "../node/commonjs/cjs-loader-graph.js";
 import type { OptimizationStore } from "../ir/prepared-program/optimization-store.js";
 import type { CommandStore } from "../ir-option/watched-command.js";
 import type { openCacheDirectory } from "../cli-cache-directory.js";

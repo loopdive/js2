@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10798) The web streams as globals: Node's classes where a program names one that js2 lacks, and pipes of js2's own. */
 import { describe, expect, it } from "vitest";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { LIBRARY_FILE } from "../src/node/contracts/node-library-files.js";
 import { answersAsNode } from "./helpers/cases-as-node.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 

@@ -6,12 +6,7 @@
 
 import { readCustomSections } from "../emit/wasm-sections.js";
 import { WORD } from "../runtime/platform/shared-bytes/shared-words.js";
-import {
-  MOST_THREADS,
-  THREAD_PLACES,
-  THREAD_PROGRAM_SECTION,
-  THREAD_QUESTION,
-} from "../shared/contracts/thread-host.js";
+import { MOST_THREADS, THREAD_PLACES, THREAD_PROGRAM_SECTION, THREAD_QUESTION } from "../wasi/contracts/thread-host.js";
 import { moduleToLlvm } from "./module-to-llvm.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 

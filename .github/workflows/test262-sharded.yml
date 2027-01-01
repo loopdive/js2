@@ -19,7 +19,7 @@ on:
     # What each entry is for: scripts/test262-paths-match.sh, which lists the same paths for the merge queue.
     paths: &test262-paths
       - ".github/actions/setup-node-pnpm/action.yml"
-      - "scripts/prune-node-modules.mjs"
+      - "scripts/node/prune-node-modules.mjs"
       - ".github/actions/test262-runner-setup/action.yml"
       - ".github/workflows/test262-sharded.yml"
       - "package.json"

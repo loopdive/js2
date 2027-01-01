@@ -1,7 +1,7 @@
 // #2634 — @types/node → capability-map extraction for node:fs (Phase 2 of #1772).
 //
 // The hand-written approximate `node:fs` typings (#2631) are replaced by a
-// capability map (`src/checker/node-capability-map.ts`) that drives the
+// capability map (`src/node/checker/node-capability-map.ts`) that drives the
 // importable surface from the REAL `@types/node` signatures. This test asserts:
 //   1. The real-Node forms now type-check (both readSync overloads, both
 //      writeSync overloads — including the STRING form — and a DataView buffer).

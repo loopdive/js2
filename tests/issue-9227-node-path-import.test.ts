@@ -2,15 +2,19 @@
 //
 // #9227 — `import … from "node:path"` in an ordinary compile, and what is left of Node's files for it.
 
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { NodeLibrary, standInsHash } from "../scripts/node-lib/lib-source.mts";
-import { cutFiles } from "../src/node-library/cut-files.js";
-import { RUNTIME, STAND_INS_HASH } from "../src/node-library/generated/node-files.js";
-import { libraryFacts } from "../src/node-library/library-file.js";
-import { wholeModules } from "../src/node-library/library-text.js";
-import { joinNodeModules } from "../src/node-library/module-files.js";
-import { mayImportNodeModule } from "../src/node-library/shipped-modules.js";
+import { NodeLibrary, standInsHash } from "../scripts/node/lib/lib-source.mts";
+import { CHECKOUT, PIN } from "../scripts/node/tests/fetch.mjs";
+import { cutFiles } from "../src/node/library/cut-files.js";
+import { RUNTIME } from "../src/node/library/generated/node-files.js";
+import { libraryFacts } from "../src/node/library/library-file.js";
+import { wholeModules } from "../src/node/library/library-text.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
+import { mayImportNodeModule } from "../src/node/library/shipped-modules.js";
+import { WASI_PARTS } from "../src/wasi/node-library.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9227 what is left of a file of lib/", () => {
@@ -129,10 +133,35 @@ module.exports.run = () => self.b(); module.exports.b = () => 6; module.exports.
 });
 
 describe("#9227 the files that join a program", () => {
+  const library = new NodeLibrary(CHECKOUT);
+  const rootsName = "bindings/tls/bundled-roots";
+  const { [rootsName]: roots, ...local } = RUNTIME;
+
+  it("keeps the WASI overrides addressable by their original Node loader names", () => {
+    const names = library.partsIn(WASI_PARTS);
+    expect(names).toContain("wasi/process/output");
+    expect(names).toEqual(
+      Object.keys(RUNTIME)
+        .filter((id) => id.startsWith(WASI_PARTS))
+        .sort(),
+    );
+  });
+
+  it("ships the complete roots binding from the pinned Node release", () => {
+    // Generated from src/node_root_certs.h, the one runtime input absent in an offline checkout.
+    expect([PIN.commit, createHash("sha256").update(roots!).digest("hex")]).toEqual([
+      "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+      "25fbcee42f40cef20f25fffb1b4a057c72f6c7e15e6b3db4bca63ad630060ee2",
+    ]);
+    if (existsSync(CHECKOUT)) expect(roots).toBe(library.runtime(rootsName));
+  });
+
   it("ships the current runtime scripts and bindings built from the standard library", () => {
-    const library = new NodeLibrary("/none");
-    for (const [name, text] of Object.entries(RUNTIME)) expect(text, name).toBe(library.runtime(name));
-    expect(STAND_INS_HASH, "npx tsx scripts/build-node-library.mts").toBe(standInsHash());
+    for (const [name, text] of Object.entries(local)) expect(text, name).toBe(library.runtime(name));
+    const file = new URL("../src/node/library/generated/node-files.ts", import.meta.url);
+    expect(readFileSync(file, "utf8"), "npx tsx scripts/node/build-library.mts").toContain(
+      `// scripts/node/lib/runtime/lib SHA-256: ${standInsHash()}`,
+    );
   });
 
   it("leaves a program alone that imports none of them, and an import that something else answers", () => {

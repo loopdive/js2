@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findClang } from "../src/native/clang.js";
 import { runClang } from "../src/native/build-executable.js";
 import { RUNTIME_C } from "../src/native/runtime-c.js";
-import { WASI_RUNTIME_C } from "../src/native/wasi-c.js";
+import { WASI_RUNTIME_C } from "../src/wasi/native/wasi-c.js";
 
 /** Pairs of sockets, of which each round waits for some, writes to some, and closes some, whose numbers come again. */
 const MAIN_C = String.raw`
@@ -176,7 +176,7 @@ function readiness() {
       return { unref: () => poll };
     },
   };
-  const file = new URL("../scripts/node-lib/runtime/wasi/bindings/net/readiness.js", import.meta.url);
+  const file = new URL("../scripts/wasi/node/bindings/net/readiness.js", import.meta.url);
   const module = { exports: {} as { watch(descriptor: number, onRead: () => void, onWrite: () => void): Watch } };
   const library = { internalBinding: (name: string) => ({ timers, wasi })[name] };
   new Function("requireBuiltin", "module", "__js2wasm_agent_next_timeout", readFileSync(file, "utf8"))(

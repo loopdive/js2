@@ -128,17 +128,17 @@ class Initializer {
 const isContainer = (value: unknown): value is object => value !== null && typeof value === "object";
 
 /** Serialize the parsed value so duplicate keys cannot hide an oversized literal. Invalid JSON throws at load time. */
-export function jsonInitializer(text: string): { helpers: string; value: string } {
+export function jsonInitializer(text: string, filename?: string): { helpers: string; value: string } {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     // Keep the realm's constructor before the requiring code can replace
     // globals. Each failed load must throw a fresh error.
     return {
       helpers: `const __cjs_syntax = SyntaxError;
-function __cjs_invalid() { throw new __cjs_syntax(${JSON.stringify(error.message)}); }
+function __cjs_invalid() { throw new __cjs_syntax(${JSON.stringify(filename ? filename + ": " + error.message : error.message)}); }
 `,
       value: "__cjs_invalid()",
     };

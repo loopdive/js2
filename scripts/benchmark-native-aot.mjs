@@ -471,7 +471,7 @@ async function main() {
     // not merely for the four Wasm lanes agreeing with each other.
     outputs.node = sh(
       process.execPath,
-      [join(REPO_ROOT, "scripts", "native-aot-corpus", "node-runner.mjs"), wasmPath, ...checkArgs],
+      [join(REPO_ROOT, "scripts", "node", "benchmark-runner.mjs"), wasmPath, ...checkArgs],
       "check node",
     ).stdout.trim();
 
@@ -560,7 +560,7 @@ async function main() {
     {
       node: {
         bin: process.execPath,
-        args: [join(REPO_ROOT, "scripts", "native-aot-corpus", "node-runner.mjs"), join(WORK, "wasm", "fib.wasm"), "0"],
+        args: [join(REPO_ROOT, "scripts", "node", "benchmark-runner.mjs"), join(WORK, "wasm", "fib.wasm"), "0"],
       },
       ...(TOOLS.iwasmRelease && TOOLS.iwasmRelease !== TOOLS.iwasm
         ? {

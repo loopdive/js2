@@ -3,8 +3,8 @@
 // #9717 — modules of Node that a program can load, though js2 has little of what is behind them.
 
 import { expect, it } from "vitest";
-import { shippedFiles } from "../src/node-library/library-text.js";
-import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { shippedFiles } from "../src/node/library/library-text.js";
+import { SHIPPED_LIBRARY } from "../src/node/library/shipped-library.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const PROGRAM = `

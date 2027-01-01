@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { joinNodeModules } from "../src/node-library/module-files.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
 import { resolveProject } from "../src/project-resolution.js";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { moduleFile } from "../src/node/contracts/node-library-files.js";
 
 const roots: string[] = [];
 afterEach(() => {

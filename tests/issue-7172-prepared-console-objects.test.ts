@@ -5,12 +5,12 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { format } from "node:util";
+import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
 import { analyzeSource } from "../src/checker/index.js";
-import { CONSOLE_PARTS } from "../src/compiler/console-library.js";
 import { mayPrintObjects } from "../src/compiler/console-uses.js";
-import { CONSOLE_INSPECTION, CONSOLE_OUTPUT } from "../src/stdlib/generated/console-library.js";
+import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 
@@ -84,14 +84,27 @@ it("ships the library as its modules are", () => {
   execFileSync(process.execPath, ["scripts/build-realm-libraries.mjs", "--check"], { stdio: "pipe" });
 });
 
+const consoleScript = WHOLE_CONSOLE.replace(/export \{\};\s*$/, "");
+
+it("prints a primitive even after a guest removes array iteration", () => {
+  const lines: string[] = [];
+  runInNewContext(
+    consoleScript +
+      `
+    delete Array.prototype[Symbol.iterator];
+    console.log("finished");
+  `,
+    { console: { log: (line: string) => lines.push(line) } },
+  );
+  expect(lines).toEqual(["finished"]);
+});
+
 it("prints what node prints, run by node itself", () => {
   const lines: string[] = [];
   const console = Object.fromEntries(
     ["log", "warn", "error", "info", "debug"].map((name) => [name, (line: string) => lines.push(`${line}\n`)]),
   );
-  // Assertions and tasks are separate modules with their own bindings. Use the formatter parts the compiler links.
-  const text = [CONSOLE_INSPECTION, ...CONSOLE_PARTS.map(([part]) => part), CONSOLE_OUTPUT].join("");
-  new Function("console", text)(console);
+  new Function("console", consoleScript)(console);
   for (const args of [...OBJECTS, ...KINDS, ...FORMATS, ...PRIMITIVES]) {
     new Function("console", `${HEAD}console.log(${args});`)(console);
     expect(lines.pop(), args).toBe(inNode(args));

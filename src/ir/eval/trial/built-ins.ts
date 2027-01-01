@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The built-in functions of a trial run: those that programs put texts together with. */
 import { TYPED_ARRAY_NAMES } from "../../../shared/contracts/value-bridge-abi.js";
-import { WORKER_THREADS_GLOBAL } from "../../../shared/contracts/thread-host.js";
+import { WORKER_THREADS_GLOBAL } from "../../../wasi/contracts/thread-host.js";
 import { CREATE_REALM_ENTRY } from "../../program/host-realm-entry.js";
 import { MAX_ROUNDS, MAX_TEXT } from "./limits.js";
 import { computed } from "./operators.js";

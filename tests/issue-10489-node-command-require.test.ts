@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { commandSource } from "../src/resolve/cjs-command.js";
+import { commandSource } from "../src/node/commonjs/cjs-command.js";
 import { commands, printed } from "./helpers/commands-with-threads.js";
 
 const source = `const name = require("node:path");
