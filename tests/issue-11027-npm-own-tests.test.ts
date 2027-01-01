@@ -23,8 +23,8 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     return file;
   });
   const name = `program-${framework.replace(":", "-")}`;
-  const { directory } = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
-  const result = await runInNode(directory);
+  const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
+  const result = await runInNode(entry);
   return files.map((file) => {
     const { names, statuses, errors } = resultOfFile(result, file);
     return Object.fromEntries(
