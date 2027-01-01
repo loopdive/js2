@@ -738,9 +738,10 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   )
     return found;
   if (
-    name === "__notes__" &&
     object.kind === "instance" &&
-    object.type.order.includes(run.builtins.get("BaseException") as ClassObject)
+    ((name === "__notes__" && object.type.order.includes(run.builtins.get("BaseException") as ClassObject)) ||
+      (!name.startsWith("__") &&
+        (object.type === run.builtins.get("Exception") || object.type === run.builtins.get("BaseException"))))
   )
     return found;
   if (
@@ -811,8 +812,17 @@ export const attributeOf = (run: Evaluator, object: Value, name: string, at: Nod
     { name: str(name), obj: object },
   );
 
-export function setAttribute(run: Evaluator, object: Value, name: string, value: Value, at: Node): void {
-  changeWith(run, "__setattr__", object, [str(name), value], at);
+/** Writes to a slot, property or data descriptor bypass the instance dictionary. */
+export function interceptsWrite(found: Value | undefined): boolean {
+  return found instanceof Slot || isDataDescriptor(found) || descriptorOf(found)?.role === "property";
+}
+
+export function setAttribute(run: Evaluator, object: Value, name: string | Value, value: Value, at: Node): void {
+  const key = typeof name === "string" ? str(name) : name;
+  if (key.kind === "dynamic") refuse("only a name known at compile time is supported here", at);
+  if (key.kind !== "str" && !(key.kind === "instance" && key.strValue))
+    raiseInstance(run, "TypeError", "attribute name must be string, not '" + typeName(key) + "'", at);
+  changeWith(run, "__setattr__", object, [key, value], at);
 }
 
 export function deleteAttribute(run: Evaluator, object: Value, name: string, at: Node): void {
@@ -832,8 +842,10 @@ function ofSuper(run: Evaluator, { self, owner }: Super, name: string, at: Node)
   // `self` is a class in a class method, in `__new__` and in the methods of a metaclass.
   const type = self.kind === "instance" ? self.type : (self as ClassObject);
   const { order } = type.order.includes(owner) ? type : type.metaclass!;
-  for (const { cells } of [...order.slice(order.indexOf(owner) + 1), run.object]) {
-    const found = cells.get(name);
+  for (const base of [...order.slice(order.indexOf(owner) + 1), run.object]) {
+    const found =
+      base.cells.get(name) ??
+      (name === "__hash__" && (base.builtin || base === run.object) ? hashMethod(run, base.name) : undefined);
     if (found && name === "__new__") return found;
     if (found?.kind === "builtin") return { kind: "method", self, callee: found };
     if (found) return bound(run, found, self, type, at);

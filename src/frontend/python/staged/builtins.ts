@@ -433,7 +433,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : attributeOf(run, object!, name(attribute, at), at),
   ),
   setattr: takes(3, (run, [object, attribute, value], at) => {
-    setAttribute(run, object!, name(attribute, at), value!, at);
+    setAttribute(run, object!, attribute!, value!, at);
     return NONE;
   }),
   delattr: takes(2, (run, [object, attribute], at) => {

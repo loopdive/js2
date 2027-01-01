@@ -329,7 +329,7 @@ export class Evaluator {
     if (!hasClass(made, type)) return made;
     if (made.kind === "instance") {
       if (maker) allocated(this, made);
-      if (isException(type) && !made.cells.has("args")) made.cells.set("args", tuple(args.values));
+      if (isException(this, type) && !made.cells.has("args")) made.cells.set("args", tuple(args.values));
     } else if (made.kind !== "class") return made;
     const initializer = type.find("__init__");
     if (initializer) {
