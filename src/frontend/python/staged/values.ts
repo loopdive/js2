@@ -327,6 +327,27 @@ export interface CodeObject {
   readonly free: readonly string[];
 }
 
+/** A new compilation unit starts on line one, independently of its caller. */
+export function moduleCode(
+  fileName: string | undefined,
+  futureFlags: number,
+  sourceMode: NonNullable<CodeObject["sourceMode"]> = "exec",
+  body: readonly Statement[] = [],
+): CodeObject {
+  return {
+    kind: "code",
+    name: "<module>",
+    qualifiedName: "<module>",
+    definition: { position: { line: 1, column: 1 } },
+    parameters: [],
+    free: [],
+    fileName,
+    futureFlags,
+    sourceMode,
+    body,
+  };
+}
+
 export interface ClosureCell {
   readonly kind: "cell";
   readonly bindings: Cells;

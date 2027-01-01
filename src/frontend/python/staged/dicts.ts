@@ -2,11 +2,12 @@
 /** The keys of dicts and sets. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { raise } from "./errors.js";
+import { raise, Raised } from "./errors.js";
 import type { Heap } from "./heap.js";
 import type { Evaluator } from "./evaluator.js";
+import { iteratorOf, valuesOf } from "./iteration.js";
 import { reprOf } from "./text.js";
-import { float, DictObject, isNumber, str, typeName, type Value } from "./values.js";
+import { float, DictObject, isNumber, isSet, NONE, str, typeName, type Value } from "./values.js";
 
 /** In front of the names that are no texts of the program. */
 const MARK = "\0";
@@ -103,10 +104,29 @@ function identityOf(object: object): string {
 
 /** `dict[key] = value`: an equal key that is there already stays. With `heap` for a dict that others can hold. */
 export function enter(dict: DictObject, key: Value, value: Value, at: Node, heap?: Heap): void {
-  const name = keyName(key, at);
+  let name: string;
+  try {
+    name = keyName(key, at);
+  } catch (error) {
+    // The failed hash may belong to a nested item. Report the outer key too.
+    if (!(error instanceof Raised) || error.exception !== "TypeError") throw error;
+    const target = dict.kind === "dict" ? "dict key" : "set element";
+    raise("TypeError", `cannot use '${typeName(key)}' as a ${target} (${error.text})`, at);
+  }
   if (!dict.cells.has(name)) dict.keys.set(name, key);
   if (heap) heap.set(dict.cells, name, value);
   else dict.cells.set(name, value);
+}
+
+/** Constructors and union consume each source once. A bad key leaves
+ * the rest of the iterator untouched. Set inputs need no iteration order. */
+export function setFrom(run: Evaluator, kind: "set" | "frozenset", sources: readonly Value[], at: Node): DictObject {
+  const result = new DictObject(kind);
+  for (const source of sources) {
+    const items = isSet(source) ? source.inOrder() : valuesOf(iteratorOf(run, source, at), at);
+    for (const value of items) enter(result, value, NONE, at);
+  }
+  return result;
 }
 
 export const missingKey = (run: Evaluator, key: Value, at: Node): never =>

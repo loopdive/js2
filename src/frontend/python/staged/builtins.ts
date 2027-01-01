@@ -25,7 +25,7 @@ import { chosen } from "./branches.js";
 import { type NumberConstant, summed } from "./arithmetic.js";
 import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
-import { dictOf, enter, enterAll } from "./dicts.js";
+import { dictOf, enter, enterAll, setFrom } from "./dicts.js";
 import { importByName } from "./imports.js";
 import { descriptorOf } from "./descriptors.js";
 import { indexOf } from "./items.js";
@@ -51,7 +51,6 @@ import {
   isComplex,
   isNumber,
   isScalar,
-  isSet,
   IteratorObject,
   ListObject,
   NONE,
@@ -214,15 +213,9 @@ function requireEnd(iterators: readonly IteratorObject[], ended: number, at: Nod
 }
 
 const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
-  takes([0, 1], (run, [values], at) => {
-    if (kind === "frozenset" && values?.kind === "frozenset") return values;
-    const set = new DictObject(kind);
-    if (!values) return set;
-    // An unhashable element leaves the rest of the iterator for the caller.
-    const items = isSet(values) ? values.inOrder() : valuesOf(iteratorOf(run, values, at), at);
-    for (const value of items) enter(set, value, NONE, at);
-    return set;
-  });
+  takes([0, 1], (run, values, at) =>
+    kind === "frozenset" && values[0]?.kind === "frozenset" ? values[0] : setFrom(run, kind, values, at),
+  );
 
 function radixText(base: number, prefix: string): Signature<Call> {
   return takes(1, (run, [arg], at) => {

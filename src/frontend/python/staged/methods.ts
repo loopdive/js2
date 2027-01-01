@@ -13,7 +13,7 @@ import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-m
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, enterAll, keyName, memberName, missingKey } from "./dicts.js";
+import { enter, enterAll, keyName, memberName, missingKey, setFrom } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
 import { gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
@@ -221,11 +221,17 @@ const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at
   comparison(run, "in", key!, self, at),
 );
 
-const FROZEN: typeof TABLE = { __contains__: CONTAINS, copy: takes(0, (_, self) => self) };
+const SET_OPERATIONS: typeof TABLE = {
+  __contains__: CONTAINS,
+  union: takes([0, Infinity], (run, self, sources, at) =>
+    setFrom(run, self.kind === "frozenset" ? "frozenset" : "set", [self, ...sources], at),
+  ),
+};
+const FROZEN: typeof TABLE = { ...SET_OPERATIONS, copy: takes(0, (_, self) => self) };
 
 const SET: typeof TABLE = {
   ...TABLE,
-  __contains__: CONTAINS,
+  ...SET_OPERATIONS,
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run.heap);
     return NONE;

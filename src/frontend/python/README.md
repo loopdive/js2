@@ -898,6 +898,20 @@ The two codec modules come from CPython's encodings package. The decoder
 keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
 source raise SyntaxError. Unsupported representations remain compile errors.
 
+### Opcode metadata in evaluated programs
+
+The evaluator loads CPython 3.14.6's original `opcode`, `_opcode_metadata`
+and `dis` modules. A standalone Wasm object supplies the C predicates
+and stack effects used by `_opcode`. Instruction names, inline caches,
+jump targets and extended arguments can be inspected on supplied
+CPython byte strings. Module code returned by `compile` starts on line
+one in all three modes.
+
+The evaluator does not emit CPython bytecode for its functions.
+Disassembling a staged function and replacing its bytecode or location
+table still need a CPython code representation. As in the WASI guest,
+specialization statistics and tier 2 executors are unavailable.
+
 ### Syntax trees and forward references
 
 The staged frontend compiles CPython 3.14.6's complete `ast.py` and
