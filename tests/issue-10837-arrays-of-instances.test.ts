@@ -71,6 +71,14 @@ describe.each(Object.entries(ABSENT))("#10837 arrays of instances and %s", TIMEO
     );
   });
 
+  it("turns around and fills (#10831)", async () => {
+    await answersAsEngine(`
+      var out = [], v = ${v}, a = [p, q, r]; a.push(v);
+      out.push(show(a.reverse()), a[0] === v, show(a.fill(q, 1, -1)), show(a.fill(v, 2)), a[3] === v, a[3] == null);
+      a[6] = p; out.push(show(a), a[5] === undefined, a[5] === null);
+      return out.join(";");`);
+  });
+
   it("passes elements between arrays, fields, parameters and functions", async () => {
     await answersAsEngine(`
       function Stack() { this.items = []; this.top = null; }
