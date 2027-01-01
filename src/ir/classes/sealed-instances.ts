@@ -245,7 +245,8 @@ export function sealedSites(
     const access = accesses.get(node);
     if (access) return memberOf(access);
     const each = choices.get(node);
-    if (each) return new NamedMembers(new Map([...each].map(([name, choice]) => [name, memberOf(choice)])));
+    if (each)
+      return new NamedMembers(new Map([...each].map(([name, choice]) => [name, memberOf(choice)])), shapes.header);
     if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
     const array = arrays.accesses.get(node);
     if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);

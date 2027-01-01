@@ -14,11 +14,9 @@ import { referencesTo } from "../../../shared/callee-name-index.js";
 import { anyNode } from "../../../shared/identifier-positions.js";
 import { ts as api } from "../../../ts-api.js";
 import { hasModifier } from "./source-index.js";
+import { MOST_TEXTS } from "./texts.js";
 
 type SymbolOf = (name: ts.Identifier) => ts.Symbol | undefined;
-
-/** The most names that count as spelled: an access tests for each of them, and more would cost more than they give. */
-const MOST_NAMES = 8;
 
 /** Whether `key` is the computed name of a called method: `object[key](…)`. The method itself goes nowhere else. */
 function namesCalledMethod(key: ts.Expression): boolean {
@@ -70,7 +68,7 @@ function namesPassedFor(parameter: ts.ParameterDeclaration, symbolOf: SymbolOf):
   const index = parameter.parent.parameters.indexOf(parameter);
   const uses = referencesTo(name!.text, name!.getSourceFile()).filter((use) => (symbolOf(use) ?? symbol) === symbol);
   const names = new Set(uses.map((use) => textPassed(use, index)));
-  return names.size > MOST_NAMES || names.has(undefined) ? [] : ([...names] as string[]);
+  return names.size > MOST_TEXTS || names.has(undefined) ? [] : ([...names] as string[]);
 }
 
 const passedNames = new WeakMap<ts.ParameterDeclaration, readonly string[]>();

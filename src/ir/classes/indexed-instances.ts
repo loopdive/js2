@@ -10,13 +10,12 @@
  * (#10751) A read whose key can be a name compares it with those of the fields first.
  */
 import type { IrFunctionBuilder } from "../builder.js";
-import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { HOLDS_ELEMENTS } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type IrClassShape, irDynamic, PROTOTYPE_SLOT } from "../core/types.js";
 import { namedKey, readNamed } from "../dynamic/named-keys.js";
-import { PROPERTY_KEY_HELPER } from "../program/dynamic-realm-calls.js";
-import { type MemberSite, prototypeOr, prototypeSlot } from "./sealed-members.js";
+import { type MemberSite, propertyKey, prototypeOr, prototypeSlot } from "./sealed-members.js";
 import { boxed, instanceOf } from "./sealed-values.js";
 
 /** A new ordinary object with this prototype. */
@@ -49,7 +48,7 @@ export class IndexedInstance implements MemberSite {
 
   /** What `instance` has under the key, which becomes a text or a symbol once. */
   #readNamed(builder: IrFunctionBuilder, instance: IrValueId, value: IrValueId): IrValueId {
-    const key = builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [value], irDynamic())!;
+    const key = propertyKey(builder, value);
     const above = () => prototypeSlot(builder, instance, this.header);
     // The getter of `__proto__` tells the prototype of the object that it gets, so it gets another one like the instance.
     const parent = () => builder.emitDynMemberGet(inheritingFrom(builder, above()), key);

@@ -15,6 +15,7 @@ import {
   isNullish,
   isNumber,
   isPrimitive,
+  holdsText,
   join,
   keep,
   type Known,
@@ -27,7 +28,7 @@ import {
   open,
   openPart,
   ownObjects,
-  PROTOTYPE_OWNERS,
+  prototypeOwner,
   STRING,
   type Type,
   UNDEFINED,
@@ -54,16 +55,17 @@ import {
 import { GLOBAL_OBJECT, HOST_NAMES } from "./audit.js";
 import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
 import { ARRAYS } from "./built-ins/arrays.js";
-import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
+import { type Call, GETTER, PROMISE, type Row } from "./built-ins/calls.js";
 import { holdsNumbers, isBuffer } from "./built-ins/buffers-and-views.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
 import { ERROR_KINDS, ERRORS, fillThrown } from "./built-ins/errors.js";
 import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
+import { Patterns } from "./built-ins/patterns.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
-import { regExpFlags, STRINGS } from "./built-ins/strings.js";
+import { madeByMethod, regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
 import { convertedBy, joinedBy, readBy, writtenBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
@@ -83,8 +85,8 @@ const MAKES_ANOTHER_PATTERN = /^String\.prototype\.(split|matchAll)$/;
 const JOINS_ARRAYS = "Array.prototype.concat";
 
 /** Begins the path of the function behind an accessor. */
-const GETTER = "get ";
 const GET_FLAGS = `${GETTER}RegExp.prototype.flags`;
+const GET_SOURCE = `${GETTER}RegExp.prototype.source`;
 
 const WRITES_LAST_INDEX = /^RegExp\.prototype\.(?!toString$)/;
 
@@ -132,6 +134,7 @@ const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : 
 
 export class BuiltIns {
   readonly runs: Runs;
+  readonly patterns: Patterns;
   /** The places whose built-in functions run, each called by the one before. */
   readonly #running: ts.Node[] = [];
   /** Those where one of them called another, or itself. */
@@ -139,6 +142,8 @@ export class BuiltIns {
   /** The paths of the objects that a key was read off that the source does not spell. */
   readonly #unspelled = new Set<string>();
   readonly #unspelledFound: Fact;
+  /** (#10885) The keys that the analysis knows although the source does not spell them, as `"define" + "Property"`. */
+  readonly madeKeys = new Set<string>();
   readonly #isReentered: Fact;
   readonly #anyFunctions = new AnyFunctions(this);
   /** The iterators, with the generator behind each that has one. */
@@ -162,6 +167,7 @@ export class BuiltIns {
     readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
     this.runs = new Runs(machine);
+    this.patterns = new Patterns(machine);
     this.buffers = machine.cell();
     this.missing = machine.cell();
     this.#flagGetters = machine.cell();
@@ -254,8 +260,10 @@ export class BuiltIns {
     return made;
   }
 
-  match(at: ts.Node): Known {
-    const match = this.array(at, only("string", "undefined"));
+  /** `parts`: what it holds, where that is known. */
+  match(at: ts.Node, parts?: readonly Known[]): Known {
+    const match = parts ? this.array(at) : this.array(at, only("string", "undefined"));
+    parts?.forEach((part, index) => this.machine.define(match, String(index), part));
     this.machine.define(match, "index", only("number", "undefined"));
     this.machine.define(match, "input", only("string", "undefined"));
     for (const name of ["groups", "indices"])
@@ -337,7 +345,7 @@ export class BuiltIns {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
     }
-    if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
+    if (holdsText(from)) this.machine.store(into, INDEX, STRING);
     this.machine.leadingKeys.lose(from);
     if (from.open) this.machine.store(into, ANY, from);
   }
@@ -371,11 +379,14 @@ export class BuiltIns {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
     const read = (key: Exclude<Key, typeof INDEX>, run?: Run) => {
+      if (typeof key !== "string" || this.madeKeys.has(key)) this.#findUnspelled(path);
       const property = typeof key === "string" ? this.#property(path, key) : this.#unspelledProperty(path, key);
       // (#10380) The getter can run program code on a different object, as in `super.flags`.
       if (property && run && path === "RegExp.prototype" && canMeet(key, "flags")) {
         if (this.machine.audit || !isNothing(this.#flagGetters)) run(only(this.#object(GET_FLAGS)));
       }
+      if (run && path === "RegExp.prototype" && key === "source" && !this.machine.audit)
+        return run(only(this.#object(GET_SOURCE)));
       return property;
     };
     return this.machine.objectAt(path, role, {
@@ -391,7 +402,6 @@ export class BuiltIns {
   }
 
   #unspelledProperty(path: string, key: typeof ANY | typeof NUMBERED): Known | undefined {
-    this.#findUnspelled(path);
     if (key === NUMBERED) return this.#numberedProperty(path);
     const { audit } = this.machine;
     if (audit && !audit.canLeadAway(ANY)) return undefined;
@@ -543,6 +553,7 @@ export class BuiltIns {
 
   /** (#9765) Code outside the file gets the object: it can shorten a buffer, also that of a view. */
   handedOut(object: AbstractObject): void {
+    this.patterns.forget(only(object));
     if (object.isTypedArray || isBuffer(object)) this.missing.add(UNDEFINED);
   }
 
@@ -568,7 +579,7 @@ export class BuiltIns {
 
   /** The object that the language makes of a primitive value. That calls nothing, so it is no run of the constructor. */
   #boxed(type: string, at: ts.Node): Known {
-    const owner = PROTOTYPE_OWNERS[type]!;
+    const owner = prototypeOwner(type)!;
     const made = constructorAt(owner);
     if (!made) return open(`object for a ${type}`, at, From.given);
     const box = only(this.make(owner, at));
@@ -668,9 +679,8 @@ export class BuiltIns {
 
   /** A typed array does what an array does, where no table has another row for it. */
   readonly #rowOf = (path: string): Row | undefined =>
-    path.startsWith(GETTER)
-      ? this.#getterRow(path.slice(GETTER.length))
-      : (this.#rows.get(path) ?? this.#rows.get(asOfArray(path)));
+    this.#rows.get(path) ??
+    (path.startsWith(GETTER) ? this.#getterRow(path.slice(GETTER.length)) : this.#rows.get(asOfArray(path)));
 
   /** What the tables say of a function, or anything that can come of its arguments. */
   #result(path: string, call: Call): Known {
@@ -682,7 +692,7 @@ export class BuiltIns {
     const makesPattern = MAKES_ANOTHER_PATTERN.test(path);
     const maker = makesAnother || makesPattern ? this.#maker(path, makesPattern ? argument(args, 0) : self, at) : NONE;
     if (row && objectsOf(maker).length === 0) {
-      const result = typeof row === "function" ? row(call) : row;
+      const result = madeByMethod(path, call) ?? (typeof row === "function" ? row(call) : row);
       return makesAnother ? join(result, openPart(self)) : result;
     }
     const made = machine.construct(maker, { listed: [], more: machine.outside.anything }, at);

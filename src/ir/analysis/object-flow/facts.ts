@@ -2,6 +2,8 @@
 //
 // Which code has read what the analysis found out, so that a round walks only the code for which something has changed.
 
+import type { LeadingKey } from "./known.js";
+
 /** Code that is walked as a whole: a statement at the top of the file, or the body of a function in one context. */
 export class Walk {
   /** Something that it read has changed since, or it was never walked. */
@@ -14,6 +16,8 @@ export class Growth {
   count = 0;
   /** How many values have arrived at a place that they had not reached. */
   values = 0;
+  /** (#10885) The leading keys that every key can be which is not spelled: nobody asks a text for these any more. */
+  readonly everywhere = new Set<LeadingKey>();
   /** Which round over the code this is. */
   round = 0;
   /** The code that is walked now. */

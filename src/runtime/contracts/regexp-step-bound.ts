@@ -17,6 +17,10 @@ import {
 
 type Program = Pick<NativeRegExpLiteralProgram, "prog" | "classTable">;
 type Range = readonly [lo: number, hi: number];
+/** The operations that read a unit of the subject. */
+const CONSUMERS: ReadonlySet<ReOp> = new Set([ReOp.CHAR, ReOp.CHARI, ReOp.ANY, ReOp.CLASS, ReOp.CPCLASS]);
+/** Most places, by instruction and unit of the text, at which {@link isSoonSearched} looks. */
+const MOST_PLACES = 5_000;
 const MAX_CODE_POINT = 0x10ffff;
 const LINE_TERMINATORS = RE_LINE_TERMINATOR_ESCAPES.map(([unit]): Range => [unit, unit]);
 
@@ -44,11 +48,41 @@ function pathSteps(prog: readonly number[], start: number, limit: number, consum
     steps++;
     if (op === ReOp.SPLIT) pending.push(b, a);
     else if (op === ReOp.JMP) pending.push(a);
-    else if (op === ReOp.CHAR || op === ReOp.CHARI || op === ReOp.ANY || op === ReOp.CLASS || op === ReOp.CPCLASS)
-      pending.push(...consumer(pc));
+    else if (CONSUMERS.has(op)) pending.push(...consumer(pc));
     else if (op !== ReOp.MATCH) pending.push(pc + 1);
   }
   return steps;
+}
+
+/**
+ * (#10885) Whether a backtracking search of `text` ends within `limit` steps, whatever it finds: so many take all ways
+ * through the program together. False also for a program or a text that this does not count for.
+ */
+export function isSoonSearched(program: Program, text: string, limit: number): boolean {
+  const { prog } = program;
+  if (!isLinearSafeProgram(prog) || /[\ud800-\udfff]/.test(text)) return false;
+  if ((prog.length / INSTR_WIDTH) * text.length > MOST_PLACES) return false;
+  const counted = new Map<number, number>();
+  const stepsFrom = (pc: number, at: number): number => {
+    const place = pc * (text.length + 1) + at;
+    const known = counted.get(place);
+    if (known !== undefined) return known;
+    // Until it is counted: only a loop that reads nothing comes here again.
+    counted.set(place, Number.POSITIVE_INFINITY);
+    const [op, a, b] = prog.slice(pc * INSTR_WIDTH, (pc + 1) * INSTR_WIDTH) as [ReOp, number, number];
+    const unit = text.charCodeAt(at);
+    let steps = 1;
+    if (op === ReOp.SPLIT) steps += stepsFrom(a, at) + stepsFrom(b, at);
+    else if (op === ReOp.JMP) steps += stepsFrom(a, at);
+    else if (CONSUMERS.has(op)) {
+      if (firstUnits(program, pc).some(([lo, hi]) => lo <= unit && unit <= hi)) steps += stepsFrom(pc + 1, at + 1);
+    } else if (op !== ReOp.MATCH) steps += stepsFrom(pc + 1, at);
+    counted.set(place, steps);
+    return steps;
+  };
+  let steps = 0;
+  for (let start = 0; start <= text.length; start++) steps += stepsFrom(0, start);
+  return steps <= limit;
 }
 
 /** The program has no loop, and so few paths that all of them together stay within the budget of any subject. */

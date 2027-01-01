@@ -6,7 +6,7 @@
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNullish, isNumber, type Known, objectsOf, withoutLeadingTexts } from "./known.js";
+import { isNullish, isNumber, type Known, objectsOf, withoutTexts } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import { type AbstractObject, canNameSlot, isIndexName, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -159,7 +159,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   };
 
   const typeOf = (given: Known): FieldType => {
-    const value = withoutLeadingTexts(given);
+    const value = withoutTexts(given);
     const present = [...value.types].filter((type) => !isNullish(type));
     const nullable = nullableOf(value);
     const dynamic: FieldType = { kind: "dynamic", nullable };

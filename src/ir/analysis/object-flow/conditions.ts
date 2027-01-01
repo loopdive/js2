@@ -5,11 +5,12 @@
 // there, only names and properties decide that are missing for certain, or that are of the language for certain.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { EQUALITY_OPERATORS, NEGATED_EQUALITIES } from "../../../shared/ambient-intrinsics.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
 import { leavesEarly } from "../../control-flow/jumps.js";
 import { onlyBuiltIn } from "./only-built-in.js";
-import { isNullish, isNumber, isPrimitive, isText, keep, type Known, type Type } from "./known.js";
+import { isNullish, isNumber, isPrimitive, isText, keep, type Known, onlyHolds, textOf, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
 
@@ -37,10 +38,62 @@ const truthOf = (type: Type): boolean | undefined =>
 const isPlainFunction = (type: Type): boolean =>
   typeof type !== "string" && type.isBuiltIn && onlyBuiltIn(type.prototypes) === "Function.prototype";
 
-/** Whether the condition holds each time that it is asked, or never does, going by what `valueAt` gives so far. */
-export function decided(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean | undefined {
+/**
+ * (#10885) Whether the value is never equal to `text`. An undefined that the analysis does not know of is not, either.
+ * `isLoose`: as `==` compares, which converts numbers, booleans and objects.
+ */
+function isNeverText({ types, open }: Known, text: string, isLoose: boolean): boolean {
+  const isOther = (type: Type): boolean => {
+    if (isText(type)) return (textOf(type) ?? text) !== text;
+    return isNullish(type) || (!isLoose && (typeof type !== "string" || isPrimitive(type)));
+  };
+  return !open && [...types].every(isOther);
+}
+
+/**
+ * Whether `a === "text"` or `a === undefined` comes out the same each time: `a` is never that text, or is nothing but
+ * undefined.
+ */
+function decidedEquality(
+  { left, right, operatorToken: { kind } }: ts.BinaryExpression,
+  valueAt: (node: ts.Expression) => Known,
+  textsAt: (node: ts.Expression) => Known,
+): boolean | undefined {
+  const isLoose = kind === SyntaxKind.EqualsEqualsToken || kind === SyntaxKind.ExclamationEqualsToken;
+  const [a, b] = [skipOuterExpressions(left), skipOuterExpressions(right)];
+  if (onlyHolds(valueAt(a), isUndefined) && onlyHolds(valueAt(b), isUndefined)) return !NEGATED_EQUALITIES.has(kind);
+  const [text, other] = api.isStringLiteralLike(a) ? [a, b] : [b, a];
+  const isNever = api.isStringLiteralLike(text) && isNeverText(textsAt(other), text.text, isLoose);
+  return isNever ? NEGATED_EQUALITIES.has(kind) : undefined;
+}
+const isUndefined = (type: Type): boolean => type === "undefined";
+
+/**
+ * (#10885) The clauses of a `switch` that can run, where its value is `value`. That of `default` always can: an undefined
+ * that the analysis does not know of gets there.
+ */
+export function clausesThatRun({ caseBlock }: ts.SwitchStatement, value: Known): readonly ts.CaseOrDefaultClause[] {
+  let isInto = false;
+  return caseBlock.clauses.filter((clause) => {
+    const text = api.isCaseClause(clause) ? skipOuterExpressions(clause.expression) : undefined;
+    isInto ||= !text || !api.isStringLiteralLike(text) || !isNeverText(value, text.text, false);
+    const canRun = isInto;
+    isInto &&= !clause.statements.some(leavesEarly);
+    return canRun;
+  });
+}
+
+/**
+ * Whether the condition holds each time that it is asked, or never does, going by what `valueAt` gives so far. `textsAt` gives
+ * the same with an undefined left out that the analysis may not know of.
+ */
+export function decided(
+  condition: ts.Expression,
+  valueAt: (node: ts.Expression) => Known,
+  textsAt: (node: ts.Expression) => Known,
+): boolean | undefined {
   const node = skipOuterExpressions(condition);
-  const each = (operand: ts.Expression): boolean | undefined => decided(operand, valueAt);
+  const each = (operand: ts.Expression): boolean | undefined => decided(operand, valueAt, textsAt);
   if (node.kind === SyntaxKind.TrueKeyword) return true;
   if (node.kind === SyntaxKind.FalseKeyword) return false;
   if (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken) {
@@ -56,6 +109,8 @@ export function decided(condition: ts.Expression, valueAt: (node: ts.Expression)
     return isEqual === undefined ? undefined : isEqual !== test.isNegated;
   }
   const kind = api.isBinaryExpression(node) ? node.operatorToken.kind : undefined;
+  if (api.isBinaryExpression(node) && EQUALITY_OPERATORS.has(node.operatorToken.kind))
+    return decidedEquality(node, valueAt, textsAt);
   if (api.isBinaryExpression(node) && kind === SyntaxKind.InstanceOfKeyword)
     return onlyBuiltIn(valueAt(node.right)) === "Function" && common(valueAt(node.left), isPlainFunction)
       ? true
