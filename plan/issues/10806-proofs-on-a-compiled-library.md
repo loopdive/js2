@@ -17,7 +17,7 @@ goal: performance
 parent: 9038
 related: [8635, 9482, 9664, 10137, 10767]
 layer-budget-allow-middle:
-  count: 10
+  count: 8
   reason: "2027-01-01: the console no longer gets structs where the program replaced a method that it calls; that abort was on main"
 layer-budget-allow-built-ins:
   count: 8
@@ -91,3 +91,6 @@ Not done:
   too; Node's does not.
 - Nothing fails where a text of a library changes and its stored proof does not. It happened twice within a week (#10776,
   and the streams on main ebb6fe0c19), and now costs the development builds of each program with that library its speed.
+
+The review with fresh context found that a program could replace `Array.isArray` or `JSON.stringify` and trap in the console;
+both are test cases now. It also found that what is told of files alone did not count a compiled library.

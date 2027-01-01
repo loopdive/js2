@@ -36,10 +36,6 @@ export function markOnCompiledLibrary(source: ts.SourceFile, library: CompiledAh
 /** Whether `source` runs on a compiled library. */
 export const isOnCompiledLibrary = (source: ts.SourceFile): boolean => compiledLibraries.has(source);
 
-/** Whether a library runs with the program of `sources`, compiled with it or before it. */
-export const runsWithLibrary = (sources: readonly ts.SourceFile[]): boolean =>
-  sources.some((source) => isLibrarySource(source) || isOnCompiledLibrary(source));
-
 /** (#10806) Whether `source` runs on a compiled library that leaves the built-ins as they are. */
 export const isOnProvenLibrary = (source: ts.SourceFile): boolean =>
   compiledLibraries.get(source)?.leavesBuiltIns === true;
@@ -109,6 +105,10 @@ export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boole
 export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
 
 type Sources = readonly ts.SourceFile[];
+
+/** Whether code that is analysed apart runs with the program of `sources`, compiled with it or before it. */
+export const runsWithLibrary = (sources: Sources): boolean =>
+  sources.some((source) => standsApart(source) || isOnCompiledLibrary(source));
 
 /**
  * Whether one of `sources` may reach a script's binding `name` as a property of the global object, or by code nobody sees.

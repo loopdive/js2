@@ -45,13 +45,7 @@ import {
 } from "../realm/builtin-global-binding.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { SurveyedGlobals } from "../realm/realm-static-call.js";
-import {
-  isCompiledAhead,
-  isLibrarySource,
-  isOnCompiledLibrary,
-  perPart,
-  standsApart,
-} from "../realm-library/program-parts.js";
+import { isCompiledAhead, isLibrarySource, perPart, runsWithLibrary } from "../realm-library/program-parts.js";
 
 export interface ProgramFacts {
   /**
@@ -147,9 +141,7 @@ export function programAbsences(
     sourceFiles.some((file) => runsAfterUnseenCode(file) || sourceRunsDynamicCode(file) || hasDynamicScope(file)),
   );
   // A library can install its own console for formatting objects. Its writes are analyzed apart from the program.
-  const hasLibrary = lazily(() =>
-    sourceFiles.some((file) => standsApart(file) || isCompiledAhead(file) || isOnCompiledLibrary(file)),
-  );
+  const hasLibrary = lazily(() => runsWithLibrary(sourceFiles) || sourceFiles.some(isCompiledAhead));
   const foldsConsole = (node: ts.Identifier): boolean =>
     hasRealmConsole &&
     !hasLibrary() &&
