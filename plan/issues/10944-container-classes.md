@@ -47,15 +47,15 @@ havlak (`Vector`, `Dictionary`, `IdentitySet`).
 
 ## Result
 
-Milliseconds of the two bundles on V8 (Node 25, best of three, 2027-01-01, on top of #10943), which V8 itself runs in the last
-column:
+Milliseconds of the two bundles on V8 (Node 25, best of four, all in turn, 2027-01-01, on top of #10943), which V8 itself runs
+in the last column:
 
 | program | without | with the second analysis | the JavaScript in V8 |
 | --- | --- | --- | --- |
-| cd | 229 | 147 | 72 |
-| havlak | 374 | 216 | 140 |
+| cd | 227 | 132 | 86 |
+| havlak | 385 | 252 | 176 |
 
-The Wasm of cd is 4 KB smaller, that of havlak 1 KB larger. deltablue and json have such classes too and run as fast as before.
+The Wasm of cd grows by 3 KB (1 %), that of havlak by 9 KB (2 %). deltablue and json have such classes too and run as fast as before.
 mandelbrot, nbody, richards and storage have none and keep their bytes.
 
 `tests/issue-10944-classes-that-hold-others.test.ts` (22 rows on both backends).
