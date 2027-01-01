@@ -1,0 +1,37 @@
+[
+  ["__call_fn_method_1 < <module-init>__closure_106__closure_281 [1522]:0x308bc7)", [["1534", 267176]]],
+  ["__call_fn_method_1 < <module-init>__closure_106__closure_281 [1522]:0x308edb)", [["1534", 15]]],
+  ["__call_fn_method_1 < <module-init>__closure_106__closure_286 [1527]:0x32545a)", [["1534", 15]]],
+  ["__call_fn_method_0 < workOnce [1267]:0x27fbf3)", [["1566", 15]]],
+  ["__call_fn_method_0 < __module_cold_chunk_wide_key [2785]:0x40d5a9)", [["1278", 55125]]],
+  ["__call_fn_method_2 < <module-init>__closure_332 [1566]:0x3327fc)", [["1314", 15]]],
+  [
+    "__call_fn_method_2 < <module-init>__closure_106__closure_252 [1495]:0x2e0a79)",
+    [
+      ["1560", 7500],
+      ["1558", 7500],
+      ["1564", 15]
+    ]
+  ],
+  ["__call_fn_method_2 < <module-init>__closure_327 [1564]:0x332407)", [["1331", 15]]],
+  ["__call_fn_method_0 < <module-init>__closure_106__closure_209 [1459]:0x2d1ba0)", [["1562", 15]]],
+  ["__call_fn_method_4 < __call:2:reduce [2012]:0x39eeb9)", [["1561", 7500]]],
+  ["__call_fn_method_3 < <module-init>__closure_327 [1564]:0x332484)", [["1314", 15]]],
+  [
+    "__call_fn_method_3 < __call:1:map [1942]:0x38f0e6)",
+    [
+      ["1559", 7515],
+      ["1563", 7500]
+    ]
+  ],
+  ["__call_fn_method_3 < <module-init>__closure_327 [1564]:0x332509)", [["1314", 15]]],
+  ["__call_fn_method_3 < <module-init>__closure_327 [1564]:0x332585)", [["1314", 15]]],
+  ["__call_fn_method_1 < <module-init>__closure_325 [1560]:0x331c1e)", [["1335", 7500]]],
+  ["__call_fn_method_3 < <module-init>__closure_106__closure_208 [1458]:0x2d1228)", [["2318", 7500]]],
+  ["__call_fn_method_3 < __call_fn_method_3 [2202]:0x3c4393)", [["70", 7500]]],
+  ["__call_fn_method_3 < <module-init>__closure_325 [1560]:0x33205d)", [["1314", 7500]]],
+  ["__call_fn_method_2 < <module-init>__closure_325 [1560]:0x3320da)", [["1314", 7500]]],
+  ["__call_fn_method_3 < <module-init>__closure_325 [1560]:0x332172)", [["1314", 2505]]],
+  ["__call_fn_method_0 < <module-init>__closure_106__closure_273 [1515]:0x2fcba0)", [["1533", 15]]],
+  ["__call_fn_method_0 < <module-init>__closure_106__closure_274 [1516]:0x2fcd0d)", [["212", 15]]]
+]

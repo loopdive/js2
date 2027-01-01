@@ -1,0 +1,29 @@
+diff --git a/src/ir/from-ast.ts b/src/ir/from-ast.ts
+index 0c80afbb..f2bffdb9 100644
+--- a/src/ir/from-ast.ts
++++ b/src/ir/from-ast.ts
+@@ -14955,7 +14955,7 @@ function liftNestedFunction(
+   captures: readonly NestedCapture[],
+   cx: LowerCtx,
+ ): IrFunction {
+-  const liftedName = liftedIdentity.name;
++  const liftedName = liftedIdentity.name; DBG_NAMES(liftedName, fn);
+   if (signature.returnType === null) {
+     demoteToLegacy(
+       "body-shape-rejected",
+@@ -15167,7 +15167,7 @@ function liftClosureBody(
+   if (!body) {
+     demoteToLegacy("body-shape-rejected", `ir/from-ast: object method closure has no body (${cx.funcName})`);
+   }
+-  const liftedName = liftedIdentity.name;
++  const liftedName = liftedIdentity.name; DBG_NAMES(liftedName, expr);
+   const builder = new IrFunctionBuilder(
+     liftedIdentity,
+     signature.returnType === null ? [] : [signature.returnType],
+@@ -15586,3 +15586,5 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
+   });
+   joinScopeStringEncodingFacts(cx.scope, [continuationScope]);
+ }
++
++function DBG_NAMES(name: string, node: any): void { if (process.env.DBG_NAMES) { const f = node.getSourceFile(); process.stderr.write(`NAME ${name} ${f.getLineAndCharacterOfPosition(node.getStart(f)).line + 1} ${(node.name?.text ?? node.parent?.name?.text ?? node.parent?.left?.getText?.(f) ?? "").slice(0, 40)}\n`); } }
+\ No newline at end of file
