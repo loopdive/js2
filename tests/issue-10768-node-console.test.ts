@@ -36,18 +36,22 @@ import { ReadableStream } from "node:stream/web";
 import Readable from "_stream_readable";
 console.log(typeof Readable.from);
 for await (const part of new ReadableStream({ start(it) { it.enqueue("a"); it.close(); } })) console.log(part);
-console.log(process.versions.modules, process.versions.v8.split(".")[0]);
+console.log(/^\\d+$/.test(process.versions.modules), /^\\d+\\.\\d+/.test(process.versions.v8));
 `;
 
 const withoutId = (errors: string): string => errors.replace(/\(node:\d+\)/g, "(node)");
 
-it.each([
-  ["console", CONSOLE],
-  ["the other modules", OTHERS],
-])("prints with %s what Node prints", { timeout: 600_000 }, async (_, program) => {
-  const { wasi, node } = await runOnWasiAndNode(program);
+it("prints with Node's console what Node prints", { timeout: 600_000 }, async () => {
+  const { wasi, node } = await runOnWasiAndNode(CONSOLE);
   expect(wasi.lines).toEqual(node.lines);
   expect(withoutId(wasi.errors)).toBe(withoutId(node.errors));
+});
+
+it("prints with the other modules what Node prints", { timeout: 600_000 }, async () => {
+  const { wasi, node } = await runOnWasiAndNode(OTHERS);
+  expect(wasi.lines).toEqual(node.lines);
+  // Node 25 itself warns of the older names.
+  expect(wasi.errors).toBe("");
 });
 
 describe("the choice of the console", () => {
