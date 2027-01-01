@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrInstr, IrInstrIntrinsic } from "../core/nodes.js";
 import { Kind, Op } from "../packed/codes.js";
@@ -26,6 +27,15 @@ export const isNeedlessShortcut = (
   packed.operationOf(instr) === SHORTCUT &&
   atHand.has(packed.operandOf(instr, 0)) &&
   atHand.has(packed.operandOf(instr, 1));
+
+/** What such a comparison becomes: the answer that leaves it to the one of the numbers. */
+export const missedShortcut = ({ result, resultType, site }: IrInstr): IrInstr => ({
+  kind: "const",
+  value: { kind: "i32", value: I31_DIFFERENCE_MISS },
+  result,
+  resultType,
+  site,
+});
 
 export interface NumberTests {
   /** The candidates that a number test, an unbox or a copy reads. */

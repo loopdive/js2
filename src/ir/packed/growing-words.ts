@@ -12,6 +12,11 @@ export class GrowingWords {
     return this.length++;
   }
 
+  /** The words so far, until the next `push`. */
+  get words(): Int32Array {
+    return this.at.subarray(0, this.length);
+  }
+
   #grow(): void {
     const larger = new Int32Array(this.length * 2);
     larger.set(this.at);

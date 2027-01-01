@@ -40,6 +40,7 @@ const INDEX_OF: Readonly<Record<FieldsOf<NeutralInstr>, IndexKind | undefined>> 
   direction: undefined,
   field: undefined,
   inBounds: undefined,
+  maskedIndex: undefined,
   isTemporary: undefined,
   keptByArgument: undefined,
   lane: undefined,

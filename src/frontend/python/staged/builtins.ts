@@ -4,7 +4,7 @@ import { descriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
-import { numericHash } from "./number-hash.js";
+import { pythonHash } from "./number-hash.js";
 import { complexAbs } from "./complex-arithmetic.js";
 import { constructComplex } from "./complex.js";
 import { conversion } from "./number-conversions.js";
@@ -27,12 +27,13 @@ import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll, setFrom } from "./dicts.js";
 import { importByName } from "./imports.js";
-import { indexOf, itemOf } from "./items.js";
+import { requireIndex } from "./indices.js";
+import { itemOf } from "./items.js";
 import { machineOf } from "./suspension.js";
 import { suspensionDirectory } from "./function-attributes.js";
 import { anext, asyncIterator } from "./resumable.js";
 import {
-  bufferIterator,
+  reverseIterator,
   callableIterator,
   collect,
   counting,
@@ -44,8 +45,9 @@ import {
   valuesOf,
 } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
-import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
+import { commonType, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
+import { enumerateValues } from "./enumeration.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { hasKeyFunction, keyBy, sorted } from "./sorting.js";
 import { fixed } from "./numeric-text.js";
@@ -171,13 +173,14 @@ function overAll(
   at: Node,
   make: (values: readonly Value[], at: Node) => Value,
   isStrict = false,
+  borrow = false,
 ): Value {
   const iterators = args.map((values) => iteratorOf(run, values, at));
   const next = (_: number, node: Node): Value | undefined => {
     if (!iterators.length) return undefined;
     const values: Value[] = [];
     for (const iterator of iterators) {
-      const value = iterator.next(node);
+      const value = iterator.next(node, borrow);
       if (!value) {
         if (isStrict) requireEnd(iterators, values.length, node);
         return undefined;
@@ -229,10 +232,8 @@ const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
 
 function radixText(base: number, prefix: string): Signature<Call> {
   return takes(1, (run, [arg], at) => {
-    const value = indexOf(run, arg!, at);
+    const value = requireIndex(run, arg!, at);
     if (value.kind === "dynamic") return refuse("base conversion needs a known integer", at);
-    if (value.kind !== "wide" && value.kind !== "bool" && value.kind !== "int")
-      return raise("TypeError", `'${typeName(value)}' object cannot be interpreted as an integer`, at);
     const n = BigInt(value.value);
     return str(n < 0n ? "-" + prefix + (-n).toString(base) : prefix + n.toString(base));
   });
@@ -302,15 +303,19 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "flush",
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
-  range: takes([1, 3], (run, args, at) => {
-    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : indexOf(run, value, at)));
-    const [start, stop, step] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
-    for (const bound of bounds)
-      if (typeName(bound) !== "int")
-        raise("TypeError", `'${typeName(bound)}' object cannot be interpreted as an integer`, at);
-    if (step && isConstant(step) && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
-    return { kind: "range", start: start as Scalar, stop: stop as Scalar, step: (step ?? int(1)) as Scalar };
-  }),
+  range: takes(
+    [0, Infinity],
+    (run, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "range() takes no keyword arguments", at);
+      if (!args.length) return raise("TypeError", "range expected at least 1 argument, got 0", at);
+      if (args.length > 3) return raise("TypeError", "range expected at most 3 arguments, got " + args.length, at);
+      const bounds = args.map((value) => requireIndex(run, value, at));
+      const [start, stop, step = int(1)] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
+      if (step.kind === "int" && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
+      return { kind: "range", start: start!, stop: stop!, step };
+    },
+    "**",
+  ),
   str: takes(
     [0, 3],
     (run, [value = str(""), ...args], at, keywords) => {
@@ -406,46 +411,19 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "key",
     "reverse",
   ),
-  reversed: takes(1, (run, [values], at) => {
-    const custom = run.special(values!, "__reversed__", [], at);
-    if (custom) return custom;
-    if (isBuffer(values!)) return bufferIterator(run, values, at, true);
-    if (values?.kind === "range") {
-      const reverse = itemOf(run, values, { kind: "slice", start: NONE, stop: NONE, step: int(-1) }, at);
-      return iteratorOf(run, reverse, at);
-    }
-    if (!values || !isSequence(values)) return refuse(`reversed() of a ${typeName(values!)} is not supported`, at);
-    const { length } = itemsOf(values, at);
-    return counting(
-      run,
-      values.kind === "list" ? "list_reverseiterator" : "reversed",
-      (index, node) => itemsOf(values, node)[length - 1 - index],
-      undefined,
-      values,
-      length,
-    );
-  }),
-  enumerate: takes(
-    [1, 2],
-    (run, [values, second], at, keywords) => {
-      const start = second ?? keywords.get("start") ?? int(0);
-      if (start.kind !== "int") return refuse("enumerate() from this number is not supported", at);
-      const iterator = iteratorOf(run, values!, at);
-      const { places } = iterator;
-      const numbered = (index: Scalar, value: Value, node: Node): Value =>
-        tuple([operated(run, "+", index, start, node), value]);
-      return counting(
-        run,
-        "enumerate",
-        (index, node) => {
-          const value = iterator.next(node);
-          return value && numbered(int(index), value, node);
-        },
-        places && { ...places, item: (place, node) => numbered(place, places.item(place, node), node) },
-      );
+  reversed: takes(
+    [0, Infinity],
+    (run, values, at, keywords) => {
+      if (keywords.size) return raise("TypeError", "reversed() takes no keyword arguments", at);
+      if (values.length !== 1) return raise("TypeError", "reversed expected 1 argument, got " + values.length, at);
+      const source = values[0]!;
+      if (source.kind === "range")
+        return iteratorOf(run, itemOf(run, source, { kind: "slice", start: NONE, stop: NONE, step: int(-1) }, at), at);
+      return reverseIterator(run, source, at);
     },
-    "start",
+    "**",
   ),
+  enumerate: takes([0, Infinity], enumerateValues, "**"),
   zip: takes(
     [0, Infinity],
     (run, args, at, keywords) =>
@@ -464,14 +442,23 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return new IteratorObject("filter", next, undefined, undefined, () => tuple([predicate!, iterator]));
   }),
   map: takes([2, Infinity], (run, [callee, ...args], at) =>
-    overAll(run, "map", args, at, (values, node) => run.call(callee!, positional(...values), node)),
+    // A unary observer that cannot retain its argument can borrow the producer's scratch tuple.
+    overAll(
+      run,
+      "map",
+      args,
+      at,
+      (values, node) => run.call(callee!, positional(...values), node),
+      false,
+      args.length === 1 && ["id", "len", "type", "bool"].some((name) => callee === run.builtins.get(name)),
+    ),
   ),
   dict: takes(
     [0, 1],
     (run, [values], at, keywords) => {
       const dict = dictOf([]);
       if (values) enterAll(run, dict, values, at);
-      for (const [key, value] of keywords) enter(dict, str(key), value, at);
+      for (const [key, value] of keywords) enter(dict, str(key), value, at, run);
       return dict;
     },
     "**",
@@ -519,16 +506,16 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     const attr = attributeIfAny(run, value!, "__dict__", at);
     return attr ?? raise("TypeError", "vars() argument must have __dict__ attribute", at);
   }),
-  hash: takes(1, (run, [value], at) => numericHash(run, value!, at)),
+  hash: takes(1, (run, [value], at) => int(pythonHash(run, value!, at))),
   dir: takes([0, 1], (run, [value], at) => {
     if (value && machineOf(value)) return suspensionDirectory(typeName(value));
     if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);
-    if (value?.kind === "module" && value.origin === "program") {
-      const hook = value.cells.get("__dir__");
-      if (hook) return run.call(run.builtins.get("sorted")!, positional(run.call(hook, positional(), at)), at);
-      return new ListObject([...value.cells.keys()].sort().map(str));
-    }
-    if (value?.kind === "class" && value.definition && !value.metaclass?.find("__dir__")) {
+    const module = value?.kind === "module" && value.origin === "program" ? value : undefined;
+    const hook = module?.cells.get("__dir__");
+    const names = hook ? run.call(hook, positional(), at) : value && run.special(value, "__dir__", [], at);
+    if (names) return run.call(run.builtins.get("sorted")!, positional(names), at);
+    if (module) return new ListObject([...module.cells.keys()].sort().map(str));
+    if (value?.kind === "class" && value.definition) {
       const names = new Set([
         "__class__",
         "__delattr__",

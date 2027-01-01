@@ -4,6 +4,7 @@
 // address space, answers system calls, and runs `js2_initialize` and then the entry.
 
 import { unitText } from "./repeated-calls.js";
+import { GlobalWalks } from "./global-walks.js";
 import { LoopReaders } from "./loop-readers.js";
 import type { BodyTranslation } from "./command-bodies.js";
 import { initializeData } from "./initialize-data.js";
@@ -97,11 +98,14 @@ export function translateModule(
 ): TranslatedModule {
   const module = decodeModule(bytes);
   const { entries, workers } = wasiWorkerEntries(module, requested);
+  // Thread-local or shared library addresses cannot live in a private constant table.
+  const walks = workers || entries.isLinked || library !== undefined ? undefined : new GlobalWalks();
   const names = moduleNames(
     module,
     (signatureId, changes) => nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
     entries.isLinked ? undefined : new LoopReaders(module),
     entries.isLinked,
+    walks,
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -113,8 +117,8 @@ export function translateModule(
   return {
     workers,
     commandStart: module.exports.find((item) => item.kind === "func" && item.name === "_start")?.index,
-    functions: [...host.functions, ...functions],
-    variables: instanceVariables(names, !!workers, system),
+    functions: [...host.functions, ...functions, ...(walks?.functions ?? [])],
+    variables: [...instanceVariables(names, !!workers, system), ...(walks?.tables ?? [])],
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
       `@${prefix}memory_count = constant i32 ${module.memories.length}`,
@@ -155,6 +159,7 @@ export function moduleNames(
   machine: (signatureId: (type: number) => number, changes: (signature: Signature) => boolean) => Machine,
   readers?: LoopReaders,
   isLinked = false,
+  walks?: GlobalWalks,
 ): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
@@ -165,6 +170,7 @@ export function moduleNames(
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
   const functionNames = stableFunctionNames(module);
   const names: ModuleNames = {
+    walks,
     inlineSites,
     module,
     machine: machine(

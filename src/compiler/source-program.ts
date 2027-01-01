@@ -19,12 +19,19 @@ import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type SourceBackend = "wasmgc" | "linear";
 
-/** `memorySize`: how many bytes a program that addresses memory itself needs at the start. */
+/** The memory of a program that addresses it itself. */
+export interface OwnMemory {
+  /** How many bytes the program needs of it at the start. */
+  readonly size: number;
+  /** Code that is joined to the module later uses it too, so it is there also where nothing in the program does. */
+  readonly forJoinedCode?: boolean;
+}
+
 export function compileSourceProgram(
   input: ProgramInput,
   fileName: string,
   backend: SourceBackend,
-  memorySize?: number,
+  memory?: OwnMemory,
 ): WasmModule {
   const policy = preparedPresentationPolicy(backend, "standalone");
   const runtimeSupport = prepareNumberFormatRuntimeSupport(input, policy);
@@ -38,11 +45,11 @@ export function compileSourceProgram(
   if (result.kind === "unsupported") throw new Error(`${fileName}: ${result.failure.detail}`);
   const module = releaseOwnedFunctions(result.emission.module);
   widenNonDefaultableTypes(module);
-  if (memorySize !== undefined) {
-    // Relocated code can be the sole memory user. Reserve it before linear objects get their addresses.
-    const min = pagesOf(memorySize);
-    if (min > 0 && !module.memories.length) module.memories = [{ min }];
-    else module.memories = module.memories.map(() => ({ min }));
+  if (memory) {
+    const min = pagesOf(memory.size);
+    // Joined code can be the sole user of the memory: it is reserved before linear objects get their addresses.
+    const isMissing = memory.forJoinedCode && !module.memories.length;
+    module.memories = isMissing ? [{ min }] : module.memories.map(() => ({ min }));
   }
   const profile = resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" });
   return gcProgram(unpacked(lowerPreparedProgram(module, profile, { hostServices: true }).module));

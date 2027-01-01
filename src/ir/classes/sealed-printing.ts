@@ -49,7 +49,7 @@ export function sealedPrintAt(
   constructors: Pick<SealedConstructors, "of">,
   arrays: Pick<ProvenArrays, "kindOf">,
 ): SealedPrint | undefined {
-  if (!isPrintCall(call, known.flow)) return undefined;
+  if (!isPrintCall(call, known.flow, known.flow.builtIns)) return undefined;
   const given = call.arguments.map(
     (argument): Known => known.expression(api.isSpreadElement(argument) ? argument.expression : argument),
   );

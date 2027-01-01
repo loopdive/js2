@@ -2,10 +2,12 @@
 //
 // #9227 — `import … from "node:path"` in an ordinary compile, and what is left of Node's files for it.
 
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { NodeLibrary, standInsHash } from "../scripts/node-lib/lib-source.mts";
+import { CHECKOUT, PIN } from "../scripts/node-tests/fetch.mjs";
 import { cutFiles } from "../src/node-library/cut-files.js";
 import { RUNTIME } from "../src/node-library/generated/node-files.js";
 import { libraryFacts } from "../src/node-library/library-file.js";
@@ -130,9 +132,21 @@ module.exports.run = () => self.b(); module.exports.b = () => 6; module.exports.
 });
 
 describe("#9227 the files that join a program", () => {
+  const library = new NodeLibrary(CHECKOUT);
+  const rootsName = "bindings/tls/bundled-roots";
+  const { [rootsName]: roots, ...local } = RUNTIME;
+
+  it("ships the complete roots binding from the pinned Node release", () => {
+    // Generated from src/node_root_certs.h, the one runtime input absent in an offline checkout.
+    expect([PIN.commit, createHash("sha256").update(roots!).digest("hex")]).toEqual([
+      "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+      "25fbcee42f40cef20f25fffb1b4a057c72f6c7e15e6b3db4bca63ad630060ee2",
+    ]);
+    if (existsSync(CHECKOUT)) expect(roots).toBe(library.runtime(rootsName));
+  });
+
   it("ships the current runtime scripts and bindings built from the standard library", () => {
-    const library = new NodeLibrary("/none");
-    for (const [name, text] of Object.entries(RUNTIME)) expect(text, name).toBe(library.runtime(name));
+    for (const [name, text] of Object.entries(local)) expect(text, name).toBe(library.runtime(name));
     const file = new URL("../src/node-library/generated/node-files.ts", import.meta.url);
     expect(readFileSync(file, "utf8"), "npx tsx scripts/build-node-library.mts").toContain(
       `// scripts/node-lib/runtime/lib SHA-256: ${standInsHash()}`,

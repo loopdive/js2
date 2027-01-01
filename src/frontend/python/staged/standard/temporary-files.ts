@@ -26,15 +26,24 @@ def access(path,mode,*,dir_fd=None,effective_ids=False,follow_symlinks=True):
     except OSError: return False
     return _allowed(info.st_mode,mode)
 
+# Files in the staged filesystem have a deterministic modification clock.
+# Advancing it on mutation lets caches distinguish equal-size rewrites.
+_mtime = 0
 class _Node:
+    def replace(self,data):
+        global _mtime
+        _mtime+=1
+        self.mtime=_mtime/1000000
+        self.data=data
     def __init__(self,mode,ino=None,data=None):
         self.mode=mode
         self.links=1
         self.ino=ino
-        self.data=data
+        self.replace(data)
     def stat(self):
         result=stat_result(self.mode,len(self.data) if self.data is not None else 0,self.ino,1)
         result.st_nlink=self.links
+        result.st_mtime=self.mtime
         return result
 
 _nodes={"tmp":_Node(0o40777,1)}
@@ -64,7 +73,7 @@ def _open_node(key,path,flags,mode):
         elif flags & O_DIRECTORY: _failure(NotADirectoryError,54,path)
         required=(R_OK if flags & O_RDONLY else 0) | (W_OK if flags & O_WRONLY else 0)
         if not _allowed(node.mode,required): _failure(PermissionError,2,path)
-        if flags & O_TRUNC: node.data=b""
+        if flags & O_TRUNC: node.replace(b"")
         return node
     if not flags & O_CREAT or flags & O_DIRECTORY:
         _failure(FileNotFoundError,44,path)
@@ -89,14 +98,14 @@ class _Descriptor:
         if not self.flags & O_WRONLY: _failure(OSError,8)
         if size<0: _failure(OSError,28)
         data=self.node.data
-        self.node.data=data[:size]+b"\\0"*max(0,size-len(data))
+        self.node.replace(data[:size]+b"\\0"*max(0,size-len(data)))
     def write(self,data):
         if not self.flags & O_WRONLY: _failure(OSError,8)
         if not data: return 0
         start=len(self.node.data) if self.flags & O_APPEND else self.position
         if start>len(self.node.data): self._resize(start)
         end=start+len(data)
-        self.node.data=self.node.data[:start]+data+self.node.data[end:]
+        self.node.replace(self.node.data[:start]+data+self.node.data[end:])
         self.position=end
         return len(data)
 

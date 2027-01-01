@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { islice, zipLongest } from "./standard/iterator-adapters.js";
 import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
+import { resolveAddress } from "./standard/resolver.js";
 import { SRE_CALLS } from "./standard/sre.js";
 import { opcodeTest, opcodeEffect, opcodeExecutor } from "./standard/opcode.js";
 import { suspensionType, machineOf } from "./suspension.js";
 import { dereference, refsTo, weakReference } from "./weak-references.js";
+import { requireIndex } from "./indices.js";
 import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { raise } from "./errors.js";
@@ -133,12 +136,14 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 
 export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
+    resolve_address: resolveAddress,
     ...SRE_CALLS,
     opcode_test: (args, at) => opcodeTest(run(), args, at),
     opcode_effect: (args, at) => opcodeEffect(run(), args, at),
     opcode_executor: (args, at) => opcodeExecutor(run(), args, at),
     binascii: (args, at) => binascii(run(), args, at),
     monitoring: (_, at) => monitoringModule(run(), at),
+    index: ({ values: [value] }, at) => requireIndex(run(), value!, at),
     weak_reference: ({ values: [cls, target, callback] }, at) => weakReference(run(), cls!, target!, callback!, at),
     weak_target: ({ values: [ref] }, at) => dereference(run(), ref!, at),
     weak_refs: ({ values: [target] }, at) => new ListObject(refsTo(run(), target!, at)),
@@ -151,6 +156,8 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
             !!machine.fn?.properties.has("iterable_coroutine")),
       );
     },
+    islice: (args, at) => islice(run(), args, at),
+    zip_longest: (args, at) => zipLongest(run(), args, at),
     suspension_type: ({ values: [name] }, at) => suspensionType(run(), nameIn(name, at)),
     is_async: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && !fn.facts.isGenerator),
     is_async_gen: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && fn.facts.isGenerator),
