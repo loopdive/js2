@@ -23,7 +23,7 @@ In `src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts`, share the s
 
 ## Verification
 
-The shared probe reads ordinary storage after the existing identity and layout checks. It returns on a hit and follows the actual parent on a miss. Built-in bags start as ordinary storage. A wrapper on the parent chain still goes through the virtual property checks on the next iteration. The runtime file shrinks by eleven lines.
+The shared probe reads ordinary storage after the existing identity and layout checks. It returns on a hit and follows the actual parent on a miss. Built-in bags start as ordinary storage. A wrapper on the parent chain still goes through the virtual property checks on the next iteration. The formatted runtime file shrinks by eight lines.
 
 On ec7c206d80, repeated own and inherited symbol reads on two built-ins made 302 calls to the general own-property search in the lookup loop. With this change the count was zero and answers were unchanged. A kernel test checks detaching and restoring the parent. All 89 targeted tests and 26 selected standalone conformance cases passed.
 
