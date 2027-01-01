@@ -76,11 +76,15 @@ export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
   performanceReport: false,
 });
 
-/** Use the same isolated storage for entry, workload and performance probes. */
-export function packageEntryCompileOptions(name, privateFs = true) {
+/**
+ * Use the same isolated storage for entry, workload and performance probes. `prefer` is the catalog entry's: a package
+ * that is too large for the optimizers in the time of a CI job asks for a `quick-build` (#10926).
+ */
+export function packageEntryCompileOptions(name, privateFs = true, prefer = undefined) {
+  const options = prefer ? { ...PACKAGE_ENTRY_COMPILE_OPTIONS, prefer } : PACKAGE_ENTRY_COMPILE_OPTIONS;
   return NPM_COMPAT_PERF_SPECS[name]?.privateFs === true
-    ? { ...PACKAGE_ENTRY_COMPILE_OPTIONS, privateFs, platform: NPM_COMPAT_PERF_SPECS[name].platform }
-    : PACKAGE_ENTRY_COMPILE_OPTIONS;
+    ? { ...options, privateFs, platform: NPM_COMPAT_PERF_SPECS[name].platform }
+    : options;
 }
 
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
@@ -105,7 +109,7 @@ export function packageEntryLimits({ timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs,
   return { timeoutMs, nodeArgs: tightHeap ? [...nodeArgs, TIGHT_HEAP] : nodeArgs };
 }
 
-export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS }) {
+export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS, prefer }) {
   const { timeoutMs, nodeArgs } = limits;
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
@@ -122,7 +126,7 @@ export function createPackageEntryHarness({ name, setup, issue = null, limits = 
             "tsx",
             COMPILE_PROJECT_PROBE,
             entryModulePath,
-            JSON.stringify(packageEntryCompileOptions(name, privateFs)),
+            JSON.stringify(packageEntryCompileOptions(name, privateFs, prefer)),
           ],
           {
             cwd: join(HERE, "../.."),
