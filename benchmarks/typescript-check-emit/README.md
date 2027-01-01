@@ -212,14 +212,18 @@ JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fix
 JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-next
 ```
 
-In `build.json`, `native.objects.training` and `native.objects.control`
-count eligible LLVM units (`lookups`) and successful compilations
-(`compiled`) separately. Their difference counts reused units.
+In `build.json`, `native.objects` reports `training`, `control` and
+`profileUse` separately. For each stage, subtract successful compilations
+(`compiled`) from eligible LLVM units (`lookups`) to count reused units.
 Zero lookups means no units were eligible or the store was inactive,
 for example when clang could not be identified. Writes are best effort.
 Start with an empty directory for a cold build and report repeat builds
-separately. Each build links fresh executables, compiles the C driver,
-runs training, merges its own counters and applies that new profile.
+separately.
+
+Every build compiles the C driver, runs training, merges fresh counters
+and links new executables. Reusing a profile-optimized object requires
+the same compiler, flags and LLVM unit, plus byte-identical merged profile
+data (`.profdata`).
 
 ## Retry after an interrupted native build
 
@@ -252,3 +256,25 @@ covers resolving the graph through saving the rechecked module. It excludes
 the reference run and field replay. Use the finished directory with
 `compare` as usual. A lone module, ranking, incomplete checkpoint or
 successful build cannot be resumed.
+
+## Repeat only the native build
+
+Use `rebuild` with a completed build to compare LLVM job counts or
+object-store settings on the same Linear module. For example, after a
+successful static build, run the following in the same checkout.
+
+```sh
+JS2_LLVM_JOBS=2 node --max-old-space-size=12288 --import tsx "$driver" rebuild .tmp/native-two .tmp/ts-static
+```
+
+Use a new destination. Pass the original field ranking directory and
+pin, if any, as for `resume`. Use `fixture-rebuild` for the small fixture.
+The driver checks the finished build record and all three artifacts,
+revalidates the checkpoint and reruns the Wasm answer checks. Both native
+programs are built and verified again, including fresh LLVM training.
+The source directory stays unchanged.
+
+In the new `build.json`, `resume.completed` is true. The Linear timings
+describe the original build. Report `resume.validationMs` and
+`native.pairMs` separately. Use a fresh `build` to measure a full compile
+or to compare compiler revisions.

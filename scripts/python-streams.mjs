@@ -397,7 +397,15 @@ export function pythonStreams(archive, linesOf) {
       source("CHAIN_MAP", extract(collections, "class ChainMap(", "########")),
       source("USER_STRING", collections.slice(collections.indexOf("class UserString("))),
     ),
+    ntpath: generated(
+      source(
+        "NT_PATH",
+        checked(files, "ntpath.py", "42a8e7d4ca3348c1bf2cb336bfcc620136b7cd5ce3b49e32d840f923dad5577f"),
+      ),
+    ),
     paths: generated(
+      source("FSPATH", extract(os, "def _fspath(", "# If there is no C implementation")),
+      source("PATH_LIKE", extract(os, "class PathLike(", "if name == 'nt':")),
       source(
         "POSIX_PATH",
         checked(files, "posixpath.py", "8a5bc2b6674e76efe0f507b873a41d746beba466a191153ed18a7580ef6e08e1"),

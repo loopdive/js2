@@ -26,6 +26,27 @@ export const WORKER_THREADS_NAMES: readonly string[] = [
   "workerData",
 ];
 
+/** (#10925) What an import of the module becomes: a global, and the members it has. */
+export interface WorkerThreadsModule {
+  readonly global: string;
+  readonly names: readonly string[];
+}
+export const COMMAND_WORKER_THREADS: WorkerThreadsModule = {
+  global: WORKER_THREADS_GLOBAL,
+  names: WORKER_THREADS_NAMES,
+};
+/** That of a program for Node which no command host runs, so that it has one thread alone (`stdlib/worker-threads/threadless.ts`). */
+export const THREADLESS_WORKER_THREADS: WorkerThreadsModule = {
+  global: "__js2wasm_threadless",
+  names: [
+    ...WORKER_THREADS_NAMES,
+    ..."MessageChannel SHARE_ENV getEnvironmentData isInternalThread isMarkedAsUntransferable".split(" "),
+    ..."markAsUncloneable markAsUntransferable receiveMessageOnPort resourceLimits setEnvironmentData threadName".split(
+      " ",
+    ),
+  ],
+};
+
 /** The import of a program that asks, and the contract whose body calls it. */
 export const THREAD_HOST_IMPORT = "js2:threads";
 export const THREAD_HOST_FUNCTION = "ask";

@@ -24,11 +24,13 @@ import {
   WEB_PORTS,
   WEB_STREAM_QUEUE,
   WEB_STREAMS,
+  WEB_THREADLESS,
   WEB_URLS,
   WEB_UTF8,
   WEB_VALUES,
   WEB_WRITABLE_STREAMS,
 } from "../stdlib/generated/web-library.js";
+import { THREADLESS_WORKER_THREADS } from "../shared/contracts/thread-host.js";
 import { librarySupply, type SourceSupply, withUses } from "./realm-library-supply.js";
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 
@@ -61,6 +63,7 @@ const PORTS = part(
   ["MessageChannel", "MessagePort", "MessageEvent"],
   [CLONE, EVENT_HANDLERS, TIMER_LIBRARY],
 );
+const THREADLESS = part("threadless", WEB_THREADLESS, [THREADLESS_WORKER_THREADS.global], [PORTS]);
 const STREAM_QUEUE = part("stream-queue", WEB_STREAM_QUEUE, [], []);
 const STREAMS = part(
   "streams",
@@ -100,6 +103,7 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   EVENT_HANDLERS,
   ABORT,
   PORTS,
+  THREADLESS,
   STREAM_QUEUE,
   STREAMS,
   WRITABLE_STREAMS,

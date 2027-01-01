@@ -25,6 +25,20 @@ export function writeObject(store: NativeObjectStore, key: string, bytes: Uint8A
   store.write(key, Buffer.concat([checksum(key, bytes), bytes]));
 }
 
+/** Only the private merged profile is relocatable. Match both the requested flag and
+ * the effective cc1 input. Unknown driver spellings or additional inputs stay uncached. */
+function objectInputs(tool: ClangTool, invocation: string) {
+  const requested = tool.flags.filter((flag) => flag.startsWith("-fprofile-use="));
+  const effective = invocation.match(/"-fprofile-instrument-use-path=[^"]*"/g) ?? [];
+  if (!requested.length && !effective.length) return [tool, invocation];
+  if (requested.length !== 1 || effective.length !== 1) return;
+  const file = requested[0]!.slice("-fprofile-use=".length);
+  if (effective[0] !== `"-fprofile-instrument-use-path=${file}"`) return;
+  const digest = objectHash(readFileSync(file));
+  const flags = tool.flags.map((flag) => (flag === requested[0] ? { profile: digest } : flag));
+  return [{ ...tool, flags }, invocation.replace(effective[0], '"-fprofile-instrument-use-path=<merged>"')];
+}
+
 /** Ask the driver for the actual compiler and its effective arguments, including any default config.
  * A custom CC command may depend on other files. Leave such builds uncached. */
 function identify(tool: ClangTool): string | undefined {
@@ -36,10 +50,9 @@ function identify(tool: ClangTool): string | undefined {
   if (!executable) return undefined;
   // It names the working directory for the debugger, which these objects tell nothing.
   const invocation = stderr.replace(/"-f(?:debug|coverage)-compilation-dir=[^"]*"/g, "");
-  return createHash("sha256")
-    .update(JSON.stringify([tool, invocation]))
-    .update(readFileSync(executable))
-    .digest("hex");
+  const inputs = objectInputs(tool, invocation);
+  if (!inputs) return;
+  return createHash("sha256").update(JSON.stringify(inputs)).update(readFileSync(executable)).digest("hex");
 }
 
 /** The object alone is reusable. The current module or native runtime is always linked separately. */

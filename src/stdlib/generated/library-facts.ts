@@ -49,7 +49,8 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "a9cf22e4de56cad0", // web-exception
   "d7c77c6a1554f485", // web-base64
   "4725ec8e6080c920", // web-events
-  "70c62418f45dcc3d", // web-abort
+  "982267de0f079569", // web-event-handlers
+  "3aaab180c04e6f6b", // web-abort
   "2db158d3a968f41c", // web-stream-queue
   "7bf3b10128ea2335", // web-streams
   "4d6329d767ddc580", // web-blobs
