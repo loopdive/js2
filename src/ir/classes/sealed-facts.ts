@@ -538,7 +538,7 @@ function factsWith(
       return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
-    hasIdleObject: idleObjects(known, all, bodies),
+    hasIdleObject: idleObjects(known, all, bodies, replacesBody),
     areWorthStructs,
     tableMemory: !uses.areAll && !areWorthStructs && arrays.hasTypedMemory ? all.arrays.memoryOf : undefined,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),

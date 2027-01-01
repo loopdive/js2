@@ -122,7 +122,7 @@ function translated(
   const image = kernels?.finish();
   return {
     facade: text,
-    places: new Set(all.map(({ name }) => name)),
+    places: new Set([...all.map(({ name }) => name), EXITS, RAISE, FAIL]),
     image,
     globals: [...kernelGlobals, ...code.globals],
     functions: [
