@@ -58,3 +58,6 @@ eleven checks give Node's answers: reading HTML, `serialize`, events, `getComput
 The compatibility page gets the time for it: 90 minutes for the entry and for the workload, a tight heap and
 `prefer: "quick-build"` (`npm-compat-catalog.json`). Its speed lanes keep the short budget, three more compiles do not fit
 into the job.
+
+The page's own check, `tests/dogfood/jsdom-harness.mjs`, run on a box of 16 GB with 4 cores: "compiled + valid + workload
+matched native Node", 35 minutes, 13.0 GB in all. Before the settings for `malloc` the system ended it for its memory.

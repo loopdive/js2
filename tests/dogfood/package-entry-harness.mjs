@@ -102,15 +102,17 @@ export const PACKAGE_ENTRY_LIMITS = Object.freeze({
  * the compile takes about a sixth longer.
  */
 const TIGHT_HEAP = "--heap-growing-percent=15";
+/** (#10926) What lies outside that heap goes back to the system at once: for jsdom 13 GB in all instead of more. */
+const TIGHT_MALLOC = { MALLOC_ARENA_MAX: "2", MALLOC_MMAP_THRESHOLD_: "131072", MALLOC_TRIM_THRESHOLD_: "131072" };
 
 /** The limits of a package, whose catalog entry may ask for more time or for a tight heap. */
 export function packageEntryLimits({ timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs, tightHeap = false } = {}) {
   const { nodeArgs } = PACKAGE_ENTRY_LIMITS;
-  return { timeoutMs, nodeArgs: tightHeap ? [...nodeArgs, TIGHT_HEAP] : nodeArgs };
+  return tightHeap ? { timeoutMs, nodeArgs: [...nodeArgs, TIGHT_HEAP], env: TIGHT_MALLOC } : { timeoutMs, nodeArgs };
 }
 
 export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS, prefer }) {
-  const { timeoutMs, nodeArgs } = limits;
+  const { timeoutMs, nodeArgs, env } = limits;
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
     const { entryModulePath, entryExists = true, version, pin, privateFs } = setup();
@@ -130,6 +132,7 @@ export function createPackageEntryHarness({ name, setup, issue = null, limits = 
           ],
           {
             cwd: join(HERE, "../.."),
+            env: { ...process.env, ...env },
             encoding: "utf-8",
             maxBuffer: 64 * 1024 * 1024,
             timeout: timeoutMs,

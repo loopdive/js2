@@ -77,6 +77,7 @@ function compileOptions(options, privateFs) {
  *   reportName?: string;
  *   timeoutMs?: number;
  *   nodeArgs?: readonly string[];
+ *   env?: Record<string, string>;
  *   observeFunctions?: boolean;
  *   compile?: object;
  * }} config
@@ -109,6 +110,7 @@ export function createNpmWorkloadHarness(config) {
       ],
       {
         cwd: REPOSITORY_ROOT,
+        env: { ...process.env, ...config.env },
         encoding: "utf-8",
         maxBuffer: 64 * 1024 * 1024,
         timeout: timeoutMs,

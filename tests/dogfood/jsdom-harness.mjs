@@ -41,7 +41,7 @@ async function nativeOracle(setup) {
 }
 
 const ENTRY = npmCompatCatalogEntry("jsdom");
-const { nodeArgs, timeoutMs } = packageEntryLimits(ENTRY);
+const { nodeArgs, timeoutMs, env } = packageEntryLimits(ENTRY);
 
 export const runHarness = createNpmWorkloadHarness({
   name: "jsdom",
@@ -53,6 +53,7 @@ export const runHarness = createNpmWorkloadHarness({
   oracle: nativeOracle,
   compile: packageEntryCompileOptions("jsdom", true, ENTRY.prefer),
   nodeArgs,
+  env,
   timeoutMs: Number(process.env.DOGFOOD_JSDOM_WORKLOAD_TIMEOUT_MS ?? timeoutMs),
 });
 
