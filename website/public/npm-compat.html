@@ -57,8 +57,6 @@
   <body>
     <site-nav base="./"></site-nav>
 
-    <benchmark-targets></benchmark-targets>
-
     <section id="own-tests">
       <h1>npm packages, tested and timed.</h1>
       <p class="lead">
@@ -66,7 +64,8 @@
         inputs. The same package in Node.js supplies the expected results, so every difference is a bug in js2.
       </p>
       <p class="lead">
-        The bars compare the speed of one typical call with Node.js, the white line.
+        For each package, js2 builds WebAssembly with linear memory, WebAssembly with garbage collection (WasmGC) and a
+        native program. The bars compare the speed of one typical call with Node.js, the white line.
         <strong class="cold">Cold</strong>
         is the first call in a new process,
         <strong class="warm">warm</strong>
@@ -102,7 +101,8 @@
       <p>
         <strong>Tests.</strong>
         “Own tests” are the tests of the package's project, run against the compiled package. “Sample inputs” are a few
-        typical calls that we wrote. The two are counted apart.
+        typical calls that we wrote. The two are counted apart. So far, tests run only on the WasmGC build, while speed
+        is measured for all three.
       </p>
       <p>
         <strong>Speed.</strong>
@@ -119,8 +119,8 @@
       <p>
         <strong>Order.</strong>
         By popularity, packages are sorted by weekly downloads, and those that other packages bring along follow the
-        ones installed for themselves. By speed, the chosen WebAssembly build decides, then the native program. The
-        sample calls are grouped by their result.
+        ones installed for themselves. By speed, the faster of the two WebAssembly builds decides, then the native
+        program. The sample calls are grouped by their result.
       </p>
     </section>
 

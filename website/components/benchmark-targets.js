@@ -14,9 +14,6 @@ export function whenChosen(show) {
   show(choiceIn(location.href));
 }
 
-/** Links to the pages that follow the choice. */
-const PAGES = 'a[href*="benchmarks/performance.html"], a[href*="npm-compat.html"]';
-
 const STYLE = `
   :host { display: flex; flex-wrap: wrap; gap: 12px; }
   ${CHOICE_STYLE}
@@ -47,7 +44,8 @@ class BenchmarkTargets extends HTMLElement {
     const groups = Object.keys(CHOICES).map(partButtons);
     this.attachShadow({ mode: "open" }).append(element("style", "", STYLE), ...groups);
     whenChosen((choice) => {
-      for (const link of document.querySelectorAll(PAGES)) link.href = withChoice(link.href, choice);
+      for (const link of document.querySelectorAll('a[href*="benchmarks/performance.html"]'))
+        link.href = withChoice(link.href, choice);
     });
   }
 }

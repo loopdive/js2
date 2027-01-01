@@ -1,6 +1,6 @@
 // The npm report (benchmarks/results/npm-compat.json) as programs of a speed table (benchmark-rows.js): how fast each
 // package runs in every build, how its tests went, and in which order the packages stand.
-import { lacksChosen, lanesFor, notMeasured, relative, TARGETS } from "./benchmark-speed-data.js";
+import { CHOICES, relative, TARGETS } from "./benchmark-speed-data.js";
 
 /** The editions a package can require, oldest first. */
 export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
@@ -8,7 +8,9 @@ export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 
 /** The latest edition that runs `pkg`, as an index of EDITIONS; -1 when it is not known. */
 export const editionOf = (pkg) => EDITIONS.indexOf(pkg.esEdition?.required);
 
-const LANES = Object.values(TARGETS).map(({ label, target }) => ({ build: label, target, lane: `${target}Dynamic` }));
+/** Every build stands beside the others, the WebAssembly ones in the order of the other pages. */
+const BUILDS = [...Object.values(CHOICES.target), TARGETS.native];
+const LANES = BUILDS.map(({ label, target }) => ({ build: label, target, lane: `${target}Dynamic` }));
 
 /** A package whose measurement failed has no report; its compile flags are placeholders. */
 export const noReport = ({ tests }) => tests?.status === "refresh-failed";
@@ -101,7 +103,7 @@ function lanes(pkg, report, history) {
     ...speeds(pkg.perf.lanes?.[lane]),
     trend: trend(pkg, target, report, history),
   }));
-  // One row is enough when every build stops for the same reason, whichever the visitor chooses.
+  // One row is enough when every build stops for the same reason.
   const [{ problem }] = all;
   const same = all.every((lane) => lane.warm === null && lane.problem === problem && lane.trend.length === 0);
   return same ? without(problem) : all;
@@ -169,24 +171,17 @@ export function npmPrograms(report, { history, parents } = {}) {
     });
 }
 
-/** The programs with the lanes of one choice. */
-export const forChoice = (programs, choice) =>
-  programs.map((program) => ({ ...program, lanes: lanesFor(choice, program.lanes) }));
-
-/** What to say when no program has figures for the choice, or null. */
-export function missingChoice(programs, choice) {
-  const lanes = programs.flatMap((program) => program.lanes);
-  return lacksChosen(choice, lanes) ? `${notMeasured(choice)}.` : null;
-}
-
 /** The packages that run with at most the edition at `limit`. */
 export const withinEdition = (programs, limit, withUnknown) =>
   programs.filter(({ pkg }) => (editionOf(pkg) < 0 ? withUnknown : editionOf(pkg) <= limit));
 
-/** The fastest first in the chosen WebAssembly, which is the first lane. The native program decides where there is none. */
+/** The best WebAssembly build decides, and the native program between packages where that is the same or missing. */
 const fastest = (kind) => {
-  const speed = ({ lanes }, index) => lanes[index]?.[kind] ?? 0;
-  const compare = (left, right) => speed(right, 0) - speed(left, 0) || speed(right, 1) - speed(left, 1);
+  const best = (lanes) => Math.max(0, ...lanes.map((lane) => lane[kind] ?? 0));
+  const isNative = ({ build }) => build === TARGETS.native.label;
+  const wasm = ({ lanes }) => best(lanes.filter((lane) => !isNative(lane)));
+  const native = ({ lanes }) => best(lanes.filter(isNative));
+  const compare = (left, right) => wasm(right) - wasm(left) || native(right) - native(left);
   return (programs) => [{ title: "", programs: [...programs].sort(compare) }];
 };
 
