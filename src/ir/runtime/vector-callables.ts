@@ -2,8 +2,8 @@
 
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFunction } from "../core/nodes.js";
-import { ANY_INSTANCE, isAnyInstance } from "../core/sealed-header.js";
-import type { IrType } from "../core/types.js";
+import { ANY_INSTANCE, isAnyInstance, SEALED_HEADER } from "../core/sealed-header.js";
+import { asVal, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import {
   irTypedArrayNewSymbol,
@@ -12,6 +12,7 @@ import {
   type IrVectorOperation,
 } from "../core/vector-runtime.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { StructTypeDef } from "../../wasm/model/module-records.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import { RUNTIME_BACKENDS, type RuntimeFeature, type RuntimeProviderDefinition } from "./contracts/manifest.js";
@@ -29,15 +30,27 @@ export const VECTOR_CALLABLE_ELEMENTS = Object.freeze([
 ] as const);
 export type VectorCallableElement = (typeof VECTOR_CALLABLE_ELEMENTS)[number];
 
+/** The carrier of the values of `type`, where a vector of the native backend can hold them. */
+export function elementCarrier(type: IrType): VectorCallableElement | undefined {
+  if (type.kind !== "val") return undefined;
+  if (type.typeRef) return isAnyInstance(type) ? "instance" : undefined;
+  return VECTOR_CALLABLE_ELEMENTS.find((element) => element === type.val.kind);
+}
+
 /** The carrier of the elements of `type`, where the native backend lays the vector out. */
-export function vectorElementOf({
+export const vectorElementOf = ({
   layout,
   elementType,
-}: Extract<IrType, { kind: "vec" }>): VectorCallableElement | undefined {
-  if (layout || elementType.kind !== "val") return undefined;
-  if (elementType.typeRef) return isAnyInstance(elementType) ? "instance" : undefined;
-  return VECTOR_CALLABLE_ELEMENTS.find((element) => element === elementType.val.kind);
-}
+}: Extract<IrType, { kind: "vec" }>): VectorCallableElement | undefined =>
+  layout ? undefined : elementCarrier(elementType);
+
+/** (#10837) The struct that an `instance` refers to. */
+export const createInstanceHeaderType = (): StructTypeDef => ({
+  kind: "struct",
+  name: SEALED_HEADER.className,
+  superTypeIdx: -1,
+  fields: SEALED_HEADER.fields.map(({ name, type }) => ({ name, type: asVal(type)!, mutable: true })),
+});
 
 /** The vector helpers by operation and element carrier, not a general vector or allocation catalog. */
 export type VectorCallable =

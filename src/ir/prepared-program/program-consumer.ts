@@ -1320,8 +1320,7 @@ function materializePhysicalProgram(
     const sharedTypes = new Map(
       nativeRows.flatMap((row) => (row.space === "type" ? [[row.key, row.reservation] as const] : [])),
     );
-    const owned = reconcileNativeEmission(formatter, formatterRows, reconciliation, sharedTypes);
-    for (const fn of owned) {
+    for (const fn of reconcileNativeEmission(formatter, formatterRows, reconciliation, sharedTypes)) {
       if (nativeFunctions.has(fn)) emissionFailed("formatter and source resource function owners overlap");
       nativeFunctions.add(fn);
     }
@@ -1332,7 +1331,8 @@ function materializePhysicalProgram(
     plan.sealedClasses ?? [],
     runtime.prepared.functions,
     stringTypes && { kind: "ref", typeIdx: stringTypes.layout.anyStrTypeIdx },
-    vectorTypes,
+    (type) => vectorTypes && nativeVectorPhysicalType(vectorTypes, type),
+    vectorTypes?.header,
   );
   const { slots, slotOwners } = reservePhysicalProgramSlots(plan, reconciliation, physicalSignature);
   const invocationPack =

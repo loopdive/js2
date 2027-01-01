@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isAnyInstance, SEALED_HEADER } from "../../../ir/core/sealed-header.js";
-import { asVal, type IrType } from "../../../ir/core/types.js";
+import type { IrType } from "../../../ir/core/types.js";
 import type { NativeVectorHelperPlan, NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import {
+  createInstanceHeaderType,
   VECTOR_CALLABLE_DECLARATIONS,
+  elementCarrier,
   elementOfCallable,
   VECTOR_CALLABLE_ELEMENTS,
   vectorElementOf,
@@ -15,7 +16,6 @@ import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { HOLE_F64_BITS, NO_WORD } from "../../../shared/contracts/f64-value-markers.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
 import {
   type PhysicalModuleReservations,
@@ -89,13 +89,6 @@ function equal(actual: unknown, expected: unknown, detail: string): void {
 const layoutOf = ({ layouts }: NativeVectorTypeReservations, element: VectorCallableElement) =>
   layouts.find((row) => row.element === element)?.layout;
 
-const createSealedHeaderType = (): StructTypeDef => ({
-  kind: "struct",
-  name: SEALED_HEADER.className,
-  superTypeIdx: -1,
-  fields: SEALED_HEADER.fields.map(({ name, type }) => ({ name, type: asVal(type)!, mutable: true })),
-});
-
 /** What the backing array holds. The header is there where a vector holds instances. */
 const elementType = (element: VectorCallableElement, header: TypeReservation | undefined): ValType =>
   element === "instance" ? { kind: "ref_null", typeIdx: header!.typeIndex } : { kind: element };
@@ -150,7 +143,7 @@ export function reserveNativeVectorTypes(
   const base = plan.layouts.length ? transaction.reserveType(key("base"), createVectorBaseType()) : undefined;
   // The instances are the program's: a library that is under it has no vector of them.
   const header = plan.layouts.includes("instance")
-    ? transaction.reserveType(key("header"), createSealedHeaderType(), "program")
+    ? transaction.reserveType(key("header"), createInstanceHeaderType(), "program")
     : undefined;
   const layouts = plan.layouts.map((element): NativeVectorReservedLayout => {
     const owner = element === "instance" ? "program" : "runtime";
@@ -220,7 +213,7 @@ export function resolveNativeVector(
 export function nativeVectorPhysicalType(types: NativeVectorTypeReservations, type: IrType): ValType | undefined {
   validateTypes(types);
   if (type.kind === "val" && !type.typeRef) return type.val;
-  if (isAnyInstance(type)) return types.header && elementType("instance", types.header);
+  if (elementCarrier(type) === "instance") return types.header && elementType("instance", types.header);
   if (type.kind !== "vec") return undefined;
   const element = vectorElementOf(type);
   const layout = element && layoutOf(types, element);

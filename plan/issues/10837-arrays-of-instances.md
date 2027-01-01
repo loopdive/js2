@@ -18,10 +18,10 @@ sprint: current
 related: [9115, 9151, 9480, 10720, 8948, 10795]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:
-  count: 68
+  count: 77
   reason: "2027-01-01: two kinds of elements are new to the arrays: what proves them, how a value becomes one, and the gap behind a store"
 layer-budget-allow-built-ins:
-  count: 17
+  count: 11
   reason: "2027-01-01: the vector helpers reserve the type of the header, which their third element refers to"
 ---
 

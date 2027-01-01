@@ -5,12 +5,8 @@
  */
 import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../types.js";
-import type { PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
+import type { PhysicalModuleReservations, TypeReservation } from "../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
-import {
-  nativeVectorPhysicalType,
-  type NativeVectorTypeReservations,
-} from "../../backend/wasmgc/resources/native-vectors.js";
 import type { TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
@@ -105,10 +101,10 @@ export function reserveSealedClasses(
   classes: readonly PhysicalSealedClass[],
   functions: readonly PreparedIrFunction[],
   stringType: ValType | undefined,
-  vectors: NativeVectorTypeReservations | undefined,
+  vectorType: (type: IrType) => ValType | undefined,
+  /** The type of the header that the vectors have already, where some hold instances. */
+  header: TypeReservation | undefined,
 ): SealedClassTypes {
-  // The vectors have the type of the header already, where some hold instances.
-  const header = vectors?.header;
   const shapes = classes
     .map(({ shape }) => shape)
     .filter(({ classId }) => !header || classId !== SEALED_HEADER.classId);
@@ -137,7 +133,7 @@ export function reserveSealedClasses(
   if (!shapes.length && hasReferences(functions)) empty = reserveEmpty();
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
-    const vector = vectors && nativeVectorPhysicalType(vectors, type);
+    const vector = vectorType(type);
     if (vector) return vector;
     if (type.kind !== "val") throw new Error(`a sealed instance has no slot for ${type.kind}`);
     if (type.typeRef?.binding.kind === "class")
