@@ -44,7 +44,7 @@ import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { placesInUnits, unitAround, unitOfCode, unitOfMaker, unitOfShared, type UnitPlace } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, type SharedBody, unreachedBody } from "./sealed-calls.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
-import { holdsNumber } from "../analysis/object-flow/sealed-layouts.js";
+import { isOnlyNumber } from "../analysis/object-flow/sealed-layouts.js";
 import type { NameOfOneRun } from "./names-of-one-run.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -340,7 +340,7 @@ function homesOfProperties(
   for (const { keptReads, typeOf } of [facts, ...facts.bodies.values()])
     for (const [access, property] of keptReads) {
       const type = typeOf(access as Access);
-      const readsNumber = type.nullable === "never" && holdsNumber(type);
+      const readsNumber = isOnlyNumber(type);
       holdNumbers.set(property, readsNumber && holdNumbers.get(property) !== false);
     }
   return new Map(

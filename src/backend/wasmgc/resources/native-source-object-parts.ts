@@ -40,10 +40,7 @@ export function reserveSourceObjectParts(
   const json = where("js.object.json-parse", reserveJsonParser);
   const plain = where("js.object.json-plain-text", reserveJsonPlainWriter);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
-  const withCharacters = (["js.object.string-substring", "js.object.text-of-unit"] as const).filter((feature) =>
-    features.includes(feature),
-  );
-  const characters = withCharacters[0] && where(withCharacters[0], reserveSharedCharacters);
+  const characters = reserveSharedCharacters(tx, realmKey, dependencies, features);
   const numbers = reserveStatefulNumbers(tx, realmKey, features);
   const parts: readonly (SourceObjectPart | undefined)[] = [
     json && {
@@ -76,7 +73,7 @@ export function reserveSourceObjectParts(
       functions: [characters.text],
       types: [characters.type],
       globals: [characters.global],
-      serves: withCharacters.map((feature) => [feature, characters.text]),
+      serves: characters.served.map((feature) => [feature, characters.text]),
       fill: () => fillSharedCharacters(tx, characters),
     },
     {

@@ -29,6 +29,10 @@ export type FieldType = { readonly nullable: Nullable } & (
 export const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 export const holdsNumber = ({ kind }: FieldType): boolean => kind === "int32" || kind === "number";
+/** Neither null nor undefined. */
+export const isOnlyNumber = (type: FieldType): boolean => type.nullable === "never" && holdsNumber(type);
+export const isOnlyText = ({ kind, nullable }: FieldType): boolean =>
+  nullable === "never" && (kind === "string" || kind === "character");
 
 export interface Field {
   readonly name: string;

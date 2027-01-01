@@ -5,18 +5,14 @@
  * compares texts, and two contents have the order of their texts. The text itself is made where a use needs it.
  */
 import type { ts } from "../../ts-api.js";
-import { i32, I32 } from "../arrays/place-loops.js";
+import { i32 } from "../arrays/place-loops.js";
 import { type Absence, canBe } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irString, irVal } from "../core/types.js";
-import { irBool } from "../numeric/boolean-brand.js";
-import type { CharacterStorage } from "./sealed-shapes.js";
+import { irString } from "../core/types.js";
+import { BOOLEAN, type CharacterStorage, F64, I32 } from "./sealed-shapes.js";
 import { Notes } from "./value-notes.js";
-
-const F64 = irVal({ kind: "f64" });
-const BOOLEAN = irBool();
 
 export const EMPTY = 0;
 const ABSENT: Readonly<Record<Absence, number>> = { null: -1, undefined: -2 };
@@ -49,29 +45,39 @@ export function contentAt(builder: IrFunctionBuilder, text: IrValueId, place: Ir
   return builder.emitUnary("i32.trunc_sat_f64_s", next, I32);
 }
 
-/** The content of any text. */
-export function contentOfText(builder: IrFunctionBuilder, text: IrValueId): IrValueId {
+/** The content of a text that has at most one unit by the facts. */
+export function contentOfShort(builder: IrFunctionBuilder, text: IrValueId): IrValueId {
   const known = builder.constantText(text);
-  if (known !== undefined) return i32(builder, contentOfLiteral(known));
+  return known === undefined ? contentAt(builder, text, i32(builder, 0)) : i32(builder, contentOfLiteral(known));
+}
+
+/** The content of any text, to compare it. */
+function contentOfText(builder: IrFunctionBuilder, text: IrValueId): IrValueId {
+  if (builder.constantText(text) !== undefined) return contentOfShort(builder, text);
   const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
   return builder.emitIfElseValue(
     builder.emitBinary("f64.gt", builder.emitStringLen(text), one, BOOLEAN),
     () => i32(builder, LONGER),
-    () => contentAt(builder, text, i32(builder, 0)),
+    () => contentOfShort(builder, text),
     I32,
   );
 }
 
 export const contentOfAbsent = (builder: IrFunctionBuilder, which: Absence): IrValueId => i32(builder, ABSENT[which]);
 
+/** `content`, with undefined in place of the empty text. */
+export const emptyAsUndefined = (builder: IrFunctionBuilder, content: IrValueId): IrValueId =>
+  builder.emitSelect(content, content, contentOfAbsent(builder, "undefined"), I32);
+
+/** The unit of a content that has one. */
+export const unitOf = (builder: IrFunctionBuilder, content: IrValueId): IrValueId =>
+  builder.emitBinary("i32.sub", content, i32(builder, 1), I32);
+
 /** The text of a content that stands for one. */
 export const textOfContent = (builder: IrFunctionBuilder, content: IrValueId): IrValueId =>
   builder.emitIfElseValue(
     content,
-    () => {
-      const unit = builder.emitBinary("i32.sub", content, i32(builder, 1), I32);
-      return builder.emitCall(irIntrinsicFuncRef("js.object.text-of-unit"), [unit], irString)!;
-    },
+    () => builder.emitCall(irIntrinsicFuncRef("js.object.text-of-unit"), [unitOf(builder, content)], irString)!,
     () => builder.emitStringConst(""),
     irString,
   );
@@ -102,7 +108,7 @@ function comparedContents(
 export const isAbsent = (builder: IrFunctionBuilder, { content }: Character): IrValueId =>
   builder.emitBinary("i32.lt_s", content, i32(builder, 0), BOOLEAN);
 
-export const isPresent = (builder: IrFunctionBuilder, { content }: Character): IrValueId =>
+const isPresent = (builder: IrFunctionBuilder, { content }: Character): IrValueId =>
   builder.emitBinary("i32.ge_s", content, i32(builder, 0), BOOLEAN);
 
 /** The truth of a text, null or undefined. */
@@ -135,30 +141,34 @@ const ORDERS = {
   "i32.gt_s": (one: number, other: number) => one > other,
   "i32.ge_s": (one: number, other: number) => one >= other,
 } as const;
+type Order = keyof typeof ORDERS;
 
-/**
- * `one < other` and the like for two values of which one is known as a character. A longer text needs its units, and null
- * counts as 0, which has a known order only to a text of the program.
- */
+/** What `null` in place of the character gives, which counts as 0: known beside a text of the program alone. */
+function orderOfNull(builder: IrFunctionBuilder, order: Order, one: IrValueId, other: IrValueId): boolean | undefined {
+  const [left, right] = [one, other].map((value) => builder.constantText(value));
+  return left === undefined && right === undefined ? undefined : ORDERS[order](Number(left ?? 0), Number(right ?? 0));
+}
+
+/** `one < other` and the like for two values that are each a character or a text of the program as short. */
 export function orderOfCharacters(
   builder: IrFunctionBuilder,
-  order: keyof typeof ORDERS,
+  order: Order,
   one: IrValueId,
   other: IrValueId,
 ): IrValueId | undefined {
-  const [left, right] = [one, other].map((value) => builder.constantText(value));
-  const isShort = (value: IrValueId, text = "longer"): boolean => text.length < 2 || !!characterOf(builder, value);
-  const compared = isShort(one, left) && isShort(other, right) ? comparedContents(builder, one, other) : undefined;
+  const isShort = (value: IrValueId): boolean => {
+    const text = builder.constantText(value);
+    return text === undefined ? characterOf(builder, value) !== undefined : text.length < 2;
+  };
+  const compared = isShort(one) && isShort(other) ? comparedContents(builder, one, other) : undefined;
   if (!compared) return undefined;
-  const canBeNull = compared.some(({ absent }) => canBe(absent, "null"));
-  if (canBeNull && left === undefined && right === undefined) return undefined;
-  const holds = builder.emitBinary(order, compared[0].content, compared[1].content, BOOLEAN);
-  // Undefined is NaN there, which has no order.
   const nullable = compared.filter(({ absent }) => absent !== "never");
+  const ofNull = nullable.some(({ absent }) => canBe(absent, "null")) && orderOfNull(builder, order, one, other);
+  if (ofNull === undefined) return undefined;
+  // Undefined is NaN there, which has no order.
   const ofTexts = nullable.reduce(
     (all, each) => builder.emitBinary("i32.and", all, isPresent(builder, each), BOOLEAN),
-    holds,
+    builder.emitBinary(order, compared[0].content, compared[1].content, BOOLEAN),
   );
-  if (!canBeNull || !ORDERS[order](Number(left ?? 0), Number(right ?? 0))) return ofTexts;
-  return builder.emitBinary("i32.or", ofTexts, isAbsentAs(builder, nullable[0]!, "null"), BOOLEAN);
+  return ofNull ? builder.emitBinary("i32.or", ofTexts, isAbsentAs(builder, nullable[0]!, "null"), BOOLEAN) : ofTexts;
 }

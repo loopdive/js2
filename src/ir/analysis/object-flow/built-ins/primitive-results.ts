@@ -32,7 +32,7 @@ export const RESULTS: readonly (readonly [Row, Record<string, string>])[] = [
         "getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime valueOf",
       "DataView.prototype": "getFloat16 getFloat32 getFloat64 getUint32",
       Date: "now parse UTC",
-      Math: "acos acosh asin asinh atan atan2 atanh cbrt cos cosh exp expm1 fround hypot log log10 log1p log2 random sin sinh sqrt tan tanh",
+      Math: "acos acosh asin asinh atan atan2 atanh cbrt cos cosh exp expm1 fround hypot log log10 log1p log2 pow random sin sinh sqrt tan tanh",
       Number: "parseFloat",
       "Number.prototype": "valueOf",
       performance: "now",
@@ -49,7 +49,7 @@ export const RESULTS: readonly (readonly [Row, Record<string, string>])[] = [
       "": "parseInt",
     },
   ],
-  [likeArguments, { Math: "abs max min pow" }],
+  [likeArguments, { Math: "abs max min" }],
   [INT32, { Math: "clz32 imul", "DataView.prototype": "getInt8 getInt16 getInt32 getUint8 getUint16" }],
   [
     STRING,

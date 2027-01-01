@@ -21,12 +21,14 @@ export const isNegativeInt32 = (node: ts.PrefixUnaryExpression | ts.PostfixUnary
 /** ToInt32 of an operand; a bigint stays one. */
 export const toInt32 = (value: Known): Known => map(numeric(value), (type) => (isNumber(type) ? "int32" : type));
 
-/** Whether whole numbers mostly give a fraction, or, as `>>>`, a number above every int32. */
+/** Whether whole numbers can give a fraction, or, as `>>>`, mostly a number above every int32. */
 export const leavesWhole = ({ operatorToken: { kind } }: ts.BinaryExpression): boolean => LEAVES_WHOLE.has(kind);
 
 const LEAVES_WHOLE: ReadonlySet<ts.SyntaxKind> = new Set([
   SyntaxKind.SlashToken,
   SyntaxKind.SlashEqualsToken,
+  SyntaxKind.AsteriskAsteriskToken,
+  SyntaxKind.AsteriskAsteriskEqualsToken,
   SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
   SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
 ]);

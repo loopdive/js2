@@ -8,12 +8,17 @@ import type { PhysicalModuleReservations } from "../../../wasm/physical/module-r
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 
+const SERVED = ["js.object.string-substring", "js.object.text-of-unit"] as const;
+
 /** (#10779) The table of the shared texts of one character, and the function that makes such a text. */
 export function reserveSharedCharacters(
   tx: PhysicalModuleReservations,
   realmKey: string,
   { kernel }: NativeSourceObjectDependencies,
+  features: readonly string[],
 ) {
+  const served = SERVED.filter((feature) => features.includes(feature));
+  if (served.length === 0) return undefined;
   const key = realmKey + ":shared-characters";
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   const type = tx.reserveType(key + ":table", createSharedCharactersType(strings));
@@ -22,12 +27,12 @@ export function reserveSharedCharacters(
     params: [{ kind: "i32" }],
     results: [{ kind: "ref", typeIdx: strings.anyStrTypeIdx }],
   });
-  return { strings, type, global, text };
+  return { served, strings, type, global, text };
 }
 
 export function fillSharedCharacters(
   tx: PhysicalModuleReservations,
-  { strings, type, global, text }: ReturnType<typeof reserveSharedCharacters>,
+  { strings, type, global, text }: NonNullable<ReturnType<typeof reserveSharedCharacters>>,
 ): void {
   tx.fillGlobal(global, [
     { op: "i32.const", value: SHARED_CHARACTERS },

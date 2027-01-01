@@ -28,21 +28,24 @@ const commonText = (results: readonly (SlotStorage | undefined)[]): SlotStorage 
     ? results.find((each) => each?.kind === "string")
     : undefined;
 
-/** What holds a result of any of them: a type of its own where all agree, up to null and undefined. */
-export function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
-  const [first, ...others] = results;
-  if (!first || first.kind === "dynamic") return DYNAMIC;
-  if (first.kind !== "reference" && first.kind !== "character") {
-    const areAlike = first.kind !== "optional-f64" && others.every((other) => other?.kind === first.kind);
-    return areAlike ? first : (commonText(results) ?? commonNumber(results));
-  }
+/** One class or characters, with what any of them can be besides. */
+function commonContent([first, ...others]: readonly (SlotStorage | undefined)[]): SlotStorage | undefined {
+  if (first?.kind !== "reference" && first?.kind !== "character") return undefined;
   const isLikeFirst = (each: SlotStorage | undefined): each is ReferenceStorage | CharacterStorage =>
     first.kind === "reference"
       ? each?.kind === "reference" && each.classId === first.classId
-      : each?.kind === first.kind;
-  if (!others.every(isLikeFirst)) return commonText(results) ?? DYNAMIC;
+      : each?.kind === "character";
+  if (!others.every(isLikeFirst)) return undefined;
   const absences = new Set([first, ...others].map(({ absent }) => absent).filter((absent) => absent !== "never"));
   return { ...first, absent: absences.size > 1 ? "both" : ([...absences][0] ?? "never") };
+}
+
+/** What holds a result of any of them: a type of its own where all agree, up to null and undefined. */
+export function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
+  const [first] = results;
+  if (!first) return DYNAMIC;
+  const areAlike = !("absent" in first) && results.every((each) => each?.kind === first.kind);
+  return areAlike ? first : (commonContent(results) ?? commonText(results) ?? commonNumber(results));
 }
 
 /** Functions that return each other's results. */

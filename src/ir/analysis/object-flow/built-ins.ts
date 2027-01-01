@@ -200,7 +200,9 @@ export class BuiltIns {
       const field = code && api.isPropertyDeclaration(code.parent) ? code.parent.name : undefined;
       const name = field ?? api.getNameOfDeclaration(code);
       if (!name) return STRING;
-      if (api.isIdentifier(name) || api.isStringLiteralLike(name)) return this.machine.leadingKeys.ofText(name.text);
+      if (api.isIdentifier(name) || api.isStringLiteralLike(name))
+        // That of an accessor begins with "get " or "set ".
+        return code && api.isAccessor(code) ? STRING : this.machine.leadingKeys.ofText(name.text);
       if (api.isComputedPropertyName(name)) this.machine.leadingKeys.lose(this.machine.valueAt(name.expression));
       return STRING;
     };

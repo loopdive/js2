@@ -19,7 +19,8 @@ import { ABSENCES, type Absence, canBe } from "../analysis/object-flow/sealed-la
 import {
   characterOf,
   contentOfAbsent,
-  contentOfText,
+  contentOfShort,
+  EMPTY,
   isAbsent,
   isAbsentAs,
   isTrueCharacter,
@@ -243,7 +244,7 @@ function intoCharacter(builder: IrFunctionBuilder, value: IrValueId, storage: Ch
     const text = unboxed(builder, value, irString);
     // Code that the facts say never gets here can have a number.
     const isString = builder.typeOf(text).kind === "string";
-    return contentOfText(builder, isString ? text : builder.emitStringConst(""));
+    return contentOfShort(builder, isString ? text : builder.emitStringConst(""));
   };
   if (builder.typeOf(builder.boxOperand(value) ?? value).kind === "string") return ofText();
   const is = (which: Absence) => isTaggedAs(builder, value, which);
@@ -350,7 +351,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "character":
       return canBe(storage.absent, "undefined")
         ? contentOfAbsent(builder, "undefined")
-        : contentOfText(builder, builder.emitStringConst(""));
+        : builder.emitConst({ kind: "i32", value: EMPTY }, I32);
     case "reference":
       return storage.absent === "both" ? undefinedInstance(builder, storage) : nullOf(builder, storage.type);
     case "dynamic":

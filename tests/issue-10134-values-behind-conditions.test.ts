@@ -27,7 +27,7 @@ function seen(source: string): string[] {
 /** `x` is null, undefined, a text, a number, an object or a function. */
 const given = (body: string, parameters = "x"): string =>
   `(function () { function seen() {} function f(${parameters}) { ${body} }
-f(null); f(undefined); f("a"); f(1.5); f({ a: 1 }); f(seen); })();`;
+f(null); f(undefined); f("text"); f(1.5); f({ a: 1 }); f(seen); })();`;
 
 /** What is left of `x` at each `seen(x)`. */
 const LEFT: Record<string, readonly string[]> = {

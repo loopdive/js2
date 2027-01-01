@@ -2,8 +2,9 @@
 //
 // (#8869) What the functions of strings and regular expressions give and call.
 import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
+import { ts as api } from "../../../../ts-api.js";
 import { CHARACTER, From, join, type Known, only, open, STRING, UNDEFINED, WHOLE } from "../known.js";
-import { isSteadyNumber, placeOfUnit } from "../characters.js";
+import { isSteadyPlace, placeOfUnit } from "../characters.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
 import { type Call, callAdded, first, type Row } from "./calls.js";
 
@@ -36,12 +37,16 @@ const replace = ({ args, at, in: { machine } }: Call): Known => {
   return STRING;
 };
 
-/** (#10985) What a method gives that cuts a part out of a text: no more than a unit where the call spells that. */
+/**
+ * (#10985) What a method gives that cuts a part out of a text: no more than a unit where the call spells that. A bound
+ * method can have more arguments than the call spells.
+ */
 const cut =
   (method: string): Row =>
-  ({ at, in: { machine } }) => {
-    const place = placeOfUnit(at, method);
-    return place && isSteadyNumber(place, machine) ? CHARACTER : STRING;
+  ({ args: { listed, more }, at, in: { machine } }) => {
+    const isSpelled = api.isCallExpression(at) && !more && listed.length === at.arguments.length;
+    const place = isSpelled ? placeOfUnit(at, method) : undefined;
+    return place && isSteadyPlace(place, machine) ? CHARACTER : STRING;
   };
 
 const ofCodes = ({ args: { listed, more } }: Call): Known => (listed.length < 2 && !more ? CHARACTER : STRING);

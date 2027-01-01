@@ -4,7 +4,7 @@
  * text is made only where a use needs it.
  */
 import { describe, expect, it } from "vitest";
-import { answerAndCallsOf, answerIn, compiled, engineAnswerOf, run } from "./helpers/sealed-programs.js";
+import { answerIn, callsIn, compiled, engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 const TIMEOUT = { timeout: 120_000 };
 
@@ -147,6 +147,29 @@ out.push(String("abc".slice(0, 1)));
 return out.join();
 }`;
 
+/** Calls that are spelled as if they cut one unit, and cut more or do more. */
+const SPELLED = `
+class Cell { constructor(v) { this.v = v; } }
+class Scanner { constructor(t) { this.t = t; this.at = 0; this.c = ""; } read() { this.c = this.t.substring(this.at, this.at + 1); return this.c; } }
+const calls = Function.prototype.call, slice = String.prototype.slice;
+const BOUND = { slice: slice.bind("abcdef", 1) }, WHOLE = { slice: slice.bind("abcdef") }, CALLED = { slice: calls.bind(slice) };
+function cut(t, n) { return new Cell(t.slice(n, n + 1)); }
+function power(base, by) { const at = base ** by; return new Cell("abcdef".slice(at, at + 1)); }
+function powerOf(base, by) { const at = Math.pow(base, by) - 2 ** -53; return new Cell("abcdef".substring(at, at + 1)); }
+function told(c) { return [c.v, c.v.length, c.v == null, c.v ? "t" : "f", c.v === "b"].join(" "); }
+function test() {
+  const out = []; let log = ""; const note = (x) => { log += x; return 1; }; const missing = () => { throw new RangeError("x"); };
+  const s = new Scanner("abcdef");
+  for (const at of [1 - 2 ** -53, 1.9999999999999998, 3.9999999999999996, 0.5, 2, -1]) { s.at = at; out.push(s.read(), s.c.length); }
+  for (const n of [3, 4, -12]) for (const t of [BOUND, WHOLE, CALLED]) out.push(told(cut(t, n)));
+  for (const by of [0, 1, -1, 2]) out.push(told(power(2, by)), told(powerOf(2, by)));
+  out.push(told(new Cell("abc".charAt(0, note("one")))), told(new Cell("abc".substring(1, 1 + 1, note("two")))), told(new Cell("abc".substr(1, 1, note("three")))), log);
+  try { out.push(new Cell("abc".charAt(0, missing()))); } catch (e) { out.push(e.name); }
+  let k = 0; out.push(told(new Cell("abc".charAt(k, k++))), k);
+  const named = { get a() { return 1; } }; out.push(Object.getOwnPropertyDescriptor(named, "a").get.name === "get a");
+  return out.join();
+}`;
+
 /** Places that are no plain numbers, and receivers that are no texts. */
 const PLACES = `
 class Box { constructor(v) { this.v = v; } }
@@ -174,24 +197,29 @@ return out.join();
 const SLOW = ["strict_eq", "string_compare", "__str_", "text-of-unit", "substring", "$__extern_is_undefined"];
 
 describe("#10985 characters as numbers", TIMEOUT, () => {
-  it.each(["read", "accept", "isDigit", "isLetter", "kind"])("compares no text in %s of a parser", async (method) => {
-    const { answer, text } = await answerAndCallsOf(PARSER, `Scanner_${method}__of_call_0`);
-    expect(answer).toBe(engineAnswerOf(PARSER));
-    expect(text).not.toBe("");
-    for (const helper of SLOW) expect(text).not.toContain(helper);
+  it("compares no text in the methods of a parser", async () => {
+    const { binary, wat } = await compiled(PARSER, "real", { emitWat: true });
+    expect(await answerIn(binary)).toBe(engineAnswerOf(PARSER));
+    for (const method of ["read", "accept", "isDigit", "isLetter", "kind"]) {
+      const text = callsIn(wat, `Scanner_${method}__of_call_0`);
+      expect(text, method).not.toBe("");
+      for (const helper of SLOW) expect(text, method).not.toContain(helper);
+    }
   });
 
   it.each([
-    ["uses", USES, true],
-    ["moves", MOVES, true],
-    ["orders", ORDERS, true],
-    ["replaced reads", REPLACED, false],
-    ["unusual places", PLACES, false],
-  ])("gives for %s what V8 gives", async (_, source, areNumbers) => {
+    ["uses", USES, ["Cell", "Maybe"]],
+    ["moves", MOVES, ["Reader"]],
+    ["orders", ORDERS, ["Maybe", "Null"]],
+    ["replaced reads", REPLACED, []],
+    ["misleading calls", SPELLED, []],
+    ["unusual places", PLACES, []],
+  ])("gives for %s what V8 gives", async (_, source, withCharacters) => {
     const expected = engineAnswerOf(source);
     const { binary, wat } = await compiled(source, "real", { emitWat: true });
     expect(await answerIn(binary)).toBe(expected);
-    expect(/\(type \$(?:Cell|Reader|Box|Maybe) .*\(field \$\.[vc] \(mut i32\)\)/.test(wat)).toBe(areNumbers);
+    for (const name of withCharacters)
+      expect(wat).toMatch(new RegExp(`\\(type \\$${name} .*\\(field \\$\\.[vc] \\(mut i32\\)\\)`));
     expect((await run(source, "real", { target: "linear" })).answer).toBe(expected);
   });
 });

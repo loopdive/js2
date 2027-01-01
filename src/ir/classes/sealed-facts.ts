@@ -22,7 +22,7 @@ import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own
 import {
   ANYTHING,
   type FieldType,
-  holdsNumber,
+  isOnlyNumber,
   type SealedLayouts,
   sealedLayouts,
 } from "../analysis/object-flow/sealed-layouts.js";
@@ -556,7 +556,7 @@ function factsWith(
     oneRun,
     holdsScalar(local) {
       const type = all.typeOfLocal(local);
-      return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
+      return isOnlyNumber(type) || (type.nullable === "never" && type.kind === "boolean");
     },
     receivesObject,
     hasIdleObject: idleObjects(known, all, bodies, replacesBody),

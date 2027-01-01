@@ -14,7 +14,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { namedKey } from "../dynamic/named-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
-import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { type FieldType, isOnlyNumber, isOnlyText } from "../analysis/object-flow/sealed-layouts.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import type { GeneralConstructionSite } from "./general-constructions.js";
@@ -218,9 +218,10 @@ export interface SealedSites {
 
 type Primitive = "number" | "boolean" | "string";
 
-const primitiveOf = ({ kind, nullable }: FieldType): Primitive | undefined => {
-  if (nullable !== "never" || kind === "dynamic" || kind === "instance" || kind === "array") return undefined;
-  return kind === "int32" ? "number" : kind === "character" ? "string" : kind;
+const primitiveOf = (type: FieldType): Primitive | undefined => {
+  if (isOnlyNumber(type)) return "number";
+  if (isOnlyText(type)) return "string";
+  return type.kind === "boolean" && type.nullable === "never" ? "boolean" : undefined;
 };
 
 export function sealedSites(

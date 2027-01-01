@@ -12,7 +12,18 @@ import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
-import { isNumber, isPrimitive, join, type Known, NONE, only, onlyHolds, withoutLeadingTexts } from "./known.js";
+import {
+  isNumber,
+  isPrimitive,
+  isText,
+  join,
+  type Known,
+  NONE,
+  only,
+  onlyHolds,
+  type Type,
+  withoutLeadingTexts,
+} from "./known.js";
 import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -62,9 +73,15 @@ export interface Assumptions {
   readonly work?: AnalysisWork;
 }
 
+/** Whether a type is `type` or says more than that. */
+const isOf =
+  (type: string) =>
+  (each: Type): boolean =>
+    type === "number" ? isNumber(each) : type === "string" ? isText(each) : each === type;
+
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
-  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && [...types].some(isNumber));
+  !open && types.size > 0 && isPrimitive(type) && ![...types].some(isOf(type));
 
 /**
  * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. For a
@@ -171,7 +188,7 @@ function knownTypesOf(
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
-    if (contradicts(held, value) || (held === "number" && onlyHolds(value, isNumber))) return value;
+    if (contradicts(held, value) || onlyHolds(value, isOf(held))) return value;
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };

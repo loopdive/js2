@@ -88,8 +88,8 @@ export const NUMBER = only("number");
 /** A number that is certainly an int32 and not -0; it can stand next to "number", which covers it. */
 export const INT32 = only("int32");
 /**
- * (#10720) A number that is most often an int32, by the operation that gives it, as the sum of two int32s. That is a guess,
- * which chooses how something is stored, and proves no more than "number" does.
+ * (#10720) A number without a fraction, NaN or infinite, by the operation that gives it, as the sum of two int32s. Most
+ * often it is an int32, which is a guess and only chooses how something is stored.
  */
 export const WHOLE = only("whole");
 export const STRING = only("string");
@@ -215,7 +215,7 @@ function combined({ types: left }: Known, { types: right }: Known): Known {
 
 export const arithmetic = (left: Known, right: Known): Known => combined(numeric(left), numeric(right));
 
-/** The result of an operation that seldom gives an int32 for whole numbers. */
+/** The result of an operation that gives more than int32s for whole numbers (`leavesWhole`). */
 export const fraction = (value: Known): Known => map(value, (type) => (type === "whole" ? "number" : type));
 
 export const isString = (known: Known): boolean => onlyHolds(known, isText);
