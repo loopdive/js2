@@ -1,13 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8539 — the SSA types of a prepared function, the object-access pack of one census and the restored allocation
-// registry are facts of data that can no longer change: one computation each, however many checks and plans ask.
+// #8539 — the SSA types of a prepared function, the object-access pack of one census and the validated allocation
+// sites are facts of data that can no longer change: one computation each, however many checks and plans ask.
 import { describe, expect, it, vi } from "vitest";
-import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { allocationSitesOf } from "../src/ir/analysis/alloc-registry.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import { preparedValueTypes } from "../src/ir/program/prepared-value-types.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { requireProgram, sourceInput } from "./helpers/typed-program-fixtures.js";
+
+vi.mock("../src/ir/analysis/alloc-registry.js", async (original) => {
+  const actual = await original<typeof import("../src/ir/analysis/alloc-registry.js")>();
+  return { ...actual, allocationSitesOf: vi.fn(actual.allocationSitesOf) };
+});
 
 const accessors = (count: number) => `export function run(seed: number): number {
   const object = { ${Array.from({ length: count }, (_, i) => `get p${i}(): number { return seed + ${i}; }`).join(", ")} };
@@ -44,18 +49,14 @@ describe("#8539 — facts of a prepared program once per immutable input", () =>
     expect(deriveNativeObjectAccessRequirements(program, program.runtime[0]!)).toBe(pack);
   });
 
-  it("restores the allocation registry as often for many accessor descriptors as for one", () => {
-    const restores = (count: number) => {
+  it("validates the allocation sites as often for many accessor descriptors as for one", () => {
+    const validations = (count: number) => {
       const program = programOf(accessors(count));
-      const spy = vi.spyOn(AllocSiteRegistry, "overSnapshot");
-      try {
-        deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
-        return spy.mock.calls.length;
-      } finally {
-        spy.mockRestore();
-      }
+      vi.mocked(allocationSitesOf).mockClear();
+      deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
+      return vi.mocked(allocationSitesOf).mock.calls.length;
     };
-    expect(restores(1)).toBe(1);
-    expect(restores(6)).toBe(1);
+    expect(validations(1)).toBe(1);
+    expect(validations(6)).toBe(1);
   });
 });
