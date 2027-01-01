@@ -6,10 +6,16 @@ This file holds the rules. Detail, rationale and incident history are in
 [docs/agent-handbook.md](docs/agent-handbook.md) (same section names), CI detail
 in [docs/ci-policy.md](docs/ci-policy.md), agent commit rules in `AGENTS.md`.
 
-## Coordination across sessions
+## Strategy and coordination across sessions
 
-Read the latest comments in [coordination PR #8775](https://github.com/loopdive/js2/pull/8775)
-at session start. Sync there after each task and before restructuring a shared
+**Read [plan/STRATEGY.md](plan/STRATEGY.md) first.** It sets the goal, the target
+structure, the rules and the way sessions work together. Where an older plan
+says something else, it wins. The sprint goal, the lanes and the folders each
+one holds are on the **board**, the description of
+[coordination PR #8775](https://github.com/loopdive/js2/pull/8775). Write your row
+there before you start, and set it to `free` when you stop.
+
+Read the latest comments in that PR at session start. Sync there after each task and before restructuring a shared
 module, changing CI or merge policy, or updating, closing or releasing another
 lane's PR. The coordination PR stays open as a draft.
 

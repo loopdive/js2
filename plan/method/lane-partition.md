@@ -1,5 +1,8 @@
 # Lane partition (two concurrent lanes)
 
+> **The partition below is history** (July 2026). Lanes and their folders are on the board, see
+> [STRATEGY.md](../STRATEGY.md), "How sessions work together". The pre-dispatch gate still applies.
+
 **Directive (2026-07-18):** two agent lanes run concurrently and intentionally.
 To stop them duplicating work (2026-07-17: #3310/#3311/#3341/#3308 were each
 re-implemented by both lanes — the opus PRs closed as redundant), the

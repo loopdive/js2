@@ -49,7 +49,8 @@ The native executable option builds through LLVM and clang.
 
 ## Planned Work
 
-Use the [active goals](plan/goals/goal-graph.md) for current priorities. These
+The [strategy](plan/STRATEGY.md) sets the course and the rules. Use the
+[active goals](plan/goals/goal-graph.md) for the longer list. These
 are the questions behind the work.
 
 | Area | How to tell whether a change helps |
