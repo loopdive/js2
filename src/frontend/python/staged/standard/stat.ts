@@ -6,7 +6,7 @@ import type { Node } from "../../syntax.js";
 import type { Evaluator } from "../evaluator.js";
 import { raise } from "../errors.js";
 import { numericIndex } from "../indices.js";
-import { bool, Cells, int, ModuleObject, str, type Value } from "../values.js";
+import { bool, extensionModule, int, type ModuleObject, str, type Value } from "../values.js";
 
 const kernel = standaloneKernel<{
   memory: WebAssembly.Memory;
@@ -32,11 +32,8 @@ export function statModule(run: Evaluator): ModuleObject {
   const data = new Uint8Array(wasm.memory.buffer);
   const decoder = new TextDecoder();
   const text = (p: number) => decoder.decode(data.subarray(p, data.indexOf(0, p)));
-  const cells = new Cells([
-    ["__name__", str("_stat")],
-    ["__doc__", str(text(wasm.doc(-1)))],
-  ]);
-  const module = new ModuleObject("_stat", cells, "library");
+  const module = extensionModule("_stat", text(wasm.doc(-1)));
+  const { cells } = module;
   const count = wasm.init();
   for (let i = 0; i < count; i++) cells.set(text(wasm.key(i)), int(wasm.value(i)));
   for (let i = 0; wasm.method(i); i++) {
