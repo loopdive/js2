@@ -203,12 +203,18 @@ it("rejects missing dependencies and duplicate canonical fill", () => {
   fillNativeStringEqualityResources(s.tx, s.equality);
   expect(() => fillNativeStringEqualityResources(s.tx, s.equality)).toThrow(/duplicate/);
 });
-it.each(["equals", "rest", "layout"] as const)("rejects actual %s mutation after genuine completion", (kind) => {
+it.each(["equals", "rest"] as const)("rejects an altered %s after genuine completion", (name) => {
   const s = build();
   requireCompletedNativeStringEquality(s.tx, s.equality, s.strings);
-  if (kind !== "layout") s.equality[kind].object.body.push({ op: "nop" });
-  else s.module.types[s.strings.layout.nativeStrTypeIdx]!.name = "altered";
+  s.equality[name].object.body.push({ op: "nop" });
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow();
+});
+// (#7354 Perf4) What the equality depends on is audited with the whole layout, at each phase boundary.
+it("the audit of the layout rejects an altered type", () => {
+  const s = build();
+  expect(() => s.tx.verifyLayout()).not.toThrow();
+  s.module.types[s.strings.layout.nativeStrTypeIdx]!.name = "altered";
+  expect(() => s.tx.verifyLayout()).toThrow(/altered/);
 });
 
 it("authenticates reservation inventory before freeze without claiming completion", () => {
@@ -231,11 +237,11 @@ it("rejects external prefill even when its body has the canonical shape", () => 
   expect(s.tx.state).toBe("failed");
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow();
 });
-it.each(["flatten", "copyTree", "utf8Decoder"] as const)("rejects mutated actual %s dependency", (name) => {
+it.each(["flatten", "copyTree", "utf8Decoder"] as const)("the audit of the layout rejects an altered %s", (name) => {
   const s = build();
-  requireCompletedNativeStringEquality(s.tx, s.equality, s.strings);
+  expect(() => s.tx.verifyLayout()).not.toThrow();
   const dependency = s.flatten[name];
   expect(dependency).not.toBeNull();
   dependency!.object.body.push({ op: "nop" });
-  expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow();
+  expect(() => s.tx.verifyLayout()).toThrow();
 });

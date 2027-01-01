@@ -63,4 +63,7 @@ Acorn.
 in `__str_equals`, the check that an altered `__str_equals_rest` is refused, a stale comment, an unrelated edit, and the
 wording of this file.
 
+**Tests.** Three tests of `issue-3518-native-string-equality` failed on main: they expected the equality to find an
+alteration of what it depends on, which the audit of the whole layout reports since #7354. They ask that audit now.
+
 **Left.** A text cut out of a source never is the reference of a literal, so it still costs the whole comparison.
