@@ -5,12 +5,14 @@ import { machineOf } from "./suspension.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { ByteBuffer } from "./buffers.js";
-import { raiseInstance } from "./exceptions.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { itemOf } from "./items.js";
 import { isSequence, itemsOf, knownItems, type Sequence } from "./lists.js";
-import { comparison, lengthOf } from "./operators.js";
+import { descriptorOf } from "./descriptors.js";
+import { indexOf, MAX_SSIZE, ssize } from "./indices.js";
+import { ENDED, IndexedCursor } from "./iterator-state.js";
+import { comparison, isItem, isKnownTrue, lengthOf } from "./operators.js";
 import {
   Cells,
   type DictObject,
@@ -33,6 +35,37 @@ import {
 /** The same bound applies whether a loop or list() consumes a user-defined iterator. */
 export const MAX_PASSES = 1_000_000;
 
+/** PyObject_LengthHint can run user code. Probe after __iter__ and before
+ * consuming the first item, even when no storage needs preallocation. */
+export function collectionIterator(run: Evaluator, source: Value, at: Node): IteratorObject {
+  const iterator = iteratorOf(run, source, at);
+  if (source.kind === "instance") {
+    for (const name of ["__len__", "__length_hint__"]) {
+      let result: Value | undefined;
+      try {
+        result = run.special(source, name, [], at);
+        if (!result) continue;
+        if (name === "__len__") result = indexOf(run, result, at);
+      } catch (error) {
+        if (matchesError(run, error, "TypeError")) continue;
+        throw error;
+      }
+      if (name === "__length_hint__" && result === run.builtins.get("NotImplemented")) break;
+      if (result.kind === "dynamic") return refuse("a collection length hint must be known", at);
+      if (result.kind !== "int" && result.kind !== "bool" && result.kind !== "wide") {
+        if (name === "__len__") continue;
+        return raise("TypeError", "__length_hint__ must be an integer, not " + typeName(result), at);
+      }
+      if (ssize(Number(result.value), at) < 0) return raise("ValueError", name + "() should return >= 0", at);
+      break;
+    }
+  }
+  return iterator;
+}
+
+export const collect = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
+  value.kind === "instance" ? [...valuesOf(collectionIterator(run, value, at), at)] : run.iterate(value, at);
+
 /** Both next(it) and a saved it.__next__ advance the very same iterator. */
 export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, otherwise?: Value): Value {
   const machine = machineOf(iterator);
@@ -46,11 +79,13 @@ export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObjec
   const own = run.special(value, "__iter__", [], at);
   if (!own && value.sequenceValue) return iteratorOf(run, value.sequenceValue, at);
   if (!own && !value.type.find("__iter__") && value.type.find("__getitem__")) {
+    let steps = 0;
     return counting(
       run,
       "iterator",
       (index, node) => {
-        if (!run.live && index >= MAX_PASSES) refuse("an iterator at compile time has too many steps", node);
+        if (index >= MAX_SSIZE) return raise("OverflowError", "iter index too large", node);
+        if (!run.live && steps++ >= MAX_PASSES) refuse("an iterator at compile time has too many steps", node);
         try {
           return itemOf(run, value, int(index), node);
         } catch (error) {
@@ -90,7 +125,39 @@ export function nextValue(run: Evaluator, object: Value, at: Node, otherwise?: V
   return raise("TypeError", `'${typeName(object)}' object is not an iterator`, at);
 }
 
-const ENDED = -1;
+/** iter(callable, sentinel) compares the sentinel first. A recursive call can exhaust us. */
+export function callableIterator(run: Evaluator, fn: Value, sentinel: Value, at: Node): IteratorObject {
+  if (!isCallable(fn)) return raise("TypeError", "iter(v, w): v must be callable", at);
+  let calls = 0;
+  const state = new Cells([["arguments", tuple([fn, sentinel])]]);
+  const retained = () => {
+    const args = state.get("arguments");
+    return args?.kind === "tuple" ? args : undefined;
+  };
+  const next = (node: Node): Value | undefined => {
+    const args = retained();
+    if (!args) return;
+    if (!run.live && calls++ >= MAX_PASSES) refuse("an iterator at compile time has too many steps", node);
+    run.live?.proceed(node);
+    let value: Value | undefined;
+    try {
+      value = run.call(args.items[0]!, { values: [], keywords: new Map() }, node);
+    } catch (error) {
+      if (!matchesError(run, error, "StopIteration")) throw error;
+    }
+    if (!retained()) return;
+    if (value && !isKnownTrue(run, isItem(run, args.items[1]!, value, node), node)) return value;
+    run.heap.set(state, "arguments", NONE);
+    return;
+  };
+  return new IteratorObject("callable_iterator", next, undefined, undefined, retained, state);
+}
+
+export function isCallable(value: Value): boolean {
+  if (descriptorOf(value)?.role === "staticmethod") return true;
+  if (value.kind === "instance") return value.type.find("__call__") !== undefined;
+  return ["function", "method", "builtin", "class", "generic"].includes(value.kind);
+}
 
 /** An iterator whose state is how many values it has given. `at` answers the one with that number, if there is one. */
 export function counting(
@@ -99,8 +166,9 @@ export function counting(
   at: (index: number, node: Node) => Value | undefined,
   places?: Omit<Places, "take"> & Partial<Pick<Places, "take">>,
   source?: Value,
+  limit?: number,
 ): IteratorObject {
-  const state = new Cells([["position", int(0)]]);
+  const state = new IndexedCursor(at, limit);
   const take = (node: Node): void => {
     const position = state.get("position")!;
     if (position.kind !== "int" || position.value) refuse("this iterator has given values already", node);
@@ -112,17 +180,20 @@ export function counting(
     const position = state.get("position")!;
     if (position.kind !== "int") return refuse("the position of this iterator is known only at run time", node);
     // One that has ended stays so.
-    const value = position.value === ENDED ? undefined : at(position.value, node);
+    if (position.value < 0) return;
+    if (limit !== undefined && source?.kind !== "list") state.checkSize(run, source, node, true);
+    const value = at(position.value, node);
     run.heap.set(state, "position", int(value ? position.value + 1 : ENDED));
     return value;
   };
   const retained = source
     ? () => {
+        if (source.kind === "range") return source;
         const pos = state.get("position");
         return pos?.kind === "int" && pos.value === ENDED ? undefined : source;
       }
     : undefined;
-  return new IteratorObject(name, next, places && { ...places, take }, undefined, retained);
+  return new IteratorObject(name, next, places && { ...places, take }, undefined, retained, state);
 }
 
 /** The places of a list or a tuple, which a loop can change while it goes over them. */
@@ -148,6 +219,7 @@ export function bufferIterator(run: Evaluator, value: ByteBuffer, at: Node, reve
     },
     undefined,
     value,
+    reverse ? length : undefined,
   );
 }
 
@@ -201,7 +273,7 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
     case "dict":
       return overEntries(run, value, (key) => key, at);
     case "view":
-      return overEntries(run, value.of, value.pick, at);
+      return overEntries(run, value.of, value.pick, at, value.name);
     case "range": {
       const { start, step } = value;
       const length = knownLength(value);
@@ -278,23 +350,24 @@ export function gathered(run: Evaluator, value: Value, at: Node, ordered = false
 export const elementsOfView = ({ of, pick }: View): readonly Value[] =>
   of.entries().map(([key, value]) => pick(key, value));
 
-function overEntries(run: Evaluator, object: DictObject, pick: View["pick"], at: Node) {
+function overEntries(run: Evaluator, object: DictObject, pick: View["pick"], at: Node, view = "dict_keys") {
   const { kind, cells } = object;
   const keys = kind === "dict" ? object.inOrder() : elementsOf(object, at);
   const names = [...cells.keys()];
-  return counting(run, kind === "dict" ? "dict_iterator" : "set_iterator", (index, node) => {
-    if (cells.size !== keys.length)
-      raiseInstance(
-        run,
-        "RuntimeError",
-        `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`,
-        node,
-      );
-    const key = keys[index];
-    if (!key) return undefined;
-    if (kind !== "dict") return key;
-    return pick(key, cells.get(names[index]!) ?? refuse("a loop over changing keys is not supported", node));
-  });
+  const type = kind === "dict" ? view.slice(0, -1) + "iterator" : "set_iterator";
+  return counting(
+    run,
+    type,
+    (index, node) => {
+      const key = keys[index];
+      if (!key) return undefined;
+      if (kind !== "dict") return key;
+      return pick(key, cells.get(names[index]!) ?? refuse("a loop over changing keys is not supported", node));
+    },
+    undefined,
+    object,
+    keys.length,
+  );
 }
 
 /** What is left in it, one value when it is asked for. */

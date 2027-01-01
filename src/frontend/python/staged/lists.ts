@@ -8,7 +8,7 @@ import type { ComparisonOperator, Expression, Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { position } from "./items.js";
-import { valuesOf } from "./iteration.js";
+import { collectionIterator, valuesOf } from "./iteration.js";
 import { isItem, isKnownTrue } from "./operators.js";
 import type { Residual } from "./residual.js";
 import { keyOf } from "./scalars.js";
@@ -205,7 +205,8 @@ export const LIST_METHODS: Readonly<Record<string, Signature<MethodOf<ListObject
   extend: takes(1, (run, self, [values], at) => {
     if (values!.kind === "list" && !values!.known) extendLater(run, self, values!, at);
     // What an iterator has given before it raises stays.
-    else if (values!.kind === "iterator") for (const value of valuesOf(values!, at)) append(run, self, value, at);
+    else if (values!.kind === "iterator" || values!.kind === "instance")
+      for (const value of valuesOf(collectionIterator(run, values!, at), at)) append(run, self, value, at);
     else {
       const more = run.iterate(values!, at);
       if (self.known) run.heap.change(self, (items) => more.forEach((value) => items.push(value)));

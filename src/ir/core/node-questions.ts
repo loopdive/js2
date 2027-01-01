@@ -104,6 +104,13 @@ export const isKindQuestion = (instr: IrInstr): boolean =>
   (instr.kind === "unary" && instr.op === "ref.is_null") ||
   (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 
+/** What a question about a value answers for a function object. */
+export function answerForFunction(instr: IrInstr): 0 | 1 | undefined {
+  if (instr.kind === "intrinsic" && (instr.id === "js.value.is_function" || instr.id === "js.value.to_boolean"))
+    return 1;
+  return isKindQuestion(instr) ? 0 : undefined;
+}
+
 /** (#10696) Whether nobody sees what its arms do, but for the answer. */
 export const fillsCache = (instr: IrInstr): boolean => instr.kind === "if" && instr.fillsCache === true;
 

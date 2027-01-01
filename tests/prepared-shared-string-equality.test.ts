@@ -44,7 +44,8 @@ it("uses the Prepared equality helpers for composed strings and native i31 numbe
     for (const [name, expectedFlatten] of [
       ["__js_strict_eq", 0],
       ["__object_is", 0],
-      ["__str_equals", 2],
+      ["__str_equals", 0],
+      ["__str_equals_rest", 2],
     ] as const) {
       const fn = mod.functions.find((candidate) => candidate.name === name);
       if (!fn) throw new Error("Missing " + name);
@@ -53,7 +54,8 @@ it("uses the Prepared equality helpers for composed strings and native i31 numbe
         if (op.op === "call") calls.push(mod.functions[absoluteFuncIndex(mod, op.funcIdx)]!.name);
       });
       expect(calls.filter((target) => target === "__str_flatten")).toHaveLength(expectedFlatten);
-      if (name !== "__str_equals") expect(calls).toContain("__str_equals");
+      if (name === "__str_equals") expect(calls).toEqual(["__str_equals_rest"]);
+      else if (name !== "__str_equals_rest") expect(calls).toContain("__str_equals");
       if (name === "__js_strict_eq") {
         const i31Test = fn.body.findIndex((op) => op.op === "ref.test" && op.typeIdx === SMALL_INTEGER);
         expect(i31Test).toBeGreaterThan(0);

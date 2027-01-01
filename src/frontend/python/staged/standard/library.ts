@@ -58,9 +58,14 @@ import {
   IMPORT_ABC,
 } from "../../../../stdlib/generated/python-imports.js";
 import { LOCALE, SUBPROCESS, SELECTORS } from "../../../../stdlib/generated/python-processes.js";
+import { SOCKET } from "../../../../stdlib/generated/python-socket.js";
+import { SOCKET_CORE } from "./socket.js";
 import { SELECT } from "./select.js";
+import { OPCODE } from "./opcode.js";
 import { SIGNAL } from "./signal.js";
 import { SIGNAL_PY, KEYWORD, REPRLIB } from "../../../../stdlib/generated/python-introspection.js";
+import { OPCODE_METADATA, OPCODE_PY } from "../../../../stdlib/generated/python-opcode-tables.js";
+import { DIS } from "../../../../stdlib/generated/python-dis.js";
 import { POSIX_PATH, GENERIC_PATH, STAT } from "../../../../stdlib/generated/python-paths.js";
 import { ERRNO } from "./errno.js";
 import { EXCEPTIONS } from "./exceptions.js";
@@ -155,6 +160,11 @@ argv = [""]
 meta_path = []
 float_repr_style = "short"
 def __getattr__(name):
+    global monitoring
+    if name == "monitoring":
+        import _staged
+        monitoring = _staged.monitoring()
+        return monitoring
     assert name in ("winver","getwindowsversion","tracebacklimit","gettotalrefcount","getobjects","getandroidapilevel"), f"sys.{name} is not supported"
     raise AttributeError(f"module 'sys' has no attribute '{name}'")
 prefix = base_prefix = exec_prefix = base_exec_prefix = "/python"
@@ -267,8 +277,14 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
   ["re._parser", { name: "re/_parser.py", text: RE_PARSER }],
   ["re._compiler", { name: "re/_compiler.py", text: RE_COMPILER }],
   ["re._constants", { name: "re/_constants.py", text: RE_CONSTANTS }],
+  ["socket", { name: "socket.py", text: SOCKET }],
+  ["_socket", { name: "_socket.py", text: SOCKET_CORE }],
   ["array", { name: "array.py", text: ARRAY }],
   ["binascii", { name: "binascii.py", text: BINASCII }],
+  ["_opcode", { name: "_opcode.py", text: OPCODE }],
+  ["_opcode_metadata", { name: "_opcode_metadata.py", text: OPCODE_METADATA }],
+  ["opcode", { name: "opcode.py", text: OPCODE_PY }],
+  ["dis", { name: "dis.py", text: DIS }],
   ["_sre", { name: "_sre.py", text: SRE }],
   ["_ast", { name: "_ast.py", text: AST_TYPES }],
   ["ast", { name: "ast.py", text: AST }],

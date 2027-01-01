@@ -15,6 +15,7 @@ function checked(files, name, digest) {
 
 export function pythonStreams(archive, linesOf) {
   const files = JSON.parse(brotliDecompressSync(readFileSync(archive)).toString());
+  const os = checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546");
   const io = checked(files, "_pyio.py", "16449264684c4dbccf370e254c414b7234577097391d735a4a8bc22628f57eea");
   const pickle = checked(files, "pickle.py", "c9998751cf3b94536b4c2cffd6bb719fa1ee6027bd1bd37235d597c9ecf9f98c");
   const compat = checked(
@@ -23,9 +24,12 @@ export function pythonStreams(archive, linesOf) {
     "028d2d9845d7acac2e1ceb565aacaee64e3f8019fba96174d65eff1609b50cd0",
   );
   const reg = checked(files, "copyreg.py", "6376eb5722806396f5842997ac18add369ea9ac3ff4fcfe1460c41a088cac425");
-  // Include registration and extension APIs. The omitted reducers need UnionType
-  // and super objects, and the legacy protocol 0/1 reducer needs C type flags.
-  const copyreg = reg.slice(0, reg.indexOf("def pickle_union(")) + reg.slice(reg.indexOf("def __newobj__("));
+  // Keep the original legacy reconstructor. The staged reducer uses the
+  // evaluator's class layout in place of CPython's private C type flags.
+  const copyreg =
+    reg.slice(0, reg.indexOf("def pickle_union(")) +
+    reg.slice(reg.indexOf("def _reconstructor("), reg.indexOf("_HEAPTYPE =")) +
+    reg.slice(reg.indexOf("def __newobj__("));
   const koi8 = [
     ["r", "4d4e353aee8039bb71e2145a6e68fe1e6833a1b4250b70ee0ac5ec70bbb8c51d"],
     ["t", "9c9043814abdbe7dc39ff98f3857d5d110a84c978ad2304158d810a4e9eacef1"],
@@ -98,7 +102,13 @@ export function pythonStreams(archive, linesOf) {
     "import errno, stat\nfrom _thread import allocate_lock as Lock\n_setmode = None\nvalid_seek_flags = {0, 1, 2}\n",
     part("def open(", "def _open_code_with_warning("),
     part("class _BufferedIOMixin(", "class BytesIO("),
-    part("class BufferedReader(", "class TextIOBase("),
+    // FileIO.readall's final resize only discards unused capacity. Copy the
+    // populated prefix instead. Suspended callers may prevent the evaluator
+    // from proving that all temporary readinto views have expired.
+    part("class BufferedReader(", "class TextIOBase(").replace(
+      "        result.resize(bytes_read)\n        return bytes(result)",
+      "        return bytes(memoryview(result)[:bytes_read])",
+    ),
   ].join("\n");
   const textStreams = [
     "import codecs, os, sys\n",
@@ -171,6 +181,9 @@ export function pythonStreams(archive, linesOf) {
       source("AST_NODES", astNodes()),
       source("AST", checked(files, "ast.py", "5ea9a796353544bea0d706153516f04ef3d92be305d15a73238403837d77e34c")),
     ),
+    socket: generated(
+      source("SOCKET", checked(files, "socket.py", "873ff8912562c0375e75a7301024e61e878eef101b566dc0f3b6644c81874c8e")),
+    ),
     processes: generated(
       source("LOCALE", checked(files, "locale.py", "4a33108f9a3bbb8bc7a3923df0dfd7e7e13a89840e01d26e6460e4e3c173de18")),
       source(
@@ -183,14 +196,8 @@ export function pythonStreams(archive, linesOf) {
       ),
     ),
     platform: generated(
-      source(
-        "FS_CODEC",
-        extract(
-          checked(files, "os.py", "976bdb3e24925f2fb3ce43a4d788de6dcbb88a7cc8604c60ae690fbdd6507546"),
-          "def _fscodec():",
-          "# Supply spawn*()",
-        ),
-      ),
+      source("EXPORTS_LIST", extract(os, "def _get_exports_list(", "# Any new dependencies")),
+      source("FS_CODEC", extract(os, "def _fscodec():", "# Supply spawn*()")),
       source(
         "CLASS_HELPERS",
         extract(
@@ -288,6 +295,19 @@ export function pythonStreams(archive, linesOf) {
         "DATACLASSES",
         checked(files, "dataclasses.py", "2dedf70270f45c6a909ae1eac734fcf3ae3f2764bb71a330f4825aca3a79784b"),
       ),
+    ),
+    opcode: generated(
+      source(
+        "OPCODE_METADATA",
+        checked(files, "_opcode_metadata.py", "d9badc5ab19a66415e230bf8f4299491b2207d584981a92b6e7c447cfa1aeac3"),
+      ),
+      source(
+        "OPCODE_PY",
+        checked(files, "opcode.py", "1036d90c917bb27c540ac3205d22896ee747214df1f2682458ab915758e4fdf2"),
+      ),
+    ),
+    dis: generated(
+      source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
     introspection: generated(
       source(

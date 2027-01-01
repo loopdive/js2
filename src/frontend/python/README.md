@@ -57,7 +57,7 @@ line and the reason. Known differences:
 - The code has to be valid Python; not every syntax error is reported.
 
 Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), and of any length (`tuple[int, ...]`); functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__hash__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
@@ -79,8 +79,19 @@ parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
 
-The parameter of `__eq__`, `__lt__` and its siblings is another instance of the class or None, not `object`. A
-comparison of an instance that has an `__eq__` of the program with a value of another type is refused.
+The parameter of `__lt__` and its siblings is another instance of the class or None. That of `__eq__` can be `object` too
+([#10810](../../../plan/issues/10810-python-own-equality.md)): the method is translated once for instances of the class and
+once for everything else, where `isinstance(other, C)` is false (`own-equality.ts`). If that second one still uses `other`,
+or `__eq__` only takes the class, a comparison with a value of another type is refused. In an `__eq__` that is
+declared `-> bool`, `return NotImplemented` and `return NotImplemented if … else …` are supported, and Python then asks the
+other one; in any other place the name is refused.
+
+With `__hash__(self) -> int` the instances can be keys of a dictionary and elements of a set. `hash(…)` is only supported in
+a `__hash__`, which the program cannot call itself. For whole numbers, booleans and a variable that is None it is CPython's. For
+a text, a tuple or a number with a fraction it is another number, so a set of such instances has an order of its own, and
+`__hash__` and `__eq__` can run more or less often than in CPython. A class with `__eq__` and without `__hash__` has no
+hash, as in Python; one with neither is refused as a key, where Python takes its identity. `d[key]` needs a `__repr__`
+too, for the text of the `KeyError`.
 
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
@@ -806,6 +817,18 @@ runtime branches remain outside this support. The typed translation still
 rejects async functions. The staged library uses CPython's `copy.py`, selected
 context managers and the state and locals helpers in `inspect.py`.
 
+### Sockets in evaluated programs
+
+The compiler uses CPython 3.14.6's original `socket.py`. Each evaluation owns a
+private IPv4 namespace and a shared descriptor table for sockets, pipes and
+files. TCP streams use the same bounded buffers as pipes. UDP preserves
+packet boundaries. The guest's C resolver handles numeric IPv4 addresses,
+`localhost` and its local services without consulting the host.
+`select` and `poll` inspect the queues, including EOF and half-closed
+connections. A positive socket timeout on an empty queue raises
+`TimeoutError` without waiting for wall time. There is no concurrent
+blocking I/O, host networking, IPv6 or TLS on this path.
+
 ### F-string fields
 
 The lexer and expression parser share the same scanner for replacement
@@ -825,6 +848,15 @@ Sequence patterns require a known length. Mapping patterns use `get`
 without calling the default factory. Class patterns read `__match_args__`
 and treat a missing attribute as a failed match. Known source passed to
 `compile` in exec or eval mode uses the same parser as the caller.
+
+The staged evaluator supports `iter(callable, sentinel)`. It compares the
+sentinel before returning a value, propagates other exceptions and remembers
+exhaustion across recursive calls. Sequence iterators use the same cursor for
+`next`, `operator.length_hint` and pickle state. The original `pickle.py`
+and `copyreg._reconstructor` can restore ordinary user-defined sequences and
+their iterators together across protocols 0–5. Dictionary and set iterators
+serialize their remaining entries as a list without consuming the original.
+See `tests/issue-10821-python-iterators.test.ts` and CPython's `test_iterlen`.
 
 The library includes selected CPython 3.14.6 collection, enum and inspect
 definitions. The staged enum classes cover simple values and aliases.
@@ -849,6 +881,20 @@ The evaluator accepts function code objects and a matching tuple of
 closure cells for `exec`. Nested source evaluation, arbitrary mappings,
 bytecode construction and changes between generator and regular code
 are outside this subset.
+
+### Monitoring in evaluated programs
+
+`from sys import monitoring` exposes the CPython 3.14 event constants
+and six tool IDs. Use `register_callback` and `set_local_events` on an
+ordinary function's `__code__` to receive `LINE` events at statement
+boundaries and loop back edges during evaluation. Callbacks run in
+descending tool ID order. Returning `DISABLE` suppresses that site for
+the tool until `restart_events()`.
+
+The evaluator can inspect global event masks. It rejects active global
+callbacks, other local events and monitoring of suspended functions.
+Line positions follow source statements. There is no bytecode line table
+or instrumentation in the emitted Wasm.
 
 ### Warnings in evaluated programs
 
@@ -877,7 +923,9 @@ import survey, extracted methods and the full `test_re` suite separate.
 See `tests/issue-10623-python-regular-expressions.test.ts`.
 
 Each evaluation starts in `/` with read-only UTF-8 copies of supplied sources
-and a private writable `/tmp`. The direct unittest driver changes to `/tmp`,
+and a private writable `/tmp`. Modules expose absolute virtual paths through
+`__file__` so a change of directory preserves access to their sources.
+The direct unittest driver changes to `/tmp`,
 as the embedded CPython driver does. Both `open` and `io.open` use CPython's
 Python stream classes over the staged descriptor table. Separate opens
 share contents, duplicates share an offset and unlink preserves open handles.
@@ -902,6 +950,20 @@ query that depends on a runtime string.
 The two codec modules come from CPython's encodings package. The decoder
 keeps incomplete escapes for the next chunk. Malformed escapes in dynamically compiled
 source raise SyntaxError. Unsupported representations remain compile errors.
+
+### Opcode metadata in evaluated programs
+
+The evaluator loads CPython 3.14.6's original `opcode`, `_opcode_metadata`
+and `dis` modules. A standalone Wasm object supplies the C predicates
+and stack effects used by `_opcode`. Instruction names, inline caches,
+jump targets and extended arguments can be inspected on supplied
+CPython byte strings. Module code returned by `compile` starts on line
+one in all three modes.
+
+The evaluator does not emit CPython bytecode for its functions.
+Disassembling a staged function and replacing its bytecode or location
+table still need a CPython code representation. As in the WASI guest,
+specialization statistics and tier 2 executors are unavailable.
 
 ### Syntax trees and forward references
 

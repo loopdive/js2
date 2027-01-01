@@ -7,12 +7,12 @@ import { NativeUnsupportedError, type NativeModule, type Initializer } from "./d
 const RECORD = "{ ptr, ptr, i32, i32 }";
 
 export function initializeData(module: NativeModule, address: (offset: Initializer) => string) {
-  const segments = module.data.flatMap(({ memory, offset, bytes }, i) => {
+  const segments = module.data.flatMap(({ memory, offset, bytes: { length } }, i) => {
     if (!offset) return [];
     const at = BigInt.asUintN(32, BigInt(address(offset)));
-    if (at + BigInt(bytes.length) > BigInt(module.memories[memory]!.min) * 65536n)
+    if (at + BigInt(length) > BigInt(module.memories[memory]!.min) * 65536n)
       throw new NativeUnsupportedError("a data segment outside its memory");
-    return bytes.length ? [{ i, memory, at, length: bytes.length }] : [];
+    return length ? [{ i, memory, at, length }] : [];
   });
   if (segments.length <= 8)
     return {
@@ -20,7 +20,7 @@ export function initializeData(module: NativeModule, address: (offset: Initializ
       copies: segments.flatMap(({ i, memory, at, length }) => [
         `  %base${i} = load ptr, ptr @memory${memory}`,
         `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-        isMemoryImage(length)
+        !module.memories[memory]!.shared && isMemoryImage(length)
           ? `  call void @js2_memory_image(ptr %at${i}, ptr @data${i}, i64 ${length})`
           : `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${length}, i1 false)`,
       ]),

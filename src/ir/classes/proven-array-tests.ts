@@ -18,6 +18,8 @@ import { numberOf } from "./sealed-values.js";
 
 export type ArrayTest =
   | { readonly mayBeNullish: boolean }
+  /** (#10800) A typed array, which is no array, or none. */
+  | { readonly isNever: true }
   | { readonly access: ts.ElementAccessExpression; readonly mask: number };
 
 /** A fixed vector excludes indexed prototype properties, so a hole also answers false.
@@ -41,6 +43,7 @@ export function arrayTestAt(
 ): ArrayTest | undefined {
   const asked = askedForArray(call, known);
   if (!asked) return undefined;
+  if (arrays.kindOf(known.expression(asked))?.form === "typed") return { isNever: true };
   const direct = arrayOf(known.expression(asked));
   if (direct || !ts.isElementAccessExpression(asked) || ts.isOptionalChain(asked)) return direct;
   const table = known.expression(asked.expression);
@@ -74,6 +77,7 @@ export function lowerArrayTest(
     return builder.emitBinary("i32.and", shifted, isBelow, irBool());
   }
   const asked = value(call.arguments[0]!);
+  if ("isNever" in test) return builder.emitConst({ kind: "bool", value: false }, irBool());
   return test.mayBeNullish
     ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool())
     : builder.emitConst({ kind: "bool", value: true }, irBool());
