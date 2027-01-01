@@ -191,12 +191,22 @@ function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClas
   };
 }
 
+/** (#10800) Beside the memory of a typed array that can be one of several: the place of its own in `NUMBER_BUFFER_ELEMENTS`. */
+export const KIND_SLOT = "kind";
+
 /** (#10028) A typed array: its memory, whose length never changes. */
-function typedArrayShape(classId: IrClassId, element: NumberBufferElement, header: IrClassShape): StructShape {
-  const type = typedArrayType({ element });
+function typedArrayShape(
+  classId: IrClassId,
+  element: NumberBufferElement | "mixed",
+  header: IrClassShape,
+): StructShape {
+  const type = typedArrayType({ element: element === "mixed" ? "float64" : element });
+  const storages: [name: string, storage: SlotStorage | HiddenStorage][] = [[ELEMENTS_SLOT, { kind: "object", type }]];
+  if (element === "mixed") storages.push([KIND_SLOT, { kind: "int32", type: I32 }]);
+  const fields = storages.map(([name, storage]) => ({ name, type: storage.type }));
   return {
-    shape: shapeOf(classId, "ProvenTypedArray", [HEADER, { name: ELEMENTS_SLOT, type }], header),
-    slots: new Map([[ELEMENTS_SLOT, { storage: { kind: "object", type } as const }]]),
+    shape: shapeOf(classId, "ProvenTypedArray", [HEADER, ...fields], header),
+    slots: new Map(storages.map(([name, storage]) => [name, { storage }])),
   };
 }
 
@@ -219,20 +229,23 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
   const last = 7 + NUMBER_BUFFER_ELEMENTS.length;
   const arrays = {
     growing: {
-      ...growing(0, last + 1),
+      ...growing(0, last + 2),
       int32: growingArrayShape(arrayId(last), "int32", header),
     },
     fixed: {
       number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
       value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
       int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
-      ...twice(fixedArrayShape(arrayId(last + 2), ELEMENT_TYPES.instance)),
+      ...twice(fixedArrayShape(arrayId(last + 3), ELEMENT_TYPES.instance)),
     },
-    dense: growing(last - 2, last + 3),
+    dense: growing(last - 2, last + 4),
   };
-  const typed = new Map(
-    NUMBER_BUFFER_ELEMENTS.map((element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)]),
-  );
+  const typed = new Map<NumberBufferElement | "mixed", StructShape>([
+    ...NUMBER_BUFFER_ELEMENTS.map(
+      (element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)] as const,
+    ),
+    ["mixed", typedArrayShape(arrayId(last + 1), "mixed", header)],
+  ]);
   const arrayOf = (kind: ArrayKind): StructShape => {
     if (kind.form === "typed") return typed.get(kind.elements)!;
     return kind.form === "dense" ? arrays.dense[kind.elements] : arrays[kind.form][kind.elements];

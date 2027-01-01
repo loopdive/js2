@@ -134,9 +134,16 @@ describe("#10837 arrays of instances", TIMEOUT, () => {
     );
   });
 
-  it("orders, joins, concatenates and prints them as dynamic values", async () => {
+  it.each(["q", "undefined", "null", "at([null, undefined], p.n)"])("orders them, with %s", async (v) => {
+    await answersAsEngine(`
+      var a = [r, q, p], v = ${v}, seen = 0; a.push(v, new P(0), v); a[8] = p;
+      a.sort(function (x, y) { seen++; return x && y ? x.n - y.n : x ? -1 : y ? 1 : 0; });
+      return show(a) + (seen > 0) + show([p, r, q].sort(function (x, y) { return y.n - x.n; }));`);
+  });
+
+  it("joins, concatenates and prints them as dynamic values", async () => {
     await answersAsEngine(
-      `var a = [r, p, null]; a.push(new P(2)); a.sort(function (x, y) { return x && y ? x.n - y.n : x ? -1 : 1; });
+      `var a = [r, p, null]; a.push(new P(2)); 
        return show(a) + show(a.splice(1, 2)) + show(a.reverse()) + a.shift() + a.unshift(q) + show(a.concat([r], a)) + a.join() + JSON.stringify(a);`,
       false,
     );

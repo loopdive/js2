@@ -48,4 +48,4 @@ try {
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
-generated("complex", binary, flag, linked);
+generated("complex", binary, flag, { linked });

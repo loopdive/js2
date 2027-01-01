@@ -138,11 +138,15 @@ it("isolates outputs and compiler flags and replaces a damaged record on an obje
   };
   const build = (binary: Uint8Array, output = "one", flags: string[] = []) => {
     let visited: number[] = [];
-    nativeObjects({ folder, store, output, compiler: "clang", invocation: system, flags }, binary, (translate) => {
-      const result = compare(binary, translate);
-      visited = result.visited;
-      return result.sources;
-    });
+    nativeObjects(
+      { folder, store, output, compiler: "clang", system, invocation: system, flags },
+      binary,
+      (translate) => {
+        const result = compare(binary, translate);
+        visited = result.visited;
+        return result.sources;
+      },
+    );
     return visited;
   };
   try {
