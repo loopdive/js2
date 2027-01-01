@@ -71,10 +71,6 @@ export class SourceUnits {
     return derived && isVersionRole(derived.role) ? this.originalOf(derived.parentId as IrUnitId) : unitId;
   }
 
-  isSource(unitId: IrUnitId): boolean {
-    return this.units.has(this.originalOf(unitId));
-  }
-
   /**
    * The unit that the code of `fn` was written in. A lifted closure derives from the unit around it, also where it is a
    * member of a class expression, which has a unit of its own. In the module's own code, one without such a place only
@@ -133,6 +129,27 @@ export class SourceUnits {
     return last === undefined ? inFunction[line] === 0 : line >= unit.line && line <= last;
   }
 }
+
+/**
+ * The functions of the program, with the bodies of their own and the versions for some kinds of arguments that passes made
+ * of them. The compiler's helpers can have the same roles, but no place in the source.
+ */
+export function programFunctions({ ir, inventory, derivedUnits }: AnnotatedProgram): ReadonlySet<IrUnitId> {
+  const written = new Set(ir.functions.filter(hasPlace).map(({ unitId }) => unitId));
+  const derived = derivedUnits.filter(
+    ({ id, role }) => (isLiftedBodyRole(role) || isVersionRole(role)) && written.has(id),
+  );
+  return new Set([...inventory.allUnits, ...derived].map(({ id }) => id));
+}
+
+const hasPlace = ({ blocks }: IrFunction): boolean =>
+  blocks.some(({ instrs }) =>
+    instrs.some((root) => {
+      let found = false;
+      forEachInstrDeep(root, ({ site }) => (found ||= site?.line !== undefined));
+      return found;
+    }),
+  );
 
 /** What a function without a name of its own is assigned to, at the end of the text before it. */
 const ASSIGNED_TO = /([\p{ID_Continue}$.#]+)\s*[:=]\s*\(?\s*$/u;

@@ -447,6 +447,7 @@ function provenanceWith(
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
             structMemory: tableMemory ?? ((array) => sealedFacts?.arrays.memoryOf(array)),
+            visitsProvenArray: (call) => sealedFacts?.arrays.calls.has(call) === true,
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isDeadCode,
             isHarmlessKey,

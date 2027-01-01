@@ -84,9 +84,9 @@ const FIRST_INDEX: Readonly<Record<string, number>> = {
   slice: 0,
 };
 
-/** The objects that are only like an array: the length of one can be anything. */
+/** The objects that are only like an array: the length of one can be anything. (#10751) `Array.prototype` is an array. */
 const likeArrays = (value: Known): Known => ({
-  types: new Set(objectsOf(value).filter(({ isIterable }) => !isIterable)),
+  types: new Set(objectsOf(value).filter(({ isIterable, origin }) => !isIterable && origin.at !== "Array.prototype")),
 });
 
 const withoutTypedArrays = (value: Known): Known =>
@@ -180,7 +180,9 @@ export function accessedBy(path: string, self: Known, args: Arguments): Known {
 }
 
 /** The conversion methods of these answer a text of their own, whatever the object holds. */
-const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Function.prototype"]);
+const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(
+  ["Object", "Function", "Map", "Set", "WeakMap", "WeakSet"].map((name) => `${name}.prototype`),
+);
 
 export class Conversions {
   readonly #receivers = new Map<AbstractObject, Known>();

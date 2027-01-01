@@ -90,6 +90,7 @@ export function changeField(body: PythonBody, object: PythonValue, name: string,
     writeField(body, object, name, value, at);
     return;
   }
+  if (object.type.definition.enumeration) refuse("a member of an enum cannot be changed", at);
   const { instance } = fieldOf(body, object, name, at);
   checked(body, instance, "_no_attribute_to_set", name);
   body.callLibrary(DATACLASSES_MODULE, "_refuse_change", [textConstant(body, name)], at);

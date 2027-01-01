@@ -10,17 +10,21 @@ import { ts } from "../ts-api.js";
 import type { NodeImport } from "./module-files.js";
 import { ModuleNames, takenMember } from "./module-names.js";
 import { importsVm } from "./shipped-modules.js";
-import { VM_FILE } from "../shared/contracts/node-library-files.js";
+import { SCRIPTS_VM, VM_FILE } from "../shared/contracts/node-library-files.js";
 import { vmSource, type VmUses } from "./vm-context.js";
 import { execution } from "./vm-script.js";
 import { moduleUsesOf } from "./outline.js";
-import { VM_METHODS } from "./vm-methods.js";
 import { elementMember, namedElements, wholeNames } from "./module-statements.js";
+
+const VM_METHODS: ReadonlySet<string> = new Set(["runInNewContext", "isContext", "createContext", "runInContext"]);
 
 type Unsupported = { what: string; at: ts.Node };
 
 type Methods = Map<string, string>;
-type Plan = VmUses & { scripts: ts.SourceFile[]; count: number };
+/** The names by which a file knows `vm` and its methods, and each member that it takes of a required one. */
+type VmFile = { names: Methods; members: Map<string, ts.Node> };
+/** `readers` are the calls that need a context made elsewhere. */
+type Plan = VmUses & { scripts: ts.SourceFile[]; count: number; readers: ts.Node[] };
 function method(id: ts.Identifier, name: string) {
   let target: ts.Expression = id;
   if (name === "*") {
@@ -95,6 +99,7 @@ function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<t
     (!options || supportedOptions(options))
   ) {
     uses.methods.add(name);
+    uses.readers.push(call);
     return;
   }
   if (
@@ -144,77 +149,94 @@ function callsIn(source: ts.SourceFile, imports: Methods, uses: Plan, requireNam
 
 /** Only direct uses of imports that the Node join owns can request a realm.
  * A local module called vm and a shadowing parameter keep their own meaning. */
-export function vmModule(imports: readonly NodeImport[], file: string): string | Unsupported {
-  const modules = new Map<ts.SourceFile, Methods>();
-  const loadedMembers = new Map<string, ts.Node>();
-  for (const { source, place, id, typeOnly, members } of imports) {
-    if (id !== "vm" || typeOnly || typeof place === "string") continue;
-    const declaration = place.parent;
-    if (!ts.isImportDeclaration(declaration)) return { what: "a re-export of vm", at: place };
-    const bindings = modules.get(source) ?? new Map<string, string>();
-    for (const name of wholeNames(declaration)) bindings.set(name, "*");
+function scriptsText(imports: readonly NodeImport[], besideNodes: boolean): string | Unsupported {
+  const files = new Map<ts.SourceFile, VmFile>();
+  for (const { source, place, members } of imports) {
+    // Only a global has a text there, and `vm` is none.
+    const { parent: declaration } = place as ts.StringLiteral;
+    if (!ts.isImportDeclaration(declaration)) return { what: "a re-export of vm", at: declaration };
+    const file = files.get(source) ?? { names: new Map(), members: new Map() };
+    for (const name of wholeNames(declaration)) file.names.set(name, "*");
     for (const specifier of namedElements(declaration)) {
       const member = elementMember(specifier);
       if (specifier.isTypeOnly || member === "default") continue;
       if (member === LOADER_EXPORT) {
-        if (members === "all") return { what: "a CommonJS vm module used as a value", at: specifier };
-        for (const name of members) loadedMembers.set(name, specifier);
+        if (members === "all" || members.size === 0)
+          return { what: "a CommonJS vm module used as a value", at: specifier };
+        for (const name of members) file.members.set(name, specifier);
       } else if (!VM_METHODS.has(member)) return { what: `vm.${member}`, at: specifier };
-      bindings.set(specifier.name.text, member);
+      file.names.set(specifier.name.text, member);
     }
-    modules.set(source, bindings);
+    files.set(source, file);
   }
-  const plan = planVm(modules, loadedMembers, "", imports.find((i) => i.id === "vm")!.source);
-  return "what" in plan ? plan : vmSource(file, plan.count, plan);
+  const plan = planVm(files, "");
+  return "what" in plan ? plan : vmSource(VM_FILE, plan.count, plan, besideNodes);
+}
+
+/** Whether a CommonJS file requires `vm`, which may be for a call that it never makes. */
+const isRequired = ({ names }: NodeImport): boolean => names.includes(LOADER_EXPORT);
+
+/**
+ * `imports`, of which those of `vm` whose scripts are known here take the module `text` with a realm for each context.
+ * A required CommonJS file with another script gets Node's own `vm` (#10762), which says so when the script shall run. For
+ * an ES module, which the first file of a program becomes too, that is an error here.
+ */
+export function withScriptsVm<Import extends NodeImport>(
+  imports: readonly Import[],
+): { readonly imports: readonly Import[]; readonly text?: string } | Unsupported {
+  const all = imports.filter(({ id, typeOnly }) => id === "vm" && !typeOnly);
+  let known = all;
+  while (known.length > 0) {
+    const text = scriptsText(known, known.length < all.length);
+    if (typeof text === "string") {
+      const withScripts = new Set(known);
+      return {
+        imports: imports.map((taking) => (withScripts.has(taking) ? { ...taking, id: SCRIPTS_VM } : taking)),
+        text,
+      };
+    }
+    const file = text.at.getSourceFile();
+    const others = known.filter((taking) => taking.source !== file || !isRequired(taking));
+    if (others.length === known.length) return text;
+    known = others;
+  }
+  return { imports };
 }
 
 /** A test graph keeps its original require calls rather than importing a loader. */
 export function vmForRequires(sources: readonly ts.SourceFile[]) {
-  const modules = new Map<ts.SourceFile, Methods>();
-  const members = new Map<string, ts.Node>();
-  if (!sources.length) return;
+  const files = new Map<ts.SourceFile, VmFile>();
   for (const source of sources) {
+    const members = new Map<string, ts.Node>();
     for (const [id, names] of moduleUsesOf(source.fileName, source.text)) {
       if (!importsVm(id)) continue;
       if (names === "all" || !names.size) return;
       for (const name of names) members.set(name, source);
     }
-    modules.set(source, new Map());
+    files.set(source, { names: new Map(), members });
   }
-  const plan = planVm(modules, members, "require", sources[0]!);
+  const plan = planVm(files, "require");
   if ("what" in plan) return;
   return { source: vmSource(VM_FILE, plan.count, plan), scripts: plan.scripts };
 }
 
-function planVm(
-  modules: Map<ts.SourceFile, Methods>,
-  loadedMembers: Map<string, ts.Node>,
-  requireName: string,
-  at: ts.Node,
-): Plan | Unsupported {
-  const uses: Plan = {
-    count: 0,
-    scripts: [],
-    bodies: new Set(),
-    methods: new Set(),
-    loaded: false,
-  };
-  for (const [source, bindings] of modules) {
-    uses.loaded ||= [...bindings.values()].includes(LOADER_EXPORT);
-    const result = callsIn(source, bindings, uses, requireName);
+function planVm(files: ReadonlyMap<ts.SourceFile, VmFile>, requireName: string): Plan | Unsupported {
+  const uses: Plan = { count: 0, scripts: [], bodies: new Set(), methods: new Set(), readers: [], loaded: false };
+  for (const [source, { names, members }] of files) {
+    uses.loaded ||= [...names.values()].includes(LOADER_EXPORT);
+    const methods = new Set<string>();
+    const result = callsIn(source, names, { ...uses, methods }, requireName);
     if (typeof result !== "number") return result;
+    // A destructured member or a call that the name collector could not follow
+    // must never silently become an absent property of the generated module.
+    for (const [member, at] of members)
+      if (!methods.has(member)) return { what: `an indirect CommonJS vm.${member} use`, at };
+    for (const name of methods) uses.methods.add(name);
     uses.count += result;
     if (uses.count > FUNCTION_REALM_MASK) return { what: "more vm contexts than the realm table holds", at: source };
   }
-  if (
-    (!uses.count && !uses.methods.has("isContext")) ||
-    (uses.methods.has("runInContext") && !uses.methods.has("createContext"))
-  )
-    return { what: "vm without a matching context creation", at };
-  // A destructured member or a call that the name collector could not follow
-  // must never silently become an absent property of the generated module.
-  for (const [member, at] of loadedMembers) {
-    if (!uses.methods.has(member)) return { what: `an indirect CommonJS vm.${member} use`, at };
-  }
+  const [reader] = uses.readers;
+  if (reader ? !uses.methods.has("createContext") : !uses.count && !uses.methods.has("isContext"))
+    return { what: "vm without a matching context creation", at: reader ?? [...files.keys()][0]! };
   return uses;
 }

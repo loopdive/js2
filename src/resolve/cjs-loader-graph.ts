@@ -336,7 +336,7 @@ class CjsLoaderGraph {
   private linkLoaders(uses: RequireUses, filePath: string, file: LoadedFile): Map<string, string> {
     const { imports, loads } = file;
     const linked = new Map<string, string>();
-    const modules = this.requiredModules(uses, filePath, file.commonJsEntry ? file.source : undefined);
+    const modules = this.requiredModules(uses, filePath);
     for (const [specifier, target] of modules) {
       linked.set(specifier, target === null ? specifier : createdRequireOf(specifier));
       if (target === null) continue;
@@ -347,23 +347,19 @@ class CjsLoaderGraph {
   }
 
   /** What the graph has of the modules a file requires: its file, or null for one that `joinNodeModules` adds. */
-  private requiredModules(
-    uses: RequireUses,
-    filePath: string,
-    source?: ts.SourceFile,
-  ): ReadonlyMap<string, string | null> {
+  private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target, specifier)) modules.set(specifier, target);
-      else if (supplies(specifier, this.kind, source)) modules.set(specifier, null);
+      else if (supplies(specifier, this.kind)) modules.set(specifier, null);
     }
     return modules;
   }
 
   private linkRequires(filePath: string, file: LoadedFile): void {
     const { source, imports, linked, loads } = file;
-    const modules = this.requiredModules(wrapperNames(source), filePath, source);
+    const modules = this.requiredModules(wrapperNames(source), filePath);
     for (const [specifier, target] of modules) if (target === null) linked.add(specifier);
     const leading = leadingCode(source, (specifier) => modules.has(specifier));
     file.isTimeless = leading.isWholeFile;

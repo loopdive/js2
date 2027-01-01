@@ -9,6 +9,7 @@ import type { Node } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
 import { irTypeOf, keyOf, ReferenceType, type ValueType } from "./types.js";
 import { shortInteger } from "./objects/integer-values.js";
+import { plain } from "./mixed-members.js";
 import { adapted, heldBy } from "./unions.js";
 
 export abstract class CollectionType extends ReferenceType {
@@ -49,7 +50,7 @@ export function elementFor(body: PythonBody, { type }: CollectionValue, given: P
 
 /** `index` for the code that finds the place of an element. */
 export function placeIn(body: PythonBody, index: PythonValue, at: Node): PythonValue {
-  const place = shortInteger(body, adapted(body, index, "int"), "_index_too_long");
+  const place = shortInteger(body, adapted(body, plain(body, index), "int"), "_index_too_long");
   return place.type === "int" ? place : refuse(`an index has to be an int, not ${place.type}`, at);
 }
 
