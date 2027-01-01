@@ -51,10 +51,9 @@ export function pythonStreams(archive, linesOf) {
     "7728580177727fa3b295478cef4777a9d2a364c5cbd809efcea352db31144f85",
   );
   // Use the ordinary (non-contextvars) implementation. The compiler supplies
-  // the source frame, with no filesystem line cache or threaded interpreter.
+  // the source frame and resolves imported files from the virtual root.
   const section = (start, end) => extract(warnings, start, end);
-  const cache = checked(files, "linecache.py", "692daec68e2a419adf46bafc0eb2f8a2fb36c482183fa1ac47e00fec440f7d7e");
-  const lineCache = cache.slice(cache.indexOf("cache = {}"), cache.indexOf("def _getline_from_code"));
+  const lineCache = checked(files, "linecache.py", "692daec68e2a419adf46bafc0eb2f8a2fb36c482183fa1ac47e00fec440f7d7e");
   const warningCode = [
     section("__all__ =", "# Normally"),
     section("filters = []", "_lock ="),
@@ -204,7 +203,7 @@ export function pythonStreams(archive, linesOf) {
         extract(
           checked(files, "types.py", "8c54d3d5ffc1d1204237e6c69b25c27c7b05b483128f185eeed9ba7ef2229ac2"),
           "def new_class(",
-          "class DynamicClassAttribute",
+          "class _GeneratorWrapper:",
         ),
       ),
       source(

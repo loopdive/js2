@@ -9,6 +9,8 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { decidedTest, typeTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
+import { staticMethod } from "./instances.js";
+import { callOf } from "./loops.js";
 import { LambdaCompileError, PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
 import { FUNCTOOLS_MODULE, isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
@@ -193,11 +195,13 @@ function functionNamed(body: PythonBody, value: ExpressionOf<"name">): Constant 
   return { kind: "function", module, name };
 }
 
-/** The function that `math.sqrt` or `str.lower` is. */
+/** The function that `math.sqrt`, `str.lower` or a static method is. */
 function functionInside(body: PythonBody, value: Expression): Constant | undefined {
   if (value.kind !== "attribute") return undefined;
   const found = body.libraryNamed(value.object)?.offered(value.name);
   if (found) return { kind: "function", module: found.module, name: found.definition.name };
+  const method = staticMethod(body, value);
+  if (method) return { kind: "function", ...method };
   if (value.object.kind !== "name" || value.object.name !== "str") return undefined;
   if (body.isVariable("str") || body.module.isOwnFunction("str")) return undefined;
   const module = body.module.library(TEXTS_MODULE)!;
@@ -250,13 +254,15 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
     return canSkip && decided(body, condition.right) === !isAnd ? !isAnd : left;
   }
   if (condition.kind === "call") return decidedByType(body, condition) ?? decidedTest(body, condition);
-  if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
+  if (condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
-  if (operator === "==" && right!.kind === "int") {
+  if ((operator === "==" || operator === ">=") && right!.kind === "int") {
     const length = lengthOfTuple(body, left!);
-    return length === undefined ? undefined : length === right!.value;
+    if (length === undefined) return undefined;
+    return operator === "==" ? length === right!.value : length >= right!.value;
   }
+  if (!body.owner?.constants) return undefined;
   if ((operator !== "is" && operator !== "is not") || left!.kind !== "name") return undefined;
   const isNone = right!.kind === "ellipsis" ? hasDefault(body, left!.name) : body.isNone(left!.name);
   if (right!.kind !== "ellipsis" && right!.kind !== "none") return undefined;
@@ -265,9 +271,8 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
 
 /** What `len(name)` is for a tuple. */
 function lengthOfTuple(body: PythonBody, call: Expression): number | undefined {
-  if (call.kind !== "call" || call.callee.kind !== "name" || call.callee.name !== "len") return undefined;
-  const [of] = call.args;
-  const type = of?.kind === "name" ? body.typeOf(of.name) : undefined;
+  const [of] = callOf(body, call, "len")?.args ?? [];
+  const type = of?.kind === "name" ? body.knownType(of.name) : undefined;
   return type && isTuple(type) ? type.elements.length : undefined;
 }
 

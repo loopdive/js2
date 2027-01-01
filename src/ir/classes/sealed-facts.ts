@@ -249,7 +249,9 @@ export function sealedFacts(
   const layouts = sealedLayouts(types, arrays);
   const oneRun = hasGlobals ? namesOfOneRun(types, layouts) : [];
   const inGlobals = new Set<ts.Declaration>(oneRun.flatMap(({ declarations }) => declarations));
-  const isAtTop = (declaration: ts.Declaration): boolean => inGlobals.has(declaration) || types.isAtTop(declaration);
+  const namesItself = (node: ts.Node): boolean => api.isFunctionExpression(node) || api.isClassExpression(node);
+  const isAtTop = (declaration: ts.Declaration): boolean =>
+    inGlobals.has(declaration) || (!namesItself(declaration) && types.isAtTop(declaration));
   const known: KnownTypes = { ...types, isAtTop };
   const places = placesIn(...known.sources);
   const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody, oneRun };

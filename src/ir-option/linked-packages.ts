@@ -205,8 +205,8 @@ export async function compileLinked(
     return await link(base, request);
   } catch (error) {
     if (!(error instanceof NotLinkable)) throw error;
-    const { result, warnings } = await request.compileWhole();
+    const whole = await request.compileWhole();
     const reason = `The packages are compiled with the program (${error.message}).`;
-    return { result, warnings: result.success ? [...warnings, ...slowerBuild(file, reason)] : warnings };
+    return whole.result.success ? { ...whole, warnings: [...whole.warnings, ...slowerBuild(file, reason)] } : whole;
   }
 }

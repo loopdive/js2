@@ -18,7 +18,7 @@ sprint: current
 related: [10837, 10028, 9205, 9936]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:
-  count: 112
+  count: 113
   reason: "2027-01-01: a pass of its own: no analysis knew yet which fields nothing writes after the constructor"
 ---
 

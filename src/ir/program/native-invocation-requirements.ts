@@ -69,7 +69,7 @@ export interface NativeInvocationRequirements {
   readonly source: NativeSourceClosureRequirements;
   readonly runtimeCreated: NativePromiseSourceCensus;
   readonly uses: readonly NativeInvocationUse[];
-  /** Exact C1 issuer identity; its property/prototype gaps remain owned by C1. */
+  /** Exact C1 issuer identity. */
   readonly objectAccess?: NativeObjectAccessRequirements;
   readonly objectResults?: NativeObjectResultRequirements;
   readonly getterUses: readonly NativeGetterInvocationUse[];

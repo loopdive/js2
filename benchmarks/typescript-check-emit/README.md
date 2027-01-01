@@ -63,7 +63,12 @@ node "$driver" compare .tmp/ts-report .tmp/ts-pair
 ```
 
 To compare several commits, repeat `build` with these same benchmark files
-in each checkout. Supply all output directories to one comparison, for example
+in each checkout. Every `build.json` must carry the same `graph` fingerprint.
+It covers resolved sources, import edges, guest files and compiler options
+before field ranking. Static and ranked builds can therefore be compared
+even though their layout inputs differ. A missing fingerprint or a changed
+resolution stops the comparison before timing. Supply all output directories
+to one comparison, for example
 
 ```sh
 node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integrated-pair
@@ -140,6 +145,32 @@ For a small integration check use `fixture-rank .tmp/fields-small` and
 The fixture changes a property into a getter and still returns the original
 four-code-unit answer. It is rejected by `compare`.
 
+### Hold the field ranking fixed across compiler commits
+
+By default, replay requires the same compiler commit. To compare commits
+with one trusted ranking, generate it with this version of the harness.
+On macOS, record the SHA-256 of `fields.json` once in the producer checkout.
+Keep the absolute path and the same 64 lowercase hex digits for every build.
+
+```sh
+fields="$PWD/.tmp/ts-fields"
+pin=$(shasum -a 256 "$fields/fields.json" | awk '{print $1}')
+```
+
+In each checkout, run
+
+```sh
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-fixed "$fields" --fixed-rank="$pin"
+```
+
+The host, harness, workload graph and options must still match. The driver
+replays the instrumented Wasm and verifies the answer and ranking.
+`build.json` records the pin in `training.fixedRankSha256`. LLVM training
+and the plain control run for each build. `compare` accepts static and fresh
+controls alongside fixed builds and rejects two different pins. Resolved
+dependency paths count towards graph identity. To measure end-to-end retraining
+cost, run `rank` afresh at each commit and include its time.
+
 ## Compile independent LLVM units together
 
 Set `JS2_LLVM_JOBS` to a positive integer on the `build` or `fixture`
@@ -171,9 +202,12 @@ directory again. For example, choose the matching retry below.
 ```sh
 node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/static-retry .tmp/ts-static
 node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/ranked-retry .tmp/ts-ranked .tmp/ts-fields
+node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/fixed-retry .tmp/ts-fixed "$fields" --fixed-rank="$pin"
 ```
 
-Use `fixture-resume` with the same arguments for the small fixture. Keep
+For a pinned retry, reuse the original digest. For the small fixture, use
+`fixture-resume` with the same arguments. Both `fixture` and `fixture-resume`
+accept `--fixed-rank` with a ranking from `fixture-rank`. Keep
 the checkout, dependencies, host, Node and clang unchanged. The retry
 replays any field training and checks the compiler commit, benchmark files,
 resolved worker input including options, reference answer, module bytes

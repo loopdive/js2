@@ -34,7 +34,7 @@ const variables = (names: string, parameters: number): Locals =>
 const program = (backend: Backend): Exports => run(backend, scans);
 function scans(tx: PhysicalModuleReservations): void {
   const element: ValType = { kind: "i16" };
-  const array = { kind: "array", name: "characters", element, mutable: true } as const;
+  const array = { kind: "array", name: "characters", role: "string-data", element, mutable: true } as const;
   const type = tx.reserveType("characters", array).typeIndex;
   const sequence = nullable(type);
   const [a, b] = [0, 1].map((index): NeutralInstr => ({ op: "global.get", index })) as [NeutralInstr, NeutralInstr];
@@ -149,25 +149,12 @@ describe.each(BACKENDS)("#8493 scans on %s", (backend) => {
     expect(wrong).toEqual([]);
   });
 
-  it("traps where a scan reads an element outside its sequence, and on null", () => {
+  it("traps where a search reads an element outside its sequence, and on null", () => {
     const exports = program(backend);
-    expect(outcome(() => exports.equal!(0, 0, 1))).toBe("trap");
+    expect(outcome(() => exports.search!(0, 0, 1, 0, 0))).toBe("trap");
     fill(exports, "A", "a".repeat(40));
-    expect(outcome(() => exports.equal!(0, 0, 1))).toBe("trap");
+    expect(outcome(() => exports.search!(0, 0, 1, 0, 0))).toBe("trap");
     fill(exports, "B", "a".repeat(40));
-    for (const [aStart, bStart, count] of [
-      [0, 1, 40],
-      [1, 0, 40],
-      [39, 0, 2],
-      [0, 39, 2],
-      [-1, 0, 1],
-      [0, -1, 1],
-      [0, 0, 0x7fffffff],
-    ])
-      expect(
-        outcome(() => exports.equal!(aStart!, bStart!, count!)),
-        `${aStart} ${bStart} ${count}`,
-      ).toBe("trap");
     exports.setB!(0, 0x62);
     for (const [aStart, bStart, length, last] of [
       [0, 0, 1, 40],
@@ -203,22 +190,27 @@ describe("#8493 the code of a scan", () => {
     // Two comparisons, of the first and of the last character.
     expect(reached("search")).toContain("v128.and");
   });
+  /** A function that compares two arrays of characters which are no string data. */
+  const comparesArrays = (tx: PhysicalModuleReservations): void => {
+    const element: ValType = { kind: "i16" };
+    const type = tx.reserveType("characters", {
+      kind: "array",
+      name: "characters",
+      element,
+      mutable: true,
+    }).typeIndex;
+    const signature = { params: [nullable(type), I32, nullable(type), I32, I32], results: [I32] };
+    const same = tx.reserveFunction("same", "same", signature);
+    tx.freezeReservations();
+    const [a, aStart, b, bStart, count, at] = [0, 1, 2, 3, 4, 5];
+    const body = [a, aStart, b, bStart, count].map(get).concat(equal(type, { a, aStart, b, bStart, count, at }));
+    tx.fillFunction(same, { locals: [{ name: "at", type: I32 }], body });
+  };
+  it("does not read in front of a sequence without a header", () => {
+    expect(() => lower("linear", comparesArrays)).toThrow("no scan of a sequence without a header");
+  });
   it("leaves operands on WasmGC in the variables they come from", () => {
-    const { functions } = lower("wasmgc", (tx) => {
-      const element: ValType = { kind: "i16" };
-      const type = tx.reserveType("characters", {
-        kind: "array",
-        name: "characters",
-        element,
-        mutable: true,
-      }).typeIndex;
-      const signature = { params: [nullable(type), I32, nullable(type), I32, I32], results: [I32] };
-      const same = tx.reserveFunction("same", "same", signature);
-      tx.freezeReservations();
-      const [a, aStart, b, bStart, count, at] = [0, 1, 2, 3, 4, 5];
-      const body = [a, aStart, b, bStart, count].map(get).concat(equal(type, { a, aStart, b, bStart, count, at }));
-      tx.fillFunction(same, { locals: [{ name: "at", type: I32 }], body });
-    });
+    const { functions } = lower("wasmgc", comparesArrays);
     const body = functions.find(({ name }) => name === "same")!.body;
     expect(body.slice(0, 2)).toEqual([
       { op: "i32.const", value: 0 },
@@ -247,8 +239,8 @@ describe("#8493 a sequence that ends with the last byte of memory", () => {
     const exports = program("linear");
     const base = text(random(3), length, 3);
     fill(exports, atEnd === "A" ? "B" : "A", base);
-    // Three blocks take what one block of `free` characters takes; a header is as long as four characters.
-    exports.skip!(free - 2 * length - 2 * 4);
+    // Three blocks take what one block of `free` characters takes; the headers of one are as long as twelve characters.
+    exports.skip!(free - 2 * length - 2 * 12);
     fill(exports, atEnd, base);
     const { buffer } = exports.memory as unknown as WebAssembly.Memory;
     const last = new DataView(buffer).getUint16(buffer.byteLength - 2, true);

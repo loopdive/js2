@@ -98,10 +98,15 @@ it("preserves numeric carriers through aliases, loop backedges, calls and signed
     "-Infinity",
     "NaN",
   ];
+  // The string arm requires a JS carrier. Number and undefined alone can share an unboxed f64 result.
   // The key of `keep` is not known, so the program has the runtime of ordinary objects, which tells the pass its boxer.
   const source = `
 var keep={};
- function choose(i){ switch(i){ ${numbers.map((x, i) => "case " + i + ": return " + x + ";").join("\n")} default:return undefined; } }
+ function choose(i){ switch(i){
+   case -1: return "42";
+   ${numbers.map((x, i) => "case " + i + ": return " + x + ";").join("\n")}
+   default: return undefined;
+ } }
  function update(box,v){box.x=v;}
  export function probe(i,mode){
    var box={x:choose(i)};
@@ -139,9 +144,12 @@ var keep={};
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
   const e = new WebAssembly.Instance(mod).exports;
   (e.__module_init as undefined | (() => void))?.();
+  const run = e.run as (i: number, m: number) => number;
+  expect(run(-1, 0)).toBe(42);
+  expect(run(numbers.length, 0)).toBeNaN();
   for (let i = 0; i < numbers.length; i++)
     for (const m of [0, 1, 2, 4]) {
       const expected = Number(numbers[(i + (m === 1 ? 0 : m)) % numbers.length]);
-      expect((e.run as (i: number, m: number) => number)(i, m), numbers[i] + " mode " + m).toBe(expected);
+      expect(run(i, m), numbers[i] + " mode " + m).toBe(expected);
     }
 }, 90000);

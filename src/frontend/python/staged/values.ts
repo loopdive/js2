@@ -48,6 +48,8 @@ export interface Slice {
   readonly step: Value;
 }
 
+export const sliceParts = ({ start, stop, step }: Slice) => [start, stop, step] as const;
+
 export type Wide = { readonly kind: "wide"; readonly value: bigint };
 export interface Range {
   readonly kind: "range";
@@ -159,7 +161,8 @@ export class IteratorObject {
   readonly kind = "iterator";
   constructor(
     readonly name: string,
-    readonly next: (at: Node) => Value | undefined,
+    /** A borrowing consumer finishes before the next advance and cannot retain the value. */
+    readonly next: (at: Node, borrowed?: boolean) => Value | undefined,
     /** For a loop of the residual program, which takes them all. */
     readonly places?: Places,
     /** The same values at once, for a function that needs them all. */
@@ -277,6 +280,7 @@ export class Instance {
   readonly dict = new DictObject("dict", this.cells);
   slotValues?: Cells;
   container?: ListObject | DictObject;
+  iteratorValue?: IteratorObject;
   constructor(
     readonly type: ClassObject,
     readonly tupleValue?: Tuple,
@@ -317,6 +321,7 @@ interface BodyFacts {
 const bodyFacts = new WeakMap<readonly Statement[], BodyFacts>();
 
 export interface CodeObject {
+  readonly sourceText?: string;
   readonly futureFlags: number;
   readonly sourceMode?: "exec" | "eval" | "single";
   readonly fileName?: string;
@@ -335,6 +340,7 @@ export function moduleCode(
   futureFlags: number,
   sourceMode: NonNullable<CodeObject["sourceMode"]> = "exec",
   body: readonly Statement[] = [],
+  sourceText?: string,
 ): CodeObject {
   return {
     kind: "code",
@@ -346,6 +352,7 @@ export function moduleCode(
     fileName,
     futureFlags,
     sourceMode,
+    sourceText,
     body,
   };
 }

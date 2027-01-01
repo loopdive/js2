@@ -148,10 +148,14 @@ print(x+"c","b" in x,{"ab":4}[x],bool(T("")))`);
     expect(await runPython(binary)).toMatchObject({ output: "1 3 1 7 4\n", error: undefined });
   });
 
-  it("rejects unsupported metaclass hooks before producing a binary", () => {
-    expect(() => build("class M(type):\n    def __call__(self): pass\nclass C(metaclass=M): pass")).toThrow(
-      /metaclass with __call__/,
+  it("lets a metaclass replace construction completely", async () => {
+    const binary = build(
+      "class M(type):\n    def __call__(self): pass\nclass C(metaclass=M): pass\nprint(C() is None)",
     );
+    expect(await runPython(binary)).toMatchObject({ output: "True\n", error: undefined });
+  });
+
+  it("rejects repeated class keywords before producing a binary", () => {
     expect(() => build("class C(a=1, a=2): pass")).toThrow(/keyword argument repeated/);
   });
 });

@@ -2,9 +2,11 @@
 /** A class of the program as a type: its instances are the structs that JavaScript's sealed classes use too. */
 import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
+import { isMatchArgs } from "./typed-subset.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
+import { getterOf, setterOf, writtenMember } from "./member-names.js";
 import { EQUALS_OTHERS } from "./own-equality.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
@@ -63,6 +65,11 @@ export class InstanceType extends ReferenceType {
     return this.fields.keys();
   }
 
+  get propertyNames(): readonly string[] {
+    const names = new Set(this.definition.methods.map(({ name }) => writtenMember(name)));
+    return [...names].filter((name) => this.isProperty(name));
+  }
+
   /** Its instances only hold the object of another language that they stand for. */
   get isForeign(): boolean {
     return this.definition.isForeign === true;
@@ -90,7 +97,7 @@ export class InstanceType extends ReferenceType {
 
   /** The type of a field as far as it is known now. */
   field(name: string): ValueType | undefined {
-    if (this.isForeign) return this.accessor("get", name)?.returns as ValueType | undefined;
+    if (this.isForeign || this.isProperty(name)) return this.accessor("get", name)?.returns as ValueType | undefined;
     if (!this.knows(name)) this.module.layOut(this);
     return this.fields.get(name);
   }
@@ -116,7 +123,7 @@ export class InstanceType extends ReferenceType {
   defineField(name: string, type: ValueType, at: Node): void {
     if (name.startsWith("__")) refuse(`the field '${name}' is not supported`, at);
     if (this.knows(name)) refuse(`the field '${name}' is declared twice`, at);
-    if (this.hasMethod(name)) refuse(`'${name}' is a field and a method`, at);
+    if (this.hasMethod(name) || this.isProperty(name)) refuse(`'${name}' is a field and a method`, at);
     const storage = ownStorage(type);
     this.fields.set(name, type);
     this.layout.push({ name, type: storage });
@@ -126,10 +133,18 @@ export class InstanceType extends ReferenceType {
   /** Python calls a method with two underscores in front by itself, or gives it another name. */
   private checkSpecial(definition: FunctionDefinition): void {
     const { name } = definition;
+    if (name === getterOf(writtenMember(name))) this.checkProperty(writtenMember(name), definition);
     if (!name.startsWith("__") || definition.isWritten) return;
     if (!SPECIAL_METHODS.has(name)) refuse(`the method '${name}' is not supported`, definition);
     // The version for instances needs the fields, so `special` checks it.
     if (name === "__init__" || !this.isUntyped(name)) this.checkSignature(this.method(name)!);
+  }
+
+  private checkProperty(name: string, at: Node): void {
+    const { returns } = this.accessor("get", name)!;
+    if (returns === "None") refuse(`the property '${name}' has to return a value: def ${name}(self) -> int`, at);
+    const written = this.accessor("set", name)?.parameters[1] ?? returns;
+    if (written !== returns) refuse(`the property '${name}' gives ${returns} and takes ${written}`, at);
   }
 
   private checkSignature({ definition, parameters, returns }: PythonFunction): void {
@@ -152,6 +167,11 @@ export class InstanceType extends ReferenceType {
 
   hasMethod(name: string): boolean {
     return this.module.definition(methodName(this.definition.name, name)) !== undefined;
+  }
+
+  isStatic(name: string): boolean {
+    const definition = this.module.definition(methodName(this.definition.name, name));
+    return definition?.kind === "function" && definition.isStatic === true;
   }
 
   method(name: string): PythonFunction | undefined {
@@ -182,9 +202,25 @@ export class InstanceType extends ReferenceType {
     return !fields.length && methods.every(isPlain);
   }
 
-  /** What reads or writes a field of a foreign class. */
+  /** The fields that the arguments of a pattern `C(a, b)` stand for. */
+  get matched(): readonly string[] {
+    const { body, matched = [] } = this.definition;
+    const own = body?.find(isMatchArgs);
+    if (own?.kind !== "assign") return matched;
+    const names = own.value.kind === "tuple" ? own.value.elements : [];
+    return names.map((each) =>
+      each.kind === "str" ? each.value : refuse("__match_args__ needs the names of fields", each),
+    );
+  }
+
+  /** What reads or writes a field of a foreign class, or a property. */
   accessor(kind: "get" | "set", field: string): PythonFunction | undefined {
-    return this.method(`${kind} ${field}`);
+    return this.method(kind === "get" ? getterOf(field) : setterOf(field));
+  }
+
+  /** Whether code of the program reads `name`. */
+  isProperty(name: string): boolean {
+    return !this.isForeign && this.hasMethod(getterOf(name));
   }
 
   override get key(): string {

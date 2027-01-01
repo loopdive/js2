@@ -4,6 +4,8 @@
 Object.defineProperty(module.exports, "DOMException", {
   get: () => requireBuiltin("internal/per_context/domexception").DOMException,
 });
+module.exports.structuredClone = (value, options) =>
+  requireBuiltin.library.internalBinding("messaging/clone").structuredClone(value, options);
 absent(module.exports, [
   "MessageChannel",
   "MessagePort",
@@ -13,5 +15,4 @@ absent(module.exports, [
   "receiveMessageOnPort",
   "setDeserializerCreateObjectFunction",
   "stopMessagePort",
-  "structuredClone",
 ]);

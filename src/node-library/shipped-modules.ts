@@ -4,6 +4,7 @@ import type { PrivateFiles } from "./private-files.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
+import { PERFORMANCE_CLASSES } from "../shared/contracts/performance-names.js";
 import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
@@ -132,13 +133,19 @@ export interface NodeImportOptions {
   readonly compiledLibrary?: () => CompiledLibrary | undefined;
 }
 
+/** What js2's own `performance` has (`src/stdlib/timers/performance.ts`). */
+const OWN_PERFORMANCE = ["now", "timeOrigin"];
+
 /** Whether a program has the globals of Node that no other environment has. */
 export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): boolean =>
   provided !== undefined || isForNode === true;
 
-/** A global that only Node has, or `console` other than for a method that js2's own has. */
+const LACKING_CLASSES = [...WEB_STREAM_CLASSES.lacking, ...PERFORMANCE_CLASSES];
+/** `name` other than for a member that js2's own has. */
+const beyondOwn = (name: string, own: Iterable<string>): string => `${name}(?!\\s*\\.\\s*(?:${[...own].join("|")})\\b)`;
+/** A global that only Node has in full. */
 const GLOBAL_OF_NODE = new RegExp(
-  `\\b(?:Buffer|process|global|URLPattern|${WEB_STREAM_CLASSES.lacking.join("|")}|console(?!\\s*\\.\\s*(?:${CONSOLE_OBJECT.identityOnly.join("|")})\\b))\\b`,
+  `\\b(?:Buffer|process|global|URLPattern|${LACKING_CLASSES.join("|")}|${beyondOwn("console", CONSOLE_OBJECT.identityOnly)}|${beyondOwn("performance", OWN_PERFORMANCE)})\\b`,
 );
 
 /** Whether a text of `files` may read a global that only Node has. */

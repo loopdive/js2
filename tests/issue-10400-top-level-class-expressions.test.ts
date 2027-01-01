@@ -14,7 +14,8 @@ import {
   run,
 } from "./helpers/sealed-programs.js";
 
-const LOOP = "for (const [k, v] of [[2, 4]]) sum += k * v;";
+/** A pattern inside another one, under a key that the analysis does not know. */
+const LOOP = "for (const { [sum]: { v } } of [[{ v: 8 }]]) sum += v;";
 const UNUSED = `class Table { read() { ${LOOP} } }`;
 const MEMBERS = "constructor(n) { this.n = n; } add(k) { this.n += k; return this; }";
 const BIND = "function bind(T) { return T.bind(null); } var B = bind(bind(C));";
@@ -99,8 +100,8 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
     expect(await directConstructions(`${CLASS} ${TEST}`)).toEqual(["new Counter(3)"]);
   });
 
-  it("keeps a top-level script variable general", () =>
-    checkScript(`${CLASS} function test() { return "value=" + new Counter(3).add(4).n; }`, []));
+  it("makes the instances of a class in a script variable structs", () =>
+    checkScript(`${CLASS} function test() { return "value=" + new Counter(3).add(4).n; }`, ["Counter"]));
 
   it("observes a later method replacement", async () => {
     const source = `${CLASS}
@@ -109,16 +110,16 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
         Counter.prototype.add = function(k) { this.n -= k; return this; };
         return first + ":" + c.add(2).n;
       }`;
-    await check(source, []);
+    await check(source, ["Counter"]);
   });
 
-  it("keeps the inner class binding in a method that needs it", async () => {
+  it("reads the inner class binding in a method that is called directly", async () => {
     await check(
       `var C = class Inner { constructor(n) { this.n = n; } same() { return typeof Inner; } };
        function test() { const c = new C(2); return c.same() + ":" + c.n; }`,
       ["Inner"],
     );
-    expect(directCalls()).not.toContain("c.same");
+    expect(directCalls()).toContain("c.same");
   });
 
   it("follows a direct constructor through an imported name and an immediately called arrow", () =>
@@ -130,13 +131,13 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
       ["Counter"],
     ));
 
-  it("declines an imported constructor passed on by a parameter", () =>
+  it("follows an imported constructor passed on by a parameter", () =>
     checkModules(
       {
         "counter.mjs": `${CLASS} export { Counter as default };`,
         "main.mjs": `import Make from "./counter.mjs"; export function test() { const C = (F => F)(Make); return new C(2).n; }`,
       },
-      [],
+      ["Counter"],
     ));
 
   it("checks a second name imported by the declaring module itself", () =>
@@ -228,49 +229,57 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
     ),
   );
 
-  it.each([
+  it.each<readonly [what: string, top: string, result: string, sealed: readonly string[]]>([
     [
       "a local class with a captured value",
       "function make(x) { var C = class C { constructor() { this.n = x; } }; return new C().n; }",
       "make(1) + make(2)",
+      [],
     ],
     [
       "a constructor reading its class name",
       "var C = class Inner { constructor() { this.n = Inner === C; } };",
       "new C().n",
+      ["Inner"],
     ],
     [
       "a reassigned binding",
       "var C = class C { constructor() { this.n = 1; } }; var Saved = C; C = null;",
       "new Saved().n",
+      [],
     ],
-    ["a let declaration", "let C = class C { constructor() { this.n = 1; } };", "new C().n"],
+    ["a let declaration", "let C = class C { constructor() { this.n = 1; } };", "new C().n", ["C"]],
     [
       "a computed name",
       'var n = 0; var C = class C { constructor() { this.n = n; } [(n++, "read")]() { return this.n; } };',
       "new C().read()",
+      [],
     ],
     [
       "an accessor",
       "var C = class C { constructor() { this.n = 1; } get twice() { return 2 * this.n; } };",
       "new C().twice",
+      ["C"],
     ],
     [
       "a derived class",
       "class B { constructor() { this.n = 1; } } var C = class C extends B { constructor() { super(); this.n++; } };",
       "new C().n",
+      ["C"],
     ],
-    ["an instance initializer", "var C = class C { n = 2; constructor() { this.n++; } };", "new C().n"],
+    ["an instance initializer", "var C = class C { n = 2; constructor() { this.n++; } };", "new C().n", ["C"]],
     [
       "a static block",
       "var step = 1; var C = class C { static { step++; } constructor() { this.n = step; } };",
       "new C().n",
+      ["C"],
     ],
     [
       "a private method",
       "var C = class C { #read() { return 7; } constructor() { this.n = this.#read(); } };",
       "new C().n",
+      ["C"],
     ],
-    ["new.target", "var C = class C { constructor() { this.n = new.target !== undefined; } };", "new C().n"],
-  ])("keeps ordinary objects for %s", (_, top, result) => check(`${top} function test() { return ${result}; }`, []));
+    ["new.target", "var C = class C { constructor() { this.n = new.target !== undefined; } };", "new C().n", []],
+  ])("answers for %s", (_, top, result, sealed) => check(`${top} function test() { return ${result}; }`, sealed));
 });
