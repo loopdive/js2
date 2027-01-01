@@ -69,6 +69,25 @@ it("replays the order of first global uses and repairs names in otherwise unchan
   expect(build(await program())).toEqual([]);
 });
 
+it("regenerates an unchanged walk when an earlier address table disappears", async () => {
+  const build = builds();
+  const updates = (id: string) => `(global.set $${id} (call $step (global.get $${id}))) `.repeat(16);
+  const binary = (first: string) =>
+    assemble(`(module
+      (memory (export "memory") 1)
+      (global $a (mut i32) (i32.const 5))
+      (global $b (mut i32) (i32.const 8))
+      (func $step (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+      (func $first ${first})
+      (func $second ${updates("b")})
+      (func (export "_start") call $first call $second)
+      (func ${padding}))`);
+  const original = await binary(updates("a"));
+  expect(build(original)).toEqual([0, 1, 2, 3, 4]);
+  expect(build(original)).toEqual([1, 2]);
+  expect(build(await binary(""))).toEqual([1, 2]);
+});
+
 it.each([{ call: "return_call" }, { effect: "throw $error" }])(
   "invalidates callers when the ABI changes for %o",
   async (change) => {

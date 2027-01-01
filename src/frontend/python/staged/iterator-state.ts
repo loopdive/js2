@@ -9,6 +9,8 @@ import { enumerateReduction } from "./enumeration.js";
 import { itemOf } from "./items.js";
 import type { Evaluator } from "./evaluator.js";
 import { indexOf, ssize } from "./indices.js";
+import { LongRangeCursor } from "./ranges.js";
+import { integer } from "./wide-integers.js";
 import { lengthOf } from "./operators.js";
 import {
   type Builtin,
@@ -71,6 +73,7 @@ const indexed = new Set([
   "bytearray_iterator",
   "str_iterator",
   "range_iterator",
+  "longrange_iterator",
 ]);
 
 export function iteratorLength(run: Evaluator, source: Value, at: Node): number {
@@ -184,6 +187,11 @@ export function iteratorAttribute(run: Evaluator, owner: IteratorObject | Builti
       const count = name === "__reduce_ex__" || name === "__setstate__" ? 1 : 0;
       if (values.length !== count + (bound ? 0 : 1) || keywords.size)
         return raise("TypeError", name + "() takes exactly " + count + " arguments", at);
+      if (self.cursor instanceof LongRangeCursor) {
+        if (name === "__length_hint__") return integer(self.cursor.remaining(at));
+        if (name === "__setstate__") return self.cursor.skip(run, values.at(-1)!, at);
+        return tuple([run.builtins.get("iter")!, tuple([self.cursor.rest(at)]), NONE]);
+      }
       if (name === "__length_hint__") return hint(run, self, at);
       if (name === "__setstate__") return restore(run, self, values.at(-1)!, at);
       return reduce(run, self, at);

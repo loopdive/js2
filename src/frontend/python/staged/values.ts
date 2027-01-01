@@ -48,11 +48,12 @@ export interface Slice {
   readonly step: Value;
 }
 
+export type Wide = { readonly kind: "wide"; readonly value: bigint };
 export interface Range {
   readonly kind: "range";
-  readonly start: Scalar;
-  readonly stop: Scalar;
-  readonly step: Scalar;
+  readonly start: Scalar | Wide;
+  readonly stop: Scalar | Wide;
+  readonly step: Scalar | Wide;
 }
 
 /** The values of a changeable object, all of which `Heap` writes. */
@@ -553,7 +554,7 @@ export interface SplitInteger {
 export type Value =
   | SplitInteger
   | PythonComplex
-  | { readonly kind: "wide"; readonly value: bigint }
+  | Wide
   | ByteArray
   | MemoryView
   | { readonly kind: "bytes"; readonly value: string }

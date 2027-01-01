@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
+import { knownLength, longIterator } from "./ranges.js";
+export { knownLength } from "./ranges.js";
 import { unpackedParameter } from "./type-parameters.js";
 import { machineOf } from "./suspension.js";
 import { refuse } from "../diagnostics.js";
@@ -23,7 +25,6 @@ import {
   isSet,
   NONE,
   type Places,
-  type Range,
   type Scalar,
   str,
   tuple,
@@ -327,6 +328,8 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
     case "view":
       return overEntries(run, value.of, value.pick, at, value.name);
     case "range": {
+      const wide = longIterator(run, value);
+      if (wide) return wide;
       const { start, step } = value;
       const length = knownLength(value);
       if (length === undefined || start.kind !== "int" || step.kind !== "int") break;
@@ -352,12 +355,6 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
     ? refuse("values whose number is known only at run time are not supported here", at)
     : raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
 }
-
-/** How many numbers a range has, if that is known. */
-export const knownLength = ({ start, stop, step }: Range): number | undefined =>
-  start.kind === "int" && stop.kind === "int" && step.kind === "int"
-    ? Math.max(0, Math.ceil((stop.value - start.value) / step.value))
-    : undefined;
 
 const UNKNOWN_ORDER = "the order of this set is not supported: use sorted()";
 

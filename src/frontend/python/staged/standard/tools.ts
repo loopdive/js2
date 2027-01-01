@@ -4,8 +4,10 @@ import { CONTEXT_MANAGERS, COPY_MODULE } from "../../../../stdlib/generated/pyth
 import { WEAKREF } from "./weakref.js";
 import { CLASS_HELPERS } from "../../../../stdlib/generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
-import { ORDERING } from "../../../../stdlib/generated/python-introspection.js";
+import { CACHED_PROPERTY, ORDERING } from "../../../../stdlib/generated/python-introspection.js";
 const FUNCTOOLS = `
+from types import GenericAlias
+${CACHED_PROPERTY}
 ${ORDERING}
 def update_wrapper(wrapper, wrapped):
     for name in ("__name__", "__qualname__"):
