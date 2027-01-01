@@ -77,7 +77,7 @@ export function pythonStreams(archive, linesOf) {
   const struct = checked(files, "struct.py", "50c14e55f94957804c1e45e975fedbe8e86f7e1dbb745b150370ff681155370a");
   const quopri = checked(files, "quopri.py", "744ae69027b180e7155b8be70ea2bb264c2358f7ea4e3af986a215d4c743390f");
   // Select complete method bodies. Omit IOBase.__del__: staged objects have
-  // no finalizers. BytesIO owns no descriptor and close() remains explicit.
+  // no finalizers. Use a context manager or close() to release descriptors.
   const part = (from, to) => {
     const start = io.indexOf("\n" + from);
     const stop = io.indexOf("\n" + to, start + 1);
@@ -93,6 +93,12 @@ export function pythonStreams(archive, linesOf) {
     part("class RawIOBase(", "io.RawIOBase.register("),
     part("class BufferedIOBase(", "io.BufferedIOBase.register("),
     part("class BytesIO(", "class BufferedReader("),
+  ].join("\n");
+  const fileStreams = [
+    "import errno, stat\nfrom _thread import allocate_lock as Lock\n_setmode = None\nvalid_seek_flags = {0, 1, 2}\n",
+    part("def open(", "def _open_code_with_warning("),
+    part("class _BufferedIOMixin(", "class BytesIO("),
+    part("class BufferedReader(", "class TextIOBase("),
   ].join("\n");
   const textStreams = [
     "import codecs, os, sys\n",
@@ -416,6 +422,7 @@ export function pythonStreams(archive, linesOf) {
       source("COMPAT_PICKLE", compat),
       source("COPYREG", copyreg),
     ),
+    files: generated(source("FILE_IO", fileStreams)),
     text: generated(source("TEXT_IO", textStreams)),
   };
 }
