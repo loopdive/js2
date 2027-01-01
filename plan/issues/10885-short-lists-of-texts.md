@@ -72,3 +72,7 @@ For the analysis that was any key of any object. So no class of an app with anim
   `p[k]` with `k` undefined read, or wrote, the field `x`. Now each name is tested and any other key is looked up; the
   tests compare 15 such programs with Node. Known before and after: `p[k]()` with `k` `"toString"` ends in the run-time
   abort where `p` is a struct.
+
+A key that the program puts together, as in `C["define" + "Property"]`, is known now but still not spelled. The realm
+holds the functions of `Object` by what the source spells, so the flow notes such a key (`madeKeys`) and counts the
+object it is read off as one of those that an unspelled key reaches. `issue-10577-object-keys-flow.test.ts` pins it.

@@ -142,6 +142,8 @@ export class BuiltIns {
   /** The paths of the objects that a key was read off that the source does not spell. */
   readonly #unspelled = new Set<string>();
   readonly #unspelledFound: Fact;
+  /** (#10885) The keys that the analysis knows although the source does not spell them, as `"define" + "Property"`. */
+  readonly madeKeys = new Set<string>();
   readonly #isReentered: Fact;
   readonly #anyFunctions = new AnyFunctions(this);
   /** The iterators, with the generator behind each that has one. */
@@ -377,6 +379,7 @@ export class BuiltIns {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
     const read = (key: Exclude<Key, typeof INDEX>, run?: Run) => {
+      if (typeof key !== "string" || this.madeKeys.has(key)) this.#findUnspelled(path);
       const property = typeof key === "string" ? this.#property(path, key) : this.#unspelledProperty(path, key);
       // (#10380) The getter can run program code on a different object, as in `super.flags`.
       if (property && run && path === "RegExp.prototype" && canMeet(key, "flags")) {
@@ -399,7 +402,6 @@ export class BuiltIns {
   }
 
   #unspelledProperty(path: string, key: typeof ANY | typeof NUMBERED): Known | undefined {
-    this.#findUnspelled(path);
     if (key === NUMBERED) return this.#numberedProperty(path);
     const { audit } = this.machine;
     if (audit && !audit.canLeadAway(ANY)) return undefined;
