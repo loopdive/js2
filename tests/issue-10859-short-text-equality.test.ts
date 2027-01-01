@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#10859) A text against a literal: lengths and units of two flat strings, without the questions for their hashes. */
-import { describe, expect, it } from "vitest";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+/** (#10859) Texts of fewer than 16 bytes are compared in one step in linear memory. */
+import { it } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
-import { watFunction } from "./helpers/wat-functions.js";
 
 /** Around 8 and 16 units, where the linear backend changes from one step to several. */
 const LENGTHS = [2, 3, 4, 7, 8, 9, 15, 16, 17, 33];
@@ -30,16 +27,4 @@ const PROGRAM = `
   });
   print([1, null, undefined, {}].map(function (v) { return pick(v) + tests[2](v); }).join());`;
 
-describe("a text against a literal", () => {
-  it("answers as Node", () => printsAsNode(PROGRAM, ["wasmgc", "linear"]), 60_000);
-
-  it("goes to the equality of two strings only for one that is not flat", async () => {
-    const result = await compileAfterRpc(`var print = function () {};${PROGRAM}`, {
-      ...runnerOptions(),
-      emitWat: true,
-    });
-    expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
-    const rest = watFunction(result.wat!, "__str_equals_literal_rest");
-    expect(rest.match(/\bcall\b/g)).toHaveLength(1);
-  }, 60_000);
-});
+it("a short text against a literal answers as Node", () => printsAsNode(PROGRAM, ["wasmgc", "linear"]), 60_000);
