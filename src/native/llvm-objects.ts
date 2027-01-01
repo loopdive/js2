@@ -22,8 +22,10 @@ function identify(tool: ClangTool): string | undefined {
   if (status !== 0) return undefined;
   const executable = /^\s*"([^"]+)" "-cc1" /m.exec(stderr)?.[1];
   if (!executable) return undefined;
+  // It names the working directory for the debugger, which these objects tell nothing.
+  const invocation = stderr.replace(/"-f(?:debug|coverage)-compilation-dir=[^"]*"/g, "");
   return createHash("sha256")
-    .update(JSON.stringify([tool, stderr]))
+    .update(JSON.stringify([tool, invocation]))
     .update(readFileSync(executable))
     .digest("hex");
 }

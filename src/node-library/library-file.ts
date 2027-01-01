@@ -170,6 +170,8 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
         { asker: "internal/test_runner/test" },
       ],
     ],
+    // As a module, `console` is Node's, with its class `Console`.
+    ["internal/console/global", [{ asker: "console" }]],
     ["net", [{ asker: "net", words: ["cluster"] }]],
     ["internal/streams/lazy_transform", [{ asker: "stream" }, { asker: "internal/crypto/hash", words: STREAM_WORDS }]],
     [
@@ -177,6 +179,22 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
       [{ asker: "repl" }, { asker: "internal/readline/interface", words: ["onHistoryFileLoaded"] }],
     ],
   ]);
+
+// Node binds its `console` to the outputs of `process` when it starts. A program has those only where it names them, and
+// js2's own console, which prints one text as it is, writes for the others. It reports no errors.
+const CONSOLE_OUTPUTS: readonly [string, string] = [
+  "module.exports = require('internal/console/global');",
+  `const { kBindStreamsLazy } = require('internal/console/constructor');
+const nodeConsole = require('internal/console/global');
+const { log, error } = console;
+const writer = (print) => ({ write: (text) => print(text.slice(0, -1)), listenerCount: () => 1, removeListener() {} });
+const stdout = writer(log), stderr = writer(error);
+nodeConsole[kBindStreamsLazy]({
+  get stdout() { return process.stdout._write ? process.stdout : stdout; },
+  get stderr() { return process.stderr._write ? process.stderr : stderr; },
+});
+module.exports = nodeConsole;`,
+];
 
 // Node filters stack frames starting with four spaces and "at ". The IR records only the error header
 // (#8686). Avoid loading vm for a replacement that cannot match. A custom stack still gets Node's filter.
@@ -192,6 +210,7 @@ function SideEffectFreeRegExpPrototypeSymbolReplace(pattern, text, replacement) 
 
 /** By module, an expression with a `require` and what that is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["console", CONSOLE_OUTPUTS],
   ["internal/webstreams/readablestream", STREAM_STACK],
   ["internal/webstreams/writablestream", STREAM_STACK],
   // No other process started it.

@@ -6,9 +6,7 @@
 import type { LibraryPart } from "../backend/linear/library-part.js";
 import { appendModule } from "../emit/append-module.js";
 import { emitBinary, type ModuleStart } from "../emit/binary.js";
-import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
-import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { IndexKind } from "../wasm/model/moved-indices.js";
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
@@ -25,6 +23,7 @@ import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../runtime/plat
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
+import { readRecord, withRecord } from "./module-record.js";
 import { LibraryBodies, type NeutralProgram } from "./library-bodies.js";
 import type { CompileEnvironment } from "../target-profile.js";
 import { widenNonDefaultableTypes } from "./output.js";
@@ -281,28 +280,14 @@ export function emitOnLibrary(placed: ProgramOnLibrary): Uint8Array {
   return appendModule(placed.library.module, rest, use);
 }
 
-/** The custom section: a line with the format and the digest of all the rest, one with the prefix, then the bodies. */
-const HEAD = /^(\d+) ([0-9a-f]+)\n/;
-
-const digestOf = (module: Uint8Array, text: string): string => bytesDigest(module) + fnv1a64(text);
-
+/** The record has a line with the prefix, then the bodies. */
 export function encodeLibrary({ prefix, module, links, host, slots, bodies }: CompiledLibrary): Uint8Array {
   const text = [JSON.stringify({ prefix, links, host, slots }), ...(bodies ? [bodies.text] : [])].join("\n");
-  const record = `${FORMAT} ${digestOf(module, text)}\n${text}`;
-  return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(record));
+  return withRecord(module, { name: SECTION_NAME, format: FORMAT, text });
 }
 
-/** A damaged file does not reach a program. */
 export function decodeLibrary(stored: Uint8Array): CompiledLibrary {
-  const section = readCustomSections(stored, "the compiled library").find(({ name }) => name === SECTION_NAME);
-  if (!section) throw new Error("this module is not a compiled library");
-  const record = new TextDecoder().decode(section.payload);
-  const [head, format, digest] = HEAD.exec(record) ?? [""];
-  if (format !== undefined && format !== String(FORMAT))
-    throw new Error(`the compiled library has format ${format}, not ${FORMAT}`);
-  const module = stored.slice(0, section.start);
-  const text = record.slice(head!.length);
-  if (digest !== digestOf(module, text)) throw new Error("the compiled library is damaged");
+  const { module, text } = readRecord(stored, SECTION_NAME, FORMAT);
   const [prefix, bodies] = text.split("\n");
   return {
     ...(JSON.parse(prefix!) as Pick<CompiledLibrary, "prefix" | "links" | "host" | "slots">),

@@ -157,6 +157,21 @@ const runtime = (threaded: boolean) =>
 export const RUNTIME_C = runtime(false);
 export const THREADED_RUNTIME_C = runtime(true);
 
+/**
+ * (#10767) The functions of a library count no stack (`count-stack-depth.ts`), and clang's frames are large without the
+ * optimizer. Linux lets the stack grow up to the limit of the moment, and keeps 128 MB of addresses free for it.
+ */
+export const DEEP_STACK_C = String.raw`
+#include <sys/resource.h>
+#define DEEP_STACK ((rlim_t)120 << 20)
+__attribute__((constructor)) static void deepen_stack(void) {
+  struct rlimit stack;
+  if (getrlimit(RLIMIT_STACK, &stack) != 0 || stack.rlim_cur >= DEEP_STACK) return;
+  stack.rlim_cur = stack.rlim_max < DEEP_STACK ? stack.rlim_max : DEEP_STACK;
+  setrlimit(RLIMIT_STACK, &stack);
+}
+`;
+
 export const MAIN_C = String.raw`
 void js2__start(void);
 int main(int argc, char **argv) {
