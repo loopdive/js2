@@ -24,7 +24,8 @@ one implementation without changing any emitted program or diagnostic.
 
 ## Requirements
 
-- Hold only `src/ir/prepared-program/program-physical-plan.ts` and this issue.
+- Hold only `src/ir/prepared-program/program-physical-plan.ts`, this issue and
+  the formatter census suite named below.
   Reduce both measured code lines and file length with a coherent abstraction.
   Shrink any over-limit functions touched. No grants, no new oversized units,
   no removal of checks, fallback behavior or unused fast paths.
@@ -34,6 +35,9 @@ one implementation without changing any emitted program or diagnostic.
   refusals separately. No speed claim from unmeasured workloads.
 - Independent review checks correctness, generality, placement and the proof
   before release. If a safe reduction cannot be shown, report the blocker.
+- Restore the real formatter in `tests/issue-7354-str2c-formatter-census.test.ts`
+  on both snapshots. Keep the positive control and every refusal assertion.
+  Check all 616 primitive fields individually and run the complete suite twice.
 
 ## Plan
 
@@ -68,10 +72,20 @@ On Node 24.24.0, all 144 tests in six suites passed, including
 string output joins, number format requirements, emission replanning and
 physical slots. `scripts/hooks/quality-ratchets.sh origin/main --all` exited 0.
 
-The separate `tests/issue-7354-str2c-formatter-census.test.ts` suite remains red.
-On the base and the change, 26 of 426 tests passed and the same 400 failed
-with identical diagnostics. An extra base run with examples, fixtures and
+## Formatter census follow-up
+
+Before the fixture repair, 26 of 426 tests passed on each snapshot.
+The same 400 failed with identical diagnostics. An extra base run with examples, fixtures and
 test262 at `3bdf15a6e2` gave the same result. In a standalone WasmGC compile
 on each snapshot, the suite's inline `g(1.5)` produces no `nativeNumberFormat`
 for the tests to modify. The control `g([1.5][0])` produces one on both.
-This task leaves the suite unchanged.
+With that input the formatter has 616 leaves. The previous count of 588
+stopped the test before it could check any of the individual mutations.
+
+The repaired test file (SHA-1 `08ccd2cc08a5eceae717d08a641fbf823cab339c`)
+passed all 426 tests on both the main snapshot `6fe3b0ba91` and the refactor
+`ec3d4bbe3b` under Node 24.24.0. The suite now checks that the original
+formatter setup is accepted and that each of its 616 fields, changed alone,
+is rejected. The lead reviewed the new input and the field count check.
+The test file went from 1,162 to 1,161 lines and from 1,038 to 1,037 code
+lines by the same measures. Production code did not change in this follow-up.

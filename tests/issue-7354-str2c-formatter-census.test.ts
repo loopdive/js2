@@ -189,8 +189,8 @@ async function refusedOnCompile(expected: string, source = PROGRAM): Promise<voi
   expect(text).not.toMatch(/invariant|invalid-presentation|invalid-prepared-data|TypeError|Cannot read/);
 }
 
-// Strings beside the formatter (the full string setup), and the formatter alone (its string layout setup).
-const PROGRAM = 'function g(v) { return String(v); }\nif (g(1.5) !== "1.5") throw 1;\nvar s = String(2);';
+// Read the number from an array so the compiler retains the formatter beside the string setup (#11023).
+const PROGRAM = 'function g(v) { return String(v); }\nif (g([1.5][0]) !== "1.5") throw 1;\nvar s = String(2);';
 const LAYOUT = "var s = String(1);";
 
 describe("#7354 Str2-c — String of a number on the Prepared path", () => {
@@ -659,7 +659,6 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
 // (#7354 Str2 review 2) The census reads no field of the formatter setup past: every leaf of the captured setup's
 // object graph, forged alone to another value of its type, refuses. The walk replaces hand-enumerated field lists.
 type Path = readonly string[];
-const LEAF_COUNT = 588;
 /** Every leaf (a primitive) of a plain-data graph, by path. An empty array or object has none. */
 function leavesOf(value: unknown, path: Path = []): Path[] {
   if (value === null || typeof value !== "object") return [path];
@@ -701,8 +700,8 @@ describe("#7354 Str2 review 2 — no field of the formatter setup is read past",
       formatterSetupJoins(program, forged as Setup, plan.nativeStrings!.resources, backend.numberFormat);
     expect(joins(setup)).toBe(true);
     const leaves = leavesOf(setup);
-    // Reported in the issue file's review-round-2 section.
-    expect(leaves.length).toBe(LEAF_COUNT);
+    // Pin the full setup captured by PROGRAM so a smaller fixture cannot silently drop checks.
+    expect(leaves.length).toBe(616);
     const accepted = leaves.filter((path) => {
       const leaf = nodeAt(setup, path);
       expect(otherLeaf(leaf), path.join(".")).not.toBeUndefined();
