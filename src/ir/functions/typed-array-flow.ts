@@ -11,7 +11,7 @@
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { copyTarget } from "../arrays/typed-array-uses.js";
+import { copyTarget, isLengthOrWrite } from "../arrays/typed-array-uses.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
 import type { CallsInSight } from "./calls-in-sight.js";
 import { type FunctionPlace, functionPlaces } from "./function-places.js";
@@ -50,12 +50,10 @@ export interface TypedArrayProgram {
 
 const CONSTRUCTORS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-const MEMBERS: ReadonlySet<string> = new Set(["length", "fill", "set"]);
-
-/** The object of an element or of such a member, or (#9978) what a `set` statement copies. */
+/** Whether only the memory of `value` is asked: an element, the length, or a `fill` or `set` statement with either array. */
 function isReadAsMemory(value: ts.Expression): boolean {
   const { parent: member } = value;
-  if (ts.isPropertyAccessExpression(member)) return MEMBERS.has(member.name.text);
+  if (ts.isPropertyAccessExpression(member)) return isLengthOrWrite(member, value);
   if (ts.isElementAccessExpression(member)) return member.expression === value;
   return copyTarget(value) !== undefined;
 }

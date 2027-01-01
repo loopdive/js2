@@ -62,7 +62,7 @@ import {
   type NumberBufferLoweringHost,
   toFloat,
 } from "./arrays/number-buffer-lowering.js";
-import { lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
+import { lowerFilledArray, lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
 import { elementsInTurn, numbersInTurn } from "./arrays/place-loops.js";
 import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
@@ -4013,7 +4013,7 @@ function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId |
   if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
   const host = functionObjectLoweringHost(cx);
   const value = functionObjects.lowerSealedCall(expr, host) ?? lowerCallWithSelf(expr, host);
-  if (value === undefined) return undefined;
+  if (value === undefined) return lowerFilledArray(expr, numberBufferHost(cx));
   return resultOfCall(cx.builder, expr, value, cx.directCalls?.get(expr)?.signature.returnType);
 }
 
@@ -11543,6 +11543,8 @@ const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost 
  * ({@link objectEnvironments}).
  */
 function lowerResolvedReferenceForm(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  // (#10933) The closures that a known call reaches have their own contract. Only `lowerCall` uses it, not the dispatcher.
+  if (ts.isCallExpression(expr) && cx.resolver?.knownCallSignature?.(expr)) return undefined;
   const host = boundReferenceHost(cx);
   const form = privateElements.lowerPrivateReferenceForm(expr, host) ?? lowerSuperReferenceForm(expr, host);
   if (form !== undefined || !cx.objectEnvironment) return form;
@@ -11561,15 +11563,9 @@ function resolvedReferencePut(target: ts.Expression, cx: LowerCtx): ((value: IrV
 function lowerResolvedReferenceStatement(stmt: ts.Statement, cx: LowerCtx): boolean {
   if (ts.isExpressionStatement(stmt))
     return lowerResolvedReferenceForm(skipOuterExpressions(stmt.expression), cx) !== undefined;
-  return (
-    cx.objectEnvironment !== undefined &&
-    ts.isVariableStatement(stmt) &&
-    objectEnvironments.lowerObjectEnvironmentVarList(
-      stmt.declarationList,
-      cx.objectEnvironment,
-      objectEnvironmentHost(cx),
-    )
-  );
+  const records = cx.objectEnvironment;
+  if (!records || !ts.isVariableStatement(stmt)) return false;
+  return objectEnvironments.lowerObjectEnvironmentVarList(stmt.declarationList, records, objectEnvironmentHost(cx));
 }
 
 /**
@@ -13589,7 +13585,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     comparisonTakesCarrier(op, lt, rt, host)
   ) {
     const operands = { lhs, rhs, left: expr.left, right: expr.right };
-    const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, op, lhs, rhs, cx);
+    const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, lhs, rhs, cx);
     if (carried !== null) return carried;
     // `+` and the ToNumeric operators: the dynamic binary producer, shared with the compound assignments (#7354 O7).
     // The relational operators are disjoint from both.
@@ -14283,20 +14279,13 @@ function tryFoldNullCompare(
 }
 
 /**
- * #2949 S5.2 — lower equality through the canonical dynamic carrier, for an
- * operand pair `binaryOperandsAdmissible` admitted (at least one operand is
- * dynamic, the other boxes) or (#7354 L0a) `comparisonTakesCarrier` took.
- * Returns `null` for a non-equality operator or an operand of no carrier.
+ * (#2949 S5.2) Equality on the dynamic carrier, for operands that `binaryOperandsAdmissible` admitted (one is dynamic, the
+ * other boxes) or (#7354 L0a) `comparisonTakesCarrier` took; `null` for another operator or an operand of no carrier.
  */
-function tryLowerDynamicEq(
-  expr: ts.BinaryExpression,
-  op: ts.SyntaxKind,
-  lhs: IrValueId,
-  rhs: IrValueId,
-  cx: LowerCtx,
-): IrValueId | null {
+function tryLowerDynamicEq(expr: ts.BinaryExpression, lhs: IrValueId, rhs: IrValueId, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => tryLowerDynamicEq(expr, op, lhs, rhs, cx));
+    return withNodeSourceSite(cx, expr, () => tryLowerDynamicEq(expr, lhs, rhs, cx));
+  const op = expr.operatorToken.kind;
   const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
@@ -14305,11 +14294,13 @@ function tryLowerDynamicEq(
   if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);
-  const dynL = carrierOperand(lhs, expr.left, host);
-  if (dynL === null) return null;
-  const dynR = carrierOperand(rhs, expr.right, host);
-  if (dynR === null) return null;
-  return cx.builder.emitDynEq(dynL, dynR, { loose, negate });
+  const left = carrierOperand(lhs, expr.left, host);
+  if (left === null) return null;
+  const right = carrierOperand(rhs, expr.right, host);
+  if (right === null) return null;
+  // (#10940) The backends have a short form for a string literal on the right.
+  const [value, other] = ts.isStringLiteralLike(skipOuterExpressions(expr.left)) ? [right, left] : [left, right];
+  return cx.builder.emitDynEq(value, other, { loose, negate });
 }
 
 /** The dynamic `+` (`IR_DYN_ADD_FN`) over two carrier operands: the binary `+` and both `+=` arms. */

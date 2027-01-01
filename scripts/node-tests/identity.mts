@@ -5,10 +5,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { readRows } from "../ir-census/pool.mts";
+import { COMPILER_PATHS } from "../lib/workspace-packages.mjs";
 import { git } from "./fetch.mjs";
 
 /** The paths of the js2 repository a measurement loads code from. */
-const MEASURING = ["src", "scripts", "tests", "package.json", "pnpm-lock.yaml", "tsconfig.json"];
+const MEASURING = [...COMPILER_PATHS, "scripts", "tests", "package.json", "pnpm-lock.yaml", "tsconfig.json"];
 
 /** The commit of the repository at `root`, and a hash of what its tree changes in `MEASURING`, new files included. */
 export function treeIdentity(root: string): { compiler: string; compilerChanges: string } {

@@ -11,7 +11,7 @@ export function writtenLocal(code: PackedCode, row: number): number | undefined 
   return op === "local.set" || op === "local.tee" ? code.word(row, 0) : undefined;
 }
 export const accessedLocal = (code: PackedCode, row: number): number | undefined =>
-  code.is(row, "local.get") ? code.word(row, 0) : writtenLocal(code, row);
+  code.isLocalAccess(row) ? code.word(row, 0) : undefined;
 
 /** Tells the locals that a list and what is nested in it write. It remembers them: the lists it is asked for stay. */
 export function localsWrittenIn(code: PackedCode): (list: number) => readonly number[] {

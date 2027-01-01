@@ -19,7 +19,7 @@ import { Heap } from "./heap.js";
 import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
 import { Identities } from "./identity.js";
-import { hasClass, newObject, objectClass, scalarClass, typeClass } from "./objects.js";
+import { booleanClass, hasClass, newObject, objectClass, scalarClass, typeClass } from "./objects.js";
 import { descriptorBases, descriptorOf } from "./descriptors.js";
 import { complexClass } from "./complex.js";
 import { containerBase } from "./container-class.js";
@@ -28,6 +28,7 @@ import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
+import { requireIndex, ssize } from "./indices.js";
 import { runStatements } from "./statements.js";
 import {
   type Arguments,
@@ -130,10 +131,13 @@ export class Evaluator {
   }
   /** A metaclass can copy the mapping before forwarding it to type.__new__. */
   buildingClass?: { name: string; statement: ClassDefinition; isLibrary: boolean };
-  evaluating = false;
   readonly identities = new Identities();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
+  private getsetDescriptor?: ClassObject;
+  get getsetType(): ClassObject {
+    return (this.getsetDescriptor ??= memberType(this, "getset_descriptor"));
+  }
   private memberDescriptor?: ClassObject;
   get memberType(): ClassObject {
     return (this.memberDescriptor ??= memberType(this));
@@ -225,14 +229,19 @@ export class Evaluator {
     const bases = new Map(descriptorBases(this));
     bases.set(this.type.builtin!, this.type);
     bases.set(this.tupleBase.builtin!, this.tupleBase);
+    const integerBase = scalarClass(this, "int");
     for (const base of [
       enumerateClass(this),
-      scalarClass(this, "int"),
+      scalarClass(this, "float"),
+      integerBase,
+      booleanClass(this, integerBase),
       complexClass(this),
       scalarClass(this, "str"),
       scalarClass(this, "bytes"),
       containerBase(this, "list"),
       containerBase(this, "dict"),
+      containerBase(this, "set"),
+      containerBase(this, "frozenset"),
     ])
       bases.set(base.builtin!, base);
     this.builtinBases = bases;
@@ -263,17 +272,15 @@ export class Evaluator {
           return this.callMethod(callee, "__call__", args.values, at, args.keywords);
         const descriptor = descriptorOf(callee);
         if (descriptor?.role === "staticmethod") return this.call(descriptor.callee, args, at);
-        return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
+        break;
       }
       case "module":
-        return callee.origin === "absent"
-          ? refuse(`the module '${callee.name}' is not supported`, at)
-          : raise("TypeError", "'module' object is not callable", at);
-      case "none":
-        return raise("TypeError", "'NoneType' object is not callable", at);
-      default:
+        if (callee.origin === "absent") return refuse(`the module '${callee.name}' is not supported`, at);
+        break;
+      case "annotation":
         return refuse(`'${typeName(callee)}' object is not callable`, at);
     }
+    return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
   }
 
   callMethod(
@@ -293,7 +300,16 @@ export class Evaluator {
       return hook && this.call(hook, { values, keywords: NO_KEYWORDS }, at);
     }
     const method = self.kind === "instance" ? self.type.find(name) : undefined;
-    return method && this.call(method, { values: [self, ...values], keywords: NO_KEYWORDS }, at);
+    if (!method) return;
+    const result = this.call(method, { values: [self, ...values], keywords: NO_KEYWORDS }, at);
+    // Python checks these slots when invoked implicitly, never on a direct method call.
+    if (name === "__bool__" && result.kind !== "bool" && !(result.kind === "dynamic" && result.type === "bool"))
+      return raise("TypeError", "__bool__ should return bool, returned " + typeName(result), at);
+    if (name !== "__len__") return result;
+    const n = requireIndex(this, result, at);
+    if (n.kind === "dynamic") return n;
+    const length = ssize(Number(n.value), at);
+    return length < 0 ? raise("ValueError", "__len__() should return >= 0", at) : int(length);
   }
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {
@@ -319,13 +335,15 @@ export class Evaluator {
   private callFunction(callee: FunctionObject, args: Arguments, at: Node, discard: boolean): Value {
     callee = forCall(callee);
     const { body, scope: outer } = callee;
+    // Argument errors belong to the call site, before the library frame starts.
+    const bindings = bindArguments(callee, args, at);
     return this.within(callee, at, () => {
       const running = {
         callee,
         self: args.values[0],
         discard: discard && !this.tracing && !callee.isAsync && !callee.facts.isGenerator,
       };
-      const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
+      const scope = new Scope(bindings, outer, outer.module, running);
       scope.declare(body);
       if (callee.isAsync || callee.facts.isGenerator)
         return generatorOf(this, scope, callee, (node, step) => this.within(callee, node, step));
@@ -341,15 +359,16 @@ export class Evaluator {
   }
 
   /** Run code of `callee`, which `at` asks for. */
-  private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
+  within<T>(callee: FunctionObject | "eval" | "exec", at: Node, code: () => T): T {
     const { live } = this;
     live?.proceed(at);
     if (this.frames.length >= this.recursionLimit || (live && this.depth >= live.maxDepth)) recursionError(this, at);
-    if (!live && this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
+    if (!live && this.depth === MAX_DEPTH)
+      refuse(`${typeof callee === "string" ? callee : callee.name}() calls itself too often at compile time`, at);
     const { position } = this.residual;
     this.depth++;
     try {
-      return this.inFile(callee.scope.module, at, code);
+      return typeof callee === "string" ? code() : this.inFile(callee.scope.module, at, code);
     } catch (error) {
       if (error instanceof Raised) noteCaller(error, at);
       // JavaScript's own stack can end first.
@@ -428,8 +447,10 @@ export class Evaluator {
     try {
       return run();
     } catch (error) {
-      // Errors from user callbacks must survive a library frame (e.g. a descriptor's getter).
-      if (error instanceof Raised && !error.value) {
+      // A Python exception may carry constructor arguments until its first handler
+      // materializes it (e.g. a codec error inside os.stat). Keep rejecting bare
+      // evaluator diagnostics unless they came from a user callback.
+      if (error instanceof Raised && !error.value && !error.args) {
         if (!file.isLibrary && this.files.at(-2)?.isLibrary) this.callbackErrors.add(error);
         if (file.isLibrary && !this.callbackErrors.has(error)) refuse(error.text, at);
       }

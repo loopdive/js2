@@ -82,15 +82,22 @@ export function buildBuiltinArgumentCountDefinition(vector: ArgumentVectorLayout
   };
 }
 
-/** A new argument vector of the externrefs `elements` leave, as an externref. */
-export function buildArgumentVector(vector: ArgumentVectorLayout, elements: readonly NeutralInstr[][]): NeutralInstr[] {
+/** A complete, read-only argument list. Only resizable vectors need spare capacity for push. */
+export function fixedArgumentVector(
+  vector: ArgumentVectorLayout,
+  elements: readonly (readonly NeutralInstr[])[],
+): NeutralInstr[] {
   return [
     { op: "i32.const", value: elements.length },
     ...elements.flat(),
     { op: "sequence.new_fixed", type: vector.objVecArrTypeIdx, length: elements.length },
     { op: "record.new", type: vector.objVecTypeIdx },
-    { op: "value.from_object" },
   ];
+}
+
+/** The installed caller takes its argument vector as an externref. */
+export function buildArgumentVector(vector: ArgumentVectorLayout, elements: readonly NeutralInstr[][]): NeutralInstr[] {
+  return [...fixedArgumentVector(vector, elements), { op: "value.from_object" }];
 }
 
 /** What the installed caller is called with: the call's `this` and its argument vector, each an externref. */

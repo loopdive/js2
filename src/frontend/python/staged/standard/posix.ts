@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { EXPORTS_LIST, FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
+import { DIRECTORIES, ENVIRON, EXPORTS_LIST, FS_CODEC } from "../../../../stdlib/generated/python-platform.js";
 import { STRERROR } from "./errno.js";
+import { PIPES } from "./pipes.js";
+import { PATH_LOOKUP } from "./path-lookup.js";
 import { TEMPORARY_FILES } from "./temporary-files.js";
+import { FSPATH, PATH_LIKE } from "../../../../stdlib/generated/python-paths.js";
 /** Compiler-supplied sources and a private writable wasm32-wasi /tmp. */
 export const POSIX = `
 # Values from the bundled wasm32-wasi build, independent of the host.
@@ -34,7 +37,7 @@ def umask(mask, /):
     _mask = mask & 0o777
     return previous
 class stat_result:
-    st_mtime=0.0
+    st_ctime=st_atime=st_mtime=0.0
     st_blksize=0
     st_nlink=1
     def __init__(self, mode, size, ino=None, dev=None):
@@ -63,40 +66,19 @@ def _descriptor(fd):
     if fd not in _fds: _failure(OSError,8)
     return _fds[fd]
 
-def _path(filename, dir_fd):
-    import posixpath as path
-    filename=fspath(filename)
-    if isinstance(filename,bytes): filename=filename.decode("utf-8")
-    if not filename: _failure(FileNotFoundError,44,filename)
-    if "\\x00" in filename: raise ValueError("embedded null byte")
-    if filename.startswith("/"): return path.normpath(filename).lstrip("/")
-    base=_cwd
-    if dir_fd is not None:
-        base=_descriptor(dir_fd).path
-        if base is None or not stat("/"+base).st_mode & 0o40000: _failure(NotADirectoryError,54,filename)
-    return path.normpath("/"+base+"/"+filename).lstrip("/")
-
-def stat(filename, *, dir_fd=None, follow_symlinks=True):
-    import _staged
-    if isinstance(filename,int): return fstat(filename)
-    key=_path(filename,dir_fd)
-    if key in _nodes: return _nodes[key].stat()
-    info=_staged.source_info(key or "/")
-    if info is None: _failure(FileNotFoundError,44,filename)
-    return stat_result(*info)
-
-def lstat(filename, *, dir_fd=None): return stat(filename,dir_fd=dir_fd,follow_symlinks=False)
-
-def readlink(filename, *, dir_fd=None):
-    stat(filename,dir_fd=dir_fd)
-    _failure(OSError,28,filename)
+${PATH_LOOKUP}
 
 def open(path, flags, mode=0o777, *, dir_fd=None):
     import _staged
-    key=_path(path,dir_fd)
+    exclusive=flags & O_CREAT and flags & O_EXCL
+    key=_path(path,dir_fd,not (exclusive or flags & O_NOFOLLOW))
+    if _is_link(key):
+        if exclusive: _failure(FileExistsError,20,path)
+        _failure(OSError,32,path)
     if len(_fds)>=_fd_limit-_first_fd: _failure(OSError,33)
     if _temporary(key):
         node=_open_node(key,path,flags,mode)
+        if node.mode & 0o170000 == 0o10000: return _allocate(_fifo(node,flags,path))
     else:
         if flags & (O_CREAT|O_TRUNC|O_WRONLY): _failure(OSError,69,path)
         info=stat("/"+key)
@@ -104,55 +86,11 @@ def open(path, flags, mode=0o777, *, dir_fd=None):
         if info.st_mode & 0o100000:
             if flags & O_DIRECTORY: _failure(NotADirectoryError,54,path)
             data=_staged.read_source(key,"rb").encode("utf-8")
-        node=_Node(info.st_mode,None,data)
+        node=_Node(info.st_mode,info.st_ino,data)
+        node.readonly=True
     return _allocate(_Descriptor(key,node,flags))
 
-class _Pipe:
-    # Capacity of the reference WASI runtime's in-memory pipe.
-    limit=65536
-    buffer=b""
-    readable=writable=True
-    reset=False
-
-    def read(self,length,blocking,peek=False,waitall=False):
-        if self.reset and length and not self.buffer:
-            self.reset=False
-            _failure(ConnectionResetError,15)
-        if length and self.writable and (not self.buffer or (waitall and blocking and len(self.buffer)<length)):
-            _would_block(blocking)
-        data=self.buffer[:length]
-        if not peek: self.buffer=self.buffer[len(data):]
-        return data
-
-    def write(self,data,blocking,atomic=False):
-        if not data: return 0
-        if not self.readable: _failure(BrokenPipeError,64)
-        room=self.limit-len(self.buffer)
-        if not room or (atomic and len(data)>room): _would_block(blocking)
-        chunk=data[:room]
-        self.buffer+=chunk
-        return len(chunk)
-
-def _would_block(blocking):
-    if blocking: _failure(OSError,16)
-    _failure(BlockingIOError,6)
-
-class _End:
-    path=None
-    blocking=True
-    def __init__(self,pipe,reader):
-        self.pipe=pipe
-        self.reader=reader
-    def stat(self): return stat_result(0o10600,0,self.pipe.ino,3)
-    def close(self):
-        if self.reader: self.pipe.readable=False
-        else: self.pipe.writable=False
-    def read(self,length):
-        if not self.reader: _failure(OSError,8)
-        return self.pipe.read(length,self.blocking)
-    def write(self,data):
-        if self.reader: _failure(OSError,8)
-        return self.pipe.write(data,self.blocking,len(data)<=4096)
+${PIPES}
 
 # Descriptors 0-2 are streams and 3-4 are the guest's preopened directories.
 _first_fd=5
@@ -167,14 +105,6 @@ def _allocate(entry):
     _fds[fd]=entry
     _inheritable[fd]=False
     return fd
-
-def pipe():
-    global _next_pipe
-    if len(_fds)>_fd_limit-_first_fd-2: _failure(OSError,33)
-    data=_Pipe()
-    data.ino=_next_pipe
-    _next_pipe += 1
-    return _allocate(_End(data,True)),_allocate(_End(data,False))
 
 def dup(fd,/): return _allocate(_descriptor(fd))
 def dup2(fd,fd2,inheritable=True):
@@ -224,18 +154,23 @@ def listdir(path="."):
     for name in _nodes:
         parent,_,child=name.rpartition("/")
         if parent==key and child not in entries: entries.append(child)
-    return [s.encode("utf-8") for s in entries] if isinstance(path,bytes) else entries
+    return [s.encode("utf-8","surrogateescape") for s in entries] if isinstance(path,bytes) else entries
 
 class DirEntry:
     def __init__(self,parent,name):
         import posixpath
         self.name=name
-        self.path=name if isinstance(parent,int) else posixpath.join(parent,name)
+        self._fd=parent if isinstance(parent,int) else None
+        self.path=name if self._fd is not None else posixpath.join(parent,name)
     def __fspath__(self): return self.path
-    def stat(self, *, follow_symlinks=True): return stat(self.path)
-    def is_dir(self, *, follow_symlinks=True): return bool(self.stat().st_mode & 0o40000)
-    def is_file(self, *, follow_symlinks=True): return bool(self.stat().st_mode & 0o100000)
-    def is_symlink(self): return False
+    def stat(self, *, follow_symlinks=True): return stat(self.path,dir_fd=self._fd,follow_symlinks=follow_symlinks)
+    def inode(self): return self.stat(follow_symlinks=False).st_ino
+    def _is(self,mode,follow):
+        try: return self.stat(follow_symlinks=follow).st_mode & 0o170000 == mode
+        except FileNotFoundError: return False
+    def is_dir(self, *, follow_symlinks=True): return self._is(0o40000,follow_symlinks)
+    def is_file(self, *, follow_symlinks=True): return self._is(0o100000,follow_symlinks)
+    def is_symlink(self): return self._is(0o120000,False)
 
 class _Scan:
     def __init__(self,path):
@@ -250,20 +185,12 @@ class _Scan:
     def __exit__(self,*args): self.close()
 
 def scandir(path=None):
-    if isinstance(path,int): raise TypeError("scandir: path should be string, bytes, os.PathLike or None, not int")
     return _Scan("." if path is None else path)
 
-def fspath(path):
-    if isinstance(path, (str, bytes)):
-        return path
-    kind = type(path)
-    convert = getattr(kind, "__fspath__", None)
-    if convert is None:
-        raise TypeError("expected str, bytes or os.PathLike object, not " + kind.__name__)
-    value = convert(path)
-    if not isinstance(value, (str, bytes)):
-        raise TypeError("expected " + kind.__name__ + ".__fspath__() to return str or bytes, not " + type(value).__name__)
-    return value
+from _staged import _path_splitroot_ex, _path_normpath
+${FSPATH}
+def fspath(path, /):
+    return _fspath(path)
 
 class uname_result(tuple):
     __slots__ = ()
@@ -291,14 +218,20 @@ def urandom(size):
 
 export const OS = `
 from posix import *
+from posix import _fspath
 import sys
+import abc
+from _collections_abc import _check_methods
+GenericAlias = type(list[int])
+${PATH_LIKE}
 ${FS_CODEC}
 ${EXPORTS_LIST}
 import posixpath as path
 name = "posix"
-supports_fd = {stat}
-supports_dir_fd = {open,stat,lstat,mkdir,unlink,rmdir,readlink}
-supports_follow_symlinks = {stat}
+supports_fd = {stat,chmod,scandir,listdir}
+supports_dir_fd = {open,stat,lstat,mkdir,unlink,rmdir,readlink,symlink,chmod,access,mkfifo}
+supports_follow_symlinks = {stat,access}
+${DIRECTORIES}
 sep = "/"
 pathsep = ":"
 curdir = "."
@@ -307,12 +240,24 @@ altsep = None
 extsep = "."
 devnull = "/dev/null"
 linesep = "\\n"
-def getenv(key, default=None):
-    return environ.get(key,default)
+# The virtual process has no access to the build host's environment.
+from _collections_abc import Mapping, MutableMapping
+_process_environment = {}
+def putenv(key,value,/):
+    key,value=fsencode(key),fsencode(value)
+    if b"\\x00" in key or b"\\x00" in value: raise ValueError("embedded null byte")
+    if b"=" in key: raise ValueError("illegal environment variable name")
+    _process_environment[key]=value
+def unsetenv(key,/):
+    _process_environment.pop(fsencode(key),None)
+def reload_environ():
+    environ._data.clear()
+    environ._data.update(_process_environment)
+${ENVIRON}
 def __getattr__(name):
     assert name in ("fork","register_at_fork","sendfile","O_BINARY","O_TMPFILE","pipe2","O_NOINHERIT","O_PATH","O_TEMPORARY","execve","execv","getuid","waitpid","posix_spawn","POSIX_SPAWN_CLOSEFROM","system",
                     "copy_file_range","splice","chown","lchown","fchown","chflags",
-                    "getgid","listxattr","lchmod","getppid","geteuid","kill","chroot","statvfs","fchdir","mkfifo","mknod"), f"os.{name} is not supported"
+                    "getgid","listxattr","lchmod","getppid","geteuid","kill","chroot","statvfs","fchdir","mknod"), f"os.{name} is not supported"
     raise AttributeError(f"module 'os' has no attribute '{name}'")
 
 `;

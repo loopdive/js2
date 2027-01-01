@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Compile a Rust file and run it: `pnpm run rust <file.rs> [--out <file.wasm>] [--mir <file.json>] [--native <program>]`.
- * With `--mir` it stops at what `src/frontend/rust/` reads. The first call builds the toolchain (about 20 s).
+ * With `--mir` it stops at what `packages/frontend-rust/` reads. The first call builds the toolchain (about 20 s).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { WASI } from "node:wasi";
 import { compileRust } from "../src/compiler/rust-program.js";
-import { RustCompileError } from "../src/frontend/rust/diagnostics.js";
+import { RustCompileError } from "../packages/frontend-rust/src/diagnostics.js";
 import { buildExecutable } from "../src/native/build-executable.js";
 
 const { values, positionals } = parseArgs({

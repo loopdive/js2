@@ -13,7 +13,12 @@ def extend(items, more) -> None:
         for each in more:
             items.append(each)
 
+def _check_position(place) -> None:
+    if place < -2147483648 or place > 2147483647:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+
 def insert(items, place, value) -> None:
+    _check_position(place)
     last = len(items)
     place = _bound(place, last)
     items.append(value)
@@ -100,6 +105,7 @@ def _drop(items, start, stop) -> None:
         items.pop()
 
 def _pop(items, place):
+    _check_position(place)
     if len(items) == 0:
         raise IndexError("pop from empty list")
     place = _within(items, place, "pop index out of range")

@@ -8,33 +8,24 @@ import type { LocalFunction } from "./closure-uses.js";
 /** Bound the total number of fields contributed by each group. */
 const MAX_FIELDS = 128;
 
-type Members = Map<string, LocalFunction[]>;
+/** Pack compatible declarations without splitting a group from the first pass.
+ * Each lifted body names the entire layout, even if it reads only a few fields. */
+class Groups {
+  readonly batches: LocalFunction[][] = [];
+  readonly #open = new Map<string, { members: LocalFunction[]; fields: number }>();
 
-function add(groups: Members, member: LocalFunction, lifetime: string | IrValueId | readonly IrValueId[]): void {
-  const key = JSON.stringify([signatureKey(member.make.signature), lifetime]);
-  const group = groups.get(key);
-  if (group) group.push(member);
-  else groups.set(key, [member]);
-}
-
-/** A lifted body names its layout even when it reads only a few of the fields. */
-function boundedGroups(groups: Members): LocalFunction[][] {
-  const ready: LocalFunction[][] = [];
-  for (const group of groups.values()) {
-    let members: LocalFunction[] = [];
-    let fields = 0;
-    for (const member of group) {
-      if (fields + member.make.captures.length > MAX_FIELDS) {
-        if (members.length > 1) ready.push(members);
-        members = [];
-        fields = 0;
-      }
-      fields += member.make.captures.length;
-      members.push(member);
+  add(group: LocalFunction[], lifetime: string | IrValueId | readonly IrValueId[]): void {
+    const key = JSON.stringify([signatureKey(group[0]!.make.signature), lifetime]);
+    const fields = group.reduce((n, member) => n + member.make.captures.length, 0);
+    const open = this.#open.get(key);
+    if (open && open.fields + fields <= MAX_FIELDS) {
+      open.members.push(...group);
+      open.fields += fields;
+    } else {
+      this.#open.set(key, { members: group, fields });
+      this.batches.push(group);
     }
-    if (members.length > 1) ready.push(members);
   }
-  return ready;
 }
 
 /** Collapse cycles of private declarations first. Each bit identifies a closure
@@ -68,25 +59,34 @@ function escapingRetainers(locals: Map<IrValueId, LocalFunction>) {
 
 export function groupsOf(locals: Map<IrValueId, LocalFunction>): LocalFunction[][] {
   const edges = ({ make }: LocalFunction) => make.captures.flatMap((value) => locals.get(value) ?? []);
-  const groups: Members = new Map();
-  const candidates: LocalFunction[] = [];
+  const exact = new Groups();
+  const related = new Groups();
   for (const component of strongComponents(locals.values(), edges)) {
     for (const member of component) {
       if (!member.privateCalls || member.make.captures.length > MAX_FIELDS) continue;
-      if (component.length === 1 && member.make.captures.length) candidates.push(member);
-      add(groups, member, component.length > 1 ? component[0]!.cell : member.make.captures);
+      if (component.length > 1) related.add([member], component[0]!.cell);
+      else exact.add([member], member.make.captures);
     }
   }
-  // Prefer existing exact matches. Only unmatched declarations need the wider proof.
-  const ready = boundedGroups(groups);
-  const used = new Set(ready.flat());
-  const rest = candidates.filter((member) => !used.has(member));
-  if (rest.length < 2) return ready;
+  if (exact.batches.length + related.batches.length < 2)
+    return [...exact.batches, ...related.batches].filter((group) => group.length > 1);
+  // Fill the existing nonrecursive matches first. A large cycle must not
+  // displace two unrelated declarations that could already share a layout.
   const roots = escapingRetainers(locals);
-  const retained: Members = new Map();
-  for (const member of rest) {
-    const key = roots.get(member.body.unitId);
-    if (key !== undefined && key >= 0n) add(retained, member, key.toString(16));
+  const retained = new Groups();
+  const join = (group: LocalFunction[]) => {
+    const first = group[0]!;
+    const key = roots.get(first.body.unitId) ?? -1n;
+    // Keep an exact group intact even when different holders retain its
+    // members. Only join a second group with one fully known lifetime.
+    if (key >= 0n && first.make.captures.length && group.every((m) => roots.get(m.body.unitId) === key))
+      retained.add(group, key.toString(16));
+    else if (group.length > 1) retained.batches.push(group);
+  };
+  for (const group of exact.batches) {
+    if (group.length > 1) related.batches.push(group);
+    else join(group);
   }
-  return ready.concat(boundedGroups(retained));
+  for (const group of related.batches) join(group);
+  return retained.batches.filter((group) => group.length > 1);
 }

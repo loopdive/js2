@@ -14,6 +14,7 @@ import { keptList, nests, rewriteChildren } from "../model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import type { WithBodies } from "./neutral-program.js";
 import { rareArmApart } from "./rare-arms.js";
+import { withChangedBody } from "./stored-body.js";
 
 /** Object operations whose GC form depends on their fields, or that have none. */
 type VariedOp =
@@ -84,7 +85,7 @@ export const withoutScans = (body: readonly LoweredInstr[]): LoweredInstr[] => w
 /** A program without scans and rare arms in GC instructions alone, for what reads or renumbers those. */
 export const gcProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M): WithBodies<M, Instr> => ({
   ...program,
-  functions: program.functions.map((fn) => ({ ...fn, body: inGcForm(fn.body, nothingWritten()) })),
+  functions: program.functions.map((fn) => withChangedBody(fn, (body) => inGcForm(body, nothingWritten()))),
   globals: program.globals.map((global) => ({ ...global, init: inGcForm(global.init, nothingWritten()) })),
   elements: program.elements.map((element) => ({ ...element, offset: inGcForm(element.offset, nothingWritten()) })),
 });
