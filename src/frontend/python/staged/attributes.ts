@@ -16,6 +16,7 @@ import { viewAttribute } from "./buffers.js";
 import { byteFactory } from "./byte-codecs.js";
 import { integerBytes } from "./integer-bytes.js";
 import { complexAttribute } from "./complex.js";
+import { iteratorAttribute } from "./iterator-state.js";
 import { iteratorOf } from "./iteration.js";
 import { itemOf, missingItem } from "./items.js";
 import { unboundMethod, methodOfBuiltin } from "./methods.js";
@@ -89,7 +90,11 @@ function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at:
 export function findAttribute(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   if (object.kind === "iterator" || object.kind === "instance") {
     const machine = machineOf(object);
-    const special = machine && suspensionAttribute(machine, object, name);
+    const special = machine
+      ? suspensionAttribute(machine, object, name)
+      : object.kind === "iterator"
+        ? iteratorAttribute(run, object, name)
+        : undefined;
     if (special) return special;
   }
   if (isComplex(object) || (object.kind === "builtin" && object.name === "complex")) {
@@ -161,6 +166,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return object.cells.get(name) ?? moduleAttribute(run, object, name, at);
     case "class": {
       if (name === "__type_params__") return object.cells.get(name) ?? tuple([]);
+      if (name === "__module__" && object === run.object) return str("builtins");
       if (name === "__module__" && object.isFromLibrary)
         return object.cells.get(name) ?? object.annotationScope?.module.cells.get("__name__");
       if (name === "__name__") return str(object.name);
@@ -206,6 +212,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     }
     case "builtin":
       if (name === "__repr__" && isType(object)) return builtinRepr(run, object);
+      if (object.intrinsicType || object.name === "reversed") {
+        const method = iteratorAttribute(run, object, name);
+        if (method) return method;
+      }
       if (name === "__hash__" && isType(object)) return hashMethod(run, object.name);
       if (name === "__dict__" && object === run.type.builtin) return typeNamespace(run);
       if (name === "__type_params__" && isType(object)) return tuple([]);
@@ -338,6 +348,18 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       const fallback = object.type.find("__getattr__");
       return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
     }
+    case "range":
+      if (name !== "__reduce__" && name !== "__reduce_ex__") return;
+      return {
+        kind: "builtin",
+        name,
+        self: object,
+        call: ({ values, keywords }, node) => {
+          if (values.length !== (name === "__reduce_ex__" ? 1 : 0) || keywords.size)
+            return raise("TypeError", "invalid reduction arguments", node);
+          return tuple([run.builtins.get("range")!, tuple([object.start, object.stop, object.step])]);
+        },
+      };
     case "memoryview":
       return viewAttribute(object, name, at) ?? methodOfBuiltin(run, object, name);
     case "super":
@@ -392,7 +414,11 @@ function moduleAttribute(run: Evaluator, module: ModuleObject, name: string, at:
 }
 
 export function pythonType(run: Evaluator, object: Value): Value | undefined {
-  if (object.kind === "iterator" && machineOf(object)) return suspensionType(run, object.name);
+  if (object.kind === "iterator") {
+    if (machineOf(object)) return suspensionType(run, object.name);
+    const type = run.builtins.get(object.name);
+    return type && isType(type) ? type : run.intrinsicType(object.name);
+  }
   if (object.kind === "dict" && object.factory) {
     const staged = run.modules.get("_staged");
     if (staged?.kind === "module") return staged.cells.get("defaultdict");
@@ -520,6 +546,7 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   if ((name === "__copy__" || name === "__deepcopy__") && object.kind === "dict" && object.factory) return found;
   if (name === "__index__" && object.kind !== "class" && object.kind !== "builtin" && object.kind !== "module")
     return found;
+  if (name === "__length_hint__" && (isType(object) || object.kind === "iterator")) return found;
   if (name === "__origin__" && isType(object)) return found;
   if (object.kind === "function" && ["__func__", "__text_signature__", "__wrapped__"].includes(name)) return found;
   if (name === "__dataclass_fields__" || name === "__dataclass_params__" || name === "__set_name__") return found;

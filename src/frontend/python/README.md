@@ -837,6 +837,15 @@ without calling the default factory. Class patterns read `__match_args__`
 and treat a missing attribute as a failed match. Known source passed to
 `compile` in exec or eval mode uses the same parser as the caller.
 
+The staged evaluator supports `iter(callable, sentinel)`. It compares the
+sentinel before returning a value, propagates other exceptions and remembers
+exhaustion across recursive calls. Sequence iterators use the same cursor for
+`next`, `operator.length_hint` and pickle state. The original `pickle.py`
+and `copyreg._reconstructor` can restore ordinary user-defined sequences and
+their iterators together across protocols 0–5. Dictionary and set iterators
+serialize their remaining entries as a list without consuming the original.
+See `tests/issue-10821-python-iterators.test.ts` and CPython's `test_iterlen`.
+
 The library includes selected CPython 3.14.6 collection, enum and inspect
 definitions. The staged enum classes cover simple values and aliases.
 The array implementation supports fixed-size numeric codes `bBhHiIlLqQfd`
