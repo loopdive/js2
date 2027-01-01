@@ -135,7 +135,9 @@ function equal(
   if (isUnionValue(right)) return unless(body, isNegated, eachArm(body, right, "bool", toLeft).id);
   if (isOptionalValue(right)) return unless(body, isNegated, equalOptional(body, right, left, toLeft, at));
   if (areNeverEqual(left.type, right.type)) return truthConstant(body, isNegated).id;
-  if (![left, right].every(({ type }) => canMeetOthers(type))) return refused(operator, left, right, at);
+  const areOfTwoKinds = areUnlike(left.type, right.type) || (isInstanceValue(left) && isInstanceValue(right));
+  if (!areOfTwoKinds || ![left, right].every(({ type }) => canMeetOthers(type)))
+    return refused(operator, left, right, at);
   return unless(body, isNegated, equalUnlike(body, left, right, at));
 }
 
