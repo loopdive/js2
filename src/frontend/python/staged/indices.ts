@@ -14,7 +14,10 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 
 /** What stands for an integer as an index or a bound. */
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
-  run.special(value, "__index__", [], at) ?? value;
+  // CPython reads the integer payload before consulting an overridden __index__.
+  value.kind === "instance" && value.scalarValue?.kind === "int"
+    ? value.scalarValue
+    : (run.special(value, "__index__", [], at) ?? value);
 
 /** operator.index, range and integer base conversion require an integer result. */
 export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {
@@ -28,7 +31,7 @@ export function requireIndex(run: Evaluator, value: Value, at: Node, error?: str
 }
 
 /** CPython converts both C int and long to signed 32-bit values on WASI. */
-export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
+export function numericIndex(run: Evaluator, value: Value, at: Node, error?: string, what = "an index"): number {
   const x = requireIndex(run, value, at, error);
   if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
   return Number(x.value);
