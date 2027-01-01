@@ -104,12 +104,17 @@ const isOnlyFunction = ({ types, open }: Known): boolean => !open && types.size 
 
 const JOIN = "Array.prototype.join";
 
+const sortsTexts = (path: string, { listed, more }: Arguments): boolean =>
+  SORTS.test(path) && listed.length === 0 && !more;
+
 /**
  * (#9979) What the built-in function at `path` makes a text of as an operator does: each element, also one that a
  * prototype has where the array has a hole.
  */
-export const joinedBy = (path: string, self: Known): Known =>
-  path === JOIN ? join(...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed()))) : NONE;
+export const joinedBy = (path: string, self: Known, args: Arguments): Known =>
+  path === JOIN || sortsTexts(path, args)
+    ? join(...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())))
+    : NONE;
 
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
@@ -129,7 +134,7 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // (#10028) It takes the numbers of a typed array as they are.
   if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
   const like = asOfArray(path);
-  if (SORTS.test(like) && isOnlyFunction(argument(args, 0))) return likeArrays(self);
+  if (sortsTexts(like, args) || (SORTS.test(like) && isOnlyFunction(argument(args, 0)))) return likeArrays(self);
   if (!KEEPS.test(like)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
@@ -233,7 +238,7 @@ export class Conversions {
     if (path === "Object.prototype.toString") this.#named.add(self);
     if (KEEPS.test(asOfArray(path)) || KEEPS_MESSAGE.test(path) || (isAnswer(result) && !TELLS_CODES.test(path)))
       return;
-    const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self));
+    const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self, args));
     this.flow.leadingKeys.lose(texts, PUTS_TOGETHER.test(path));
     const isOpened = (type: Type): boolean => typeof type !== "string" && type.name !== "RegExp";
     if (path === "JSON.stringify") this.#opened.add(texts);

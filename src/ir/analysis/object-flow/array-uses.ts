@@ -48,6 +48,8 @@ export class ArrayUses {
   readonly copies: ArrayCopy[] = [];
   /** (#9848) What the methods run on that pass a hole over. */
   readonly skipped: Known[] = [];
+  /** (#10807) What `sort` runs on, which leaves holes behind undefined. */
+  readonly sorted: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -181,6 +183,7 @@ export class ArrayUses {
     const { parent } = outermostParenthesized(access);
     const call = parent as ts.CallExpression;
     const method = isStoreTarget(access) ? undefined : this.methodAt(call);
+    if (method === "sort") this.sorted.push(receiver);
     if (isVisiting(method) || (method === "indexOf" && this.#mayBeUndefined(call.arguments[0]!)))
       this.skipped.push(receiver);
     if (isCopying(method)) this.#copy(call, receiver);
@@ -217,7 +220,7 @@ export class ArrayUses {
   #mayShorten(access: Access): boolean {
     if (!api.isPropertyAccessExpression(access)) return false;
     const { parent } = outermostParenthesized(access);
-    return isStoreTarget(access) || this.methodAt(parent as ts.CallExpression) !== "push";
+    return isStoreTarget(access) || this.methodAt(parent as ts.CallExpression) === "pop";
   }
 
   #storesNumber(store: ts.Node): boolean {

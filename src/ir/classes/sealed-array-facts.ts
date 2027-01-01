@@ -47,7 +47,10 @@ export function sealedArraysAt(
   const callAt = (call: ts.CallExpression): SealedArrayCall | undefined => {
     const method = arrays.methodAt(call);
     const array = method && arrayAt((call.expression as Access).expression);
-    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
+    const read =
+      isVisiting(method) || (method === "sort" && call.arguments.length > 0)
+        ? mostRead(known.expression(call.arguments[0]!))
+        : 0;
     if (!array) return undefined;
     const made = arrayMadeAt(call);
     const answer = method === "map" ? (made?.element ?? ANYTHING) : layouts.typeOf(call);

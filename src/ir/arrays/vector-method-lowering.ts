@@ -27,7 +27,7 @@ import { IR_NUMBER_TO_STRING_FN } from "../string-runtime.js";
 import { type IrVectorOperation, irVecElemSetSymbol, irVecOperationSymbol } from "../vector-runtime.js";
 import { canonicalCountedPushPlanForCall, emitPushInRoom } from "./array-element-lowering.js";
 import { declarePlace, I32, i32, placeLoop, when } from "./place-loops.js";
-import { emitMergeSort } from "./vector-merge-sort.js";
+import { emitMergeSort, isAbove, isTextAfter, move } from "./vector-merge-sort.js";
 import type { VectorMethodName } from "./vector-methods.js";
 
 /** The resolver's number vectors, on the lane that has them. */
@@ -182,17 +182,11 @@ const lowerSort: Lowering = (call) => {
   const { b, vector, args } = call;
   const text = (element: IrValueId): IrValueId =>
     b.emitCall(irIntrinsicFuncRef(IR_NUMBER_TO_STRING_FN), [element], { kind: "string" })!;
-  emitMergeSort(
-    b,
-    vector,
-    () => copy(call),
-    (left, right) => {
-      if (args.length > 0)
-        return b.emitBinary("f64.gt", call.answer(left, right), b.emitConst({ kind: "f64", value: 0 }, F64), I32);
-      const order = b.emitIntrinsic("js.value.string_compare", [text(left), text(right)])!;
-      return b.emitBinary("i32.gt_s", order, i32(b, 0), I32);
-    },
+  const length = b.emitVecLenI32(vector);
+  const sorted = emitMergeSort(b, { length, element: F64, lists: [copy(call), copy(call)] }, (left, right) =>
+    args.length > 0 ? isAbove(b, call.answer(left, right)) : isTextAfter(b, text(left), text(right)),
   );
+  move(b, F64, [sorted, vector], [i32(b, 0), length]);
   return vector;
 };
 

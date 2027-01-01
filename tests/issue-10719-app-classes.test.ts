@@ -71,7 +71,7 @@ const CONVERSIONS: Row[] = [
     "`sort` without one compares texts",
     `class V { constructor(x) { this.x = x; this.y = 1; } toString() { return String(this.x); } }`,
     `[new V(3), new V(1), new V(2)].sort().map((v) => v.x), new V(1).x, new V(2).y`,
-    [],
+    ["V"],
   ],
   [
     "`sort` with a function or none",

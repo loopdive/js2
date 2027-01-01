@@ -19,6 +19,7 @@ import { arrayElements } from "./proven-array-elements.js";
 import { growingArray, provenArray } from "./proven-array-views.js";
 import { elementKey, isNumberAlone, lengthKey, number } from "./proven-array-keys.js";
 import { searchArray } from "./proven-array-searches.js";
+import { sortArray } from "./proven-array-sort.js";
 import { joinTexts } from "./proven-array-texts.js";
 import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays, SealedView } from "./sealed-facts.js";
@@ -169,6 +170,7 @@ export function lowerArrayCall(
   if (isSearching(method)) return searchArray(call, method, builder, receiver, known, shapes, source);
   if (method === "concat") return concatArrays(call, builder, receiver, known, arrays, shapes, source);
   if (method === "join") return joinTexts(call, builder, receiver, known, shapes, source);
+  if (method === "sort") return sortArray(call, builder, receiver, known, shapes, source);
   if (method === "slice") return sliceArray(call, builder, receiver, known, shapes, source);
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));

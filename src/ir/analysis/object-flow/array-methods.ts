@@ -26,9 +26,9 @@ const SEARCHING: ReadonlySet<string> = new Set(["includes", "indexOf"] satisfies
 export type SearchingMethod = "includes" | "indexOf";
 
 /** Those that change the array. */
-const CHANGING: ReadonlySet<string> = new Set(["pop", "push"] satisfies ArrayMethod[]);
+const CHANGING: ReadonlySet<string> = new Set(["pop", "push", "sort"] satisfies ArrayMethod[]);
 
-export type ArrayMethod = VisitingMethod | SearchingMethod | "concat" | "join" | "pop" | "push" | "slice";
+export type ArrayMethod = VisitingMethod | SearchingMethod | "concat" | "join" | "pop" | "push" | "slice" | "sort";
 
 export const isVisiting = (method: string | undefined): method is VisitingMethod =>
   method !== undefined && Object.hasOwn(VISITING, method);
