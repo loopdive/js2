@@ -33,7 +33,9 @@ it("gives the reason for a build without a speed, and never an old or a false on
 });
 
 it("says a reason once when it stops every build", async () => {
-  const { row } = await page({ perf: { lanes: { linearDynamic: failed, nativeDynamic: failed } } });
+  const { row } = await page({
+    perf: { lanes: { standaloneDynamic: failed, linearDynamic: failed, nativeDynamic: failed } },
+  });
   expect(row()).toMatch(/–not testedUnresolved dynamic import$/);
 });
 

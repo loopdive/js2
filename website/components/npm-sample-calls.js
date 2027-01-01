@@ -8,6 +8,7 @@
 
 import { element } from "./benchmark-bar.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
+import { loadOptional, npmAddress, packageNote } from "./npm-compat-data.js";
 
 const OUTCOMES = [
   { key: "matches", label: "Same as Node", tone: "good" },
@@ -46,7 +47,7 @@ const STYLE = `
 const packageRow = (pkg, parent) => {
   const outcome = OUTCOMES.find(({ key }) => key === pkg.outcome);
   const link = element("a", "", pkg.name);
-  link.href = `https://www.npmjs.com/package/${pkg.name}/v/${encodeURIComponent(pkg.version)}`;
+  link.href = npmAddress(pkg);
   link.target = "_blank";
   link.rel = "noopener";
   const sources = element("npm-package-links");
@@ -54,13 +55,7 @@ const packageRow = (pkg, parent) => {
   const row = element(
     "tr",
     "",
-    element(
-      "td",
-      "",
-      link,
-      element("span", "version", parent ? `${pkg.version} · comes with ${parent}` : pkg.version),
-      sources,
-    ),
+    element("td", "", link, element("span", "version", packageNote(pkg, parent)), sources),
     element("td", outcome.tone, outcome.label),
     element("td", "calls", `${pkg.matched} of ${pkg.total}`),
     element("td", "error", pkg.error ?? ""),
@@ -81,21 +76,11 @@ class NpmSampleCalls extends HTMLElement {
     try {
       const response = await fetch(this.getAttribute("src"), { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      content = this._content(await response.json(), await this._parents());
+      content = this._content(await response.json(), (await loadOptional(this.getAttribute("parents-src"))) ?? {});
     } catch (error) {
       content = [element("p", "message", `The sample-call results failed to load: ${error.message}`)];
     }
     this.shadowRoot.replaceChildren(element("style", "", STYLE), ...content);
-  }
-
-  /** Only the order depends on the parents, so the results show without them too. */
-  async _parents() {
-    try {
-      const response = await fetch(this.getAttribute("parents-src"));
-      return response.ok ? await response.json() : {};
-    } catch {
-      return {};
-    }
   }
 
   _content({ packages, generatedAt, commit, node }, parents) {

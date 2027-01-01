@@ -26,6 +26,15 @@ export async function mount(component: string, files: Record<string, unknown>, a
   vi.stubGlobal("fetch", async (url: string) =>
     files[url] ? Response.json(files[url]) : new Response(null, { status: 404 }),
   );
+  // Without a layout, everything is in view.
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private seen: (entries: object[]) => void) {}
+      observe = () => this.seen([{ isIntersecting: true }]);
+      disconnect() {}
+    },
+  );
   await import(`../../website/components/${component}.js`);
   const mounted = document.createElement(component);
   for (const [name, value] of Object.entries(attributes)) mounted.setAttribute(name, value);
@@ -52,7 +61,10 @@ export async function npmPage(
     root,
     names: () => [...root.querySelectorAll("tbody")].map((body) => body.querySelector("button")?.textContent),
     titles: () => [...root.querySelectorAll(".head.program")].map((title) => title.textContent),
-    totals: () => [...root.querySelectorAll(".totals div")].map(plain),
+    totals: () =>
+      [...root.querySelectorAll(".totals div")].map(
+        (figure) => `${plain(figure.querySelector("dd"))}${plain(figure.querySelector("dt"))}`,
+      ),
     /** What a package's row says while it is closed. */
     row: (name = "pkg-0") => plain(row(name)),
     /** The details of a package, each row by its name. */

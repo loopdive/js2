@@ -9,6 +9,7 @@ import {
   isOlder,
   moment,
   noReport,
+  npmAddress,
   onlyTypes,
   readable,
   suiteOf,
@@ -171,8 +172,7 @@ function issues({ issue, knownBugs = [] }) {
 
 function links(pkg) {
   const { name, version, entryFile, playground } = pkg;
-  const npm = `https://www.npmjs.com/package/${encodeURIComponent(name)}`;
-  const release = version ? `${npm}/v/${encodeURIComponent(version)}` : npm;
+  const release = npmAddress(pkg);
   const sources = element("npm-package-links");
   sources.setAttribute("package-version", `${name}@${version}`);
   const row = element("span", "links", link("npm", release));

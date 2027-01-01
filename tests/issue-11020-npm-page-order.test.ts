@@ -22,7 +22,7 @@ it("puts packages that others bring along behind the ones installed for themselv
   const page = await npmPage({ packages }, { parents });
   expect(page.names()).toEqual(["zod", "react", "ansi"]);
   expect(page.titles()).toEqual(["Packages (2)", "Installed by other packages (1)"]);
-  expect(page.row("ansi")).toContain("1.0.0 · comes with jest");
+  expect(page.row("ansi")).toContain("1.0.0 · also installed by jest");
 });
 
 it("embeds the pinned references of a package in its details (#10678)", async () => {
@@ -41,6 +41,29 @@ it("sorts by warm and by cold speed, and keeps the choice in the address", async
   expect((await npmPage({ packages }, { parents })).names()).toEqual(["react", "ansi", "zod"]);
   page.press("Popularity");
   expect(location.search).toBe("");
+});
+
+it("sorts by the chosen WebAssembly, whatever the native program reaches", async () => {
+  const both = (linear: number, native: number) => ({
+    perf: { lanes: { linearDynamic: lane(linear, 1), nativeDynamic: lane(native, 1) } },
+  });
+  const page = await npmPage({
+    packages: [both(0.5, 60), both(2, 3), { perf: { lanes: { nativeDynamic: lane(9, 1) } } }],
+  });
+  page.press("Warm speed");
+  expect(page.names()).toEqual(["pkg-1", "pkg-0", "pkg-2"]);
+});
+
+it("names the builds that fail while another one runs, and says what Wasmtime lacks", async () => {
+  const error = { status: "compile-error", diagnostic: "" };
+  const lanes = { standaloneDynamic: lane(1, 1), linearDynamic: error, nativeDynamic: error };
+  const page = await npmPage({ packages: [{ perf: { lanes } }] });
+  expect(page.row()).toMatch(/Linear memoryBenchmark did not compile.*NativeBenchmark did not compile/);
+  expect(page.root.textContent).not.toContain("Not measured for");
+  history.replaceState(null, "", "?engine=wasmtime");
+  const wasmtime = await npmPage({ packages: [{ perf: { lanes } }] });
+  expect(wasmtime.root.textContent).toContain("Not measured for Linear memory in Wasmtime.");
+  expect(wasmtime.row()).not.toContain("Linear memory");
 });
 
 it("shows the packages without their parents and their history", async () => {

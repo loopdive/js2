@@ -1,8 +1,7 @@
-// <benchmark-targets parts="target engine"></benchmark-targets>
+// <benchmark-targets></benchmark-targets>
 //
 // (#10056) Chooses which WebAssembly the benchmarks of a page show beside the native program: linear memory or WasmGC, in
-// V8 or in Wasmtime. The choice is in the URL (`?target=wasmgc&engine=wasmtime`), so a link keeps it. `parts` leaves out
-// a part that the page has no figures for.
+// V8 or in Wasmtime. The choice is in the URL (`?target=wasmgc&engine=wasmtime`), so a link keeps it.
 import { element } from "./benchmark-bar.js";
 import { CHOICES, choiceIn, withChoice } from "./benchmark-speed-data.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
@@ -14,6 +13,9 @@ export function whenChosen(show) {
   addEventListener(CHANGED, () => show(choiceIn(location.href)));
   show(choiceIn(location.href));
 }
+
+/** Links to the pages that follow the choice. */
+const PAGES = 'a[href*="benchmarks/performance.html"], a[href*="npm-compat.html"]';
 
 const STYLE = `
   :host { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -42,12 +44,10 @@ function partButtons(part) {
 class BenchmarkTargets extends HTMLElement {
   connectedCallback() {
     if (this.shadowRoot) return;
-    const parts = this.getAttribute("parts")?.split(" ") ?? Object.keys(CHOICES);
-    const groups = parts.map(partButtons);
+    const groups = Object.keys(CHOICES).map(partButtons);
     this.attachShadow({ mode: "open" }).append(element("style", "", STYLE), ...groups);
     whenChosen((choice) => {
-      for (const link of document.querySelectorAll('a[href*="benchmarks/performance.html"]'))
-        link.href = withChoice(link.href, choice);
+      for (const link of document.querySelectorAll(PAGES)) link.href = withChoice(link.href, choice);
     });
   }
 }

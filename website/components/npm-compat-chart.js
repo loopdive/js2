@@ -15,6 +15,7 @@ import {
   hasScore,
   loadReport,
   measuredSummary,
+  missingChoice,
   ordered,
   suiteOf,
   totals,
@@ -24,7 +25,7 @@ import { packageDetails, testResult } from "./npm-compat-details.js";
 
 const STYLE = `
   .totals { display: flex; flex-wrap: wrap; gap: 28px 64px; margin: 0 0 44px; }
-  .totals div { max-width: 210px; }
+  .totals div { display: flex; flex-direction: column-reverse; justify-content: flex-end; max-width: 210px; }
   .totals dd { margin: 0 0 6px; font-size: 30px; font-weight: 650; letter-spacing: -0.03em; }
   .totals dd span { color: var(--fg-faint); font-weight: 400; }
   .totals dt { font-size: 14px; line-height: 1.45; color: var(--fg-soft); }
@@ -59,7 +60,7 @@ const rowOf = (program) => ({
 
 function totalsList(programs) {
   const figures = totals(programs).map(({ count, of, label }) =>
-    element("div", "", element("dd", "", `${count} `, element("span", "", `of ${of}`)), element("dt", "", label)),
+    element("div", "", element("dt", "", label), element("dd", "", `${count} `, element("span", "", `of ${of}`))),
   );
   return element("dl", "totals", ...figures);
 }
@@ -94,6 +95,26 @@ function editionFilter(filter, changed) {
   return element("div", "edition", label, slider, chosen, element("label", "", unknown, " or unknown"));
 }
 
+/** A line for a choice without figures. */
+const choiceMessage = (programs, choice) => {
+  const text = missingChoice(programs, choice);
+  return text ? [element("p", "message", text)] : [];
+};
+
+/** Resolves when `node` comes near the visible part of the page. */
+const near = (node) =>
+  new Promise((resolve) => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
+        observer.disconnect();
+        resolve();
+      },
+      { rootMargin: "1000px" },
+    );
+    observer.observe(node);
+  });
+
 class NpmCompatChart extends HTMLElement {
   async connectedCallback() {
     if (this.shadowRoot) return;
@@ -101,6 +122,8 @@ class NpmCompatChart extends HTMLElement {
     this.attachShadow({ mode: "open" }).append(...tableStyles(), element("style", "", STYLE), content);
     try {
       const sources = Object.fromEntries([...this.attributes].map(({ name, value }) => [name, value]));
+      // The report is large, and few visitors of the homepage read this far.
+      if (sources.view === "summary") await near(this);
       const { report, programs } = await loadReport(sources);
       const measured = document.getElementById("npm-compat-measured");
       if (measured) measured.textContent = measuredSummary(report);
@@ -123,7 +146,11 @@ class NpmCompatChart extends HTMLElement {
         ),
       );
       const nothing = element("p", "message", "No tested package runs with this edition.");
-      results.replaceChildren(totalsList(shown), ...(tables.length > 0 ? tables : [nothing]));
+      results.replaceChildren(
+        totalsList(shown),
+        ...choiceMessage(shown, choice),
+        ...(tables.length > 0 ? tables : [nothing]),
+      );
     };
     let chosen;
     const sort = choiceButtons({ name: "Sort by", labels: SORTS }, (value) => {
@@ -156,6 +183,7 @@ class NpmCompatChart extends HTMLElement {
         lanes: lanes.map(withoutTrend),
       }));
       table.replaceChildren(
+        ...choiceMessage(shown, choice),
         speedTable({ programs: rows }, { columns: ["cold", "warm"], notes: NOTES, baseline: "Node" }),
       );
     });

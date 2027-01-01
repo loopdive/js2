@@ -31,7 +31,7 @@ describe("#8911 <npm-sample-calls>", () => {
       parents: { ansi: "jest" },
     });
     expect([...root.querySelectorAll("tbody a")].map((link) => link.textContent)).toEqual(["react", "ansi", "broken"]);
-    expect(root.querySelectorAll(".version")[1]!.textContent).toBe("1.0.0 · comes with jest");
+    expect(root.querySelectorAll(".version")[1]!.textContent).toBe("1.0.0 · also installed by jest");
     const links = [...root.querySelectorAll("npm-package-links")];
     expect(links.map((link) => link.getAttribute("package-version"))).toEqual([
       "react@1.0.0",

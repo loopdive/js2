@@ -57,7 +57,7 @@
   <body>
     <site-nav base="./"></site-nav>
 
-    <benchmark-targets parts="target"></benchmark-targets>
+    <benchmark-targets></benchmark-targets>
 
     <section id="own-tests">
       <h1>npm packages, tested and timed.</h1>
@@ -118,8 +118,9 @@
       </p>
       <p>
         <strong>Order.</strong>
-        Packages are sorted by weekly downloads. Those that other packages bring along follow the ones installed for
-        themselves.
+        By popularity, packages are sorted by weekly downloads, and those that other packages bring along follow the
+        ones installed for themselves. By speed, the chosen WebAssembly build decides, then the native program. The
+        sample calls are grouped by their result.
       </p>
     </section>
 

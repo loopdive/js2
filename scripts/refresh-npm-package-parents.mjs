@@ -50,18 +50,15 @@ function neededBy(lock, root) {
   return new Set([...seen].map(nameIn).filter((name) => name !== root));
 }
 
-// The page's own packages come first and by popularity, so that they are the ones named.
+// The parent that is named is the first one in this list. The packages with own tests come first.
 const listed = [...packagesOf("npm-compat.json"), ...packagesOf("npm-sample-calls.json")];
 const dependencies = {
   ...Object.fromEntries(ALSO_INSTALLED.map((name) => [name, "latest"])),
-  ...Object.fromEntries(listed.reverse().map(({ name, version }) => [name, version])),
+  ...Object.fromEntries(listed.toReversed().map(({ name, version }) => [name, version])),
 };
 const lock = lockOf(dependencies);
 const needs = new Map(
-  [...new Set([...listed.reverse().map(({ name }) => name), ...ALSO_INSTALLED])].map((name) => [
-    name,
-    neededBy(lock, name),
-  ]),
+  [...new Set([...listed.map(({ name }) => name), ...ALSO_INSTALLED])].map((name) => [name, neededBy(lock, name)]),
 );
 const needed = new Set([...needs.values()].flatMap((names) => [...names]));
 const parents = {};

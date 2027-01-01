@@ -54,5 +54,8 @@ horizontal overflow at either width.
 Tests: `tests/issue-11020-npm-page-order.test.ts` for the order and the summary; the earlier tests of the page now read what it
 shows, through `tests/helpers/npm-page.ts`.
 
+The page follows the same choice of WebAssembly and engine as the other pages and says when a choice has no figures; links to
+it keep the choice. The homepage loads the report only when the section comes near.
+
 What changed in the figures: "pass all of their own tests that we run" leaves out tests that fail in Node too. Before, one such
 test kept a package from counting.

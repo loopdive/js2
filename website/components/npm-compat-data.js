@@ -1,6 +1,6 @@
 // The npm report (benchmarks/results/npm-compat.json) as programs of a speed table (benchmark-rows.js): how fast each
 // package runs in every build, how its tests went, and in which order the packages stand.
-import { lanesFor, relative, TARGETS } from "./benchmark-speed-data.js";
+import { lacksChosen, lanesFor, notMeasured, relative, TARGETS } from "./benchmark-speed-data.js";
 
 /** The editions a package can require, oldest first. */
 export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
@@ -96,11 +96,15 @@ function lanes(pkg, report, history) {
   if (noReport(pkg)) return without("No measurement report available");
   if (onlyTypes(pkg)) return without("Only types, nothing to run");
   if (!pkg.perf) return without("Not measured");
-  return LANES.map(({ build, target, lane }) => ({
+  const all = LANES.map(({ build, target, lane }) => ({
     build,
     ...speeds(pkg.perf.lanes?.[lane]),
     trend: trend(pkg, target, report, history),
   }));
+  // One row is enough when every build stops for the same reason, whichever the visitor chooses.
+  const [{ problem }] = all;
+  const same = all.every((lane) => lane.warm === null && lane.problem === problem && lane.trend.length === 0);
+  return same ? without(problem) : all;
 }
 
 // Tests
@@ -138,6 +142,15 @@ export function entryProblem(pkg) {
 
 // The page
 
+/** What stands below a package's name. The parent can need another version than the tested one. */
+export const packageNote = ({ version }, parent) =>
+  [version, parent && `also installed by ${parent}`].filter(Boolean).join(" · ");
+
+export function npmAddress({ name, version }) {
+  const page = `https://www.npmjs.com/package/${name}`;
+  return version ? `${page}/v/${encodeURIComponent(version)}` : page;
+}
+
 /** Every package of a report as a program, the most downloaded first. `parents` names the package that brings it along. */
 export function npmPrograms(report, { history, parents } = {}) {
   const downloads = ({ weeklyDownloads }) => weeklyDownloads ?? Number.NEGATIVE_INFINITY;
@@ -147,7 +160,7 @@ export function npmPrograms(report, { history, parents } = {}) {
       const parent = parents?.[pkg.name];
       return {
         name: pkg.name,
-        note: [pkg.version, parent && `comes with ${parent}`].filter(Boolean).join(" · "),
+        note: packageNote(pkg, parent),
         pkg,
         parent,
         lanes: lanes(pkg, report, history?.runs ?? []),
@@ -156,27 +169,25 @@ export function npmPrograms(report, { history, parents } = {}) {
     });
 }
 
-/** One row is enough when every build stops for the same reason. */
-function withoutRepeats(lanes) {
-  const [first, ...others] = lanes;
-  const same = first.warm === null && others.every(({ warm, problem }) => warm === null && problem === first.problem);
-  return same ? [{ ...first, build: "" }] : lanes;
-}
+/** The programs with the lanes of one choice. */
+export const forChoice = (programs, choice) =>
+  programs.map((program) => ({ ...program, lanes: lanesFor(choice, program.lanes) }));
 
-/** The programs with the lanes of one choice. There are no figures from Wasmtime. */
-export const forChoice = (programs, { target }) =>
-  programs.map((program) => ({
-    ...program,
-    lanes: withoutRepeats(lanesFor({ target, engine: "v8" }, program.lanes)),
-  }));
+/** What to say when no program has figures for the choice, or null. */
+export function missingChoice(programs, choice) {
+  const lanes = programs.flatMap((program) => program.lanes);
+  return lacksChosen(choice, lanes) ? `${notMeasured(choice)}.` : null;
+}
 
 /** The packages that run with at most the edition at `limit`. */
 export const withinEdition = (programs, limit, withUnknown) =>
   programs.filter(({ pkg }) => (editionOf(pkg) < 0 ? withUnknown : editionOf(pkg) <= limit));
 
+/** The fastest first in the chosen WebAssembly, which is the first lane. The native program decides where there is none. */
 const fastest = (kind) => {
-  const best = ({ lanes }) => Math.max(...lanes.map((lane) => lane[kind] ?? 0));
-  return (programs) => [{ title: "", programs: [...programs].sort((left, right) => best(right) - best(left)) }];
+  const speed = ({ lanes }, index) => lanes[index]?.[kind] ?? 0;
+  const compare = (left, right) => speed(right, 0) - speed(left, 0) || speed(right, 1) - speed(left, 1);
+  return (programs) => [{ title: "", programs: [...programs].sort(compare) }];
 };
 
 /** Packages that are installed for themselves come first, then those that others bring along. */
@@ -228,14 +239,16 @@ export function measuredSummary({ generatedAt, measuredRange, refresh, packages 
 }
 
 async function json(url) {
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await fetch(url, { cache: "no-cache" });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
 
+/** What only adds to a page is left out when it cannot be loaded. */
+export const loadOptional = (url) => (url ? json(url).catch(() => undefined) : undefined);
+
 /** The report at `src` and its programs. Without the history there are no trends, without `parents` all are one group. */
 export async function loadReport({ src, "history-src": history, "parents-src": parents }) {
-  const optional = (url) => (url ? json(url).catch(() => undefined) : undefined);
-  const [report, ...rest] = await Promise.all([json(src), optional(history), optional(parents)]);
+  const [report, ...rest] = await Promise.all([json(src), loadOptional(history), loadOptional(parents)]);
   return { report, programs: npmPrograms(report, { history: rest[0], parents: rest[1] }) };
 }
