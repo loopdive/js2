@@ -94,6 +94,7 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_bisect",
   "_heapq",
   "_pickle",
+  "_testcapi",
   "_stat",
   "posix._path_normpath",
   "posix._path_splitroot_ex",
@@ -129,6 +130,7 @@ __excepthook__ = excepthook
 ${UNRAISABLE}
 byteorder = "little"
 platform = "wasi"
+def getrecursionlimit(): return 1000
 def getfilesystemencoding(): return "utf-8"
 def getfilesystemencodeerrors(): return "surrogateescape"
 # CPython language and ABI targeted by the standalone frontend.
