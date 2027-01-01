@@ -62,10 +62,11 @@ Acorn programs keep their speed; `sealed-facts.ts` gets shorter.
 
 | Task | WasmGC before | after | linear before | after | V8 |
 | --- | --- | --- | --- | --- | --- |
-| raycast | 18.7 | 6.0 | 17.6 | 6.0 | 3.5 |
-| geometry | 2.2 | 1.0 | 2.9 | 0.84 | 0.78 |
+| raycast | 18.7 | 6.0 | 17.7 | 6.0 | 3.4 |
+| geometry | 2.2 | 1.0 | 2.1 | 0.88 | 0.76 |
 
 "Before" is #10800. The other four tasks of the app did not get slower, and the modules are 1 % larger.
+Acorn parses 1 to 2 % faster; the Octane programs compile to the same bytes.
 
 The gain from absent properties holds only while the program stores none of that name in any such object. An app with morph
 targets still searches by name.
