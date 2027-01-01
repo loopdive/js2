@@ -45,6 +45,7 @@ import { provides, unknownOfProcess } from "../lib/program.mts";
 import { startupOptions, type StartupOptions } from "../lib/startup-options.mts";
 import { readsWrittenModule, writtenModules, isFileRequest } from "./written-modules.mts";
 import { fixturesOf, givenFiles } from "./given-files.mts";
+import { exportedRequire, type ExportedRequire, forwardedLoads } from "./forwarded-requires.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
 import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedInProgram } from "./unverified.mts";
 
@@ -227,6 +228,7 @@ function collectRequests(
       return builders.get(target);
     },
   };
+  const forwarded: ExportedRequire[] = [];
   let usesNode = false;
   // Use the same Node lookup for a literal and a computed require. A TypeScript
   // lookup can normalize away a trailing slash or choose a declaration file.
@@ -319,6 +321,18 @@ function collectRequests(
     usesNode ||= provided;
     absent.set(builtin, provided && absent.get(builtin) !== false);
   };
+  const lookups = (file: string, names: ReadonlySet<string>) => {
+    const resolved = files.get(file)!;
+    // A lookup must never replace a loadable target, even when discovered later.
+    for (const name of names) {
+      if (resolved.has(name) || linkFailure(name, file)) continue;
+      const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
+      const pathOnly = builtin ? name : requestedFile(name, file);
+      if (pathOnly === null) continue;
+      if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
+      else resolved.set(name, typeof pathOnly === "string" ? { pathOnly } : pathOnly);
+    }
+  };
   const visit = (file: string, absent: Absent): void => {
     if (files.has(file)) return;
     const resolved: Map<string, RequireResolution> & FileOptions = new Map();
@@ -334,15 +348,7 @@ function collectRequests(
       }
     }
     if (facts.computedLookup && facts.writes.size && !resolved.written) unverified.add(lacksName("require.resolve"));
-    // Fill these first. A real require of the same name replaces the path with a loadable target.
-    for (const name of facts.lookups) {
-      if (linkFailure(name, file)) continue;
-      const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
-      const pathOnly = builtin ? name : requestedFile(name, file);
-      if (pathOnly === null) continue;
-      if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
-      else resolved.set(name, typeof pathOnly === "string" ? { pathOnly } : pathOnly);
-    }
+    lookups(file, facts.lookups);
     if (facts.runtimeLookup) {
       if (provides(library, "module")) {
         imports.add("module");
@@ -358,8 +364,13 @@ function collectRequests(
         if (next.startsWith(root + sep)) directories.add(next);
       }
     for (const read of facts.reads) reads.add(read);
-    if (facts.esModule) modules.set(file, { source: facts.esModule, requests: [] });
-    else if (!facts.strict) sloppy.push(resolved);
+    builders.set(file, facts.source);
+    if (facts.esModule) modules.set(file, { source: facts.source, requests: [] });
+    else {
+      if (!facts.strict) sloppy.push(resolved);
+      const factory = exportedRequire(facts.source, requests);
+      if (factory) forwarded.push(factory);
+    }
     for (const reason of facts.withoutLoader) withoutLoader.add(reason);
     for (const reason of facts.unverified) unverified.add(reason);
     for (const reference of facts.references) {
@@ -368,7 +379,19 @@ function collectRequests(
     }
   };
   visit(start, missing);
-  for (const { reference, file } of deferred) follow(reference, file, conditional);
+  // A forwarded call can discover another consumer, including one in a
+  // conditional branch. Stop when no new requests remain.
+  do {
+    for (const { reference, file } of deferred) follow(reference, file, conditional);
+    if (!forwarded.length) break;
+    deferred.length = 0;
+    for (const request of forwardedLoads(forwarded, files, modules, builders)) deferred.push(request);
+  } while (deferred.length);
+  for (const { wrapper } of forwarded) {
+    const { parent, lookups: names, searches: calls } = wrapper;
+    lookups(parent, names);
+    if (calls.length) searches.set(parent, [...(searches.get(parent) ?? []), ...calls]);
+  }
   for (const [file, calls] of searches) {
     for (const key of ["search", "lookupPaths"] as const) {
       if (key === "lookupPaths" && files.get(file)!.runtimeLookup) continue;
@@ -437,7 +460,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
     totalMemory: totalmem(),
     argv1: resolve(entry),
   };
-  const entryKey = "./test.js";
+  const entryKey: string = "./test.js";
   const given = givenFiles([...files.keys()], root, reads);
   const doubts = [...new Set([...unverified, ...doubtsOf(library, known.sources, parts)])].filter(isUnseen(parts));
   if (nodeEntry)

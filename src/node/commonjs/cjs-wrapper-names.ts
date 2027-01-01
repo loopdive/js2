@@ -290,3 +290,8 @@ export function wrapperNames(source: ts.SourceFile): WrapperNames {
   if (!names) read.set(source, (names = new WrapperNamesReader(source)));
   return names;
 }
+
+/** Cheap filter before tracking calls through other modules' bindings. */
+export function mayExportRequire(source: ts.SourceFile): boolean {
+  return /require|\\u/.test(source.text) && /exports|\\u/.test(source.text) && wrapperNames(source).passesRequire;
+}

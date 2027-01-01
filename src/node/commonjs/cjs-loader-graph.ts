@@ -45,7 +45,7 @@ import {
   wrapperEdits,
 } from "./cjs-module-loader.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
-import { memberName, searchAccess, wrapperNames } from "./cjs-wrapper-names.js";
+import { mayExportRequire, memberName, searchAccess, wrapperNames } from "./cjs-wrapper-names.js";
 import { isPythonFile } from "../../compiler/python-files.js";
 import { pythonSpecifiers } from "../../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../../env.js";
@@ -708,11 +708,7 @@ class CjsLoaderGraph {
       this.kind.hasSystem &&
       this.kind.hasProcess &&
       this.guestPaths &&
-      (source.text.includes("createRequire") ||
-        (commonJs &&
-          /require|\\u/.test(source.text) &&
-          /exports|\\u/.test(source.text) &&
-          wrapperNames(source).passesRequire))
+      (source.text.includes("createRequire") || (commonJs && mayExportRequire(source)))
     ) {
       const evaluation = this.kind.evalEntry;
       const cwd = evaluation ? path.posix.dirname(this.guestPaths(evaluation.file)!.filename) : "/";

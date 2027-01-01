@@ -89,7 +89,7 @@ export function importedBindings<T>(
   };
 }
 
-type Consumer = {
+export type ModuleConsumer = {
   source: ts.SourceFile;
   bindingSource?: ts.SourceFile;
   startsAsCommonJs: boolean;
@@ -99,9 +99,9 @@ type Consumer = {
 /** Follow original graph edges, before namespace facades or cycle loaders
  * change the spelling of their targets. Keep each exported name once per origin. */
 export class ModuleConsumers {
-  private readonly imports = new Map<string, { file: Consumer; id: string }[]>();
+  private readonly imports = new Map<string, { file: ModuleConsumer; id: string }[]>();
   readonly size: number;
-  constructor(readonly files: ReadonlyMap<string, Consumer>) {
+  constructor(readonly files: ReadonlyMap<string, ModuleConsumer>) {
     this.size = files.size;
     for (const file of files.values())
       for (const { specifier, target } of file.loads) {
