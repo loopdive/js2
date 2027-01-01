@@ -75,18 +75,19 @@ export function checkedMap(
 }
 
 /** Leave on an empty bucket, otherwise report whether this is a collision.
- * A matching cell still needs the caller's descriptor checks. */
+ * The proof must cover this index on this map. A matching cell still needs the caller's descriptor checks. */
 export function propertyCollision(
   { propMap, propEntry }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
   decline: NeutralInstr,
   index: NeutralInstr[],
+  proof: { maskedIndex: true } | { inBounds: true },
 ): NeutralInstr[] {
   return [
     get(at.map),
     ...index,
-    { op: "sequence.get", type: propMap },
+    { op: "sequence.get", type: propMap, ...proof },
     tee(at.cell),
     { op: "object.is_null" },
     decline,
@@ -101,14 +102,14 @@ export function hintedPropertyCell(
   at: { map: number; cell: number },
   key: number,
   decline: NeutralInstr = miss,
-  index = buildObjectHintedIndex(slots.hashedString, key, [
+): NeutralInstr[] {
+  const index = buildObjectHintedIndex(slots.hashedString, key, [
     get(at.map),
     { op: "sequence.length" },
     n(1),
     { op: "i32.sub" },
-  ]),
-): NeutralInstr[] {
-  return [...propertyCollision(slots, at, key, decline, index), decline];
+  ]);
+  return [...propertyCollision(slots, at, key, decline, index, { maskedIndex: true }), decline];
 }
 
 export function liveField(

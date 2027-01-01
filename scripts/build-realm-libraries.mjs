@@ -100,10 +100,12 @@ const LIBRARIES = {
     WEB_BASE64: ["base64"],
     WEB_CLONE: ["cloneable", "structured-clone"],
     WEB_EVENTS: ["events"],
+    WEB_EVENT_HANDLERS: ["event-handler"],
     WEB_ABORT: ["abort"],
     WEB_STREAM_QUEUE: ["stream-queue"],
     WEB_STREAMS: ["pipe", "streams"],
     WEB_WRITABLE_STREAMS: ["writable-streams"],
+    WEB_PORTS: ["message-port"],
     WEB_BLOBS: ["blob"],
     WEB_FORMS: ["form-data"],
     WEB_CRYPTO: [

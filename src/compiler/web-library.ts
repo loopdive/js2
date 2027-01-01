@@ -13,6 +13,7 @@ import {
   WEB_BLOB_FETCH,
   WEB_CLONE,
   WEB_CRYPTO,
+  WEB_EVENT_HANDLERS,
   WEB_EVENTS,
   WEB_EXCEPTION,
   WEB_FETCH,
@@ -20,6 +21,7 @@ import {
   WEB_FORMS,
   WEB_HEADERS,
   WEB_MESSAGES,
+  WEB_PORTS,
   WEB_STREAM_QUEUE,
   WEB_STREAMS,
   WEB_URLS,
@@ -46,7 +48,19 @@ const EVENTS = part(
   ["Event", "CustomEvent", "EventTarget"],
   [VALUES, MICROTASK_LIBRARY, PERFORMANCE_LIBRARY],
 );
-const ABORT = part("abort", WEB_ABORT, ["AbortController", "AbortSignal"], [EXCEPTION_LIBRARY, EVENTS, TIMER_LIBRARY]);
+const EVENT_HANDLERS = part("event-handlers", WEB_EVENT_HANDLERS, [], [EVENTS]);
+const ABORT = part(
+  "abort",
+  WEB_ABORT,
+  ["AbortController", "AbortSignal"],
+  [EXCEPTION_LIBRARY, EVENT_HANDLERS, TIMER_LIBRARY],
+);
+const PORTS = part(
+  "ports",
+  WEB_PORTS,
+  ["MessageChannel", "MessagePort", "MessageEvent"],
+  [CLONE, EVENT_HANDLERS, TIMER_LIBRARY],
+);
 const STREAM_QUEUE = part("stream-queue", WEB_STREAM_QUEUE, [], []);
 const STREAMS = part(
   "streams",
@@ -83,7 +97,9 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   BASE64,
   CLONE,
   EVENTS,
+  EVENT_HANDLERS,
   ABORT,
+  PORTS,
   STREAM_QUEUE,
   STREAMS,
   WRITABLE_STREAMS,

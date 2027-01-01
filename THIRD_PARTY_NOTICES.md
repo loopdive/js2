@@ -716,7 +716,8 @@ The Python Software Foundation license is in `third_party/cpython/interpreter.LI
 
 `src/stdlib/generated/python-socket.ts` contains CPython 3.14.6's unmodified
 `Lib/socket.py`. The module export helper in `src/stdlib/generated/python-platform.ts`
-comes from `Lib/os.py`. See `third_party/cpython/interpreter.LICENSE`.
+comes from `Lib/os.py`. The class helpers and `DynamicClassAttribute` in the same file
+come from `Lib/types.py`. See `third_party/cpython/interpreter.LICENSE`.
 
 The lexer and staged Python compiler use the Unicode 16.0 and 3.2 tables and algorithms from CPython 3.14.6 in
 `src/stdlib/generated/python-unicode.ts`. The inputs are `Modules/unicodedata.c`, `Objects/unicodeobject.c`,
