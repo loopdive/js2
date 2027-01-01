@@ -32,15 +32,17 @@ In src/compiler/ir-program-presentation.ts reuse preparedBackendOptions and
 the existing source-hash validation, ranking, guards and general continuation.
 Keep one implementation for both emitters and avoid a second site table.
 
-Extend the existing mixed-value test to check the direct linear path against
-the shared one. Require a real module change for matching input, no probes
+Exercise the direct linear consumer in tests/prepared-linear-truthiness.test.ts.
+Keep the shared target tests with #10708 so each change can land independently. Require a real module change for matching input, no probes
 in the result, no specialization on a stale source, and correct results with
 exactly one evaluation even on untrained inputs. Verify no change for a
 default build. Report module bytes separately from runtime.
 
 ## Verification
 
-The Prepared truthiness and call-training suites exercised 29 cases. A native
+The original two suites passed 29 cases before the test split. After the split
+the direct and call-training suites passed 15 cases. An isolated integration
+with #10708 passed all 31 cases across the three suites. A native
 LLVM smoke test evaluated the selector once for each of eight inputs and
 returned the same answers with and without training. On this fixture linear
 Wasm grew from 5,471 to 5,508 bytes. Both executables were 55,904 bytes.

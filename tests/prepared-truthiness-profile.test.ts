@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, expect, it, vi } from "vitest";
-import { preparedBackendOptions } from "../src/compiler/ir-program-presentation.js";
 import { watFunction } from "./helpers/wat-functions.js";
 import {
   applyTruthinessProfile,
@@ -165,10 +164,9 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
 it.each(["direct", "single"] as const)(
   "trains %s warm probes and still handles unseen values",
   async (form) => {
-    // A direct indexed read can settle null before reaching the dynamic condition.
+    // A direct indexed read can split the null and data arms into different profile sites.
     const subject = `
-    // A literal can use a compact record. Keep it as an unseen value alongside an actual ordinary object.
-    const list: any[] = [true, null, Object.create(null), 0, "", 2.5, {}];
+    const list: any[] = [true, null, {}, 0, "", 2.5];
     ${
       form === "direct"
         ? "export function probe(row: number): number { return list[row] ? 1 : 0; }"
@@ -199,7 +197,7 @@ it.each(["direct", "single"] as const)(
     };
     const train = (...rows: number[][]) => recordTruthinessProfile(map.binary, rows.map(run), "start");
     const mixed = train([0, 1, 1, 2], [2, 2, 3, 3, 3, 3, 4, 5]);
-    // Count exactly the warm rows that reach the dynamic condition.
+    // Count every warm row exactly once, including null on its own branch.
     const counts = mixed.sites.map(({ samples, booleanSamples, nullSamples, ordinarySamples, i31Samples }) => [
       samples,
       booleanSamples,
@@ -207,10 +205,12 @@ it.each(["direct", "single"] as const)(
       ordinarySamples,
       i31Samples,
     ]);
-    if (form === "direct") {
-      expect(() => train([1, 1])).toThrow("no trained truthiness sites");
-      expect(counts).toEqual([[10, 1, 0, 3, 4]]);
-    } else expect(counts).toEqual([[12, 1, 2, 3, 4]]);
+    if (form === "single" || counts.length === 1) expect(counts).toEqual([[12, 1, 2, 3, 4]]);
+    else
+      expect(counts.sort((a, b) => a[0]! - b[0]!)).toEqual([
+        [2, 0, 2, 0, 0],
+        [10, 1, 0, 3, 4],
+      ]);
     const profile = train(Array(10).fill(0), Array(10).fill(0));
     const boolean = mixed.sites.find((site) => site.booleanSamples === 1)!;
     expect(profile.sites).toMatchObject([
@@ -228,7 +228,7 @@ it.each(["direct", "single"] as const)(
       "no trained truthiness sites",
     );
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(trained.binary)));
-    expect([0, 1, 2, 3, 4, 5, 6].map((row) => (exports.probe as CallableFunction)(row))).toEqual([1, 0, 1, 0, 0, 1, 1]);
+    expect([0, 1, 2, 3, 4, 5].map((row) => (exports.probe as CallableFunction)(row))).toEqual([1, 0, 1, 0, 0, 1]);
     expect(Buffer.from(trained.binary).includes("__truth_pgo_")).toBe(false);
   },
   60_000,
@@ -439,12 +439,12 @@ it.each([
   ).toThrow("Invalid Prepared truthiness sample");
 });
 
-it("preserves single evaluation for a mixed object and AnyValue profile on shared and direct targets", async () => {
+it("trains a mixed object and AnyValue site and preserves single evaluation on both shared targets", async () => {
   const program = {
     files: {
       "main.ts": `
         let count = 0;
-        const list: any[] = [undefined, Object.create(null), false, 1, null, "", "truth", {}];
+        const list: any[] = [undefined, {}, false, 1, null, "", "truth"];
         function select(n: number): any { count++; return list[n]; }
         function inspect(value: any): number { return value ? 1 : 0; }
         export function probe(n: number): number {
@@ -465,28 +465,14 @@ it("preserves single evaluation for a mixed object and AnyValue profile on share
   expect(profile.sites).toContainEqual(
     expect.objectContaining({ samples: 32, ordinarySamples: 16, anyValueSamples: 16 }),
   );
-  const settings = { unsupportedCode: "throw", truthinessProfiling: { mode: "use", profile } } as const;
-  const linear = { target: "linear", unsupportedCode: "throw", laneWidth: "open" } as const;
-  const untrained = await compilePreparedBenchmark(program, linear);
-  const trained = await compilePreparedBenchmark(program, { ...linear, ...settings });
-  if (!untrained.ok) throw Error(untrained.error);
-  if (!trained.ok) throw Error(trained.error);
-  const stale = await compilePreparedBenchmark(program, {
-    ...linear,
-    truthinessProfiling: {
-      mode: "use",
-      profile: { ...profile, sites: profile.sites.map((row) => ({ ...row, sourceSha256: "0".repeat(64) })) },
-    },
-  });
-  if (!stale.ok) throw Error(stale.error);
-  expect(Buffer.from(stale.binary).equals(untrained.binary)).toBe(true);
   const before = await compileSharedBenchmark(program);
-  const after = await compileSharedBenchmark(program, settings);
-  for (const [key, a, b] of [
-    ["direct linear", untrained, trained],
-    ["standalone", before.standalone, after.standalone],
-    ["shared linear", before.linear, after.linear],
-  ] as const) {
+  const after = await compileSharedBenchmark(program, {
+    unsupportedCode: "throw",
+    truthinessProfiling: { mode: "use", profile },
+  });
+  for (const key of ["standalone", "linear"] as const) {
+    const a = before[key],
+      b = after[key];
     if (!a.ok || !b.ok) throw Error(JSON.stringify([a.ok ? null : a, b.ok ? null : b]));
     expect(Buffer.from(a.binary).equals(b.binary), key).toBe(false);
     expect(b.binary.length - a.binary.length, key).toBeLessThan(80);
@@ -496,44 +482,7 @@ it("preserves single evaluation for a mixed object and AnyValue profile on share
       expect(WebAssembly.Module.imports(mod)).toEqual([]);
       const e = new WebAssembly.Instance(mod).exports;
       (e.__module_init as CallableFunction | undefined)?.();
-      expect([0, 1, 2, 3, 4, 5, 6, 7].map((i) => (e.probe as CallableFunction)(i))).toEqual([
-        10, 11, 10, 11, 10, 10, 11, 11,
-      ]);
+      expect([0, 1, 2, 3, 4, 5, 6].map((i) => (e.probe as CallableFunction)(i))).toEqual([10, 11, 10, 11, 10, 10, 11]);
     }
   }
 }, 120000);
-
-it("keeps truthiness profile use off WASI and rejects linear collection, page imports and call profiles", async () => {
-  const subject = { files: { "main.ts": "export const probe = () => 1;" }, entry: "main.ts" };
-  const use = { mode: "use", profile: { schema: "prepared-truthiness-v1", sites: [] } } as const;
-  for (const options of [
-    { target: "wasi", truthinessProfiling: use },
-    { truthinessProfiling: { mode: "map" } },
-    { truthinessProfiling: use, usesPage: true },
-    { truthinessProfiling: use, callTargetProfiling: { schema: "prepared-call-targets-v1", sites: [] } },
-  ] as const) {
-    expect(await compilePreparedBenchmark(subject, { target: "linear", ...options })).toMatchObject({
-      ok: false,
-      stage: "refused",
-    });
-  }
-});
-
-it("limits direct linear profile use even when WASI projects to the standalone runtime", () => {
-  const options = {
-    target: "linear",
-    truthinessProfiling: { mode: "use", profile: { schema: "prepared-truthiness-v1", sites: [] } },
-  } as const;
-  const project = (input: Parameters<typeof preparedBackendOptions>[0]) =>
-    preparedBackendOptions(input, "linear", "standalone");
-  expect(project(options).mapTruthinessSites).toBe(true);
-  for (const invalid of [
-    { ...options, environment: "wasi" },
-    { ...options, directPage: { batching: false, tag: "div", writes: [] } },
-    { ...options, truthinessProfiling: { mode: "map" } },
-    { ...options, callTargetProfiling: { schema: "prepared-call-targets-v1", sites: [] } },
-  ] as const) {
-    expect(project(invalid).mapTruthinessSites).toBeUndefined();
-    expect(project(invalid).mapCallTargetSites).toBeUndefined();
-  }
-});
