@@ -78,7 +78,9 @@ export class Uses {
       case "attribute": {
         const found = this.named(node.object);
         const member = found?.members.get(node.name);
-        if (found && !member) refuse(`${found.definition.name}.${node.name} is not supported: it is no member`, node);
+        const isStatic = found?.definition.methods.some((each) => each.isStatic && each.name === node.name);
+        if (found && !member && !isStatic)
+          refuse(`${found.definition.name}.${node.name} is not supported: it is no member`, node);
         return member && { kind: "name", name: memberName(found!.definition.name, member.owner), position };
       }
       case "index": {

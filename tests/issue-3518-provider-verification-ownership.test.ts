@@ -419,9 +419,9 @@ describe("canonical provider identities and catalogs", () => {
         manifest.RUNTIME_FEATURE_SIGNATURES["error.reference.construct"],
       );
       expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
-      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(12);
-      // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
+      // The catalogs of vectors and ordinary objects grow with each operation the IR admits (#7354 M1 onward), so their
       // providers' positions are read from the catalogs, not counted.
+      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
       expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
       const semanticProviders = callables.SEMANTIC_CALLABLE_RUNTIME_PROVIDERS;
       expect(Object.isFrozen(semanticProviders)).toBe(true);

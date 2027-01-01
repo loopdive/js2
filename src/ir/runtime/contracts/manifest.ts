@@ -452,9 +452,11 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "js.vector.elem-set.externref",
   "js.vector.elem-set.f64",
   "js.vector.elem-set.i32",
+  "js.vector.elem-set.instance",
   "js.vector.fill.externref",
   "js.vector.fill.f64",
   "js.vector.fill.i32",
+  "js.vector.fill.instance",
   "js.vector.new-typed.f32",
   "js.vector.new-typed.f64",
   "js.vector.new-typed.i16",
@@ -464,27 +466,13 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "js.vector.slice.externref",
   "js.vector.slice.f64",
   "js.vector.slice.i32",
+  "js.vector.slice.instance",
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
-export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
-  "native.js.vector.append.f64",
-  "native.js.vector.elem-set.externref",
-  "native.js.vector.elem-set.f64",
-  "native.js.vector.elem-set.i32",
-  "native.js.vector.fill.externref",
-  "native.js.vector.fill.f64",
-  "native.js.vector.fill.i32",
-  "native.js.vector.new-typed.f32",
-  "native.js.vector.new-typed.f64",
-  "native.js.vector.new-typed.i16",
-  "native.js.vector.new-typed.i32",
-  "native.js.vector.new-typed.i8",
-  "native.js.vector.reverse.f64",
-  "native.js.vector.slice.externref",
-  "native.js.vector.slice.f64",
-  "native.js.vector.slice.i32",
-] as const);
-export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
+export type VectorCallableRuntimeProviderId = `native.${VectorCallableRuntimeFeature}`;
+export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS: readonly VectorCallableRuntimeProviderId[] = Object.freeze(
+  VECTOR_CALLABLE_RUNTIME_FEATURES.map((feature) => `native.${feature}` as const),
+);
 
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
 const OBJECT_FEATURES = Object.freeze([
@@ -1487,6 +1475,7 @@ export interface RuntimeProviderComponent {
 
 export interface FrozenRuntimeManifest {
   readonly policy: FrozenRuntimeManifestPolicy;
+  /** (#10868) One use of each intrinsic, the first by file and place: a large program has millions of uses. */
   readonly intrinsicUses: readonly IntrinsicUse[];
   readonly features: readonly RuntimeFeature[];
   readonly providers: readonly RuntimeProviderDefinition[];

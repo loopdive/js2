@@ -22,6 +22,13 @@ const PROGRAMS: readonly (readonly [name: string, source: string, structs: reado
     ["V"],
   ],
   [
+    "(#10837) instances and null in lists that are copied, and the lists",
+    `class V { constructor(x) { this.x = x; this.list = [null]; } add(v) { this.list.push(v, null); return this.list.length + this.x; } }
+     const a = new V(1), b = new V(2), all = [a, b]; all.push(a); const some = all.slice(1);
+     console.log(a.add(b) + b.add(new V(3)) + some[0].x, a, some.length); a.list[7] = b; console.log(a.list[5] === undefined, a.list.pop().x);`,
+    ["V"],
+  ],
+  [
     "constructors with prototypes, one above the other",
     `function A(x) { this.x = x; } A.prototype.get = function () { return this.x; };
      function B(x) { A.call(this, x); this.y = x; } B.prototype = Object.create(A.prototype);

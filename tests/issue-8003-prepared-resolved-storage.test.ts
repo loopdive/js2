@@ -86,3 +86,24 @@ it(
     ),
   180_000,
 );
+
+it("keeps an own getter returning undefined distinct from a miss on the next read", async () => {
+  await agreesWithNode(
+    access +
+      `
+    var key = Symbol.hasInstance, calls = 0;
+    Object.defineProperty(Promise, key, {
+      configurable: true,
+      get: function() {
+        calls += this === Promise ? 1 : 10;
+        delete Promise[key];
+        return undefined;
+      }
+    });
+    var out = [typeof read(Promise, key), typeof read(Promise, key), calls, read(new String("ab"), "1")].join("|");
+  `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);

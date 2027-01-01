@@ -12,30 +12,58 @@ import type { Scope } from "./scope.js";
 import { tracebackOf } from "./tracebacks.js";
 import { runStatements } from "./statements.js";
 import { textOf } from "./text.js";
-import { bool, type ClassObject, type Instance, str } from "./values.js";
+import { bool, type ClassObject, Instance, str, tuple, type Value, NONE, typeName } from "./values.js";
 
 export const isException = (type: ClassObject): boolean => type.order.some(({ name }) => name === "BaseException");
 
-export function runRaise(run: Evaluator, scope: Scope, { error, ...at }: StatementOf<"raise">): never {
-  if (!error) throw run.handled.at(-1) ?? raise("RuntimeError", "No active exception to reraise", at);
-  const given = evaluate(run, scope, error);
-  const value = given.kind === "class" ? run.call(given, { values: [], keywords: new Map() }, error) : given;
-  if (value.kind !== "instance" || !isException(value.type))
-    return raise("TypeError", "exceptions must derive from BaseException", at);
+function normalized(run: Evaluator, given: Value, at: Node, cause = false): Instance {
+  if (given.kind === "instance" && isException(given.type)) return given;
+  if (given.kind !== "class" || !isException(given))
+    return raise(
+      "TypeError",
+      cause ? "exception causes must derive from BaseException" : "exceptions must derive from BaseException",
+      at,
+    );
+  const made = run.call(given, { values: [], keywords: new Map() }, at);
+  if (made.kind === "instance" && isException(made.type)) return made;
+  return raise(
+    "TypeError",
+    "calling <class '" +
+      nameOf(given) +
+      "'> should have returned an instance of BaseException, not <class '" +
+      typeName(made) +
+      "'>",
+    at,
+  );
+}
+
+/** If the exception was caught further out, cut the back edge before linking it again. */
+export function linkContext(run: Evaluator, value: Instance, prior: Instance): void {
+  if (value === prior) return;
+  const seen = new Set<Instance>();
+  for (let p: Value | undefined = prior; p?.kind === "instance" && !seen.has(p); ) {
+    seen.add(p);
+    const next: Value | undefined = p.cells.get("__context__");
+    if (next === value) {
+      run.heap.set(p.cells, "__context__", NONE);
+      break;
+    }
+    p = next;
+  }
+  run.heap.set(value.cells, "__context__", prior);
+}
+
+export function runRaise(run: Evaluator, scope: Scope, at: StatementOf<"raise">): never {
+  if (!at.error) throw run.handled.at(-1) ?? raise("RuntimeError", "No active exception to reraise", at);
+  const value = normalized(run, evaluate(run, scope, at.error), at.error);
   if (at.cause) {
     const from = evaluate(run, scope, at.cause);
-    const cause =
-      from.kind === "class" && isException(from) ? run.call(from, { values: [], keywords: new Map() }, at.cause) : from;
-    if (cause.kind !== "none" && (cause.kind !== "instance" || !isException(cause.type)))
-      return raise("TypeError", "exception causes must derive from BaseException", at);
+    const cause = from.kind === "none" ? from : normalized(run, from, at.cause, true);
     run.heap.set(value.cells, "__cause__", cause);
     run.heap.set(value.cells, "__suppress_context__", bool(true));
   }
   const last = run.handled.at(-1);
-  if (last) {
-    const prior = exceptionOf(run, last);
-    if (value !== prior) run.heap.set(value.cells, "__context__", prior);
-  }
+  if (last) linkContext(run, value, exceptionOf(run, last));
   throw new Raised(nameOf(value.type), "", at, value, undefined, () => textOf(run, value, at));
 }
 
@@ -53,7 +81,8 @@ export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Co
   } catch (error) {
     if (error instanceof Ended && at.last.length) refuse(LATER, at);
     // What `finally` returns takes the place of the exception.
-    const own = error instanceof Raised ? runStatements(run, scope, at.last) : undefined;
+    if (!(error instanceof Raised) || !at.last.length) throw error;
+    const own = whileHandling(run, error, () => runStatements(run, scope, at.last));
     if (own) return own;
     throw error;
   }
@@ -71,7 +100,11 @@ function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">, bodyStep
     return;
   }
   const value = exceptionOf(run, raised);
-  const handler = at.handlers.find(({ type }) => !type || isInstanceOf(run, value, evaluate(run, scope, type), type));
+  const handler = at.handlers.find((clause) => {
+    const { type } = clause;
+    run.trace?.(scope, type ?? clause, "line");
+    return !type || isInstanceOf(run, value, evaluate(run, scope, type), type);
+  });
   if (!handler) throw raised;
   return handle(run, scope, handler, raised, value);
 }
@@ -80,11 +113,9 @@ export function handle(run: Evaluator, scope: Scope, handler: Handler, raised: R
   const { name, body } = handler;
   tracebackOf(run, raised, value, scope);
   if (name !== undefined) scope.assign(run.heap, name, value);
-  run.handled.push(raised);
   try {
-    return runStatements(run, scope, body);
+    return whileHandling(run, raised, () => runStatements(run, scope, body));
   } finally {
-    run.handled.pop();
     if (name !== undefined) scope.remove(run.heap, name);
   }
 }
@@ -100,15 +131,53 @@ function isCaught(run: Evaluator, scope: Scope, { handlers }: StatementOf<"try">
 }
 
 /** A Python exception that may cross a library frame back into user code. */
-export function raiseInstance(run: Evaluator, name: string, text: string, at: Node): never {
-  const instance = exceptionOf(run, new Raised(name, text, at));
-  throw new Raised(name, text, at, instance);
+export function raiseInstance(
+  run: Evaluator,
+  name: string,
+  text: string,
+  at: Node,
+  fields?: Readonly<Record<string, Value>>,
+): never {
+  const error = new Raised(name, text, at);
+  const instance = exceptionOf(run, error);
+  if (fields) for (const [key, value] of Object.entries(fields)) instance.cells.set(key, value);
+  throw error;
 }
 
-export function exceptionOf(run: Evaluator, { value, args, exception, text, at }: Raised): Instance {
-  if (value) return value;
+/** There is no frame left in which to invoke BaseException.__init__. */
+export function recursionError(run: Evaluator, at: Node, message = "maximum recursion depth exceeded"): never {
+  const type = run.builtins.get("RecursionError");
+  if (type?.kind !== "class") return raise("RecursionError", message, at);
+  const value = new Instance(type);
+  value.cells.set("args", tuple([str(message)]));
+  const prior = run.handled.at(-1);
+  if (prior) linkContext(run, value, exceptionOf(run, prior));
+  throw new Raised("RecursionError", message, at, value);
+}
+
+export function exceptionOf(run: Evaluator, error: Raised): Instance {
+  if (error.value) return error.value;
+  const { args, exception, text, at } = error;
   const type = run.builtins.get(exception) ?? refuse(`Python raises ${exception} here`, at);
-  return run.call(type, { values: args ?? [str(text)], keywords: new Map() }, at) as Instance;
+  const value = run.call(type, { values: args ?? [str(text)], keywords: new Map() }, at) as Instance;
+  error.value = value;
+  const prior = run.handled.at(-1);
+  if (prior && prior !== error) linkContext(run, value, exceptionOf(run, prior));
+  return value;
+}
+
+/** Preserve the active exception through handlers, finally and __exit__.
+ * A builtin error leaving this scope still needs its context before pop. */
+export function whileHandling<T>(run: Evaluator, error: Raised, body: () => T): T {
+  run.handled.push(error);
+  try {
+    return body();
+  } catch (other) {
+    if (other instanceof Raised && other !== error) exceptionOf(run, other);
+    throw other;
+  } finally {
+    run.handled.pop();
+  }
 }
 
 const LATER = "a 'try' around code that can raise an exception only when it runs is not supported";

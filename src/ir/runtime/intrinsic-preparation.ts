@@ -430,12 +430,8 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
 export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): PreparedIrRuntimeManifest | undefined {
   if (input.builtinDemands) assertNativeAsyncCallableDemands(input.functions, input.builtinDemands);
   if (input.vectorDemands) assertVectorCallableDemands(input.functions, input.vectorDemands);
-  const uses: Array<{
-    readonly unitId: IrFunction["unitId"];
-    readonly location: IntrinsicSourceLocation;
-    readonly instr: IrInstrIntrinsic;
-    readonly argumentTypes: readonly IrType[];
-  }> = [];
+  const builder = new RuntimeManifestBuilder(input.policy);
+  let hasIntrinsics = false;
   const asyncPlans = new Map<IrFunction["unitId"], IrAsyncPlan>();
   const runtimeCallFeatures = new Set<RuntimeFeature>();
   for (const fn of input.functions) {
@@ -470,22 +466,25 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
       }
       const intrinsics = contents.ofKind("intrinsic");
       const valueTypes = intrinsics.length > 0 ? valueTypesOf(fn) : undefined;
+      hasIntrinsics ||= intrinsics.length > 0;
       for (const instr of intrinsics) {
         const argumentTypes = instr.args.map((arg) => {
           const type = valueTypes!.get(arg);
           if (!type) throw new Error(`IR intrinsic ${instr.id} references an untyped SSA value ${arg}`);
           return type;
         });
-        uses.push({
-          unitId: fn.unitId,
-          instr,
-          argumentTypes,
-          location: {
-            file: sourceLocation?.file ?? input.sourceFile,
-            line: instr.site?.line ?? sourceLocation?.line ?? 1,
-            column: instr.site?.column ?? sourceLocation?.column ?? 0,
-          },
-        });
+        const { resultType } = instr;
+        if (!resultType || !irTypeEquals(resultType, INTRINSIC_DEFINITIONS[instr.id].signature.result))
+          throw new Error(`IR intrinsic ${instr.id} has a result outside its semantic signature`);
+        const location = {
+          file: sourceLocation?.file ?? input.sourceFile,
+          line: instr.site?.line ?? sourceLocation?.line ?? 1,
+          column: instr.site?.column ?? sourceLocation?.column ?? 0,
+        };
+        builder.addIntrinsicUse(
+          { id: instr.id, version: instr.version, argumentTypes, resultType, location },
+          intrinsicEffectEvidence(instr),
+        );
       }
     } catch (error) {
       if (!input.sourceLocationsByUnit) throw error;
@@ -508,7 +507,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     }
   if (
     !input.includeEmpty &&
-    uses.length === 0 &&
+    !hasIntrinsics &&
     asyncPlans.size === 0 &&
     runtimeCallFeatures.size === 0 &&
     !input.generatorNumberBoxDemand &&
@@ -529,7 +528,6 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     return undefined;
   }
 
-  const builder = new RuntimeManifestBuilder(input.policy);
   for (const feature of runtimeCallFeatures) builder.requestFeature(feature);
   for (const plan of asyncPlans.values()) {
     for (const intent of plan.runtimeIntents) builder.requestFeature(intent);
@@ -551,27 +549,6 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
   }
   if (input.functionPrototypeCallDemand) builder.requestFeature(FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURE);
   if (input.numberFormatDemand) builder.requestFeature(NUMBER_TO_STRING_RUNTIME_FEATURE);
-  for (const { unitId, instr, argumentTypes, location } of uses) {
-    try {
-      const definition = INTRINSIC_DEFINITIONS[instr.id];
-      if (!instr.resultType || !irTypeEquals(instr.resultType, definition.signature.result)) {
-        throw new Error(`IR intrinsic ${instr.id} has a result outside its semantic signature`);
-      }
-      builder.addIntrinsicUse(
-        {
-          id: instr.id,
-          version: instr.version,
-          argumentTypes,
-          resultType: instr.resultType,
-          location,
-        },
-        intrinsicEffectEvidence(instr),
-      );
-    } catch (error) {
-      if (!input.sourceLocationsByUnit) throw error;
-      throw new IrRuntimeFunctionPreparationError(unitId, error);
-    }
-  }
   const manifest = builder.freeze();
   // The explicit whole-program demand vector is the compatibility boundary.
   // Authenticate the selected frozen row by contents, not catalogue object identity.

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Trace Python ownership independently of snapshots and the evaluator's undo log. */
+import type { Node, Statement } from "../syntax.js";
+import { machineOf } from "./suspension.js";
 import { closureTuple } from "./closures.js";
 import type { Evaluator } from "./evaluator.js";
 import type { Cells, Stored, Value } from "./values.js";
@@ -8,6 +10,7 @@ export function rootsOf(run: Evaluator): References {
   const refs = new References();
   for (const frame of run.frames) refs.cells(frame.cells);
   refs.cells(run.modules);
+  refs.cells(run.settings);
   for (const err of run.handled) {
     refs.keep(err.value);
     for (const arg of err.args ?? []) refs.keep(arg);
@@ -15,13 +18,38 @@ export function rootsOf(run: Evaluator): References {
   return refs;
 }
 
+/** Ordinary statements have tracked operands. Between statements only a bare
+ * yield retains just locals. Loops and managers can own additional operands. */
+function localsOnly(body: readonly Statement[], point: Node): boolean {
+  return body.some((stmt) => stmt === point || (stmt.kind === "try" && localsOnly(stmt.body, point)));
+}
+
 /** Trace the roots iteratively so cycles and deeply nested tuples are safe. */
-class References {
+export class References {
   private readonly seen = new Set<Stored>();
   private readonly visited = new Set<Cells>();
   private readonly pending: Stored[] = [];
 
   uncertain = false;
+  constructor(private readonly outside?: References) {}
+  has(value: Stored): boolean {
+    return this.seen.has(value);
+  }
+  count(target: Value): number {
+    let count = 0;
+    this.reaches(
+      () => false,
+      (v) => {
+        if (v === target) count++;
+      },
+    );
+    return count;
+  }
+  disconnectedCycle(target: Value): boolean {
+    const edges = new References(this);
+    edges.follow(target);
+    return edges.reaches((v) => v === target);
+  }
 
   cells(source?: Cells): void {
     if (!source || this.visited.has(source)) return;
@@ -32,9 +60,11 @@ class References {
     for (const v of values) if (v) this.pending.push(v);
   }
 
-  reaches(test: (value: Stored) => boolean): boolean {
+  reaches(test: (value: Stored) => boolean, edge?: (value: Stored) => void): boolean {
     while (this.pending.length) {
       const value = this.pending.pop()!;
+      if (this.outside?.has(value)) continue;
+      edge?.(value);
       if (this.seen.has(value)) continue;
       this.seen.add(value);
       if (test(value)) return true;
@@ -60,7 +90,7 @@ class References {
         this.cells(value.cells);
         this.cells(value.slotValues);
         this.cells(value.descriptorSlots);
-        this.keep(value.type, value.tupleValue, value.container);
+        this.keep(value.type, value.tupleValue, value.container, value.iteratorValue);
         break;
       case "class":
         this.cells(value.cells);
@@ -111,7 +141,20 @@ class References {
         break;
       case "iterator":
         if (value.retained) this.keep(value.retained());
-        else this.uncertain = true;
+        else {
+          const machine = machineOf(value);
+          if (machine?.finished) break;
+          const point = machine?.running ? machine.scope?.statement : machine?.bareYield;
+          if (
+            !machine?.scope ||
+            ((machine.running || machine.started) && !(point && machine.fn && localsOnly(machine.fn.body, point)))
+          )
+            this.uncertain = true;
+          else {
+            this.keep(machine.fn);
+            this.cells(machine.scope.cells);
+          }
+        }
         break;
       case "unclear":
         // Suspended generators and values blurred by branch joins

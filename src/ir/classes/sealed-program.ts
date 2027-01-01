@@ -43,7 +43,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { isOnProvenLibrary, libraryBringsConsole } from "../realm-library/program-parts.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
-import { unitAround, unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
+import { placesInUnits, unitAround, unitOfCode, unitOfMaker, unitOfShared, type UnitPlace } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, type SharedBody, unreachedBody } from "./sealed-calls.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { holdsNumber } from "../analysis/object-flow/sealed-layouts.js";
@@ -61,8 +61,8 @@ export interface SealedProgram {
   readonly numberArrays: NumberArrays | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
-  /** (#9658) The global of a name that the function with this body binds, if the function runs once and shares it. */
-  oneRunHome(name: string, body: ts.Node): FunctionValueGlobal | undefined;
+  /** (#9658) The global of a name that is bound in `scope`, if that runs once and shares it. */
+  oneRunHome(name: string, scope: ts.Node): FunctionValueGlobal | undefined;
   /**
    * `lowered` with the bodies that `unitId` holds besides its own and that are not in it, each as one that aborts: the
    * code that would make their functions was refused, so no call ever gets to them, but the program can still name them.
@@ -235,7 +235,7 @@ export function prepareSealedProgram(
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
-  const unitOf = unitOfMaker(identity);
+  const places = placesInUnits(facts.constructors, unitOfMaker(identity));
   const homes = new Map<HomeOwner, ReadonlyMap<string, IrGlobalRef>>();
   const addHomes = (owner: HomeOwner, { unitId, role, ...place }: HomePlace, keys: readonly string[]): void => {
     const added = keys.flatMap((key) => {
@@ -245,15 +245,16 @@ export function prepareSealedProgram(
     homes.set(owner, new Map(added));
   };
   if (!storage.sourceMapRequest) {
-    for (const maker of facts.constructors) {
-      const { hasOnePrototype, kept, isLiteral, ordinal, layout } = maker;
+    for (const [maker, place] of places) {
+      const { hasOnePrototype, kept, isLiteral, layout } = maker;
       const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...kept.keys()].map((key) => `prototype.${key}`)];
       const role = isLiteral ? "sealed-literal" : "sealed";
-      addHomes(maker, { unitId: unitOf(maker), role, ordinal, span: layout.declaration }, keys);
+      addHomes(maker, { ...place, role, span: layout.declaration }, keys);
     }
     const general = [facts, ...facts.bodies.values()].flatMap((view) => [...view.generalConstructions.values()]);
-    for (const { fn } of new Set(general))
-      addHomes(fn, { unitId: unitOfCode(fn, identity), role: "sealed", ordinal: 0, span: fn }, ["prototype"]);
+    const functions = new Set(general.map(({ fn }) => fn));
+    for (const [fn, place] of placesInUnits(functions, (each) => unitOfCode(each, identity)))
+      addHomes(fn, { ...place, role: "general", span: fn }, ["prototype"]);
   }
   const propertyHomes = homesOfProperties(facts, identity, storage);
   const homesByStore = new Map(
@@ -266,7 +267,7 @@ export function prepareSealedProgram(
     stored: (access) => homesByStore.get(access),
   };
   const oneRunHomes = homesOfOneRun(facts.oneRun, identity, storage);
-  const shapes = sealedShapes(facts, unitOf, unitOfShared(identity));
+  const shapes = sealedShapes(facts, places, unitOfShared(identity));
   const arrayType = arrayTypes(numberVectors);
   const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
     place && isFunctionPlace(place) ? arrayType(place) : undefined;
@@ -295,7 +296,7 @@ export function prepareSealedProgram(
     sites,
     numberArrays: facts.arrays.exist ? numberArraysOf(shapes) : undefined,
     bodiesOf: (fn) => byText.get(fn),
-    oneRunHome: (name, body) => oneRunHomes.get(body)?.get(name),
+    oneRunHome: (name, scope) => oneRunHomes.get(scope)?.get(name),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));
       const missing = derived.filter(
@@ -327,15 +328,17 @@ function bodyIdentities(
   { bodies }: SealedFacts,
   identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
-  const others = new Map<ts.Node, SealedCallable[]>();
-  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !isClosure(fn);
-  for (const callable of bodies.keys())
-    if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
+  const unitOf = ({ fn }: SealedCallable): IrUnitId => unitOfCode(fn, identity);
+  const others = placesInUnits(
+    [...bodies.keys()].filter(({ fn, isApart }) => isApart || !isClosure(fn)),
+    unitOf,
+  );
   return (callable) => {
-    const parentId = unitOfCode(callable.fn, identity);
+    const parentId = unitOf(callable);
     const { displayName } = identity.unitByUnitId.get(parentId)!;
-    if (!isOther(callable)) return { unitId: parentId, name: displayName };
-    const provenance = { parentId, role: "sealed-body", ordinal: others.get(callable.fn)!.indexOf(callable) } as const;
+    const other = others.get(callable);
+    if (!other) return { unitId: parentId, name: displayName };
+    const provenance = { parentId, role: "sealed-body", ordinal: other.ordinal } as const;
     return {
       unitId: createDerivedIrUnitId(provenance),
       name: `${displayName}__${callable.isApart ? "of_call" : "body"}_${provenance.ordinal}`,
@@ -371,18 +374,18 @@ function homesOfProperties(
   );
 }
 
-/** The globals of the names, by the body of their function. Each of their declarations stores there. */
+/** The globals of the names, by what they are bound in. Each of their declarations stores there. */
 function homesOfOneRun(
   names: readonly NameOfOneRun[],
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
 ): ReadonlyMap<ts.Node, ReadonlyMap<string, FunctionValueGlobal>> {
   const homes = new Map<ts.Node, Map<string, FunctionValueGlobal>>();
-  for (const { name, body, declarations } of names) {
-    const spec = { name, role: `one-run:${name}`, ordinal: 0, span: declarations[0]! };
-    const home = addGlobal(identity.unitIdByDeclaration.get(body.parent)!, spec, identity, storage);
+  for (const { name, scope, declarations } of names) {
+    const spec = { name, role: `one-run:${name}`, ordinal: scope.pos, span: declarations[0]! };
+    const home = addGlobal(unitAround(scope.parent, identity), spec, identity, storage);
     if (!home) continue;
-    homes.set(body, (homes.get(body) ?? new Map()).set(name, home));
+    homes.set(scope, (homes.get(scope) ?? new Map()).set(name, home));
     for (const declaration of declarations) storage.globalByDeclaration.set(declaration, home);
   }
   return homes;
@@ -396,10 +399,8 @@ interface GlobalSpec {
   readonly span: ts.Node;
 }
 
-/** The constructor or the literal that some globals belong to; `ordinal` tells apart those with one text. */
-interface HomePlace extends Omit<GlobalSpec, "name"> {
-  readonly unitId: IrUnitId;
-}
+/** The constructor or the literal that some globals belong to. */
+type HomePlace = UnitPlace & Omit<GlobalSpec, "name">;
 
 /** Adds the global among the `var`s of the unit's source, whose module-init owns it. */
 function addGlobal(

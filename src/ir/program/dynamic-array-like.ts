@@ -21,6 +21,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
+import { whereDenseLength, withDenseLength } from "./dense-lengths.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -604,46 +605,10 @@ type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
 /** The default iterators, whose `next` walks the indices of what they iterate. */
 export type IndexedFamily = "array" | "typedArray";
 
-/** The length of a dense array into the i32 `length`, -1 for any other object, and that as a Number. */
-function denseLengthRead(object: IrValueId, length: IrValueId) {
-  const asNumber = (result: IrValueId): IrInstr => ({
-    kind: "unary",
-    op: "f64.convert_i32_s",
-    rand: length,
-    result,
-    resultType: F64,
-  });
-  return { read: realmCall("js.object.dense-length", [object], length), asNumber };
-}
-
-/** (#10025) `then` of the length of the array `object` as a Number, which is -1 where it is not a dense one. */
-export function withDenseLength(
-  b: ObjectStaticBuilders,
-  object: IrValueId,
-  then: (length: IrValueId) => IrInstr[],
-): IrInstr[] {
-  const length = b.fresh();
-  const { read, asNumber } = denseLengthRead(object, b.fresh());
-  return [read, asNumber(length), ...then(length)];
-}
-
 /** (#9968) LengthOfArrayLike(`object`), which a dense array holds as a number: a test instead of a property's search. */
 function lengthOfUsualArray(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
-  if (forcesMiss()) return lengthOfArrayLike(b, instr, object, result).instrs;
-  const [dense, zero, isDense] = [b.fresh(), b.fresh(), b.fresh()];
-  const { read, asNumber } = denseLengthRead(object, dense);
-  return [
-    read,
-    i32Const(0, zero),
-    booleanOf("i32.ge_s", dense, zero, isDense),
-    b.branch(
-      isDense,
-      (r) => [asNumber(r)],
-      (r) => lengthOfArrayLike(b, instr, object, r).instrs,
-      result,
-      F64,
-    ),
-  ];
+  const searched: Arm = (r) => lengthOfArrayLike(b, instr, object, r).instrs;
+  return (forcesMiss() ? searched : whereDenseLength(b, object, (length) => length, searched, F64))(result);
 }
 
 /**

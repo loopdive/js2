@@ -73,8 +73,12 @@ ${PASSED.map(([, body], i) => `function case${i}() { ${body} }`).join("\n")}
 function test() { return [${PASSED.map((_, i) => `case${i}()`).join(", ")}].join("\\n"); }`;
 
 describe("#10817 versions for functions passed by name", { timeout: 240_000 }, () => {
-  it.each(["standalone", "linear"])("answers what the JS engine does (%s)", async (target) => {
-    const given = (await run(PROGRAM, "real", { target })).answer.split("\n");
+  it.each([
+    ["standalone", ""],
+    ["linear", ""],
+    ["standalone", "Promise.resolve(1).then(idOf);"],
+  ])("answers what the JS engine does (%s) %s", async (target, before) => {
+    const given = (await run(`${PROGRAM}\n${before}`, "real", { target })).answer.split("\n");
     const expected = engineAnswerOf(PROGRAM).split("\n");
     expect(PASSED.flatMap(([name], i) => (given[i] === expected[i] ? [] : [[name, given[i], expected[i]]]))).toEqual(
       [],
@@ -91,6 +95,10 @@ describe("#10817 versions for functions passed by name", { timeout: 240_000 }, (
 
   it("has one version for all calls with the same function", async () => {
     expect(await versionsIn("return sum(L, isOdd) + sum([5], isOdd) + sum(L, idOf);")).toEqual(["sum", "sum"]);
+  });
+
+  it("has one in a program with promises, whose errors run the last jobs (#10861)", async () => {
+    expect(await versionsIn("Promise.resolve(1).then(idOf); return sum(L, isOdd);")).toContain("sum");
   });
 
   it("has a version of the function that it is handed on to", async () => {

@@ -4,16 +4,17 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { deprecate } from "./standard/warnings.js";
 import { isInstanceOf } from "./attributes.js";
+import { tracebackNew } from "./tracebacks.js";
 import { codeOf } from "./closures.js";
+import { SuspensionCells } from "./heap.js";
 import type { Scope } from "./scope.js";
 import { dictOf } from "./dicts.js";
 import { Raised, raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { exceptionOf, isException, raiseInstance } from "./exceptions.js";
+import { exceptionOf, isException, raiseInstance, linkContext } from "./exceptions.js";
 
 import {
   bool,
-  Cells,
   ClassObject,
   type FunctionObject,
   Instance,
@@ -45,6 +46,7 @@ export function suspensionType(run: Evaluator, name: string): ClassObject {
     cls = new ClassObject(name, []);
     cls.slots = new Set(["__name__", "__qualname__"]);
     classes.set(name, cls);
+    if (name === "traceback") cls.cells.set("__new__", tracebackNew(run, cls));
   }
   return cls;
 }
@@ -53,10 +55,11 @@ const machines = new WeakMap<Value, Machine>();
 export const machineOf = (value: Value) => machines.get(value);
 
 export class Machine {
-  private readonly progress = new Cells([["step", int(0)]]);
+  private readonly progress = new SuspensionCells([["step", int(0)]]);
   private count = 0;
   private refused?: PythonCompileError;
   private handled: Raised[] = [];
+  bareYield?: Node;
   running = false;
   finished = false;
   delegate?: Value;
@@ -123,6 +126,7 @@ export class Machine {
     }
     if (!this.started && send.kind !== "none" && !error)
       raise("TypeError", "can't send non-None value to a just-started " + flavor.replace("_", " "), at);
+    this.bareYield = undefined;
     this.running = true;
     const base = run.handled.length;
     run.handled.push(...this.handled);
@@ -320,7 +324,7 @@ export function chained(run: Evaluator, error: Raised, cause: Raised, explicit =
   const current = exceptionOf(run, error);
   const prior = exceptionOf(run, cause);
   if (current !== prior) {
-    run.heap.set(current.cells, "__context__", prior);
+    linkContext(run, current, prior);
     if (explicit) {
       run.heap.set(current.cells, "__cause__", prior);
       run.heap.set(current.cells, "__suppress_context__", bool(true));

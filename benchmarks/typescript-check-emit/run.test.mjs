@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { checkpointInputs, saveCheckpoint, readCheckpoint } from "./checkpoint.mjs";
-import { checkAnswers, checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
+import { join, resolve } from "node:path";
+import { checkpointInputs, saveCheckpoint, readCheckpoint, workerInput } from "./checkpoint.mjs";
+import { buildInputs, checkAnswers, checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
 
 test("the pinned compiler produces Build 418's diagnostic summary and emitted JS", () => {
   const { text, row } = reference();
@@ -86,6 +86,8 @@ test("native timing includes the final UTF-16 answer and all eight warm calls", 
   const row = checked(encode(original), true, original);
   assert.equal(row.firstMs, 90);
   assert.equal(row.warmMs, 4.5);
+  assert.equal(row.lateMs, 6.5);
+  assert.equal(row.totalMs, 186);
   assert.throws(() => checked(encode("A🌐X"), true, original));
   assert.throws(() => checked(encode(original, times.slice(1)), true, original));
   assert.throws(() => checked(encode(original, times.with(6, 0)), true, original));
@@ -107,7 +109,7 @@ test("each executable both precedes and follows each other once per block", () =
 
 test("speed is the median of paired ratios and a partial block has no score", () => {
   function row(warmMs) {
-    return { warmMs, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
+    return { warmMs, lateMs: warmMs / 2, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
   }
   const keys = ["Node", "plain"];
   const groups = [
@@ -116,7 +118,10 @@ test("speed is the median of paired ratios and a partial block has no score", ()
     [2, 1],
     [18, 30],
   ].map(([node, plain]) => ({ Node: row(node), plain: row(plain) }));
-  assert.equal(summary(groups, keys).plain.vs.Node, 1.5);
+  const { plain } = summary(groups, keys);
+  assert.equal(plain.vs.Node, 1.5);
+  assert.equal(plain.lateMs, 1);
+  assert.equal(plain.vsLate.Node, 1.5);
   assert.throws(() => summary(groups.slice(1), keys));
   delete groups[2].plain;
   assert.throws(() => summary(groups, keys));
@@ -154,14 +159,26 @@ test("the full graph includes the installed TypeScript compiler and the typed en
   );
 });
 
-test("reject fixture results and differences in toolchain, budget or compile options", () => {
+test("reject fixture results and differences in resolved input, toolchain, budget or compile options", () => {
   const native = {
     system: "aarch64",
     tool: { compiler: "clang", version: "22" },
     maxTrainingBodyBytes: 32 * 1024 * 1024,
   };
-  const real = { fixture: false, native, options: { target: "linear", laneWidth: "open" } };
-  requireMatchingBuilds([real, structuredClone(real)]);
+  const options = { target: "linear", laneWidth: "open" };
+  const files = { "entry.js": 'import "dep"', "a.js": "export {}", "b.js": "export {}" };
+  const resolved = (dep) => workerInput({ files, projectResolutions: { "entry.js": { dep } } }, options);
+  const graph = resolved("a.js");
+  const other = resolved("b.js");
+  assert.equal(graph.bytes, other.bytes);
+  const real = { fixture: false, native, options, graph };
+  const pinned = (fixedRankSha256) => ({ ...real, training: { graph, fixedRankSha256 } });
+  requireMatchingBuilds([real, pinned(), pinned("a"), pinned("a")]);
+  assert.throws(() => requireMatchingBuilds([real, { ...real, graph: other }]), /resolved worker inputs/);
+  assert.throws(() => requireMatchingBuilds([real, { ...real, training: { graph: other } }]), /field training graph/);
+  for (const invalid of [undefined, { ...graph, bytes: 0 }, { ...graph, sha256: "bad" }])
+    assert.throws(() => requireMatchingBuilds([{ ...real, graph: invalid }]), /invalid graph/);
+  assert.throws(() => requireMatchingBuilds([real, pinned("a"), pinned("b")]), /different fixed/);
   for (const mismatch of [
     { fixture: true },
     { options: { target: "linear" } },
@@ -178,6 +195,31 @@ function scratch(t) {
   return dir;
 }
 
+test("only explicit field training inputs accept a fixed manifest", () => {
+  const sha = "a".repeat(64);
+  const flag = "--fixed-rank=" + sha;
+  assert.equal(buildInputs("build", ["out"]).fixedRankSha256, undefined);
+  assert.throws(() => buildInputs("rank", ["out", "rank", flag]));
+  assert.throws(() => buildInputs("resume", ["out"]));
+  for (const mode of ["build", "fixture", "resume", "fixture-resume"]) {
+    const prefix = mode.endsWith("resume") ? ["out", "partial"] : ["out"];
+    const inputs = buildInputs(mode, [...prefix, "rank", flag]);
+    assert.equal(inputs.fixedRankSha256, sha);
+    assert.equal(inputs.trainingDir, resolve("rank"));
+    assert.equal(inputs.resume, prefix[1] && resolve(prefix[1]));
+    for (const args of [
+      [flag],
+      [flag, "rank"],
+      [...prefix, flag],
+      [...prefix, "rank", flag.slice(1)],
+      [...prefix, "rank", flag + "a"],
+      [...prefix, "rank", flag, flag],
+      [...prefix, ""],
+    ])
+      assert.throws(() => buildInputs(mode, args));
+  }
+});
+
 test("field training replays one validated run and rejects mixed evidence", { timeout: 180000 }, async (t) => {
   const { hash } = await import("node:crypto");
   const { compileModule, checkWasm } = await import("./build.mjs");
@@ -187,18 +229,42 @@ test("field training replays one validated run and rejects mixed evidence", { ti
   const result = await compileModule(dir, "OK🌐", true, order);
   assert.deepEqual(result.profile.wideFields.slice().sort(), ["x", "y"]);
   const bytes = readFileSync(join(dir, "raw.wasm"));
-  const identity = { fixture: true, commit: "test" };
+  const identity = { fixture: true, commit: "a".repeat(40), host: { cpu: "m" }, sources: { driver: "1" } };
   const artifacts = { "raw.wasm": { bytes: bytes.length, sha256: hash("sha256", bytes) } };
-  const save = (profile) => writeFileSync(join(dir, "fields.json"), JSON.stringify({ identity, artifacts, profile }));
+  const save = (profile) =>
+    writeFileSync(join(dir, "fields.json"), JSON.stringify({ identity, artifacts, graph: result.graph, profile }));
   save(result.profile);
   assert.deepEqual((await replay(dir, identity, "OK🌐")).profile, result.profile);
   await assert.rejects(checkWasm(bytes, "OK🌐"), /instrumentation/);
   await assert.rejects(replay(dir, identity, "NO🌐"), /Wasm result/);
   await assert.rejects(replay(dir, { ...identity, commit: "changed" }, "OK🌐"), /identical compiler/);
+  const consumer = { ...identity, commit: "b".repeat(40) };
+  const pin = () => hash("sha256", readFileSync(join(dir, "fields.json")));
+  const fixed = pin();
+  const training = await replay(dir, consumer, "OK🌐", fixed);
+  assert.equal(training.fixedRankSha256, fixed);
+  assert.deepEqual(training.identity, identity);
+  assert.deepEqual(training.profile, result.profile);
+  // A matching graph reaches the absent checkpoint. A changed one must fail earlier.
+  const retry = (graph) =>
+    compileModule(dir, "OK🌐", true, training.profile, {
+      resume: dir,
+      training: { ...training, graph },
+      identity: consumer,
+    });
+  await assert.rejects(retry(training.graph), { code: "ENOENT", path: join(dir, "checkpoint.json") });
+  for (const graph of [undefined, { ...training.graph, sha256: "changed" }])
+    await assert.rejects(retry(graph), /field training graph/);
+  for (const changes of [{ fixture: false }, { host: {} }, { sources: {} }])
+    await assert.rejects(replay(dir, { ...consumer, ...changes }, "OK🌐", fixed), /inputs and host/);
+  await assert.rejects(replay(dir, consumer, "NO🌐", fixed), /Wasm result/);
   save({ ...result.profile, wideFields: ["changed"] });
+  await assert.rejects(replay(dir, consumer, "OK🌐", fixed), /wrong field training manifest/);
+  await assert.rejects(replay(dir, consumer, "OK🌐", pin()), assert.AssertionError);
   await assert.rejects(replay(dir, identity, "OK🌐"), assert.AssertionError);
   writeFileSync(join(dir, "raw.wasm"), bytes.subarray(1));
   await assert.rejects(replay(dir, identity, "OK🌐"), /module changed/);
+  await assert.rejects(replay(dir, consumer, "OK🌐", pin()), /module changed/);
 });
 
 test("parallel LLVM training is opt-in and rejects invalid limits before code generation", async () => {
@@ -212,7 +278,7 @@ test("parallel LLVM training is opt-in and rejects invalid limits before code ge
 test("only the exact interrupted Linear compile can feed a retry", (t) => {
   const dir = scratch(t);
   const identity = { fixture: true, commit: "a", host: { cpu: "m" }, sources: { harness: "v1" } };
-  const training = { profile: { wideFields: ["y", "x"] } };
+  const training = { profile: { wideFields: ["y", "x"] }, fixedRankSha256: "a".repeat(64) };
   const program = { files: { "a.mjs": "export default 1" }, resolutions: new Map([["a", "a.mjs"]]) };
   const options = { target: "linear", fieldOrderProfile: training.profile };
   const tool = { compiler: "clang", version: "22" };
@@ -235,6 +301,7 @@ test("only the exact interrupted Linear compile can feed a retry", (t) => {
     { ...original, identity: { ...identity, sources: {} } },
     { ...original, tool: { ...tool, version: "21" } },
     { ...original, training: null },
+    { ...original, training: { ...training, fixedRankSha256: "f".repeat(64) } },
     checkpointInputs({ identity, training }, program, options, "NO🌐", tool),
     checkpointInputs({ identity, training }, program, { target: "linear" }, "OK🌐", tool),
   ])

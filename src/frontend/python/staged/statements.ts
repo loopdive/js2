@@ -9,6 +9,7 @@ import type {
   Statement,
   StatementOf,
 } from "../syntax.js";
+import { finalizeInstances } from "./finalizers.js";
 import { prepareAnnotations, recordAnnotation } from "./deferred.js";
 import { enter, lookupName } from "./dicts.js";
 import { branched } from "./branches.js";
@@ -16,7 +17,7 @@ import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
-import { contained, exceptionOf, runRaise, runTry } from "./exceptions.js";
+import { contained, exceptionOf, runRaise, runTry, whileHandling } from "./exceptions.js";
 import { deliverCallbacks } from "./weak-references.js";
 import { crossedFrame, tracebackOf } from "./tracebacks.js";
 import { Raised } from "./errors.js";
@@ -62,6 +63,9 @@ const CONTROL = {
 } satisfies { readonly [K in Statement["kind"]]?: Run<K, Completion> };
 
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
+  // Only the typed translation makes them (`matches.ts`).
+  block: (_, __, at) => refuse("a block is no statement of Python", at),
+  leave: (_, __, at) => refuse("a block is no statement of Python", at),
   function: (run, scope, at) => {
     define(run, scope, at, () => functionOf(run, scope, at.declaredName ?? at.name, at.parameters, at.body, at));
   },
@@ -126,29 +130,50 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
     run.frames.push(scope);
   }
   try {
+    if (entered && run.trace && typeof scope.running === "object")
+      run.trace(scope, scope.running.callee.definition, "call");
     for (const [index, statement] of statements.entries()) {
       scope.statement = current = statement;
       if (run.operands) run.operands.length = base;
       run.residual.position = run.lineOf(scope, statement);
-      if (run.monitorLine && (index ? statements[index - 1] : previous)?.position.line !== statement.position.line)
-        run.monitorLine(scope, statement);
+      if (
+        (run.monitorLine || run.trace) &&
+        (index ? statements[index - 1] : previous)?.position.line !== statement.position.line
+      ) {
+        run.monitorLine?.(scope, statement);
+        run.trace?.(scope, statement, "line");
+      }
       if (statement.kind in CONTROL) {
         const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
           run,
           scope,
           statement,
         );
-        if (end)
-          return resumed(run, end, "end", () => runStatements(run, scope, statements.slice(index + 1)), statement);
+        if (end) {
+          const result = resumed(
+            run,
+            end,
+            "end",
+            () => runStatements(run, scope, statements.slice(index + 1)),
+            statement,
+          );
+          if (entered && run.trace && typeof result === "object") run.trace(scope, statement, "return", result.value);
+          return result;
+        }
       } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
-      if (run.weakCallbacks?.size) {
+      if (run.finalizers?.size || run.weakCallbacks?.size) {
         if (run.operands) run.operands.length = base;
+        finalizeInstances(run, statement);
         deliverCallbacks(run, statement);
       }
     }
+    if (entered && current) run.trace?.(scope, current, "return");
     return undefined;
   } catch (error) {
-    if (error instanceof Raised && current) crossedFrame(error, scope, current);
+    if (error instanceof Raised && current) {
+      if (crossedFrame(error, scope, current)) run.trace?.(scope, current, "exception", error);
+      if (entered) run.trace?.(scope, current, "return");
+    }
     throw error;
   } finally {
     scope.statement = previous;
@@ -218,6 +243,7 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
   const value = evaluate(run, scope, context);
   const { exit, enter } = contextMethods(run, value, context);
   const entered = run.call(enter, { values: [], keywords: new Map() }, context);
+  const leave = (values: Value[]) => run.call(exit, { values, keywords: new Map() }, context);
   const body = () => {
     if (target) assign(run, scope, target, entered);
     return guarded(run, scope, at, index + 1);
@@ -233,18 +259,12 @@ function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: n
   } catch (error) {
     if (!(error instanceof Raised)) throw error;
     const exception = exceptionOf(run, error);
-    // Builtin failures start with just a name and a message. Reuse the
-    // materialized exception in outer managers, handlers and bare raises.
-    const active = error.value ? error : new Raised(error.exception, error.text, error.at, exception, error.args);
-    run.handled.push(active);
-    try {
+    return whileHandling(run, error, () => {
       const values: Value[] = [exception.type, exception, tracebackOf(run, error, exception, scope)];
-      if (isKnownTrue(run, run.call(exit, { values, keywords: new Map() }, at), at)) return undefined;
-      throw active;
-    } finally {
-      run.handled.pop();
-    }
+      if (isKnownTrue(run, leave(values), at)) return undefined;
+      throw error;
+    });
   }
-  run.call(exit, { values: [NONE, NONE, NONE], keywords: new Map() }, at);
+  leave([NONE, NONE, NONE]);
   return end;
 }
