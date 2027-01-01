@@ -284,10 +284,12 @@ interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "call
   readonly jobs?: number;
   /** Optional plain executable beside the trained result, built from exactly the same inputs. */
   readonly control?: string;
-  /** Keep instrumented LLVM objects across training runs. Never reuse their counters or profile-use output. */
+  /** Keep instrumented LLVM objects across training runs. Never reuse their counters. */
   readonly trainingObjects?: NativeObjectStore;
   /** Plain control units have their own keys even when sharing the same store. */
   readonly controlObjects?: NativeObjectStore;
+  /** Reuse a final LLVM unit only when the freshly merged profile also matches. */
+  readonly profileObjects?: NativeObjectStore;
   /** Final profile-optimized LLVM objects in link order. Paths live until the callback settles. */
   readonly onProfileObjects?: ProfileObjects;
 }
@@ -300,7 +302,7 @@ export async function buildTrainedExecutable(
   main: ProgramMain = COMMAND,
 ) {
   const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
-  const { train, control, trainingObjects, controlObjects, onProfileObjects } = options;
+  const { train, control, trainingObjects, controlObjects, profileObjects, onProfileObjects } = options;
   if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
@@ -320,18 +322,18 @@ export async function buildTrainedExecutable(
     const limit = Math.min(jobs, availableParallelism());
     const link = profileLinker(chosen, flags, build.inputs(), linkFiles, limit);
     const stage = trainingStages(chosen, folder);
-    const names = trainingObjects ? stableProfileNames : [];
-    await link(stage.program, stage.generate, { names, objects: trainingObjects });
+    const names = trainingObjects || profileObjects ? stableProfileNames : [];
+    await link(stage.program, stage.generate, { phase: "generate", names, objects: trainingObjects });
     const use = stage.collect(await train(stage.program, folder));
     let controlMs: number | undefined;
     if (control !== undefined) {
       const start = performance.now();
-      await link(plain, ["-w"], { objects: controlObjects });
+      await link(plain, ["-w"], { phase: "control", objects: controlObjects });
       controlMs = performance.now() - start;
     }
     // Who reads the objects needs machine code in them.
     const last = onProfileObjects ? use : [...use, ...acrossUnits(chosen, limit)];
-    await link(unfinished, last, { names, capture: onProfileObjects });
+    await link(unfinished, last, { phase: "profile-use", names, objects: profileObjects, capture: onProfileObjects });
     if (control !== undefined) renameSync(plain, control);
     renameSync(unfinished, output);
     return { compiler, controlMs };

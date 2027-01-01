@@ -196,14 +196,18 @@ JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fix
 JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-next
 ```
 
-In `build.json`, `native.objects.training` and `native.objects.control`
-count eligible LLVM units (`lookups`) and successful compilations
-(`compiled`) separately. Their difference counts reused units.
+In `build.json`, `native.objects` reports `training`, `control` and
+`profileUse` separately. For each stage, subtract successful compilations
+(`compiled`) from eligible LLVM units (`lookups`) to count reused units.
 Zero lookups means no units were eligible or the store was inactive,
 for example when clang could not be identified. Writes are best effort.
 Start with an empty directory for a cold build and report repeat builds
-separately. Each build links fresh executables, compiles the C driver,
-runs training, merges its own counters and applies that new profile.
+separately.
+
+Every build compiles the C driver, runs training, merges fresh counters
+and links new executables. Reusing a profile-optimized object requires
+the same compiler, flags and LLVM unit, plus byte-identical merged profile
+data (`.profdata`).
 
 ## Retry after an interrupted native build
 

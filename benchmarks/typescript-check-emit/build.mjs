@@ -148,6 +148,7 @@ async function nativePair(bytes, dir, tool, length, parallel) {
       metrics.objects = {};
       options.trainingObjects = countedStore(store, metrics.objects, "training");
       options.controlObjects = countedStore(store, metrics.objects, "control");
+      options.profileObjects = countedStore(store, metrics.objects, "profileUse");
     }
     const pair = await build(bytes, output, { ...options, jobs, control }, main);
     metrics.requestedJobs = jobs;
