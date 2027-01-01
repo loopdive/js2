@@ -251,8 +251,11 @@ const readEmitterMethods = (files: ProgramFiles["files"]): ReadonlySet<string> =
  */
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
+/** The files with code. Data names no module, and the parser takes the loader of a `.json` file for broken JSON. */
 const sourcesOf = (files: ProgramFiles["files"]): readonly ts.SourceFile[] =>
-  Object.entries(files).map(([name, text]) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
+  Object.entries(files)
+    .filter(([name]) => !name.endsWith(".json"))
+    .map(([name, text]) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
 
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
 export function joinNodeModules(program: ProgramFiles, options: NodeImportOptions = {}): ProgramFiles {
@@ -316,7 +319,8 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   // One side effect per realm, not a local const. A write through one spelling must be seen through the other.
   const alias = taken.has("global");
   if (alias) standalone("global", "globalThis.global = globalThis; export {};");
-  const http = compiled ? undefined : uses.get(HTTP);
+  // The lean server waits for connections through the system.
+  const http = isCommand && !compiled ? uses.get(HTTP) : undefined;
   const sources = http ? sourcesOf(program.files) : [];
   if (http && isLeanEnough(http, uses.keys(), sources)) {
     const hasNodesBuffer = taken.get(BUFFER)?.ofGlobalObject.has("Buffer") || !isLeanBufferEnough(uses, sources);

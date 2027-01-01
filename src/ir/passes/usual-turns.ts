@@ -2,15 +2,20 @@
 /**
  * (#9479) Puts a copy of a loop in front of it that only makes turns of the usual kind:
  *
- *     copy: {
- *       if (c, i or j is no int32) break copy; if (!condition) break copy; what is the same in each turn;
- *       turns: for (;;) { if (!condition) break turns; if (!(i in a)) break turns; …; b[j] = …; c, i, j = the next ones }
+ *     done: {
+ *       copy: {
+ *         if (c, i or j is no int32) break copy; if (!condition) break copy; what is the same in each turn;
+ *         turns: for (;;) {
+ *           if (!condition) { what the condition wrote; break done; }
+ *           if (!(i in a)) break turns; …; b[j] = …; c, i, j = the next ones
+ *         }
+ *       }
+ *       the loop as it was
  *     }
- *     the loop as it was
  *
  * `analysis/usual-turns.ts` finds the loops. A test that fails leaves the copy with the slots that the turn began with, as
  * the copy writes them at the end of a turn only. So the loop behind it makes that turn, whatever it is, and all that
- * follow. It makes the last test of the condition too, which may write slots.
+ * follow. It makes the last test of the condition too, unless the copy `finishes` and goes past it.
  *
  * The pass runs in front of `narrowIntegers`, which finds the ranges that the tests leave.
  */
@@ -29,7 +34,9 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { NOTHING, labeledBlock, leave, readSlot, statementIf, writeSlot } from "../core/statements.js";
-import { changeFunction, insertInFront } from "../packed/edits.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { addAround, changeFunction, rewriteInstructions } from "../packed/edits.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
 import { type NewValues, PackedNewValues } from "./new-values.js";
 
@@ -41,11 +48,11 @@ export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunc
   const budget = new CopyBudget();
   return onPacked(fn, (packed) => {
     const added = new PackedNewValues(packed);
-    const copies = new Map<IrInstr, readonly IrInstr[]>();
+    const copies = new Map<IrInstr, TurnCopy>();
     const isCopied = (loop: IrLoop): boolean => {
       const turns = turnsOf(loop);
       if (!turns || !budget.take(turns.size)) return false;
-      copies.set(loop, [new TurnCopy(turns, added, slots, labels.next()).block()]);
+      copies.set(loop, new TurnCopy(turns, added, slots, labels.next()));
       return true;
     };
     /** Outer loops first: what is inside of one that has a copy stays as it is. */
@@ -54,7 +61,11 @@ export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunc
     };
     for (const { instrs } of fn.blocks) visit(instrs);
     if (copies.size === 0) return false;
-    insertInFront(packed, copies);
+    rewriteInstructions(packed, (row, out) => {
+      const copy = copies.get(packed.sources[row]!);
+      if (copy) copy.addWithLoop(packed, row, out);
+      else out.add(row);
+    });
     changeFunction(packed, { slots });
     return true;
   });
@@ -91,8 +102,17 @@ class TurnCopy extends LoopCopy {
     this.own = new OwnSlots(slots, "turn", this.fresh, turns.loop);
   }
 
+  /** Adds the copy to `out`, and the loop behind it, which stands at `row`. */
+  addWithLoop(packed: PackedFunction, row: number, out: BufferWriter): void {
+    const { site } = this.turns.loop;
+    const both = this.turns.finishes ? new BufferWriter(packed) : out;
+    both.push(this.block());
+    both.add(row);
+    if (both !== out) out.add(addAround(packed, { ...labeledBlock(this.labels.done, []), site }, both.first));
+  }
+
   /** The copy behind the tests in front of it. Behind one that fails nothing has changed, so nothing is written back. */
-  block(): IrInstr {
+  private block(): IrInstr {
     const { added, inFront, labels, own, turns } = this;
     const before = inFront.instrs;
     const { loop } = turns;
@@ -113,7 +133,11 @@ class TurnCopy extends LoopCopy {
     const body = this.turn();
     const copy: IrInstr = { kind: "while.loop", cond: always, condValue, body, ...NOTHING, site };
     const untilExit = { ...labeledBlock(labels.exit, [copy]), site };
-    return { ...labeledBlock(labels.skip, [...before, untilExit, ...own.handedBack()]), site };
+    if (!turns.finishes) return { ...labeledBlock(labels.skip, [...before, untilExit, ...own.handedBack()]), site };
+    const givenUp = [untilExit, ...own.handedBack(), { ...leave(labels.skip), site }];
+    const untilEnd = { ...labeledBlock(labels.end, givenUp), site };
+    const past = { ...leave(labels.done), site };
+    return { ...labeledBlock(labels.skip, [...before, untilEnd, ...own.handedBack(), past]), site };
   }
 
   /** The integer that the first turn begins with, if `number` in the slot is one. */
@@ -133,26 +157,36 @@ class TurnCopy extends LoopCopy {
     return this.added.number({ kind: "unary", op: "f64.convert_i32_s", rand: word }, user, out);
   }
 
-  /** One turn: its slots are written at the end, where no test can fail any more. */
+  /**
+   * One turn: its slots are written at the end, where no test can fail any more. The steady steps of the condition stand
+   * in front of the copy after both questions, and a later pass takes the second ones away.
+   */
   private turn(): IrInstr[] {
-    this.askCondition(this.inFront);
-    this.held.clear();
-    this.behindTests.instrs.length = 0;
-    const turn: Place = { instrs: [], wayOut: this.labels.exit };
-    this.askCondition(turn);
-    this.copy(this.turns.body, turn);
-    const out = [...turn.instrs, ...this.behindTests.instrs];
-    for (const slot of this.turns.kept.keys()) {
-      const value = this.held.get(slot);
-      if (value !== undefined) out.push({ ...writeSlot(this.own.of(slot), value), site: this.turns.loop.site });
-    }
-    return out;
+    const { behindTests, held, inFront, labels, turns } = this;
+    const { loop } = turns;
+    this.copy(loop.cond, inFront);
+    this.leaveUnless(this.valueOf(loop.condValue), true, loop, inFront);
+    held.clear();
+    behindTests.instrs.length = 0;
+    const turn: Place = { instrs: [], wayOut: labels.exit };
+    this.copy(loop.cond, turn);
+    const goesOn = this.valueOf(loop.condValue);
+    const { site } = loop;
+    if (turns.finishes)
+      turn.instrs.push({ ...statementIf(goesOn, [], [...this.heldWrites(), { ...leave(labels.end), site }]), site });
+    else this.leaveUnless(goesOn, true, loop, turn);
+    this.copy(turns.body, turn);
+    return [...turn.instrs, ...behindTests.instrs, ...this.heldWrites()];
   }
 
-  /** Its steady steps stand in front of the copy after both questions, and a later pass takes the second ones away. */
-  private askCondition(place: Place): void {
-    this.copy(this.turns.loop.cond, place);
-    this.leaveUnless(this.valueOf(this.turns.loop.condValue), true, this.turns.loop, place);
+  /** Writes to the slots of the copy what the turn has written up to here. */
+  private heldWrites(): IrInstr[] {
+    const { held, own, turns } = this;
+    const { site } = turns.loop;
+    return [...turns.kept.keys()].flatMap((slot) => {
+      const value = held.get(slot);
+      return value === undefined ? [] : [{ ...writeSlot(own.of(slot), value), site }];
+    });
   }
 
   private copy(buffer: readonly IrInstr[], place: Place): void {

@@ -15,6 +15,9 @@ language_feature: node-builtins
 goal: node-compatibility
 sprint: current
 related: [9351, 10057, 10768]
+# The merge puts back the root certificates that main had lost: three lines of the generated file.
+loc-budget-allow:
+  - src/node-library/generated/node-files.ts
 layer-budget-allow-built-ins:
   count: 123
   reason: "2027-01-01: pipeTo and pipeThrough of the Streams Standard, which js2's own ReadableStream lacked; nothing else in the library does the same."
@@ -36,6 +39,8 @@ those of Node's `stream/web`, so `Readable.toWeb(…) instanceof ReadableStream`
   Node's library costs about a minute of compile time. Then js2's own classes stay.
 - `src/node-library/node-console.ts`: a program that hands its console on as `{ console }` and reads what js2's own lacks
   through it (`keep.console.profile`) gets Node's too. webpack's bundles do so. Under another name only calls count.
+- `scripts/build-node-library.mts` refuses an old checkout of Node. One had dropped the root certificates of `node:tls` from
+  the shipped library on main (#10776); they are back.
 - `src/node-library/needed-globals.ts`: the frame that this choice and the one of the console share, and
   `allGlobalReads` in `global-reads.ts`, which both now ask for the reads of a global.
 - `src/node-library/module-names.ts`: the name in `export { T as TransformStream }` or `import { TransformStream as T }`

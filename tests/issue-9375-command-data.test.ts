@@ -3,13 +3,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { withCustomSection } from "../src/emit/wasm-sections.js";
 import { nativeSources } from "../src/native/build-executable.js";
 import { commandInputs } from "../src/native/command-data.js";
 import { dataConstant } from "../src/native/llvm-definitions.js";
-import * as commands from "../src/native/command-modules.js";
 import { nativeObjects } from "../src/native/object-store.js";
+import { splitNativeBuilds } from "./helpers/split-native-program.js";
 import { assemble } from "./native-helpers.js";
 
 const system = "x86_64-unknown-linux-gnu";
@@ -63,11 +63,7 @@ it("keeps the active memory index and the distinction between active and passive
 });
 
 it.each(["separate", "embedded"])("keeps updated data in link order with %s payloads", async (layout) => {
-  const split = commands.commandModules;
-  const forceSplit =
-    layout === "embedded"
-      ? vi.spyOn(commands, "commandModules").mockImplementation((module) => split(module, 1))
-      : undefined;
+  const forceSplit = layout === "embedded" ? splitNativeBuilds() : undefined;
   const folder = mkdtempSync(join(tmpdir(), "js2-plan-"));
   const files = new Map<string, Uint8Array>();
   const store = {

@@ -2,7 +2,9 @@
 //
 // (#10549) In a budgeted profile build, keep very large functions separate so
 // clang can reuse their object files and train the rest of the program.
-import { commandModules, renderPart } from "./command-modules.js";
+// (#10633) A program with more LLVM text than a JavaScript string holds takes the same units.
+import { constants } from "node:buffer";
+import { NativeBuildError } from "./clang.js";
 import { commandSources } from "./command-sources.js";
 import {
   type LlvmFunction,
@@ -11,7 +13,7 @@ import {
   defineFunction,
   defineVariable,
 } from "./llvm-definitions.js";
-import type { TranslatedModule } from "./module-to-llvm.js";
+import { type TranslatedModule, wholeModule } from "./module-to-llvm.js";
 import { type NativeCallWeight, trainedImports } from "./trained-imports.js";
 import { importedBodies } from "./unit-imports.js";
 
@@ -45,9 +47,11 @@ function imports({ functions, variables }: TranslatedModule, maxBody: number) {
 function programUnits(
   program: TranslatedModule,
   maxBody: number,
-  weights?: readonly NativeCallWeight[],
+  weights: readonly NativeCallWeight[] | undefined,
+  mostText: number,
 ): Record<string, string> {
   const { functions, variables, start, frame } = program;
+  const unit = Math.min(UNIT, mostText);
   const { names, external, small, declarations } = imports(program, maxBody);
   let trained = weights?.length ? trainedImports(weights, small, declarations) : undefined;
   const units: Record<string, string> = {};
@@ -82,7 +86,7 @@ function programUnits(
     referenced.clear();
   }
   function add(name: string, definition: string, body: string) {
-    if (lengthHere + definition.length > UNIT) flush();
+    if (lengthHere + definition.length > unit) flush();
     definitions.push(definition);
     own.add(name);
     lengthHere += definition.length + 1;
@@ -118,15 +122,31 @@ function programUnits(
   return units;
 }
 
+function renderPart(frame: TranslatedModule["frame"], lines: readonly string[]): string {
+  try {
+    return frame(lines);
+  } catch (error) {
+    // The frame also adds helpers selected by the instructions in this part.
+    if (!(error instanceof RangeError) || error.message !== "Invalid string length") throw error;
+    throw new NativeBuildError("an LLVM part with its required helpers exceeds the host string limit");
+  }
+}
+
+/** About how long the definitions are, with linkage, attributes, alignment and punctuation. */
+const textOf = ({ start, variables, functions }: TranslatedModule): number =>
+  start.reduce((n, line) => n + line.length + 1, 0) +
+  variables.reduce((n, v) => n + v.name.length + v.type.length + v.value.length + 64, 0) +
+  functions.reduce((n, f) => n + f.head.length + f.body.length + 40, 0);
+
+/** The LLVM files of `module`. More than `mostText` does not go into one: the frame and its helpers need room too. */
 export function programFiles(
   module: TranslatedModule,
   layout: "whole" | "incremental",
-  maxBody?: number,
+  maxBody = Infinity,
   weights?: readonly NativeCallWeight[],
+  mostText = constants.MAX_STRING_LENGTH / 2,
 ): Record<string, string> {
-  if (maxBody !== undefined && module.functions.some((fn) => fn.body.length > maxBody))
-    return programUnits(module, maxBody, weights);
-  const parts = commandModules(module, undefined, layout);
-  if (!parts.length) return commandSources(module);
-  return Object.fromEntries(parts.map((text, i) => [i ? `program-${i}.ll` : "program.ll", text]));
+  if (module.functions.some((fn) => fn.body.length > maxBody) || textOf(module) > mostText)
+    return programUnits(module, maxBody, weights, mostText);
+  return layout === "whole" ? { "program.ll": wholeModule(module) } : commandSources(module);
 }

@@ -195,7 +195,9 @@ class BridgeSources {
   };
 
   finish(bridgeSpecifier: string, scalarSignatures: HandleBridge["scalarSignatures"]): HandleBridge {
-    const imports = `import { ${this.imported.join(", ")} } from ${JSON.stringify(bridgeSpecifier)};\n`;
+    // TypeScript drops an import of no names, and the program would then not run before this file.
+    const names = this.imported.length > 0 ? `{ ${this.imported.join(", ")} } from ` : "";
+    const imports = `import ${names}${JSON.stringify(bridgeSpecifier)};\n`;
     return { bridge: this.bridge, entry: imports + this.entry, scalarSignatures };
   }
 }

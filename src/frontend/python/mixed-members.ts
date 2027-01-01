@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The members of an `IntEnum`, a `StrEnum` or an `Enum` beside `int` or `str`: instances that are numbers or texts too. */
+import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { textConstant } from "./constants.js";
-import { type InstanceValue, isNotNone, isPresent, present, readField } from "./instances.js";
+import { type InstanceValue, isPresent, mappedInstance, present, readField } from "./instances.js";
 import { boxed, nothing } from "./optionals.js";
 import type { Node } from "./syntax.js";
 import type { ValueType } from "./types.js";
@@ -31,10 +32,6 @@ export function plainOrNone(body: PythonBody, value: PythonValue): PythonValue {
   if (!isMixed(value)) return value;
   if (isPresent(body, value)) return insideOf(body, value);
   const type = body.module.optionalOf(value.type.field("value")!);
-  return body.choose(
-    type,
-    isNotNone(body, value),
-    () => boxed(body, type, insideOf(body, value)).id,
-    () => nothing(body, type).id,
-  );
+  const some = (member: InstanceValue): IrValueId => boxed(body, type, insideOf(body, member)).id;
+  return mappedInstance(body, value, type, some, () => nothing(body, type).id);
 }

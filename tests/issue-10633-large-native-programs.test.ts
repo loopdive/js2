@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, expect, it, vi } from "vitest";
-import * as commands from "../src/native/command-modules.js";
+import { programFiles } from "../src/native/program-units.js";
+import { splitNativeBuilds, splitProgram } from "./helpers/split-native-program.js";
 import { translateModule, wholeModule } from "../src/native/module-to-llvm.js";
 import { assemble, nativeProgram } from "./native-helpers.js";
 
@@ -24,18 +25,18 @@ afterEach(() => {
 
 it("keeps ordinary LLVM commands byte-identical", async () => {
   const module = translateModule(await input(), { names: ["_start"] });
-  expect(commands.commandModules(module)).toEqual([wholeModule(module)]);
+  expect(programFiles(module, "whole")).toEqual({ "program.ll": wholeModule(module) });
 });
 
 it("keeps the C exception alias with its definition and assigns each function once", async () => {
   const module = translateModule(await input(), { names: ["_start"], thrown: "error" });
-  const units = commands.commandModules(module, 1);
-  expect(units.length).toBeGreaterThan(1);
-  expect(units[0]).toContain("@js2_thrown = alias");
-  expect(units[0]).toContain("@thrown = hidden global");
+  const files = Object.values(splitProgram(module));
+  expect(files.length).toBeGreaterThan(1);
+  const aliases = files.filter((text) => text.includes("@js2_thrown = alias"));
+  expect(aliases).toHaveLength(1);
+  expect(aliases[0]).toContain("@thrown = hidden global");
   for (const fn of module.functions) {
-    expect(units.filter((text) => text.includes("define hidden " + fn.head))).toHaveLength(1);
-    expect(units.filter((text) => text.includes("declare hidden " + fn.head))).toHaveLength(units.length - 1);
+    expect(files.filter((text) => text.includes("define hidden " + fn.head))).toHaveLength(1);
   }
 });
 
@@ -43,11 +44,10 @@ it.each([false, true])(
   "links a table, calls, state and data across files with optimization %s",
   { timeout: 60000 },
   async (optimize) => {
-    const split = commands.commandModules;
-    const calls = vi.spyOn(commands, "commandModules").mockImplementation((module) => split(module, 1));
+    const calls = splitNativeBuilds();
     const program = nativeProgram(await input(), { optimize });
     try {
-      expect(calls.mock.results[0]!.value.length).toBeGreaterThan(3);
+      expect(Object.keys(calls.mock.results[0]!.value).length).toBeGreaterThan(3);
       expect(program.run()).toMatchObject({ status: 0, stderr: "" });
     } finally {
       program.remove();
@@ -58,16 +58,12 @@ it.each([false, true])(
 it("reports an indivisible frame without hiding other errors", async () => {
   const module = translateModule(await input(), { names: ["_start"] });
   function build(message: string) {
-    return commands.commandModules(
-      {
-        ...module,
-        frame(lines) {
-          if (lines.length) throw new RangeError(message);
-          return "";
-        },
+    return splitProgram({
+      ...module,
+      frame() {
+        throw new RangeError(message);
       },
-      1,
-    );
+    });
   }
   expect(() => build("Invalid string length")).toThrow("exceeds the host string limit");
   expect(() => build("bad operand")).toThrow("bad operand");

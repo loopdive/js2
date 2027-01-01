@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { clampToLength, localGet, localSet, localTee } from "./emit-idioms.js";
+import { clampToLength, ifEmpty, localGet, localSet, localTee } from "./emit-idioms.js";
 import { find, search } from "./sequence-scans.js";
 import { flatStringParams } from "./string-flat-params.js";
 import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
@@ -34,9 +34,8 @@ export function buildStringIndexOfUnitDefinition(layout: StringSearchLayout, fla
 
 /** UTF-16 search over two native strings and an integer starting position. */
 export function buildStringIndexOfDefinition(
-  layout: StringSearchLayout,
+  layout: StringSearchLayout & Pick<NativeStringLayout, "anyStrTypeIdx">,
   flattenHandle: number,
-  carrierStringType?: number,
 ): NeutralFunction {
   const { nativeStrTypeIdx: flat, nativeStrDataTypeIdx: dataType } = layout;
   const data: ValType = { kind: "ref", typeIdx: dataType };
@@ -58,7 +57,7 @@ export function buildStringIndexOfDefinition(
         { name: "at", type: { kind: "i32" } },
       ],
     },
-    carrierStringType,
+    layout.anyStrTypeIdx,
   );
   const [haystack, needle] = params.sources;
   const { fromIndex, hLen, nLen, last, hData, nData, hOff, nOff, first, at } = params.slots;
@@ -70,7 +69,7 @@ export function buildStringIndexOfDefinition(
     ...flatStringField(needle!, flat, NATIVE_STR_FIELD_LEN),
     localTee(nLen),
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [localGet(fromIndex), { op: "return" }] },
+    ifEmpty<NeutralInstr>([localGet(fromIndex), { op: "return" }]),
     ...flatStringStart(haystack!, flat),
     ...flatStringStart(needle!, flat),
     localGet(nLen),
