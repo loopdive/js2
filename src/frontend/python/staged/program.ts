@@ -38,6 +38,7 @@ import { FileScope } from "./scope.js";
 import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
+import { FrozenImports, rememberLoader } from "./standard/frozen.js";
 import { installSys } from "./standard/sys.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, moduleCode, str, tuple, type Value } from "./values.js";
 
@@ -99,6 +100,7 @@ export function evaluation({
 }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
+  const imports = new FrozenImports();
   const sources = new Map<string, string>();
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
@@ -121,6 +123,8 @@ export function evaluation({
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
     const original = file === ORIGINALS.get(name);
+    // A project file shadowing a bundled library keeps its own location.
+    if (original || !ORIGINALS.has(name)) rememberLoader(module, imports.enabled(name));
     if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
@@ -167,7 +171,7 @@ export function evaluation({
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
-    const file = library ? { name, text: library.modules.get(name)! } : find(name);
+    const file = library ? { name, text: library.modules.get(name)! } : imports.resolve(name, find);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
     if (!own && !definitionOf) {
@@ -195,6 +199,7 @@ export function evaluation({
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(run.modules, name, module);
+    if (name === "_imp" && own === ORIGINALS.get(name)) imports.install(run, module.cells);
     if (name === "types" && library) {
       run.heap.set(module.cells, "CellType", run.intrinsicType("cell"));
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));

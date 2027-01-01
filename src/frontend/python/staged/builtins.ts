@@ -4,6 +4,7 @@ import { descriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
+import { printStream } from "./standard/sys.js";
 import { pythonHash } from "./number-hash.js";
 import { complexAbs } from "./complex-arithmetic.js";
 import { constructComplex } from "./complex.js";
@@ -273,12 +274,12 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
     [0, Infinity],
     (run, args, at, keywords) => {
-      const file = keywords.get("file");
-      if (file && file.kind !== "none") return printTo(run, file, args, at, keywords);
+      const file = printStream(run, keywords.get("file"), at);
+      if (file) return file.kind === "none" ? NONE : printTo(run, file, args, at, keywords);
       const { residual, live } = run;
       const written = args.map((value) => textOf(run, value, at));
       const options = [...keywords].flatMap(([key, value]) => {
-        if (key === "flush" || value.kind === "none") return [];
+        if (key === "file" || key === "flush" || value.kind === "none") return [];
         if ((key !== "sep" && key !== "end") || !isScalar(value))
           return refuse(`print with '${key}' is not supported`, at);
         return [{ name: key, value }];
