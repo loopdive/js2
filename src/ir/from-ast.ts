@@ -14285,8 +14285,8 @@ function tryFoldNullCompare(
 /**
  * #2949 S5.2 — lower equality through the canonical dynamic carrier, for an
  * operand pair `binaryOperandsAdmissible` admitted (at least one operand is
- * dynamic, the other boxes) or (#7354 L0a) `comparisonTakesCarrier` took.
- * Returns `null` for a non-equality operator or an operand of no carrier.
+ * dynamic, the other boxes) or (#7354 L0a) `comparisonTakesCarrier` took. (#10940) The backends look for a literal on
+ * the right. Returns `null` for a non-equality operator or an operand of no carrier.
  */
 function tryLowerDynamicEq(
   expr: ts.BinaryExpression,
@@ -14305,11 +14305,11 @@ function tryLowerDynamicEq(
   if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);
-  const dynL = carrierOperand(lhs, expr.left, host);
-  if (dynL === null) return null;
-  const dynR = carrierOperand(rhs, expr.right, host);
-  if (dynR === null) return null;
-  return cx.builder.emitDynEq(dynL, dynR, { loose, negate });
+  const left = carrierOperand(lhs, expr.left, host);
+  const right = left === null ? null : carrierOperand(rhs, expr.right, host);
+  if (left === null || right === null) return null;
+  const isTurned = ts.isStringLiteralLike(skipOuterExpressions(expr.left));
+  return cx.builder.emitDynEq(isTurned ? right : left, isTurned ? left : right, { loose, negate });
 }
 
 /** The dynamic `+` (`IR_DYN_ADD_FN`) over two carrier operands: the binary `+` and both `+=` arms. */
