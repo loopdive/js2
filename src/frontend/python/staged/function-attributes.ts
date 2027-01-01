@@ -19,6 +19,7 @@ import {
   type Method,
   NONE,
   tuple,
+  docstring,
   str,
   type Value,
 } from "./values.js";
@@ -33,6 +34,8 @@ export function intrinsicType(run: Evaluator, name: string): Builtin {
         return typingConstructor(run, name, { values, keywords }, at);
       if (name === "range_iterator" || name === "longrange_iterator")
         return raise("TypeError", `cannot create '${name}' instances`, at);
+      if (name === "function" && !values.length && !keywords.has("code"))
+        return raise("TypeError", "function() missing required argument 'code' (pos 1)", at);
       if (name === "cell") {
         if (keywords.size || values.length > 1) return raise("TypeError", "cell expected at most 1 argument", at);
         const bindings = new Cells();
@@ -83,13 +86,8 @@ export function ofFunction(run: Evaluator, fn: FunctionObject, name: string, at:
       return fn.properties.get(name) ?? str(fn.name);
     case "__qualname__":
       return fn.properties.get(name) ?? str(fn.qualifiedName);
-    case "__doc__": {
-      const first = fn.body[0];
-      return (
-        fn.properties.get(name) ??
-        (first?.kind === "expression" && first.value.kind === "str" ? str(first.value.value) : NONE)
-      );
-    }
+    case "__doc__":
+      return fn.properties.get(name) ?? docstring(fn.body[0]) ?? NONE;
     default:
       return undefined;
   }

@@ -131,7 +131,6 @@ export class Evaluator {
   }
   /** A metaclass can copy the mapping before forwarding it to type.__new__. */
   buildingClass?: { name: string; statement: ClassDefinition; isLibrary: boolean };
-  evaluating = false;
   readonly identities = new Identities();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
@@ -233,6 +232,7 @@ export class Evaluator {
     const integerBase = scalarClass(this, "int");
     for (const base of [
       enumerateClass(this),
+      scalarClass(this, "float"),
       integerBase,
       booleanClass(this, integerBase),
       complexClass(this),
@@ -338,13 +338,15 @@ export class Evaluator {
   private callFunction(callee: FunctionObject, args: Arguments, at: Node, discard: boolean): Value {
     callee = forCall(callee);
     const { body, scope: outer } = callee;
+    // Argument errors belong to the call site, before the library frame starts.
+    const bindings = bindArguments(callee, args, at);
     return this.within(callee, at, () => {
       const running = {
         callee,
         self: args.values[0],
         discard: discard && !this.tracing && !callee.isAsync && !callee.facts.isGenerator,
       };
-      const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
+      const scope = new Scope(bindings, outer, outer.module, running);
       scope.declare(body);
       if (callee.isAsync || callee.facts.isGenerator)
         return generatorOf(this, scope, callee, (node, step) => this.within(callee, node, step));
@@ -360,15 +362,16 @@ export class Evaluator {
   }
 
   /** Run code of `callee`, which `at` asks for. */
-  private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
+  within<T>(callee: FunctionObject | "eval" | "exec", at: Node, code: () => T): T {
     const { live } = this;
     live?.proceed(at);
     if (this.frames.length >= this.recursionLimit || (live && this.depth >= live.maxDepth)) recursionError(this, at);
-    if (!live && this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
+    if (!live && this.depth === MAX_DEPTH)
+      refuse(`${typeof callee === "string" ? callee : callee.name}() calls itself too often at compile time`, at);
     const { position } = this.residual;
     this.depth++;
     try {
-      return this.inFile(callee.scope.module, at, code);
+      return typeof callee === "string" ? code() : this.inFile(callee.scope.module, at, code);
     } catch (error) {
       if (error instanceof Raised) noteCaller(error, at);
       // JavaScript's own stack can end first.

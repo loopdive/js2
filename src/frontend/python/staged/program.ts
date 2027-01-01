@@ -36,12 +36,23 @@ import { type Accelerator, kernelModule, stagedModule, typedModule } from "./sup
 import { recordBuiltins } from "./python-names.js";
 import { clearTypeDescriptors } from "./slots.js";
 import { FileScope } from "./scope.js";
-import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
+import { defaultSource, OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { FrozenImports, rememberLoader } from "./standard/frozen.js";
 import { installSys } from "./standard/sys.js";
-import { Cells, type Dynamic, type Instance, ModuleObject, moduleCode, str, tuple, type Value } from "./values.js";
+import {
+  Cells,
+  docstring,
+  NONE,
+  type Dynamic,
+  type Instance,
+  ModuleObject,
+  moduleCode,
+  str,
+  tuple,
+  type Value,
+} from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -146,6 +157,7 @@ export function evaluation({
           if (!(error instanceof PythonSyntaxError) || isLibrary || name === "__main__") throw error;
           sourceError(run, error, text, file.name, "exec", at);
         }
+        module.cells.set("__doc__", docstring(body[0]) ?? NONE);
         scope.futureFlags = importedFlags(body);
         scope.code = moduleCode(file.name, scope.futureFlags, "exec", body, text);
         runStatements(run, scope, body);
@@ -155,7 +167,9 @@ export function evaluation({
       run.heap.delete(run.modules, name);
       throw error;
     }
-    return module;
+    // A module may replace itself during execution, e.g. decimal imports _pydecimal.
+    const published = run.modules.get(name);
+    return published?.kind === "module" ? published : module;
   };
 
   const findModule = (name: string, at: Node): ModuleObject | undefined => {
@@ -179,7 +193,7 @@ export function evaluation({
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const file = library ? { name, text: library.modules.get(name)! } : imports.resolve(name, find);
     const definitionOf = file ? undefined : findForeign?.(name);
-    const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
+    const own = file ?? (definitionOf ? undefined : defaultSource(name));
     if (!own && !definitionOf) {
       const intrinsic = intrinsicModules.get(name)?.(run);
       if (intrinsic) {

@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What Python's `object` and `type` do, behind the methods of the program's own classes. */
 import { refuse } from "../diagnostics.js";
+import { methodOfBuiltin } from "./methods.js";
 import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
-import { instanceAttribute } from "./attributes.js";
+import { classAttribute, instanceAttribute } from "./attributes.js";
 import { reprOf } from "./text.js";
 import { reduceObject } from "./reduce.js";
 import { raiseInstance } from "./exceptions.js";
@@ -16,6 +17,7 @@ import { writeSlot } from "./slots.js";
 import { Slot } from "./values.js";
 import { changeDescriptor } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
+import { replaceBases } from "./class-bases.js";
 import {
   type Arguments,
   bool,
@@ -23,6 +25,7 @@ import {
   ClassObject,
   DictObject,
   Instance,
+  int,
   isSet,
   isType,
   ListObject,
@@ -99,6 +102,11 @@ const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplem
 const OF_OBJECT: Methods = {
   __getattribute__: takes(2, (run, [self, attr], at) => {
     const name = nameIn(attr, at);
+    if (self?.kind === "class")
+      return (
+        classAttribute(run, self, name, at) ??
+        raise("AttributeError", "type object '" + self.name + "' has no attribute '" + name + "'", at)
+      );
     if (self?.kind !== "instance") return refuse("object.__getattribute__ requires an instance here", at);
     return (
       instanceAttribute(run, self, name, at) ??
@@ -116,7 +124,22 @@ const OF_OBJECT: Methods = {
       ? newObject(run, type, at)
       : refuse("object.__new__() needs a plain class", at),
   ),
-  __init__: takes([1, Infinity], () => NONE, "**"),
+  __init__: takes(
+    [1, Infinity],
+    (run, [self, ...args], at, keywords) => {
+      if ((!args.length && !keywords.size) || self?.kind !== "instance") return NONE;
+      const init = self.type.find("__init__"),
+        make = self.type.find("__new__");
+      const inherited = !init || init === run.object.find("__init__");
+      if (inherited && make && make !== run.object.find("__new__")) return NONE;
+      return raise(
+        "TypeError",
+        (inherited ? self.type.name : "object") + ".__init__() takes exactly one argument (the instance to initialize)",
+        at,
+      );
+    },
+    "**",
+  ),
   __init_subclass__: takes(
     1,
     (run, [cls], at, keywords) => {
@@ -129,6 +152,7 @@ const OF_OBJECT: Methods = {
   ),
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
     const name = nameIn(attribute, at);
+    if (self?.kind === "class" && name === "__bases__") return replaceBases(run, self, value!, at);
     if (changeSpecial(run, self!, name, value, at)) return NONE;
     const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
@@ -166,6 +190,7 @@ export function resolutionOrder(run: Evaluator, cls: Value, at: Node): Value[] {
 }
 
 const OF_TYPE: Methods = {
+  __getattribute__: OF_OBJECT.__getattribute__!,
   mro: takes(1, (run, [cls], at) => new ListObject(resolutionOrder(run, cls!, at))),
   __call__: takes(
     [0, Infinity],
@@ -219,6 +244,7 @@ export function classWith(
     type.cells.set(name, {
       kind: "builtin",
       name,
+      self: name === "__new__" ? type : undefined,
       call: (args, at) => {
         checkArguments(name, signature, args, at);
         return signature.call(run, args.values, at, args.keywords);
@@ -252,22 +278,37 @@ export function booleanClass(run: Evaluator, integer: ClassObject): ClassObject 
   return base;
 }
 
+/** int.bit_length(x) and x.bit_length() must use the same wide and dynamic implementations. */
+function integerMethod(name: string): Methods[string] {
+  return takes(1, (run, [self], at, keywords) => {
+    const value = self?.kind === "instance" ? self.scalarValue : self;
+    if (value?.kind === "split integer") return refuse(name + " needs a materialized integer", at);
+    const target = value?.kind === "bool" ? int(Number(value.value)) : value;
+    if (!target || typeName(target) !== "int")
+      return raise(
+        "TypeError",
+        "descriptor '" + name + "' for 'int' objects doesn't apply to a '" + typeName(self!) + "' object",
+        at,
+      );
+    return run.call(methodOfBuiltin(run, target, name)!, { values: [], keywords }, at);
+  });
+}
+
 const INTEGER_METHODS: Methods = {
-  __index__: takes(1, (_, [self], at) =>
-    self?.kind === "instance" && self.scalarValue?.kind === "int"
-      ? self.scalarValue
-      : raise("TypeError", "expected an integer", at),
-  ),
+  __index__: integerMethod("__index__"),
+  bit_length: integerMethod("bit_length"),
+  bit_count: integerMethod("bit_count"),
+  is_integer: integerMethod("is_integer"),
 };
 
-export function scalarClass(run: Evaluator, name: "int" | "str" | "bytes"): ClassObject {
+export function scalarClass(run: Evaluator, name: "int" | "float" | "str" | "bytes"): ClassObject {
   const base = classWith(
     run,
     name,
     {
       ...(name === "int" ? INTEGER_METHODS : {}),
       __new__: takes(
-        [1, name === "int" ? 3 : 4],
+        [1, name === "float" ? 2 : name === "int" ? 3 : 4],
         (run, [type, ...values], at, keywords) => {
           if (name === "int" && type === run.builtins.get("bool"))
             return raise("TypeError", "int.__new__(bool) is not safe, use bool.__new__()", at);
