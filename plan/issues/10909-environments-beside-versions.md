@@ -35,8 +35,23 @@ reason were 566, and none of these functions has a version (log of a compile of 
 ## Implementation Plan
 
 - `DerivedUnits` knows the unit that each version was made from (`originOf`), by the role of its provenance.
-- `ClosureUses` keeps the environments of exactly these originals. A called body that no closure names and that is no version still
-  keeps all environments of its layout, as before. One that nothing calls keeps none.
+- `ClosureUses` keeps the environments of exactly these originals. Only versions are
+  called without a closure that names them, so the comparison of layouts goes.
 - `guessParameters` gets the sharing of environments as a function instead of what that needs, so it does not know of versions.
 - Acceptance: a function beside a version of another one with the same captures has no cell and no object; the original of a version
   keeps its environment; answers as before on both backends.
+
+## Result
+
+tsc 5.9.3 as a trained native program, 2027-01-01, both builds in turns on the same box (Linux x64, clang 18, ThinLTO), with and without
+this change, on a tree that also has #10891:
+
+| | before | after |
+|---|---|---|
+| Wasm module | 140.6 MB | 136.0 MB |
+| native program | 180.9 MB | 175.0 MB |
+| 675 files, median of 3 | 1.34 s, 681 MB | 1.29 s, 666 MB |
+| very large types, 2 runs | 15.30 and 15.46 s, 2,463 MB | 15.15 and 15.32 s, 2,424 MB |
+
+Output and status are the same as from Node on the two projects that were compared. The gain in time is small: what
+`checkTypeRelatedTo` makes for each call is mostly the captures of its inner functions, not their cells.
