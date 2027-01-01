@@ -26,11 +26,14 @@ export function storeBody<F extends FunctionHead>(fn: F, make: () => Instr[]): F
 
 export const isStored = (fn: FunctionHead): boolean => makers.has(fn);
 
-/** The body of `fn` for one look. Of a stored body the caller gets objects of its own, and it stays stored. */
+/** The body of `fn` for one look, to read only. A stored body stays stored: each look makes other instructions of it. */
 export const lookAtBody = <I extends LoweredInstr>(fn: WasmFunction<I>): I[] =>
   (makers.get(fn)?.() as I[] | undefined) ?? fn.body;
 
-/** Has `change` write to the body of `fn`: now, or to each that is made of a stored one. */
+/**
+ * Has `change` write to the body of `fn`: now, or to each that is made of a stored one. Equal parts of stored bodies, such
+ * as block types, are one object in every look and function, so `change` is one that can be made again and to all.
+ */
 export function changeBody(fn: WasmFunction, change: (body: Instr[]) => void): void {
   const make = makers.get(fn);
   if (!make) {

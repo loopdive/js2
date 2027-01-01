@@ -1286,7 +1286,7 @@ interface FinalizationObservation {
   readonly plan: PhysicalSetupPlan;
   readonly original: readonly DataObservation[];
   readonly output: readonly DataObservation[];
-  readonly widening: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>;
+  readonly widening?: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>;
 }
 const finalizations = new WeakMap<PreparedPresentationFinalization, FinalizationObservation>();
 /** A finite data copy preserves graph identity and property descriptors, never invokes accessors. */
@@ -1417,7 +1417,7 @@ export function beginPreparedPresentationFinalization(
     plan,
     original,
     output,
-    widening: output.length > 0 ? wideningSlots(outputModule) : new Map(),
+    widening: output.length > 0 ? wideningSlots(outputModule) : undefined,
   });
   return token;
 }
@@ -1435,16 +1435,15 @@ export function completePreparedPresentationFinalization(
   const isObserved = observedWideningMembership(observation.original, observation.output, observation.widening);
   const replacements = new Set<object>();
   for (const row of observation.output)
-    verifyDataObservation(row, observation.widening.get(row.value), isObserved, replacements);
+    verifyDataObservation(row, observation.widening?.get(row.value), isObserved, replacements);
   if (emittedPhysicalSetupPlan(observation.presentation.emission) !== observation.plan)
     finalizationFailure("original-changed");
   return Object.freeze({
     kind: "prepared-presentation-finalization",
     phase: "after-reference-widening",
-    widenedSlots:
-      observation.output.length > 0
-        ? [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0)
-        : "unchecked",
+    widenedSlots: observation.widening
+      ? [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0)
+      : "unchecked",
     originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
   });
 }

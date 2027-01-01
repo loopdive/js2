@@ -36,7 +36,7 @@ import {
 import { countingPlaces } from "./counting-places.js";
 import { frameSizes } from "./frame-size.js";
 import { StoredBodies } from "./stored-bodies.js";
-import { headOf, lookAtBody } from "./stored-body.js";
+import { headOf, isStored, lookAtBody } from "./stored-body.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { importCount, physicalFunctionType } from "./validate-module.js";
@@ -85,7 +85,7 @@ export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(
     const depth: Depth = { level, deeper: imports + program.functions.length, isGuard, bytesAt };
     const parameters = physicalFunctionType(program, fn.typeIdx);
     const counted = new CountedFunction(fn, parameters, depth).withDepth(entries.get(index));
-    stored.add(counted);
+    if (isStored(fn)) stored.add(counted);
     return counted;
   });
   const deeper: WasmFunction<NeutralInstr> = {
