@@ -1,0 +1,80 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#10768) Node's `console` as a module and for a program that names what js2's own lacks, and the other public modules. */
+import { describe, expect, it } from "vitest";
+import { joinNodeModules } from "../src/node-library/module-files.js";
+import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
+
+const CONSOLE = `
+import { Console } from "node:console";
+import { Writable } from "node:stream";
+console.log("plain", { a: 1 });
+console.table([{ a: 1, b: "x" }]);
+console.table([[1, 2]], ["0"]);
+console.group("G");
+console.log("in\\ntwo");
+console.warn("w");
+console.groupEnd();
+console.log("%s:%d %o", "a", 1, [2]);
+console.count(), console.count("x"), console.countReset(), console.count();
+console.dir({ a: { b: 1 } }, { depth: 0 });
+console.assert(1 === 2, "is %s", "wrong");
+console.timeLog("none");
+if (console.timeStamp) console.timeStamp();
+console.log(console.log.name, Object.prototype.toString.call(console), globalThis.console === console);
+const { log } = console;
+log("free", console instanceof Console);
+let written = "";
+const stdout = new Writable({ write: (chunk, encoding, done) => { written += chunk; done(); } });
+const own = new Console({ stdout, inspectOptions: { depth: 0 } });
+own.group("g"), own.log({ a: { b: 1 } }), own.groupEnd(), own.error("bad");
+console.log(JSON.stringify(written));
+`;
+
+const OTHERS = `
+import { ReadableStream } from "node:stream/web";
+import Readable from "_stream_readable";
+console.log(typeof Readable.from);
+for await (const part of new ReadableStream({ start(it) { it.enqueue("a"); it.close(); } })) console.log(part);
+console.log(/^\\d+$/.test(process.versions.modules), /^\\d+\\.\\d+/.test(process.versions.v8));
+`;
+
+const withoutId = (errors: string): string => errors.replace(/\(node:\d+\)/g, "(node)");
+
+it("prints with Node's console what Node prints", { timeout: 600_000 }, async () => {
+  const { wasi, node } = await runOnWasiAndNode(CONSOLE);
+  expect(wasi.lines).toEqual(node.lines);
+  expect(withoutId(wasi.errors)).toBe(withoutId(node.errors));
+});
+
+it("prints with the other modules what Node prints", { timeout: 600_000 }, async () => {
+  const { wasi, node } = await runOnWasiAndNode(OTHERS);
+  expect(wasi.lines).toEqual(node.lines);
+  // Node 25 itself warns of the older names.
+  expect(wasi.errors).toBe("");
+});
+
+describe("the choice of the console", () => {
+  const isNodes = (text: string, name = "a.ts"): boolean =>
+    LIBRARY_FILE in
+    joinNodeModules({ files: { [name]: text, "b.js": "console.log(1);" } }, { provided: () => undefined }).files;
+
+  it.each([
+    "console.table([]);",
+    "globalThis.console.table([]);",
+    "const { console: c } = globalThis; c.table([]);",
+    "const { log, time } = console;",
+    "export const profile = console.profile && ((name) => console.profile(name));",
+    "const c = console; c.group();",
+    "class Logger { out = console; open() { this.out.group(); } }",
+    'import { Console } from "node:console";',
+  ])("is Node's for %s", (text) => expect(isNodes(text)).toBe(true));
+
+  it.each([
+    "console.error(1); const all = console;",
+    "const console = { table() {} }; console.table();",
+    "console = { table() {} }; console.table();",
+    "typeof console; console.log(new Map().clear()); console.toString();",
+    'import type { Console } from "node:console"; console.log(1);',
+  ])("is js2's own for %s", (text) => expect(isNodes(text)).toBe(false));
+});

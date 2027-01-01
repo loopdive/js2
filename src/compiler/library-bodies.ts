@@ -14,6 +14,7 @@ import type { ValType } from "../wasm/model/instructions.js";
 import { type MoveNeutralIndex, movedInstruction, movedValueType } from "../wasm/model/moved-indices.js";
 import { PackedCode } from "../wasm/physical/packed-code.js";
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
+import type { LinkerLibrary } from "./linker-library.js";
 import type { neutralProgram } from "../wasm/physical/neutral-program.js";
 
 export type NeutralProgram = ReturnType<typeof neutralProgram<WasmModule>>;
@@ -27,12 +28,12 @@ interface StoredBodies {
   readonly globals: readonly Stored[][];
 }
 
-const withOddNumbers = (_key: string, value: unknown): unknown => {
+export const withOddNumbers = (_key: string, value: unknown): unknown => {
   if (typeof value === "bigint") return { bigint: String(value) };
   if (Object.is(value, -0)) return { number: "-0" };
   return typeof value === "number" && !Number.isFinite(value) ? { number: String(value) } : value;
 };
-const readOddNumbers = (_key: string, value: { bigint?: string; number?: string } | null): unknown => {
+export const readOddNumbers = (_key: string, value: { bigint?: string; number?: string } | null): unknown => {
   if (typeof value?.bigint === "string") return BigInt(value.bigint);
   return typeof value?.number === "string" ? Number(value.number) : value;
 };
@@ -94,10 +95,15 @@ export class LibraryBodies {
   #restored: RestoredBodies | undefined;
   #packed: PackedCode | undefined;
   /** What the linear backend made of them for the last program. */
-  readonly kept = new KeptLibrary();
+  readonly kept: KeptLibrary;
 
-  /** `text`: what a library keeps of them in its file. */
-  constructor(readonly text: string) {}
+  /** `text`: what a library keeps of them in its file. `linker`: for a program that the linker adds the library to. */
+  constructor(
+    readonly text: string,
+    readonly linker?: LinkerLibrary,
+  ) {
+    this.kept = new KeptLibrary(linker?.stored);
+  }
 
   static of(library: NeutralProgram): LibraryBodies {
     return new LibraryBodies(storeBodies(library));

@@ -113,6 +113,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   fieldOrderProfile: "forwarded",
   regExpLink: "forwarded",
   libraryLink: "forwarded",
+  linksLibrary: "read",
   packageLink: "read",
   experimentalCompactRecordParentCache: "forwarded",
 
