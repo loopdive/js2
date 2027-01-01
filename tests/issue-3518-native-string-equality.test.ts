@@ -19,26 +19,26 @@ import {
   requireNativeStringEqualityReservations,
   nativeStringEqualityReservationInventory,
 } from "../src/backend/wasmgc/resources/native-string-equality.js";
-import { buildStringEqualityDefinition } from "../src/runtime/wasmgc/values/string-equality-body.js";
+import { buildStringEqualityFront } from "../src/runtime/wasmgc/values/string-equality-body.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { nativeStringLiteralHash } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 const rows = [
-  { name: "identity-flat", a: "ab", b: "ab", expected: 1, eager: 0, lazy: 0 },
-  { name: "identity-rope", a: "rope", b: "rope", expected: 1, eager: 2, lazy: 0 },
-  { name: "unequal-length", a: "rope", b: "a", expected: 0, eager: 1, lazy: 0 },
-  { name: "unequal-nonzero-hashes", a: "ab", b: "ac", expected: 0, eager: 0, lazy: 0 },
-  { name: "valid-hash-collision", a: "1fuolpc", b: "0egfk4u", expected: 0, eager: 0, lazy: 0 },
-  { name: "shifted-slice", a: "slice", b: "ab", expected: 1, eager: 0, lazy: 0 },
-  { name: "rope-versus-flat", a: "rope", b: "ab", expected: 1, eager: 1, lazy: 1 },
-  { name: "utf8-versus-utf16", a: "utf8", b: "😀", expected: 1, eager: 1, lazy: 1 },
-  { name: "surrogate-pair", a: "flat:😀", b: "😀", expected: 1, eager: 0, lazy: 0 },
-  { name: "lone-surrogate-equal", a: "flat:\ud800", b: "\ud800", expected: 1, eager: 0, lazy: 0 },
-  { name: "zero-hash-equal", a: "zero:ab", b: "ab", expected: 1, eager: 0, lazy: 0 },
-  { name: "zero-hash-different", a: "zero:ab", b: "ac", expected: 0, eager: 0, lazy: 0 },
-  { name: "lone-surrogate", a: "\ud800", b: "\ud801", expected: 0, eager: 0, lazy: 0 },
+  { name: "identity-flat", a: "ab", b: "ab", expected: 1, flattens: 0 },
+  { name: "identity-rope", a: "rope", b: "rope", expected: 1, flattens: 0 },
+  { name: "unequal-length", a: "rope", b: "a", expected: 0, flattens: 0 },
+  { name: "unequal-nonzero-hashes", a: "ab", b: "ac", expected: 0, flattens: 0 },
+  { name: "valid-hash-collision", a: "1fuolpc", b: "0egfk4u", expected: 0, flattens: 0 },
+  { name: "shifted-slice", a: "slice", b: "ab", expected: 1, flattens: 0 },
+  { name: "rope-versus-flat", a: "rope", b: "ab", expected: 1, flattens: 1 },
+  { name: "utf8-versus-utf16", a: "utf8", b: "😀", expected: 1, flattens: 1 },
+  { name: "surrogate-pair", a: "flat:😀", b: "😀", expected: 1, flattens: 0 },
+  { name: "lone-surrogate-equal", a: "flat:\ud800", b: "\ud800", expected: 1, flattens: 0 },
+  { name: "zero-hash-equal", a: "zero:ab", b: "ab", expected: 1, flattens: 0 },
+  { name: "zero-hash-different", a: "zero:ab", b: "ac", expected: 0, flattens: 0 },
+  { name: "lone-surrogate", a: "\ud800", b: "\ud801", expected: 0, flattens: 0 },
 ] as const;
-function reserve(lazy: boolean) {
+function reserve() {
   const module = createEmptyModule();
   const tx = new PhysicalModuleReservations(module);
   const strings = reserveNativeStringLiteralResources(tx, {
@@ -53,11 +53,11 @@ function reserve(lazy: boolean) {
     ],
   });
   const flatten = reserveNativeStringFlattenResources(tx, "equality:flatten", strings);
-  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten, lazy);
+  const equality = reserveNativeStringEqualityResources(tx, "equality", flatten);
   return { module, tx, strings, flatten, equality };
 }
-function build(lazy: boolean) {
-  const s = reserve(lazy);
+function build() {
+  const s = reserve();
   const { module, tx, strings, flatten, equality } = s;
   const layout = strings.layout;
   const rope = tx.reserveGlobal("equality:rope", "rope", { kind: "ref", typeIdx: layout.consStrTypeIdx }, false);
@@ -148,39 +148,38 @@ function instantiate(module: ReturnType<typeof createEmptyModule>) {
   expect(WebAssembly.Module.imports(binary)).toEqual([]);
   return new WebAssembly.Instance(binary, {}).exports;
 }
-for (const lazy of [false, true])
-  describe(`issued native equality lazy=${lazy}`, () => {
-    it.each(rows)("$name uses actual string and flatten resources", (row) => {
-      const s = build(lazy);
-      const actual = instantiate(s.module);
-      expect((actual[row.name] as Function)()).toBe(row.expected);
-      // Test-only clone: never presented as an authenticated owner-completed module.
-      const observed = structuredClone(s.module);
-      const counter = observed.globals.length;
-      observed.globals.push({
-        name: "observed-flatten-calls",
-        type: { kind: "i32" },
-        mutable: true,
-        init: [{ op: "i32.const", value: 0 }],
-      });
-      observed.exports.push({ name: "flattenCalls", desc: { kind: "global", index: counter } });
-      const body = observed.functions[s.tx.physicalIndex(s.flatten.flatten)]!.body;
-      observed.functions[s.tx.physicalIndex(s.flatten.flatten)]!.body = [
-        { op: "global.get", index: counter },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "global.set", index: counter },
-        ...body,
-      ];
-      const traced = instantiate(observed);
-      expect((traced[row.name] as Function)()).toBe(row.expected);
-      expect((traced.flattenCalls as WebAssembly.Global).value).toBe(lazy ? row.lazy : row.eager);
+describe("issued native equality", () => {
+  it.each(rows)("$name uses actual string and flatten resources", (row) => {
+    const s = build();
+    const actual = instantiate(s.module);
+    expect((actual[row.name] as Function)()).toBe(row.expected);
+    // Test-only clone: never presented as an authenticated owner-completed module.
+    const observed = structuredClone(s.module);
+    const counter = observed.globals.length;
+    observed.globals.push({
+      name: "observed-flatten-calls",
+      type: { kind: "i32" },
+      mutable: true,
+      init: [{ op: "i32.const", value: 0 }],
     });
-    it("real flatten memoizes the rope as the same flat identity", () => {
-      const s = build(lazy);
-      expect((instantiate(s.module).memo as Function)()).toBe(1);
-    });
+    observed.exports.push({ name: "flattenCalls", desc: { kind: "global", index: counter } });
+    const body = observed.functions[s.tx.physicalIndex(s.flatten.flatten)]!.body;
+    observed.functions[s.tx.physicalIndex(s.flatten.flatten)]!.body = [
+      { op: "global.get", index: counter },
+      { op: "i32.const", value: 1 },
+      { op: "i32.add" },
+      { op: "global.set", index: counter },
+      ...body,
+    ];
+    const traced = instantiate(observed);
+    expect((traced[row.name] as Function)()).toBe(row.expected);
+    expect((traced.flattenCalls as WebAssembly.Global).value).toBe(row.flattens);
   });
+  it("real flatten memoizes the rope as the same flat identity", () => {
+    const s = build();
+    expect((instantiate(s.module).memo as Function)()).toBe(1);
+  });
+});
 it("collision fixture uses valid nonzero equal hashes of different same-length strings", () => {
   expect("1fuolpc").not.toBe("0egfk4u");
   expect("1fuolpc".length).toBe("0egfk4u".length);
@@ -188,15 +187,15 @@ it("collision fixture uses valid nonzero equal hashes of different same-length s
   expect(nativeStringLiteralHash("1fuolpc")).not.toBe(0);
 });
 it("rejects forged/cross-ledger owners after a genuine positive", () => {
-  const s = build(true);
+  const s = build();
   expect(requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toBe(s.equality);
   expect(() => requireCompletedNativeStringEquality(s.tx, { ...s.equality }, s.strings)).toThrow(/forged/);
-  const other = build(true);
+  const other = build();
   expect(() => requireCompletedNativeStringEquality(other.tx, s.equality, other.strings)).toThrow(/foreign/);
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, other.strings)).toThrow(/foreign/);
 });
 it("rejects missing dependencies and duplicate canonical fill", () => {
-  const s = reserve(false);
+  const s = reserve();
   s.tx.freezeReservations();
   expect(() => fillNativeStringEqualityResources(s.tx, s.equality)).toThrow();
   fillNativeStringLiteralResources(s.tx, s.strings);
@@ -204,36 +203,36 @@ it("rejects missing dependencies and duplicate canonical fill", () => {
   fillNativeStringEqualityResources(s.tx, s.equality);
   expect(() => fillNativeStringEqualityResources(s.tx, s.equality)).toThrow(/duplicate/);
 });
-it.each(["body", "layout"])("rejects actual %s mutation after genuine completion", (kind) => {
-  const s = build(true);
+it.each(["equals", "rest", "layout"] as const)("rejects actual %s mutation after genuine completion", (kind) => {
+  const s = build();
   requireCompletedNativeStringEquality(s.tx, s.equality, s.strings);
-  if (kind === "body") s.equality.equals.object.body.push({ op: "nop" });
+  if (kind !== "layout") s.equality[kind].object.body.push({ op: "nop" });
   else s.module.types[s.strings.layout.nativeStrTypeIdx]!.name = "altered";
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow();
 });
 
 it("authenticates reservation inventory before freeze without claiming completion", () => {
-  const s = reserve(true);
+  const s = reserve();
   expect(requireNativeStringEqualityReservations(s.tx, s.equality, s.strings)).toBe(s.equality);
   const inventory = nativeStringEqualityReservationInventory(s.tx, s.equality);
   expect(inventory.key).toBe("equality");
-  expect(inventory.equals).toBe(s.equality.equals);
+  expect(inventory.functions).toEqual([s.equality.equals, s.equality.rest]);
   expect(Object.isFrozen(inventory.recipe)).toBe(true);
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow(/missing canonical/);
 });
 it("rejects external prefill even when its body has the canonical shape", () => {
-  const s = reserve(true);
+  const s = reserve();
   s.tx.freezeReservations();
   fillNativeStringLiteralResources(s.tx, s.strings);
   fillNativeStringFlattenResources(s.tx, s.flatten);
-  s.tx.fillFunction(s.equality.equals, buildStringEqualityDefinition(s.strings.layout, s.flatten.flatten.handle, true));
+  s.tx.fillFunction(s.equality.equals, buildStringEqualityFront(s.equality.rest.handle));
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow(/missing canonical/);
   expect(() => fillNativeStringEqualityResources(s.tx, s.equality)).toThrow(/duplicate/);
   expect(s.tx.state).toBe("failed");
   expect(() => requireCompletedNativeStringEquality(s.tx, s.equality, s.strings)).toThrow();
 });
 it.each(["flatten", "copyTree", "utf8Decoder"] as const)("rejects mutated actual %s dependency", (name) => {
-  const s = build(true);
+  const s = build();
   requireCompletedNativeStringEquality(s.tx, s.equality, s.strings);
   const dependency = s.flatten[name];
   expect(dependency).not.toBeNull();
