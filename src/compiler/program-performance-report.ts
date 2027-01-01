@@ -9,7 +9,7 @@ import { type ProvenOperation, provenOperations } from "../ir/text/type-proofs.j
 import { costOf, performanceReport, type PerformanceReport, type WasmFunction } from "../ir/text/performance-report.js";
 import { type SourceFunction, sourceFunctions } from "../ir/text/slow-spots.js";
 import type { SourcePlace } from "../ir/text/source-place.js";
-import type { AnnotatedProgram } from "../ir/text/source-units.js";
+import { type AnnotatedProgram, programFunctions } from "../ir/text/source-units.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { type UnknownsOfSources, type UnknownsOfWork, unknownsOfWork, unknownsReport } from "./program-unknowns.js";
 import { asWritten } from "./source-places.js";
@@ -35,7 +35,6 @@ export function reportedProgram(
   const { sourceFiles: sources } = input;
   const own = sources.filter(({ fileName }) => !isNodeLibraryFile(normalizeMultiFileName(fileName)));
   const keys = new Map(own.map((source) => [source.fileName, operationKeys(source)]));
-  const units = new Set(program.inventory.allUnits.map(({ id }) => id));
   const functions = sourceFunctions(program, new Map(own.map(({ fileName, text }) => [fileName, text])));
   return {
     functions,
@@ -43,7 +42,7 @@ export function reportedProgram(
     operations: provenOperations(
       program.ir.functions,
       (file, key) => keys.get(file)?.has(key) === true,
-      (unit) => units.has(unit),
+      programFunctions(program),
     ),
   };
 }

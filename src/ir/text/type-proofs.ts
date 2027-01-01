@@ -2,7 +2,9 @@
 //
 // (#9513) What the compiler knew of the types that each operation of the source works on, read off the final IR.
 
+import { fillsCache } from "../core/node-questions.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrSiteId, type IrValueId } from "../core/nodes.js";
+import { failingCode } from "../passes/failing-code.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { type TypeWork, typeWorkOf } from "./type-work.js";
 
@@ -39,6 +41,13 @@ interface Part {
 }
 type PartByPlace = Map<string, Part>;
 
+/** What code does for each operation: as a rule, and in the arms of a condition that throw or fill a cache. */
+interface Code {
+  readonly usual: PartByPlace;
+  readonly rare: PartByPlace;
+}
+const noCode = (): Code => ({ usual: new Map(), rare: new Map() });
+
 /**
  * An optimization can split `if (c) fast else general` into two with the same condition, so the two sides are matched
  * by it. Of several copies and parts of an operation, the worst counts.
@@ -49,46 +58,65 @@ function proofOf({ isGeneral, general, direct, asks }: Part): TypeProof {
 }
 
 /**
- * `isOperation` says which places of the source count, `isSource` which functions are the program's own. An operation
- * that an optimization removed is not in the answer.
+ * `isOperation` says which places of the source count, `own` has the program's own functions. An operation that an
+ * optimization removed is not in the answer.
+ *
+ * An arm that throws, or that makes what a global keeps from then on, is no slower way of an operation: it counts only for
+ * one that no other code does.
  */
 export function provenOperations(
   functions: readonly IrFunction[],
   isOperation: (file: string, key: string) => boolean,
-  isSource: (unitId: IrUnitId) => boolean,
+  own: ReadonlySet<IrUnitId>,
 ): ProvenOperation[] {
-  const callsSource = (instr: IrInstr): boolean =>
-    instr.kind === "call" && instr.target.binding.kind === "unit" && isSource(instr.target.binding.unitId);
-
-  const visit = (instrs: readonly IrInstr[], parts: PartByPlace): PartByPlace => {
-    for (const instr of instrs) {
-      const { site } = instr;
-      if (site?.end !== undefined && site.file !== undefined) {
-        const key = operationKey(site);
-        if (isOperation(site.file, key))
-          addWork(partAt(parts, `${site.file}:${key}`, site), typeWorkOf(instr, callsSource));
-      }
-      if (instr.kind === "if" || instr.kind === "if.stmt")
-        addArms(instr.cond, [visit(instr.then, new Map()), visit(instr.else, new Map())], parts);
-      else forEachNestedBuffer(instr, (body) => void visit(body, parts));
-    }
-    return parts;
-  };
-
-  const all: PartByPlace = new Map();
-  for (const { blocks } of functions) {
+  const all = noCode();
+  for (const fn of functions) {
     // The conditions of one function mean nothing in another.
-    const own: PartByPlace = new Map();
-    for (const { instrs } of blocks) visit(instrs, own);
-    for (const [place, part] of own) settleInto(partAt(all, place, part.site), part);
+    const { usual, rare } = codeOf(fn, isOperation, own);
+    settleAll(all.usual, usual);
+    settleAll(all.rare, rare);
   }
-  return [...all.values()].map((part) => ({
+  for (const [place, part] of all.rare) {
+    const usual = partAt(all.usual, place, part.site);
+    if (!usual.isDirect) settleInto(usual, part);
+  }
+  return [...all.usual.values()].map((part) => ({
     file: part.site.file!,
     line: part.site.line!,
     column: part.site.column! + 1,
     end: part.site.end!,
     proof: proofOf(part),
   }));
+}
+
+function codeOf(fn: IrFunction, isOperation: (file: string, key: string) => boolean, own: ReadonlySet<IrUnitId>): Code {
+  const callsOwn = (instr: IrInstr): boolean =>
+    instr.kind === "call" && instr.target.binding.kind === "unit" && own.has(instr.target.binding.unitId);
+  const failing = failingCode(fn);
+  const code = noCode();
+
+  const visit = (instrs: readonly IrInstr[], parts: PartByPlace, isRare: boolean): PartByPlace => {
+    for (const instr of instrs) {
+      const { site } = instr;
+      if (site?.end !== undefined && site.file !== undefined) {
+        const key = operationKey(site);
+        if (isOperation(site.file, key))
+          addWork(partAt(parts, `${site.file}:${key}`, site), typeWorkOf(instr, callsOwn));
+      }
+      if (instr.kind === "if" || instr.kind === "if.stmt") {
+        const arm = (body: readonly IrInstr[]): PartByPlace => {
+          const getsRare = !isRare && (fillsCache(instr) || failing.has(body[0]!));
+          if (!getsRare) return visit(body, new Map(), isRare);
+          visit(body, code.rare, true);
+          return new Map();
+        };
+        addArms(instr.cond, [arm(instr.then), arm(instr.else)], parts);
+      } else forEachNestedBuffer(instr, (body) => void visit(body, parts, isRare));
+    }
+    return parts;
+  };
+  for (const { instrs } of fn.blocks) visit(instrs, code.usual, false);
+  return code;
 }
 
 function partAt(parts: PartByPlace, place: string, site: IrSiteId): Part {
@@ -111,6 +139,11 @@ function settleInto(whole: Part, part: Part): void {
   const proof = proofOf(part);
   whole.isGeneral ||= proof === "dynamic";
   whole.asks ||= proof === "guessed";
+  whole.isDirect ||= part.isDirect;
+}
+
+function settleAll(whole: PartByPlace, parts: PartByPlace): void {
+  for (const [place, part] of parts) settleInto(partAt(whole, place, part.site), part);
 }
 
 function addArms(condition: IrValueId, arms: readonly [PartByPlace, PartByPlace], parts: PartByPlace): void {
@@ -120,7 +153,7 @@ function addArms(condition: IrValueId, arms: readonly [PartByPlace, PartByPlace]
       const beside = other.get(place);
       if (proofOf(part) !== "dynamic") {
         settleInto(whole, part);
-        if (part.isDirect || part.direct.size > 0) whole.direct.add(condition);
+        if (part.isDirect) whole.direct.add(condition);
       } else if (beside && proofOf(beside) === "dynamic") whole.isGeneral = true;
       else whole.general.add(condition);
     }

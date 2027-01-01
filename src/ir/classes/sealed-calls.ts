@@ -26,6 +26,7 @@ import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
 import type { Access } from "../analysis/object-flow/source-index.js";
 import { chainedResults, commonStorage } from "./sealed-results.js";
 import { DYNAMIC, type SealedShapes, type SlotStorage, type StructShape } from "./sealed-shapes.js";
+import type { InPlaceFunction } from "../functions/in-place-callback.js";
 import { fromContent, intoContent, isInstance, unboxed } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
@@ -124,6 +125,11 @@ export interface SealedCallSource {
   readMethod(key: string, receiver: IrValueId): void;
   /** Calls the function object with undefined as `this`. */
   callFunction(callee: IrValueId, args: readonly IrValueId[]): IrValueId;
+  /**
+   * (#10780) What runs the body of the function literal `fn` on dynamic values in place of its call, if it may, and gives
+   * what the caller reads of the answer.
+   */
+  inPlace(fn: ts.Expression): InPlaceFunction | undefined;
   /** Throws what a call of undefined does. */
   throwNotCallable(): IrValueId;
 }
