@@ -16,7 +16,7 @@ import {
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -26,6 +26,8 @@ import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 const FIELD_READ = opNumber("record.get");
 const FIELD_READS = seek(["record.get"]);
 const FIELD_ACCESSES = seek(["record.get", "record.set"]);
+
+type Fn = WasmFunction<NeutralInstr>;
 
 const eqz = { op: "i32.eqz" } as const;
 const miss = { op: "br_if", depth: 0 } as const;
@@ -80,6 +82,15 @@ export const guardExtensible = (d: LiveRecord, owner: number): NeutralInstr[] =>
 export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number): NeutralInstr[] {
   return guardRecord(d, receiver, owner, true);
 }
+
+/** Changes functions of `functions` in place, where the program has them, by their signatures in `types`. */
+export const functionRewriter =
+  (functions: Fn[], types: readonly { readonly definition: TypeDef }[]) =>
+  (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn): void => {
+    if (index === undefined) return;
+    const fn = functions[index]!;
+    functions[index] = change(fn, types[fn.typeIdx]!.definition as FuncTypeDef);
+  };
 
 /** Only reads of the actual property table need an escape. Count, prototype, flags and
  * nextSeq remain up to date, including during reentrant calls from user code. */

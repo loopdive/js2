@@ -6,6 +6,7 @@ import {
   buildJsonMemberName,
   buildJsonMemberValue,
   buildJsonObject,
+  buildJsonPlainPrototype,
   buildJsonPlainText,
   buildJsonQuotedKey,
   buildJsonValue,
@@ -26,7 +27,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { stringLayout } from "./native-builtin-function-requests.js";
-import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
@@ -37,12 +38,15 @@ const I64: ValType = { kind: "i64" };
 export function reserveJsonPlainWriter(
   tx: PhysicalModuleReservations,
   realmKey: string,
-  { kernel, arrays }: NativeSourceObjectDependencies,
+  { kernel, arrays, layouts }: NativeSourceObjectDependencies,
 ) {
   const key = `${realmKey}:json-plain:`;
   const strings = stringLayout(tx, kernel);
   const order = tx.reserveType(`${key}order`, createJsonOrderType());
-  const output = tx.reserveType(`${key}output`, createJsonOutputType(strings.nativeStrDataTypeIdx, order.typeIndex));
+  const output = tx.reserveType(
+    `${key}output`,
+    createJsonOutputType(strings.nativeStrDataTypeIdx, order.typeIndex, layouts.object.typeIndex),
+  );
   const out = nullableRef(output.typeIndex);
   const text: ValType = { kind: "ref", typeIdx: strings.anyStrTypeIdx };
   const name = nullableRef(strings.nativeStrTypeIdx);
@@ -57,6 +61,7 @@ export function reserveJsonPlainWriter(
     string: fn("string", [out, text, I32, I32]),
     value: fn("value", [out, ANYREF, I32], [I32]),
     object: fn("object", [out, ANYREF, I32], [I32]),
+    plainPrototype: fn("plain-prototype", [out, nullableRef(layouts.object.typeIndex)], [I32]),
     close: fn("close", [out, I32], [I32]),
     quotedKey: fn("quoted-key", [ANYREF], [name]),
     memberName: fn("member-name", [out, name, I32], [I32]),
@@ -91,11 +96,7 @@ export function fillJsonPlainWriter(
     objectPrototype: [globalGet(k.objectPrototype)],
     ...(arrays && array
       ? {
-          arrays: {
-            types: arrays.dense.types,
-            prototype: [globalGet(heldPrototype(k.objects, "%Array.prototype%"))],
-            write: array.handle,
-          },
+          arrays: { types: arrays.dense.types, write: array.handle },
         }
       : {}),
     toJsonKey,
@@ -111,6 +112,7 @@ export function fillJsonPlainWriter(
     string: functions.string.handle,
     value: functions.value.handle,
     object: functions.object.handle,
+    plainPrototype: functions.plainPrototype.handle,
   };
   tx.fillFunction(functions.text, buildJsonPlainText(d));
   tx.fillFunction(functions.room, buildJsonRoom(d));
@@ -120,6 +122,7 @@ export function fillJsonPlainWriter(
   tx.fillFunction(functions.string, buildJsonString(d));
   tx.fillFunction(functions.value, buildJsonValue(d));
   tx.fillFunction(functions.object, buildJsonObject(d));
+  tx.fillFunction(functions.plainPrototype, buildJsonPlainPrototype(d));
   tx.fillFunction(functions.close, buildJsonClose(d));
   tx.fillFunction(functions.quotedKey, buildJsonQuotedKey(d));
   tx.fillFunction(functions.memberName, buildJsonMemberName(d));
