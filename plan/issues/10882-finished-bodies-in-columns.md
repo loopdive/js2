@@ -44,6 +44,9 @@ runs out of 11.3 GB in the middle of it.
      what it writes. It knew a `try` by its object, which is another one at each look. `guardedCycles` answers for what a
      `try` runs instead (`leads`), so no table of `try`s is needed.
    - The slots to widen are collected only where the self-checks compare them (`wideningSlots`).
+4. What jsdom needs on top: `copyRealms` reads all bodies with `lookAtBody` (2.6 GB), and a quick standalone build
+   shares the locals of its oversized functions, as a quick WASI build does (issue 10402). One function of jsdom had
+   26,537 locals, for which V8's first compiler took more than 15 GB.
 
 Acceptance: same bytes, no slower, one walk of the alias chain.
 

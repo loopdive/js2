@@ -376,8 +376,8 @@ export function lowerPreparedProgram(
       );
     }
     const shared = share(program);
-    // Closed WASI commands can have the same oversized startup frames as a standalone module.
-    const framed = command || environment === "none" ? compactReferenceFrames(shared, command && !optimizes) : shared;
+    // A quick build has shared no locals yet. V8 keeps the state of all of them for every branch of a function.
+    const framed = command || environment === "none" ? compactReferenceFrames(shared, !optimizes) : shared;
     return lowerToGc(
       overflow !== undefined ? packModule(counted(unpackWhenRead(framed)), keepsPositions, "neutral") : framed,
       start,
