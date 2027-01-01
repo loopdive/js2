@@ -268,6 +268,7 @@ export class Evaluation {
       // Whoever goes through the names of the object gets the text, which nothing tells from others there.
       if (leadingsOf(type).some(({ share }) => share === "around")) leadingKeys.lose(only(type));
       const text = textOf(type);
+      if (text !== undefined) this.flow.builtIns.madeKeys.add(text);
       if (text !== undefined) return node && this.#isOneOfMany(node, text) ? ofUnknown() : [text];
       const { key, share } = leadingOf(type) ?? {};
       if (key && share === "all" && !names) return [...texts, ...leadingKeys.apart([key])];
