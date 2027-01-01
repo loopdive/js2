@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Deferred annotation evaluation in the defining namespace. */
+import { unpack } from "./targets.js";
 import { ANNOTATIONS } from "../future.js";
 import { annotationExpression } from "../annotation-expressions.js";
 import { refuse } from "../diagnostics.js";
@@ -33,6 +34,10 @@ function* annotations(owner: Owner): Generator<[string, Annotation]> {
   if ("returns" in owner.definition && owner.definition.returns) yield ["return", owner.definition.returns];
 }
 
+function tupleContents(elements: readonly Expression[]): string {
+  return elements.map(spelling).join(", ") + (elements.length === 1 ? "," : "");
+}
+
 function spelling(expr: Expression): string {
   switch (expr.kind) {
     case "name":
@@ -45,16 +50,17 @@ function spelling(expr: Expression): string {
       return "...";
     case "int":
       return expr.text ?? String(expr.value);
+    case "starred":
+      return "*" + spelling(expr.value);
     case "attribute":
       return spelling(expr.object) + "." + expr.name;
     case "list":
       return "[" + expr.elements.map(spelling).join(", ") + "]";
     case "tuple":
-      return "(" + expr.elements.map(spelling).join(", ") + (expr.elements.length === 1 ? "," : "") + ")";
+      return "(" + tupleContents(expr.elements) + ")";
     case "index": {
       const index = expr.index;
-      const key =
-        index.kind === "tuple" && index.elements.length > 1 ? index.elements.map(spelling).join(", ") : spelling(index);
+      const key = index.kind === "tuple" && index.elements.length ? tupleContents(index.elements) : spelling(index);
       return spelling(expr.object) + "[" + key + "]";
     }
     case "arithmetic":
@@ -142,6 +148,7 @@ function resolve(run: Evaluator, scope: Scope | undefined, owner: Value, expr: E
   if (format === 4) return str(expr.kind === "str" ? expr.value : spelling(expr));
   if (!scope) return refuse("annotation scope is unavailable", expr);
   try {
+    if (expr.kind === "starred") return unpack(run, evaluate(run, scope, expr.value), expr, 1, false)[0]!;
     return evaluate(run, scope, expr);
   } catch (error) {
     if (format !== 3 || !(error instanceof Raised) || error.exception !== "NameError") throw error;
