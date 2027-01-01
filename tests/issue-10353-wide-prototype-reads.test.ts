@@ -172,7 +172,8 @@ out += parent[0] + ":" + child[0] + ":" + Object.hasOwn(child, "0");`;
   expect(count("walk")).toBeGreaterThan(0);
   expect(count("append")).toBeGreaterThanOrEqual(fieldCount);
   expect(count("wide")).toBeGreaterThan(0);
-  // Every failed fixed read calls the wide reader. Subtracting all wide reads gives a lower bound on hits.
+  // Every failed fixed read calls the wide reader, except for a few of proxies. Two fixed reads per turn leave room for them,
+  // so subtracting all wide reads gives a lower bound on hits.
   expect(count("fixed") - count("wide")).toBeGreaterThanOrEqual(reads);
 }, 180_000);
 
