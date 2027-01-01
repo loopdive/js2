@@ -945,7 +945,7 @@
         return summary;
       }
 
-      function renderConformance(data, categoryEditions, container) {
+      function renderConformance(data, categoryEditions, container, measuredBackends) {
         const scopeSummaries = data.scope_summaries || {};
         const standardSummary = scopeSummaries.standard || data.summary;
         const legacySummary = scopeSummaries.annex_b || null;
@@ -1008,7 +1008,7 @@
         const detailSwitch = el("nav", { className: "backend-switch", id: "details", "aria-label": "Details for" });
         const several = initialViewState.shown.length > 1;
         if (several) {
-          t262ViewState.renderBackendSwitch(detailSwitch, "#details");
+          t262ViewState.renderBackendSwitch(detailSwitch, "#details", measuredBackends);
           editionSection.append(el("h2", null, "Details for one target"), detailSwitch);
         }
         editionSection.appendChild(editionLegendHost);
@@ -1535,6 +1535,13 @@
         app.textContent = "";
         const container = el("div");
         app.appendChild(container);
+        if (!report && measured.length > 0) {
+          // Every target is shown, but the one of the details has no measurement: another one's details open.
+          location.replace(
+            t262ViewState.linkTo(`${location.pathname}${location.search}`, { backend: measured[0].backend }),
+          );
+          return;
+        }
         if (!report) {
           const { label } = t262ViewState.BACKENDS[initialViewState.backend];
           const text = `${label} is not measured yet. Its results appear here after the first complete run.`;
@@ -1545,7 +1552,12 @@
           const line = provenance.appendChild(el("p"));
           t262ViewState.showProvenance(line, t262ViewState.measurementLabel(data, backend), EDITIONS_JSON, backend);
         }
-        renderConformance(report, categoryEditions, container);
+        renderConformance(
+          report,
+          categoryEditions,
+          container,
+          measured.map(({ backend }) => backend),
+        );
       }
 
       main();

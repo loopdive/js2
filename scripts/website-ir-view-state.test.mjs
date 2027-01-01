@@ -93,9 +93,9 @@ describe("the target of the whole website (#11021)", () => {
   it("names the targets only where their counts differ", () => {
     const { lowestOf } = page().state;
     const [a, b] = [{ label: "A", pass: 2, total: 2 }, { label: "B", pass: 1, total: 2 }]; // prettier-ignore
-    assert.equal(lowestOf([a, { ...a, label: "C" }]).countText, "2 / 2");
-    assert.equal(lowestOf([a, b]).countText, "A 2 / 2 · B 1 / 2");
-    assert.equal(lowestOf([a, b]).pass, 1);
+    assert.equal(lowestOf([a, { ...a, label: "C" }], ["A", "C"]).countText, "2 / 2");
+    assert.equal(lowestOf([a, b], ["A", "B"]).countText, "A 2 / 2 · B 1 / 2");
+    assert.equal(lowestOf([a, b], ["A", "B"]).pass, 1);
   });
 });
 
@@ -152,7 +152,11 @@ describe("website conformance data selection", () => {
     });
     view.window.document.createElement = element;
     let links;
-    view.state.renderBackendSwitch({ replaceChildren: (...nodes) => (links = nodes) }, "#goals");
+    view.state.renderBackendSwitch({ replaceChildren: (...nodes) => (links = nodes) }, "#goals", [
+      "wasmgc",
+      "linear",
+      "native",
+    ]);
     assert.deepEqual(
       links.map((link) => link.children[0]),
       ["WasmGC", "Linear memory", "Native"],

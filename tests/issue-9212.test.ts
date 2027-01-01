@@ -79,7 +79,9 @@ describe("#9212 — the targets on the landing page", () => {
       ["93", "Linear memory"],
     ]);
     expect(page.document.querySelector("[data-backend=native]")!.textContent).toContain("Not measured yet");
-    expect(evalRow().querySelector(".feat-row-counts")!.textContent).toBe("WasmGC 90 / 100 · Linear memory 80 / 100");
+    expect(evalRow().querySelector(".feat-row-counts")!.textContent).toBe(
+      "WasmGC 90 / 100 · Linear memory 80 / 100 · Native not measured",
+    );
     expect(evalRow().querySelector(".feat-badge-pct")!.textContent).toBe("80%");
   });
 

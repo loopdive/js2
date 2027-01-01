@@ -19,7 +19,12 @@ const editions = [
 ];
 
 const bootPage = async () =>
-  (await bootLandingPage({ "ir/test262-standalone-editions.json": measured("standalone", { editions }) })).dom;
+  (
+    await bootLandingPage(
+      { "ir/test262-standalone-editions.json": measured("standalone", { editions }) },
+      "?target=wasmgc",
+    )
+  ).dom;
 
 function readLegacyPassbar(dom: JSDOM) {
   const section = [...dom.window.document.querySelectorAll(".feat-section")].find(

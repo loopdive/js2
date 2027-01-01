@@ -26,7 +26,8 @@ async function overview(choice) {
   const programs = await Promise.all(
     Object.entries(OVERVIEW).map(async ([section, name]) => {
       const lanes = (await medianLanes(section, choice)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
-      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: "Not measured for this choice" });
+      if (lanes.length === 0)
+        lanes.push({ build: "", warm: null, problem: "No program was measured in every build shown" });
       return { name, note: lanes[0].program ?? "", href: `#${section}`, lanes };
     }),
   );

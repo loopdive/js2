@@ -77,8 +77,13 @@
     let selection = {};
     const draw = () => {
       if (!data) return;
+      const summary = summaryOf(data, selection);
+      if (summary.total === 0) {
+        cell.replaceChildren(message("Not measured", label, selection.caption ?? ""));
+        return;
+      }
       const donut = cell.querySelector("t262-donut") ?? global.document.createElement("t262-donut");
-      for (const [name, value] of Object.entries(summaryOf(data, selection))) donut.setAttribute(name, String(value));
+      for (const [name, value] of Object.entries(summary)) donut.setAttribute(name, String(value));
       donut.setAttribute("caption-main", selection.caption ?? "ECMAScript");
       donut.setAttribute("caption-sub", `${selection.strict ? "strict mode, " : ""}${label}`);
       donut.style.setProperty("--t262-bg", "var(--bg, #060a14)");

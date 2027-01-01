@@ -2,7 +2,7 @@
  * What the visitor looks at, on every page of the website, and the access to the test262 data.
  *
  * The target (#11021): all targets beside each other (the default), or one of them. <site-nav> has the control. The
- * choice is remembered for every page, and the address names it (`?target=linear`), so a link shows the same.
+ * choice is remembered for every page. The address names a chosen target (`?target=linear`), so a link to it shows the same.
  *
  * Conformance pages (website/index.html, website/public/benchmarks/report.html) also have `?edition=ES2015`. Its value is
  * a scope of <t262-edition-timeline>. Callers MUST validate an incoming one against the timeline's own scope map: an
@@ -43,7 +43,7 @@
     try {
       return global.localStorage?.getItem(TARGET_KEY);
     } catch {
-      return null; // storage is blocked: the address still names the target
+      return null; // storage is blocked: a choice lasts until the next page
     }
   };
   const remember = (value) => {
@@ -92,7 +92,7 @@
   };
 
   /** Calls `changed` after every change of the target. */
-  const onTargetChange = (changed) => global.addEventListener(TARGET_CHANGED, changed);
+  const onTargetChange = (changed) => global.addEventListener?.(TARGET_CHANGED, changed);
 
   // Another tab, or a page that the browser kept while the visitor chose on another one.
   const follow = () => chooseTarget(remembered());
@@ -136,13 +136,14 @@
   };
 
   /**
-   * Fills `node` with the choice whose details the page shows. The choices are links:
+   * Fills `node` with the choice of `backends` whose details the page shows. The choices are links:
    * each opens a fresh document, so no figure of one backend survives on the
    * other's page. A click takes the edition selected at that moment along.
    */
-  const renderBackendSwitch = (node, hash = "") => {
+  const renderBackendSwitch = (node, hash, backends) => {
     const selected = read().backend;
-    const links = Object.entries(BACKENDS).map(([backend, { label, note }]) => {
+    const links = backends.map((backend) => {
+      const { label, note } = BACKENDS[backend];
       const link = global.document.createElement("a");
       const address = () => linkTo(`${global.location.pathname}${global.location.search}${hash}`, { backend });
       link.href = address();
@@ -230,15 +231,20 @@
 
   /**
    * What several targets did with the same tests, `results` as `{ label, pass, total, … }`: the counts of the lowest one,
-   * with a text that names the targets only where they differ.
+   * with a text that names the targets only where they differ or where one of `labels` was not measured.
    */
-  const lowestOf = (results) => {
+  const lowestOf = (results, labels = read().shown.map((backend) => BACKENDS[backend].label)) => {
     const rate = ({ pass, total }) => (total > 0 ? pass / total : 0);
     const count = ({ pass, total }) => `${pass.toLocaleString()} / ${total.toLocaleString()}`;
-    const agree = new Set(results.map(count)).size === 1;
+    const unmeasured = labels.filter((label) => !results.some((result) => result.label === label));
+    const agree = unmeasured.length === 0 && new Set(results.map(count)).size === 1;
+    const texts = [
+      ...results.map((result) => `${result.label} ${count(result)}`),
+      ...unmeasured.map((label) => `${label} not measured`),
+    ];
     return {
       ...results.reduce((lowest, result) => (rate(result) < rate(lowest) ? result : lowest)),
-      countText: agree ? count(results[0]) : results.map((result) => `${result.label} ${count(result)}`).join(" · "),
+      countText: agree ? count(results[0]) : texts.join(" · "),
     };
   };
 

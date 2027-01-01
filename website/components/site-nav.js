@@ -1,3 +1,6 @@
+/** Set when the visitor chose a target, for the page that reloads to show it. */
+const FOCUS_KEY = "js2-target-focus";
+
 class SiteNav extends HTMLElement {
   static get observedAttributes() {
     return ["base", "links", "logo"];
@@ -21,6 +24,10 @@ class SiteNav extends HTMLElement {
     import("./t262-view-state.js").then(() => {
       this._fillTargets();
       globalThis.t262ViewState.onTargetChange(() => this._fillTargets());
+      const reloaded = performance.getEntriesByType?.("navigation")[0]?.type === "reload";
+      if (reloaded && sessionStorage.getItem(FOCUS_KEY) !== null)
+        this.shadowRoot.querySelector(".target select").focus({ preventScroll: true });
+      sessionStorage.removeItem(FOCUS_KEY);
     });
   }
 
@@ -35,7 +42,11 @@ class SiteNav extends HTMLElement {
     };
     select.replaceChildren(...Object.entries(labels).map(([value, label]) => new Option(label, value)));
     select.value = read().target;
-    select.onchange = () => chooseTarget(select.value);
+    select.onchange = () => {
+      // Some pages answer with a reload, after which a keyboard user goes on from here.
+      sessionStorage.setItem(FOCUS_KEY, "");
+      chooseTarget(select.value);
+    };
   }
 
   disconnectedCallback() {
@@ -514,6 +525,7 @@ class SiteNav extends HTMLElement {
     this.shadowRoot.querySelectorAll(".mobile-panel a").forEach((a) => {
       a.addEventListener("click", () => this._close());
     });
+    this._fillTargets();
   }
 }
 

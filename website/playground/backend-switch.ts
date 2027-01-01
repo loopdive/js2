@@ -10,6 +10,7 @@ type Choices = { readonly wasmgc: Choice<"standalone">; readonly linear: Choice<
 interface ViewState {
   readonly BACKENDS: Choices;
   read(): { readonly target: string };
+  onTargetChange(changed: () => void): void;
 }
 const { t262ViewState } = globalThis as unknown as { t262ViewState: ViewState };
 const { wasmgc, linear } = t262ViewState.BACKENDS;
@@ -37,18 +38,25 @@ export function renderBackendSwitch(node: HTMLElement, onChange: () => void): vo
     button.addEventListener("click", () => {
       if (selectedBackend() === backend) return;
       const url = new URL(location.href);
-      if (name === websiteChoice()) url.searchParams.delete("backend");
-      else url.searchParams.set("backend", name);
+      url.searchParams.set("backend", name);
       history.replaceState(history.state, "", url);
       showSelected();
       onChange();
     });
     return { button, backend };
   });
+  let shown = selectedBackend();
   const showSelected = (): void => {
+    shown = selectedBackend();
     for (const { button, backend } of buttons)
       button.setAttribute("aria-pressed", String(backend === selectedBackend()));
   };
   showSelected();
+  // Another tab can change the target of the website.
+  t262ViewState.onTargetChange(() => {
+    if (selectedBackend() === shown) return;
+    showSelected();
+    onChange();
+  });
   node.replaceChildren(...buttons.map(({ button }) => button));
 }
