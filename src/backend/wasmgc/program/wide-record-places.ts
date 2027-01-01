@@ -206,6 +206,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       n(0),
       objectNull(d.shape),
       objectNull(d.shape),
+      objectNull(d.shapes),
       // A hint only. The reader always checks the live key and flags, even for an unknown initial hash.
       nativeWtf16LiteralData(mod.globals[key], d.hashedString)?.hash ?? n(0),
       ...(d.countReads ? [{ op: "f64.const", value: 0 } as const] : []),
