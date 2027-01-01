@@ -485,7 +485,7 @@ export function guardSourceEntries<
     ] as const) {
       if (target === undefined || emitted.has(target)) continue;
       emitted.add(target);
-      const projected = movePredicate(fn, sig, shape, target, truthOnly, (op) => {
+      const projected = movePredicate(fn, sig, shape, target, names, truthOnly, (op) => {
         if (!helpers || !truthOnly || !shape.forwarded || op.op !== "call") return;
         const edge = returning.get(op);
         if (!edge || !capable(edge.call.plan.shape)) return;
@@ -494,9 +494,8 @@ export function guardSourceEntries<
         pending.add(edge.call.index);
         return { ...op, funcIdx: resolved.funcIdx };
       });
-      const name = freeName(names, fn.name + (truthOnly ? "__truth_bits" : "__bits"));
       if (!truthOnly) functions[i] = projected.adapter;
-      functions[target] = { ...fn, name, exported: false, typeIdx: nextType++, body: projected.body };
+      functions[target] = projected.entry(nextType++);
       types.push(projected.type);
     }
   }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The walk through one function for `local-reference-facts.ts`: what holds before each row, and which tests that saves. */
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { writtenLocal } from "../../../wasm/physical/packed-lists.js";
 import type { Entry, FunctionFacts, ListWalk } from "./function-references.js";
 import type { OpName, ReferenceAnalysis } from "./reference-analysis.js";
 import { operandEffect, trackOperands } from "./reference-operands.js";
@@ -8,6 +9,7 @@ import {
   type Condition,
   fact,
   forgetMutable,
+  fork,
   type Label,
   newValue,
   type Proof,
@@ -104,15 +106,41 @@ type Outcome = { state: State | undefined; last?: Value };
 
 /** Walks a list and what is nested in it from `input`, and where `ctx` emits, writes what the list becomes. */
 export function referenceScanner(ctx: FunctionFacts) {
-  const { shared, referenceStores } = ctx.contents;
-  const { code, refined, strengthen, contains, localsWritten } = ctx.analysis;
-  const { emit, followed, result, weakened } = ctx;
+  const { shared, referenceStores, calls } = ctx.contents;
+  const { code, results, refined, strengthen, contains, localsWritten } = ctx.analysis;
+  const { emit, followed, result } = ctx;
   const labels: Label[] = [];
   /** `state` leaves for the label `depth`, or for the function's end, with the reference `payload`. */
   function leave(depth: number, state: State, payload?: Value) {
     const target = labels[labels.length - 1 - depth];
     if (target) record(target, state, payload);
     else result(payload && fact(state, payload));
+  }
+
+  function weakened(s: State, list: number, loop = false) {
+    const out = fork(s);
+    forgetMutable(out);
+    const type = loop && emit ? ctx.analysis.graph.truth?.type : undefined;
+    let flags: Set<number> | undefined;
+    for (const index of localsWritten(list)) {
+      const value = type !== undefined && s.locals.get(index);
+      const entry = value && fact(s, value);
+      if (entry && entry.nonNull && entry.type === type) (flags ??= new Set()).add(index);
+      out.locals.delete(index);
+    }
+    if (!flags) return out;
+    // Every store, including nested arms, must consume a proved call result
+    // in the same list. Only the Boolean type survives, never the entry alias.
+    code.some(list, (row) => {
+      const index = writtenLocal(code, row);
+      if (index === undefined || !flags.has(index)) return false;
+      const call = calls.get(row - 1);
+      const proof = call && row < code.end(call.list) && code.is(row - 1, "call") && results[call.target];
+      if (!proof || !proof.nonNull || proof.type !== type) flags.delete(index);
+      return !flags.size;
+    });
+    for (const index of flags) out.locals.set(index, newValue({ type, nonNull: true }));
+    return out;
   }
 
   /** A list that is not walked: only what it writes and where it may leave to count. */
@@ -142,7 +170,7 @@ export function referenceScanner(ctx: FunctionFacts) {
       record(exit, yes.state, yes.last);
       record(exit, no.state, no.last);
     } else {
-      const body = scan(first!, instr.op === "loop" ? weakened(state, first!) : state);
+      const body = scan(first!, instr.op === "loop" ? weakened(state, first!, true) : state);
       record(exit, body.state, body.last);
     }
     labels.pop();

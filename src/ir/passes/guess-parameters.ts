@@ -8,7 +8,7 @@
  * in its loops and not in a call of itself. A call whose arguments are known to have the kinds goes to that version
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
-import { shareDirectEnvironments } from "./direct-environments.js";
+import type { BeforeSplit } from "./direct-environments.js";
 import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import {
@@ -61,7 +61,7 @@ export function guessParameters(
   tidy: Tidy,
   guardRecursiveStrings: boolean,
   registry?: AllocSiteRegistry,
-  validate?: (fn: IrFunction) => IrFunction,
+  shareEnvironments?: (functions: readonly IrFunction[], beforeSplit: BeforeSplit) => readonly IrFunction[],
 ): GuessedModule {
   // Only versions need facts about their callers. If there are candidates, all functions still contribute.
   const eligible = functions.filter(isGuessed);
@@ -69,11 +69,11 @@ export function guessParameters(
   const guesses = parameterGuesses(eligible, callsInside(functions));
   // Keep the original inference order. Only an explicit self edge allows a
   // version to use the closure, even when editing a nested owner as well.
-  const updates = new Map<IrFunction, { body: IrFunction; forwarded: boolean }>();
-  if (registry && validate && guesses.size) {
+  const updates: BeforeSplit["updates"] = new Map();
+  if (shareEnvironments) {
     const candidates = new Set<IrUnitId>();
     for (const fn of guesses.keys()) if (fn.closureSubtype) candidates.add(fn.unitId);
-    if (candidates.size) functions = shareDirectEnvironments(functions, registry, validate, { candidates, updates });
+    if (candidates.size) functions = shareEnvironments(functions, { candidates, updates });
   }
   const versions = new Map<IrUnitId, Version>();
   for (const [fn, kinds] of guesses) {

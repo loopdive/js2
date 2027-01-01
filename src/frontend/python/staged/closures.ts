@@ -14,7 +14,21 @@ import {
   type Value,
 } from "./values.js";
 
-function freeNames(body: readonly Statement[], parameters: readonly Parameter[], isClass = false): Set<string> {
+/** A prepared class namespace must expose the same cell its methods capture. */
+export function classCell(frame: Scope, body: readonly Statement[]): ClosureCell | undefined {
+  let cell: ClosureCell | undefined;
+  freeNames(body, [], true, () => {
+    cell ??= frame.inside.capture("__class__");
+  });
+  return cell;
+}
+
+function freeNames(
+  body: readonly Statement[],
+  parameters: readonly Parameter[],
+  isClass = false,
+  onClassCell?: () => void,
+): Set<string> {
   const local = new Set(localNames(body));
   for (const { name } of parameters) local.add(name);
   eachStatement(body, (stmt) => {
@@ -23,7 +37,8 @@ function freeNames(body: readonly Statement[], parameters: readonly Parameter[],
   const result = new Set<string>();
   const use = (name: string, bound: ReadonlySet<string>, nested = false): void => {
     // A method looks past the class namespace, except for its implicit __class__ cell.
-    if (isClass && nested ? name !== "__class__" : !bound.has(name)) result.add(name);
+    if (isClass && nested && name === "__class__") onClassCell?.();
+    else if ((isClass && nested) || !bound.has(name)) result.add(name);
   };
   function visit(code: unknown, bound: ReadonlySet<string>): void {
     if (!code || typeof code !== "object") return;

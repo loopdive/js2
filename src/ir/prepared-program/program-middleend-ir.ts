@@ -11,6 +11,7 @@ import { mapArray, type IrFunction, type IrInstr, type IrModule } from "../nodes
 import { Kind, Op } from "../packed/codes.js";
 import { readingOf } from "../packed/reading.js";
 import { answerElementTests } from "../passes/answer-element-tests.js";
+import { callOnlyClosures } from "../passes/call-only-closures.js";
 import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -42,6 +43,7 @@ import { mathToOperators } from "../passes/math-operators.js";
 import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { widenIntegers } from "../passes/widen-integers.js";
+import { deferEnvironments } from "../passes/defer-environments.js";
 import { divideLoops } from "../passes/divide-loops.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
@@ -164,7 +166,7 @@ export function optimizePreparedIrProgramIr(
   };
   // (#9931) One list, in which every stage puts its functions in the place of those it got. A list for each stage would
   // hold all versions of the program until the last one is done, which was more than half of a large compile's memory.
-  const functions = [...input.ir.functions];
+  const functions = [...callOnlyClosures(input.ir.functions)];
   adoptFunctions?.(functions);
   const { truthTells, directStringIdentities } = specializeFunctions(functions, pipeline);
   const optimize = (work: IrFunction[]) =>
@@ -178,6 +180,12 @@ export function optimizePreparedIrProgramIr(
       input.wholeRuntime ? undefined : entries,
     );
   else optimize(functions);
+  // Sharing and specialization must see declarations at entry until layouts have settled.
+  if (standalone)
+    replaceEach(functions, (fn) => {
+      const placed = deferEnvironments(fn);
+      return placed === fn ? fn : passes.validate(placed);
+    });
   return finishOptimization(
     { ...input, derivedUnits: derived.records },
     { ...input.ir, functions },
@@ -219,7 +227,8 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
-  if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
+  if (standalone)
+    replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate, derived.originOf));
 }
 
 /** Puts `next` into `functions` in the place of what it holds. */
@@ -259,7 +268,10 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
       tidy,
       allowsDirectSpecialization(pipeline),
       allocations,
-      pipeline.standalone ? passes.validate : undefined,
+      pipeline.standalone
+        ? (all, beforeSplit) =>
+            shareDirectEnvironments(all, allocations, passes.validate, derived.originOf, beforeSplit)
+        : undefined,
     );
     const whole = wholeNumberVersions(guessed.functions, exported, allocations);
     replaceFunctions(functions, whole.functions);
@@ -290,7 +302,8 @@ function withInlinedCalls(
   { input, derived, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
   const copies = !!inlineHeat || hasUnitReferences(functions);
-  const direct = copies && standalone ? callbackVersions(functions, exported, allocations) : undefined;
+  const direct =
+    copies && standalone ? callbackVersions(functions, exported, allocations, derived.originOf) : undefined;
   for (const unit of direct?.derivedUnits ?? []) derived.add(unit);
   const spared = direct ? spareObjects(direct.functions, allocations) : functions;
   const inlined = copies
