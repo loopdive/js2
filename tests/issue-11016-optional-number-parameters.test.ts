@@ -16,6 +16,12 @@ const BODIES: readonly string[] = [
   "function next(x) { x = a[x]; return x; } return typeof next(n) + next(n + 2);",
   "function next(x) { x = a[x]; return x ?? 'none'; } return next(n + 3);",
   "function next(x) { const inner = () => x; x = a[x]; return inner(); } return String(next(n + 3));",
+  "const out = ['s']; function keep(x) { for (let i = 0; i < 3; i++) out[i] = x; } keep(a[n + 3]); return out.join();",
+  "function one(x) { x = x; return String(x) + (x == null) + (x === null); } return one(a[n]) + one(null);",
+  "function one(x) { x = x; return typeof x; } return one(a[n]) + one('3') + one(true) + one();",
+  "const seen = [a[n + 1], 'k']; return seen.map((x) => { x = x === undefined ? 5 : x; return x; }).join();",
+  "function add(x, y) { x = x + y; return x; } return String(add.call(null, a[n], a[n + 2])) + add.apply(null, [1]);",
+  "class P { constructor(v) { this.v = v; } } function of(p) { p = p.v === 1 ? new P(8) : p; return p.v; } return String(of(new P(a[n])));",
   "function next(x, y) { if (x === y) x = 7; return x; } return String(next(a[n], a[n])) + next(-0, 0);",
 ];
 
