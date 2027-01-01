@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { NativeLibraryModule } from "../shared/contracts/library-link.js";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import {
+  acrossUnits,
   type LlvmObjects,
   NativeBuildError,
   isClangDriver,
@@ -294,7 +295,7 @@ export async function buildTrainedExecutable(
   main: ProgramMain = COMMAND,
 ) {
   const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
-  const { train, control } = options;
+  const { train, control, onProfileObjects } = options;
   if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
@@ -311,13 +312,8 @@ export async function buildTrainedExecutable(
   const plain = unfinished + ".plain";
   try {
     if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
-    const link = profileLinker(
-      compiler,
-      build.flags,
-      build.inputs(),
-      build.linkFiles,
-      Math.min(jobs, availableParallelism()),
-    );
+    const limit = Math.min(jobs, availableParallelism());
+    const link = profileLinker(compiler, build.flags, build.inputs(), build.linkFiles, limit);
     const stage = trainingStages(chosen, folder);
     await link(stage.program, stage.generate);
     const use = stage.collect(await train(stage.program, folder));
@@ -327,7 +323,8 @@ export async function buildTrainedExecutable(
       await link(plain, ["-w"]);
       controlMs = performance.now() - start;
     }
-    await link(unfinished, use, options.onProfileObjects);
+    // Who reads the objects needs machine code in them.
+    await link(unfinished, onProfileObjects ? use : [...use, ...acrossUnits(chosen, limit)], onProfileObjects);
     if (control !== undefined) renameSync(plain, control);
     renameSync(unfinished, output);
     return { compiler, controlMs };
