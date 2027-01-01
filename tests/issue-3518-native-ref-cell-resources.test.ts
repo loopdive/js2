@@ -20,6 +20,12 @@ import { emitBinary } from "../src/emit/binary.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture, isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
+// The maker of a closure is called once or twice, so the optimizer would move its body into the caller.
+vi.mock(import("../src/ir/passes/inline-small.js"), async (original) => ({
+  ...(await original()),
+  inlineSmall: (module) => module,
+}));
+
 const source = `
 function numberCell(seed: number): () => number {
   return function increment(): number { seed += 1; return seed; };
@@ -91,7 +97,7 @@ describe("issued scalar mutable-cell ownership", () => {
     expect(plan.refCellAllocations).toHaveLength(expected.length);
     plan.refCellAllocations.forEach((row, index) => {
       const occurrence = occurrenceAt(plan.demands, row.occurrence)!,
-        region = plan.demands.buffers[occurrence.bufferIndex]!;
+        region = plan.demands.buffers.at(occurrence.bufferIndex)!;
       expect(occurrence.instruction).toBe(expected[index]!.instruction);
       expect(region.view).toBe(expected[index]!.view);
       expect(row.ownerUnitId).toBe(expected[index]!.ownerUnitId);
@@ -158,7 +164,7 @@ describe("issued scalar mutable-cell ownership", () => {
       const tx = mutation === "foreign-ledger" ? fixture().tx : f.tx;
       const plan =
         mutation === "other-issued-requirements"
-          ? requirements()
+          ? requirements(decodePreparedIrProgram(encodePreparedIrProgram(original)))
           : mutation === "copied-requirements"
             ? { ...f.requirements }
             : f.requirements;
@@ -187,7 +193,7 @@ describe("issued scalar mutable-cell ownership", () => {
         expect(() => f.tx.freezeReservations()).toThrow("missing, substituted or reordered types population slot 0");
         return;
       }
-      expect(() => requireNativeRefCells(f.tx, pack, f.requirements)).toThrow("changed mutable cell layout");
+      expect(() => requireNativeRefCells(f.tx, pack, f.requirements)).toThrow(/altered type descriptor/);
     },
   );
   it.each(["duplicate", "frozen", "sealed"] as const)("refuses %s reservation without allocation", (phase) => {
