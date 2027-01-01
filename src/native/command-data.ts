@@ -12,7 +12,7 @@ import { dataConstant, defineVariable } from "./llvm-definitions.js";
 
 /** Keep every byte outside the payloads, including custom sections with programs for other threads.
  * Use the same length framing on both sides so that splitting or joining segments changes both keys. */
-export function commandInputs(binary: Uint8Array) {
+export function commandInputs(binary: Uint8Array, system = "") {
   const code = createHash("sha256");
   const data = createHash("sha256");
   const segments: Uint8Array[] = [];
@@ -33,6 +33,6 @@ export function commandInputs(binary: Uint8Array) {
     hasData: segments.length !== 0,
     code: keep(binary.length).digest("hex"),
     data: data.digest("hex"),
-    source: () => segments.map((bytes, i) => defineVariable(dataConstant(bytes, i), "hidden")).join("\n"),
+    source: () => segments.map((bytes, i) => defineVariable(dataConstant(bytes, i, system), "hidden")).join("\n"),
   };
 }

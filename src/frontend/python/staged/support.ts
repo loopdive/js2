@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
 import { resolveAddress } from "./standard/resolver.js";
 import { SRE_CALLS } from "./standard/sre.js";
@@ -135,6 +136,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     resolve_address: resolveAddress,
     ...SRE_CALLS,
     binascii: (args, at) => binascii(run(), args, at),
+    monitoring: (_, at) => monitoringModule(run(), at),
     weak_reference: ({ values: [cls, target, callback] }, at) => weakReference(run(), cls!, target!, callback!, at),
     weak_target: ({ values: [ref] }, at) => dereference(run(), ref!, at),
     weak_refs: ({ values: [target] }, at) => new ListObject(refsTo(run(), target!, at)),

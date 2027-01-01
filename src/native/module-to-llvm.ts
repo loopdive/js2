@@ -207,7 +207,7 @@ function instanceVariables(names: ModuleNames, threaded: boolean, system: string
   const { module } = names;
   const variables: LlvmVariable[] = [
     { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
-    ...memories(module),
+    ...memories(module, system),
     ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
       const kind = mutable ? "global" : "constant";
       return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
@@ -221,7 +221,7 @@ function instanceVariables(names: ModuleNames, threaded: boolean, system: string
   );
 }
 
-function memories({ memories, data }: NativeModule): LlvmVariable[] {
+function memories({ memories, data }: NativeModule, system: string): LlvmVariable[] {
   return [
     ...memories.map(
       ({ min, max }, i): LlvmVariable => ({
@@ -233,7 +233,7 @@ function memories({ memories, data }: NativeModule): LlvmVariable[] {
       }),
     ),
     ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
-      dataConstant(bytes, i),
+      dataConstant(bytes, i, system),
       // The start uses up a segment with an offset.
       { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),

@@ -24,9 +24,12 @@ export function pythonStreams(archive, linesOf) {
     "028d2d9845d7acac2e1ceb565aacaee64e3f8019fba96174d65eff1609b50cd0",
   );
   const reg = checked(files, "copyreg.py", "6376eb5722806396f5842997ac18add369ea9ac3ff4fcfe1460c41a088cac425");
-  // Include registration and extension APIs. The omitted reducers need UnionType
-  // and super objects, and the legacy protocol 0/1 reducer needs C type flags.
-  const copyreg = reg.slice(0, reg.indexOf("def pickle_union(")) + reg.slice(reg.indexOf("def __newobj__("));
+  // Keep the original legacy reconstructor. The staged reducer uses the
+  // evaluator's class layout in place of CPython's private C type flags.
+  const copyreg =
+    reg.slice(0, reg.indexOf("def pickle_union(")) +
+    reg.slice(reg.indexOf("def _reconstructor("), reg.indexOf("_HEAPTYPE =")) +
+    reg.slice(reg.indexOf("def __newobj__("));
   const koi8 = [
     ["r", "4d4e353aee8039bb71e2145a6e68fe1e6833a1b4250b70ee0ac5ec70bbb8c51d"],
     ["t", "9c9043814abdbe7dc39ff98f3857d5d110a84c978ad2304158d810a4e9eacef1"],

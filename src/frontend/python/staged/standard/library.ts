@@ -157,6 +157,11 @@ argv = [""]
 meta_path = []
 float_repr_style = "short"
 def __getattr__(name):
+    global monitoring
+    if name == "monitoring":
+        import _staged
+        monitoring = _staged.monitoring()
+        return monitoring
     assert name in ("winver","getwindowsversion","tracebacklimit","gettotalrefcount","getobjects","getandroidapilevel"), f"sys.{name} is not supported"
     raise AttributeError(f"module 'sys' has no attribute '{name}'")
 prefix = base_prefix = exec_prefix = base_exec_prefix = "/python"
