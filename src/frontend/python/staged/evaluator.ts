@@ -7,7 +7,7 @@ import { attributeOf, metaclassMethod } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
-import { exceptionOf, isException, recursionError } from "./exceptions.js";
+import { exceptionOf, isException, raiseInstance, recursionError } from "./exceptions.js";
 import { intrinsicType } from "./function-attributes.js";
 import { noteCaller } from "./tracebacks.js";
 import { forCall } from "./closures.js";
@@ -249,7 +249,10 @@ export class Evaluator {
 
   /** The module `name` and, before it, the packages that it is in. */
   importModule(name: string, at: Node): ModuleObject {
-    return this.findModule(name, at) ?? raise("ModuleNotFoundError", `No module named '${name}'`, at);
+    return (
+      this.findModule(name, at) ??
+      raiseInstance(this, "ModuleNotFoundError", `No module named '${name}'`, at, { name: str(name), path: NONE })
+    );
   }
 
   call(callee: Value, args: Arguments, at: Node, discard = false): Value {

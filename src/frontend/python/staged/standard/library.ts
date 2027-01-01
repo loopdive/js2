@@ -90,6 +90,7 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "msvcrt",
   "_winapi",
   "fcntl",
+  "readline",
   "_posixsubprocess",
   "_asyncio",
   "_bisect",
@@ -103,17 +104,32 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
 
 /** Constants used by the bundled codecs and streams on our 32-bit WASI target. */
 const SYS = `
-class _Output:
+class _Stream:
     encoding = "utf-8"
+    def isatty(self):
+        return False
+
+class _Input(_Stream):
+    name = "<stdin>"
+    mode = "r"
+    def fileno(self):
+        return 0
+    def readable(self):
+        return True
+    def writable(self):
+        return False
+
+class _Output(_Stream):
+    def fileno(self):
+        return 1
     def write(self, text, /):
         if not isinstance(text, str):
             raise TypeError("write() argument must be str")
         print(text, end="", file=self)
         return len(text)
-    def isatty(self):
-        return False
     def flush(self):
         pass
+stdin = __stdin__ = _Input()
 stdout = __stdout__ = _Output()
 def displayhook(value, /):
     if value is not None:

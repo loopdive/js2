@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
+  MAPPING_POP,
   CHECK_METHODS,
   USER_DICT,
   USER_LIST,
@@ -107,6 +108,7 @@ class Mapping(metaclass=_Question):
 ${MAPPING_EQUAL}
 
 class MutableMapping(Mapping):
+${MAPPING_POP}
     @staticmethod
     def _holds(value):
         return isinstance(value, dict)

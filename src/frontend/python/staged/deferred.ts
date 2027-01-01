@@ -10,18 +10,27 @@ import type { Evaluator } from "./evaluator.js";
 import { raise, Raised } from "./errors.js";
 import { evaluate } from "./expressions.js";
 import { quoted } from "./text.js";
-import { type ClassObject, type FunctionObject, DictObject, NONE, str, type Value } from "./values.js";
+import {
+  type ClassObject,
+  type ModuleObject,
+  type FunctionObject,
+  DictObject,
+  NONE,
+  str,
+  type Value,
+} from "./values.js";
 
 type Owner = ClassObject | FunctionObject;
+export function* classFields(body: readonly Statement[]): Generator<[string, Annotation]> {
+  for (const stmt of body)
+    if ((stmt.kind === "assign" || stmt.kind === "declaration") && stmt.target.kind === "name" && stmt.annotation)
+      yield [stmt.target.name, stmt.annotation];
+}
+
 function* annotations(owner: Owner): Generator<[string, Annotation]> {
-  if (owner.kind === "class") {
-    for (const stmt of owner.definition?.body ?? [])
-      if ((stmt.kind === "assign" || stmt.kind === "declaration") && stmt.target.kind === "name" && stmt.annotation)
-        yield [stmt.target.name, stmt.annotation];
-  } else {
-    for (const p of owner.parameters) if (p.annotation) yield [p.name, p.annotation];
-    if ("returns" in owner.definition && owner.definition.returns) yield ["return", owner.definition.returns];
-  }
+  if (owner.kind === "class") return yield* classFields(owner.definition?.body ?? []);
+  for (const p of owner.parameters) if (p.annotation) yield [p.name, p.annotation];
+  if ("returns" in owner.definition && owner.definition.returns) yield ["return", owner.definition.returns];
 }
 
 function spelling(expr: Expression): string {
@@ -69,18 +78,58 @@ export function prepareAnnotations(run: Evaluator, scope: Scope, body: readonly 
   if (needed) run.heap.set(scope.cells, "__annotations__", new DictObject());
 }
 
+// Module declarations take effect only when their statement runs. A new
+// immutable head also makes a heap rollback restore the prior provider.
+interface Field {
+  readonly entry: [string, Annotation];
+  readonly previous?: Field;
+  readonly moduleName: Value;
+}
+const moduleFields = new WeakMap<Value, Field>();
+
+export function annotationMetadata(fn: Value, name: string): Value | undefined {
+  const field = moduleFields.get(fn);
+  if (field && name === "__doc__") return NONE;
+  if (name === "__module__") return field?.moduleName;
+}
+
+function recordField(run: Evaluator, scope: Scope, entry: Field["entry"]): void {
+  const owner = scope.module.source;
+  if (scope !== scope.module || owner?.kind !== "module") return;
+  const old = owner.cells.get("__annotate__");
+  const head: Field = {
+    entry,
+    previous: old && moduleFields.get(old),
+    moduleName: owner.cells.get("__name__") ?? str(owner.name),
+  };
+  let implementation: Value | undefined;
+  const fn: Value = {
+    kind: "builtin",
+    name: "__annotate__",
+    call(args, at) {
+      if (!implementation) {
+        const entries: Field["entry"][] = [];
+        for (let field: Field | undefined = head; field; field = field.previous) entries.push(field.entry);
+        implementation = provider(run, scope, owner, entries.reverse());
+        if (implementation === NONE) return refuse("module annotation is unavailable", at);
+      }
+      return run.call(implementation, args, at);
+    },
+  };
+  moduleFields.set(fn, head);
+  run.heap.set(owner.cells, "__annotate__", fn);
+}
+
 export function recordAnnotation(
   run: Evaluator,
   scope: Scope,
   stmt: StatementOf<"declaration"> | StatementOf<"assign">,
 ): void {
-  if (
-    !stmt.annotation ||
-    !(scope.module.futureFlags & ANNOTATIONS) ||
-    typeof scope.running === "object" ||
-    stmt.target.kind !== "name"
-  )
+  if (!stmt.annotation || typeof scope.running === "object" || stmt.target.kind !== "name") return;
+  if (!(scope.module.futureFlags & ANNOTATIONS)) {
+    recordField(run, scope, [stmt.target.name, stmt.annotation]);
     return;
+  }
   const dict = scope.cells.get("__annotations__");
   if (!dict) raise("NameError", "name '__annotations__' is not defined", stmt);
   if (dict.kind !== "dict") refuse("a custom annotation mapping is not supported", stmt);
@@ -89,9 +138,8 @@ export function recordAnnotation(
   run.heap.set(dict.cells, stmt.target.name, str(spelling(expr)));
 }
 
-function resolve(run: Evaluator, owner: Owner, expr: Expression, format: number): Value {
-  if (format === 4) return str(spelling(expr));
-  const scope = owner.kind === "class" ? owner.annotationScope : owner.scope;
+function resolve(run: Evaluator, scope: Scope | undefined, owner: Value, expr: Expression, format: number): Value {
+  if (format === 4) return str(expr.kind === "str" ? expr.value : spelling(expr));
   if (!scope) return refuse("annotation scope is unavailable", expr);
   try {
     return evaluate(run, scope, expr);
@@ -124,16 +172,33 @@ export function annotationProvider(run: Evaluator, owner: Owner): Value {
   const props = owner.kind === "class" ? owner.cells : owner.properties;
   const known = props.get("__annotate__");
   if (known) return known;
+  const scope = owner.kind === "class" ? owner.annotationScope : owner.scope;
+  const fn = provider(run, scope, owner, annotations(owner));
+  if (fn !== NONE) run.heap.set(props, "__annotate__", fn);
+  return fn;
+}
+
+/** A metaclass can consume the deferred annotations before there is a class. */
+export function namespaceAnnotations(run: Evaluator, frame: Scope, body: readonly Statement[]): void {
+  const fn = provider(run, frame, NONE, classFields(body));
+  if (fn !== NONE) frame.assign(run.heap, "__annotate_func__", fn);
+}
+
+function provider(
+  run: Evaluator,
+  scope: Scope | undefined,
+  owner: Value,
+  entries: Iterable<[string, Annotation]>,
+): Value {
+  const postponed = scope && scope.module.futureFlags & ANNOTATIONS;
+  if (postponed && owner.kind !== "function") return NONE;
   const fields: [string, Expression][] = [];
-  for (const [key, ann] of annotations(owner)) {
+  for (const [key, ann] of entries) {
     const expr = annotationExpression(ann);
     if (expr) fields.push([key, expr]);
   }
   if (!fields.length) return NONE;
-  const scope = owner.kind === "class" ? owner.annotationScope : owner.scope;
-  const postponed = scope && scope.module.futureFlags & ANNOTATIONS;
-  if (postponed && owner.kind === "class") return NONE;
-  const fn: Value = {
+  return {
     kind: "builtin",
     name: "__annotate__",
     call: ({ values, keywords }, at) => {
@@ -143,18 +208,17 @@ export function annotationProvider(run: Evaluator, owner: Owner): Value {
       if (fmt?.kind !== "int" || (postponed ? fmt.value > 2 : ![1, 3, 4].includes(fmt.value)))
         return raise("NotImplementedError", "", at);
       const result = new DictObject();
-      for (const [key, expr] of fields) result.cells.set(key, resolve(run, owner, expr, postponed ? 4 : fmt.value));
+      for (const [key, expr] of fields)
+        result.cells.set(key, postponed ? str(spelling(expr)) : resolve(run, scope, owner, expr, fmt.value));
       return result;
     },
   };
-  run.heap.set(props, "__annotate__", fn);
-  return fn;
 }
-export function annotationsOf(run: Evaluator, owner: Owner, at: Node): Value {
-  const props = owner.kind === "class" ? owner.cells : owner.properties;
+export function annotationsOf(run: Evaluator, owner: Owner | ModuleObject, at: Node): Value {
+  const props = owner.kind === "function" ? owner.properties : owner.cells;
   const cached = props.get("__annotations__");
   if (cached) return cached;
-  const provider = annotationProvider(run, owner);
+  const provider = owner.kind === "module" ? (props.get("__annotate__") ?? NONE) : annotationProvider(run, owner);
   const result =
     provider.kind === "none"
       ? new DictObject()

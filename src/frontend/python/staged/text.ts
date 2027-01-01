@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The texts of values: `str`, `repr`, f-strings and `%`. */
+import { createdModuleRepr } from "./module-attributes.js";
 import { typeText } from "./generics.js";
 import { machineOf } from "./suspension.js";
 import { escapedCode } from "../escapes.js";
@@ -84,6 +85,10 @@ function complexLater({ residual }: Evaluator, z: LaterComplex, spec: string): S
 const displayingSets = new WeakSet<object>();
 
 export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string): Scalar {
+  if (value.kind === "module") {
+    const text = createdModuleRepr(run, value, at);
+    if (text) return text;
+  }
   if (value.kind === "instance" || value.kind === "iterator") {
     const machine = machineOf(value);
     if (machine || (value.kind === "instance" && value.type === run.object)) {
