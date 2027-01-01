@@ -17,7 +17,7 @@ import {
   type JsonPlainOperands,
 } from "../../../runtime/wasmgc/values/json-plain-bodies.js";
 import {
-  buildJsonAppend,
+  buildJsonNumber,
   buildJsonInteger,
   buildJsonRoom,
   buildJsonString,
@@ -89,9 +89,10 @@ export function reserveJsonPlainWriter(
     room: fn("room", [out, I32], [{ kind: "ref", typeIdx: strings.nativeStrDataTypeIdx }]),
     units: fn("units", [out, I64, I32]),
     unit: fn("unit", [out, I32]),
-    append: fn("append", [out, text]),
+    number: fn("number", [out, { kind: "f64" }]),
     integer: fn("integer", [out, I32]),
     string: fn("string", [out, text, I32, I32]),
+    longString: fn("long-string", [out, text, I32, I32]),
     value: fn("value", [out, ANYREF], [I32]),
     container: fn("container", [out, ANYREF, I32], [I32]),
     object: fn("object", [out, ANYREF, I32], [I32]),
@@ -122,7 +123,7 @@ export function fillJsonPlainWriter(
   { order, output, known, room, globals, functions }: ReturnType<typeof reserveJsonPlainWriter>,
   dependencies: NativeSourceObjectDependencies,
   toJsonKey: readonly NeutralInstr[],
-  numberToString: FunctionReservation,
+  numberToBuffer: FunctionReservation,
 ) {
   const { kernel, layouts, values, wrappers, arrays, flatten } = dependencies;
   const k = nativeBuiltinFunctionOperands(tx, kernel);
@@ -154,7 +155,7 @@ export function fillJsonPlainWriter(
     findOwn: k.findOrdinary,
     arrayIndex: k.arrayIndex,
     hashKey: k.hashKey,
-    numberToString: numberToString.handle,
+    numberToBuffer: numberToBuffer.handle,
     ...handles,
     keptRoom: { type: room.typeIndex, global: tx.physicalIndex(globals.room) },
     keptOrder: tx.physicalIndex(globals.order),
@@ -188,9 +189,10 @@ export function fillJsonPlainWriter(
   tx.fillFunction(functions.room, buildJsonRoom(d));
   tx.fillFunction(functions.units, buildJsonUnits(d));
   tx.fillFunction(functions.unit, buildJsonUnit(d));
-  tx.fillFunction(functions.append, buildJsonAppend(d));
+  tx.fillFunction(functions.number, buildJsonNumber(d));
   tx.fillFunction(functions.integer, buildJsonInteger(d));
-  tx.fillFunction(functions.string, buildJsonString(d));
+  tx.fillFunction(functions.string, buildJsonString(d, "short"));
+  tx.fillFunction(functions.longString, buildJsonString(d, "long"));
   tx.fillFunction(functions.container, buildJsonContainer(d));
   tx.fillFunction(functions.value, buildJsonValue(d));
   tx.fillFunction(functions.object, buildJsonObject(d));

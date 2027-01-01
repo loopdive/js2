@@ -18,6 +18,7 @@ import {
   type Method,
   NONE,
   tuple,
+  docstring,
   str,
   type Value,
 } from "./values.js";
@@ -32,6 +33,8 @@ export function intrinsicType(run: Evaluator, name: string): Builtin {
         return typingConstructor(run, name, { values, keywords }, at);
       if (name === "range_iterator" || name === "longrange_iterator")
         return raise("TypeError", `cannot create '${name}' instances`, at);
+      if (name === "function" && !values.length && !keywords.has("code"))
+        return raise("TypeError", "function() missing required argument 'code' (pos 1)", at);
       if (name === "cell") {
         if (keywords.size || values.length > 1) return raise("TypeError", "cell expected at most 1 argument", at);
         const bindings = new Cells();
@@ -81,13 +84,8 @@ export function ofFunction(run: Evaluator, fn: FunctionObject, name: string, at:
       return fn.properties.get(name) ?? str(fn.name);
     case "__qualname__":
       return fn.properties.get(name) ?? str(fn.qualifiedName);
-    case "__doc__": {
-      const first = fn.body[0];
-      return (
-        fn.properties.get(name) ??
-        (first?.kind === "expression" && first.value.kind === "str" ? str(first.value.value) : NONE)
-      );
-    }
+    case "__doc__":
+      return fn.properties.get(name) ?? docstring(fn.body[0]) ?? NONE;
     default:
       return undefined;
   }
@@ -189,11 +187,17 @@ const common =
 const specific =
   "annotate annotations builtins closure code defaults dict globals kwdefaults module name qualname type_params";
 
+export const objectNames = common
+  .split(" ")
+  .filter((n) => n !== "get" && n !== "call")
+  .map((n) => "__" + n + "__");
+const codeFields =
+  "__replace__ _co_code_adaptive _varname_from_oparg co_argcount co_branches co_cellvars co_code co_consts co_exceptiontable co_filename co_firstlineno co_flags co_freevars co_kwonlyargcount co_lines co_linetable co_lnotab co_name co_names co_nlocals co_positions co_posonlyargcount co_qualname co_stacksize co_varnames replace";
+export function codeDirectory(): ListObject {
+  return new ListObject([...objectNames, ...codeFields.split(" ")].sort().map(str));
+}
+
 export function suspensionNames(name: string): string[] {
-  const names = common
-    .split(" ")
-    .filter((n) => n !== "get" && n !== "call")
-    .map((n) => "__" + n + "__");
   const metadata = "__class_getitem__ __del__ __name__ __qualname__ ";
   const sync = "__iter__ __next__ close send throw";
   const fields =
@@ -206,7 +210,7 @@ export function suspensionNames(name: string): string[] {
           : name === "coroutine_wrapper"
             ? sync
             : sync + " __await__";
-  return [...names, ...fields.split(" ")];
+  return [...objectNames, ...fields.split(" ")];
 }
 export function suspensionDirectory(name: string): ListObject {
   return new ListObject(suspensionNames(name).sort().map(str));

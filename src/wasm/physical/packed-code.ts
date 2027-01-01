@@ -19,6 +19,7 @@ import { FixedParts } from "./fixed-parts.js";
 import { GC_FORMS, gcInstruction } from "./neutral-to-gc.js";
 import { opName } from "./operation-numbers.js";
 import { type CodeForm, SHAPES, type Shape, type Shapes } from "./row-shapes.js";
+import { headOf, isStored, lookAtBody } from "./stored-body.js";
 
 /**
  * The number of an instruction that its two words do not hold: `first` is the number of its fixed part, `second` the
@@ -70,7 +71,7 @@ export class PackedCode {
   #lists = 0;
   #nested: Int32Array;
   #nestedWords = 0;
-  readonly #listOf = new Map<readonly LoweredInstr[], number>();
+  #listOf = new Map<readonly LoweredInstr[], number>();
   /** The same for the code that this one began with ({@link continued}). */
   #listOfBefore: ReadonlyMap<readonly LoweredInstr[], number> | undefined;
   /** How many lists and rows that code had, or 0 once one of them changed. */
@@ -246,6 +247,15 @@ export class PackedCode {
     return list;
   }
 
+  /** The list of a `body` that nothing else holds, and that is not to be kept for the sake of others with the same parts. */
+  packAlone(body: readonly LoweredInstr[]): number {
+    const others = this.#listOf;
+    this.#listOf = new Map();
+    const list = this.pack(body);
+    this.#listOf = others;
+    return list;
+  }
+
   /**
    * Visits the rows of `list` and of what is nested in it, in the order of `walkInstructionDag`: a list that several
    * instructions share once.
@@ -323,7 +333,11 @@ export class PackedCode {
       for (let row = this.start(list); row < end; row++) for (const inner of this.nestedIn(row)) waiting.push(inner);
     }
     for (let list = 0; list < this.lists; list++) if (!isKept[list]) this.#end[list] = this.start(list);
-    // Another body that is packed later starts from its own instructions.
+    this.forgetBodies();
+  }
+
+  /** Another body that is packed later starts from its own instructions. */
+  forgetBodies(): void {
     this.#listOf.clear();
     this.#listOfBefore = undefined;
   }
@@ -616,9 +630,9 @@ export type Packed<M extends PhysicalModuleStorage<LoweredInstr>> = Omit<M, "fun
   readonly functions: PackedFunction[];
 };
 
-export const packFunction = (code: PackedCode, { body, ...fn }: WasmFunction<LoweredInstr>): PackedFunction => ({
-  ...fn,
-  list: code.pack(body),
+export const packFunction = (code: PackedCode, fn: WasmFunction<LoweredInstr>): PackedFunction => ({
+  ...headOf(fn),
+  list: isStored(fn) ? code.packAlone(lookAtBody(fn)) : code.pack(fn.body),
 });
 
 /** `fn` for a step that writes its body as objects. */

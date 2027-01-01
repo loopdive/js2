@@ -16,6 +16,7 @@ import {
 import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { callOfFunction, hasDirectEval, textsWithOwnEvals, withOwnEvals } from "./nested-eval-texts.js";
+import { storedByScript } from "./script-stores.js";
 import { sloppyFunctionCall } from "./sloppy-function-call.js";
 import { declarationOf, holdsTemplate, parsedText, withoutTemplates } from "./templates-of-run.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
@@ -46,13 +47,18 @@ export const functionOfGuess = (texts: readonly string[], rewrite: EvalRewrite):
 
 /**
  * A function that may not run as a script of its own stands at the script's start. Strict code cannot hold it, so there
- * it stays a script of its own, with its evals written. Undefined for any other function, and where neither is possible.
+ * it stays a script of its own, with its evals and its stores into the program's variables written. Undefined for any
+ * other function, and where neither is possible.
  */
 function placedFunction(texts: readonly string[], rewrite: EvalRewrite): string | undefined {
+  const { file, atScript } = rewrite;
   const declaration = rewrite.facts.isOnlyScript ? functionLeavingItsScope(texts) : undefined;
   if (!declaration) return undefined;
-  if (hasUseStrictPrologue(rewrite.file.statements)) {
-    const written = textsWithOwnEvals(declaration, texts, rewrite);
+  if (hasUseStrictPrologue(file.statements)) {
+    const parameters = texts.slice(0, -1).join(",");
+    const written = textsWithOwnEvals(declaration, texts, rewrite, (body) =>
+      storedByScript(file, atScript, body, parameters),
+    );
     return written && callOfFunction(written);
   }
   const expression = functionExpression(declaration, texts, "function", rewrite);

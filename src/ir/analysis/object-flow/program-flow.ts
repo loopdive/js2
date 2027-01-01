@@ -10,7 +10,7 @@ import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
-import { isAlwaysRunBy, runsInOrder, type StartUpRun, statementOf } from "./start-up.js";
+import { isAlwaysRunBy, isDoneAtTop, type StartUpRun, statementOf } from "./start-up.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
@@ -459,9 +459,9 @@ export class ProgramFlow implements Machine {
    * not in such code, or only part of what a statement there does.
    */
   runByStartUp(node: ts.Node): StartUpRun {
+    if (isDoneAtTop(node)) return "certain";
     const statement = statementOf(node);
     if (!statement) return "elsewhere";
-    if (runsInOrder(statement.parent)) return "certain";
     const context = this.contexts.at(node);
     if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return "elsewhere";
     const isCertain =

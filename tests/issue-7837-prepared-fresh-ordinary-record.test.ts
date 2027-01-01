@@ -50,6 +50,8 @@ if (normal.aI !== -1 || normal.aa !== -1 || normal.aq !== 3 || normal.after !== 
 var borrowed = { stable: 7 };
 borrowed.applyWrites = Sample;
 borrowed.applyWrites();
+// Enumerating this receiver exercises the ordinary record path even with sealed layout inference.
+if (Object.keys(borrowed).join() !== "stable,applyWrites,aI,ay,aq,ai,aa") throw 9;
 if (borrowed.stable !== 7 || borrowed.aq !== -1) throw 4;
 
 var traces = { total: 0 };

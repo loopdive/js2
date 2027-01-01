@@ -8,7 +8,19 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { classWith } from "./objects.js";
 import { takes } from "./signatures.js";
-import { type ClassObject, type Value, typeName, type Instance, Slot, str, NONE, Cells } from "./values.js";
+import { referenceTo } from "./weak-references.js";
+import {
+  isType,
+  type Builtin,
+  type ClassObject,
+  type Value,
+  typeName,
+  type Instance,
+  Slot,
+  str,
+  NONE,
+  Cells,
+} from "./values.js";
 
 function spelling(value: Value): string | undefined {
   return value.kind === "str" ? value.value : value.kind === "instance" ? value.strValue?.value : undefined;
@@ -35,19 +47,44 @@ function slotsOf(run: Evaluator, type: ClassObject, declaration: Value, at: Node
   return slots;
 }
 
-/** Ordinary slots are data descriptors. The descriptor keeps its original owner
- * and storage key even when copied onto a different class. */
-export function installSlots(run: Evaluator, type: ClassObject, declaration: Value, at: Node): void {
-  type.slots = slotsOf(run, type, declaration, at);
-  for (const name of type.slots) {
-    if (name === "__dict__" || name === "__weakref__") continue;
-    const descriptor = new Slot(run.memberType, type, name);
+/** Physical storage survives removal of the descriptors in the class dictionary. */
+export function installSlots(run: Evaluator, type: ClassObject, declaration: Value | undefined, at: Node): void {
+  if (declaration) type.slots = slotsOf(run, type, declaration, at);
+  function install(name: string, getter?: Slot["getter"]): void {
+    const descriptor = new Slot(getter ? run.getsetType : run.memberType, type, name, getter);
     descriptor.cells.set("__name__", str(name));
     descriptor.cells.set("__objclass__", type);
     descriptor.cells.set("__qualname__", str(type.qualifiedName + "." + name));
     descriptor.cells.set("__doc__", NONE);
     type.cells.set(name, descriptor);
   }
+  for (const name of type.slots ?? []) {
+    if (name !== "__dict__" && name !== "__weakref__") install(name);
+  }
+  // Metaclasses inherit type's own dictionary and weakref support.
+  if (type.order.includes(run.type)) return;
+  if (type.hasDict && !type.bases.some((base) => base.hasDict) && !type.cells.has("__dict__"))
+    install("__dict__", (self) => self.dict);
+  if (type.hasWeakRef && !type.bases.some((base) => base.hasWeakRef) && !type.cells.has("__weakref__"))
+    install("__weakref__", (self, site) => referenceTo(run, self, site));
+}
+
+/** CPython's dataclass decorator drops the old type's own descriptors before rebuilding it. */
+export function clearTypeDescriptors(run: Evaluator): Builtin {
+  return {
+    kind: "builtin",
+    name: "_clear_type_descriptors",
+    call: ({ values, keywords }, at) => {
+      const [type] = values;
+      if (keywords.size || values.length !== 1 || !type)
+        return raise("TypeError", "_clear_type_descriptors() takes one positional argument", at);
+      if (!isType(type))
+        return raise("TypeError", "_clear_type_descriptors() argument must be type, not " + typeName(type), at);
+      if (type.kind !== "class" || !type.definition) return raise("TypeError", "argument is immutable", at);
+      for (const key of ["__dict__", "__weakref__"]) if (type.cells.has(key)) run.heap.delete(type.cells, key);
+      return NONE;
+    },
+  };
 }
 
 function receiver(slot: Slot, value: Value, at: Node): Instance {
@@ -66,23 +103,28 @@ function receiver(slot: Slot, value: Value, at: Node): Instance {
 }
 
 export function readSlot(slot: Slot, value: Value, at: Node): Value | undefined {
-  return receiver(slot, value, at).slotValues?.get(slot.member);
+  const self = receiver(slot, value, at);
+  return slot.getter ? slot.getter(self, at) : self.slotValues?.get(slot.member);
 }
 
 export function writeSlot(run: Evaluator, slot: Slot, value: Value, item: Value | undefined, at: Node): Value {
   const self = receiver(slot, value, at);
+  if (slot.getter) {
+    if (slot.member === "__dict__") return refuse("a change of __dict__ is not supported", at);
+    return raise("AttributeError", `attribute '__weakref__' of '${typeName(self)}' objects is not writable`, at);
+  }
   if (item) run.heap.set((self.slotValues ??= new Cells()), slot.member, item);
   else if (self.slotValues?.has(slot.member)) run.heap.delete(self.slotValues, slot.member);
   else return raise("AttributeError", slot.member, at);
   return NONE;
 }
 
-export function memberType(run: Evaluator): ClassObject {
+export function memberType(run: Evaluator, name = "member_descriptor"): ClassObject {
   function descriptor(value: Value | undefined, at: Node) {
     return value instanceof Slot ? value : raise("TypeError", "expected a member descriptor", at);
   }
-  return classWith(run, "member_descriptor", {
-    __new__: takes([1, Infinity], (_, __, at) => raise("TypeError", "cannot create 'member_descriptor' instances", at)),
+  return classWith(run, name, {
+    __new__: takes([1, Infinity], (_, __, at) => raise("TypeError", "cannot create '" + name + "' instances", at)),
     __get__: takes([2, 3], (_, [self, obj, owner], at) => {
       const slot = descriptor(self, at);
       if (obj?.kind === "none")
@@ -96,7 +138,9 @@ export function memberType(run: Evaluator): ClassObject {
     __delete__: takes(2, (run, [self, obj], at) => writeSlot(run, descriptor(self, at), obj!, undefined, at)),
     __repr__: takes(1, (_, [self], at) => {
       const slot = descriptor(self, at);
-      return str("<member '" + slot.member + "' of '" + slot.owner.name + "' objects>");
+      return str(
+        (slot.getter ? "<attribute '" : "<member '") + slot.member + "' of '" + slot.owner.name + "' objects>",
+      );
     }),
   });
 }

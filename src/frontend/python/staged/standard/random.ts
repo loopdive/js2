@@ -39,7 +39,6 @@ assert False, "a text as the seed of random numbers is not supported"
 
 export const RANDOM: readonly (readonly [string, string])[] = [
   ["random", pythonLibrary("random")!],
-  ["bisect", pythonLibrary("bisect")!],
   ["string", pythonLibrary("string")!],
   ["_random", RANDOM_CORE],
   ["_sha2", SHA2],
