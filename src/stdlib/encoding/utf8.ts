@@ -53,21 +53,15 @@ export class Utf8Decoder {
           index--;
           continue;
         }
-        this.lower = 0x80;
-        this.upper = 0xbf;
-        this.point = this.point * 64 + (byte & 0x3f);
-        if (--this.needed === 0) text += String.fromCodePoint(this.point);
+        this.begin(this.needed - 1, this.point * 64 + (byte & 0x3f));
+        if (this.needed === 0) text += String.fromCodePoint(this.point);
       } else if (byte < 0x80) text += String.fromCharCode(byte);
       else if (byte >= 0xc2 && byte < 0xe0) this.begin(1, byte & 0x1f);
-      else if (byte >= 0xe0 && byte < 0xf0) {
-        this.begin(2, byte & 0x0f);
-        if (byte === 0xe0) this.lower = 0xa0;
-        if (byte === 0xed) this.upper = 0x9f;
-      } else if (byte >= 0xf0 && byte < 0xf5) {
-        this.begin(3, byte & 0x07);
-        if (byte === 0xf0) this.lower = 0x90;
-        if (byte === 0xf4) this.upper = 0x8f;
-      } else text += this.malformed();
+      else if (byte >= 0xe0 && byte < 0xf0)
+        this.begin(2, byte & 0x0f, byte === 0xe0 ? 0xa0 : 0x80, byte === 0xed ? 0x9f : 0xbf);
+      else if (byte >= 0xf0 && byte < 0xf5)
+        this.begin(3, byte & 0x07, byte === 0xf0 ? 0x90 : 0x80, byte === 0xf4 ? 0x8f : 0xbf);
+      else text += this.malformed();
     }
     return text;
   }
@@ -76,8 +70,6 @@ export class Utf8Decoder {
   end(): string {
     const cut = this.needed > 0;
     this.begin(0, 0);
-    this.lower = 0x80;
-    this.upper = 0xbf;
     return cut ? this.malformed() : "";
   }
 
@@ -86,8 +78,11 @@ export class Utf8Decoder {
     return "\ufffd";
   }
 
-  private begin(needed: number, point: number): void {
+  /** The next byte of the character has to be from `lower` to `upper`. */
+  private begin(needed: number, point: number, lower = 0x80, upper = 0xbf): void {
     this.needed = needed;
     this.point = point;
+    this.lower = lower;
+    this.upper = upper;
   }
 }

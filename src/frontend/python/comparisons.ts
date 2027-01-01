@@ -13,6 +13,8 @@ import { type InstanceValue, isInstanceValue, isNotNone, isPresent, isSame, pres
 import { elementsIn, readable } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
+import { isMixed, mixedType, plain, plainOrNone } from "./mixed-members.js";
+import { EQUALS_OTHERS } from "./own-equality.js";
 import { raiseForOperator, required, requiredForOperator } from "./operands.js";
 import {
   isMissing,
@@ -24,7 +26,7 @@ import {
   withoutNothing,
 } from "./optionals.js";
 import { alikeTuples } from "./tuple-operations.js";
-import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { canHold, eachArm, heldBy, isUnion, isUnionValue } from "./unions.js";
 import { areSame, askDict, isDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
@@ -107,6 +109,8 @@ function equal(
       isNegated,
       (body.module.origin === "program" ? equalInstances : equalInside)(body, left, { ...right, type: left.type }, at),
     );
+  if (isMixed(left) || isMixed(right))
+    return equal(body, operator, plainOrNone(body, left), plainOrNone(body, right), at);
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   const tuples = alikeTuples(body, left, right);
   if (tuples) return equal(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
@@ -123,12 +127,18 @@ function equal(
     requireEquality(body, left.type.element, at);
     return unless(body, isNegated, askDeque(body, "_equal", [left, right], at).id);
   }
-  if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
-  if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
-  if (isUnionValue(right)) return unless(body, isNegated, equalUnion(body, right, left, at));
-  if (isOptionalValue(right)) return unless(body, isNegated, equalOptional(body, right, left, at));
+  // Python asks the left one first.
+  const toRight = (inside: PythonValue): IrValueId => equalElements(body, inside, right, at);
+  const toLeft = (inside: PythonValue): IrValueId => equalElements(body, left, inside, at);
+  if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, toRight, at));
+  if (isUnionValue(left)) return unless(body, isNegated, eachArm(body, left, "bool", toRight).id);
+  if (isUnionValue(right)) return unless(body, isNegated, eachArm(body, right, "bool", toLeft).id);
+  if (isOptionalValue(right)) return unless(body, isNegated, equalOptional(body, right, left, toLeft, at));
   if (areNeverEqual(left.type, right.type)) return truthConstant(body, isNegated).id;
-  return refused(operator, left, right, at);
+  const areOfTwoKinds = areUnlike(left.type, right.type) || (isInstanceValue(left) && isInstanceValue(right));
+  if (!areOfTwoKinds || ![left, right].every(({ type }) => canMeetOthers(type)))
+    return refused(operator, left, right, at);
+  return unless(body, isNegated, equalUnlike(body, left, right, at));
 }
 
 function inOrder(
@@ -169,7 +179,15 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   if (isSetValue(container)) return setContains(body, container, given, at);
-  const value = isDict(type) || isList(type) || isDequeValue(container) ? heldBy(body, type, 0, given) : given;
+  if (type === "str" && isMixed(given)) return contains(body, container, plain(body, given), at);
+  const holds = isDict(type) || isList(type) || isDequeValue(container);
+  if (holds && isMixed(given) && !canHold(partsOf(type)[0]!, given.type)) {
+    const inside = (value: PythonValue): IrValueId => contains(body, container, value, at);
+    const member = plainOrNone(body, given);
+    if (!isOptionalValue(member) || isOptional(partsOf(type)[0]!)) return inside(member);
+    return mapped(body, member, "bool", inside, () => truthConstant(body, false).id).id;
+  }
+  const value = holds ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
   if (isListValue(container) && value.type === container.type.element) {
@@ -213,13 +231,14 @@ function setContains(body: PythonBody, set: SetValue, given: PythonValue, at: Ex
   return isOptionalValue(given) ? mapped(body, given, "bool", inside, missing).id : inside(given);
 }
 
-function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {
-  const missing = (): IrValueId => (isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id);
-  return mapped(body, left, "bool", (inside) => equalElements(body, inside, right, at), missing).id;
-}
-
-const equalUnion = (body: PythonBody, left: UnionValue, right: PythonValue, at: Expression): IrValueId =>
-  eachArm(body, left, "bool", (inside) => equalElements(body, inside, right, at)).id;
+/** `isEqual`: whether what is in `value` is equal to `other`. */
+const equalOptional = (
+  body: PythonBody,
+  value: OptionalValue,
+  other: PythonValue,
+  isEqual: (inside: PythonValue) => IrValueId,
+  at: Node,
+): IrValueId => mapped(body, value, "bool", isEqual, () => equalToNone(body, other, at)).id;
 
 function equalTuples(body: PythonBody, left: TupleValue, right: TupleValue, at: Expression): IrValueId {
   const { length } = left.type.elements;
@@ -273,7 +292,11 @@ function orderedElements(
   right: PythonValue,
   at: Expression,
 ): IrValueId {
-  const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator).some(Boolean);
+  const hasNoOrder =
+    isInstanceValue(left) &&
+    !mixedType(left.type) &&
+    left.type === right.type &&
+    !orderOf(left.type, operator).some(Boolean);
   if (!hasNoOrder && !areUnlike(left.type, right.type)) return inOrder(body, operator, left, right, at);
   raiseForOperator(body, "_no_order", operator, [left, right], at);
   return truthConstant(body, false).id;
@@ -296,7 +319,8 @@ function areUnlike(left: ValueType, right: ValueType): boolean {
   return kindOf(left) !== kindOf(right);
 }
 
-function kindOf(type: ValueType): string {
+function kindOf(given: ValueType): string {
+  const type = mixedType(given) ?? given;
   if (isNumeric(type) || isInt(type)) return "number";
   if (isDict(type)) return "dict";
   // The keys and the entries of a dictionary can be equal to a set.
@@ -311,16 +335,59 @@ function requireEquality(body: PythonBody, type: ValueType, at: Node): void {
   else if (!isInstance(type)) for (const each of partsOf(type)) requireEquality(body, each, at);
 }
 
-/** What `method` of the instance `one` says about the instance `other`; `otherwise` for None. */
+/** Whether the code of the program, if there is any, can compare an instance of `type` with a value of any other type. */
+const canMeetOthers = (type: ValueType): boolean =>
+  !isInstance(type) || !hasOwnEquality(type) || type.hasMethod(EQUALS_OTHERS);
+
+/** Two values of which at least one is an instance, and the other one is none of its class. */
+function equalUnlike(body: PythonBody, left: PythonValue, right: PythonValue, at: Node): IrValueId {
+  const areNone = (): IrValueId =>
+    isInstanceValue(left) && isInstanceValue(right)
+      ? body.choose(
+          "bool",
+          isNotNone(body, left),
+          () => truthConstant(body, false).id,
+          () => unless(body, true, isNotNone(body, right)),
+        ).id
+      : truthConstant(body, false).id;
+  return askedForOthers(body, left, at, () => askedForOthers(body, right, at, areNone));
+}
+
+/** Whether a value of `type` that is not None can be equal to it: an `__eq__` of the program says so. */
+export const canEqualNone = (type: ValueType): boolean => {
+  const inside = withoutNothing(type);
+  return isUnion(inside) ? inside.arms.some(canEqualNone) : isInstance(inside) && inside.hasMethod(EQUALS_OTHERS);
+};
+
+/** Whether `value == None`, where `value` can have an `__eq__` for that. */
+export function equalToNone(body: PythonBody, value: PythonValue, at: Node): IrValueId {
+  if (isOptionalValue(value) && !canEqualNone(value.type)) return isMissing(body, value);
+  const inside = (each: PythonValue): IrValueId => equalToNone(body, each, at);
+  if (isOptionalValue(value)) return mapped(body, value, "bool", inside, () => truthConstant(body, true).id).id;
+  if (isUnionValue(value)) return eachArm(body, value, "bool", inside).id;
+  if (!isInstanceValue(value)) return truthConstant(body, false).id;
+  return askedForOthers(body, value, at, () => unless(body, true, isNotNone(body, value)));
+}
+
+/** What the `__eq__` of `value`, if it has one, says about a value that is no instance of its class. */
+function askedForOthers(body: PythonBody, value: PythonValue, at: Node, otherwise: () => IrValueId): IrValueId {
+  const method = isInstanceValue(value) && value.type.hasMethod(EQUALS_OTHERS) && value.type.special(EQUALS_OTHERS);
+  return method ? asked(body, method, [value as InstanceValue], at, otherwise) : otherwise();
+}
+
+/** What `method` of the instance `one` says about `others`; `otherwise` for None and for `NotImplemented`. */
 function asked(
   body: PythonBody,
   method: PythonFunction,
-  one: InstanceValue,
-  other: InstanceValue,
+  [one, ...others]: readonly [InstanceValue, ...InstanceValue[]],
   at: Node,
   otherwise: () => IrValueId,
 ): IrValueId {
-  const ask = (): IrValueId => callSpecial(body, method, [present(body, one), other], at).id;
+  const ask = (): IrValueId => {
+    const args = [present(body, one), ...others];
+    if (!method.definition.canPass) return callSpecial(body, method, args, at).id;
+    return mapped(body, body.call(method, args, at) as OptionalValue, "bool", ({ id }) => id, otherwise).id;
+  };
   return isPresent(body, one) ? ask() : body.choose("bool", isNotNone(body, one), ask, otherwise).id;
 }
 
@@ -328,8 +395,8 @@ function asked(
 function equalInstances(body: PythonBody, left: InstanceValue, right: InstanceValue, at: Node): IrValueId {
   const method = left.type.special("__eq__");
   if (!method) return isSame(body, left, right);
-  const both = (): IrValueId => truthConstant(body, true).id;
-  return asked(body, method, left, right, at, () => asked(body, method, right, left, at, both));
+  const both = (): IrValueId => (method.definition.canPass ? isSame(body, left, right) : truthConstant(body, true).id);
+  return asked(body, method, [left, right], at, () => asked(body, method, [right, left], at, both));
 }
 
 /** Two instances inside of containers: Python only asks whether they are equal if they are not the same. */
@@ -382,5 +449,5 @@ function ordered(
   if (left.type.definition.data?.isOrdered) return ask(ofLeft!, left, requirePresent(right));
   if (!ofLeft) return ask(ofRight!, right, left);
   if (!ofRight) return ask(ofLeft, left, right);
-  return asked(body, ofLeft, left, right, at, () => ask(ofRight, right, left));
+  return asked(body, ofLeft, [left, right], at, () => ask(ofRight, right, left));
 }

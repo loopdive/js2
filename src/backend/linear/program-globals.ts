@@ -36,7 +36,7 @@ export class ProgramGlobals {
   /** `values` are what they start with. The place of a global in the module may only be known later. */
   constructor(
     globals: readonly Omit<GlobalDef, "init">[],
-    values: readonly ReturnType<StaticImage["global"]>[],
+    values: ReturnType<StaticImage["globals"]>,
     types: DeclaredTypes,
     placeOf: (position: number) => number,
   ) {

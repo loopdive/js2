@@ -59,6 +59,7 @@ export type Expression = Node &
       }
     | {
         readonly kind: "comprehension";
+        readonly end?: PythonPosition;
         readonly result: "list" | "set" | "generator" | "dict";
         /** Of a dict. */
         readonly key: Expression | undefined;
@@ -226,6 +227,10 @@ export interface FunctionDefinition extends Node, DefinitionName {
   readonly isAsync?: boolean;
   /** Python writes it, for whoever uses it. Its code can need more than the types have. */
   readonly isWritten?: boolean;
+  /** An `__eq__` that returns None where the program returns `NotImplemented` (`own-equality.ts`). */
+  readonly canPass?: boolean;
+  /** A method that gets no instance. */
+  readonly isStatic?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {
@@ -252,6 +257,8 @@ export interface ClassDefinition extends Node, DefinitionName {
     /** The fields to which the class assigns something: inside of it, that is what their names mean. */
     readonly assigned: readonly string[];
   };
+  /** Present for an `Enum` (`enums.ts`). `mixed`: its members are values of this type, too. */
+  readonly enumeration?: { readonly mixed: "int" | "str" | undefined; readonly showsValue: boolean };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;

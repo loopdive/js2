@@ -23,10 +23,12 @@ import {
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
 import type { ArrayTest } from "./proven-array-tests.js";
+import type { Listing } from "../analysis/object-flow/memory-questions.js";
 import type { ListKind } from "../analysis/object-flow/array-forms.js";
 import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
 import {
+  ANYTHING,
   type FieldType,
   holdsNumber,
   type SealedLayouts,
@@ -42,6 +44,8 @@ import { generalUses, mayCallBuiltIn, namesOf, spelledKey } from "./general-uses
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
+import { idleObjects } from "./idle-objects.js";
+import { type IndexedAccess, indexedAccesses } from "./indexed-accesses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { sealedArraysAt } from "./sealed-array-facts.js";
 import {
@@ -57,7 +61,8 @@ import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } fr
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
-import { isAccess, type Access, found, type Places, placesIn } from "./sealed-places.js";
+import { found, type Places, placesIn } from "./sealed-places.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 import { type SealedPrint, sealedPrintAt } from "./sealed-printing.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
@@ -113,11 +118,19 @@ export type SealedArrayCall = SealedArray & {
   readonly made: SealedArray | undefined;
   /** (#9944) How many arguments the function that the method calls can read; 0 for a method that calls none. */
   readonly read: number;
+  /** (#10780) What the call answers, and so the function of `reduce` and the element of `find`; for `map`, what its function does. */
+  readonly answer: FieldType;
 };
 
 /** (#10028) What is known of a value that is a typed array of `proven-arrays.ts`, or null or undefined. */
 export interface SealedMemory {
+  /** What the memory holds. */
   readonly element: NumberBufferElement;
+  /**
+   * (#10800) What the typed array can be, where its memory holds the numbers of several and its struct says which. Here it
+   * can be only one, where nothing else arrives.
+   */
+  readonly kinds?: readonly NumberBufferElement[];
   readonly mayBeNullish: boolean;
 }
 
@@ -137,11 +150,15 @@ export interface SealedArrays {
   madeAt(node: ts.Expression): MadeArray | undefined;
   /** The array whose elements a loop (#9848) or a literal (#9888) reads in turn. */
   iterated(list: ts.Expression): SealedArray | undefined;
+  /** (#10800) The list of which a typed array is made; undefined for a length. */
+  listedFor(source: ts.Expression): SealedArray | "ordinary" | undefined;
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
   /** (#9872) What the calls of `Array.isArray` ask about. */
   readonly tests: ReadonlyMap<ts.CallExpression, ArrayTest>;
+  /** (#10800) The typed arrays whose elements a call lists. */
+  readonly lists: ReadonlyMap<ts.CallExpression, Listing & { readonly memory: SealedMemory }>;
 }
 
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
@@ -149,8 +166,11 @@ export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   /** (#10719) The accesses of instances whose key can be several names, with what is known for each. */
   readonly choices: ReadonlyMap<ts.Node, ReadonlyMap<string, SealedAccess>>;
-  /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
-  readonly indexed: ReadonlySet<ts.Node>;
+  /**
+   * (#10187) The accesses whose names the source does not tell, where instances arrive (`indexed-instances.ts`), each with (#10751) what
+   * it finds under the names that its key can mean.
+   */
+  readonly indexed: ReadonlyMap<ts.Node, IndexedAccess>;
   /**
    * (#10199) The method calls that instances reach, and other values that can have a built-in method there. The code can
    * hold each of them twice, and it spells the name: elsewhere `general-uses.ts` makes the instances ordinary objects.
@@ -186,6 +206,14 @@ export interface SealedView {
   holdsOnlyNumbers(name: ts.Identifier): boolean;
 }
 
+/** The accessors that run at the accesses. */
+const accessorsIn = ({ accesses, choices, indexed }: SealedView): readonly SealedCallable[] =>
+  [
+    ...accesses.values(),
+    ...[...choices.values()].flatMap((each) => [...each.values()]),
+    ...[...indexed.values()].flatMap(({ named }) => named),
+  ].flatMap(({ getters, setters }) => [...getters.values(), ...setters.values()]);
+
 export interface SealedFacts extends SealedView {
   readonly fixedElements: ProvenArrays["fixedElements"];
   readonly constructors: readonly SealedConstructor[];
@@ -205,6 +233,8 @@ export interface SealedFacts extends SealedView {
    * and (#10261) such programs still gain beside three times as many general ones.
    */
   readonly areWorthStructs: boolean;
+  /** (#10795) Whether nothing runs the function object of `fn`. */
+  hasIdleObject(fn: ts.Node): boolean;
   /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
   readonly tableMemory?: SealedArrays["memoryOf"];
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
@@ -217,7 +247,6 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = { besideStructs: 2, besideArrays: 4 } as const;
-const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 const NONE_RUNS: Running = new Map();
 
@@ -368,9 +397,7 @@ function factsWith(
     if (!names || !accessUnder(node, names[0])) return undefined;
     return new Map(names.map((name) => [name, accessUnder(node, name)!]));
   };
-  const isIndexed = (node: Access): boolean =>
-    namesOf(node, known) === undefined &&
-    objectsOf(known.expression(node.expression)).some((object) => constructors.of(object));
+  const indexedAt = indexedAccesses(known, constructors, accessOf);
   const isMixed = ({ expression: callee }: ts.CallExpression): boolean =>
     isAccess(callee) && accessAt(callee) !== undefined && mayCallBuiltIn(known.expression(callee));
   const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
@@ -477,7 +504,7 @@ function factsWith(
       ]),
       choices: found(accesses, here(choicesAt)),
       definitions,
-      indexed: new Set(accesses.filter(here(isIndexed))),
+      indexed: found(accesses, here(indexedAt)),
       mixedCalls: new Set(calls.filter(here(isMixed))),
       prints: found(
         calls,
@@ -510,14 +537,12 @@ function factsWith(
     if (context) addBodies(view);
     if (before) addBody(before);
   };
-  const addBodies = ({ accesses, choices, calls, constructions, generalConstructions, addends }: SealedView): void => {
+  const addBodies = (view: SealedView): void => {
+    const { calls, constructions, generalConstructions, addends } = view;
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    const running = [...accesses.values(), ...[...choices.values()].flatMap((each) => [...each.values()])].flatMap(
-      ({ getters, setters }) => [...getters.values(), ...setters.values()],
-    );
-    for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...running])
+    for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...accessorsIn(view)])
       addBody(callable);
   };
   addBodies(all);
@@ -536,6 +561,7 @@ function factsWith(
   const mostGeneral = hasStructs
     ? MOST_GENERAL.besideStructs * all.accesses.size
     : MOST_GENERAL.besideArrays * places.accesses.filter(isOfArray).length;
+  const { isOnlyMemory } = arrays;
   const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
@@ -548,8 +574,12 @@ function factsWith(
       return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
+    hasIdleObject: idleObjects(known, all, bodies, replacesBody),
     areWorthStructs,
-    tableMemory: !uses.areAll && !areWorthStructs && arrays.hasTypedMemory ? all.arrays.memoryOf : undefined,
+    tableMemory:
+      !uses.areAll && !areWorthStructs && isOnlyMemory
+        ? (array) => (isOnlyMemory(known.expression(array)) ? all.arrays.memoryOf(array) : undefined)
+        : undefined,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

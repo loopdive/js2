@@ -13,6 +13,11 @@ type Question = "whole program" | "file alone";
 export class GivenUp {
   /** After how many calls it gives up. */
   readonly mostCalls: number;
+  /**
+   * The functions with dynamic code that an analysis found to run, so that the next one of its kind does not leave them
+   * out again. A literal `eval` that is rewritten changes the text around it, which makes that another function.
+   */
+  readonly dynamicCodeThatRuns = new Set<string>();
   readonly #questions: { readonly question: Question; readonly files: readonly string[] }[] = [];
 
   constructor(prefer?: BuildPreference) {

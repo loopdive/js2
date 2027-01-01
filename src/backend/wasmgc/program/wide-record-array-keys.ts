@@ -32,8 +32,8 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/w
 import { lacksRoom } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-data.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { hashOf, PLACE, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
-import { rememberPrototypes, unchangedPrototypes } from "./wide-record-shapes.js";
+import { absenceLocals, knownAbsence, learnAbsence } from "./wide-record-absence.js";
+import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
 import { flagsAre, GENERAL, loadTable, searchTable, tableLocals } from "./wide-record-tables.js";
 
 const isNull = { op: "object.is_null" } as const;
@@ -54,9 +54,7 @@ const writerLocals = (d: WideLayout) => ({
   hash: i32Local("hash"),
   occupiedKey: { name: "occupiedKey", type: { kind: "eqref" } as const },
   other: i32Local("other"),
-  seen: { name: "seen", type: nullableRef(d.shape) },
-  proto: { name: "proto", type: nullableRef(d.object) },
-  top: { name: "top", type: nullableRef(d.object) },
+  ...absenceLocals(d),
 });
 type WriterLocals = Record<keyof ReturnType<typeof writerLocals>, number>;
 
@@ -88,44 +86,27 @@ const storeInOwnEntry = (d: WideLayout, at: WriterLocals): NeutralInstr =>
     ),
   );
 
-/** Lets the key's place remember that %Array.prototype% and the object above it lack the key. Leaves where one has it. */
-function learnAbsence(d: WideLayout, arrays: ArraySlots, at: WriterLocals): NeutralInstr[] {
-  const parent = recordGet(d.object, O.proto);
-  const absentIn = (object: number): NeutralInstr[] => [
-    get(object),
-    { op: "object.non_null" },
-    get(KEY),
-    { op: "call", funcIdx: d.findOwn },
-    isNull,
-    eqz,
-    miss,
-  ];
-  return [
-    ...[...ownField(d, at, O.proto), tee(at.proto)],
-    ...[globalGet(arrays.prototype), objectAs(d.object), { op: "object.same" } as const, eqz, miss],
-    ...[get(at.proto), parent, tee(at.top), isNull, miss],
-    ...[get(at.top), parent, isNull, eqz, miss],
-    ...guardOrdinaryObject({ objectType: d.object, stringWrapperType: d.stringWrapper }, at.top, miss),
-    ...absentIn(at.proto),
-    ...absentIn(at.top),
-    ...[...rootShape(d, objectNull(d.shape), get(at.proto)), set(at.seen)],
-    ...rememberPrototypes(d, at.seen, at.proto, at.top),
-    ...[get(KEY_PLACE), get(at.seen), recordSet(d.place, PLACE.array)],
-  ];
-}
-
 /** Returns 0 unless neither prototype has the key. */
-const provenAbsentAbove = (d: WideLayout, arrays: ArraySlots, at: WriterLocals): NeutralInstr =>
-  block([
+function provenAbsentAbove(d: WideLayout, arrays: ArraySlots, at: WriterLocals): NeutralInstr {
+  const slots = { owner: at.owner, key: KEY, at };
+  const isArrayPrototype: NeutralInstr[] = [
+    ...[get(at.proto), globalGet(arrays.prototype), objectAs(d.object), { op: "object.same" } as const, eqz, miss],
+  ];
+  return block([
     block([
       ...[get(KEY_PLACE), recordGet(d.place, PLACE.array), tee(at.seen), isNull, miss],
-      ...unchangedPrototypes(d, at.owner, (known) => [get(at.seen), recordGet(d.shape, SHAPE[known])]),
+      ...knownAbsence(d, slots),
       { op: "br", depth: 1 },
     ]),
-    block([...learnAbsence(d, arrays, at), { op: "br", depth: 1 }]),
+    block([
+      ...learnAbsence(d, slots, isArrayPrototype),
+      ...[get(KEY_PLACE), get(at.seen), recordSet(d.place, PLACE.array)],
+      { op: "br", depth: 1 },
+    ]),
     n(0),
     ret,
   ]);
+}
 
 /** Puts a new entry into the free `slot`, or into the one of a larger table, and returns. */
 function insertEntry(d: WideLayout, at: WriterLocals): NeutralInstr[] {

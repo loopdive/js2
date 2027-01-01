@@ -69,6 +69,14 @@ const LOOPS: Readonly<Record<string, string>> = {
   "a store before the next element is read": "for (let i = 0; i < 8; i++) { a[i + 1] = i; h = (h + a[i]) | 0; }",
   "a condition with a step": "let i = 9; while (i-- > 0) h = (h + a[i] * 3) & 0xffff; h = h * 100 + i;",
   "a store in the condition": "let n = 8, s = 0; while (s = a[n] + h, h = (s >> 2) * 5, a[n] = s & 255, n-- > 0) {}",
+  "a condition that writes what is read behind the loop":
+    "let i = 0, v = 0; while ((v = a[i]) !== undefined && i < 8) { h = (h + v) | 0; i++; } h = (v | 0) + i * 7 + h / 2;",
+  "an index that two loops move":
+    "let i = 0; for (; i < 4; i++) h = (h + a[i]) | 0; i += (a[1] & 1) / 2; for (; i < 9; i++) h = (h ^ a[i]) | 0; h += i;",
+  "an index that starts again in an outer loop":
+    "let i = 0; for (let k = 0; k < 3; k++) { i = k * 2; while (i < k * 2 + 3) { h = (h + a[i]) | 0; i++; } } h += i;",
+  "an index that a loop over values moves":
+    "let i = 0; for (const v of [3, 1, 2]) { h = (h + a[i] * v) | 0; i += 2; } h += i;",
   "a loop inside of one": "for (let k = 0; k < 3; k++) for (let i = 0; i < 9; i++) h = (h ^ (a[i] + k + h)) >>> 0;",
 };
 const ELEMENTS = [
@@ -175,7 +183,7 @@ describe("#9479 integers that a loop carries", { timeout: 240_000 }, () => {
 
   it("keeps a sum that is read as a number an f64", () => {
     const ir = irOf(methodOf("[1, 2, 3]", "let c = 3, n = a.length; while (n-- > 0) c = c + a[n]; return show(c);", 0));
-    expect(ir).toMatch(/f64 = loop\.param name=c#turn/);
+    expect(ir).toMatch(/f64 = loop\.param name=(\S+\.)?c#turn/);
   });
 
   it("answers what the JS engine does in other loops", async () => {

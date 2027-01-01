@@ -7,6 +7,7 @@
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { watchSession } from "../../shared/contracts/watch-session.js";
+import { methodInputs } from "./method-results.js";
 import type { StaticImage } from "./static-image.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import {
@@ -17,7 +18,7 @@ import {
 } from "../../wasm/physical/literal-inputs.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 
-type InitialValues = readonly ReturnType<StaticImage["global"]>[];
+type InitialValues = ReturnType<StaticImage["globals"]>;
 type Program = PhysicalModuleStorage<NeutralInstr>;
 export type LinearCode = Partial<PhysicalModuleStorage>;
 export type StoredCode = LinearCode & { readonly comparisons?: SavedLiterals };
@@ -66,6 +67,7 @@ function inputs(program: Program, initial: InitialValues, start: number, end: nu
   const payload: number[] = [];
   const stores: number[] = [];
   const key = {
+    methods: methodInputs(program),
     types,
     functions: functions.map((fn, index) => {
       if (!literalStores(program, fn.body)) return fn;

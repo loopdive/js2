@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { ts } from "../src/ts-api.js";
-import { linksVm } from "../src/node-library/vm-methods.js";
+import { moduleFile, VM_FILE } from "../src/shared/contracts/node-library-files.js";
 import { withNodeModules } from "../src/node-library/with-node-modules.js";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,13 +92,21 @@ it("shares the context across CommonJS loads of vm and node:vm", async () => {
   }
 });
 
-it.each(["exports.x = vm;", "const {Script} = vm;", "vm.Script;", "vm[member]()"])(
-  "refuses an untracked CommonJS access %s",
-  async (use) => {
-    const source = `import {__cjs_load as load} from "vm"; const vm=load(); vm.isContext({}); ${use}`;
-    await expect(withNodeModules({ files: { "user.js": source } })).rejects.toThrow("vm");
-  },
-);
+it.each([
+  "vm.isContext({}); exports.x = vm;",
+  "vm.isContext({}); const {Script} = vm;",
+  "vm.isContext({}); vm[member]();",
+  "vm.runInThisContext(text);",
+  "vm.createContext(undefined, { name: 'x' });",
+])("gives a CommonJS file with an unknown script Node's own vm: %s", async (use) => {
+  const user = `import {__cjs_load as load} from "vm"; const vm=load(); ${use}`;
+  const known = 'import {__cjs_load as load} from "node:vm"; load().createContext(load().constants.DONT_CONTEXTIFY);';
+  const alone = await withNodeModules({ files: { "user.js": user } });
+  expect(alone.resolutions!["user.js"]).toEqual({ vm: moduleFile("vm") });
+  expect(alone.files[VM_FILE]).toBeUndefined();
+  const { resolutions } = await withNodeModules({ files: { "user.js": user, "known.js": known } });
+  expect(Object.values(resolutions!["known.js"]!)).toEqual([VM_FILE]);
+});
 
 it.each([
   "vm.runInContext('this', box, {timeout: 1})",
@@ -109,15 +116,4 @@ it.each([
 ])("refuses calls outside the supported fresh-global form %s", async (use) => {
   const source = `import vm from "vm"; vm.isContext({}); ${use}`;
   await expect(withNodeModules({ files: { "user.js": source } })).rejects.toThrow("vm");
-});
-
-it.each([
-  ['const vm=require("vm"); vm.isContext(this[key]);', true],
-  ['const vm=require("vm"); vm.runInThisContext(text);', false],
-  ['module.exports=require("vm");', false],
-  ['function load(){ const data=require("vm");return data; }', false],
-  ['const vm=require("vm"); const copy=vm; copy[method]();', false],
-] as const)("checks the CommonJS surface before linking %s", (source, expected) => {
-  const file = ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true);
-  expect(linksVm("vm", file)).toBe(expected);
 });

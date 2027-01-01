@@ -70,8 +70,8 @@ function isUnused(node: ts.ClassLikeDeclaration, known: KnownTypes, imported: Im
   const name = classBinding(node, known);
   if (!name || node.heritageClauses || node.modifiers || !node.members.every(ordinary)) return false;
   const owner = known.flow.madeAt(node, "function");
-  if (!owner?.origin.isOnlyOne() || owner.isHandedOut || owner.listed || !api.isExternalModule(node.getSourceFile()))
-    return false;
+  if (!owner?.origin.isOnlyOne() || owner.isHandedOut || owner.listed || owner.isReadUnderAny) return false;
+  if (!api.isExternalModule(node.getSourceFile())) return false;
   if (imported.has(name.parent) || known.flow.functions.isEverReached(node)) return false;
   const names = node.name && node.name.text !== name.text ? [name, node.name] : [name];
   return names

@@ -198,12 +198,17 @@ export const keepsInherited = (instance: AbstractObject, key: string): boolean =
 /** What every instance finds under a key that is kept, or undefined where it is not. */
 export function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
   if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, known);
-  const later = valueFromLater(instance, key);
-  return later && join(only(later), UNDEFINED);
+  return valueFromLater(instance, key, known);
 }
 
-/** (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before. */
-function valueFromLater(instance: AbstractObject, key: string): AbstractObject | undefined {
+/**
+ * (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before.
+ * (#10771) A class has its methods before anything can make an instance, also where both happen in one call.
+ */
+function valueFromLater(instance: AbstractObject, key: string, { flow }: KnownTypes): Known | undefined {
   const [holder, ...others] = prototypesWith(instance, key)?.filter((each) => each.offers(key)) ?? [];
-  return others.length === 0 ? holder?.onlyStoredObject(key) : undefined;
+  const stored = others.length === 0 ? holder?.onlyStoredObject(key) : undefined;
+  if (!stored) return undefined;
+  const isThere = flow.clock.at(instance.born, () => holder!.isAlways(key));
+  return isThere ? only(stored) : join(only(stored), UNDEFINED);
 }

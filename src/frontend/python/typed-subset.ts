@@ -37,7 +37,7 @@ export function requireExceptionClass(definition: ClassDefinition): void {
 }
 
 function requireMember(statement: Statement): void {
-  if (statement.kind === "function" && !statement.parameters.length)
+  if (statement.kind === "function" && !statement.isStatic && !statement.parameters.length)
     refuse(`the method '${statement.name}' needs a parameter for the instance`, statement);
   if (statement.kind === "assign") refuse("a value of the class itself is not supported", statement);
   const isMember = ["function", "declaration", "pass"].includes(statement.kind);
@@ -62,5 +62,7 @@ function refuseDecorators({
 function isConstant(value: Expression): boolean {
   if (value.kind === "tuple") return !value.elements.length;
   if (value.kind === "negate") return value.operand.kind === "int" || value.operand.kind === "float";
+  // No program can write such a name: it is the variable of an enum's member (`enums.ts`).
+  if (value.kind === "name") return value.name.includes(".");
   return ["int", "float", "bool", "str", "bytes", "none"].includes(value.kind);
 }

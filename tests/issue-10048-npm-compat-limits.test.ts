@@ -9,7 +9,6 @@ describe("#10048 bounded npm performance children", () => {
     "eslint",
     "glob",
     "iconv-lite",
-    "jest",
     "jsdom",
     "linkedom",
     "lodash",
@@ -27,11 +26,14 @@ describe("#10048 bounded npm performance children", () => {
     expect(packagePerfLimits(name).nodeArgs).toContain("--stack-size=4000");
     expect(packagePerfLimits(name).timeoutMs).toBe(900_000);
   });
+  it("gives ws the time to compile Node's https (#10778)", () => {
+    expect(packagePerfLimits("ws")).toEqual({ ...PACKAGE_ENTRY_LIMITS, timeoutMs: 1_800_000 });
+  });
   it("increases only the stack for the mime-db JSON table", () => {
     expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain("mime-db");
     expect(packagePerfLimits("mime-db")).toEqual({ timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] });
   });
-  it.each(["typescript", "webpack"])("uses the same %s override as the entry check", (name) => {
+  it.each(["typescript", "webpack", "jest"])("uses the same %s override as the entry check", (name) => {
     const entry = npmCompatCatalogEntry(name);
     const limits = packagePerfLimits(name);
     expect(limits).toEqual(packageEntryLimits(entry));
@@ -39,7 +41,7 @@ describe("#10048 bounded npm performance children", () => {
     // (#10484) A runner has no room for the garbage of this compile.
     expect(limits.nodeArgs).toEqual([...PACKAGE_ENTRY_LIMITS.nodeArgs, "--heap-growing-percent=15"]);
   });
-  it.each(["esbuild", "ws"])("uses the bounded entry worker after both %s drivers timed out", (name) => {
+  it.each(["esbuild"])("uses the bounded entry worker after both %s drivers timed out", (name) => {
     expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain(name);
     expect(packagePerfLimits(name)).toEqual(PACKAGE_ENTRY_LIMITS);
   });

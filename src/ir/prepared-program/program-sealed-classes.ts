@@ -103,13 +103,15 @@ export function reserveSealedClasses(
   vectorType: (type: IrType) => ValType | undefined,
 ): SealedClassTypes {
   const shapes = classes.map((row) => row.shape);
+  // The structs are the program's: a library that is under it has none of them.
+  const reserve = (key: string, type: TypeDef) => tx.reserveType(key, type, "program");
   const nextIndex = (): number => indexPhysicalTypes(types).entries.length;
   // Wasm compares types by structure, but one recursive group has no two equal members. A type before the classes that
   // refers to the last of them puts all into one, so a test can tell twins apart.
   if (hasTwins(shapes)) {
     const last = nextIndex() + shapes.length;
     const fields = [{ name: "last", type: { kind: "ref_null" as const, typeIdx: last }, mutable: false }];
-    tx.reserveType("physical:sealed-classes:group", { kind: "struct", name: "SealedClasses", fields });
+    reserve("physical:sealed-classes:group", { kind: "struct", name: "SealedClasses", fields });
   }
   const root = nextIndex();
   const indexOf = new Map(shapes.map(({ classId }, member) => [classId, root + member]));
@@ -117,7 +119,7 @@ export function reserveSealedClasses(
   let empty = shapes.length ? root : undefined;
   const reserveEmpty = (): number => {
     const index = nextIndex();
-    tx.reserveType("physical:sealed-class:none", { kind: "struct", name: "none", fields: [] });
+    reserve("physical:sealed-class:none", { kind: "struct", name: "none", fields: [] });
     return index;
   };
   const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? (empty ??= reserveEmpty());
@@ -136,10 +138,10 @@ export function reserveSealedClasses(
   for (const { classId, className, fields, elements, parent } of shapes) {
     const key = `physical:sealed-class:${classId}`;
     if (elements) {
-      tx.reserveType(key, { kind: "array", name: className, element: fieldType(elements), mutable: false });
+      reserve(key, { kind: "array", name: className, element: fieldType(elements), mutable: false });
       continue;
     }
-    tx.reserveType(key, {
+    reserve(key, {
       kind: "struct",
       name: className,
       fields: fields.map(({ name, type, isReplaced }) => ({

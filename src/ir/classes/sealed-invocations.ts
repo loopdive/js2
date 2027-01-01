@@ -18,7 +18,7 @@ import { functionAround } from "./general-uses.js";
 import type { Callables, SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
-import { type Access, isAccess } from "./sealed-places.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 
 /** The function that the instances of some of the receivers run. */
 export interface SealedTarget {
@@ -122,6 +122,8 @@ export function sealedInvocations(
       const callable = fn && fn !== "none" && callables.of(fn);
       return callable ? [{ receivers: makers, callable }] : [];
     });
+    // The last one is what all other receivers run, without a test. (#10795) Work is worth more tests than none.
+    targets.sort((a, b) => Number(isEmpty(a.callable)) - Number(isEmpty(b.callable)));
     return targets.length > 0 && targets.length === byFunction.size ? { targets, lacksMethod } : undefined;
   };
 
@@ -171,11 +173,11 @@ export function sealedInvocations(
   };
 
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
-    if (call.questionDotToken || call.arguments.some(api.isSpreadElement)) return undefined;
+    // The links behind a `?.` are lowered with their chain, which calls the function object.
+    if (api.isOptionalChain(call) || call.arguments.some(api.isSpreadElement)) return undefined;
     if (call.expression.kind === api.SyntaxKind.SuperKeyword) return superCall(call);
     const form = formOf(call);
     if (!form) return undefined;
-    if (!form.isPlain && api.isOptionalChain(call.expression)) return undefined;
     const found = methodCall(form) ?? steadyCall(form);
     // `undefined.call(…)` throws before it evaluates its arguments.
     return form.isPlain || found?.lacksMethod === "never" ? found : undefined;
@@ -190,3 +192,6 @@ export function sealedInvocations(
   };
   return { call: callAt, addend };
 }
+
+const isEmpty = ({ fn, before }: SealedCallable): boolean =>
+  !before && !api.isClassLike(fn) && fn.body.statements.length === 0;

@@ -22,7 +22,7 @@ import { boxed } from "./objects/conversions.js";
 import { callWithObjects } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
-import { nothingOf, withoutNothing } from "./optionals.js";
+import { nothing, nothingOf, type OptionalType, withoutNothing } from "./optionals.js";
 import { isCollection, placeIn } from "./collection-type.js";
 import { changesCounter } from "./counters.js";
 import { changeDeque } from "./deque-methods.js";
@@ -232,6 +232,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     const { returns, owner, builder, inferred } = body;
     if (!owner) return refuse("'return' outside of a function", at);
+    if (owner.definition.canPass) return returnAnswer(body, at, returns as OptionalType);
     const isNothing = (inferred || returns === "None") && givesNothing(body, at.value);
     if (isNothing) body.callFunction(at.value as ExpressionOf<"call">);
     if (inferred) {
@@ -279,6 +280,28 @@ function loopElse(body: PythonBody, { otherwise }: StatementOf<"for" | "while">)
   return otherwise.length ? () => lowerStatements(body, otherwise, true) : undefined;
 }
 
+/** `return` in an `__eq__` with `NotImplemented`, which is None there and has to be the whole value or an arm of a condition. */
+function returnAnswer(body: PythonBody, at: StatementOf<"return">, returns: OptionalType): void {
+  const { value } = at;
+  if (value?.kind === "conditional") {
+    lowerStatements(body, [derived(value, asBranches)], true);
+    return;
+  }
+  const isPassed = value?.kind === "name" && value.name === "NotImplemented" && !body.isOwnName(value.name);
+  if (!value) refuse("an __eq__ has to return a bool or NotImplemented", at);
+  const answer = isPassed
+    ? nothing(body, returns)
+    : adapted(body, lowerAs(body, value!, "bool", "the returned value"), returns);
+  body.returnValue(answer, (id) => body.builder.emitEarlyReturn(id));
+  body.bound = undefined;
+}
+
+/** `return a if b else c` as an `if`. */
+function asBranches({ condition, whenTrue, whenFalse, position }: ExpressionOf<"conditional">): StatementOf<"if"> {
+  const arm = (value: Expression): readonly Statement[] => [{ kind: "return", value, position }];
+  return { kind: "if", condition, then: arm(whenTrue), otherwise: arm(whenFalse), position };
+}
+
 function returnedValue(body: PythonBody, value: Expression, type: ValueType): PythonValue {
   const { versionOf, definition, name } = body.owner!;
   if (!versionOf || definition.returns) return lowerAs(body, value, type, "the returned value");
@@ -303,7 +326,7 @@ function remove(body: PythonBody, target: ExpressionOf<"index">): void {
   else if (isDequeValue(object))
     runDeque(body, "_delete_item", [object, placeIn(body, lowerExpression(body, target.index), target)], target);
   else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
-  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key"), target);
+  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key", true), target);
 }
 
 /** `target operator= value` */

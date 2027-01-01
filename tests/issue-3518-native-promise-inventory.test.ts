@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { censusBuffers } from "./helpers/census-occurrences.js";
 import { readFileSync } from "node:fs";
 import { setImmediate as yieldToReporter } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
@@ -225,8 +226,8 @@ describe("bounded source inventory, unchanged full async family", () => {
     const descriptive = collectNativePromiseSourceCensus(withoutSupport, projection, options);
     expect(descriptive.supportFunctions).toHaveLength(0);
     expect(descriptive.required).toBe(true);
-    expect(input.demands.buffers.some((row) => row.root.kind === "async-runtime")).toBe(true);
-    const buffers = input.demands.buffers.filter((row) => row.root.kind !== "async-runtime");
+    expect(censusBuffers(input.demands).some((row) => row.root.kind === "async-runtime")).toBe(true);
+    const buffers = censusBuffers(input.demands).filter((row) => row.root.kind !== "async-runtime");
     expect(() =>
       observeNativeStringValueProducer(collectNativePromiseSourceCensus(program, projection, options), {
         ...input,

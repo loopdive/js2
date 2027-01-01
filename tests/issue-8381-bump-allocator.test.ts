@@ -54,6 +54,15 @@ describe("#8381 linear bump allocator", () => {
     expect(new Uint8Array(heap.memory.buffer, large, 200_000).every((byte) => byte === 0)).toBe(true);
   });
 
+  it("grows a large memory by a part of its size, so that the system can use large pages (#10797)", () => {
+    const heap = instantiate(16);
+    heap.alloc(64 << 20);
+    const before = heap.memory.buffer.byteLength;
+    while (heap.memory.buffer.byteLength === before) heap.alloc(1 << 16);
+    expect(heap.memory.buffer.byteLength - before).toBeGreaterThan(before / 32);
+    expect(heap.memory.buffer.byteLength % (2 << 20)).toBe(0);
+  });
+
   it("traps when the memory cannot grow, and keeps its state", () => {
     const heap = instantiate(16, 1);
     expect(() => heap.alloc(70_000)).toThrow(WebAssembly.RuntimeError);

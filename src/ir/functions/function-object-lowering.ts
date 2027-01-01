@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import type { InPlaceFunction } from "./in-place-callback.js";
 import { constructGeneral } from "../classes/general-constructions.js";
 import { spelledKey } from "../classes/general-uses.js";
 import { throwIfNullish } from "../classes/present-values.js";
@@ -141,6 +142,7 @@ export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
   /** (#8948) Where instances of sealed constructors are made and reached, if the program has any. */
   readonly sealedSites: SealedSites | undefined;
+  readonly inPlace: (fn: ts.Expression) => InPlaceFunction | undefined;
   /** (#9568) Whether nothing reaches the object that `expr` makes any more when the function around it ends. */
   readonly makesTemporary: (expr: ts.NewExpression) => boolean;
   /** (#9664) Where the functions go that a call needs besides the program's own. */
@@ -703,6 +705,7 @@ export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLower
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     numbers: cx.lowerExpression,
+    inPlace: cx.inPlace,
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
     callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),

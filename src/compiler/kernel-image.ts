@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a finished module needs for the kernels of Python's libraries: their memory and the functions of the host. */
-import type { KernelImage } from "../frontend/python/staged/kernels.js";
+import type { KernelImage } from "../frontend/python/staged/kernel-code.js";
 import { pagesOf } from "../backend/linear/memory-image.js";
 import { emitBinary } from "../emit/binary.js";
 import { STACK_POINTER, STACK_SIZE } from "../frontend/addressed-module.js";

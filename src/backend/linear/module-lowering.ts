@@ -116,7 +116,7 @@ function initialState(program: PhysicalModuleStorage<NeutralInstr>, reserved: nu
   const layouts = new Layouts(types);
   const functions = new FunctionTable(program, types, library);
   const image = new StaticImage(types, layouts, functions, reserved);
-  const values = program.globals.map(({ init, type }) => image.global(init, type));
+  const values = image.globals(program.globals, library.globals);
   return { closed, types, layouts, functions, image, values };
 }
 
@@ -328,7 +328,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       index,
       signature: this.types.signature(typeIdx),
       locals,
-      body,
+      body: this.functions.methods?.get(index) ?? body,
       exported: this.#exportedFunctions.has(index),
       memoryAtEnd: this.#atEnd.get(index),
     });
@@ -363,8 +363,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   #answers(indices: readonly number[]): string {
     const { types, functions, globals } = this.#library;
     const answers = [
-      // A name can hold a number of the program. The backend's own tell what the global is for.
-      ...[this.#output.types, this.#output.globals.map((global, index) => (index < globals ? global.init : global))],
+      this.#output.types,
+      // A name can hold a number of the program. The backend's own tell what the global is for. Code reads what changes.
+      this.#output.globals.map((global, index) => (index < globals ? !global.mutable && global.init : global)),
       ...[this.heap.reusedObject, this.types.answers(types), this.functions.answers, this.allocating.answers(indices)],
       this.#image.textAnswers(),
       indices.map((index) => this.#atEnd.get(index)),

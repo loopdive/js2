@@ -10,7 +10,14 @@ import { calledUnit } from "../analysis/parameter-guesses.js";
 import { RecordFacts, literalUses, type Queries } from "./record-facts.js";
 import { fieldAnswer, fieldKey, type FieldKey } from "./field-key.js";
 import { countFields } from "./count-fields.js";
-import { calledIntrinsic, isKindQuestion, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import {
+  calledIntrinsic,
+  initializesFunction,
+  answerForFunction,
+  isKindQuestion,
+  isPlainCarrier,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import type { AllocSiteId, IrFunction, IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { writeSlot } from "../core/statements.js";
 import { readInstruction } from "../packed/buffer-writer.js";
@@ -76,16 +83,15 @@ function discardInitialization(creation: number, facts: RecordFacts, rewrite: Re
   const { holders, uses } = literalUses(creation, facts);
   if (facts.leaves(holders)) return;
   const isInitialization = (use: number): boolean =>
-    calledIntrinsic(packed.sources[use]!) === "js.object.init-function" &&
+    initializesFunction(packed.sources[use]!) &&
     packed.result[use] === NONE &&
     holders.has(packed.operandOf(use, 0)) &&
     !hasHolder(packed, use, 1, packed.useCount[use]!, holders);
-  if (!uses.every((use) => isInitialization(use) || isKindQuestion(packed.sources[use]!))) return;
+  if (!uses.every((use) => isInitialization(use) || answerForFunction(packed.sources[use]!) !== undefined)) return;
   for (const use of uses) {
     const source = packed.sources[use]!;
-    const callable = source.kind === "intrinsic" && source.id === "js.value.is_function";
     if (source.kind === "call") rewrite.replace(use);
-    else rewrite.replace(use, bitConst(source, callable ? 1 : 0));
+    else rewrite.replace(use, bitConst(source, answerForFunction(source)!));
   }
 }
 

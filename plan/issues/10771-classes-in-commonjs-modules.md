@@ -15,7 +15,7 @@ area: ir
 goal: performance
 related: [9658, 10754]
 layer-budget-allow-middle:
-  count: 260
+  count: 268
   reason: "2027-01-01: two new facts that no older code had in part: which function a helper runs once (single-runs.ts) and what a body does before any function of it can run (first-calls.ts). Four older rules now ask them instead of having cases of their own."
 ---
 
@@ -55,6 +55,8 @@ One question per module, each asked by several older rules:
   A property name that a class uses is no name from around it (`isFromAround`).
 - `conversions.ts`, `listed-names.ts`: `Object.getPrototypeOf` and `getOwnPropertyDescriptor` hand out nothing that an object
   holds, and a number has no names. esbuild's `__toESM` and `__esm` need both.
+- `sealed-constructors.ts`: in a module of a helper, the class and its instances come from one call, so a method counted as "there
+  only once it is stored", and each call of it asked. Whether it is there is now asked for the moment of the first instance.
 - Done when bundles of esbuild (plain, minified, as an ECMAScript module) have the structs of the same program without a
   bundler, and programs that call such a module twice, early or again after an exception answer as in the JS engine.
 

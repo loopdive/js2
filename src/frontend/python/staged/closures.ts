@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A closure exposes the original bindings, including empty ones, in co_freevars order. */
-import { eachStatement, localNames, namesIn } from "../names.js";
+import { eachStatement, expressionsIn, localNames, namesIn } from "../names.js";
 import type { Expression, Parameter, Statement } from "../syntax.js";
 import { Scope } from "./scope.js";
 import {
@@ -95,6 +95,7 @@ function closureOf(fn: FunctionObject) {
       body,
       free,
       fileName: fn.scope.module.fileName,
+      sourceText: fn.scope.module.code?.sourceText,
     };
     codes.set(definition, code);
   }
@@ -105,6 +106,19 @@ function closureOf(fn: FunctionObject) {
 }
 
 export const closureTuple = (fn: FunctionObject): Value => closureOf(fn).value;
+/** The same suspension bits used by co_flags and by line monitoring. */
+export function suspensionFlags({ definition, body }: CodeObject): number {
+  const asyncFn = "isAsync" in definition && definition.isAsync;
+  const generator = expressionsIn(body, "yield").length > 0;
+  return asyncFn ? (generator ? 512 : 128) : generator ? 32 : 0;
+}
+
+/** Looking for a monitored code object must not capture any new cells. */
+export function existingCodeOf(fn: FunctionObject): CodeObject | undefined {
+  const code = fn.properties.get("__code__");
+  return code?.kind === "code" ? code : (closures.get(fn)?.code ?? codes.get(fn.definition));
+}
+
 export function codeOf(fn: FunctionObject): CodeObject {
   const code = fn.properties.get("__code__");
   return code?.kind === "code" ? code : closureOf(fn).code;

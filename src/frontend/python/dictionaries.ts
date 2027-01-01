@@ -1,21 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Dictionaries: what their types are and how they are made. What they do is Python code (`dictionary-code.ts`). */
+import { plainOrNone } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import { itemAt, newList } from "./lists.js";
+import { HASH_OF_NONE } from "./dictionary-code.js";
 import { refuse } from "./diagnostics.js";
 import { floatConstant, intConstant, numberOf } from "./numbers.js";
 import type { IteratorValue } from "./iterators.js";
 import { DICTIONARIES_MODULE, type InternalCall, SETS_MODULE } from "./library.js";
 import { callsTo } from "./library-calls.js";
 import { isInstance } from "./classes.js";
-import { type InstanceValue, readField } from "./instances.js";
+import { type InstanceValue, present, readField } from "./instances.js";
 import { isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { hashOfInteger } from "./objects/integers.js";
-import { eachArm, heldBy, isUnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnionValue, sought } from "./unions.js";
 import type { CollectionType } from "./collection-type.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, newTuple, type TupleType, type TupleValue } from "./tuples.js";
@@ -213,8 +215,12 @@ const SHOWING: Readonly<Record<DictName, string>> = {
 };
 
 /** `dict[key]` */
-export const itemOf = (body: PythonBody, dict: DictValue, key: PythonValue, at: Node): PythonValue =>
-  askDict(body, READING[dict.type.name], [dict, keyFor(body, dict, key, at)], at);
+export function itemOf(body: PythonBody, dict: DictValue, given: PythonValue, at: Node): PythonValue {
+  const { name } = dict.type;
+  // A missing key becomes one of the `defaultdict`.
+  const key = name === "defaultdict" ? given : sought(body, dict.type.keyType, given);
+  return askDict(body, READING[name], [dict, keyFor(body, dict, key, at)], at);
+}
 
 export const textOfDict = (body: PythonBody, dict: DictValue, at: Node): PythonValue =>
   askDict(body, SHOWING[dict.type.name], [dict], at);
@@ -239,13 +245,14 @@ export const dictCalls: Readonly<Record<string, InternalCall>> = {
 };
 
 function hashOfFields(body: PythonBody, instance: InstanceValue, at: Node): PythonValue {
+  const own = instance.type.special("__hash__");
+  if (own) return hashOf(body, body.call(own, [present(body, instance)], at)!, at);
   const names = instance.type.definition.data!.hashed!;
   const hashes = names.map((name) => hashOf(body, readField(body, instance, name, at), at));
   return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right), intConstant(body, 0));
 }
 
-/** That of CPython since 3.12, where it shows in the order of a set. */
-const HASH_OF_NONE = 0xfca86420;
+export const hashOfNone = (body: PythonBody): PythonValue => intConstant(body, HASH_OF_NONE);
 
 export const hashOfOptional = (
   body: PythonBody,
@@ -257,11 +264,12 @@ export const hashOfOptional = (
     key,
     "int",
     (inside) => hash(inside).id,
-    () => intConstant(body, HASH_OF_NONE).id,
+    () => hashOfNone(body).id,
   );
 
 /** Equal values have the same one, also those of two types. */
-export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
+export function hashOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
+  const key = plainOrNone(body, given);
   if (isTupleValue(key)) {
     const element = elementsOf(body, key);
     const hashes = key.type.elements.map((_, index) => hashOf(body, element(index), at));

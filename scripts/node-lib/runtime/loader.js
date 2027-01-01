@@ -55,7 +55,7 @@ function loadBuiltin(library, id) {
   library.modules[id] = module;
   module.loading = true;
   try {
-    if (compiled === undefined) runPart(library, id, standIn, module);
+    if (compiled === undefined) runPart(library, id, standIn, module, library.require);
     else
       compiled(module.exports, library.require, module, library.process, library.internalBinding, library.primordials);
     // Node does these before a program starts (`internal/process/pre_execution.js`).
@@ -73,6 +73,7 @@ function loadBuiltin(library, id) {
 module.exports = function createLoader(library, builtinIds) {
   library.loadedBindings = { __proto__: null };
   library.fileMask = 0o22;
+  library.builtinIds = builtinIds;
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
   library.hasBinding = (name) => name in library.bindings;

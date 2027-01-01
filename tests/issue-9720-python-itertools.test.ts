@@ -11,7 +11,7 @@ it("refuses what it would not run as Python does", () => {
     "import itertools\nitertools._flat([[1]])": /itertools\._flat is not supported/,
     'from itertools import chain\nchain([1], ["a"])':
       /chain\(tuple\[list\[int\], list\[str\]\]\).* cannot hold a value of type str/,
-    "from itertools import chain\nchain.from_list([1])": /'chain' is not defined/,
+    "from itertools import chain\nchain.from_list([1])": /'chain' is not supported as a value/,
     "x = 3\nprint(max(*x))": /'\*' in front of a value is not supported/,
   };
   for (const [source, reason] of Object.entries(refused))

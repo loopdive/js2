@@ -59,6 +59,8 @@ export interface Assumptions {
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
+  /** What earlier analyses of the program found to run (`GivenUp`). This one adds to it. */
+  readonly dynamicCodeThatRuns?: Set<string>;
   /** Counts what the analysis does, for a report. */
   readonly work?: AnalysisWork;
 }
@@ -109,7 +111,7 @@ export function knownTypesWhile(
   assumptions: Assumptions = {},
 ): KnownTypes | undefined {
   const { isScript = !api.isExternalModule(source), modules = onlyModule(source), audit } = assumptions;
-  const { mostCalls = Number.POSITIVE_INFINITY } = assumptions;
+  const { mostCalls = Number.POSITIVE_INFINITY, dynamicCodeThatRuns = new Set() } = assumptions;
   const run = (goesOn: () => IsUseful, runsDynamicCode: boolean, followsKeys = true): KnownTypes | undefined => {
     const limit = new CallLimit(mostCalls, followsKeys);
     if (audit) audit.limit = limit;
@@ -123,13 +125,17 @@ export function knownTypesWhile(
     return limit.endedByKeys ? run(goesOn, runsDynamicCode, false) : found;
   };
   const dynamic = audit ? undefined : functionsWithDynamicCode(modules.sources, isScript);
-  if (!dynamic) return run(start, true);
+  // More runs where others can call what the file declares.
+  const keyOf = (fn: ts.Node): string => [assumptions.isCompiled, fn.getSourceFile().fileName, fn.getText()].join("\n");
+  if (!dynamic || dynamic.some((fn) => dynamicCodeThatRuns.has(keyOf(fn)))) return run(start, true);
   let doesRun = false;
   // (#10182) The first analysis leaves such code out, and goes on until it turns out to run.
   const untilItRuns = (): IsUseful => {
     const isUseful = start();
     return (flow, hasRunFromOutside) => {
-      doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
+      const running = dynamic.find((fn) => flow.functions.isEverReached(fn));
+      if (running) dynamicCodeThatRuns.add(keyOf(running));
+      doesRun = running !== undefined;
       return !doesRun && isUseful(flow, hasRunFromOutside);
     };
   };

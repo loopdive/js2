@@ -96,7 +96,7 @@ const LIBRARIES = {
     WEB_EVENTS: ["events"],
     WEB_ABORT: ["abort"],
     WEB_STREAM_QUEUE: ["stream-queue"],
-    WEB_STREAMS: ["streams"],
+    WEB_STREAMS: ["pipe", "streams"],
     WEB_WRITABLE_STREAMS: ["writable-streams"],
     WEB_BLOBS: ["blob"],
     WEB_FORMS: ["form-data"],

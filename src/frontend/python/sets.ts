@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `set` and `frozenset`: what their types are and how they are made. What they do is Python code (`set-code.ts`). */
+import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { CollectionType, collectionCalls, type CollectionValue } from "./collection-type.js";
 import type { PythonModule } from "./module.js";
-import { hashOf, hashOfOptional, newParts } from "./dictionaries.js";
+import { plainOrNone } from "./mixed-members.js";
+import { hashOf, hashOfNone, hashOfOptional, newParts } from "./dictionaries.js";
+import { type InstanceValue, isInstanceValue, mappedInstance } from "./instances.js";
 import { isOptionalValue } from "./optionals.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorValue } from "./iterators.js";
@@ -103,7 +106,8 @@ export const internalSetCall = internalCalls(SETS_MODULE, {
 });
 
 /** The hash that CPython has too for a number without a fraction, since it decides about the order. */
-function hashInSet(body: PythonBody, element: PythonValue, at: Node): PythonValue {
+export function hashInSet(body: PythonBody, given: PythonValue, at: Node): PythonValue {
+  const element = plainOrNone(body, given);
   const { type } = element;
   if (isUnionValue(element)) return eachArm(body, element, "int", (inside) => hashInSet(body, inside, at).id);
   if (isOptionalValue(element)) return hashOfOptional(body, element, (inside) => hashInSet(body, inside, at));
@@ -112,5 +116,11 @@ function hashInSet(body: PythonBody, element: PythonValue, at: Node): PythonValu
   if (type === "float") return body.callPrelude("_number_hash_in_set", element);
   if (type === "bool")
     return { type: "int", id: body.builder.emitUnary("f64.convert_i32_s", element.id, irTypeOf("int")) };
+  const own = isInstanceValue(element) && element.type.special("__hash__");
+  // Its order in a set is that of the number.
+  if (own) {
+    const inside = (one: InstanceValue): IrValueId => hashInSet(body, body.call(own, [one], at)!, at).id;
+    return mappedInstance(body, element, "int", inside, () => hashOfNone(body).id);
+  }
   return canBeKey(type) ? hashOf(body, element, at) : refuse(`a value of type ${type} has no hash here`, at);
 }

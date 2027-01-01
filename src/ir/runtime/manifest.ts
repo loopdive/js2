@@ -1446,13 +1446,12 @@ type BuilderState = "open" | "building" | "frozen" | "failed";
 
 export class RuntimeManifestBuilder {
   readonly #policy: FrozenRuntimeManifestPolicy;
-  readonly #uses: IntrinsicUse[] = [];
+  readonly #uses = new Map<IntrinsicId, IntrinsicUse>();
   readonly #requestedFeatures = new Set<RuntimeFeature>();
   readonly #providers: RuntimeProviderDefinition[];
   readonly #hostCapabilityRecords: readonly RuntimeHostCapabilityRecord[];
   readonly #addedDependencies = new Map<RuntimeFeature, Set<RuntimeFeature>>();
   readonly #declaredCycles = new Map<string, readonly RuntimeFeature[]>();
-  readonly #plannedIntrinsicIds = new Set<IntrinsicId>();
   readonly #plannedProviderIds = new Set<RuntimeProviderId>();
   readonly #plannedHostCapabilityIds = new Set<HostCapabilityId>();
   readonly #providerPlans = new Map<RuntimeFeature, RuntimeProviderDefinition>();
@@ -1522,15 +1521,16 @@ export class RuntimeManifestBuilder {
     const failure = verifyIntrinsicUse(use, effects);
     if (failure) throw new RuntimeManifestInvariantError(failure.code, failure.detail);
     const canonical = INTRINSIC_DEFINITIONS[use.id];
-    this.#uses.push(
-      Object.freeze({
-        id: use.id,
-        version: canonical.signature.version,
-        argumentTypes: canonical.signature.params,
-        resultType: canonical.signature.result,
-        location: Object.freeze({ ...use.location }),
-      }),
-    );
+    const known = this.#uses.get(use.id);
+    if (known && useOrder(known, use) <= 0) return;
+    const kept = Object.freeze({
+      id: use.id,
+      version: canonical.signature.version,
+      argumentTypes: canonical.signature.params,
+      resultType: canonical.signature.result,
+      location: Object.freeze({ ...use.location }),
+    });
+    this.#uses.set(use.id, kept);
   }
 
   /** Register a semantic runtime requirement discovered during preparation. */
@@ -1623,7 +1623,7 @@ export class RuntimeManifestBuilder {
 
   assertIntrinsicPlanned(id: IntrinsicId): void {
     this.#assertFrozen();
-    if (!this.#plannedIntrinsicIds.has(id)) {
+    if (!this.#uses.has(id)) {
       throw new RuntimeManifestInvariantError(
         "late-unplanned-intrinsic",
         `intrinsic ${String(id)} was not present at manifest freeze`,
@@ -1655,8 +1655,8 @@ export class RuntimeManifestBuilder {
     const providersByFeature = this.#indexProviders();
     const pending = new Map<RuntimeFeature, RuntimeFeature>();
     for (const feature of this.#requestedFeatures) pending.set(feature, feature);
-    for (const use of this.#uses) {
-      const feature = INTRINSIC_DEFINITIONS[use.id].feature;
+    for (const id of this.#uses.keys()) {
+      const feature = INTRINSIC_DEFINITIONS[id].feature;
       pending.set(feature, feature);
     }
 
@@ -1701,7 +1701,7 @@ export class RuntimeManifestBuilder {
     const providers = Object.freeze(
       [...this.#providerPlans.values()].sort((left, right) => compareStrings(left.id, right.id)),
     );
-    const intrinsicUses = Object.freeze([...this.#uses].sort(useOrder));
+    const intrinsicUses = Object.freeze([...this.#uses.values()].sort(useOrder));
     const hostCapabilityIds = new Set<HostCapabilityId>();
     for (const provider of providers) {
       for (const capability of provider.hostCapabilities) hostCapabilityIds.add(capability);
@@ -1721,7 +1721,6 @@ export class RuntimeManifestBuilder {
     );
     const backendRequirements = projectRuntimeBackendRequirements(providers);
 
-    for (const use of intrinsicUses) this.#plannedIntrinsicIds.add(use.id);
     for (const value of providers) this.#plannedProviderIds.add(value.id);
     for (const capability of hostCapabilities) this.#plannedHostCapabilityIds.add(capability);
 

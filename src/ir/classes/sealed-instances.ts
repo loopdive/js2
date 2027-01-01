@@ -24,6 +24,7 @@ import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayTest } from "./proven-array-tests.js";
 import { lowerArrayCall, ProvenArrayMember, readStringChoice } from "./proven-array-sites.js";
 import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
+import { listReader, listTypedArray } from "./typed-array-lists.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { IndexedInstance } from "./indexed-instances.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
@@ -250,7 +251,11 @@ export function sealedSites(
     if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
     const array = arrays.accesses.get(node);
     if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
-    if (facts.indexed.has(node)) return new IndexedInstance(shapes.header);
+    const indexed = facts.indexed.get(node);
+    if (indexed) {
+      const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
+      return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
+    }
     const property = facts.keptReads.get(node);
     const home = property && homes.property(property);
     return home && new KeptMember(property.key, home);
@@ -260,10 +265,11 @@ export function sealedSites(
       lowerDefinitions(facts.definitions.get(call), builder, shapes, member, source) ??
       lowerCall(call, builder, source) ??
       lowerArrayCall(call, builder, arrays, shapes, source) ??
-      lowerArrayTest(call, builder, arrays, source),
+      lowerArrayTest(call, builder, arrays, source) ??
+      listTypedArray(call, builder, arrays, shapes, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
-    typedArrays: typedArrayStructs(shapes),
+    typedArrays: typedArrayStructs(shapes, listReader(arrays, shapes)),
     member,
     forget(access, builder) {
       const home = homes.stored(access);

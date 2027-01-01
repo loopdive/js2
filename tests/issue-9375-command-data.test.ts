@@ -3,16 +3,16 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { withCustomSection } from "../src/emit/wasm-sections.js";
 import { nativeSources } from "../src/native/build-executable.js";
 import { commandInputs } from "../src/native/command-data.js";
 import { dataConstant } from "../src/native/llvm-definitions.js";
-import * as commands from "../src/native/command-modules.js";
 import { nativeObjects } from "../src/native/object-store.js";
+import { splitNativeBuilds } from "./helpers/split-native-program.js";
 import { assemble } from "./native-helpers.js";
 
-const system = "x86_64-unknown-linux-gnu";
+const linux = "x86_64-unknown-linux-gnu";
 const program = (first = "A", second = "BC", offset = 0, instruction = 1) =>
   assemble(`(module
     (memory (export "memory") 1)
@@ -31,7 +31,7 @@ it("separates payloads from layout, instructions and trailing custom sections, a
     const next = commandInputs(edit);
     expect(next.code).toBe(base.code);
     expect(next.data).not.toBe(base.data);
-    expect(next.source()).toBe(nativeSources(edit, system)["data.ll"]);
+    expect(next.source()).toBe(nativeSources(edit, linux)["data.ll"]);
   }
   const split = commandInputs(await program("AB", "C"));
   expect(split.code).not.toBe(base.code);
@@ -62,19 +62,16 @@ it("keeps the active memory index and the distinction between active and passive
   expect(() => commandInputs(Uint8Array.from([...body, 11, 3, 1, 1, 5]))).toThrow(/truncated data/);
 });
 
-it.each(["separate", "embedded"])("keeps updated data in link order with %s payloads", async (layout) => {
-  const split = commands.commandModules;
-  const forceSplit =
-    layout === "embedded"
-      ? vi.spyOn(commands, "commandModules").mockImplementation((module) => split(module, 1))
-      : undefined;
+it.each(["separate", "embedded", "image"])("keeps updated data in link order with %s payloads", async (layout) => {
+  const forceSplit = layout === "embedded" ? splitNativeBuilds() : undefined;
   const folder = mkdtempSync(join(tmpdir(), "js2-plan-"));
   const files = new Map<string, Uint8Array>();
   const store = {
     read: (key: string) => files.get(key),
     write: (key: string, value: Uint8Array) => files.set(key, value),
   };
-  const options = { folder, store, compiler: "clang", invocation: system, flags: [] };
+  const system = layout === "image" ? "arm64-apple-darwin" : linux;
+  const options = { folder, store, system, compiler: "clang", invocation: system, flags: [] };
   const build = (binary: Uint8Array) => {
     let translations = 0;
     const plan = nativeObjects(options, binary, () => {
@@ -101,8 +98,13 @@ it.each(["separate", "embedded"])("keeps updated data in link order with %s payl
     return { translations, writes };
   };
   try {
-    const first = await program();
-    const edited = await program("X", "YZ");
+    const input = (byte: string, offset = 0) =>
+      layout === "image"
+        ? assemble(`(module (memory (export "memory") 17)
+          (data (i32.const ${offset}) "${byte.repeat(1 << 20)}") (func (export "_start")))`)
+        : program(byte, byte === "A" ? "BC" : "YZ", offset);
+    const first = await input("A");
+    const edited = await input("X");
     if (forceSplit) {
       expect(build(first).writes.length).toBeGreaterThan(2);
       const next = build(edited);
@@ -122,7 +124,7 @@ it.each(["separate", "embedded"])("keeps updated data in link order with %s payl
     expect(build(edited)).toEqual({ translations: 0, writes: ["data.ll"] });
     for (const key of files.keys()) if (key.includes(":program.ll:")) files.delete(key);
     expect(build(edited)).toEqual({ translations: 1, writes: ["program.ll"] });
-    expect(build(await program("X", "YZ", 7))).toEqual({ translations: 1, writes: ["program.ll"] });
+    expect(build(await input("X", 7))).toEqual({ translations: 1, writes: ["program.ll"] });
   } finally {
     forceSplit?.mockRestore();
     rmSync(folder, { recursive: true, force: true });

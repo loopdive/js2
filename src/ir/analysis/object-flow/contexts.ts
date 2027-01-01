@@ -220,7 +220,8 @@ export class Contexts {
   }
 }
 
-function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
+/** What the map has under `key`, where `make` puts it first. */
+export function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   if (!map.has(key)) map.set(key, make());
   return map.get(key)!;
 }

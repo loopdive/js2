@@ -79,8 +79,18 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
-  /** The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it needs that. */
-  partOf(body: PythonBody, expression: Expression, container: ValueType, index: number, what: string): PythonValue;
+  /**
+   * The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it
+   * needs that. `isSought`: the container only looks for an equal one.
+   */
+  partOf(
+    body: PythonBody,
+    expression: Expression,
+    container: ValueType,
+    index: number,
+    what: string,
+    isSought?: boolean,
+  ): PythonValue;
   /** Call a function without types with a value for each parameter. */
   call(body: PythonBody, callee: GenericFunction, args: readonly Argument[], at: Node): PythonValue | undefined;
   /** Call the function that `at` names; undefined if it returns None. */
@@ -226,8 +236,8 @@ export class PythonBody {
     return this.lowering.valueAs(this, expression, type, what);
   }
 
-  partOf(expression: Expression, container: ValueType, index: number, what: string): PythonValue {
-    return this.lowering.partOf(this, expression, container, index, what);
+  partOf(expression: Expression, container: ValueType, index: number, what: string, isSought?: boolean): PythonValue {
+    return this.lowering.partOf(this, expression, container, index, what, isSought);
   }
 
   callFunction(at: ExpressionOf<"call">): PythonValue | undefined {
@@ -269,6 +279,8 @@ export class PythonBody {
     const constant = this.constants.get(name);
     if (constant?.kind === "number") return intConstant(this, constant.value);
     if (constant) refuse(`'${name}' is None or a function here, which is no value`, at);
+    if (!place && this.module.isOwnFunction(name))
+      refuse(`the class or function '${name}' is not supported as a value here`, at);
     if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);
@@ -343,10 +355,14 @@ export class PythonBody {
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
 
-  /** The instance that `__init__` works on, where `object` names it. */
-  unfinished(object: Expression): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
+  /** The instance that `__init__` works on, where `object` names it and `member` is a field. */
+  unfinished(
+    object: Expression,
+    member: string,
+  ): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
     const { initialization } = this;
     if (object.kind !== "name" || object.name !== initialization?.self) return undefined;
+    if (initialization.type.isProperty(member)) return undefined;
     return { initialization, self: this.valueOf(object.name, object) };
   }
 
@@ -515,6 +531,10 @@ export class PythonBody {
     else if (this.bound) this.moduleCalls.push({ name, bound: this.bound, position: at.position });
     for (const [name, module] of callbacks ?? [])
       if (module.origin === "program") this.useOfCallee({ module, name }, at);
+  }
+
+  isInMethod(name: string): boolean {
+    return this.owner?.receiver !== undefined && this.owner.definition.name === name;
   }
 
   /** Call the function `name` of the prelude, which returns a value. */

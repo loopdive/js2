@@ -2,6 +2,7 @@
 //
 // The machine's own clang, which turns LLVM's text into code.
 
+import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { execFile, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -51,6 +52,10 @@ export class NativeBuildError extends Error {
 export const isClangDriver = (compiler: string) =>
   (!/\s/.test(compiler) || existsSync(compiler)) && /^(?:clang|cc)(?:-\d+)?(?:\.exe)?$/i.test(basename(compiler));
 
+/** Whether objects of clang can be kept: only if it is known which program makes them. */
+export const keepsObjects = (wanted = process.env.CC?.trim()): boolean =>
+  !preparedValidationEnabled() && (!wanted || isClangDriver(wanted));
+
 function start(compiler: string, args: readonly string[], diagnostics?: string) {
   // A name may bring options along, but on Windows a folder has a space in its name.
   const [command, ...own] = existsSync(compiler) ? [compiler] : compiler.split(/\s+/);
@@ -95,6 +100,18 @@ function clangVersion(stdout: string): number | undefined {
   const [major, minor, patch] = found.slice(2).map(Number) as [number, number, number];
   if (!found[1] || major > 14) return major;
   return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
+}
+
+/**
+ * (#10853) Flags to compile and link with, so that the linker also puts small functions of one unit into another. None
+ * where LLVM's own linker of the same release is missing: another one cannot read what this clang writes.
+ */
+export function acrossUnits({ compiler, version }: Pick<ClangTool, "compiler" | "version">, jobs: number): string[] {
+  if (!madeFor(compiler).includes("linux")) return [];
+  const linker = start(compiler, ["-print-prog-name=ld.lld"]).stdout.trim();
+  const release = /LLD (\d+)\./.exec(start(linker, ["--version"]).stdout ?? "")?.[1];
+  if (Number(release) !== clangVersion(version)) return [];
+  return ["-flto=thin", `-flto-jobs=${jobs}`, `--ld-path=${linker}`];
 }
 
 /** The system that `compiler` makes programs for, as in `x86_64-pc-windows-msvc`. */

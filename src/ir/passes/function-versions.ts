@@ -51,7 +51,7 @@ export function canHaveVersions(fn: IrFunction): boolean {
 }
 
 /** The versions that a function can have, whose place here is a part of the unit id. A guessed one can have versions itself. */
-const VERSIONS = ["guessed", "general", "whole", "constant"] as const;
+const VERSIONS = ["guessed", "general", "whole", "constant", "called", "caller"] as const;
 type VersionName = (typeof VERSIONS)[number];
 
 /** The body of a version: `body`, with places and allocations of its own. */
@@ -65,8 +65,10 @@ export function versionBody(
   return { ...body, unitId: id, name: `${body.name}$${version}`, exported: false, blocks };
 }
 
-export function versionProvenance(parentId: IrUnitId, version: VersionName): IrDerivedUnitProvenance {
-  const identity = { parentId, role: "parameter-guess", ordinal: VERSIONS.indexOf(version) } as const;
+/** `count` tells several versions of one name apart. */
+export function versionProvenance(parentId: IrUnitId, version: VersionName, count = 0): IrDerivedUnitProvenance {
+  const ordinal = VERSIONS.indexOf(version) + count * VERSIONS.length;
+  const identity = { parentId, role: "parameter-guess", ordinal } as const;
   return Object.freeze({ id: createDerivedIrUnitId(identity), ...identity });
 }
 

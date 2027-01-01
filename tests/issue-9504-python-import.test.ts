@@ -233,6 +233,44 @@ def text() -> str:
     expect(lines).toEqual(["4 true 3 DEBUG mode", "5 null"]);
   });
 
+  it("gives properties and static methods to TypeScript", async () => {
+    const python = `class Box:
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+    @size.setter
+    def size(self, size: int) -> None:
+        if size < 0:
+            raise ValueError("too small")
+        self._size = size
+
+    @property
+    def other(self) -> "Box | None":
+        return Box(self.size - 1) if self.size else None
+
+    @staticmethod
+    def add(a: int, b: int = 2) -> int:
+        return a + b
+
+    @classmethod
+    def parse(cls, text: str) -> "Box":
+        return cls(int(text))
+`;
+    const lines = await run(
+      `import { Box } from "./box.py";
+const box = Box.parse("3");
+box.size += 2;
+console.log(box.size, box.other!.size, new Box(0).other === null, Box.add(1), Box.add(1, 5), box instanceof Box);
+try { box.size = -1; } catch (error) { console.log((error as Error).message, box.size); }`,
+      { "box.py": python },
+    );
+    expect(lines).toEqual(["5 4 true 3 6 true", "too small 5"]);
+  });
+
   it("starts the modules in the order of the imports, and passes on what a start throws", async () => {
     const python = {
       "a.py": 'print("a")\ndef a() -> int:\n    return 1\n',

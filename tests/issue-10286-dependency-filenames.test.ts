@@ -147,6 +147,38 @@ it("does not grant path lookups into the store or enable ordinary graphs", () =>
   expect(ordinary.program.files[ordinary.fileKeys.get(dep)!]).toContain("__cjs_unsupported___filename");
 });
 
+it("answers require.resolve with the names of packages that the program holds", async () => {
+  const { add, dep, entry, root } = fixture();
+  writeFileSync(dep, 'exports.name = require("./other"); exports.own = () => require.resolve("@scope/lib");');
+  add("project/node_modules/near/index.js", "throw 42");
+  add("store/snapshot/node_modules/unused/index.js", "throw 42");
+  symlinkSync(join(root, "store/snapshot/node_modules/unused"), join(root, "project/node_modules/unused"), "dir");
+  add(
+    "project/names.cjs",
+    `const lib = require("@scope/lib");
+     exports.package = require.resolve("@scope/lib") + " " + require.resolve("@scope/lib/other");
+     exports.own = lib.own();
+     exports.near = require.resolve("near");
+     exports.unused = () => require.resolve("unused");`,
+  );
+  writeFileSync(
+    entry,
+    `import names from "./names.cjs";
+     const base = "/.dependencies/0/node_modules/@scope/lib/";
+     export function run(): number {
+       let refused = 0;
+       try { names.unused(); } catch { refused = 1; }
+       return (names.package === base + "index.js " + base + "other.js" ? 8 : 0) + (names.own === base + "index.js" ? 4 : 0)
+         + (names.near === "/node_modules/near/index.js" ? 2 : 0) + refused;
+     }`,
+  );
+  const result = await compileProject(entry, options);
+  if (!result.success) throw new Error(JSON.stringify(result.errors));
+  expect(Buffer.from(result.binary).includes(Buffer.from(root))).toBe(false);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  expect((instance.exports.run as () => number)()).toBe(15);
+}, 60000);
+
 it("keeps copies distinct and excludes relative imports and unrelated paths", () => {
   const project = join(tmpdir(), "project");
   const dep = (copy: string) => join(tmpdir(), copy, "node_modules", "lib", "a.js");

@@ -104,7 +104,7 @@ const PROGRAMS: readonly Program[] = [
     "let a = [0]; for (let i = 0; i < 20; i++) a = a.concat(i * 1.5); let b = []; for (let i = 0; i < 5; i++) b = b.concat([i, 'x']); return a.join() + all(b);",
     ["[0]", "a.concat(i * 1.5)", "[]", "b.concat([i, 'x'])", "[i, 'x']"],
   ],
-  ["one that is used in other ways", "const a = [3, 1]; return a.concat([2]).sort().join() + a.length;", []],
+  ["one that is used in other ways", "const a = [3, 1]; return a.concat([2]).toReversed().join() + a.length;", []],
   [
     "an instance, which could bring its own elements",
     "const a = [1]; const b = a.concat(p); return b.length + show(b[1]);",
