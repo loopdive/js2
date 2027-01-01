@@ -85,6 +85,8 @@ import { TYPING } from "./typing.js";
 export const OPTIONAL_ACCELERATORS: ReadonlySet<string> = new Set([
   "_abc",
   "msvcrt",
+  "nt",
+  "pwd",
   "_winapi",
   "fcntl",
   "_posixsubprocess",
