@@ -115,7 +115,10 @@ export type SealedArrayCall = SealedArray & {
 export interface SealedMemory {
   /** What the memory holds. */
   readonly element: NumberBufferElement;
-  /** (#10800) What the typed array can be, where its memory holds the numbers of several and its struct says which. */
+  /**
+   * (#10800) What the typed array can be, where its memory holds the numbers of several and its struct says which. Here it
+   * can be only one, where nothing else arrives.
+   */
   readonly kinds?: readonly NumberBufferElement[];
   readonly mayBeNullish: boolean;
 }
@@ -531,6 +534,7 @@ function factsWith(
   const mostGeneral = hasStructs
     ? MOST_GENERAL.besideStructs * all.accesses.size
     : MOST_GENERAL.besideArrays * places.accesses.filter(isOfArray).length;
+  const { isOnlyMemory } = arrays;
   const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
@@ -544,7 +548,10 @@ function factsWith(
     },
     receivesObject,
     areWorthStructs,
-    tableMemory: !uses.areAll && !areWorthStructs && arrays.hasTypedMemory ? all.arrays.memoryOf : undefined,
+    tableMemory:
+      !uses.areAll && !areWorthStructs && isOnlyMemory
+        ? (array) => (isOnlyMemory(known.expression(array)) ? all.arrays.memoryOf(array) : undefined)
+        : undefined,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

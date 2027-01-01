@@ -16,7 +16,7 @@ goal: ir-full-coverage
 depends_on: [10028]
 related: [10416, 10719, 10757]
 layer-budget-allow-middle:
-  count: 285
+  count: 299
   reason: "2027-01-01: four questions, mixed kinds, lists and printing of typed memory are new; 1.7 to 2 times faster three.js raycasts"
 ---
 
@@ -52,7 +52,10 @@ Ceiling, with the app simplified by hand until every typed array was proven (202
   makes an ordinary typed array, whose numbers go into the memory. The object flow no longer says that the constructor enumerates the list: its
   row iterates it already.
 - **Printing**: the view of a print call (#9664) makes an ordinary typed array of the memory.
-- Where a program has no structs for its objects, typed arrays of which such a question is asked stay ordinary, as before.
+- Where a program has no structs for its objects, typed arrays of which such a question is asked stay ordinary, as before, and with them those
+  that share a place with one (`isOnlyMemory`). The others keep their memory.
+- Known limit: a vector of f64s has at most 134 million elements, so a longer `Float32Array` or `Int32Array` (half a gigabyte) in a mixed place
+  throws the RangeError of a length that is too large.
 
 What the change reuses: `arrayToFill`, `provenElements`, `placeLoop`, `throwIfNullish`. What it folds: the two maps of `source-number-buffers.ts` by
 nullability are one, `lowerCheckedLength` has one caller for both sources, and the checks for `iteratesByIndex` moved into `NumberMemoryUses`.

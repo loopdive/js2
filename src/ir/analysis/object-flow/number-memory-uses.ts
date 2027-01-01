@@ -31,8 +31,8 @@ export class NumberMemoryUses {
   readonly copies: (readonly [target: Known, source: Known])[] = [];
   /** (#10800) The typed array of each `new Float32Array(list)`, and the list. */
   readonly lists: (readonly [made: Known, list: Known])[] = [];
-  /** (#10800) Whether some use needs more of the program than the memory itself. */
-  isAsked = false;
+  /** (#10800) Those of which some use needs more than the memory itself. */
+  readonly asked = new Set<AbstractObject>();
   /** Numeric keys, even out of bounds, never consult a typed array's prototype. */
   readonly #named = new Set<AbstractObject>();
   /** Arrays of which a missing element is the key of a store, or of a read. It names the property "undefined". */
@@ -74,9 +74,9 @@ export class NumberMemoryUses {
     if (!api.isNewExpression(parent) || parent.expression === node || isTable(node)) return false;
     if (!this.madeAt(parent)) return false;
     const made = this.known.expression(parent);
-    for (const object of objectsOf(made)) this.#named.add(object);
+    this.#ask(made);
+    this.#name(made);
     this.lists.push([made, list]);
-    this.isAsked = true;
     return true;
   }
 
@@ -102,15 +102,18 @@ export class NumberMemoryUses {
       return parent.expression === node && isOrdinary(parent) && this.#isElement(parent, value);
     const isAccess = api.isPropertyAccessExpression(parent);
     if (!isAccess && !copyTarget(node)) return false;
-    for (const object of objectsOf(value)) this.#named.add(object);
+    this.#name(value);
     if (!isAccess) return this.#isWrite(parent);
     if (!isOrdinary(parent)) return false;
     return isCallee(parent) ? this.#isWrite(parent.parent) : parent.name.text === "length" && !isStoreTarget(parent);
   }
 
+  #ask = (arrays: Known): void => objectsOf(arrays).forEach((array) => this.asked.add(array));
+  #name = (arrays: Known): void => objectsOf(arrays).forEach((array) => this.#named.add(array));
+
   #isQuestionAnswered(question: MemoryQuestion, value: Known): boolean {
-    this.isAsked = true;
-    if (question !== "isArray") for (const object of objectsOf(value)) this.#named.add(object);
+    this.#ask(value);
+    if (question !== "isArray") this.#name(value);
     return question !== "list" || this.iteratesByIndex;
   }
 

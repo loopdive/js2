@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { checkArrays } from "./helpers/array-claims.js";
-import { engineAnswerOf, REPORT, run } from "./helpers/sealed-programs.js";
+import { answerAndTextOf, engineAnswerOf, REPORT, run } from "./helpers/sealed-programs.js";
 
 interface Case {
   readonly source: string;
@@ -246,5 +246,23 @@ describe("#10800 questions for memory of numbers", () => {
         expect((await run(program!, "real", { target })).answer).toBe(engineAnswerOf(program!));
       },
     );
+  });
+
+  it("leaves the memory of the others in a program without structs", async () => {
+    const source = `${REPORT}
+      const world = {}; for (const k of ["a", "b", "c"]) world[k] = { n: k, v: k.length };
+      function look(o) { let s = ""; for (const k in o) s += k + o[k].n + o[k].v; return s; }
+      const q = { x: 1, y: 2 }; delete q.x; q[["z", "w"][0]] = 3;
+      function gen(o) { return o.x + o.y + o.z + o.x + o.y + o.z + o.x + o.y + o.z + o.w + o.x + o.y; }
+      const pixels = new Float32Array(40), other = new Float32Array(4), both = [pixels, new Float32Array(40)];
+      function hot(a) { let s = 0; for (let i = 0; i < a.length; i++) { a[i] = a[i] * 0.5 + i; s += a[i]; } return s; }
+      function test() {
+        t(() => look(world)); t(() => gen(q)); t(() => hot(both[out.length % 2]));
+        t(() => other.constructor.name + Array.isArray(other) + other[1]);
+        return out.join();
+      }`;
+    const { answer, text } = await answerAndTextOf(source, "hot");
+    expect(answer).toBe(engineAnswerOf(source));
+    expect(text).toContain("array.set");
   });
 });

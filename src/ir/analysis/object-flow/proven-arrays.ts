@@ -33,8 +33,8 @@ import {
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
-  /** Whether typed arrays remain proven after all uses agree, and the program asks for nothing but their memory. */
-  readonly hasTypedMemory: boolean;
+  /** Whether `value` is a proven typed array of which the program asks for nothing but its memory; undefined where none is. */
+  readonly isOnlyMemory?: (value: Known) => boolean;
   /** Fixed arrays have their own carriers instead of the common struct header. */
   fixedElements(): ReadonlySet<ElementKind>;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
@@ -170,8 +170,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
       for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
       return fixed;
     },
-    hasTypedMemory:
-      !typedArrays.isAsked && [...accepted].some(([array, { form }]) => form === "typed" && !printed.has(array)),
+    isOnlyMemory: onlyMemory(),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
     leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),
@@ -179,6 +178,19 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
     methodAt,
     isCompared: (node) => uses.isCompared(node),
   };
+
+  function onlyMemory(): ProvenArrays["isOnlyMemory"] {
+    const asked = new Set([...typedArrays.asked, ...printed]);
+    const places = [...uses.receivers, ...typedArrays.copies.map((pair) => join(...pair))].map(objectsOf);
+    // An ordinary array makes ordinary ones of all that share a place with it.
+    for (let size = -1; size !== asked.size; ) {
+      size = asked.size;
+      for (const arrays of places)
+        if (arrays.some((array) => asked.has(array))) arrays.forEach((each) => asked.add(each));
+    }
+    const isAny = [...accepted].some(([array, { form }]) => form === "typed" && !asked.has(array));
+    return isAny ? (value) => objectsOf(value).every((array) => !asked.has(array)) : undefined;
+  }
 
   function isOnly({ types, open }: Known, object: AbstractObject): boolean {
     return !open && types.has(object) && [...types].every((type) => typeof type !== "string");
