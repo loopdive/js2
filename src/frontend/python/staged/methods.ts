@@ -17,7 +17,9 @@ import { allKeysIn, storeKey, enter, enterAll, lookupName, memberName, missingKe
 import { hasKey, itemOf } from "./items.js";
 import { elementsOf, gathered, iteratorOf, nextItem, valuesOf } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
-import { comparison, isKnownTrue, negation, truth } from "./operators.js";
+import { integer } from "./wide-integers.js";
+import { exactPlaces, requireIndex } from "./indices.js";
+import { comparison, isKnownTrue, negation, searchRange, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
 import { textMethod } from "./text-methods.js";
 import { percentFormatted } from "./percent.js";
@@ -38,6 +40,8 @@ import {
   tuple,
   type Tuple,
   typeName,
+  type Range,
+  type Slice,
   type Value,
   type View,
 } from "./values.js";
@@ -293,6 +297,19 @@ const BYTES: Readonly<Record<string, Signature<MethodOf<ByteArray | Extract<Valu
   join: JOIN_METHOD,
 };
 
+function rangeMethod(name: "index" | "count"): Signature<MethodOf<Range>> {
+  return takes(
+    [0, Infinity],
+    (run, self, args, at, keywords) => {
+      if (keywords.size) return raise("TypeError", `range.${name}() takes no keyword arguments`, at);
+      if (args.length !== 1)
+        return raise("TypeError", `range.${name}() takes exactly one argument (${args.length} given)`, at);
+      return integer(searchRange(run, self, args[0]!, name, at));
+    },
+    "**",
+  );
+}
+
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
   bool: {
     ...INT,
@@ -301,6 +318,14 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   bytes: BYTES,
   bytearray: { ...BYTES, ...ARRAY_METHODS },
   memoryview: VIEW_METHODS,
+  range: { count: rangeMethod("count"), index: rangeMethod("index") },
+  slice: {
+    indices: takes<MethodOf<Slice>>(1, (run, self, [length], at) => {
+      const n = requireIndex(run, length!, at);
+      if (n.kind === "dynamic") return refuse("slice.indices() needs a known length", at);
+      return tuple(exactPlaces(run, self, BigInt(n.value), at).map(integer));
+    }),
+  },
   str: { ...TEXT, ...PLAIN_TEXT },
   // Sequence methods also depend on item lookup. Read their bindings after module initialization.
   get list() {
@@ -327,7 +352,11 @@ function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<neve
 }
 
 /** A descriptor fetched through the type takes its receiver explicitly. */
-export function unboundMethod(run: Evaluator, type: "list" | "bytes" | "bytearray", name: string): Value | undefined {
+export function unboundMethod(
+  run: Evaluator,
+  type: "list" | "bytes" | "bytearray" | "range" | "slice",
+  name: string,
+): Value | undefined {
   const methods = METHODS[type]!;
   if (!Object.hasOwn(methods, name)) return;
   const signature = methods[name] as Signature<MethodOf<Value>>;

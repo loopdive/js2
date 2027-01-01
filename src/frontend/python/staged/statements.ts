@@ -9,6 +9,7 @@ import type {
   Statement,
   StatementOf,
 } from "../syntax.js";
+import { finalizeInstances } from "./finalizers.js";
 import { prepareAnnotations, recordAnnotation } from "./deferred.js";
 import { enter, lookupName } from "./dicts.js";
 import { branched } from "./branches.js";
@@ -141,8 +142,9 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
         if (end)
           return resumed(run, end, "end", () => runStatements(run, scope, statements.slice(index + 1)), statement);
       } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
-      if (run.weakCallbacks?.size) {
+      if (run.finalizers?.size || run.weakCallbacks?.size) {
         if (run.operands) run.operands.length = base;
+        finalizeInstances(run, statement);
         deliverCallbacks(run, statement);
       }
     }

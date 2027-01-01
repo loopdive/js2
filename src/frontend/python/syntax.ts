@@ -59,6 +59,7 @@ export type Expression = Node &
       }
     | {
         readonly kind: "comprehension";
+        readonly end?: PythonPosition;
         readonly result: "list" | "set" | "generator" | "dict";
         /** Of a dict. */
         readonly key: Expression | undefined;

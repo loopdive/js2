@@ -22,7 +22,7 @@ interface NeutralOperands<Field extends string = string> {
   readonly apart?: readonly Field[];
 }
 
-const ofElement = { marks: ["inBounds"] } as const;
+const ofElement = { marks: ["inBounds", "maskedIndex"] } as const;
 
 /** The object operations without a GC form, or whose operands decide which one it is. */
 const VARIED = {

@@ -87,7 +87,6 @@ export interface NativeObjectAccessRequirements {
   readonly demands: NativeStringValueDemands;
   readonly uses: readonly NativeObjectAccessUse[];
   readonly getters: readonly NativeObjectGetterDemand[];
-  readonly gaps: readonly { readonly occurrence: number; readonly unitId: IrUnitId; readonly detail: string }[];
   readonly completionScope: "ordinary-object-read-prerequisite";
 }
 interface Issued {
@@ -367,30 +366,25 @@ const GET_RECEIVER: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, number
 interface ObjectRows {
   readonly uses: NativeObjectAccessUse[];
   readonly getters: NativeObjectGetterDemand[];
-  readonly gaps: NativeObjectAccessRequirements["gaps"][number][];
-  readonly getterGaps: NativeObjectAccessRequirements["gaps"][number][];
 }
 
 function calculate(demands: NativeStringValueDemands) {
   const index = indexNativeStringValueOwners(demands);
   const typed = isIssuedTypedIrProgram(demands.program);
-  const rows: ObjectRows = { uses: [], getters: [], gaps: [], getterGaps: [] };
+  const rows: ObjectRows = { uses: [], getters: [] };
   for (const owner of demands.owners) {
     // Both views have unique definitions and no operation to pair.
     if (typed && adjacentStores(owner.programFunction) && adjacentStores(owner.projectedFunction)) continue;
     readOwner(demands, index, owner, rows);
   }
-
-  // Getter diagnostics follow the ordinary gaps of every owner, just as in the two whole-program walks.
-  for (const gap of rows.getterGaps) rows.gaps.push(gap);
-  return { uses: rows.uses, getters: rows.getters, gaps: rows.gaps };
+  return rows;
 }
 
 function readOwner(
   demands: NativeStringValueDemands,
   index: NativeStringValueOwnerIndex,
   { unitId, projectedFunction }: NativeStringValueOwner,
-  { uses, getters, gaps, getterGaps }: ObjectRows,
+  { uses, getters }: ObjectRows,
 ): void {
   const start = uses.length;
   const definitions = definitionsFor(demands, index, unitId, "projection", "execution");
@@ -401,22 +395,14 @@ function readOwner(
   const descriptors: (NativeObjectAccessUse & { creationOccurrence: number })[] = [];
   for (const [{ occurrence, call, declaration }, semanticOccurrence] of pairs) {
     const feature = declaration.feature as OrdinaryObjectRuntimeFeature;
-    const gap = (detail: string) => gaps.push({ occurrence, unitId, detail });
     const mismatch = nativeAsyncCallMismatch(call, declaration, types);
     if (mismatch) fail("ordinary callable differs from canonical declaration: " + mismatch);
     const creation = createsObject(feature) ? { instruction: call, occurrence } : original(call.args[0]!, definitions);
     const creationOccurrence = createFeature(creation) ? creation!.occurrence : undefined;
-    if (creationOccurrence === undefined)
-      gap("receiver needs its actual ordinary creation/alias provenance (slots and external flows are unresolved)");
-    if (feature === "js.object.create-default")
-      gap("default prototype requires its actual implicit-prototype companion");
-    if (feature === "js.object.create-with-prototype" && !createFeature(original(call.args[0]!, definitions)))
-      gap("explicit prototype needs its actual ordinary/null receiver provenance");
     let descriptorMask: number | undefined;
     if (feature.startsWith("js.object.define-")) {
       descriptorMask = mask(call, definitions);
-      if (descriptorMask === undefined) gap("descriptor mask needs its actual exact-integer producer");
-      else if (feature === "js.object.define-accessor" && !(descriptorMask & 768))
+      if (feature === "js.object.define-accessor" && descriptorMask !== undefined && !(descriptorMask & 768))
         fail("accessor descriptor has no explicit getter/setter presence");
     }
     let constantKey: string | undefined;
@@ -429,13 +415,6 @@ function readOwner(
       if (key?.kind === "string.const") constantKey = key.value;
       isNumberKey =
         Array.isArray(demands.program.askedKeys) && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
-      const keyType = key?.resultType;
-      if (
-        key?.kind !== "string.const" &&
-        keyType?.kind !== "string" &&
-        !(keyType?.kind === "val" && keyType.val.kind === "i32" && keyType.val.symbol)
-      )
-        gap("property key needs its actual canonical String/Symbol producer");
     }
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
@@ -488,16 +467,7 @@ function readOwner(
       const definition = occurrenceAt(demands, descriptor.occurrence)!.instruction as IrInstrCall,
         getterValue = definition.args[2]!;
       const allocation = getterAllocation(demands, index, use.ownerUnitId, getterValue, definitions);
-      if (!allocation) {
-        const value = original(getterValue, definitions)?.instruction;
-        if (value?.kind === "const" && value.value.kind === "undefined") continue;
-        getterGaps.push({
-          occurrence: descriptor.occurrence,
-          unitId: use.ownerUnitId,
-          detail: "getter needs its actual selected source closure allocation/undefined provenance",
-        });
-        continue;
-      }
+      if (!allocation) continue;
       getters.push({
         getOccurrence: use.occurrence,
         ownerUnitId: use.ownerUnitId,
@@ -519,7 +489,7 @@ function snapshotRows<T>(rows: T[]): readonly T[] {
   return Object.freeze(rows);
 }
 
-/** Issued descriptive demands; the parent still must close every receiver/provider gap. */
+/** Issued descriptive demands; they do not say whether the receivers and providers are known. */
 export function deriveNativeObjectAccessRequirements(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -532,7 +502,6 @@ function issueRequirements(demands: NativeStringValueDemands): NativeObjectAcces
   const snapshot = Object.freeze({
     uses: snapshotRows(data.uses),
     getters: snapshotRows(data.getters),
-    gaps: snapshotRows(data.gaps),
   });
   const pack = Object.freeze({
     key: "native-object-access",

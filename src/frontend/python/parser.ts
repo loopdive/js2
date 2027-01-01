@@ -82,8 +82,10 @@ class StatementParser extends PatternParser {
     },
     with: (at) => this.context(at),
     del: (at) => {
-      const targets = this.values();
-      return this.simple({ kind: "delete", targets: targets.kind === "tuple" ? targets.elements : [targets], ...at });
+      const value = this.values();
+      const targets = value.kind === "tuple" ? value.elements : [value];
+      for (const target of targets) if (target.kind === "comprehension") this.rejectComprehension(target, "delete");
+      return this.simple({ kind: "delete", targets, ...at });
     },
     from: (at) => this.simple(this.importedNames(at)),
     break: (at) => this.simple({ kind: "break", ...at }),
@@ -291,7 +293,7 @@ class StatementParser extends PatternParser {
     const annotation = this.accept(":") ? this.annotation() : undefined;
     const { token } = this;
     if (this.accept("=")) {
-      this.checkTarget(target);
+      this.checkTarget(target, true);
       const values = [this.values()];
       while (this.accept("=")) {
         this.checkTarget(values.at(-1)!);
@@ -311,6 +313,7 @@ class StatementParser extends PatternParser {
     if (annotation) return { kind: "declaration", target, annotation, position };
     if (token.kind !== "operator" || !AUGMENTED.test(token.text)) return evaluated(target);
     this.take();
+    if (target.kind === "comprehension") this.rejectComprehension(target, "augmented");
     if (target.kind !== "name" && target.kind !== "attribute" && target.kind !== "index")
       invalid("'" + target.kind + "' is an illegal expression for augmented assignment", target);
     this.checkTarget(target);

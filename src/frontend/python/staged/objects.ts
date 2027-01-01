@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What Python's `object` and `type` do, behind the methods of the program's own classes. */
 import { refuse } from "../diagnostics.js";
+import { allocated } from "./finalizers.js";
 import type { Node } from "../syntax.js";
 import { changeSpecial } from "./function-attributes.js";
 import { reprOf } from "./text.js";
@@ -17,12 +18,13 @@ import { classFromNamespace } from "./classes.js";
 import {
   type Arguments,
   bool,
-  isType,
   Cells,
   ClassObject,
   DictObject,
   Instance,
   isSet,
+  isType,
+  ListObject,
   NONE,
   typeName,
   type Value,
@@ -68,9 +70,7 @@ function cellsOf(object: Value, name: string, at: Node): Cells {
 }
 
 /** Python checks abstractness at allocation, including explicit object.__new__ calls. */
-export function newObject(type: ClassObject, at: Node): Instance {
-  // Defining a finalizer has no side effects until there is an object to finalize.
-  if (type.find("__del__")) return refuse("instances with __del__ are not supported", at);
+export function newObject(run: Evaluator, type: ClassObject, at: Node): Instance {
   const missing = type.cells.get("__abstractmethods__");
   if (missing && !isSet(missing)) return refuse("expected a set of abstract methods", at);
   if (missing?.cells.size) {
@@ -85,7 +85,13 @@ export function newObject(type: ClassObject, at: Node): Instance {
       at,
     );
   }
-  return new Instance(type);
+  return allocated(run, new Instance(type));
+}
+
+function descriptorOn(self: Value, name: string): Value | undefined {
+  if (self.kind === "instance") return self.type.find(name);
+  if (self.kind === "class") return self.metaclass?.find(name);
+  return undefined;
 }
 
 const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplemented")!);
@@ -98,7 +104,7 @@ const OF_OBJECT: Methods = {
   __reduce_ex__: takes(2, reduceObject),
   __new__: takes(1, (run, [type], at) =>
     type?.kind === "class" && !type.order.some((base) => base.builtin)
-      ? newObject(type, at)
+      ? newObject(run, type, at)
       : refuse("object.__new__() needs a plain class", at),
   ),
   __init__: takes([1, Infinity], () => NONE, "**"),
@@ -115,7 +121,7 @@ const OF_OBJECT: Methods = {
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
     const name = nameIn(attribute, at);
     if (changeSpecial(run, self!, name, value, at)) return NONE;
-    const found = self!.kind === "instance" ? self.type.find(name) : undefined;
+    const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
     if (changeDescriptor(run, found, self!, value, at)) return NONE;
     const inherited = descriptorOf(found);
@@ -132,7 +138,7 @@ const OF_OBJECT: Methods = {
   __delattr__: takes(2, (run, [self, attribute], at) => {
     const name = nameIn(attribute, at);
     if (changeSpecial(run, self!, name, undefined, at)) return NONE;
-    const found = self!.kind === "instance" ? self.type.find(name) : undefined;
+    const found = descriptorOn(self!, name);
     if (found instanceof Slot) return writeSlot(run, found, self!, undefined, at);
     if (changeDescriptor(run, found, self!, undefined, at)) return NONE;
     const inherited = descriptorOf(found);
@@ -149,7 +155,33 @@ const OF_OBJECT: Methods = {
   }),
 };
 
+/** A Python MRO exposes builtin type objects, not their internal base records. */
+export function resolutionOrder(run: Evaluator, cls: Value, at: Node): Value[] {
+  if (cls.kind === "builtin" && isType(cls)) {
+    const base =
+      cls.name === "bool" ? "int" : cls.name === "defaultdict" || cls.name === "OrderedDict" ? "dict" : undefined;
+    return base ? [cls, run.builtins.get(base)!, run.object] : [cls, run.object];
+  }
+  if (cls.kind !== "class") return raise("TypeError", "mro() requires a type", at);
+  const order = cls.order.map((base) => base.builtin ?? base);
+  if (!order.includes(run.object)) order.push(run.object);
+  return order;
+}
+
 const OF_TYPE: Methods = {
+  mro: takes(1, (run, [cls], at) => new ListObject(resolutionOrder(run, cls!, at))),
+  __call__: takes(
+    [0, Infinity],
+    (run, [cls, ...values], at, keywords) => {
+      if (!cls) return raise("TypeError", "descriptor '__call__' of 'type' object needs an argument", at);
+      if (cls.kind === "class") return run.construct(cls, { values, keywords }, at);
+      if (cls.kind === "builtin" && isType(cls)) return run.call(cls, { values, keywords }, at);
+      return raise("TypeError", `descriptor '__call__' requires a 'type' object but received a '${typeName(cls)}'`, at);
+    },
+    "**",
+  ),
+  __setattr__: OF_OBJECT.__setattr__!,
+  __delattr__: OF_OBJECT.__delattr__!,
   __prepare__: takes([0, Infinity], () => new DictObject(), "**"),
   __new__: takes(
     [1, Infinity],
