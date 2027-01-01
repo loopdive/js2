@@ -4,7 +4,7 @@ title: "cheap gate: refuse committed conflict markers in any tracked file"
 status: ready
 created: 2026-09-02
 updated: 2026-09-02
-sprint: current
+sprint: Backlog
 priority: high
 horizon: s
 feasibility: easy

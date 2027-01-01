@@ -3,7 +3,7 @@ id: 10898
 title: "Texts of eval and Function see the variables of a strict script, and CI runs their strict pass"
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

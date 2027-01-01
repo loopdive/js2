@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: primitive-wrappers
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7561, 7732, 7934, 8399, 8634, 8766]
 ---

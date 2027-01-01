@@ -2,7 +2,7 @@
 id: 8827
 title: "Prepared path: V8's keys of the Error constructor are absent keys of every other value"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

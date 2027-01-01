@@ -12,7 +12,7 @@ task_type: performance
 area: runtime
 language_feature: dom
 goal: performance
-sprint: current
+sprint: 79
 related: [9168, 9298, 8053, 8054, 3904, 9426]
 ---
 

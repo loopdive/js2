@@ -12,7 +12,7 @@ feasibility: easy
 task_type: performance
 area: native
 goal: performance
-sprint: current
+sprint: 79
 related: [10656, 10713, 10733]
 assignee: "loopdive/claude-tsc"
 layer-budget-allow-output:

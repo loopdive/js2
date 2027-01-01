@@ -3,7 +3,7 @@ id: 7320
 title: "IR: a closure literal passed to a dynamic parameter of a direct call is claimed, then rejected by from-ast"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-07
 updated: 2026-12-25
 priority: high

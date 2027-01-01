@@ -2,7 +2,7 @@
 id: 7303
 title: "IR: propertyHelper verify* units after #7140/#7151 — measurement (every remaining group owned or contract-gated)"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-07
 updated: 2026-11-07
 priority: medium

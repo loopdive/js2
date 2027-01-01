@@ -3,7 +3,7 @@ id: 6496
 title: "Linked lane: two `private-field-*` rows emit an INVALID Wasm binary (`C_init` / `__cb_0` type mismatch)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-12-25
 priority: medium

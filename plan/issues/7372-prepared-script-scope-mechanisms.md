@@ -2,7 +2,7 @@
 id: 7372
 title: "Prepared IR path: script-scope mechanisms (nested var, block functions, undeclared globals, delete)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-12-25
 priority: high

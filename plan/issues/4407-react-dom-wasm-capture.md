@@ -4,7 +4,7 @@ title: "React and React DOM WasmGC capture forwarding"
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-14
 priority: high
 horizon: m

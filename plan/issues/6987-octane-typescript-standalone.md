@@ -4,7 +4,7 @@ title: "standalone: Octane `typescript` — module-init chunk crash from a resur
 status: done
 completed: 2026-10-14
 assignee: ttraenkler/octane-typescript
-sprint: current
+sprint: 79
 created: 2026-10-14
 priority: high
 horizon: m

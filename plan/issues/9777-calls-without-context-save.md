@@ -2,7 +2,7 @@
 id: 9777
 title: "Calls through function values save and restore nothing where no function needs it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 completed: 2026-12-26
 priority: high

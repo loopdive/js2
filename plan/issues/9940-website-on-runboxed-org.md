@@ -3,7 +3,7 @@ id: 9940
 title: "Publish the website on runboxed.org as a Cloudflare Worker, beside GitHub Pages"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: medium

@@ -4,7 +4,7 @@ title: "IR: adopt mutating expression statements with property/element LHS (`o.x
 status: done
 completed: 2026-08-29
 assignee: ttraenkler/opus-5163
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-29
 priority: high

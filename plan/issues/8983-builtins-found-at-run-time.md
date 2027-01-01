@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 language_feature: globalThis, Reflect.ownKeys
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8961, 8976, 8979]
 related: [8411, 8551, 8805, 8957]
 ---

@@ -14,7 +14,7 @@ task_type: implementation
 area: stdlib
 language_feature: temporal
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9509, 8373, 8908]
 ---
 

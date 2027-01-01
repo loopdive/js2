@@ -3,7 +3,7 @@ id: 5179
 title: "A heterogeneous polymorphic return narrows to null at the consumer, so the property read throws"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 priority: medium

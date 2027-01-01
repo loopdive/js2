@@ -14,7 +14,7 @@ task_type: bug
 area: ir
 language_feature: functions
 goal: performance
-sprint: current
+sprint: 79
 related: [10795, 9504, 9520, 9872]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:

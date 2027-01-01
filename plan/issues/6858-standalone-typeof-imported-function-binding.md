@@ -3,7 +3,7 @@ id: 6858
 title: "standalone: typeof of an imported function binding is not \"function\""
 status: done
 completed: 2026-10-16
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-16
 priority: medium

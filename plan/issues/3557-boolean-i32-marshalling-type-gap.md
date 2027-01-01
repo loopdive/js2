@@ -4,7 +4,7 @@ title: "booleans cross the host boundary as i32 0/1 — systemic wrong-TYPE mars
 status: wont-fix
 completed: 2026-12-25
 assignee: sendev-bool-marshal
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 feasibility: hard

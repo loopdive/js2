@@ -13,7 +13,7 @@ area: codegen
 es_edition: ES2018
 language_feature: for-await-of
 goal: core-semantics
-sprint: current
+sprint: 79
 horizon: l
 related: [2940, 3086, 2613, 2614, 2669, 3021]
 origin: "2026-07-12 Fable codebase audit (plan/log/2026-07-12-fable-codebase-audit.md, §F1)"

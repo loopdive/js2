@@ -8,7 +8,7 @@ task_type: bug
 area: standalone
 goal: standalone-mode
 model: fable
-sprint: current
+sprint: Backlog
 horizon: m
 related: [1781, 2865, 3387, 647]
 ---

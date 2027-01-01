@@ -2,7 +2,7 @@
 id: 4147
 title: "`runTest262File` links no `js2wasm:runtime-eval` provider — every standalone file including propertyHelper.js dies at instantiate, so local measurement is silently blind"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-04
 updated: 2026-08-04
 priority: high

@@ -3,7 +3,7 @@ id: 10223
 title: "The website builds again: one worker after the other, and no imports of deleted files"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

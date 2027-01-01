@@ -13,7 +13,7 @@ reasoning_effort: low
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8005, 8157, 8644, 8370, 8507, 8669]
 loc-budget-allow:
   # 2026-12-22 (#8651): +1 line, the static's row in the list of held statics.

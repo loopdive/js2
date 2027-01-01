@@ -2,7 +2,7 @@
 id: 7189
 title: "IR: admit exact static-method VALUE reads off ambient namespace intrinsics (`Array.isArray`, `Object.defineProperty`, …)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-29
 updated: 2026-10-29
 completed: 2026-10-29

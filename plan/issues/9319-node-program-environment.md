@@ -2,7 +2,7 @@
 id: 9319
 title: "A CommonJS program has Node's process and globals, and tells how it ended; Node's tests run on one compiled library"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

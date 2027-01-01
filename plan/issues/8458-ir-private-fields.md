@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: private-fields
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: [8336, 8356, 8385]
 related: [8421, 8453, 8457]

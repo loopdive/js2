@@ -3,7 +3,7 @@ id: 10767
 title: "Native development builds take the runtime from an object that is built once"
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 priority: high

@@ -2,7 +2,7 @@
 id: 7057
 title: "standalone: `[...map]` picks the result vec from the Map's KEY type argument instead of its `[key, value]` entries — every entry hits `ref.cast $AnyString` (\"illegal cast\") in stylelint `reference/keywords.mjs` module init"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-17
 completed: 2026-10-17

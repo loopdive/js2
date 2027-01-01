@@ -11,7 +11,7 @@ task_type: bugfix
 area: codegen
 language_feature: compiler-internals
 goal: dogfood
-sprint: current
+sprint: Backlog
 horizon: l
 related: [3775, 3977]
 ---

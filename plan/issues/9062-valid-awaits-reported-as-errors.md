@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: bug
 area: frontend
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [6491, 8722]
 ---
 

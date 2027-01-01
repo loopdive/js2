@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: intl
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7979, 8040, 6717, 6986]
 loc-budget-allow:
   # 2026-12-18 (#8136): `intlRows` (about 45 lines) builds %Intl% and the three services with the catalog's private

@@ -2,7 +2,7 @@
 id: 10339
 title: "Track compiler correctness and CI follow-ups from the December 28 review"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

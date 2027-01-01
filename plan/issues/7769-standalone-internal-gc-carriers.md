@@ -2,7 +2,7 @@
 id: 7769
 title: "Keep private Standalone WasmGC values as native GC references"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-08
 completed: 2026-12-08

@@ -12,7 +12,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 related: [9115, 10098, 10764, 10780, 10790]
 assignee: "ttraenkler/claude-number-arrays"
 layer-budget-allow-middle:

@@ -2,7 +2,7 @@
 id: 7415
 title: "Prepared: the same prepared program is validated in full at every use (8× per compile)"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 priority: high

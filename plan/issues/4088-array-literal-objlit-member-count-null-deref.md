@@ -2,7 +2,7 @@
 id: 4088
 title: "An array literal whose object-literal elements have DIFFERENT member counts null-derefs — uncatchable trap on ordinary JavaScript"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

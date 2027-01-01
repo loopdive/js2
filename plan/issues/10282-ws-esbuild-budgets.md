@@ -3,7 +3,7 @@ id: 10282
 title: "Use the bounded entry budget for ws and esbuild benchmark workers"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 assignee: ttraenkler/codex
 priority: high

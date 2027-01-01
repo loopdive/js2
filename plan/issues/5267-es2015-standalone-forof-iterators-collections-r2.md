@@ -3,7 +3,7 @@ id: 5267
 title: "ES2015 standalone: for-of + iterator prototypes + collections — r2 residual pass"
 status: done
 completed: 2026-09-04
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-09-28
 priority: high

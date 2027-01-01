@@ -2,7 +2,7 @@
 id: 4306
 title: "A `boolean[]` passed as a function PARAMETER reads back `undefined` (string[] / any[] are fine)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-09
 priority: medium

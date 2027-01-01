@@ -11,7 +11,7 @@ area: codegen
 es_edition: ES2015
 language_feature: modules
 goal: core-semantics
-sprint: current
+sprint: Backlog
 horizon: l
 related: [1089, 2971, 1512, 34, 1696]
 origin: "2026-07-12 Fable codebase audit (plan/log/2026-07-12-fable-codebase-audit.md, §F5)"

@@ -2,7 +2,7 @@
 id: 9444
 title: "Prepared path: the value-flow analysis holds one function's types and definitions at a time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

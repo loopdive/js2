@@ -2,7 +2,7 @@
 id: 8552
 title: "IR: pass the index of an array element as a number down to the runtime"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

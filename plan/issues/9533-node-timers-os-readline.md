@@ -2,7 +2,7 @@
 id: 9533
 title: "`timers`, `os`, `readline`, `perf_hooks` and `async_hooks` of Node in a program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

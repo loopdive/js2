@@ -3,7 +3,7 @@ id: 8715
 title: "Converting an ordinary object to a string aborts in a program that also calls Object.create"
 status: backlog
 priority: medium
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 feasibility: medium

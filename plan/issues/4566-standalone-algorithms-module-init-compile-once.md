@@ -11,7 +11,7 @@ task_type: refactor
 area: ir, codegen, modules
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 3523
 depends_on: [4508, 4514]
 assignee: ttraenkler/codex

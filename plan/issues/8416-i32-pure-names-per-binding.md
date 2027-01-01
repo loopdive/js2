@@ -2,7 +2,7 @@
 id: 8416
 title: "IR: an i32-pure name counts only where it means an int32 variable"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

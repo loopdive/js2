@@ -2,7 +2,7 @@
 id: 6626
 title: "standalone: the LAST batch of bare `ref.test $__ta_ctor` receiver tests — dataview-native.ts (5 sites), property-access-dispatch.ts (1 site), ta-ctor-meta.ts (2 call sites / shared isTaCtor helper)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

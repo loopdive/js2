@@ -2,7 +2,7 @@
 id: 10069
 title: "Setup code that computes a large table runs at build time"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

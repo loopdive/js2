@@ -2,7 +2,7 @@
 id: 7641
 title: "Runtime-eval root tests whose expectations predate later merges (Acorn export list, #4406, #4438, #7363 A4)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-28
 updated: 2026-11-28
 priority: medium

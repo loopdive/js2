@@ -2,7 +2,7 @@
 id: 6755
 title: "Standalone runtime defects found while writing #6731's fixtures: inlined `x.length` on an untyped string param, recursive `matchAll`, object-literal method returning nested-ternary arrays"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-29
 updated: 2026-09-29
 priority: medium

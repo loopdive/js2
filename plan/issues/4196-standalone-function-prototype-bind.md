@@ -11,7 +11,7 @@ area: codegen
 goal: es5
 feasibility: hard
 reasoning_effort: max
-sprint: current
+sprint: 79
 horizon: l
 related: [3140, 4192, 2928, 4163, 4201, 4203]
 assignee: ttraenkler/W19

@@ -3,7 +3,7 @@ id: 7437
 title: "JS target: `Number(o)` on a JS object returns NaN and never reads `valueOf` / `toString`"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-20
 updated: 2026-12-25
 priority: high

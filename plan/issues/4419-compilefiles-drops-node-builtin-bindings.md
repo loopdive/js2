@@ -2,7 +2,7 @@
 id: 4419
 title: "compileFiles silently binds node:* imports to ref.null and reports success"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-14
 updated: 2026-08-20
 priority: high

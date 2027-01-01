@@ -2,7 +2,7 @@
 id: 9496
 title: "Prepared path: a read of a literal key from a wide record looks in the slots of the last reads first"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

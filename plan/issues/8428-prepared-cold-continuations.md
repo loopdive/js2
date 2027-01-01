@@ -3,7 +3,7 @@ id: 8428
 title: "Share typed cold continuations after standalone WasmGC optimization"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

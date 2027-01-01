@@ -2,7 +2,7 @@
 id: 8572
 title: "Prepared path: encodeURI, encodeURIComponent, decodeURI and decodeURIComponent, called and as values"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

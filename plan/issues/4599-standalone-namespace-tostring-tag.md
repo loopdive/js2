@@ -3,7 +3,7 @@ id: 4599
 title: "STANDALONE: `String(Math)` / `Object.prototype.toString.call(Math)` answer `[object Object]`, want `[object Math]` — a working identity-tag fix exists but is gated on unifying __to_primitive's hardcoded constant with the real classifier"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-12-25
 priority: low

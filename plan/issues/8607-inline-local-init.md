@@ -3,7 +3,7 @@ id: 8607
 title: "Skip unobservable local resets when inlining profiled Wasm calls"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

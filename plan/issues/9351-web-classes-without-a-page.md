@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: feature
 area: runtime
 goal: npm-library-support
-sprint: current
+sprint: 79
 depends_on: [9339, 9350]
 related: [9157, 9298, 9339, 9350]
 ---

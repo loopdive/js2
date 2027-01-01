@@ -2,7 +2,7 @@
 id: 6489
 title: "test262 linked shadow job does not download the Temporal and runtime-eval providers — ~1,300 rows differ for that reason alone"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-16
 updated: 2026-09-16
 completed: 2026-09-16

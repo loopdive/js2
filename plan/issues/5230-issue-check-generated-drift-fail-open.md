@@ -2,7 +2,7 @@
 id: 5230
 title: "`check:issues` reports semantic generated drift but has no freshness verdict"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-31
 updated: 2026-08-31
 priority: medium

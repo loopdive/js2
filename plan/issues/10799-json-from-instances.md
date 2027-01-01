@@ -2,7 +2,7 @@
 id: 10799
 title: "JSON.stringify writes instances of classes the direct way"
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

@@ -3,7 +3,7 @@ id: 8468
 title: "Logical assignment (`&&=`, `||=`, `??=`) on the Prepared path"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium

@@ -2,7 +2,7 @@
 id: 6436
 title: "A plain `f(x)` call inside a host-dispatched closure inherits the AMBIENT `this` instead of `undefined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-13

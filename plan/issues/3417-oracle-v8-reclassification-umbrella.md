@@ -9,7 +9,7 @@ task_type: umbrella
 area: test262-conformance
 goal: test262-conformance
 model: fable
-sprint: current
+sprint: Backlog
 horizon: s
 related: [3370, 3393, 2860, 3178, 3188, 3287, 3418, 3419, 3420, 3421, 3422, 3423, 3428, 3469]
 ---

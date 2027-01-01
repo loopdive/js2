@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [7926]
 related: [7839, 7844]
 # 2026-12-08: src/ir/from-ast.ts +12 over #7926 (which grants its own +51): the dynamic arm of lowerBindingPattern

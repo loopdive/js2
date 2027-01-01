@@ -2,7 +2,7 @@
 id: 9888
 title: "Proven arrays: `slice` and `[...a]` copy the elements as a block"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

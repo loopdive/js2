@@ -2,7 +2,7 @@
 id: 3721
 title: "diff@9.0.0's dist/diff.js rejected with TS8010/8017 'can only be used in TypeScript files' — false positive, real tsc reports zero errors on the same file"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-27
 updated: 2026-07-27
 priority: medium

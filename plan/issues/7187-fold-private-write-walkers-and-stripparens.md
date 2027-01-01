@@ -2,7 +2,7 @@
 id: 7187
 title: "Fold the private identifier-write walkers and stripParens copies into shared helpers"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-28
 updated: 2026-10-28
 priority: medium

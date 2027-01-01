@@ -14,7 +14,7 @@ task_type: bug
 area: codegen
 language_feature: property-access
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6685]
 related: [4504, 6686, 6687]

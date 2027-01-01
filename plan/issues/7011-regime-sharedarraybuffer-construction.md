@@ -13,7 +13,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: SharedArrayBuffer
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6979, 6705]
 assignee: ttraenkler/opus-7011-sab

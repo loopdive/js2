@@ -11,7 +11,7 @@ task_type: perf
 area: codegen, runtime, benchmarks
 goal: value-rep
 horizon: m
-sprint: current
+sprint: Backlog
 related: [3673, 3674, 3675, 3683, 1946, 1947, 1584, 3288]
 ---
 

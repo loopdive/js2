@@ -2,7 +2,7 @@
 id: 9288
 title: "Prepared path: branches share what is known of the locals instead of copying it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

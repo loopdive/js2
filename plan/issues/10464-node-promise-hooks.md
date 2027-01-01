@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: promises
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9327, 9540, 10459]
 # The generated inventory mirrors the bindings and the extracted command timer setup.
 loc-budget-allow:

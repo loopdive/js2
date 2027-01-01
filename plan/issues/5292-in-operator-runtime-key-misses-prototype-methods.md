@@ -2,7 +2,7 @@
 id: 5292
 title: "`key in instance` with a RUNTIME key misses prototype methods — marked's `use({hooks})` always throws"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

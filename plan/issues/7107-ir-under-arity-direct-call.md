@@ -3,7 +3,7 @@ id: 7107
 title: "IR: under-arity direct calls (propertyHelper's `isWritable(obj, name)`) — `undefined` pads + `dyn.publish_argc`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-12-25
 priority: high

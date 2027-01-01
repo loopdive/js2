@@ -2,7 +2,7 @@
 id: 4063
 title: "`check:godfiles` is RED on main with 39 regressions but gates nothing — wire it in or retire it"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-31
 priority: medium

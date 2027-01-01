@@ -8,7 +8,7 @@ priority: high
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: Backlog
 goal: ci-hardening
 related: [3008, 7518, 7558, 7705, 7706]
 ---

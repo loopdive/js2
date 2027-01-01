@@ -3,7 +3,7 @@ id: 4784
 title: "triage: 12 failing rows in four issue-* unit suites that are red on main and gate nothing"
 status: done
 completed: 2026-08-28
-sprint: current
+sprint: 79
 created: 2026-08-27
 priority: high
 horizon: m

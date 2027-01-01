@@ -11,7 +11,7 @@ feasibility: easy
 task_type: performance
 area: runtime
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8635, 9213, 9239, 9418]
 ---
 

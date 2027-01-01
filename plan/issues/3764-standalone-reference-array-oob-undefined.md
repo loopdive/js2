@@ -4,7 +4,7 @@ title: "Standalone reference-array OOB reads expose null instead of undefined"
 status: done
 completed: 2026-07-28
 assignee: ttraenkler/codex-es5-array-oob
-sprint: current
+sprint: 79
 created: 2026-07-28
 priority: high
 horizon: m

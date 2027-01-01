@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7759, 7796, 7802]
-sprint: current
+sprint: 79
 ---
 
 # Guard the ASCII token transition in Prepared standalone

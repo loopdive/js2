@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8093, 8162, 8569, 8616, 8828]
 origin: "hono, zod and csv-parse on the Prepared path"
 ---

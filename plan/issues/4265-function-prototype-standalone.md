@@ -3,7 +3,7 @@ id: 4265
 title: "`Function.prototype`, ES5 standalone: bucket diagnosis — `ToString` of a callable answers `[object Object]`, an object-literal method call does not bind `this`, and most `toString` residue is a MISSING function value, not a wrong string"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-09
 updated: 2026-12-25
 priority: high

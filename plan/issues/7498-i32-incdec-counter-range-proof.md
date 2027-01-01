@@ -2,7 +2,7 @@
 id: 7498
 title: "Keep `++` / `--` counters i32 when a loop bound proves they cannot overflow"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

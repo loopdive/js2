@@ -8,7 +8,7 @@ horizon: s
 feasibility: easy
 area: ci
 goal: correctness
-sprint: current
+sprint: Backlog
 related: [3603, 3635, 3370, 3303]
 ---
 

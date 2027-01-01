@@ -2,7 +2,7 @@
 id: 9562
 title: "Loop over the elements of a number vector, add up popped elements, use elements as indexes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-26
 completed: 2026-12-26

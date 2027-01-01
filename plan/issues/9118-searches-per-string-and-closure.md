@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: compile-time
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 9038
 related: [8962, 9009]
 ---

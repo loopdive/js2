@@ -2,7 +2,7 @@
 id: 9327
 title: "The realm tells the code around a program of rejections that nothing handles"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

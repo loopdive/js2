@@ -2,7 +2,7 @@
 id: 9578
 title: "The npm page gets every result of a measuring run"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

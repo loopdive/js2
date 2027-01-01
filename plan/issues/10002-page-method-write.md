@@ -3,7 +3,7 @@ id: 10002
 title: "Keep saved page methods callable when the program overrides them"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

@@ -2,7 +2,7 @@
 id: 7347
 title: "IR: a function expression as an object-literal property value becomes a planned closure"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-11-15
 updated: 2026-11-15
 priority: high

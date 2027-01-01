@@ -2,7 +2,7 @@
 id: 4143
 title: "Object.defineProperty on a carrier-less instance whose PROTOTYPE has the same key is a silent no-op — 14 files"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-03
 updated: 2026-08-03
 priority: high

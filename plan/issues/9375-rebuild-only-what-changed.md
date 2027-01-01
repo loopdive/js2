@@ -2,7 +2,7 @@
 id: 9375
 title: "Rebuild only what changed: the same bytes as a fresh build, after an edit"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-26
 priority: high

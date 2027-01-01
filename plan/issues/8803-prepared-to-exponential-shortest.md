@@ -10,7 +10,7 @@ horizon: s
 feasibility: easy
 task_type: feature
 area: compiler
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 # 2026-12-23 (#8803): one realm-callable row in the table every realm string callable is bound in. Its builder lives
 # in its own runtime module; the row is the four lines that bind it.

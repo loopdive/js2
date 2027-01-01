@@ -4,7 +4,7 @@ title: "standalone: `this.initialize.apply(this, arguments)` inside a constructo
 status: done
 completed: 2026-10-11
 assignee: ttraenkler/claude-session-d
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: m

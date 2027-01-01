@@ -4,7 +4,7 @@ title: "Standalone: .sort(cmp) on a dynamic receiver is a silent no-op — array
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone-gap

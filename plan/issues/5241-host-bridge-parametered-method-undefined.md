@@ -3,7 +3,7 @@ id: 5241
 title: "A compiled-class method with a declared parameter, reached through the host bridge on an Object.create-built instance, answers undefined — Temporal .from(…).add({days:1})"
 status: done
 completed: 2026-08-31
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

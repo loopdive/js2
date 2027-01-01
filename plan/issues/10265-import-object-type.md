@@ -12,7 +12,7 @@ task_type: bug
 area: runtime
 language_feature: host-interface
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10265 — The type of the import object

@@ -2,7 +2,7 @@
 id: 9779
 title: "Keep guarded source entries on shared method calls"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

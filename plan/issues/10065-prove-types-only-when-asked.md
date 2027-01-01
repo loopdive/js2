@@ -2,7 +2,7 @@
 id: 10065
 title: "The types of a program are proven once, not again for the text before dead code is taken out"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

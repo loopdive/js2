@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7723, 7797]
-sprint: current
+sprint: 79
 ---
 
 # Complete a proved native Array.pop in Prepared standalone

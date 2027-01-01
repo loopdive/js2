@@ -2,7 +2,7 @@
 id: 6675
 title: "standalone: setTimeout/clearTimeout/setInterval/clearInterval emitted env:: host imports (lodash-es debounce/throttle/delay)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-24
 completed: 2026-09-24

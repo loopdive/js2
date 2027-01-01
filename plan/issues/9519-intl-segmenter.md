@@ -2,7 +2,7 @@
 id: 9519
 title: "Intl.Segmenter: the characters, words and sentences of a text"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

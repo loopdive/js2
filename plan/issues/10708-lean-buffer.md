@@ -2,7 +2,7 @@
 id: 10708
 title: "A server gets a lean `Buffer` with Node's API"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

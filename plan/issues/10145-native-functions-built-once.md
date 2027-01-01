@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: backend, testing
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 8538
 related: [9357, 9668, 9840, 9904]
 ---

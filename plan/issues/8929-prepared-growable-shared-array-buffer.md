@@ -2,7 +2,7 @@
 id: 8929
 title: "IR: growable SharedArrayBuffer (`maxByteLength`, `growable`, `grow`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

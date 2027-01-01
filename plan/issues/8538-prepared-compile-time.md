@@ -2,7 +2,7 @@
 id: 8538
 title: "Compile time of the Prepared path: where the seconds go, and the cures in order"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-25
 priority: high

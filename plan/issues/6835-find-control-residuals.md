@@ -2,7 +2,7 @@
 id: 6835
 title: "Standalone find controls: borrowed length, undefined values, and view entry validation"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-02
 updated: 2026-12-25
 priority: high

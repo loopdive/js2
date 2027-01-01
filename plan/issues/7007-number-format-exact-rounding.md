@@ -3,7 +3,7 @@ id: 7007
 title: "standalone number formatting: `toFixed/toPrecision/toExponential` round the decimal-scaled f64 rather than the exact binary value — `(1.45).toFixed(1)` → `"1.5"` (node `"1.4"`), `(0.615).toFixed(2)` → `"0.62"`, `(10.235).toFixed(2)` → `"10.24"`; `toExponential()` with no argument emits 6 digits; `(x as any).toString(16)` traps `dereferencing a null pointer`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-12-25
 priority: medium

@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7350, 7561, 8220]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts

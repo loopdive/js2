@@ -2,7 +2,7 @@
 id: 6440
 title: "`Promise.try` is lowered to a host intrinsic the declared `engines: node >=20` floor does not have"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-13
 completed: 2026-09-13
 priority: medium

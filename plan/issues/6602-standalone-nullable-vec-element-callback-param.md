@@ -4,7 +4,7 @@ title: "standalone: a nullable vec element is asserted non-null at every array-H
 slug: 6602-standalone-nullable-vec-element-callback-param
 status: done
 completed: 2026-09-13
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

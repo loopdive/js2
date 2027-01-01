@@ -2,7 +2,7 @@
 id: 7249
 title: "IR claim ledger: per-file rows and a zero-legacy predictor for `ir_only_pass` in `--wrapped` mode"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-05
 completed: 2026-11-05

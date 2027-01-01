@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: globals
 goal: spec-completeness
-sprint: current
+sprint: 79
 related: [8045, 8414, 8718, 8897, 9011, 9369]
 ---
 

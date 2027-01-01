@@ -4,7 +4,7 @@ title: Read inherited data properties from a wide record's first prototype table
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 feasibility: medium

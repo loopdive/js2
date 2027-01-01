@@ -2,7 +2,7 @@
 id: 9626
 title: "Node's `process` in a WASI command: events, end, streams and clock"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-26
 completed: 2026-12-26

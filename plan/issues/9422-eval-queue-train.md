@@ -2,7 +2,7 @@
 id: 9422
 title: "Land the open eval pull requests of the Prepared path in one merge-queue entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

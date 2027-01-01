@@ -3,7 +3,7 @@ id: 7580
 title: "Prepared path: `Object` statics as values, and the rule that decides when a static's call may fold"
 status: done
 completed: 2026-11-28
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-28
 priority: high

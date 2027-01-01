@@ -2,7 +2,7 @@
 id: 6663
 title: "standalone: react's `if (process.env.NODE_ENV …) module.exports = require(…)` entry is never linked — module init throws `require is not defined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-23
 completed: 2026-09-23

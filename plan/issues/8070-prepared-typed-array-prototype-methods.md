@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7978, 7932, 7354]
 loc-budget-allow:
   # 2026-12-16 (#8070): the catalog's own rows grow by 8 lines: %TypedArray.prototype%'s method rows (the bufferRows

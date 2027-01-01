@@ -8,7 +8,7 @@ priority: high
 task_type: bug
 area: codegen
 goal: es5
-sprint: current
+sprint: 79
 horizon: xl
 superseded_by: 4176
 related: [4176, 4160, 4159, 2875, 4163]

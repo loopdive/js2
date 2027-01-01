@@ -2,7 +2,7 @@
 id: 3086
 title: "Honest vacuity re-baseline: partial-vacuity callback scorer + oracle_version bump (1→2) + forward-bump auto-rebase enabler"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

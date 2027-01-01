@@ -2,7 +2,7 @@
 id: 7395
 title: "`s?.toUpperCase()`, `a?.push(3)` and `m?.get(k)` on a defined string, array, Map or Set receiver return `undefined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

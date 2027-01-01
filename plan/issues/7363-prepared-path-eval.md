@@ -3,7 +3,7 @@ id: 7363
 title: "Prepared IR path: eval — a named refusal first, then literal direct eval as a certified nested program"
 status: in-progress
 assignee: ttraenkler/c-lead
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-26
 priority: high

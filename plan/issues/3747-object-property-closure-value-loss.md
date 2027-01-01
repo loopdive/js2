@@ -3,7 +3,7 @@ id: 3747
 title: "Silent runtime bug: assigning a closure to an existing object-literal property loses callability (typeof reports 'object', call throws/returns null) — no diagnostic"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-12-25
 priority: high

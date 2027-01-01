@@ -3,7 +3,7 @@ id: 4492
 title: "ES5 standalone: builtin-prototype methods on exotic/boxed/dynamic receivers (~103 tests across Array/String/Function.prototype)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-12-25
 assignee: claude/es6-standalone-session

@@ -2,7 +2,7 @@
 id: 5308
 title: "R3 class-member and R4 module-init outcome rows carry NO (prepareAttempts, directBodyEmissions, irBodyEmissions) triple — 13 rows on the 34-case corpus state nothing, so the R9 compile-once ratio is computed over R2 only"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

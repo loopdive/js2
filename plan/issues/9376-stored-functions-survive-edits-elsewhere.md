@@ -3,7 +3,7 @@ id: 9376
 title: "IR: stored functions keep their text when the program around them is edited"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

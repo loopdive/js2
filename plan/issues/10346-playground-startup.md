@@ -2,7 +2,7 @@
 id: 10346
 title: "Measure and reduce the JavaScript needed to start the playground"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-29
 priority: medium

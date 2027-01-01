@@ -5,7 +5,7 @@ status: done
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25
-sprint: current
+sprint: 79
 priority: high
 es_edition: ES2015
 language_feature: for-of-destructuring-head-tdz

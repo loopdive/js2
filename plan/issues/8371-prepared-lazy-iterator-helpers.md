@@ -12,7 +12,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8358]
 related: [8121, 8358]
 # 2026-12-21: the two prototypes' rows, brands and ids belong to the one realm catalog; their tables live in

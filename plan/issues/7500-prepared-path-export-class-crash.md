@@ -2,7 +2,7 @@
 id: 7500
 title: "Prepared path crashes on `export class C {}`: alias targets unplanned binding"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

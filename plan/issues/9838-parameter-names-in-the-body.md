@@ -2,7 +2,7 @@
 id: 9838
 title: "IR: a `var` or a function named as a parameter of a pattern, and an iterated arguments object, no longer trap"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

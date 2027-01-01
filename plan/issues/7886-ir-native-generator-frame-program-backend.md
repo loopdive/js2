@@ -2,7 +2,7 @@
 id: 7886
 title: "Native generator frame: program and backend layers (B2c-2)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 completed: 2026-12-06

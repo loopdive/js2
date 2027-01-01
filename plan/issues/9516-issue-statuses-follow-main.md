@@ -2,7 +2,7 @@
 id: 9516
 title: "Issue statuses follow main: close what is done, retire what the removed JS host owned"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

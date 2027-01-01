@@ -2,7 +2,7 @@
 id: 10040
 title: "A built-in read off a global object that another object holds stops the program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

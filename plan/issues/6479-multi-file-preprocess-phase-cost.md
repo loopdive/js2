@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: perf
 area: compiler, multi-file
 goal: npm-library-support
-sprint: current
+sprint: 79
 es_edition: n/a
 related: [3946, 3687, 3672, 4157]
 # 2026-09-14 (#6479): +16 lines in the god-file `src/import-resolver.ts` — the

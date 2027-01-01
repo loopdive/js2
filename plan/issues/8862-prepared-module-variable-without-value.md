@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: modules
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [7354, 8805]
 assignee: "ttraenkler/modvar"
 ---

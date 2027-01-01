@@ -3,7 +3,7 @@ id: 5223
 title: "Compiled-class instance toString / Symbol.toStringTag dispatch not wired — new Temporal.PlainDate(…).toString() returns \"[object Object]\""
 status: done
 completed: 2026-08-30
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 goal: core-semantics

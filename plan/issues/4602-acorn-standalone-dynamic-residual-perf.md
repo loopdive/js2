@@ -13,7 +13,7 @@ task_type: performance
 area: codegen, standalone, npm-compat
 language_feature: property assignment
 goal: performance
-sprint: current
+sprint: 79
 horizon: m
 related: [4578, 4586, 4504, 2175, 4556]
 origin: "Same-machine A/B while verifying the published acorn/clsx npm-compat collapse: after the #4578 and #4586 fixes, clsx is fully recovered but acorn standalone-dynamic sits at ~52% of its pre-#4658 throughput."

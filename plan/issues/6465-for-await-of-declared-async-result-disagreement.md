@@ -3,7 +3,7 @@ id: 6465
 title: "#6412's declaration/body agreement assertion turns 174 standalone `for-await-of` tests into compile errors"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-12-25
 priority: high

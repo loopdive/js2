@@ -13,7 +13,7 @@ task_type: bugfix
 area: compiler
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9439, 9827]
 ---
 

@@ -3,7 +3,7 @@ id: 6989
 title: "Octane eval benchmarks (zlib, code-load, typescript, mandreel) in the harness; standalone code-load via QuickJS [[Construct]] + owner-routed membrane reads"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 created: 2026-10-14
 assignee: ttraenkler/session-d
 priority: high

@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: regexp
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7699, 7739, 7807, 7826, 8045, 8138, 7354]
 loc-budget-allow:
   # 2026-12-18 (#8150): the `guarded` field's doc (the `fixed` doc shrinks by the RegExp clause it loses) and the

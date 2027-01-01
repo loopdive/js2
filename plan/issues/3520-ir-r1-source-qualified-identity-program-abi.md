@@ -8,7 +8,7 @@ claimed_at: 2026-07-21T20:23:19Z
 branch: claude/issue-3520-c35-residue
 pr: 4733
 last_merged_pr: 4733
-sprint: current
+sprint: Backlog
 created: 2026-07-21
 updated: 2026-12-25
 priority: critical

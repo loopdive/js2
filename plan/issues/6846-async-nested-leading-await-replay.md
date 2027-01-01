@@ -2,7 +2,7 @@
 id: 6846
 title: "async: a nested `await` that is its statement's first observable step falls to the synchronous pass-through — `f(await p)`, `const [a, b] = await p`, `{ body: await p }` see the Promise"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

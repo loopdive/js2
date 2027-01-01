@@ -2,7 +2,7 @@
 id: 4627
 title: "TemporalHelpers harness: global.set expects f64, finds local.get of i32 → invalid Wasm (1,477 test262 CEs)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

@@ -2,7 +2,7 @@
 id: 7356
 title: "Core-vocabulary seam test: guard the living consequence of the PR 5742 move, not whole-file hashes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-17
 updated: 2026-11-17
 completed: 2026-11-17

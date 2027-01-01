@@ -2,7 +2,7 @@
 id: 7312
 title: "IR: builtin method borrow `<B>.prototype.<m>.call(r, …)` / `<B>.<static>.call(r, …)` in test module-init"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-07
 updated: 2026-11-07
 priority: medium

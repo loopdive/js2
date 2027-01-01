@@ -14,7 +14,7 @@ task_type: test
 area: ir
 language_feature: global-environment
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7586, 7978, 8004, 8045, 8403]
 ---
 

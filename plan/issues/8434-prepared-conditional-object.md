@@ -12,7 +12,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8371, 8468, 8705]
 ---
 

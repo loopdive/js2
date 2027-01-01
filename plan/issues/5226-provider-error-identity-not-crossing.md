@@ -4,7 +4,7 @@ title: "Errors thrown inside a linked provider lose identity at the seam — e.p
 status: done
 completed: 2026-08-31
 assignee: ttraenkler/dev-5226
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 goal: core-semantics

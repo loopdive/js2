@@ -2,7 +2,7 @@
 id: 6410
 title: "A block-bodied IIFE inside an awaited expression makes the driven async frame's resume function invalid (`not enough arguments on the stack for local.set`) — the whole module fails to validate"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-12
 updated: 2026-09-12
 priority: high

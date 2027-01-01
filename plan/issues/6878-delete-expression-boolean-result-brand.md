@@ -4,7 +4,7 @@ title: "Preserve the Boolean result brand of delete expressions at externref bou
 status: done
 completed: 2026-12-25
 assignee: ttraenkler/codex-6878-delete-result-boolean-sol61
-sprint: current
+sprint: 79
 created: 2026-10-06
 updated: 2026-12-25
 priority: high

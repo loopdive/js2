@@ -2,7 +2,7 @@
 id: 9465
 title: "Prepared path: resource packs are proved once, and a sealed module's bodies are not walked twice"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

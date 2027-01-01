@@ -13,7 +13,7 @@ task_type: bugfix
 area: compiler
 language_feature: iterators, generators
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6708, 6979]
 # 2026-10-14: the GetIterator/step arms live in iterator-native.ts (closed-struct

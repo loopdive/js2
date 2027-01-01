@@ -2,7 +2,7 @@
 id: 5246
 title: "Cross-module struct WRITES not decoder-aware — _safeSet resolves __sset_ from the running module; untested surface after #5225 fixed the read paths"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 goal: core-semantics

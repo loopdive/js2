@@ -2,7 +2,7 @@
 id: 5245
 title: "Temporal.Duration total()/round() throw WebAssembly.Exception single-module — survives the #5243/#5244 arithmetic fixes"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 goal: core-semantics

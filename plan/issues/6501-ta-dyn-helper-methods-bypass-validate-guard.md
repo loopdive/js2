@@ -2,7 +2,7 @@
 id: 6501
 title: "ES2015 standalone: the four TypedArray methods with a dedicated dyn-view helper bypass #5961's ValidateTypedArray guard"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-09-17
 completed: 2026-09-17

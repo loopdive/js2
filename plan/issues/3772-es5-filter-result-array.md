@@ -3,7 +3,7 @@ id: 3772
 title: "ES5 inherited Array.prototype.filter result identity"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-28
 updated: 2026-12-25
 assignee: ttraenkler/codex-es5-filter-result-array

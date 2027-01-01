@@ -4,7 +4,7 @@ title: "checkInstr roadmap: implement type rules for the 17 rule-worth-adding ki
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-21
 # id 4603 reserved via claim-issue.mjs --allocate --allow-unscanned on 2026-08-21 (gh CLI offline; pr_scan=degraded). MCP open-PR scan at reservation: open PRs 4681/4682 introduce no issue ids near 4603; book's highest reservation was 4601.
 # The 16 new rule arms and their two helpers live NEXT TO `checkInstr` and

@@ -2,7 +2,7 @@
 id: 4072
 title: "a standalone `throw new TypeError('msg')` ships the Ryu float tables — __any_to_string is monolithic, so any use pulls its number arm"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

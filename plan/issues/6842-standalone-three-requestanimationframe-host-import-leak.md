@@ -2,7 +2,7 @@
 id: 6842
 title: "standalone: three's requestAnimationFrame leaks as host import env.requestAnimationFrame (npm-compat standalone-dynamic compile-error)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-16
 completed: 2026-10-16

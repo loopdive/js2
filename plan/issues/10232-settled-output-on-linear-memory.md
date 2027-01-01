@@ -3,7 +3,7 @@ id: 10232
 title: "Linear memory: a program that only prints holds its finished text, not the code that finishes one"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

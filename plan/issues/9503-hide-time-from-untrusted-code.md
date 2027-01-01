@@ -2,7 +2,7 @@
 id: 9503
 title: "hideTime: a program that cannot measure how long its own code runs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

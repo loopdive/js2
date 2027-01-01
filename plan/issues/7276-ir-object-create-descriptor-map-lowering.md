@@ -3,7 +3,7 @@ id: 7276
 title: "IR module-init: `Object.create(proto, {descriptor map})` lowered the way legacy does, by compile-time expansion"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

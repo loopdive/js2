@@ -3,7 +3,7 @@ id: 4676
 title: "ES2015 standalone Function.prototype @@hasInstance value and receiver semantics"
 status: done
 assignee: codex/es6-functionproto-wave3
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

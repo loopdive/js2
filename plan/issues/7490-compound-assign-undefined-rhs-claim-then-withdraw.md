@@ -2,7 +2,7 @@
 id: 7490
 title: "`var x = 2; x *= undefined` is claimed, then withdrawn: compound assign RHS has no numeric carrier"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

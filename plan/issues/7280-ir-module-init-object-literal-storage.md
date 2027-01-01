@@ -3,7 +3,7 @@ id: 7280
 title: "IR module-init: script-var object literals (`var obj = {}`, `{0: …}`, `{length: …}`) as the open `$Object` carrier"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-07
 updated: 2026-12-25
 priority: high

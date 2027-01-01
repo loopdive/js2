@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: feature
 area: website
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: n/a
 related: [8054, 8906]

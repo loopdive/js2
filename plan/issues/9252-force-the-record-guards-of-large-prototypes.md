@@ -14,7 +14,7 @@ task_type: test
 area: codegen
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [9022]
 related: [7983, 8084, 8393]
 ---

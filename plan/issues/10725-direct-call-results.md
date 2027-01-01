@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 language_feature: functions
 goal: performance
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES5
 assignee: ttraenkler/claude

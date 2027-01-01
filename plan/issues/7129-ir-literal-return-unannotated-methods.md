@@ -2,7 +2,7 @@
 id: 7129
 title: "IR: unannotated class methods returning one primitive literal kind resolve that kind; census of return/param-type-not-resolvable in test262"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-25
 completed: 2026-10-22

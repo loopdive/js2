@@ -3,7 +3,7 @@ id: 8577
 title: "Prepared: a member reference converts its computed key once, and a nullish base throws a TypeError"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium

@@ -2,7 +2,7 @@
 id: 5185
 title: "Destructured callback param on a heterogeneous literal reads null (post-#5204)"
 status: done
-sprint: current
+sprint: 79
 assignee: ttraenkler/claude-es2015-w9
 created: 2026-08-29
 updated: 2026-10-07

@@ -3,7 +3,7 @@ id: 6718
 title: "standalone: `shift` / `unshift` on an `any` Array receiver do not mutate (`id([1,2,3]).unshift(0)` leaves length 3)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-27
 updated: 2026-12-25
 priority: medium

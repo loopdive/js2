@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [7928]
 related: [7839, 7844, 7831]
 # 2026-12-12: src/ir/from-ast.ts +13: the wiring of two positions into the one pattern walker (a module-global

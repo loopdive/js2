@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: classes
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 8802
 related: [8441, 8593, 8805]
 ---

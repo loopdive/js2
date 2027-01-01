@@ -14,7 +14,7 @@ area: codegen
 language_feature: typed-arrays
 es_edition: 2015
 goal: standalone-mode
-sprint: current
+sprint: 79
 assignee: "ttraenkler/es6-next-bounded-fix-3"
 related: [965, 1472, 2594]
 loc-budget-allow:

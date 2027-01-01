@@ -2,7 +2,7 @@
 id: 4496
 title: "Standalone/WASI: __drain_microtasks() in an otherwise-empty module emits an INVALID binary (__str_ws_start type mismatch)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-15
 updated: 2026-08-15
 priority: medium

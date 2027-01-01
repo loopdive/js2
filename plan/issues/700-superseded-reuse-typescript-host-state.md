@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: performance
 area: checker, compiler
 goal: performance
-sprint: current
+sprint: 79
 files:
   - scripts/test262-worker.mjs
   - src/checker/multi-file-paths.ts

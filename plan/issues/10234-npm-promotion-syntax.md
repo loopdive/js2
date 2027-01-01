@@ -3,7 +3,7 @@ id: 10234
 title: Keep npm report promotion independent of the optional TypeScript checker
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 priority: high
 horizon: s

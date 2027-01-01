@@ -2,7 +2,7 @@
 id: 4157
 title: "umbrella: close the acorn-vs-Node performance gap — representation first (bounded 2.7x), then JIT-class structural work"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-04
 updated: 2026-08-30
 priority: high

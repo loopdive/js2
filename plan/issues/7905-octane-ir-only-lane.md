@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: infrastructure
 area: benchmarks, ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 horizon: s
 assignee: ttraenkler/claude-octane
 related: [874, 7354]

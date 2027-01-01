@@ -2,7 +2,7 @@
 id: 3663
 title: "Properties are OVER-restricted — configurable/writable read FALSE when the spec requires TRUE (72 + 16 tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

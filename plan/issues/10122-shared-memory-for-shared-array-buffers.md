@@ -10,7 +10,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 10121
 related: [8365, 8540, 8846, 8929, 9566]
 ---

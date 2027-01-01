@@ -4,7 +4,7 @@ title: "Unbounded runtime scan: `Array.prototype.lastIndexOf` on an array-like n
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 feasibility: hard

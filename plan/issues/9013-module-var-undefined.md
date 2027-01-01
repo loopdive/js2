@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: var
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES5
 related: [8660, 8906]

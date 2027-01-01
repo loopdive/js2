@@ -2,7 +2,7 @@
 id: 8914
 title: "release: the JSR package is over its size budget, so the next publish would fail"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

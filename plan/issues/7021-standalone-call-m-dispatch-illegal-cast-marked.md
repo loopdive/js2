@@ -2,7 +2,7 @@
 id: 7021
 title: "standalone: every marked upstream Hooks test traps `illegal cast` inside the method-call dispatcher `__call_m_use_1` (`marked.use({...})` on a `Marked` instance reached through a closure) — 30 of 30 tests"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-16
 updated: 2026-10-17
 priority: medium

@@ -2,7 +2,7 @@
 id: 7776
 title: "Throw ReferenceError for uninitialized module bindings on the Prepared path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-04
 completed: 2026-12-04

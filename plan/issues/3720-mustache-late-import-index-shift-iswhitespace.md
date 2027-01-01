@@ -2,7 +2,7 @@
 id: 3720
 title: "Late-import index-shift crash compiling mustache@4.2.0's isWhitespace (RegExp.prototype.test.call indirection) — new #2043-class occurrence"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-27
 updated: 2026-07-27
 priority: medium

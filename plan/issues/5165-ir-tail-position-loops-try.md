@@ -4,7 +4,7 @@ title: "IR: adopt tail-position loops and try/catch that return from the body (`
 status: done
 completed: 2026-08-29
 assignee: ttraenkler/opus-5165
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-29
 priority: high

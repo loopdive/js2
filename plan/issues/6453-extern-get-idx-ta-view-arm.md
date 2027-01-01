@@ -2,7 +2,7 @@
 id: 6453
 title: "`__extern_get_idx` has no `$__ta_view` arm — a buffer-backed view reads NaN through every array-like walk"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: medium

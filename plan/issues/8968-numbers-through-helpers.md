@@ -2,7 +2,7 @@
 id: 8968
 title: "IR: a computed key makes every Math call dynamic, and helpers box the numbers they take"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -12,7 +12,7 @@ task_type: performance
 area: runtime
 language_feature: regexp
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10197 — RegExp windows behind a lead

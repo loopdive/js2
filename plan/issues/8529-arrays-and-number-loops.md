@@ -2,7 +2,7 @@
 id: 8529
 title: "Arrays and number loops: catch up with V8 on both backends"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

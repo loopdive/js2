@@ -2,7 +2,7 @@
 id: 6505
 title: "Linked body: `arr.hasOwnProperty(\"1\")` with a CONSTANT key answers false for every index but 0"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-18
 updated: 2026-09-18
 completed: 2026-09-18

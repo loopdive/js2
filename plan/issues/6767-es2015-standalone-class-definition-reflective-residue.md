@@ -2,7 +2,7 @@
 id: 6767
 title: "ES2015 standalone class definition — reflective residue: static-member descriptors, `getPrototypeOf(C.prototype)`, heritage `prototype` validation, restricted-id static accessors"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-30
 updated: 2026-09-30
 priority: high

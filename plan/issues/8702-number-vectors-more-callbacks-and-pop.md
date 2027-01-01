@@ -2,7 +2,7 @@
 id: 8702
 title: "Number vectors: callbacks that write their parameter, and the value of pop and find"
 status: backlog
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

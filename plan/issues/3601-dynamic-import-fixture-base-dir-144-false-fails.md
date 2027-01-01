@@ -2,7 +2,7 @@
 id: 3601
 title: 'test262-runner: dynamic-import specifiers resolve against the runtime''s cwd, not the test''s directory — 144 false FAILs ("Cannot find module .../scripts/*_FIXTURE.js")'
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-25
 priority: medium
 feasibility: medium

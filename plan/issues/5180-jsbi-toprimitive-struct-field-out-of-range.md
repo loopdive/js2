@@ -4,7 +4,7 @@ title: "`JSBI___toPrimitive` binary emit fails with struct field index out of ra
 status: done
 completed: 2026-12-25
 pr: 5223
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 priority: high

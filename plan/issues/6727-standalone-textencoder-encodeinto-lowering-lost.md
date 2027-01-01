@@ -2,7 +2,7 @@
 id: 6727
 title: "standalone/WASI: `TextEncoder#encodeInto` has no native lowering — `written`/`read` read 0 and the destination is untouched (#1780 regressed)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-28
 updated: 2026-09-28
 priority: low

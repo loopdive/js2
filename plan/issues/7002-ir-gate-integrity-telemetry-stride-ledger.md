@@ -3,7 +3,7 @@ id: 7002
 title: "ir gates: `trackIrOutcomes` is not observation-only (it flips real test262 files from success to failure) and the only detector of production compile-twice (`duplicate-direct-function-body-receipt`, 24 of 25 invariants in a test262 stride) exists only under telemetry; the IR ledger is measured on a 5-file corpus (38/38 READY) while a test262 stride shows 3% IR bodies / 90% legacy — add a stride ledger and make telemetry side-effect free"
 status: done
 completed: 2026-10-18
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-18
 priority: medium

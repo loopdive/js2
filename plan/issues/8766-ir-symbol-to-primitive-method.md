@@ -11,7 +11,7 @@ task_type: feature
 area: ir
 language_feature: symbols
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7354
 depends_on: [8752]
 related: [7934, 8752]

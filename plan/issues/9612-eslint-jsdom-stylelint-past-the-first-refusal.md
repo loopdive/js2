@@ -2,7 +2,7 @@
 id: 9612
 title: "eslint and jsdom get past their first compile errors"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-26
 completed: 2026-12-26

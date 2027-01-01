@@ -14,7 +14,7 @@ task_type: refactor
 area: ir
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [3758, 3760, 7683, 8891, 8892, 9356]
 ---
 

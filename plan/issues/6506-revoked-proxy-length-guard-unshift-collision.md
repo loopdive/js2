@@ -2,7 +2,7 @@
 id: 6506
 title: "A revoked proxy reached via LengthOfArrayLike does not throw — two competing body.unshift()s onto __extern_length collide"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-18
 updated: 2026-09-18
 priority: medium

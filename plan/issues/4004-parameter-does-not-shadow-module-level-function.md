@@ -2,7 +2,7 @@
 id: 4004
 title: "A parameter does not shadow a module-level function of the same name in standalone — silently infinite-recurses"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

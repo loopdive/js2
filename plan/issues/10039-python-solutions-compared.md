@@ -2,7 +2,7 @@
 id: 10039
 title: "The page on Python imports compares the ways to run Python in WebAssembly"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

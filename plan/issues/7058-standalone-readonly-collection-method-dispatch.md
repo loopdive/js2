@@ -2,7 +2,7 @@
 id: 7058
 title: "standalone: methods on a `ReadonlyMap` / `ReadonlySet`-typed receiver skip the native `$Map`/`$Set` dispatch — `m.values()` throws \"called value is not a function\" (stylelint `reference/keywords.mjs`, JSDoc `@type {ReadonlyMap<…>}`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-17
 updated: 2026-10-17
 completed: 2026-10-17

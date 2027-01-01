@@ -3,7 +3,7 @@ id: 4594
 title: "STANDALONE: [[Construct]] ignores an object return — `new F()` answers `this` even when the constructor returns a different object (7 rows, one defect)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-12-25
 priority: high

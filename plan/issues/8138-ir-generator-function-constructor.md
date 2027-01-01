@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: generators
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8130, 8121, 8038, 8133]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts

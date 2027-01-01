@@ -2,7 +2,7 @@
 id: 9420
 title: "Land the open pull requests of the module lane in one merge-queue entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

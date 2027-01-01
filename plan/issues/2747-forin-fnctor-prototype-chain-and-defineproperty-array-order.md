@@ -2,7 +2,7 @@
 id: 2747
 title: "for-in: constructor-function prototype-chain enumeration (S12.6.4_A6*) + Object.defineProperty array+accessor ordering"
 status: ready
-sprint: current
+sprint: Backlog
 goal: es5
 feasibility: hard
 depends_on: []

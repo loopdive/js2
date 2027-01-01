@@ -2,7 +2,7 @@
 id: 9000
 title: "await of a settled value goes on at once instead of in a later microtask"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: high

@@ -13,7 +13,7 @@ area: runner, ir
 language_feature: dynamic-import
 es_edition: ES2020
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 loc-budget-allow:
   # 2026-12-25: +2, the direct-call plans take the startup order and the deferred modules, two arguments.
   - src/ir/prepared-program/program-source.ts

@@ -2,7 +2,7 @@
 id: 7764
 title: "Show the latest landed ES5 standalone IR measurement in the path comparison"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 completed: 2026-12-03
 updated: 2026-12-03

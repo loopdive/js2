@@ -2,7 +2,7 @@
 id: 7424
 title: "Array destructuring of a class or object-literal iterator does not call return() on early exit"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 completed: 2026-11-26

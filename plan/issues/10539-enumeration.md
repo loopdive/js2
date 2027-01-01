@@ -2,7 +2,7 @@
 id: 10539
 title: Resolve enumerable own keys before walking the prototype chain in for-in
 status: done
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2026-12-29
 updated: 2026-12-29

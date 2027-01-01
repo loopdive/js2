@@ -2,7 +2,7 @@
 id: 6766
 title: "ES2015 standalone: a Proxy as [[Prototype]] — link carrier in `$Object.$proto`, per-hop trap dispatch, receiver-threaded [[Set]]"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-30
 updated: 2026-12-25
 priority: high

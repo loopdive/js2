@@ -2,7 +2,7 @@
 id: 8753
 title: "Prepared path: an eval text with a hashbang line and a let aborts at run time"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

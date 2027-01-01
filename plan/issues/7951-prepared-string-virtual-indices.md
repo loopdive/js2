@@ -3,7 +3,7 @@ id: 7951
 title: "Prepared path: a String object's virtual index properties and a string's own keys by string key (#7350 B3c)"
 status: done
 completed: 2026-12-09
-sprint: current
+sprint: 79
 created: 2026-12-09
 updated: 2026-12-15
 priority: high

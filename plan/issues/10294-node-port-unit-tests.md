@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [8549, 8987, 9227, 9405, 9576, 10012, 10064]
 # 2026-12-28. Four generated lines for Node’s glob module and bundled matcher.
 # The build script emits one table of sources and bindings for the loader.

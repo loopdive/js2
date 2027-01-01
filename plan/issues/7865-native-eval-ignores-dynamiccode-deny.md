@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 area: runtime
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [6779, 6979, 7864]
 ---
 

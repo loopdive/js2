@@ -12,7 +12,7 @@ task_type: feature
 area: dogfood, ci, codegen
 language_feature: npm-packages, host-boundaries, async, modules
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 related: [3995, 4585, 4604, 4618, 4526, 4527, 3982, 3977, 4299, 3994, 4287, 1400]
 ---
 

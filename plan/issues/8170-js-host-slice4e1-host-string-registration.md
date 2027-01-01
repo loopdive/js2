@@ -13,7 +13,7 @@ task_type: refactor
 area: codegen, compiler, tests
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 depends_on: [8160]
 related: [6979, 8146]

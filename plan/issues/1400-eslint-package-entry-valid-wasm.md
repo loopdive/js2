@@ -12,7 +12,7 @@ task_type: feature
 area: compiler, resolver, codegen
 language_feature: commonjs, package-exports, classes
 goal: npm-library-support
-sprint: 76
+sprint: Backlog
 depends_on: [3653, 3654, 3655, 3656, 3672]
 es_edition: n/a
 related: [1044, 1075, 1277, 1279, 1282, 1287, 1289, 1573, 1575, 2690, 2691, 2693, 2700, 3657]

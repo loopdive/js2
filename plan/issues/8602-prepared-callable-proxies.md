@@ -2,7 +2,7 @@
 id: 8602
 title: "IR path: a proxy of a function is callable wherever a built-in takes or calls a function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-22

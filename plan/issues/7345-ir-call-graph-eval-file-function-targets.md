@@ -4,7 +4,7 @@ title: "IR: a top-level function stays a direct-call target in a file that conta
 status: done
 completed: 2026-11-15
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-11-14
 updated: 2026-11-15
 priority: high

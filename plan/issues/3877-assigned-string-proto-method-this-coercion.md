@@ -15,7 +15,7 @@ task_type: bugfix
 area: codegen, string-ops
 language_feature: this-coercion
 goal: standalone-mode
-sprint: current
+sprint: 79
 es_edition: es5
 related: [1781, 2742, 3254]
 ---

@@ -14,7 +14,7 @@ task_type: feature
 area: api
 language_feature: n/a
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8932, 8937, 7354]
 loc-budget-allow:
   - src/index.ts

@@ -3,7 +3,7 @@ id: 7727
 title: "Prepared path: Object.freeze, seal, preventExtensions, isFrozen, isSealed and isExtensible on the native realm"
 status: done
 completed: 2026-12-08
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-08
 priority: high

@@ -2,7 +2,7 @@
 id: 8796
 title: "The queue's ES5 shards start without waiting for the cheap gate"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

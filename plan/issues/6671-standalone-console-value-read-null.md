@@ -2,7 +2,7 @@
 id: 6671
 title: "standalone: `console` read as a value is null — react's module-init `console.createTask` feature test throws TypeError"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-24
 completed: 2026-09-24

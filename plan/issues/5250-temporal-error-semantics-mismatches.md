@@ -4,7 +4,7 @@ title: "Compiled Temporal throws the wrong error where node's polyfill matches s
 status: done
 completed: 2026-09-05
 assignee: ttraenkler/dev-5250
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 goal: error-model

@@ -2,7 +2,7 @@
 id: 7501
 title: "Post-merge issue-tests detector not gating since 2026-07-19"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 6500
 title: "compile-time kill: `<PackedTypedArray>.reverse()` leaks a packed storage type into a local and fails binary emit"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-09-17
 completed: 2026-09-17

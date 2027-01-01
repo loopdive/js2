@@ -2,7 +2,7 @@
 id: 8748
 title: "Prepared compile: one walk over a function's instructions for all demand readers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

@@ -2,7 +2,7 @@
 id: 9655
 title: "No box changes an object of another in one memory: share, hand over or copy"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

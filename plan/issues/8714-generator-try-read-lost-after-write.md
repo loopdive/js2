@@ -11,7 +11,7 @@ feasibility: medium
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8137, 8591]
 assignee: "ttraenkler/explicit-resource-management"
 ---

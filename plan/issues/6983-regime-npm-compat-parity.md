@@ -14,7 +14,7 @@ task_type: bugfix
 area: compiler, optimizer
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [6708, 6749, 6979]
 # 2026-10-14: +3 LOC / +1 per pipeline — one import plus one

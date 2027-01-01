@@ -9,7 +9,7 @@ priority: high
 feasibility: medium
 reasoning_effort: high
 goal: maintainability
-sprint: current
+sprint: Backlog
 related: [3182]
 # The foldConstantNumericDefault helper is a cohesive extension of the
 # existing extractConstantDefault in index.ts (its only caller), so it lives

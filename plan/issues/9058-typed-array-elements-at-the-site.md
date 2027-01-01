@@ -3,7 +3,7 @@ id: 9058
 title: "Prepared path: a typed array element is read and written as a plain number at the site"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 priority: high

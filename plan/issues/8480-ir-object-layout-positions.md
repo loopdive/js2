@@ -14,7 +14,7 @@ task_type: refactoring
 area: runtime
 language_feature: class-private-elements
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7838
 depends_on: []
 related: [8385, 8458, 8481, 8417]

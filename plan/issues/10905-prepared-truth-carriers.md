@@ -2,7 +2,7 @@
 id: 10905
 title: Return truth directly for Prepared undefined and ordinary objects
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

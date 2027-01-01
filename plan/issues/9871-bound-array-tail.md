@@ -3,7 +3,7 @@ id: 9871
 title: "Reuse a resolved receiver field for a dense array tail"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

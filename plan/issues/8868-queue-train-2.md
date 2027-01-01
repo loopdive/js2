@@ -2,7 +2,7 @@
 id: 8868
 title: "Land the reviewed Prepared-path pull requests that conflict with each other in one merge-queue entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

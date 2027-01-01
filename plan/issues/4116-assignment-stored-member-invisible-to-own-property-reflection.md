@@ -2,7 +2,7 @@
 id: 4116
 title: "An assignment-stored member is invisible to own-property reflection — `hasOwnProperty`/`in`/`for-in`/computed read all say NO while the static read says YES"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

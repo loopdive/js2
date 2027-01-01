@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: Reflect.ownKeys
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8547, 8540, 8570, 8804]
 ---
 

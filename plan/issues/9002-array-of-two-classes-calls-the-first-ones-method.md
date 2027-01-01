@@ -2,7 +2,7 @@
 id: 9002
 title: "An array with instances of two classes calls the first class's method on both"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-24
 updated: 2026-12-24
 priority: high

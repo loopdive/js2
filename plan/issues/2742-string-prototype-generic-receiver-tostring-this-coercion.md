@@ -2,7 +2,7 @@
 id: 2742
 title: "String.prototype methods: ToString(this) generic-receiver coercion, RequireObjectCoercible, and function `.length` own property"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-06-27
 updated: 2026-12-25
 assignee: ttraenkler/codex-es5-string

@@ -3,7 +3,7 @@ id: 6856
 title: "standalone: a TS class overriding `get(k: any)` on a Map subclass makes every `Map#get(...) === <number>` fold to false"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-12-25
 priority: medium

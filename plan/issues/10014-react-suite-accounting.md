@@ -14,7 +14,7 @@ area: tooling
 goal: npm-library-support
 language_feature: modules
 horizon: s
-sprint: current
+sprint: 79
 related: [9760]
 ---
 

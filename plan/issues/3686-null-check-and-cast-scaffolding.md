@@ -12,7 +12,7 @@ task_type: perf
 area: codegen
 language_feature: compiler-internals
 goal: performance
-sprint: current
+sprint: Backlog
 related: [3673, 3683, 3685, 1947, 1852]
 ---
 

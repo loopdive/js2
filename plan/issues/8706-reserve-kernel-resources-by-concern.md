@@ -11,7 +11,7 @@ feasibility: easy
 task_type: refactor
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8643, 8455, 8365, 7682]
 assignee: "ttraenkler/session-o"
 ---

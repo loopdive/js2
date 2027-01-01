@@ -2,7 +2,7 @@
 id: 4564
 title: "STANDALONE relational/`+` ToPrimitive: closure/Date/RegExp carriers and addition prototype close the 180-cell matrix; shared host `+` remains"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-19
 updated: 2026-12-25
 priority: high

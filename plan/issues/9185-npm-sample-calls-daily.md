@@ -2,7 +2,7 @@
 id: 9185
 title: "The sample calls of the npm packages run once a day in CI, with wrong answers as their own number"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

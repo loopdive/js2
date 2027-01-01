@@ -2,7 +2,7 @@
 id: 8411
 title: "RegExp.prototype[Symbol.matchAll] and String.prototype.matchAll"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

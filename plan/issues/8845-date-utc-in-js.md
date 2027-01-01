@@ -2,7 +2,7 @@
 id: 8845
 title: "Pilot: Date.UTC written in JavaScript and compiled by the compiler itself"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

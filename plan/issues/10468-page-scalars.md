@@ -3,7 +3,7 @@ id: 10468
 title: "Omit the callback entry and object conversion for literal page requests"
 status: done
 completed: 2026-12-29
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-29
 priority: high

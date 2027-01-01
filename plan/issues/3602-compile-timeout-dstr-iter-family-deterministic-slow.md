@@ -2,7 +2,7 @@
 id: 3602
 title: "perf: compile_timeout bucket (135 rows) is dominated by one deterministic slow-compile family (~56× *-ary-init-iter-get-err-array-prototype dstr tests), not random load flake"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-25
 priority: medium
 feasibility: medium

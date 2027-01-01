@@ -2,7 +2,7 @@
 id: 3782
 title: "Run linked Acorn benchmark driver through standalone module initialization"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-29
 updated: 2026-07-29
 priority: high

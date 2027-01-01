@@ -9,7 +9,7 @@ priority: medium
 feasibility: high
 reasoning_effort: medium
 horizon: s
-sprint: current
+sprint: 79
 goal: acorn-dogfood
 ---
 

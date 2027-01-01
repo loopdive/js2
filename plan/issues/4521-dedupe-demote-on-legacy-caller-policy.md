@@ -2,7 +2,7 @@
 id: 4521
 title: "demoteOnLegacyCaller mode policy is duplicated in select.ts and select-identity.ts — hoist to one shared module"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-21
 completed: 2026-08-21

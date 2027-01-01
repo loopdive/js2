@@ -2,7 +2,7 @@
 id: 6887
 title: "Object literal `{ [Symbol.iterator]: v }` with a NON-callable value is invisible to the host (Array.fromAsync resolves instead of rejecting)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-07
 updated: 2026-10-07
 priority: low

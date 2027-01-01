@@ -3,7 +3,7 @@ id: 7313
 title: "IR: array-search and string-method rows for literal receivers / arguments in test module-init"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-07
 updated: 2026-12-25
 priority: medium

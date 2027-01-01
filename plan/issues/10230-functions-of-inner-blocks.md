@@ -2,7 +2,7 @@
 id: 10230
 title: "The object flow misreads the function of an inner block from outside the block"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 completed: 2026-12-28
 priority: critical

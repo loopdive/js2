@@ -4,7 +4,7 @@ title: Reduce live storage in the Prepared kind and bounds analysis
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

@@ -2,7 +2,7 @@
 id: 6939
 title: "`for (var i …)` head re-declaration re-types a boxed ref-cell slot (eval cell / closure capture) to the counter type — invalid Wasm (Octane earley-boyer `sc_jsNew`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-10-10
 completed: 2026-10-10

@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: bug
 area: compiler
 goal: core-semantics
-sprint: current
+sprint: Backlog
 related: [874, 833, 6474, 6491, 2119, 4190, 3956]
 assignee: "ttraenkler/claude-session-c-octane-script-goal-20261010"
 # 2026-10-10 (#6937): the fix is one expression in generateModule plus a

@@ -2,7 +2,7 @@
 id: 4661
 title: "IsConstructor bit for compiled closures — Reflect.construct newTarget, and `new arrow()` / `new gen()` must throw"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

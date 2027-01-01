@@ -2,7 +2,7 @@
 id: 9476
 title: "Every compile reports what is not proven, which constructs are slow and where the time goes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

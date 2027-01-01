@@ -3,7 +3,7 @@ id: 7825
 title: "Reuse hashed string keys for small Prepared Array indices"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-05
 updated: 2026-12-25
 priority: medium

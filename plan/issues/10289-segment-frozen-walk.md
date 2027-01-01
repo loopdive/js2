@@ -4,7 +4,7 @@ title: Keep checking frozen compiler data beyond the capacity of one Set
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

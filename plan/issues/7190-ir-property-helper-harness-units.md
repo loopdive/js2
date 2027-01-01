@@ -2,7 +2,7 @@
 id: 7190
 title: "IR: ship test262's propertyHelper.js harness units on the standalone lane"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-29
 updated: 2026-12-25
 priority: high

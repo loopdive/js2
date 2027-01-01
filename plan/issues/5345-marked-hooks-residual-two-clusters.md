@@ -2,7 +2,7 @@
 id: 5345
 title: "marked Hooks residual (9/30): a dynamic read narrowed to `i32` reports an absent property as `false`, and a computed-key read of any class prototype method answers null"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-05
 updated: 2026-12-25
 priority: high

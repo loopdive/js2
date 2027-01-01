@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: infrastructure
 area: ci, npm-compat
 goal: performance
-sprint: current
+sprint: Backlog
 horizon: s
 related: [3988, 4585, 4586, 4602]
 origin: "Check-in while verifying the acorn/clsx recovery (#4602): 39 consecutive npm-compat-refresh runs (683-721) have failed to publish; the last successful run is 682 (2026-08-20 18:45Z), which is exactly the snapshot still showing the pre-fix collapse on the website."

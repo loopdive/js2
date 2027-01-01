@@ -3,7 +3,7 @@ id: 5377
 title: "`i.constructor === C` is false for a compiled-class instance read through an any-typed receiver — the synthetic `__set_subclass_proto` ctor never maps back to the class value (blocks every linked-Temporal BigInt read: `JSBI.BigInt(i)` cannot short-circuit)"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

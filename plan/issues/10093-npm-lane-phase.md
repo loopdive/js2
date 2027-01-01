@@ -3,7 +3,7 @@ id: 10093
 title: "Record the first npm performance phase in a fresh checkout"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: medium

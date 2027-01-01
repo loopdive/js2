@@ -10,7 +10,7 @@ horizon: m
 task_type: bugfix
 area: codegen
 goal: correctness
-sprint: current
+sprint: 79
 assignee: ttraenkler/opus-dev-5186
 feasibility: hard
 reasoning_effort: max

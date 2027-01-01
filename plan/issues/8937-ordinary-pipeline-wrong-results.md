@@ -13,7 +13,7 @@ task_type: bug
 area: codegen
 language_feature: n/a
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8933, 8934, 8935, 8936, 8991, 8992]
 ---
 

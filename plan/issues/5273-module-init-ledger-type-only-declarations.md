@@ -2,7 +2,7 @@
 id: 5273
 title: "Module-init ledger claims a legacy body for a type-only `declare namespace` population"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-01
 updated: 2026-09-01
 priority: medium

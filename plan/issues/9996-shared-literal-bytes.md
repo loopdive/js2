@@ -3,7 +3,7 @@ id: 9996
 title: "Share frozen byte instructions in native literal initializers"
 status: done
 created: 2026-12-27
-sprint: current
+sprint: 79
 priority: high
 reasoning_effort: medium
 horizon: s

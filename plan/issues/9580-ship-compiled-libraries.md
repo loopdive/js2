@@ -11,7 +11,7 @@ feasibility: easy
 task_type: performance
 area: tooling
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8635
 related: [8635, 9263, 9294, 9366]
 ---

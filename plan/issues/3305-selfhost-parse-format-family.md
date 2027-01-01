@@ -2,7 +2,7 @@
 id: 3305
 title: "Self-host stdlib: convert parse-number-native.ts + number-format-native.ts hand-emitted Instr[] to TS (family #2)"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: xl
 feasibility: hard

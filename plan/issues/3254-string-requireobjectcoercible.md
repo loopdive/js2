@@ -5,7 +5,7 @@ title: "Standalone: RequireObjectCoercible + ToString for borrowed String.protot
 status: ready
 reopened: 2026-07-31
 assignee: opus-tabrand
-sprint: current
+sprint: Backlog
 priority: high
 horizon: m
 feasibility: hard

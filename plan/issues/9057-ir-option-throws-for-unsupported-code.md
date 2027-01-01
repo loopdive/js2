@@ -14,7 +14,7 @@ task_type: implementation
 area: compiler
 language_feature: errors
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8980
 related: [9021]
 ---

@@ -2,7 +2,7 @@
 id: 3650
 title: "`check-verdict-oracle-bump.mjs` watches five harness files but not the runtime layer — a verdict-changing `src/runtime.ts` PR is never asked to bump the oracle"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

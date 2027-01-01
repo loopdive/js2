@@ -3,7 +3,7 @@ id: 10750
 title: "Structs: what a call by the language can change, and references that are never null"
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 priority: medium

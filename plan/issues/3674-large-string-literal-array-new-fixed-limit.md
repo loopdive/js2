@@ -2,7 +2,7 @@
 id: 3674
 title: "Large string literals emit array.new_fixed beyond V8's 10,000-element limit"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

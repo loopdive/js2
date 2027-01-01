@@ -3,7 +3,7 @@ id: 4231
 title: "`with` statement, ES5 standalone: runtime scope-resolution defects in the closed-shape route — `var` names wrongly shadow the object environment record, `delete` returns a number, `with(null)` does not throw"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-08
 updated: 2026-12-25
 priority: high

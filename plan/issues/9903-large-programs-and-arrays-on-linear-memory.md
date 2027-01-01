@@ -2,7 +2,7 @@
 id: 9903
 title: "Linear memory: a large program compiles within 1 GB, and texts and byte arrays are as long as on WasmGC"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

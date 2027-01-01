@@ -3,7 +3,7 @@ id: 3466
 title: "promote-baseline job skips on ALL merge-queue merges (github.actor == github-actions[bot]) → baseline never auto-refreshes"
 status: wont-fix
 completed: 2026-07-24
-sprint: current
+sprint: 79
 created: 2026-07-19
 updated: 2026-07-24
 priority: high

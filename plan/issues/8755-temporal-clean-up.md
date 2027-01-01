@@ -2,7 +2,7 @@
 id: 8755
 title: "Temporal library: say each thing once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

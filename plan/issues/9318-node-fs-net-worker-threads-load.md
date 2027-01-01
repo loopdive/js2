@@ -2,7 +2,7 @@
 id: 9318
 title: "require('fs'), require('net'), require('worker_threads') and require('child_process') load on js2's bindings"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

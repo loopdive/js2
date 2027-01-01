@@ -2,7 +2,7 @@
 id: 9334
 title: "IR: a typed entry that answers Number(f(n)) brings the dynamic values into the module"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

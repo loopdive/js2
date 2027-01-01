@@ -13,7 +13,7 @@ task_type: feature
 area: website
 language_feature: decorators
 goal: maintainability
-sprint: current
+sprint: 79
 related: [9877]
 ---
 

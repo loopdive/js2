@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 es_edition: ES2025
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7566, 8402, 8996, 9126]
 # 2026-12-25: one signature row and one provider row, beside those of the other 33 Math intrinsics.
 loc-budget-allow:

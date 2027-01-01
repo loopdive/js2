@@ -11,7 +11,7 @@ feasibility: medium
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7933, 8331, 8634]
 assignee: "ttraenkler/ir-weak-refs"
 # 2026-12-22: the catalog holds every realm row; the holders' table is in src/shared/contracts/weak-holders.ts and

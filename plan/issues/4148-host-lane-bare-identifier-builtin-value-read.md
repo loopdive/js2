@@ -3,7 +3,7 @@ id: 4148
 title: "Host lane: `typeof` a bare builtin identifier through a parameter answers \"object\" — 31 rows, a different mechanism from the standalone carrier brand"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-04
 updated: 2026-12-25
 priority: medium

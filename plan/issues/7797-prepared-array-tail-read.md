@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7352, 7754, 7796]
-sprint: current
+sprint: 79
 ---
 
 # Read a proved Array tail directly in Prepared standalone

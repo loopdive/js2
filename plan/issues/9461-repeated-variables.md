@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: implementation
 area: checker, ir
 goal: performance
-sprint: current
+sprint: 79
 horizon: m
 es_edition: ES5
 assignee: ttraenkler/claude

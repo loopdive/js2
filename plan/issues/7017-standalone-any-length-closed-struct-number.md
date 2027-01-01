@@ -2,7 +2,7 @@
 id: 7017
 title: "standalone: `x.length` on an `any` receiver that is a closed literal struct reads a NUMBER (0) instead of `undefined`, so `typeof obj.length === \"number\"` is true for plain objects and every deep-equality helper takes its array-like branch (expect().toEqual / assert.deepEqual false negatives across redux, hono, jest, styled-components, stylelint)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-16
 updated: 2026-10-18
 completed: 2026-10-17

@@ -3,7 +3,7 @@ id: 4056
 title: "LEVER 2 — `String.prototype` generic receivers in standalone: 218/630 ≤ES5 failures (34.6%)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-02
 updated: 2026-12-25
 assignee: ttraenkler/dev-4056-string-proto-standalone

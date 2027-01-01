@@ -2,7 +2,7 @@
 id: 4531
 title: "prettier: AstPath.getValue traps 'illegal cast' on the heterogeneous stack array — 4 of 7 upstream failures"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-08-16
 priority: medium

@@ -11,7 +11,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [602, 822, 839, 1972, 2554, 8642]
 assignee: "ttraenkler/prepared-tail-calls"
 loc-budget-allow:

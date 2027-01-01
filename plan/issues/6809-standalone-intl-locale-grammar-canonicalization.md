@@ -4,7 +4,7 @@ title: "codegen: generic Unicode BCP 47 locale grammar and canonicalization kern
 status: ready
 assignee: "ttraenkler/codex-intl-locale-parser"
 branch: "codex/6809-intl-locale-canonicalization"
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

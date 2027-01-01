@@ -2,7 +2,7 @@
 id: 6670
 title: "standalone: `key in obj` with a runtime key and a closed-struct receiver folded false and left the key on the stack (styled-components `De` invalid)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 completed: 2026-09-24
 priority: high

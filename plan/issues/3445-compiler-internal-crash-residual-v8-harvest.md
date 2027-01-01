@@ -8,7 +8,7 @@ task_type: bug
 area: compiler-correctness
 goal: test262-conformance
 model: fable
-sprint: current
+sprint: Backlog
 related: [3417, 438, 523, 1606, 2587, 1607]
 ---
 

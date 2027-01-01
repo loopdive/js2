@@ -2,7 +2,7 @@
 id: 7556
 title: "A new push to a PR cancels that PR's older CI runs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 completed: 2026-11-27

@@ -2,7 +2,7 @@
 id: 9506
 title: "Prepared path: the instruction census is two columns of numbers instead of an object per instruction"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

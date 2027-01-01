@@ -2,7 +2,7 @@
 id: 9333
 title: "Intl: other languages, Segmenter, calendars, and one compile for all programs"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

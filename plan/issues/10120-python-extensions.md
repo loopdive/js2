@@ -2,7 +2,7 @@
 id: 10120
 title: "Parts of Python packages in C become a part of the program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

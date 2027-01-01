@@ -2,7 +2,7 @@
 id: 9368
 title: "The final optimizer runs as Binaryen's native build on all cores instead of its JavaScript build on one"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

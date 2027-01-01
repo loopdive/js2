@@ -2,7 +2,7 @@
 id: 10175
 title: "The proposal ShadowRealm: evaluate, importValue and wrapped functions"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: medium

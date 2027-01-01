@@ -12,7 +12,7 @@ task_type: implementation
 area: ir
 language_feature: object-statics
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8334, 8355, 7354]
 depends_on: [8334]
 assignee: "ttraenkler/claude-object-assign"

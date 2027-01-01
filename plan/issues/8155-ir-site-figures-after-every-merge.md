@@ -13,7 +13,7 @@ task_type: infrastructure
 area: ci
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 related: [7551, 7616, 3788]
 assignee: "ttraenkler/claude"
 ---

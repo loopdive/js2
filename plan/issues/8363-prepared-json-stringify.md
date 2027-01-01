@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7771, 7777, 8142]
 assignee: "ttraenkler/claude-es5"
 # The realm's contract table (`ROWS`) is the one place a `js.object.*` row can

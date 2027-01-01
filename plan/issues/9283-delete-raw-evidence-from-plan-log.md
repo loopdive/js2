@@ -2,7 +2,7 @@
 id: 9283
 title: "Delete the raw test logs of September and October 2026 from plan/log"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8039, 8158, 8166, 8005, 8644, 8651]
 ---
 

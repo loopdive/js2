@@ -13,7 +13,7 @@ task_type: feature
 area: frontend
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [9898, 9913]
 related: [9898]
 loc-budget-allow:

@@ -11,7 +11,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7693, 8056, 8859]
 assignee: "ttraenkler/npm-corpus"
 loc-budget-allow:

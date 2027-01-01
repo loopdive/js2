@@ -2,7 +2,7 @@
 id: 7377
 title: "#7354 O5: for-in over dynamic objects on the Prepared path, module-level heads included"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-12-25
 priority: high

@@ -3,7 +3,7 @@ id: 8917
 title: "WASI: a promise resolved directly by setTimeout never settles, and the program exits with 0"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 priority: high

@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: async-functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8071, 8125, 8038, 7833, 7354]
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr

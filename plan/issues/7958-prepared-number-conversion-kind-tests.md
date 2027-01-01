@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7354, 7782, 7795]
-sprint: current
+sprint: 79
 ---
 
 # Test primitive carriers directly for Prepared number conversion

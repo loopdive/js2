@@ -2,7 +2,7 @@
 id: 5159
 title: "Error/AggregateError options.cause never installed on the host lane, and the Error lowering drops (never evaluates) arguments after the message"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 completed: 2026-08-28

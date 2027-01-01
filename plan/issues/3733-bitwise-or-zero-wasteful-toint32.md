@@ -2,7 +2,7 @@
 id: 3733
 title: "compileBitwiseBinaryOp runs the full float-based ToInt32 on a compile-time-constant operand (loop.ts landing-page benchmark)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-28
 updated: 2026-07-28
 priority: high

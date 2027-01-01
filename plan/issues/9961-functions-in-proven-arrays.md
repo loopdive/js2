@@ -2,7 +2,7 @@
 id: 9961
 title: "Proven arrays: a function expression as an element compiles again"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

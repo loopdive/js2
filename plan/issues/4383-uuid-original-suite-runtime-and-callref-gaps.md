@@ -2,7 +2,7 @@
 id: 4383
 title: "UUID original suite exposes vector, crypto, exception, and callback ABI gaps"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-12
 updated: 2026-08-26
 priority: high

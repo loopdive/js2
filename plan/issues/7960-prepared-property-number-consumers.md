@@ -2,7 +2,7 @@
 id: 7960
 title: "Carry a numeric property value directly to f64 on Prepared Standalone"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-12
 updated: 2026-12-12
 completed: 2026-12-12

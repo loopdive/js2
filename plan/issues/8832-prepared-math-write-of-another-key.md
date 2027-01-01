@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: math
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7350, 7564, 7628, 8511, 8668, 8724]
 ---
 

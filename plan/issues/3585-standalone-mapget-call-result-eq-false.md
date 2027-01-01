@@ -3,7 +3,7 @@ id: 3585
 title: "Standalone: `m.get(k) === lit` false in direct call-result position (true via a local); an any-keyed Map poisons even typed Maps module-wide"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-25
 updated: 2026-12-25
 priority: high

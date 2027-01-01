@@ -2,7 +2,7 @@
 id: 9286
 title: "Split from-ast.ts, topic 1: source positions move to lowering/source-sites.ts"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

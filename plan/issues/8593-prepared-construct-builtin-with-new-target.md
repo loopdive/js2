@@ -2,7 +2,7 @@
 id: 8593
 title: "Prepared: Reflect.construct of a built-in constructor with another newTarget"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

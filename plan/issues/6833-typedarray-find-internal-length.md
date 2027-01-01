@@ -4,7 +4,7 @@ title: "ES2015 standalone: direct TypedArray find/findIndex use internal length"
 status: done
 completed: 2026-10-29
 pr: 6839
-sprint: current
+sprint: 79
 created: 2026-10-02
 updated: 2026-10-02
 priority: high

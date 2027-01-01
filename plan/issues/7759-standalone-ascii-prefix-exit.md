@@ -13,7 +13,7 @@ task_type: performance
 goal: ir-full-coverage
 related: [3673, 7754, 7755]
 depends_on: [7754]
-sprint: current
+sprint: 79
 loc-budget-allow:
   - src/ir/from-ast.ts
 ---

@@ -2,7 +2,7 @@
 id: 5266
 title: "Catalogue + triage: 8 `tests/issue-*.test.ts` files carry 18 pre-existing failures on main (measured), none of them run by any required check"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-01
 updated: 2026-09-01
 priority: medium

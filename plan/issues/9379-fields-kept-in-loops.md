@@ -2,7 +2,7 @@
 id: 9379
 title: "Linear memory: loops over arrays read the address of the elements again in every pass"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

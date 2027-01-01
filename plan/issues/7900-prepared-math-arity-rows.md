@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: bugfix
 area: testing, ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES5
 assignee: ttraenkler/T-main-red

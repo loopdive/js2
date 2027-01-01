@@ -2,7 +2,7 @@
 id: 5302
 title: "Rolled-back speculative compile leaks the nested-function closure memo slot — invalid wasm on a chained call after arr.map(nestedFn)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

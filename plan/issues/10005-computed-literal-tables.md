@@ -12,7 +12,7 @@ task_type: performance
 area: backend
 language_feature: object-literals
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9772, 9775, 9860]
 ---
 

@@ -9,7 +9,7 @@ task_type: bugfix
 area: codegen-async
 goal: test262-conformance
 model: fable
-sprint: current
+sprint: Backlog
 horizon: l
 related: [3370, 3227, 3178, 3417]
 ---

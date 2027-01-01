@@ -3,7 +3,7 @@ id: 6768
 title: "perf(codegen): every standalone test262 compile rebuilds and walks a ~650-function runtime floor, 39 % of it unreachable"
 status: done
 completed: 2026-09-30
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: maintainability

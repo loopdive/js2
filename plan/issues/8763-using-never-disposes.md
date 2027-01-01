@@ -2,7 +2,7 @@
 id: 8763
 title: "`using` never disposes of its value on the Prepared path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

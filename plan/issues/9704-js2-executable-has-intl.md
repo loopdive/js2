@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: tooling
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 8635
 related: [9316, 9338, 9390, 9694, 9858]
 ---

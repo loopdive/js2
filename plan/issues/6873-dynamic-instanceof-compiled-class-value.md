@@ -2,7 +2,7 @@
 id: 6873
 title: "Dynamic `actual instanceof expected` answers false when `expected` is a compiled class VALUE — axios AxiosError/settle/validator `toBeInstanceOf` ×4"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: medium

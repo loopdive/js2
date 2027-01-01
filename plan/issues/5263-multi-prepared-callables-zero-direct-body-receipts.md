@@ -3,7 +3,7 @@ id: 5263
 title: "Standalone multi-source prepared callables record ZERO direct body receipts — `body-emission-evidence` invariants red on main (6 tests skipped in issue-3525)"
 status: done
 completed: 2026-09-03
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-09-03
 # 2026-09-03 (#5263): +11 lines in the barrel are the `ownedElsewhereUnitIds`

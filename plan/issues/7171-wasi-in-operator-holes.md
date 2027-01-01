@@ -3,7 +3,7 @@ id: 7171
 title: "WASI: the in operator answers wrongly for array holes, and differently inside callbacks"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-26
 updated: 2026-12-25
 priority: medium

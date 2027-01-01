@@ -13,7 +13,7 @@ loc-budget-allow:
 func-budget-allow:
   - src/codegen/expressions/call-namespace-static.ts::compileNamespaceStaticCall
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-27
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 10074
 title: "IR: a variable named like a method does not hold the method"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

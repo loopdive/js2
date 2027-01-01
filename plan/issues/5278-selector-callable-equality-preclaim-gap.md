@@ -4,7 +4,7 @@ title: "selector: reject callable-family equality operands pre-claim (#5165 regr
 status: ready
 created: 2026-09-02
 updated: 2026-09-02
-sprint: current
+sprint: Backlog
 priority: high
 horizon: s
 feasibility: medium

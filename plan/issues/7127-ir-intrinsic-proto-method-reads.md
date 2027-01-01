@@ -2,7 +2,7 @@
 id: 7127
 title: "IR: admit `<Builtin>.prototype.<method>` value reads off ambient intrinsics when the brand companion is seeded"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-25
 completed: 2026-10-22

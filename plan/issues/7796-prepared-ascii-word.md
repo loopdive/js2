@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [7693, 7754, 7755, 7795]
-sprint: current
+sprint: 79
 ---
 
 # Complete ASCII identifier scans in Prepared standalone

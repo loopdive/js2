@@ -20,7 +20,7 @@ func-budget-allow:
   # the struct-receiver arm would otherwise return. Splitting the function is
   # the right long-term move (#3399) and is not this bug fix's job.
   - src/codegen/expressions/call-receiver-method.ts::compileReceiverMethodCall
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-08-27
 priority: medium

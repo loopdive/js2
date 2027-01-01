@@ -2,7 +2,7 @@
 id: 7295
 title: "IR module-init: admit new <LibBuiltin>(…) (String/Number/Boolean/Object/Array) — measured, 0 yield"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-07
 updated: 2026-11-07
 priority: medium

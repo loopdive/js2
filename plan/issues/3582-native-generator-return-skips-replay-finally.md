@@ -10,7 +10,7 @@ feasibility: medium
 task_type: bug
 area: codegen
 goal: standalone
-sprint: current
+sprint: 79
 horizon: m
 related: [2864, 3050]
 umbrella: 2864

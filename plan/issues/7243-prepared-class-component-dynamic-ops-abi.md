@@ -3,7 +3,7 @@ id: 7243
 title: "IR prepared class components cannot carry the dynamic carrier ops (`box`, `__ir_dyn_call_box`, `dyn.construct`): members demote at `late-preparation-unsupported`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-12-25
 priority: high

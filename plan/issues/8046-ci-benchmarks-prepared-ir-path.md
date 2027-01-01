@@ -9,7 +9,7 @@ horizon: m
 feasibility: hard
 task_type: refactor
 area: ci, benchmarks, compiler
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 related: [7354, 7687, 7829, 7833, 4576, 3904]
 ---

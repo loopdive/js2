@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: bugfix
 area: checker
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [2528, 2736, 8467, 9816]
 ---
 

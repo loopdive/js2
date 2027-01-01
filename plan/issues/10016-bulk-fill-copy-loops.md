@@ -2,7 +2,7 @@
 id: 10016
 title: "IR: a loop that fills or copies a number buffer becomes one instruction"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

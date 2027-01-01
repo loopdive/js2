@@ -2,7 +2,7 @@
 id: 8870
 title: "The coordination thread is full: PR 8775 continues it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

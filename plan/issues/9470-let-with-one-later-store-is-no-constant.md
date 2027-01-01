@@ -12,7 +12,7 @@ feasibility: easy
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8837
 related: [9099, 9151, 9425]
 assignee: "ttraenkler/claude-octane"

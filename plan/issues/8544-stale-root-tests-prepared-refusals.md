@@ -9,7 +9,7 @@ priority: medium
 feasibility: easy
 reasoning_effort: low
 horizon: s
-sprint: Current
+sprint: 79
 task_type: bugfix
 area: testing
 language_feature: n/a

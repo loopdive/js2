@@ -11,7 +11,7 @@ feasibility: medium
 reasoning_effort: high
 task_type: refactor
 area: ci, benchmarks
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 8046
 depends_on: [8049, 8050, 8051, 8052]
