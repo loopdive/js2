@@ -27,8 +27,8 @@ export class DerivedUnits {
   /** The unit that `unitId` is a version of. */
   readonly originOf = (unitId: IrUnitId): IrUnitId | undefined => this.#origins.get(unitId);
 
-  #noteOrigin({ id, role, parentId }: Pick<IrSyntheticUnitProvenance, "id" | "role" | "parentId">): void {
-    if (isVersionRole(role)) this.#origins.set(id, parentId as IrUnitId);
+  #noteOrigin({ id, role, parentId }: IrSyntheticUnitProvenance): void {
+    if (isVersionRole(role)) this.#origins.set(id, parentId);
   }
 
   add(unit: IrSyntheticUnitProvenance): void {

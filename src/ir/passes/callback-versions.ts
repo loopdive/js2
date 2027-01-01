@@ -26,6 +26,7 @@ import { closureSignatureEquals, irTypeEquals } from "../core/types.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irCallableBindingKey, irUnitFuncRef } from "../callable-bindings.js";
 import type { IrFuncRef, IrFunction, IrInstr, IrInstrCall, IrParam, IrValueId } from "../nodes.js";
+import type { OriginOf } from "./closure-uses.js";
 import {
   canHaveVersions,
   refTo,
@@ -35,7 +36,6 @@ import {
   versionProvenance,
   type VersionedFunctions,
 } from "./function-versions.js";
-import type { OriginOf } from "./closure-uses.js";
 import { namedFunctions } from "./named-functions.js";
 import { NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
