@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values of one of several types, `int | str`: a struct with the number of the type and the value. `Any` is one too. */
+import { isMixed, plain, plainOrNone } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { isInstanceValue, isPresent } from "./instances.js";
+import { isInstanceValue, isPresent, mappedInstance } from "./instances.js";
 import { isLongTuple, tupleFrom } from "./long-tuples.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { isInteger, shortInteger } from "./objects/integer-values.js";
@@ -147,6 +148,12 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   // An `Any` has the bound of `int`, and so has a number that can be something else, too, where objects are no way out.
   if (isInteger(value) && type !== "int" && (isAny(type) || (hasNoObject(body, type) && canHold(type, "int"))))
     return adapted(body, shortInteger(body, value), type);
+  if (isMixed(value) && !canHold(type, value.type)) {
+    // The text of such a member is not that of its value, and nobody could tell them apart in a place for both.
+    const isShown = value.type.definition.enumeration!.showsValue;
+    if (!isShown && type !== "float") return value;
+    return adapted(body, (isOptional(type) ? plainOrNone : plain)(body, value), type);
+  }
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
   const element = (index: number): PythonValue => elementsOf(body, value as TupleValue)(index);
   if (isTuple(type)) {
@@ -161,8 +168,11 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
     return tupleFrom(newList(body, type.list, values));
   }
   if (isOptional(type)) {
-    if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     const missing = (): IrValueId => nothing(body, type).id;
+    if (isInstanceValue(value) && !isPresent(body, value)) {
+      return mappedInstance(body, value, type, (inside) => adapted(body, inside, type).id, missing);
+    }
+    if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     return mapped(body, value, type, (inside) => boxed(body, type, adapted(body, inside, type.element)).id, missing);
   }
   const wide = type as UnionType;
@@ -177,6 +187,10 @@ export function heldBy(body: PythonBody, type: ValueType, index: number, value: 
   if (value.type === INTEGER && part === "int") body.runtime?.knowledge.lengthen(keyOf(type), index);
   return adapted(body, value, part);
 }
+
+/** `value` where the program looks for an equal one of the type `type`: its own text shows nowhere. */
+export const sought = (body: PythonBody, type: ValueType, value: PythonValue): PythonValue =>
+  canHold(type, value.type) ? value : plain(body, value);
 
 /** `value`, an `Any`, where the program declares the type `type`: Python goes on with any value there, this program ends. */
 function narrowed(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {

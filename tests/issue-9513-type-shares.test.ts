@@ -163,6 +163,53 @@ export function run(n) { return [${calls.join(", ")}].length + seen; }
     expect(expected.filter((form) => !["guessed", "dynamic"].includes(found[form]!))).toEqual([]);
   });
 
+  it("takes calls of bodies that classes got, and objects behind a test for null, for proven (#10784)", async () => {
+    const found = await proofs(`class Item {
+  constructor(v) { this.v = v; this.next = null; }
+  sum(n) {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += this.v * i;
+    for (let i = 0; i < n; i++) s -= this.v;
+    return s;
+  }
+}
+let list = null;
+export function run(n) {
+  for (let i = 0; i < 10; i++) { const made = new Item(i); made.next = list; list = made; }
+  return list.next.sum(3) + list.sum(4);
+}
+`);
+    expect(found).toMatchObject({
+      "new Item(i)": "proven",
+      "list.next": "proven",
+      "list.next.sum(3)": "proven",
+      "list.sum(4)": "proven",
+    });
+  });
+
+  it("counts what only code that throws does, and helpers of the compiler as general (#10784)", async () => {
+    const found = await proofs(`const table = [1, "2", { x: 3 }, null];
+export function run(n) {
+  const value = table[Number(n) | 0];
+  if (n > 9) throw new Error(value.name);
+  return value.x;
+}
+`);
+    expect(found).toMatchObject({ "value.name": "dynamic", "new Error(value.name)": "guessed", "value.x": "dynamic" });
+  });
+
+  it("counts what a function does that always throws (#10784)", async () => {
+    const found = await proofs(`const keys = ["a", 1, "b"], list = [1, 2, 3];
+export function fail(o, k) { throw o[k]; }
+export function run(n) {
+  let s = 0;
+  for (let i = 0; i < 99; i++) { try { fail(list, i % 3); } catch (e) { s += e; } }
+  return s + keys.length;
+}
+`);
+    expect(found["o[k]"]).toBe("dynamic");
+  });
+
   it("takes an operation at its worst where it was copied", async () => {
     const found = await proofs(`function twice(x) { return x * 2; }
 const values = [1, "2", {}];

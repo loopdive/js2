@@ -6,16 +6,8 @@
 import { boundArguments } from "./arguments.js";
 import { refuse } from "./diagnostics.js";
 import { DICTIONARIES_MODULE, FUNCTOOLS_MODULE, libraryCode } from "./library.js";
-import { parsePython } from "./parser.js";
-import type {
-  Annotation,
-  Expression,
-  ExpressionOf,
-  FunctionDefinition,
-  Node,
-  Statement,
-  StatementOf,
-} from "./syntax.js";
+import type { Annotation, Expression, ExpressionOf, FunctionDefinition, Statement, StatementOf } from "./syntax.js";
+import { codeAt, importedFrom, writtenName } from "./written-code.js";
 
 /** The names of the code below, which become ones that no program can write. */
 const MADE = ["RUN", "RESULTS", "COUNTS", "INFO", "CALL", "COUNT", "CLEAR"] as const;
@@ -53,7 +45,7 @@ def FUNCTION_cache_clear() -> None:
 
 /** `statements` with other code for each function that has one of the two decorators. */
 export function withCaches(statements: readonly Statement[]): readonly Statement[] {
-  const decorators = decoratorsIn(statements);
+  const decorators = importedFrom(statements, FUNCTOOLS_MODULE, ["cache", "lru_cache"]);
   if (!decorators.size) return statements;
   return statements.flatMap((statement) => {
     if (statement.kind !== "function" || statement.decorators?.length !== 1) return statement;
@@ -62,28 +54,11 @@ export function withCaches(statements: readonly Statement[]): readonly Statement
   });
 }
 
-/** What the program calls the two decorators. */
-function decoratorsIn(statements: readonly Statement[]): ReadonlyMap<string, string> {
-  const found = new Map<string, string>();
-  for (const statement of statements)
-    if (statement.kind === "from" && statement.module === FUNCTOOLS_MODULE)
-      for (const { name, local } of statement.names) found.set(local, name);
-    else if (statement.kind === "import" && statement.module === FUNCTOOLS_MODULE)
-      for (const name of ["cache", "lru_cache"]) found.set(`${statement.local ?? statement.module}.${name}`, name);
-  return found;
-}
-
 /** How many results a function with `decorator` keeps, below 0 for all; undefined for another decorator. */
 function limitOf(decorators: ReadonlyMap<string, string>, decorator: Expression): number | undefined {
   const call = decorator.kind === "call" ? decorator : undefined;
   const callee = call?.callee ?? decorator;
-  const written =
-    callee.kind === "attribute" && callee.object.kind === "name"
-      ? `${callee.object.name}.${callee.name}`
-      : callee.kind === "name"
-        ? callee.name
-        : "";
-  const name = decorators.get(written);
+  const name = decorators.get(writtenName(callee));
   if (name === "cache" && !call) return -1;
   if (name !== "lru_cache") return undefined;
   const at: ExpressionOf<"call"> = call ?? {
@@ -130,8 +105,7 @@ function cached(definition: FunctionDefinition, limit: number): readonly Stateme
     ["FUNCTION_cache_clear", `${name}.cache_clear`],
   ]);
   const isItself = (each: Statement): boolean => each.kind === "function" && each.name === name;
-  const made = parsePython(codeOf(passed.join(", "), key, limit)).map((statement): Statement => {
-    const own = placedAt(statement, position, others) as Statement;
+  const made = codeAt(codeOf(passed.join(", "), key, limit), position, others).map((own): Statement => {
     if (own.kind === "assign" && !own.annotation)
       return { ...own, annotation: { kind: "dict", key: keyType, value: returns, position } };
     if (own.kind === "class")
@@ -142,14 +116,4 @@ function cached(definition: FunctionDefinition, limit: number): readonly Stateme
   const run: Statement = { ...rest, name: others.get("RUN")!, parameters, returns, position };
   // The function itself comes first, so that a second one of its name is refused under this name.
   return [...made.filter(isItself), run, ...made.filter((each) => !isItself(each))];
-}
-
-/** A copy of `part` of the code above at the place `position` of the program, with `names` in place of its own. */
-function placedAt(part: unknown, position: Node["position"], names: ReadonlyMap<string, string>): unknown {
-  if (typeof part === "string") return names.get(part) ?? part;
-  if (Array.isArray(part)) return part.map((each) => placedAt(each, position, names));
-  if (typeof part !== "object" || part === null) return part;
-  return Object.fromEntries(
-    Object.entries(part).map(([key, value]) => [key, key === "position" ? position : placedAt(value, position, names)]),
-  );
 }

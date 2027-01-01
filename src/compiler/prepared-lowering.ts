@@ -69,6 +69,7 @@ import {
   libraryPart,
   putOnLibrary,
   withoutLibraryStart,
+  withValuesFromStart,
 } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
@@ -103,7 +104,7 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const functions = whole.functions.map((fn, index) =>
     index >= end.function || reached.has(index) ? fn : { ...fn, ...DROPPED },
   );
-  return { bodies, whole: { ...whole, functions } };
+  return { bodies, whole: withValuesFromStart({ ...whole, functions }, library) };
 }
 
 /** A part that linear memory gets with the last one. Nothing of it can run before, so there is no module to check. */

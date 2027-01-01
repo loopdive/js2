@@ -51,6 +51,15 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
     ["number | string"],
   ],
   [
+    "runs only the accessors that the language knows where it calls a method by itself",
+    `var a, b, c; const key = ['size'].join();
+     class A { set area(v) { a = v; } toString() { return 's'; } }
+     class B { set lastIndex(v) { b = v; } exec() { return null; } }
+     class C { set [key](v) { c = v; } toString() { return 's'; } }
+     const made = [new A(), new B(), new C()]; [a, b, c]`,
+    ["undefined", "any, value from outside the file", "any, value from outside the file"],
+  ],
+  [
     "copies what for-in and Object.assign step through",
     `var from = { a: 1, b: 's' }, to = {}; for (var k in from) to[k] = from[k];
      var other = Object.assign({}, from), r = to.a, s = other.b; [r, s]`,

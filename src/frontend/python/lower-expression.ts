@@ -50,7 +50,7 @@ import {
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
 import { asLongTuple, joinedTuples } from "./tuple-operations.js";
-import { adapted, heldBy, isAny } from "./unions.js";
+import { adapted, heldBy, isAny, sought } from "./unions.js";
 import { callDictMethod, internalDictCall } from "./dictionary-methods.js";
 import { callDequeMethod, internalDequeCall } from "./deque-methods.js";
 import { askDeque, isDequeValue } from "./deques.js";
@@ -73,7 +73,8 @@ import {
 } from "./syntax.js";
 import { expectedFor, placed } from "./places.js";
 import { match } from "./open-types.js";
-import { replaced } from "./data-instances.js";
+import { isMixed, plain } from "./mixed-members.js";
+import { internalDataCall, replaced } from "./data-instances.js";
 import { required, requiredForOperator } from "./operands.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
@@ -161,7 +162,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       : formattedText(body, at.parts, (value) => lowerExpression(body, value)),
   plus: unsupported("'+' in front of a value is"),
   invert: (body, at) => {
-    const value = lowerExpression(body, at.operand);
+    const value = plain(body, lowerExpression(body, at.operand));
     if (value.type !== "int" && value.type !== "bool" && !isInteger(value))
       refuse(`'~' of a ${value.type} is not supported`, at);
     return operated(body, "-", intConstant(body, -1), value, at);
@@ -339,9 +340,11 @@ export function lowerPart(
   container: ValueType,
   index: number,
   what: string,
+  isSought = false,
 ): PythonValue {
   const type = partsOf(container)[index]!;
-  const given = heldBy(body, container, index, lowerExpression(body, expression, type));
+  const value = lowerExpression(body, expression, type);
+  const given = heldBy(body, container, index, isSought ? sought(body, type, value) : value);
   return declared(body, given, type, expression, what);
 }
 
@@ -355,11 +358,15 @@ function declared(
 ): PythonValue {
   if (given.type === OBJECT) return type === OBJECT ? given : unboxed(body, given, type, expression);
   if (isInteger(given) && type === "int" && expression.kind === "int") refuse(BEYOND_INT, expression);
-  const present = isOptional(type) ? given : required(body, given, "_none_not_expected", `${type}`);
+  const isFitting = isOptional(type) || given.type === type || isMixed(given);
+  const present = isFitting ? given : required(body, given, "_none_not_expected", `${type}`);
   // The declaration has the bound of `int`.
   const short = isInteger(present) && type !== INTEGER ? adapted(body, shortInteger(body, present), type) : present;
   const value = isForeign ? forTypeScript(short, type) : short;
-  if (value.type !== type) refuse(`${what} has to be of type ${type}, not ${value.type}`, expression);
+  if (value.type !== type) {
+    const advice = isMixed(value) ? ": write '.value' behind it" : "";
+    refuse(`${what} has to be of type ${type}, not ${value.type}${advice}`, expression);
+  }
   return value;
 }
 
@@ -505,7 +512,7 @@ function callLibrary(
 ): PythonValue | undefined {
   const { module, definition } = generic;
   if (module.name === COLLECTIONS_MODULE) return classCall(body, generic, at, expected);
-  if (module.name === DATACLASSES_MODULE) {
+  if (module.name === DATACLASSES_MODULE && definition.name !== "asdict") {
     if (definition.name !== "replace") refuse(`${definition.name}() is only supported in front of or in a class`, at);
     return replaced(body, at, (value, type, { name }) => lowerAs(body, value, type, `the field '${name}'`));
   }
@@ -516,6 +523,9 @@ function callLibrary(
   }
   return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, module));
 }
+
+/** What the modules of the library can call that no program can. */
+const INTERNAL_CALLS = [internalDictCall, internalSetCall, internalDequeCall, internalDataCall];
 
 /** Call what `name` means in `module`. */
 function callNamed(
@@ -539,9 +549,10 @@ function callNamed(
       refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
-  const internal =
-    internalDictCall(body, name, at) ?? internalSetCall(body, name, at) ?? internalDequeCall(body, name, at);
-  if (internal) return internal;
+  for (const call of INTERNAL_CALLS) {
+    const internal = call(body, name, at);
+    if (internal) return internal;
+  }
   const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
   if (exception) return objectOf(body, exception, at);
   const iterable = iterableCall(body, name, at);
@@ -566,12 +577,17 @@ function callNamed(
     print(body, args, new Map(keywords), at);
     return undefined;
   }
-  const args = builtinArguments(name, at).map((arg) => lowerExpression(body, arg));
+  const takesMembers = ["bool", "max", "min", "repr", "str"].includes(name);
+  const args = builtinArguments(name, at).map((arg) => {
+    const value = lowerExpression(body, arg);
+    return takesMembers ? value : plain(body, value);
+  });
   const call = builtin(name);
   if (call) return call(body, args, at);
   const inside = runtimeCall(body, name, args, at);
   if (inside) return inside;
   if (isOwnCode(module.name)) {
+    if (name === "_plain") return args[0];
     if (name === "_type_name") return nameOfType(body, args[0]!, at);
     const support = body.prelude.function(name);
     const wrong = support?.parameters.findIndex((type, index) => type !== args[index]?.type) ?? -1;
@@ -658,7 +674,12 @@ function lowerAttributeCall(
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);
-  const receiver = isAny(given.type) ? withMethod(body, given, name, at) : required(body, given, "_no_attribute", name);
+  const hasOwn = isInstance(given.type) && given.type.hasMethod(name);
+  const receiver = isAny(given.type)
+    ? withMethod(body, given, name, at)
+    : hasOwn
+      ? given
+      : required(body, given, "_no_attribute", name);
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
   if (isSetValue(receiver)) return callSetMethod(body, receiver, name, at);
   if (isDequeValue(receiver)) return callDequeMethod(body, receiver, name, at);

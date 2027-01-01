@@ -9,7 +9,7 @@ import {
   libraryText,
   wholeModules,
   missingParts,
-  BINDING_PARAMETERS,
+  PART_PARAMETERS,
 } from "../../src/node-library/library-text.ts";
 
 /**
@@ -45,7 +45,7 @@ function load(library: LibraryFiles, name: string): Record<string, unknown> {
   const internalBinding = (other: string): object => membersOf(library, `bindings/${other}`);
   const hasBinding = (other: string): boolean => bindingSource(library, other) !== undefined;
   const requireBuiltin = { library: { internalBinding, hasBinding, process: { cwd: () => "/" }, fileMask: 0 } };
-  new Function(...BINDING_PARAMETERS.split(", "), library.runtime(name)!)(module, absent, absent, requireBuiltin);
+  new Function(...PART_PARAMETERS.split(", "), library.runtime(name)!)(module, absent, absent, requireBuiltin);
   return module.exports;
 }
 

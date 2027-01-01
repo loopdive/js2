@@ -90,6 +90,7 @@ export function changeField(body: PythonBody, object: PythonValue, name: string,
     writeField(body, object, name, value, at);
     return;
   }
+  if (object.type.definition.enumeration) refuse("a member of an enum cannot be changed", at);
   const { instance } = fieldOf(body, object, name, at);
   checked(body, instance, "_no_attribute_to_set", name);
   body.callLibrary(DATACLASSES_MODULE, "_refuse_change", [textConstant(body, name)], at);
@@ -133,3 +134,12 @@ export const isNotNone = (body: PythonBody, value: InstanceValue): IrValueId =>
   isPresent(body, value)
     ? truthConstant(body, true).id
     : body.builder.emitUnary("i32.eqz", body.builder.emitRefIsNull(value.id), irBool());
+
+/** `lower` of the instance `value`, or `missing` for None; what `mapped` is for an optional value. */
+export const mappedInstance = (
+  body: PythonBody,
+  value: InstanceValue,
+  type: ValueType,
+  lower: (inside: InstanceValue) => IrValueId,
+  missing: () => IrValueId,
+): PythonValue => body.choose(type, isNotNone(body, value), () => lower(present(body, value)), missing);

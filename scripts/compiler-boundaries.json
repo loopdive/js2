@@ -242,6 +242,7 @@
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/known-callers.ts",
+        "src/ir/analysis/value-calls.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
@@ -7207,14 +7208,6 @@
       "destination": "frontend-ts",
       "owner": "10245",
       "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
-    },
-    {
-      "path": "src/node-library/vm-methods.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10245",
-      "nextBoundary": "Move the vm import eligibility check with outline.ts and shipped-modules.ts."
     },
     {
       "path": "src/node-library/vm-module.ts",

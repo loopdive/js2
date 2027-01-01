@@ -55,6 +55,8 @@ export interface RecordOperations {
     readonly constructible: number;
     readonly closureLayout?: number;
     readonly isOrdinary?: number;
+    /** Also holds for an ordinary object that is linked to a proxy. */
+    readonly isProxy?: number;
     readonly isFunction: number;
     readonly isUndefined: number;
     readonly primitive: ReadonlySet<number>;
