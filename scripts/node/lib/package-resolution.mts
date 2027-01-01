@@ -38,12 +38,43 @@ export function experimentalWarning(library: NodeLibrary) {
   return withPrimordials(library, needed, wrap("process", source + "\nreturn emitExperimentalWarning;"));
 }
 
-/** Node owns URL identification, filename conversion and invalid-argument diagnostics. */
-function creatorDeclarations(library: NodeLibrary, needed: Set<string>) {
+const stackHelper = `function getRequireStack(owner){${requireStackSource()}return stack;}`;
+
+/** Node's normal error table may omit unused constructors from a compiled
+ * library. Link the original formatter for an async require at its call site. */
+export function asyncModuleError(library: NodeLibrary) {
+  const needed = new Set<string>();
+  const format = declarations(library, "internal/errors", ["ERR_REQUIRE_ASYNC_MODULE"], needed);
+  const factory = wrap(
+    "",
+    [
+      errorAdapter(library),
+      stackHelper,
+      `function require(id) {
+      if (id === "internal/modules/helpers") return { getRequireStack };
+      if (id === "internal/options") return { getOptionValue(name) {
+        if (name === "--experimental-print-required-tla") return false;
+        throw new Error("Unknown Node option " + name);
+      }};
+      throw new Error("Unknown Node dependency " + id);
+    }`,
+      format,
+      "return ERR_REQUIRE_ASYNC_MODULE;",
+    ].join("\n"),
+  );
+  return `(${withPrimordials(library, needed, factory)})()`;
+}
+
+function errorAdapter(library: NodeLibrary) {
   const errors = library.runtime("guest-errors");
   if (!errors) throw Error("Missing Node error adapter");
+  return errors;
+}
+
+/** Node owns URL identification, filename conversion and invalid-argument diagnostics. */
+function creatorDeclarations(library: NodeLibrary, needed: Set<string>) {
   return [
-    errors,
+    errorAdapter(library),
     declarations(library, "internal/errors", ["ERR_INVALID_ARG_VALUE"], needed),
     declarations(library, "internal/url", ["isURL"], needed),
     declarations(library, "internal/modules/cjs/loader", ["createRequireError", "createRequire"], needed),
@@ -164,7 +195,7 @@ export function packageResolution(library: NodeLibrary) {
       resolveCache,
       adapter,
       creatorDeclarations(library, needed),
-      `function getRequireStack(owner){${requireStackSource()}return stack;}`,
+      stackHelper,
       errors,
       formats,
       load,

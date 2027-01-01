@@ -35,7 +35,6 @@ import {
   importedFile,
   importsCreator,
   type LinkedModule,
-  markRequiredModules,
   type DynamicLinks,
   modulesOnNodeLibrary,
 } from "../lib/es-modules.mts";
@@ -154,7 +153,7 @@ function collectRequests(
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   const modules = new Map<string, LinkedModule>();
   const dynamic: DynamicLinks = new Map();
-  const requiredModules = new Set<string>();
+  let requiresES = false;
   const withoutLoader = new Set<string>();
   const sloppy: FileOptions[] = [];
   const imports = new Set<string>();
@@ -214,7 +213,14 @@ function collectRequests(
   // Use the same Node lookup for a literal and a computed require. A TypeScript
   // lookup can normalize away a trailing slash or choose a declaration file.
   const targetOf = ({ specifier, required, declaration, dynamic }: ModuleReference, file: string) => {
-    if (declaration || dynamic) return importedFile(file, specifier);
+    if (declaration || dynamic) {
+      // Relative ES requests are exact URLs. Bare names use the importing
+      // file's package scope and the command's import conditions.
+      if (!specifier || /^[./]|[:%?\\\0]/.test(specifier)) return importedFile(file, specifier);
+      if (specifier === COMPUTED_SPECIFIER || isBuiltin(specifier) || specifier.slice(1).includes("#")) return;
+      const path = resolver.resolve(specifier, file, "esm-import");
+      return path && /\.(?:[cm]?js|json)$/.test(path) ? path : undefined;
+    }
     if (specifier === COMPUTED_SPECIFIER) return;
     if (!required) return resolver.resolve(specifier, file);
     const target = nodeFilename(specifier, file);
@@ -258,9 +264,10 @@ function collectRequests(
       }
       link({ file: target });
       visit(target, absent);
-      if (required && modules.has(target)) {
-        requiredModules.add(target);
-        usesNode = true;
+      const module = required && modules.get(target);
+      if (module) {
+        module.required = true;
+        requiresES = true;
       }
       return;
     }
@@ -357,9 +364,8 @@ function collectRequests(
   for (const requests of vmRequests.values()) for (const request of requests) request(!!vm);
   if (context) checkScripts(context.scripts, unverified);
   const nodeEntry =
-    (modules.has(start) || dynamic.size > 0 || requiredModules.size > 0) && usesNode && provides(library, "process");
-  if (requiredModules.size && !nodeEntry) unverified.add("require of an ES module");
-  if (nodeEntry && markRequiredModules(modules, requiredModules)) imports.add("internal/errors");
+    (requiresES || ((modules.has(start) || dynamic.size > 0) && usesNode)) && provides(library, "process");
+  if (requiresES && !nodeEntry) unverified.add("require of an ES module");
   if (nodeEntry) {
     imports.add("process");
     // ES evaluation can reject even if the source never reads a global. As for Node globals,
@@ -388,7 +394,13 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   const start = realpathSync(entry);
   // Without `externals` the resolver would take an npm namesake (`assert`) from js2's own node_modules.
   const externals = builtinModules.flatMap((name) => [name, `node:${name}`]);
-  const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone", externals });
+  const resolver = new ModuleResolver(root, {
+    allowJs: true,
+    target: "standalone",
+    platform: "node",
+    environment: "wasi",
+    externals,
+  });
   const { startup, unsupported } = startupOptions(flagsOf(readFileSync(start, "utf8"))?.split(/\s+/) ?? []);
   const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm } = collectRequests(
     start,

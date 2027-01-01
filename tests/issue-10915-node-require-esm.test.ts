@@ -17,12 +17,17 @@ function write(name: string, text: string) {
 }
 for (const [file, text] of Object.entries(ES_LIBRARY)) write(file, text);
 write("lib/internal/v8/startup_snapshot.js", "");
+// The shared library does not expose a constructor. Link the formatter
+// from its original declaration just as the runner does with Node's file.
 write(
   "lib/internal/errors.js",
   `
-  exports.codes = { ERR_REQUIRE_ASYNC_MODULE: class extends Error {
-    constructor(file, parent) { super(file); this.code = "ERR_REQUIRE_ASYNC_MODULE"; this.requireStack = [parent.filename]; }
-  } };
+  E("ERR_REQUIRE_ASYNC_MODULE", function(file, parent, locations) {
+    if (arguments.length !== 3 || locations !== undefined) throw Error("wrong arguments");
+    this.requireStack = require("internal/modules/helpers").getRequireStack(parent);
+    if (this.requireStack.length !== 1 || this.requireStack[0] !== parent.filename) throw Error("wrong require stack");
+    return file;
+  }, Error);
 `,
 );
 write(
@@ -40,6 +45,16 @@ write("test/direct.mjs", 'const x = {}; export {x as "module.exports"}; export d
 write("test/later.mjs", "globalThis.started = true; export const value = await Promise.resolve(3);");
 write("test/async.mjs", 'export * from "./later.mjs";');
 write("test/fail.mjs", 'throw new Error("load failed");');
+
+write("test/node_modules/shared/package.json", JSON.stringify({ type: "module", main: "value.js" }));
+write("test/node_modules/shared/value.js", "export const key = {};");
+write(
+  "test/node_modules/choice/package.json",
+  JSON.stringify({ exports: { import: "./for-import.mjs", require: "./for-require.cjs" } }),
+);
+write("test/node_modules/choice/for-import.mjs", "export const kind='import';");
+write("test/node_modules/choice/for-require.cjs", "exports.kind='require';");
+write("test/forward-package.mjs", 'export * from "shared"; export {kind} from "choice";');
 
 const library = new NodeLibrary(root);
 const graph = (source: string) => loadTestGraph(write("test/entry.cjs", source), root, library);
@@ -61,7 +76,7 @@ it("distinguishes resolve, disabled require and explicitly re-enabled require", 
 
 let runner: Awaited<ReturnType<typeof nodeTestRunner>>;
 beforeAll(async () => {
-  runner = await nodeTestRunner(root, "process", "timers", "internal/process/task_queues", "internal/errors");
+  runner = await nodeTestRunner(root, "process", "timers", "internal/process/task_queues");
 }, 600_000);
 afterAll(() => {
   runner?.close();
@@ -82,6 +97,9 @@ it("runs a direct require once and shares live bindings with later imports acros
   await compare(
     "load.cjs",
     `'use strict';
+    const pkg = require("shared");
+    const forwarded = require("./forward-package.mjs");
+    if (forwarded.key !== pkg.key || forwarded.kind !== "import" || require("choice").kind !== "require") throw Error("package");
     globalThis.runs = 0;
     const file = require.resolve("./value.mjs");
     if (require.cache[file]) throw Error("early");
@@ -109,7 +127,11 @@ it("keeps a failed require out of the cache and rejects nested top-level await b
     const file = load.resolve("./async.mjs");
     for (let i=0; i<2; ++i) {
       try { load("./async.mjs"); throw Error("accepted"); }
-      catch (e) { if(e.code !== "ERR_REQUIRE_ASYNC_MODULE") throw e; }
+      catch (e) {
+        // Node v24.24 exposes requireStack. v25.9 reports the caller in the message.
+        const caller = e.requireStack ? e.requireStack[0] === import.meta.filename : e.message.includes(import.meta.filename);
+        if(e.code !== "ERR_REQUIRE_ASYNC_MODULE" || !caller) throw e;
+      }
       if (globalThis.started || load.cache[file]) throw Error("early evaluation");
     }
     try { load("./fail.mjs"); throw Error("missed throw"); }

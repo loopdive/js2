@@ -35,19 +35,20 @@ related: [10907, 10409, 9336]
 
 ## Result
 
-The runner uses an import-defer loader for an ES module that a CommonJS
-edge can reach. The loader returns the existing namespace or the explicit
-module.exports export. It shares the compiler's interop and evaluation code.
-A direct load owns a CommonJS record. Eviction drops that record only.
-A graph that suspends at top level gets Node's asynchronous module error
-instead of starting its dependencies. Both spellings of the option use
-the same boolean option parser.
+The runner uses the compiler's deferred evaluation and interop loaders.
+A direct require creates a CommonJS record for the existing ES namespace
+or explicit module.exports export. Deleting the record keeps the evaluation.
+The same parsed sources and static dependency traversal serve imports and
+requires. Both option spellings use the same boolean option parser.
 
-The three new checks passed, including execution on native Node and in
-prepared Wasm. Fifteen existing checks for flags, files and linking passed.
-The original Node cache tests in both entry modes, the explicit __esModule
-test and the instantiation test all failed or were refused on the parent
-and passed with the loader. Of 138 ES entry graphs, 134 stayed identical.
-Two acquired loaders and two lost only the option warning. Twenty control
-programs and their diagnostics stayed byte-identical. See the pull request
-for the larger selection and remaining gaps.
+Of ten native Node v24.24.0 controls the parent refused five and failed
+five. The first implementation passed five. Three async graphs needed
+the original error formatter from internal/errors, which the compiled
+library did not expose by name. Two package re-exports needed import
+conditions in the requesting file's package scope. The three async tests
+and both loading orders passed in targeted reruns.
+
+Of 138 ES entry graphs, 132 stayed identical. The others involved
+synchronous loads, package resolution or the option alias. Twenty
+control programs and diagnostics stayed byte-identical.
+See the PR for the final run and open limits.

@@ -37,6 +37,7 @@ import {
   type RequireTarget,
 } from "./commonjs.mts";
 import type { NodeLibrary } from "./lib-source.mts";
+import { asyncModuleError } from "./package-resolution.mts";
 import { providedMembers } from "./program.mts";
 
 /** An import and a require in the same file can resolve the same text differently. */
@@ -48,7 +49,7 @@ interface ImportLink {
 export interface LinkedModule {
   readonly source: ts.SourceFile;
   readonly requests: ImportLink[];
-  required?: "sync" | "async";
+  required?: boolean;
 }
 
 type Imports = ReadonlyMap<string, LinkedModule>;
@@ -61,23 +62,6 @@ function staticClosure(imports: Imports, root: string) {
     for (const { target } of imports.get(file)?.requests ?? [])
       if ("file" in target && imports.has(target.file)) seen.add(target.file);
   return seen;
-}
-
-/** A synchronous load must reject an async dependency before running any
- * code. Even an import defer would start the async dependencies at startup. */
-export function markRequiredModules(imports: Imports, required: ReadonlySet<string>) {
-  const awaits = new Map<string, boolean>();
-  const asynchronous = (file: string) => {
-    if (!awaits.has(file)) awaits.set(file, suspendsAtAwait(imports.get(file)!.source));
-    return awaits.get(file);
-  };
-  let needsErrors = false;
-  for (const file of required) {
-    const async = [...staticClosure(imports, file)].some(asynchronous);
-    imports.get(file)!.required = async ? "async" : "sync";
-    needsErrors ||= async;
-  }
-  return needsErrors;
 }
 
 /** A pure createRequire import does not need the public module registry. */
@@ -224,19 +208,32 @@ function importSites(
   return { callers, wrappers, helpers: functions.join("\n") };
 }
 
-/** Defer the loader, not the namespace it returns. The first require runs
- * the real module synchronously. An import sees the very same evaluation. */
-function requireSites(imports: Imports, modules: ReadonlyMap<string, string>, wrappers: Map<string, string>) {
+/** Defer the loader so the first require runs the real module synchronously.
+ * The loader returns the same live namespace that an import sees. */
+function requireSites(
+  library: NodeLibrary,
+  imports: Imports,
+  modules: ReadonlyMap<string, string>,
+  wrappers: Map<string, string>,
+) {
   const loaders: Record<string, string> = {};
   const requires: string[] = [];
+  const awaits = new Map<string, boolean>();
+  const asynchronous = (file: string) => {
+    if (!awaits.has(file)) awaits.set(file, suspendsAtAwait(imports.get(file)!.source));
+    return awaits.get(file);
+  };
+  let rejectAsync = "";
   for (const [file, { required, source }] of imports) {
     if (!required) continue;
-    if (required === "async") {
+    // Even import defer would start async dependencies at startup.
+    // Reject the whole static graph before it can have any side effects.
+    if ([...staticClosure(imports, file)].some(asynchronous)) {
+      rejectAsync ||= `const __node_async_error = ${asyncModuleError(library)};\n`;
       wrappers.set(
         file,
         `function(exports, require, module) {
-        const { ERR_REQUIRE_ASYNC_MODULE } = runtime.builtin("internal/errors").codes;
-        throw new ERR_REQUIRE_ASYNC_MODULE(module.filename, module.parent);
+        throw __node_async_error(module.filename, module.parent, undefined);
       }`,
       );
       continue;
@@ -251,7 +248,7 @@ function requireSites(imports: Imports, modules: ReadonlyMap<string, string>, wr
     requires.push(`import defer * as ${binding} from ${JSON.stringify(loader)};\n`);
     wrappers.set(file, `function(exports, require, module) { module.exports = ${binding}.__cjs_load(); }`);
   }
-  return { loaders, requires };
+  return { loaders, requires: requires.join("") + rejectAsync };
 }
 
 export function modulesOnNodeLibrary(
@@ -286,12 +283,12 @@ export function modulesOnNodeLibrary(
   const projectResolutions: ProjectModuleResolutions = { [START]: Object.create(null) };
   for (const key of modules.values()) projectResolutions[key] = Object.create(null);
   const { callers, wrappers, helpers } = importSites(dynamic, graph, modules, keyOf, projectResolutions);
-  const { loaders, requires } = requireSites(imports, modules, wrappers);
+  const { loaders, requires } = requireSites(library, imports, modules, wrappers);
   const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
   const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
     ...loaders,
-    [START]: `${requires.join("")}${helpers}\nexport const runtime = ${start}`,
+    [START]: `${requires}${helpers}\nexport const runtime = ${start}`,
     [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
   for (const [file, { source, requests }] of imports) {
