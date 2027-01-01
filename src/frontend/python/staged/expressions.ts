@@ -12,10 +12,10 @@ import { chosen } from "./branches.js";
 import { comprehended } from "./comprehensions.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { keyName } from "./dicts.js";
+import { enter, keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
-import { enter } from "./dicts.js";
+import { literalOrder } from "./set-order.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
 import { comparison, isItem, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { calculated, negated } from "./scalars.js";
@@ -99,6 +99,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   set: (run, scope, at) => {
     const set = new DictObject("set");
     for (const value of valuesOf(run, scope, at.elements)) enter(set, value, NONE, at, run);
+    literalOrder(run, set, at.elements, at);
     return set;
   },
   dict: (run, scope, at) => {
@@ -319,6 +320,11 @@ export function evaluate(run: Evaluator, scope: Scope, expression: Expression, d
   // A completed expression replaces its operands on the Python value stack.
   const base = run.operands?.length ?? 0;
   const value = (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression, discard);
+  if (
+    run.candidates &&
+    (value.kind === "list" || value.kind === "dict" || value.kind === "instance" || value.kind === "set")
+  )
+    run.candidates.add(value);
   if (run.operands) {
     run.operands.length = base;
     if (

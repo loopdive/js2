@@ -133,7 +133,7 @@ function signatureGaps(
   return gaps;
 }
 
-/** Consume only an issued C1 pack; this authenticates the invocation subset, not C1 gap completion. */
+/** Consume only an issued C1 pack; this authenticates the invocation subset. */
 export function reconcileNativeGetterInvocationRequirements(
   source: NativeSourceClosureRequirements,
   access: NativeObjectAccessRequirements,

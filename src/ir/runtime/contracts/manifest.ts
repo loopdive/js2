@@ -1487,6 +1487,7 @@ export interface RuntimeProviderComponent {
 
 export interface FrozenRuntimeManifest {
   readonly policy: FrozenRuntimeManifestPolicy;
+  /** (#10868) One use of each intrinsic, the first by file and place: a large program has millions of uses. */
   readonly intrinsicUses: readonly IntrinsicUse[];
   readonly features: readonly RuntimeFeature[];
   readonly providers: readonly RuntimeProviderDefinition[];

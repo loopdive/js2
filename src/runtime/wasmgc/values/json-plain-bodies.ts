@@ -10,9 +10,11 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { type DenseArrayTypes, denseArrayField, denseLength, denseLocals, requireDense } from "./dense-array-bodies.js";
 import {
+  block,
   blockLoop,
   counterLoopInstrs,
   equals,
+  globalGet,
   i32Const as n,
   i32Local,
   i64Const,
@@ -22,6 +24,7 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  miss,
   nullableRef,
   objectAs,
   objectIs,
@@ -33,7 +36,7 @@ import {
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
-import { NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_LEN, type NativeStringLayout } from "./string-layouts.js";
 import {
   type JsonOutputOperands,
   type JsonWriterDefinition as Definition,
@@ -47,6 +50,8 @@ import { copyFlat } from "./string-unit-copy.js";
 export const NOT_PLAIN = 0;
 const WRITTEN = 1;
 const WITHOUT_TEXT = 2;
+/** Nothing is written: the value is an array, an object or not plain, which {@link buildJsonContainer} decides. */
+const CONTAINER = 3;
 
 /** Deeper data, and so every cycle, is the general algorithm's. */
 const LARGEST_DEPTH = 200;
@@ -60,7 +65,10 @@ const LARGEST_ORDER_PER_PLACE = 4;
 /** Longer names of members are quoted each time. */
 const LARGEST_QUOTED_KEY = 64;
 const FIRST_ROOM = 64;
-const FIRST_ORDER = 32;
+/** So many places for the order of entries serve every text. One that needs more gets an array of its own. */
+const KEPT_ORDER = 64;
+/** A buffer up to this size serves the next text too. Growing one for each text costs as much as writing it. */
+const LARGEST_KEPT_ROOM = 2 ** 16;
 
 export const OPEN = "{".charCodeAt(0);
 const [COMMA, COLON] = Array.from(",:", (unit) => unit.charCodeAt(0)) as [number, number];
@@ -76,11 +84,23 @@ export const createJsonOrderType = (): TypeDef => ({
   mutable: true,
 });
 
+export const keptOrder = (type: TypeHandle): NeutralInstr[] => [n(KEPT_ORDER), { op: "sequence.new_default", type }];
+
+/** A program that begins with its start already done has no buffer again (`role`). */
+export const createJsonKeptRoomType = (data: TypeHandle): TypeDef => ({
+  kind: "array",
+  name: "$JsonKeptRoom",
+  role: "cache",
+  element: nullableRef(data),
+  mutable: true,
+});
+
 interface JsonArrayOperands {
   readonly types: DenseArrayTypes;
   readonly write: FuncHandle;
 }
 export interface JsonPlainOperands extends JsonOutputOperands {
+  readonly strings: JsonOutputOperands["strings"] & Pick<NativeStringLayout, "hashedStrTypeIdx">;
   readonly order: TypeHandle;
   readonly objectTypeIdx: TypeHandle;
   readonly mapTypeIdx: TypeHandle;
@@ -103,9 +123,21 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   /** `(key) -> i32`: the hash of a property key, never 0. */
   readonly hashKey: FuncHandle;
   readonly value: FuncHandle;
+  readonly container: FuncHandle;
   readonly object: FuncHandle;
   /** {@link buildJsonPlainPrototype}. */
   readonly plainPrototype: FuncHandle;
+  readonly quotedKey: FuncHandle;
+  readonly memberName: FuncHandle;
+  readonly close: FuncHandle;
+  /** An array with one place, for the buffer of the last text. */
+  readonly keptRoom: { readonly type: TypeHandle; readonly global: number };
+  /** The global with the places that every text uses for the order of entries ({@link keptOrder}). */
+  readonly keptOrder: number;
+  /** What is known of an object's table, and the writer that uses it (`json-known-tables.ts`). */
+  readonly tableTypeIdx: TypeHandle;
+  readonly knownTable: FuncHandle;
+  readonly knownObject: FuncHandle;
 }
 
 /** `[object] -> [i32]`: whether the ordinary object itself has a property `toJSON`. */
@@ -126,7 +158,7 @@ const isIndex = (d: JsonPlainOperands, key: readonly NeutralInstr[]): NeutralIns
 ];
 
 /** Ends the writing where the text would get too long with the code units `more` pushes. */
-const limitText = (d: JsonPlainOperands, out: number, more: readonly NeutralInstr[]): NeutralInstr[] => [
+export const limitText = (d: JsonPlainOperands, out: number, more: readonly NeutralInstr[]): NeutralInstr[] => [
   ...outputField(d, out, "length"),
   ...more,
   { op: "i32.add" },
@@ -148,17 +180,19 @@ const quoted = (
   call(d.string),
 ];
 
-/** `(output, value, depth) -> i32`: one value. */
+/**
+ * `(output, value) -> i32`: a value that holds no other one. It stands apart from the containers, which call each other:
+ * an engine keeps the many locals of those on the stack at each call.
+ */
 export function buildJsonValue(d: JsonPlainOperands): Definition {
-  const [out, value, depth] = [0, 1, 2];
-  const [number, integer] = [3, 4];
+  const [out, value] = [0, 1];
+  const [number, integer] = [2, 3];
   const when = (test: readonly NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
     get(value),
     ...test,
     ifEmpty(then),
   ];
   const written = (text: string): NeutralInstr[] => [...units(d, out, text), ...answer(WRITTEN)];
-  const container = (fn: FuncHandle): NeutralInstr[] => [get(out), get(value), get(depth), call(fn), { op: "return" }];
   return {
     locals: [{ name: "number", type: { kind: "f64" } }, i32Local("integer")],
     body: [
@@ -207,12 +241,28 @@ export function buildJsonValue(d: JsonPlainOperands): Definition {
         ],
       ),
       ...when([objectIs(d.anyValueTypeIdx)], answer(WITHOUT_TEXT)),
+      n(CONTAINER),
+    ],
+  };
+}
+
+/** `(output, value, depth) -> i32`: an array or an object. */
+export function buildJsonContainer(d: JsonPlainOperands): Definition {
+  const [out, value, depth] = [0, 1, 2];
+  const when = (type: TypeHandle, write: FuncHandle): NeutralInstr[] => [
+    get(value),
+    objectIs(type),
+    ifEmpty([get(out), get(value), get(depth), call(write), { op: "return" }]),
+  ];
+  return {
+    locals: [],
+    body: [
       get(depth),
       n(LARGEST_DEPTH),
       { op: "i32.gt_u" },
       ifEmpty(answer(NOT_PLAIN)),
-      ...(d.arrays ? when([objectIs(d.arrays.types.arrayTypeIdx)], container(d.arrays.write)) : []),
-      ...when([objectIs(d.objectTypeIdx)], container(d.object)),
+      ...(d.arrays ? when(d.arrays.types.arrayTypeIdx, d.arrays.write) : []),
+      ...when(d.objectTypeIdx, d.object),
       n(NOT_PLAIN),
     ],
   };
@@ -265,11 +315,12 @@ const nested = (
 ): NeutralInstr[] => [
   get(out),
   ...value,
-  get(depth),
-  n(1),
-  { op: "i32.add" },
   call(d.value),
   tee(result),
+  n(CONTAINER),
+  { op: "i32.eq" },
+  ifEmpty<NeutralInstr>([get(out), ...value, get(depth), n(1), { op: "i32.add" }, call(d.container), set(result)]),
+  get(result),
   { op: "i32.eqz" },
   ifEmpty(answer(NOT_PLAIN)),
 ];
@@ -278,7 +329,7 @@ const nested = (
  * The value of a member whose name is written from `start` on. Afterwards local `separator` has the unit that comes before
  * the next one. A value without a text takes the name back.
  */
-const memberValue = (
+export const memberValue = (
   d: JsonPlainOperands,
   at: Readonly<Record<"out" | "depth" | "start" | "separator" | "result", number>>,
   value: readonly NeutralInstr[],
@@ -365,19 +416,21 @@ const isExotic = (d: JsonPlainOperands, object: number, plain = INTEGRITY): Neut
 
 const endWhere = (test: readonly NeutralInstr[]): NeutralInstr[] => [...test, ifEmpty(answer(NOT_PLAIN))];
 
-const entryField = (d: JsonPlainOperands, entry: number, field: keyof typeof PROP_ENTRY_FIELD): NeutralInstr[] => [
-  get(entry),
-  recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD[field]),
-];
+export const entryField = (
+  d: JsonPlainOperands,
+  entry: number,
+  field: keyof typeof PROP_ENTRY_FIELD,
+): NeutralInstr[] => [get(entry), recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD[field])];
 
 /**
  * The names of the object `object` in the order they came: `open` makes the places `base` to `top` of the order empty and
  * this object's, and `list` puts the number of the map's place `cursor`, from 1, where `entry`, which it holds, belongs.
+ * It also tells whether an entry can be `toJSON`, by the length of its name or since it is hidden.
  */
 function entryOrder(
   d: JsonPlainOperands,
   out: number,
-  at: Readonly<Record<"object" | "capacity" | "cursor" | "entry" | "order" | "base" | "top", number>>,
+  at: Readonly<Record<"object" | "capacity" | "cursor" | "entry" | "order" | "base" | "top" | "mayHaveToJson", number>>,
 ): { open: NeutralInstr[]; list: NeutralInstr[] } {
   const nextSeq: NeutralInstr[] = [get(at.object), recordGet(d.objectTypeIdx, OBJECT_FIELD.nextSeq)];
   const field = (name: keyof typeof PROP_ENTRY_FIELD) => entryField(d, at.entry, name);
@@ -419,32 +472,44 @@ function entryOrder(
       ...field("flags"),
       n(flags.enumerable),
       { op: "i32.and" },
-      ifEmpty([
-        ...endWhere([
-          ...field("flags"),
-          n(flags.accessor | flags.moduleBinding),
-          { op: "i32.and" },
+      ifEmpty(
+        [
+          ...endWhere([
+            ...field("flags"),
+            n(flags.accessor | flags.moduleBinding),
+            { op: "i32.and" },
+            ...field("key"),
+            objectIs(d.strings.anyStrTypeIdx),
+            { op: "i32.eqz" },
+            { op: "i32.or" },
+          ]),
+          get(at.order),
+          get(at.base),
+          ...field("seq"),
+          { op: "i32.add" },
+          get(at.cursor),
+          n(1),
+          { op: "i32.add" },
+          { op: "sequence.set", type: d.order },
           ...field("key"),
-          objectIs(d.strings.anyStrTypeIdx),
-          { op: "i32.eqz" },
+          objectAs(d.strings.anyStrTypeIdx),
+          recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN),
+          n("toJSON".length),
+          { op: "i32.eq" },
+          get(at.mayHaveToJson),
           { op: "i32.or" },
-        ]),
-        get(at.order),
-        get(at.base),
-        ...field("seq"),
-        { op: "i32.add" },
-        get(at.cursor),
-        n(1),
-        { op: "i32.add" },
-        { op: "sequence.set", type: d.order },
-      ]),
+          set(at.mayHaveToJson),
+        ],
+        [n(1), set(at.mayHaveToJson)],
+      ),
     ],
   };
 }
 
 /**
  * `(output, object, depth) -> i32`: an ordinary object whose enumerable properties are data properties with names. The
- * objects with fixed fields have a way of their own in front of this one (`record-json.ts`).
+ * objects with fixed fields have a way of their own in front of this one (`record-json.ts`), and small ones are written
+ * from what an earlier table taught (`json-known-tables.ts`).
  */
 export function buildJsonObject(d: JsonPlainOperands): Definition {
   const [out, value, depth] = [0, 1, 2];
@@ -461,6 +526,8 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
     start: i32Local("start"),
     separator: i32Local("separator"),
     result: i32Local("result"),
+    mayHaveToJson: i32Local("mayHaveToJson"),
+    known: { name: "known", type: nullableRef(d.tableTypeIdx) },
   });
   const order = entryOrder(d, out, at);
   const key: NeutralInstr[] = [...entryField(d, at.entry, "key"), objectAs(d.strings.anyStrTypeIdx)];
@@ -496,7 +563,19 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
       ...endWhere(isExotic(d, at.object)),
       ...endWhere([get(out), get(at.object), call(d.plainPrototype), { op: "i32.eqz" }]),
       ...d.wrapperTypes.flatMap((type) => endWhere([get(value), objectIs(type)])),
-      ...endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)]),
+      block([
+        get(at.object),
+        call(d.knownTable),
+        tee(at.known),
+        { op: "object.is_null" },
+        miss,
+        get(out),
+        get(at.object),
+        get(at.known),
+        get(depth),
+        call(d.knownObject),
+        { op: "return" },
+      ]),
       get(at.object),
       recordGet(d.objectTypeIdx, OBJECT_FIELD.props),
       tee(at.map),
@@ -508,6 +587,8 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
         at,
         order.list,
       ),
+      get(at.mayHaveToJson),
+      ifEmpty(endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)])),
       n(OPEN),
       set(at.separator),
       get(at.base),
@@ -530,31 +611,43 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
   };
 }
 
-const newOutput = (d: JsonPlainOperands): NeutralInstr[] => [
-  n(FIRST_ROOM),
+/** `[] -> [i32]`: whether the buffer in local `data` may serve the next text. */
+const isKeptRoom = (data: number): NeutralInstr[] => [
+  get(data),
+  { op: "sequence.length" },
+  n(LARGEST_KEPT_ROOM),
+  { op: "i32.le_u" },
+];
+const newRoom = (d: JsonPlainOperands, size: number): NeutralInstr[] => [
+  n(size),
   { op: "sequence.new_default", type: d.strings.nativeStrDataTypeIdx },
+];
+/** `data` pushes the buffer. */
+const newOutput = (d: JsonPlainOperands, data: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...data,
   n(0),
-  n(FIRST_ORDER),
-  { op: "sequence.new_default", type: d.order },
+  globalGet(d.keptOrder),
+  { op: "object.non_null" },
   n(0),
   ...objectPrototype(d),
   { op: "record.new", type: d.output },
 ];
 
-/** The text that was written, as a string. `data` is a local to work with. */
+/** The text that was written, as a string. It gets units of its own where the buffer serves the next text or is mostly empty. */
 function outputText(d: JsonPlainOperands, out: number, data: number): NeutralInstr[] {
   const { nativeStrTypeIdx, nativeStrDataTypeIdx: type } = d.strings;
   const length = outputField(d, out, "length");
   return [
     ...outputField(d, out, "data"),
     set(data),
-    // A short text does not keep a buffer that is mostly empty.
+    ...isKeptRoom(data),
     ...length,
     n(1),
     { op: "i32.shl" },
     get(data),
     { op: "sequence.length" },
     { op: "i32.lt_u" },
+    { op: "i32.or" },
     ifEmpty<NeutralInstr>([
       ...length,
       { op: "sequence.new_default", type },
@@ -661,7 +754,7 @@ export function buildJsonQuotedKey(d: JsonPlainOperands): Definition {
       ...hashOf(d.toJsonKey),
       { op: "i32.eq" },
       ifEmpty(none),
-      ...newOutput(d),
+      ...newOutput(d, newRoom(d, FIRST_ROOM)),
       tee(out),
       ...text,
       n(0),
@@ -680,6 +773,13 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
     data: { name: "data", type: nullableRef(d.strings.nativeStrDataTypeIdx) },
   });
   const notPlain: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
+  const place: NeutralInstr[] = [globalGet(d.keptRoom.global), n(0)];
+  const keptRoom: NeutralInstr[] = [...place, { op: "sequence.get", type: d.keptRoom.type }];
+  const keepRoom = (data: readonly NeutralInstr[]): NeutralInstr[] => [
+    ...place,
+    ...data,
+    { op: "sequence.set", type: d.keptRoom.type },
+  ];
   return {
     locals,
     body: [
@@ -693,16 +793,36 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       ...objectPrototype(d),
       ...hasToJson(d),
       ifEmpty(notPlain),
-      ...newOutput(d),
+      ...keptRoom,
+      { op: "object.is_null" },
+      ifEmpty(keepRoom(newRoom(d, FIRST_ROOM))),
+      ...newOutput(d, [...keptRoom, { op: "object.non_null" }]),
       tee(at.out),
       { op: "object.non_null" },
       get(value),
       { op: "value.to_object" },
       n(0),
-      call(d.value),
+      call(d.container),
       n(WRITTEN),
       { op: "i32.ne" },
       ifEmpty(notPlain),
+      // It is a new one where the last was too small.
+      ...outputField(d, at.out, "data"),
+      tee(at.data),
+      ...keptRoom,
+      { op: "object.same" },
+      { op: "i32.eqz" },
+      ifEmpty<NeutralInstr>([
+        ...isKeptRoom(at.data),
+        ifEmpty<NeutralInstr>(keepRoom([get(at.data)]), [
+          // One that is too large to be kept leaves the largest that is.
+          ...keptRoom,
+          { op: "sequence.length" },
+          n(LARGEST_KEPT_ROOM),
+          { op: "i32.lt_u" },
+          ifEmpty(keepRoom(newRoom(d, LARGEST_KEPT_ROOM))),
+        ]),
+      ]),
       ...outputText(d, at.out, at.data),
       { op: "value.from_object" },
     ],
