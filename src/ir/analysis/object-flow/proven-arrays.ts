@@ -112,9 +112,9 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
   const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
   for (const on of uses.skipped) if (isLacking(on)) objectsOf(on).forEach(refuse);
-  // Only the console shows which of the two an element is.
-  for (const on of uses.sorted)
-    if (isLacking(on) && objectsOf(on).some((array) => printed.has(array))) objectsOf(on).forEach(refuse);
+  // The console shows which of the two an element is, and so does the length of an array that gets shorter in between.
+  const tellsHoles = (array: AbstractObject): boolean => printed.has(array) || uses.shortened.has(array);
+  for (const on of uses.sorted) if (isLacking(on) && objectsOf(on).some(tellsHoles)) objectsOf(on).forEach(refuse);
   const setAll = (arrays: readonly AbstractObject[], kind: ArrayKind | undefined): void => {
     for (const array of arrays) {
       if (kind) accepted.set(array, kind);

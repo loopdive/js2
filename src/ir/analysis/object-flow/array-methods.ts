@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9115, #9944) The methods that the arrays of `proven-arrays.ts` answer.
+import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { argumentsUsePlan } from "../ast-scope.js";
 import { type Known, objectsOf } from "./known.js";
@@ -36,6 +37,10 @@ export const isCopying = (method: string | undefined): boolean => method !== und
 export const isSearching = (method: string | undefined): method is SearchingMethod =>
   method !== undefined && SEARCHING.has(method);
 export const isChanging = (method: string | undefined): boolean => method !== undefined && CHANGING.has(method);
+
+/** Whether a call with so many arguments hands a function over that gets elements. */
+export const takesFunction = (method: ArrayMethod | undefined, { length }: ts.CallExpression["arguments"]): boolean =>
+  isVisiting(method) || (method === "sort" && length > 0);
 
 /** The most arguments that the method can get here. No `this` for the function is among them. */
 export const mostArguments = (method: VisitingMethod): number => VISITING[method];

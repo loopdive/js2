@@ -111,9 +111,9 @@ function merge(
   );
   const [i, j] = [b.emitSlotRead(left), b.emitSlotRead(right)];
   const ahead = taken(j, middle);
-  move(b, element, [from, into], [i, middle], (place) => b.emitBinary("i32.add", place, ahead, I32));
+  copyPlaces(b, element, [from, into], [i, middle], (place) => b.emitBinary("i32.add", place, ahead, I32));
   // The left run is spent, so what is left of the right one is where it belongs.
-  move(b, element, [from, into], [j, high]);
+  copyPlaces(b, element, [from, into], [j, high]);
 }
 
 /** A `select` without a type takes no references. */
@@ -130,7 +130,7 @@ const choose = (b: IrFunctionBuilder, cond: IrValueId, [one, other]: Pair, type:
 const isNumeric = (type: IrType): boolean =>
   type.kind === "val" && (type.val.kind === "f64" || type.val.kind === "i32");
 
-export function move(
+export function copyPlaces(
   b: IrFunctionBuilder,
   element: IrType,
   [from, into]: Pair,

@@ -27,7 +27,7 @@ import { IR_NUMBER_TO_STRING_FN } from "../string-runtime.js";
 import { type IrVectorOperation, irVecElemSetSymbol, irVecOperationSymbol } from "../vector-runtime.js";
 import { canonicalCountedPushPlanForCall, emitPushInRoom } from "./array-element-lowering.js";
 import { declarePlace, I32, i32, placeLoop, when } from "./place-loops.js";
-import { emitMergeSort, isAbove, isTextAfter, move } from "./vector-merge-sort.js";
+import { copyPlaces, emitMergeSort, isAbove, isTextAfter } from "./vector-merge-sort.js";
 import type { VectorMethodName } from "./vector-methods.js";
 
 /** The resolver's number vectors, on the lane that has them. */
@@ -186,7 +186,7 @@ const lowerSort: Lowering = (call) => {
   const sorted = emitMergeSort(b, { length, element: F64, lists: [copy(call), copy(call)] }, (left, right) =>
     args.length > 0 ? isAbove(b, call.answer(left, right)) : isTextAfter(b, text(left), text(right)),
   );
-  move(b, F64, [sorted, vector], [i32(b, 0), length]);
+  copyPlaces(b, F64, [sorted, vector], [i32(b, 0), length]);
   return vector;
 };
 

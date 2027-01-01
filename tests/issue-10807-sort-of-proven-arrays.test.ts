@@ -46,7 +46,7 @@ const PROGRAMS: readonly Program[] = [
   [
     "a function that makes the array shorter",
     "const a = [5, 4, 3, 2, 1]; let n = 0; a.sort((x, y) => { if (n++ < 3) a.pop(); return x - y; }); return all(a);",
-    ["[5, 4, 3, 2, 1]"],
+    [],
   ],
   [
     "a function that throws",
@@ -63,13 +63,37 @@ const PROGRAMS: readonly Program[] = [
     "const by = function (x, y) { return arguments.length * (y - x); }; const a = [1, 3, 2]; a.sort(by); return all(a) + all(a.slice(1).sort(by));",
     ["[1, 3, 2]", "a.slice(1)"],
   ],
-  ["nothing to sort", "const a = [1]; a.pop(); let n = 0; a.sort(() => n++); return n + all(a.sort());", ["[1]"]],
+  [
+    "nothing to sort",
+    "const a = []; let n = 0; a.sort(() => n++); a.push(1); a.sort(() => n++); return n + all(a.sort());",
+    ["[]"],
+  ],
   [
     "arguments that are no function",
     "const a = [2, 1]; try { a.sort(p.x); } catch (e) { return show(e instanceof TypeError) + all(a.sort(undefined)); }",
     [],
   ],
   ["elements with texts of their own", "const a = [new P(2, 1), new P(1, 1)]; a.sort(); return show(a[0].x);", []],
+  [
+    "a function that makes an array with holes shorter",
+    "const a = [3, , 1, 2]; a.push(5); let n = 0; a.sort((x, y) => { if (n++ < 1) a.pop(); return x - y; }); const b = [3, , 1, 2, ,]; b.sort((x, y) => { b.length = 0; return x - y; }); return all(a) + all(b);",
+    [],
+  ],
+  [
+    "holes that the console prints",
+    "const a = [3, , 1]; a.push(undefined); a.sort((x, y) => x - y); if (p.x > 5) console.log(a); return all(a);",
+    [],
+  ],
+  [
+    "numbers that the console prints",
+    "const a = [3, 1]; a.push(2); a.sort(); if (p.x > 5) console.log(a); return all(a);",
+    [],
+  ],
+  [
+    "an element far away",
+    "const a = [3, 1]; a[9000000] = 2; a.sort((x, y) => x - y); return a.length + show(a[2]) + show(a[3]) + show(a[9000000]);",
+    ["[3, 1]"],
+  ],
 ];
 
 describeArrays("#10807 sort of proven arrays", PROGRAMS);
