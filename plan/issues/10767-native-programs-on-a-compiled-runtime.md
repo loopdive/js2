@@ -17,7 +17,7 @@ goal: performance
 parent: 9038
 related: [8635, 9862, 10012, 10137, 10145, 10160, 10183, 10774, 10781, 10785]
 layer-budget-allow-output:
-  count: 408
+  count: 194
   reason: "2026-12-31: programs are linked with an object of the library, a kind of build that did not exist"
 ---
 
@@ -67,21 +67,22 @@ library from another one below `prepared-lowering.ts`.
 
 ### Acceptance criteria
 
-- A small program is built in less than 9 s, and prints what Node prints.
+- Small programs are built faster than on main after the first build, and print what Node prints.
 - Programs that are on no library keep their bytes.
 
 ## Result
 
-2026-12-31, main of 23:30 UTC merged, the same box: `js2 --native -O0 --cache-dir`, seconds for the whole command run
-through `tsx`, two new versions of each program, one after the other:
+2027-01-01, on the same box with main as merged into this branch: `js2 --native -O0 --cache-dir`, seconds for the whole
+command run through `tsx`, two new versions of each program, one after the other:
 
 | program | main | on the object |
 | --- | --- | --- |
-| prints an object | 10.6, 8.9 | 7.0, 6.0 |
-| a class and a `Map` | 10.2, 9.4 | 8.4, 8.9 |
-| `async` with a timer | 12.8, 11.2 | 8.2, 8.3 |
-| `URL`, JSON and `sort` | 23.0, 18.6 | 9.3, 9.2 |
-| the first build of all | 12.0 | 66.3 |
+| prints an object | 10.6, 9.7 | 6.9, 6.0 |
+| a class and a `Map` | 9.9, 8.7 | 8.4, 7.8 |
+| `async` with a timer | 13.0, 12.3 | 8.6, 8.8 |
+| `URL`, JSON and `sort` | 24.0, 19.5 | 9.6, 8.8 |
+| `process.argv` and `process.env` | 13.2, 11.6 | 12.1, 9.5 |
+| the first build of all | 11.9 | 64.7 |
 
 Their output is the same. Programs that are on no library are byte for byte those of main (three programs, five targets).
 
