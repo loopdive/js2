@@ -1,16 +1,41 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9099) Whether a local without an initializer always has a store before it is read. */
+/** (#9099) Whether a local always has a store before it is read. */
 import type ts from "typescript";
+import { classDefinitionParts } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import type { Local } from "./locals.js";
-import { START, storesFound } from "./stores-found.js";
+import { START, type StoresFound, storesFound } from "./stores-found.js";
 
 /** Nothing ever sees the `undefined` of such a local. */
-export function isStoredBeforeRead(declaration: ts.VariableDeclaration, { uses, stores }: Local): boolean {
+export function isStoredBeforeRead(declaration: ts.VariableDeclaration, local: Local): boolean {
+  const walk = storesAround(declaration, local);
+  return walk !== undefined && [...walk.found].every(([use, each]) => use === declaration.name || !each.has(START));
+}
+
+export type LexicalDeclaration = ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration;
+
+/**
+ * (#10808) Whether no use of the `let`, `const` or class can throw because its declaration has not run yet. Not for a
+ * class whose name gets another value: its own code still means the class then.
+ */
+export function isOnlyUsedBehind(declaration: LexicalDeclaration, local: Local): boolean {
+  const { name } = declaration;
+  if (api.isClassDeclaration(declaration) && local.stores.size > 0) return false;
+  // The code of a class has its name from the start, other than the parts that define it.
+  const isOwn = (use: ts.Identifier): boolean =>
+    api.isClassDeclaration(declaration) &&
+    isInside(use, declaration) &&
+    !classDefinitionParts(declaration).some((part) => isInside(use, part));
+  const uses = new Set([...local.uses].filter((use) => !isOwn(use)));
+  const walk = storesAround(declaration, { uses, stores: local.stores });
+  return (
+    walk !== undefined && [...walk.found, ...walk.replaced].every(([use, each]) => use === name || !each.has(START))
+  );
+}
+
+/** What the uses find in the function around the declaration. */
+function storesAround(declaration: ts.Node, { uses, stores }: Pick<Local, "uses" | "stores">): StoresFound | undefined {
   const code = api.findAncestor(declaration, api.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
-  if (!code) return false;
-  const inside = new Set([...uses].filter((use) => isInside(use, code)));
-  const found = [...storesFound(code, { uses: inside, stores })];
-  return found.every(([use, each]) => use === declaration.name || !each.has(START));
+  return code && storesFound(code, { uses: new Set([...uses].filter((use) => isInside(use, code))), stores });
 }

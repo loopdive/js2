@@ -7,7 +7,7 @@
 import type { ts } from "../../ts-api.js";
 import type { NumberBufferElement } from "../core/number-buffers.js";
 import { ts as api } from "../../ts-api.js";
-import type { Context } from "../analysis/object-flow/contexts.js";
+import { type Context, isBlockScoped } from "../analysis/object-flow/contexts.js";
 import type { Activation } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
@@ -235,7 +235,12 @@ export function sealedFacts(
   const namesItself = (node: ts.Node): boolean => api.isFunctionExpression(node) || api.isClassExpression(node);
   const isAtTop = (declaration: ts.Declaration): boolean =>
     inGlobals.has(declaration) || (!namesItself(declaration) && types.isAtTop(declaration));
-  const known: KnownTypes = { ...types, isAtTop };
+  /** (#10808) A `let`, a `const` or a class is in a global only where it is always there. */
+  const isInitialized = (name: ts.Identifier): boolean => {
+    const declaration = types.declarationOf(name);
+    return types.isInitialized(name) || (!!declaration && inGlobals.has(declaration) && isBlockScoped(declaration));
+  };
+  const known: KnownTypes = { ...types, isAtTop, isInitialized };
   const places = placesIn(...known.sources);
   const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody, oneRun };
   const privateNames = new PrivateNames(known);

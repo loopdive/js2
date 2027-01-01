@@ -7,7 +7,7 @@
 import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import type { ScopeBinding } from "../from-ast.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { readSealedLocal, writeSealedLocal } from "../classes/sealed-locals.js";
 import { fromContent, intoContent } from "../classes/sealed-values.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -17,6 +17,7 @@ import { emitBindingReferenceError, emitThrowNativeError } from "../realm/throw-
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
 import { declaringList, entryLexicals, type LexicalDeclaration, type LexicalList } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
+import { asStoredNumber } from "./stores-into-proven.js";
 
 /** What a cell binding made at a block's entry knows of its declaration. */
 export interface EntryCell {
@@ -26,6 +27,9 @@ export interface EntryCell {
   readonly initialized?: IrValueId;
 }
 
+type GlobalHost = Pick<LaneContext, "checker"> & {
+  readonly resolver?: Pick<IrFromAstResolver, "oneRunHome" | "sealedSites">;
+};
 export type LocalBinding = Extract<ScopeBinding, { kind: "local" }>;
 export type CellBinding = LocalBinding & { readonly type: Extract<IrType, { kind: "boxed" }> };
 export type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
@@ -45,6 +49,7 @@ export function bindEntryLexicals(list: LexicalList, cx: CaptureCellContext & La
   if (!cx.checker || !onPreparedDynamicLane(cx.resolver)) return;
   for (const [declaration, { checked }] of entryLexicals(list, cx.checker)) {
     const { name } = declaration;
+    if (cx.resolver?.oneRunHome?.(name.text, list)) continue;
     const { entry, ...cell } = bindUninitialized(name.text, checked, cx);
     cx.scope.set(name.text, { ...cell, entry: { declaration, ...entry } });
   }
@@ -87,13 +92,21 @@ export function bindInitializedCell(name: string, initialized: IrValueId, scope:
   scope.set(name, { ...(scope.get(name) as CellBinding), entry: { initialized } });
 }
 
-/** Initialize `declaration`'s binding with `value` where its block's entry made it; answers whether it did. */
+/**
+ * Initialize `declaration`'s binding with `value` where its block's entry made it, or (#10808) where it has a global;
+ * answers whether it did.
+ */
 export function initializeEntryLexical(
   declaration: ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration,
   value: () => IrValueId,
-  cx: Pick<CaptureCellContext, "builder" | "scope">,
+  cx: Pick<CaptureCellContext, "builder" | "scope"> & GlobalHost,
 ): boolean {
   const { name } = declaration as LexicalDeclaration;
+  const home = cx.resolver?.oneRunHome?.(name.text, declaringList(declaration)!);
+  if (home) {
+    cx.builder.emitGlobalSet(home.globalRef, asStoredNumber(value(), home.type, cx, name));
+    return true;
+  }
   const binding = cx.scope.get(name.text);
   if (!binding || !isCell(binding) || binding.entry?.declaration !== declaration) return false;
   // The rest of a Block runs after the declaration; another clause of a switch may not.

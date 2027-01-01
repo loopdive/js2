@@ -33,7 +33,7 @@ export function variableParts(locals: Iterable<Local>): VariableParts {
     const code = codeOf(local);
     if (!code) continue;
     const groups = new Groups();
-    for (const [use, found] of storesFound(code, local)) for (const store of found) groups.join(use, store);
+    for (const [use, found] of storesFound(code, local).found) for (const store of found) groups.join(use, store);
     const parts = new Map<Store, VariablePart>([[groups.of(START), { symbol }]]);
     for (const use of uses) {
       const group = groups.of(use);

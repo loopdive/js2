@@ -5,10 +5,13 @@
  * can have bodies for direct calls (`sealed-callables.ts`).
  *
  * (#10754) So it is with the name that a class expression has for its own code, as in `var A = class B { … };`.
+ *
+ * (#10808) A `let`, a `const` or a class of the body is one of them where no code can use it before its declaration has
+ * run: nothing tests it then.
  */
 import { classDefinitionParts, hasDecorators, isTopLevelClass } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isLetOrConstDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { type BindingLeaf, patternLeaves } from "../bindings/binding-pattern-plan.js";
@@ -21,7 +24,7 @@ export interface NameOfOneRun {
   readonly name: string;
   /** The body of the function that runs once, or the class expression. */
   readonly scope: ts.Block | ts.ClassExpression;
-  /** All of its declarations: `var`s, and functions that are statements of the body, or the class. */
+  /** All of its declarations: `var`s, and other declarations that are statements of the body, or the class. */
   readonly declarations: readonly (SharedDeclaration | ts.ClassExpression)[];
   /** (#10771) Whether every read of it finds a number. */
   readonly holdsNumber: boolean;
@@ -44,8 +47,9 @@ function namesIn(
   { typeOfValue }: Pick<SealedLayouts, "typeOfValue">,
 ): readonly NameOfOneRun[] {
   const isNumber = (declaration: SharedDeclaration): boolean => {
+    if (api.isFunctionDeclaration(declaration) || api.isClassDeclaration(declaration)) return false;
     const type = typeOfValue(known.declared(declaration));
-    return !api.isFunctionDeclaration(declaration) && holdsNumber(type) && type.nullable === "never";
+    return holdsNumber(type) && type.nullable === "never";
   };
   return [...sharedNames(fn, known)].map(([name, declarations]) => ({
     name,
@@ -72,7 +76,7 @@ export const isScopeOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
 
 /** (#10754) Whether there is one class of the text. */
 export const isClassOfOneRun = (node: ts.Node, known: KnownTypes): boolean =>
-  isTopLevelClass(node) || (api.isClassExpression(node) && isInOneRun(node, known));
+  isTopLevelClass(node) || (api.isClassLike(node) && isInOneRun(node, known));
 
 type FunctionOfOneRun = (ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration) & { readonly body: ts.Block };
 
@@ -97,7 +101,7 @@ function isInOneRun(node: ts.Node, known: KnownTypes): boolean {
 }
 
 /** (#10771) Also a name of a pattern, as in `var { A } = load();`. */
-type SharedDeclaration = BindingLeaf | Named<ts.VariableDeclaration | ts.FunctionDeclaration>;
+type SharedDeclaration = BindingLeaf | Named<Declared>;
 type Named<T> = T & { readonly name: ts.Identifier };
 const isNamed = <T extends ts.NamedDeclaration>(node: T): node is Named<T> =>
   !!node.name && api.isIdentifier(node.name);
@@ -107,16 +111,19 @@ const declares = (node: ts.Node): node is Declared =>
   api.isVariableDeclaration(node) || api.isFunctionDeclaration(node) || api.isClassDeclaration(node);
 
 /** What binds a name in the declaration, if that does no more than to give each of its names a value. */
-function plainBindings(node: Declared, body: ts.Block): readonly SharedDeclaration[] {
+function plainBindings(node: Declared, body: ts.Block, known: KnownTypes): readonly SharedDeclaration[] {
   if (api.isFunctionDeclaration(node)) {
     const isPlain = node.parent === body && node.body && !node.asteriskToken && !node.modifiers?.length;
     return isPlain && isNamed(node) ? [node] : [];
   }
+  if (api.isClassDeclaration(node)) return node.parent === body && isNamed(node) && known.runsFirst(node) ? [node] : [];
   const list = node.parent;
-  if (!api.isVariableDeclaration(node) || !api.isVariableDeclarationList(list) || !isVarDeclarationList(list))
+  if (!api.isVariableDeclarationList(list) || api.isForInStatement(list.parent) || api.isForOfStatement(list.parent))
     return [];
-  if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return [];
-  return isNamed(node) ? [node] : [...patternLeaves(node.name as ts.BindingPattern)];
+  const names = isNamed(node) ? [node] : [...patternLeaves(node.name as ts.BindingPattern)];
+  if (isVarDeclarationList(list)) return names;
+  const isOfBody = list.parent.parent === body && api.isVariableStatement(list.parent);
+  return isOfBody && isLetOrConstDeclarationList(list) && names.every(known.runsFirst) ? names : [];
 }
 
 /** The names that a function inside `fn` uses, and nothing but plain declarations binds in it. */
@@ -126,7 +133,7 @@ function sharedNames(fn: FunctionOfOneRun, known: KnownTypes): ReadonlyMap<strin
   const others = new Set<string>();
   const inBody = nodesOf(body, declares, api.isFunctionLike);
   for (const node of [...fn.parameters, ...inBody]) {
-    const plain = api.isParameter(node) ? [] : plainBindings(node, body);
+    const plain = api.isParameter(node) ? [] : plainBindings(node, body, known);
     for (const each of plain) byName.set(each.name.text, [...(byName.get(each.name.text) ?? []), each]);
     if (plain.length === 0 && node.name) nodesOf(node.name, api.isIdentifier).forEach(({ text }) => others.add(text));
   }

@@ -29,13 +29,16 @@ export type Stores = ReadonlySet<Store>;
  * is not in the map. A store that also reads, as by `+=`, is in it, and so is a name in a pattern: what it found stays.
  * The name of a parameter, or in a declaration without a value, finds the start.
  */
-export function storesFound(
-  code: ts.FunctionLikeDeclaration,
-  local: Pick<Local, "uses" | "stores">,
-): ReadonlyMap<ts.Identifier, Stores> {
+export function storesFound(code: ts.FunctionLikeDeclaration, local: Pick<Local, "uses" | "stores">): StoresFound {
   const walk = new Walk(local);
   walk.code(code);
-  return walk.found;
+  return walk;
+}
+
+export interface StoresFound {
+  readonly found: ReadonlyMap<ts.Identifier, Stores>;
+  /** (#10808) For a use that only stores: those that it takes the place of. */
+  readonly replaced: ReadonlyMap<ts.Identifier, Stores>;
 }
 
 const AT_FIRST: Stores = new Set([START]);
@@ -80,8 +83,9 @@ interface Turn {
 type ForEach = ts.ForInStatement | ts.ForOfStatement;
 type Loop = ForEach | ts.ForStatement | ts.WhileStatement | ts.DoStatement;
 
-class Walk {
+class Walk implements StoresFound {
   readonly found = new Map<ts.Identifier, Stores>();
+  readonly replaced = new Map<ts.Identifier, Stores>();
   /** The uses, the jumps and the code around each. The walk leaves out the rest, so that many locals cost little. */
   readonly #holds = new Set<ts.Node>();
   readonly #targets: Target[] = [];
@@ -113,6 +117,7 @@ class Walk {
     if (mayNotRun(node)) return union(before, this.#inOrder(node, before));
     if (api.isVariableDeclaration(node)) return this.#declared(node, before);
     if (api.isBindingElement(node)) return this.#element(node, before);
+    if (api.isClassDeclaration(node) && node.name && this.#isUse(node.name)) return this.#classDeclared(node, before);
     if (api.isShorthandPropertyAssignment(node) && node.objectAssignmentInitializer)
       return this.#orDefault(node.name, node.objectAssignmentInitializer, before);
     if (isPlainAssignment(node)) return this.#assigned(node, before);
@@ -195,7 +200,18 @@ class Walk {
 
   #element({ propertyName, name, initializer }: ts.BindingElement, before: Stores): Stores {
     const given = this.#after(propertyName, before);
-    return this.#after(name, union(given, this.#after(initializer, given)));
+    const taken = union(given, this.#after(initializer, given));
+    return this.#isUse(name) ? new Set([name]) : this.#after(name, taken);
+  }
+
+  #classDeclared(node: ts.ClassDeclaration, before: Stores): Stores {
+    this.#inOrder(node, before);
+    return new Set([node.name!]);
+  }
+
+  #store(target: ts.Identifier, before: Stores): Stores {
+    this.replaced.set(target, before);
+    return new Set([target]);
   }
 
   #assigned(node: ts.BinaryExpression, before: Stores): Stores {
@@ -204,8 +220,7 @@ class Walk {
     const target = skipOuterExpressions(left);
     if (isAssignmentPattern(target)) return this.#after(target, this.#after(right, before));
     if (!this.#isUse(target)) return this.#after(right, this.#after(left, before));
-    this.#after(right, before);
-    return new Set([target]);
+    return this.#store(target, this.#after(right, before));
   }
 
   /** `[left = right]` or `{ left = right }` in a pattern: the default may not run, and a pattern gets it as its value. */
@@ -214,7 +229,7 @@ class Walk {
     if (isAssignmentPattern(target)) return this.#after(target, union(before, this.#after(right, before)));
     const given = this.#isUse(target) ? before : this.#after(target, before);
     const after = union(given, this.#after(right, given));
-    return this.#isUse(target) ? new Set([target]) : after;
+    return this.#isUse(target) ? this.#store(target, after) : after;
   }
 
   #operator({ left, operatorToken: { kind }, right }: ts.BinaryExpression, before: Stores): Stores {

@@ -225,7 +225,8 @@ function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   return map.get(key)!;
 }
 
-const isBlockScoped = (declaration: ts.Declaration): boolean =>
+/** Whether it declares a `let`, a `const` or a class. */
+export const isBlockScoped = (declaration: ts.Declaration): boolean =>
   api.isClassDeclaration(declaration) || (api.getCombinedNodeFlags(declaration) & api.NodeFlags.BlockScoped) !== 0;
 
 /** The context and those around it. */
