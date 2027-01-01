@@ -30,10 +30,9 @@ function imports({ functions, variables }: TranslatedModule, maxBody: number) {
     return name;
   });
   for (const v of variables) declarations.set(v.name, declareVariable(v));
-  function external(uses: Map<string, number>, own: Set<string>, quick: boolean, tiny?: number) {
+  function external(uses: Map<string, number>, own: Set<string>, quick: boolean) {
     // Don't specialize a cold unit or create executable copies just for data and address tables.
-    const out =
-      quick || own.size === 0 ? new Map<string, string>() : importedBodies(small, uses, own, declarations, tiny);
+    const out = quick || own.size === 0 ? new Map<string, string>() : importedBodies(small, uses, own, declarations);
     for (const name of uses.keys()) {
       if (own.has(name) || out.has(name)) continue;
       const decl = declarations.get(name);
@@ -62,19 +61,8 @@ function programUnits(
   const referenced = new Map<string, number>();
   function render(quick: boolean) {
     const base = external(referenced, own, quick);
-    if (trained && !quick) {
-      // Measured weights choose the sites of tiny bodies themselves, so they start without the free copies.
-      const proposed = trained(external(referenced, own, quick, 0), own, referenced, definitions);
-      if (proposed) {
-        try {
-          return frame(proposed);
-        } catch (error) {
-          // A frame can add helpers that depend on the imported instructions.
-          if (!(error instanceof RangeError) || error.message !== "Invalid string length") throw error;
-        }
-      }
-    }
-    return renderPart(frame, [...base.values(), ...definitions]);
+    const proposal = quick ? undefined : trained?.(base, own, referenced, definitions);
+    return renderPart(frame, [...base.values(), ...definitions], proposal);
   }
   function flush(quick = false) {
     if (!definitions.length) return;
@@ -122,12 +110,13 @@ function programUnits(
   return units;
 }
 
-function renderPart(frame: TranslatedModule["frame"], lines: readonly string[]): string {
+function renderPart(frame: TranslatedModule["frame"], lines: readonly string[], proposal?: readonly string[]): string {
   try {
-    return frame(lines);
+    return frame(proposal ?? lines);
   } catch (error) {
     // The frame also adds helpers selected by the instructions in this part.
     if (!(error instanceof RangeError) || error.message !== "Invalid string length") throw error;
+    if (proposal) return renderPart(frame, lines);
     throw new NativeBuildError("an LLVM part with its required helpers exceeds the host string limit");
   }
 }
