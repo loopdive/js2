@@ -23,12 +23,12 @@
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant, boxed or not, becomes an operand. (#9114)
 //     Nor is an `if` counted that only calls for the general operation where a
-//     number test failed, or (#10028) what an access asks of its index. N is
-//     10. A callee of up to 16, or with a loop, is copied if it has at most 20
-//     calls and calls no function itself, and only to calls with no loop beside
-//     them. The size budget below does count them.
-//     (#10899) Arms marked as rare are no operations either, if a body has at
-//     most `MAX_RARE_ARM_INSTRS` instructions in them. Otherwise all count.
+//     number test failed, or (#10028) what an access asks of its index, or
+//     (#10899) what stands in rare arms. The size budget below counts them all.
+//     N is 10. A callee of up to 16, or with a loop, is copied if it has at most
+//     20 calls, and (#11101) one of up to 30 to calls in a loop, as long as
+//     `MAX_PROGRAM_GROWTH` lasts. Both only if it calls no function outside of
+//     rare arms, and not to calls beside a loop or in recursive functions.
 //     The body is the one the callee has after its own calls were replaced,
 //     or if that cannot be copied its original one. Last comes the
 //     one for the known classes of the arguments (`instance-versions.ts`).
@@ -73,9 +73,9 @@
 // ## Size budget
 //
 // To avoid runaway code growth, a single caller will not grow beyond
-// `max(min(4× original, MAX_GROWN_CALLER_INSTRS), original + 2× MAX_RARE_CALLEE_INSTRS)` instructions (nested ones
+// `max(min(4× original, MAX_GROWN_CALLER_INSTRS), original + LEAST_CALLER_GROWTH)` instructions (nested ones
 // included) across all inline decisions. The floor lets a trivially-small
-// caller (e.g. a one-instr thunk `return abs(n);`) absorb one or two small
+// caller (e.g. a one-instr thunk `return abs(n);`, or a loop over a table) absorb a few small
 // callees that would otherwise be blocked by the strict multiplicative bound.
 // The middle limit keeps a caller that is very large already from taking in tens of thousands of copies (#11093).
 // The copies a profile selects are bounded by `MAX_PROFILED_CALLER_GROWTH` and,
@@ -109,8 +109,10 @@ import {
 } from "../nodes.js";
 import { valuesOfIndexTests } from "../analysis/index-conversions.js";
 import { directCallGraph, ofCallee } from "../analysis/known-callers.js";
-import { isBranch, isLoop, suspendsFunction } from "../core/node-questions.js";
+import { nestedBuffers } from "../core/nodes.js";
+import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import { isNumberBox } from "../analysis/number-homes.js";
+import { hasRareArm, rareArm } from "../analysis/usual-arms.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
@@ -142,10 +144,14 @@ const MAX_CALLEE_INSTRS = 10;
 /** For a callee with few calls (#9138), because such a copy is larger than the call it replaces. */
 const MAX_RARE_CALLEE_INSTRS = 16;
 const MAX_RARE_CALLS = 20;
-/** (#10899) The access of a list that may grow has about 30 for elements outside of its vector. */
-const MAX_RARE_ARM_INSTRS = 48;
+/** (#11101) For a call in a loop: tests that answer the same in each turn are made once in front, if they are not in a call. */
+const MAX_REPEATED_CALLEE_INSTRS = 30;
 /** (#10899) So much of the rare arms in the copies of one caller does not count towards its size budget. */
-const FREE_RARE_ARM_INSTRS = 4 * MAX_RARE_ARM_INSTRS;
+const FREE_RARE_ARM_INSTRS = 400;
+/** (#11101) What the larger copies in loops may add to the program, in which most loops do not matter. */
+const MAX_PROGRAM_GROWTH = 1000;
+/** A caller may grow by so much, however small it is: by the five accesses of a table that a small loop has (#11101). */
+const LEAST_CALLER_GROWTH = 200;
 const CALLER_SIZE_BUDGET_MULTIPLIER = 4;
 /** Each pass holds the slots and values of a whole function, and what some do grows with their square. */
 const MAX_GROWN_CALLER_INSTRS = 40_000;
@@ -169,7 +175,7 @@ export interface InlineBody {
   /** (#10899) Those of them in rare arms, which are no `operations`. */
   readonly rareSize: number;
   readonly hasLoop: boolean;
-  /** Whether it calls anything but the operations of the runtime that run no code of the program. */
+  /** Whether it calls anything outside of rare arms but the operations of the runtime that run no code of the program. */
   readonly callsFunctions: boolean;
   readonly hasPredicate: boolean;
 }
@@ -179,7 +185,7 @@ export interface InlineOptions {
   /** Copies callees of several blocks too. */
   readonly cfg?: boolean;
   readonly integerPredicates?: boolean;
-  /** The unit whose calls in structured callers the backend looks for. */
+  /** The unit whose calls the backend looks for. None gets a copy. */
   readonly sharedReadBase?: IrUnitId;
   readonly hotCalls?: ReturnType<typeof preparedCallPlan>;
 }
@@ -202,21 +208,21 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   const predicates = options.hotCalls?.inlinePredicates ?? (targets && directInlinePredicates(targets));
   const provenanceBearingUnitIds = new Set(mod.functions.filter(hasCountedStringAppend).map((fn) => fn.unitId));
 
+  const fixed = new Set([...provenanceBearingUnitIds, ...recursiveSet, options.sharedReadBase]);
   const bodiesUpTo = (limit: number) => {
     const bodies = new Map<IrFunction, InlineBody | undefined>();
     return (callee: IrFunction): InlineBody | undefined => {
       if (!bodies.has(callee)) {
-        const { unitId } = callee;
-        const isFixed = provenanceBearingUnitIds.has(unitId) || recursiveSet.has(unitId);
-        bodies.set(callee, isFixed ? undefined : inlineBody(callee, callSiteCounts.get(unitId)!, limit, options.cfg));
+        const calls = callSiteCounts.get(callee.unitId)!;
+        bodies.set(callee, fixed.has(callee.unitId) ? undefined : inlineBody(callee, calls, limit, options.cfg));
       }
       return bodies.get(callee);
     };
   };
-  const smallBody = bodiesUpTo(MAX_RARE_CALLEE_INSTRS);
+  const smallBody = bodiesUpTo(MAX_REPEATED_CALLEE_INSTRS);
   const largeBody = bodiesUpTo(MAX_PROFILED_CALLEE_INSTRS);
   const hotCalls = options.hotCalls
-    ? selectHotCalls(options.hotCalls, largeBody, provenanceBearingUnitIds, options.sharedReadBase)
+    ? selectHotCalls(options.hotCalls, largeBody, provenanceBearingUnitIds)
     : new Set<IrInstr>();
   // Callees come first, so what is copied has no call left that a copy could replace. Where a callee took in too much for
   // that, it is copied as it was, with its own calls.
@@ -226,6 +232,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
     rebuild: options.rebuild,
     isHot: (call) => hotCalls.has(call),
     isRare: (callee) => callSiteCounts.get(callee.unitId)! <= MAX_RARE_CALLS,
+    growth: { left: MAX_PROGRAM_GROWTH },
     bodiesOf: (caller, call, callee) => {
       const grown = inlined.get(callee.unitId) ?? callee;
       const bodies = hotCalls.has(call) ? [largeBody(callee)] : [smallBody(grown), smallBody(callee)];
@@ -258,7 +265,6 @@ function selectHotCalls(
   plan: ReturnType<typeof preparedCallPlan>,
   bodyOf: (callee: IrFunction) => InlineBody | undefined,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-  sharedReadBase: IrUnitId | undefined,
 ): ReadonlySet<IrInstr> {
   const selected = new Set<IrInstr>();
   const callers = new Map<IrFunction, HotCaller>();
@@ -272,7 +278,7 @@ function selectHotCalls(
     const body = bodyOf(target);
     if (!body || body.hasLoop || body.operations <= MAX_CALLEE_INSTRS) continue;
     if (!canCopy(target, into.repeated.has(call))) continue;
-    if (into.isStructured && (target.unitId === sharedReadBase || heat < MIN_STRUCTURED_HITS_PER_COST * cost)) continue;
+    if (into.isStructured && heat < MIN_STRUCTURED_HITS_PER_COST * cost) continue;
     selected.add(call);
     into.growth += cost;
     remaining -= cost;
@@ -375,9 +381,11 @@ interface InlineSites {
   /** Whether its copy is worth any size. */
   readonly isHot: (call: IrInstr) => boolean;
   readonly isRare: (callee: IrFunction) => boolean;
+  /** By how much the larger copies in loops may still grow the program. */
+  readonly growth: { left: number };
   /** What can take its place, the best one first. */
   readonly bodiesOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => readonly InlineBody[];
-  readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
+  readonly foldOf?: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
 }
 
 /** A call that a copy of `body` takes the place of. */
@@ -396,7 +404,7 @@ export function replaceCalls(
   direct?: InlineSites["direct"],
 ): IrFunction {
   const bodiesOf = (_: IrFunction, call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
-  const sites = { direct, isHot: () => true, isRare: () => true, bodiesOf, foldOf: () => undefined };
+  const sites = { direct, isHot: () => true, isRare: () => true, growth: { left: 0 }, bodiesOf };
   return inlineIntoFunction(caller, false, byUnitId, sites, replacedCalls, registry);
 }
 
@@ -457,7 +465,7 @@ function planCopies(
   const places = placesIn(packed);
   const originalSize = contents.blockSize;
   const grownTo = Math.min(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, MAX_GROWN_CALLER_INSTRS);
-  const budget = Math.max(grownTo, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
+  const budget = Math.max(grownTo, originalSize + LEAST_CALLER_GROWTH);
   let currentSize = originalSize;
   let freeRareSize = FREE_RARE_ARM_INSTRS;
   const countedSize = ({ size, rareSize }: InlineBody) => size - Math.min(rareSize, freeRareSize);
@@ -473,18 +481,22 @@ function planCopies(
     const callee = ofCallee(byUnitId, call);
     // An arity mismatch would be a bug upstream.
     if (!callee || call.args.length !== callee.params.length) continue;
-    const isAffordable = (body: InlineBody) =>
-      isHot ||
-      (currentSize + countedSize(body) <= budget &&
-        ((body.operations <= MAX_CALLEE_INSTRS && !body.hasLoop) ||
-          (!body.callsFunctions && sites.isRare(callee) && !(place & Place.besideLoop))));
+    const isAffordable = (body: InlineBody) => {
+      if (currentSize + countedSize(body) > budget) return false;
+      if (body.operations <= MAX_CALLEE_INSTRS && !body.hasLoop) return true;
+      // Beside a loop that runs more often a copy would take registers from it.
+      if (body.callsFunctions || isRecursive || (place & Place.besideLoop) !== 0) return false;
+      const isRare = sites.isRare(callee) && body.operations <= MAX_RARE_CALLEE_INSTRS;
+      return isRare || (repeats && body.size <= sites.growth.left);
+    };
     const body = sites
       .bodiesOf(caller, original, callee)
-      .find((body) => isAffordable(body) && canCopy(body.fn, repeats));
+      .find((body) => (isHot || isAffordable(body)) && canCopy(body.fn, repeats));
     if (!body) continue;
+    if (!isHot && body.operations > MAX_CALLEE_INSTRS) sites.growth.left -= body.size;
     currentSize += countedSize(body);
     freeRareSize -= Math.min(body.rareSize, freeRareSize);
-    const fold = body.hasPredicate ? sites.foldOf(caller, original, callee) : undefined;
+    const fold = body.hasPredicate ? sites.foldOf?.(caller, original, callee) : undefined;
     copies.set(instr, { original, body, args: call.args, site: call.site, fold });
   }
   return copies;
@@ -518,40 +530,28 @@ export function inlineBody(
   const fn = finish(whole);
   const [{ instrs, terminator }] = fn.blocks as [IrBlock];
   const isFree = freeOperations(fn);
-  const inRareArms = instructionsOfRareArms(instrs);
   let operations = 0;
   let size = 0;
-  let supported = true;
+  let rareSize = 0;
   let hasLoop = false;
   let callsFunctions = false;
   let hasPredicate = false;
-  for (const instr of instrs) {
-    forEachInstrDeep(instr, (nested) => {
+  const visit = (buffer: readonly IrInstr[], isUsual: boolean): boolean =>
+    buffer.every((instr) => {
       size++;
-      if (!isFree(nested) && !inRareArms.has(nested)) operations++;
+      if (!isUsual) rareSize++;
+      else if (!isFree(instr)) operations++;
+      hasLoop ||= isLoop(instr);
+      callsFunctions ||= isUsual && instr.kind.endsWith("call") && !closedOperation(instr);
+      hasPredicate ||= isIntegerPredicate(instr);
       // Import/capability boundaries stay shared across multiple local call sites.
-      supported &&= inlineInstructionSupported(nested) && !(calls > 1 && isExternalCapabilityBoundary(nested));
-      hasLoop ||= isLoop(nested);
-      callsFunctions ||= nested.kind.endsWith("call") && !closedOperation(nested);
-      hasPredicate ||= isIntegerPredicate(nested);
+      if (!inlineInstructionSupported(instr) || (calls > 1 && isExternalCapabilityBoundary(instr))) return false;
+      const rare = hasRareArm(instr) ? rareArm(instr) : undefined;
+      return operations <= limit && nestedBuffers(instr).every((inner) => visit(inner, isUsual && inner !== rare));
     });
-    if (!supported || operations > limit) return;
-  }
+  if (!visit(instrs, true)) return;
   const [returnValue] = (terminator as IrTerminatorReturn).values;
-  const rareSize = inRareArms.size;
   return { fn, instrs, returnValue, operations, size, rareSize, hasLoop, callsFunctions, hasPredicate };
-}
-
-/** What stands in arms that the code around them marks as rare; nothing if it is more than `MAX_RARE_ARM_INSTRS`. */
-function instructionsOfRareArms(instrs: readonly IrInstr[]): ReadonlySet<IrInstr> {
-  const inside = new Set<IrInstr>();
-  for (const root of instrs)
-    forEachInstrDeep(root, (instr) => {
-      if (!isBranch(instr) || !instr.rare) return;
-      const arm = instr.rare === "then" ? instr.then : instr.else;
-      for (const each of arm) forEachInstrDeep(each, (nested) => void inside.add(nested));
-    });
-  return inside.size > MAX_RARE_ARM_INSTRS ? new Set() : inside;
 }
 
 /** They give a number another type, in one machine instruction each. */
