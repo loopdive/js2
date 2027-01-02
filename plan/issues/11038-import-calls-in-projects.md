@@ -33,6 +33,10 @@ loaded by `import()`.
 
 ## Implementation Plan
 
+#11046 landed the core of this first, for ES modules: a file that a literal `import()` names is in the program. What
+follows is what both have, and this issue adds the calls in CommonJS files, JSON, one name that a file both requires and
+imports, and files that cannot run.
+
 - `src/shared/import-calls.ts`: `importExpressions(source)` lists the `import()` calls of a file. `dynamic-imports.ts` had
   that walk for itself and now uses it, as does `module-graph.ts`.
 - `src/resolve/cjs-loader-graph.ts`: each file keeps the literal specifiers of its `import()` calls. When the graph of

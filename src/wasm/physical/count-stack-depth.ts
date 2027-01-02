@@ -42,8 +42,11 @@ import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { importCount, physicalFunctionType } from "./validate-module.js";
 
-/** V8 has 984 KB unless it is told otherwise. The rest is for who calls the program, and where an estimate is too low. */
-const LIMIT = 640_000;
+/**
+ * V8 has 984 KB unless it is told otherwise. The rest is for what was there before the first `try`, for who calls the
+ * program, and where an estimate is too low: by up to a tenth in the programs measured (#11041).
+ */
+const LIMIT = 760_000;
 
 /** The functions of a library until they run one of the program, such as the callback of a sort. */
 const LIBRARY_FRAMES = 256;

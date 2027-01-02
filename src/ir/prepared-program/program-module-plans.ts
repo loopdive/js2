@@ -53,10 +53,9 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
   return {
     importsOf: (source, phase) => {
       const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
-      const names = ({ module, specifiers }: ImportTarget) => ({
-        specifiers,
-        types: requestableTypesOf(module.fileName),
-      });
+      const names = ({ module, specifiers }: ImportTarget) => {
+        return { specifiers, types: requestableTypesOf(module.fileName) };
+      };
       const modules = targets.map((target) => {
         const { module } = target;
         if (phase === "defer") {
