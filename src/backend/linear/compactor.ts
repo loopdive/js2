@@ -56,8 +56,6 @@ export interface Heap {
   readonly start: number;
   /** Visit all blocks from first up to but excluding end. */
   readonly followRange: (block: number, first: Instr, end: Instr) => Instr[];
-  /** `[] -> [bytes]`: the size of the block in the local. */
-  readonly size: (block: number) => Instr[];
 }
 
 type Variable =
@@ -205,11 +203,13 @@ export class Compactor {
     ];
     return call(this.#sink.helper("__compact_mark_now", [I32], [], [I32, I64, I64], body));
   }
-  /** `[block] -> []`: all bits of a marked block are set, and what it refers to is in use. */
+  /** `[block] -> [next block]`: the first bit already marks the block, even for a reference to itself.
+   * Following its references gives the end needed to mark the remaining bits. */
   #scan(): Instr {
-    const [block, bits, word, first, count] = [0, 1, 2, 3, 4];
+    const [block, bits, word, first, count, next] = [0, 1, 2, 3, 4, 5];
     const body = (): Instr[] => [
-      ...[...this.#heap.size(block), i32(BIT), op("i32.shr_u"), op("i64.extend_i32_u"), set(bits)],
+      ...[get(block), this.#heap.follow(), tee(next), get(block), op("i32.sub")],
+      ...[i32(BIT), op("i32.shr_u"), op("i64.extend_i32_u"), set(bits)],
       ...[...this.#entryOf(block), set(word), ...this.#bitOf(block), set(first)],
       loop([
         // As many bits as the block still has and the word has room for.
@@ -220,9 +220,9 @@ export class Compactor {
         ...[get(bits), get(count), op("i64.sub"), tee(bits), op("i64.eqz"), LEAVE],
         ...[get(word), i32(ENTRY_SIZE), op("i32.add"), set(word), i64(0n), set(first)],
       ]),
-      ...[get(block), this.#heap.follow(), op("drop")],
+      get(next),
     ];
-    return call(this.#sink.helper("__compact_scan", [I32], [], [I64, I32, I64, I64], body));
+    return call(this.#sink.helper("__compact_scan", [I32], [I32], [I64, I32, I64, I64, I32], body));
   }
   /**
    * `[] -> []`: what the blocks that are marked, or are about to be, lead to is in use. A block waits from the time when its
@@ -247,7 +247,7 @@ export class Compactor {
         ...[get(first), get(last), op("i32.eq")],
         when(
           [this.#markAsked(), stackEnd, this.#own.read("stack"), op("i32.eq")],
-          [...inQueue(first), ...load(WORD), ...next(first), this.#scan(), i32(0)],
+          [...inQueue(first), ...load(WORD), ...next(first), this.#scan(), op("drop"), i32(0)],
           I32,
         ),
         LEAVE,
@@ -280,29 +280,28 @@ export class Compactor {
   }
   /** `[] -> []` */
   #markAll(): Instr {
-    const [block, size] = [0, 1];
+    const [block, next] = [0, 1];
     const missed = this.#own.read("missed");
     const body = (): Instr[] => [
       this.#markFromStack(),
       ...this.#markOlder(block),
       loop([
         ...[missed, op("i32.eqz"), LEAVE, i32(0), this.#own.write("missed")],
-        ...this.#eachMarked(block, size, [get(block), this.#scan(), this.#markFromStack()]),
+        ...this.#eachMarked(block, next, this.#scan(), [this.#markFromStack()]),
       ]),
     ];
     return call(this.#sink.helper("__compact_mark_all", [], [], [I32, I32, I32, I32, I32, I32], body));
   }
   /**
-   * `[] -> []`: `each` for the marked blocks in the order of their addresses, whose size is in the local `size`. The bitmap
-   * leads to them, so what is not in use is not read (#10783).
+   * `[] -> []`: visit the marked blocks in address order. Both visits return the next block.
+   * The bitmap skips the space between live blocks (#10783).
    */
-  #eachMarked(block: number, size: number, each: readonly Instr[]): Instr[] {
+  #eachMarked(block: number, next: number, visit: Instr, each: readonly Instr[]): Instr[] {
     return [
       ...[this.#heap.from(), set(block)],
       loop([
         ...[get(block), this.#nextMarked(), tee(block), this.#own.read("bitmap"), op("i32.eq"), LEAVE],
-        ...[...this.#heap.size(block), set(size), ...each],
-        ...[get(block), get(size), op("i32.add"), set(block)],
+        ...[get(block), visit, set(next), ...each, get(next), set(block)],
       ]),
     ];
   }
@@ -341,16 +340,16 @@ export class Compactor {
   }
   /** `[] -> []`: the new addresses are written and the marked blocks move, which ends the heap behind the last one. */
   #moveAll(): Instr {
-    const [block, size, end] = [0, 1, 2];
+    const [block, next, end] = [0, 1, 2];
+    const size = [get(next), get(block), op("i32.sub")];
     const body = (): Instr[] => [
       ...this.#heap.followRange(block, i32(this.#heap.start), this.#own.read("gapStart")),
       ...this.#heap.followRange(block, this.#own.read("gapEnd"), this.#heap.from()),
       ...[this.#heap.from(), set(end)],
-      ...this.#eachMarked(block, size, [
-        ...[get(block), this.#heap.follow(), op("drop")],
+      ...this.#eachMarked(block, next, this.#heap.follow(), [
         // What lies before the first gap stays, however large it is.
-        ...[get(end), get(block), op("i32.ne"), when([get(end), get(block), get(size), op("memory.copy")])],
-        ...[get(end), get(size), op("i32.add"), set(end)],
+        ...[get(end), get(block), op("i32.ne"), when([get(end), get(block), ...size, op("memory.copy")])],
+        ...[get(end), ...size, op("i32.add"), set(end)],
       ]),
       ...this.#allocator.release([get(end)]),
     ];

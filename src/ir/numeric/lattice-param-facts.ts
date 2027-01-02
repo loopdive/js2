@@ -36,6 +36,7 @@ import { argumentsUsePlan } from "../analysis/ast-scope.js";
 
 import type { IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { asVal, type IrType } from "../nodes.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 export type LatticeParamFacts = ReadonlyMap<ts.ParameterDeclaration, "number" | "string">;
 
@@ -91,9 +92,7 @@ function writeIndexOf(root: ts.Node): WriteIndex {
       if (ts.isIdentifier(callee) && callee.text === "eval") dynamicScope = true;
     }
     for (const { target } of identifierWritesOf(node)) {
-      const sites = byName.get(target.text);
-      if (sites) sites.push({ target, node });
-      else byName.set(target.text, [{ target, node }]);
+      listUnder(byName, target.text, { target, node });
     }
     forEachChild(node, visit);
   };

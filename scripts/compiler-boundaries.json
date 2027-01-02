@@ -205,6 +205,7 @@
         "src/ir/analysis/parameter-guesses.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/slot-state.ts",
         "src/ir/analysis/inline-cfg.ts",
         "src/ir/analysis/prepared-call-effects.ts",
         "src/ir/analysis/program-effects.ts",

@@ -132,13 +132,8 @@ function slotsFor(before: readonly LocalDef[], parameters: number, { sharable, u
 /** Bodies whose locals, given here, share all they can. Those of a compiled library come again with every program. */
 const shared = new WeakMap<readonly LoweredInstr[], readonly LocalDef[]>();
 
-/** One body can be rewritten in place only after withOwnLists has separated it from other functions. */
-export function shareFunctionLocals(
-  code: PackedCode,
-  fn: PackedFunction,
-  parameters: number,
-  owned = false,
-): PackedFunction {
+/** The code of `fn` is its own (`withOwnLists`), so this rewrites it in place. */
+function shareFunctionLocals(code: PackedCode, fn: PackedFunction, parameters: number): PackedFunction {
   const finished = code.finishedBody(fn.list);
   if (finished && shared.get(finished) === fn.locals) return fn;
   const { locals, slots } = slotsFor(fn.locals, parameters, localLifetimes(code, fn.list, parameters));
@@ -146,7 +141,7 @@ export function shareFunctionLocals(
     if (finished) shared.set(finished, fn.locals);
     return fn;
   }
-  const list = !owned || finished ? code.copyOf(fn.list) : fn.list;
+  const list = finished ? code.copyOf(fn.list) : fn.list;
   code.walk(list, (row) => {
     const slot = isLocalAccess(code.op[row]!) ? slots.get(code.word(row, 0)) : undefined;
     if (slot !== undefined) code.setWord(row, 0, slot);
@@ -164,7 +159,7 @@ export function shareLocals<M extends PackedStorage>(module: M): M {
   const functions = withOwnLists(code, module.functions).map((fn): PackedFunction => {
     const definition = types[fn.typeIdx]?.definition;
     const signature = definition?.kind === "sub" ? definition.type : definition;
-    return signature?.kind === "func" ? shareFunctionLocals(code, fn, signature.params.length, true) : fn;
+    return signature?.kind === "func" ? shareFunctionLocals(code, fn, signature.params.length) : fn;
   });
   return { ...module, functions };
 }

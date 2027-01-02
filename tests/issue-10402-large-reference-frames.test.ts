@@ -139,7 +139,7 @@ it("keeps abstract anyref and eqref groups distinct and initialized to null", ()
   expect(execute(compact)(4)).toBe(-1);
 });
 
-it.each(["wasi", "standalone"] as const)("shares slots only in oversized functions of a quick build (%s)", (target) => {
+it.each(["wasi", "standalone"] as const)("shares the slots of a quick build, too (%s)", (target) => {
   const body: NeutralInstr[] = [...long];
   for (let i = 1; i <= many.length; i++)
     body.push(num(i), { op: "record.new", type: 0 }, set(i), get(i), { op: "record.get", type: 0, field: 0 }, set(0));
@@ -151,7 +151,7 @@ it.each(["wasi", "standalone"] as const)("shares slots only in oversized functio
   const result = lowerPreparedProgram(mod, resolveCompileTargetProfile({ target }), { prefer: "quick-build" });
   const lengths = new Map(result.module.functions.map((fn) => [fn.name, fn.locals.length]));
   expect(lengths.get("f")).toBe(1);
-  expect(lengths.get("small")).toBe(2);
+  expect(lengths.get("small")).toBe(0);
   const exports = runCommand(result.module);
   expect((exports.f as (n: number) => number)(0)).toBe(many.length);
   expect((exports.small as (n: number) => number)(7)).toBe(7);

@@ -161,7 +161,7 @@ const commandOf = (module: WasmModule, options?: CommandOptions): WasmModule =>
 function lowerOnBodies(
   program: NeutralProgram,
   library: CompiledLibrary,
-  { prefer, hostServices, sourceMap }: LoweringOptions,
+  { hostServices, sourceMap }: LoweringOptions,
   isCommand: boolean,
 ): LoweredPreparedProgram {
   if (library.part?.isLast === false) return keptPart(program, library);
@@ -171,7 +171,7 @@ function lowerOnBodies(
   const { linker } = bodies;
   const written = linker?.stored && writtenByLibrary(linker.stored);
   const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions), written);
-  const own = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
+  const own = unpackModule<NeutralProgram>(shareLocals(passed));
   const overflow = program.stackOverflow;
   const count = libraryEnd(library.prefix).function;
   const counted =
@@ -198,10 +198,10 @@ function lowerOnModule(
   program: NeutralProgram,
   library: CompiledLibrary,
   host: LibraryHost,
-  { prefer, libraryLink, sourceMap }: LoweringOptions,
+  { libraryLink, sourceMap }: LoweringOptions,
 ): LoweredPreparedProgram {
   const passed = finalizeWithoutPasses(program, new PackedCode(sourceMap === true, "neutral"));
-  const module = gcProgram(unpackModule(toGcModule(buildLimits(prefer).optimizes ? shareLocals(passed) : passed)));
+  const module = gcProgram(unpackModule(toGcModule(shareLocals(passed))));
   if (libraryLink === "dynamic") {
     // The library serves programs that reach other functions, too.
     const beside = putOnLibrary(module, { ...library, onlyReached: false }, host);
@@ -333,7 +333,6 @@ export function lowerPreparedProgram(
       ? { entered: startingWithParts, run: (module) => startParts(module, instantiator) }
       : { run: (module) => startModule(services ? trappingOnServices(module) : module) }),
   };
-  // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const simple =
     command &&
     optimizes &&
@@ -347,14 +346,14 @@ export function lowerPreparedProgram(
 
   type Pass = (input: NeutralProgram) => Packed<NeutralProgram>;
   // A map for truthiness names the functions whose branches it counts, so their code stays in them.
-  const shareCode = (module: Packed<NeutralProgram>) =>
-    shareLocals(options.truthinessProfiling?.mode === "map" ? module : shareArms(module));
+  const sharesCode = optimizes && options.truthinessProfiling?.mode !== "map";
   const finish = (pass: Pass, stage?: "before-start"): FinishedModule => {
     const start = optimizes && (!command || startsAhead) && stage !== "before-start" ? startup : undefined;
     const share = (input: NeutralProgram) => {
       const passed = pass(input);
       const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
-      return optimizes ? shareCode(whole) : whole;
+      // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
+      return shareLocals(sharesCode ? shareArms(whole) : whole);
     };
     if (backend === "linear") {
       const ready = (input: NeutralProgram) => counted(unpackModule(share(input)));
@@ -376,8 +375,7 @@ export function lowerPreparedProgram(
       );
     }
     const shared = share(program);
-    // A quick build has shared no locals yet. V8 keeps the state of all of them for every branch of a function.
-    const framed = command || environment === "none" ? compactReferenceFrames(shared, !optimizes) : shared;
+    const framed = command || environment === "none" ? compactReferenceFrames(shared) : shared;
     return lowerToGc(
       overflow !== undefined ? packModule(counted(unpackWhenRead(framed)), keepsPositions, "neutral") : framed,
       start,

@@ -410,6 +410,21 @@ describe("#9138 what takes the place of a call", () => {
     for (const callee of [chooses, builds]) expect(inlined(numeric("caller", callOf(callee)), callee).calls).toBe(1);
   });
 
+  it("(#11093) a small function a few times only, where the caller is very large already", () => {
+    const callsIn = (count: number, ownSteps: number) => {
+      const caller = numeric("caller", (b, x) => {
+        let value = x;
+        for (let step = 0; step < ownSteps; step++) value = b.emitBinary("f64.add", value, x, F64);
+        for (let call = 0; call < count; call++) value = callOf(next)(b, value);
+        return value;
+      });
+      return inlined(caller, next).calls;
+    };
+    expect(callsIn(1_000, 20_000)).toBe(0);
+    // (#11101) Each caller may grow by 200 operations.
+    expect(callsIn(1_000, 40_000)).toBe(900);
+  });
+
   it("each of 5,000 functions that call one another in turn", () => {
     const chain = [next];
     for (let link = 0; link < 5000; link++) chain.push(numeric("link", callOf(chain.at(-1)!)));

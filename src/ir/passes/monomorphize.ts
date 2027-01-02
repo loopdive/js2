@@ -76,6 +76,7 @@ import { recastInstruction } from "../packed/edits.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { copiedBlocks } from "./copy-function.js";
 import { irFnctorShapeKey } from "../type-key.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /** Maximum number of distinct type tuples we'll clone a single callee for. */
 const MAX_VARIANTS_PER_CALLEE = 4;
@@ -124,9 +125,7 @@ function groupCalls(functions: readonly IrFunction[]) {
     (id) => `ir/monomorphize: duplicate function unitId ${id}`,
     (caller, call, callee, { instrIdx }) => {
       if (instrIdx === undefined) return;
-      const calls = sites.get(callee) ?? [];
-      calls.push({ callerUnitId: caller.unitId, call });
-      sites.set(callee, calls);
+      listUnder(sites, callee, { callerUnitId: caller.unitId, call });
     },
   );
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();

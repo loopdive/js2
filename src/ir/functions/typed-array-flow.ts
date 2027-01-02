@@ -15,6 +15,7 @@ import { copyTarget, isLengthOrWrite } from "../arrays/typed-array-uses.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
 import type { CallsInSight } from "./calls-in-sight.js";
 import { type FunctionPlace, functionPlaces } from "./function-places.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /** What holds a value: a variable, a parameter, or a function for its result. */
 export type TypedArrayPlace = ts.VariableDeclaration | FunctionPlace;
@@ -175,9 +176,7 @@ function flowSteps(program: TypedArrayProgram) {
       for (const use of identifierIndex(file).get(name.text) ?? []) {
         const read = isNonReferenceName(use) ? undefined : declarationOf(use);
         if (!read || use.parent === read) continue;
-        const reads = readsOf.get(read);
-        if (reads) reads.push(use);
-        else readsOf.set(read, [use]);
+        listUnder(readsOf, read, use);
       }
     }
     return readsOf.get(declaration) ?? [];
