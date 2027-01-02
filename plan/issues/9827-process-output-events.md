@@ -45,4 +45,4 @@ jest's prompt passes 4 of 4. A program that only asks `isTTY` has 0.51 MB.
 
 ## Left open
 
-These outputs still write nothing: `write`, `getColorDepth` and `hasColors` throw and say so.
+These outputs still write nothing: `write` throws and says so. #11053 took `getColorDepth` and `hasColors` away.

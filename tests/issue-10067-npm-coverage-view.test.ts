@@ -90,7 +90,7 @@ it("does not read a broken entry as a failure of the tests, nor the other way ro
     compile: { success: false, timedOut: true, durationMs: 900000, binaryBytes: 100 },
     validation: { validates: false },
   });
-  expect(row()).toContain("3 / 3own testsentry does not compile");
+  expect(row()).toContain("3 / 3own tests, WasmGCentry does not compile");
   const { details, body } = open();
   expect(details["Package entry"]).toBe("Time limit reached · 900 s to compile");
   expect(details["Sample calls"]).toBe("Memory limit reached");
@@ -117,11 +117,28 @@ it("counts only real scores, and keeps own tests apart from sample inputs", asyn
     { tests: { ...workload, passed: 1 } },
   );
   expect(totals()).toEqual([
-    "7 of 7packages compile to valid WebAssembly",
-    "1 of 5pass all of their own tests that we run",
-    "1 of 2match Node on every sample input",
+    "7 of 7packages compile to valid WebAssembly (WasmGC)",
+    "1 of 5pass all of their own tests that we run on WasmGC",
+    "1 of 2match Node on every sample input on WasmGC",
   ]);
   expect(root.textContent).not.toMatch(/null|0 \/ 0|undefined|NaN/);
+});
+
+it("shows the tests of each build beside its speed, and a build without them as not tested (#11055)", async () => {
+  const targets = { linear: { ...ok, passed: 1, executed: 2, reason: "timed out" } };
+  const { row, open } = await page({
+    tests: { ...ok, targets },
+    compile: { success: false },
+    perf: { lanes: { standaloneDynamic: failed, linearDynamic: failed, nativeDynamic: failed } },
+  });
+  const problem = "Unresolved dynamic import";
+  expect(row()).toContain(
+    `3 / 3entry does not compileWasmGC${problem}1 / 3Linear memory${problem}–not testedNative${problem}`,
+  );
+  const { details } = open();
+  expect(details["Tests, WasmGC"]).toBe("3 of 3 (own tests)");
+  expect(details["Tests, Linear memory"]).toBe("1 of 3 (own tests) · 3 scored · 2 executed · Time limit reached");
+  expect(details).not.toHaveProperty("Tests, Native");
 });
 
 it("says how the scored tests relate to all tests of a project", async () => {
@@ -148,25 +165,25 @@ it("says how the scored tests relate to all tests of a project", async () => {
     },
   };
   const { details } = (await page(jest)).open();
-  expect(details.Tests).toBe(
+  expect(details["Tests, WasmGC"]).toBe(
     "355 of 356 (own tests) · 358 selected · 356 scored · 355 executed · 2,930 of 3,288 test definitions not run, " +
       "their setup is missing · 2 left out, they fail in Node too",
   );
-  expect(details["Against Node"]).toBe("1 of 356 scored cases without an execution result");
-  expect(details["Failed test"]).toBe("errorWithStack.test.ts · calls captureStackTrace (does not compile)");
+  expect(details["Against Node, WasmGC"]).toBe("1 of 356 scored cases without an execution result");
+  expect(details["Failed test, WasmGC"]).toBe("errorWithStack.test.ts · calls captureStackTrace (does not compile)");
 });
 
 it("counts the same tests of older React reports once", async () => {
   const tests = { ...ok, upstreamTestsSeen: 24, unavailableInfra: 21, harnessIncompatible: 21 };
   const { details } = (await page({ name: "react", tests })).open("react");
-  expect(details.Tests).toBe("3 of 3 (own tests) · 24 in the project · 21 left out, they fail in Node too");
+  expect(details["Tests, WasmGC"]).toBe("3 of 3 (own tests) · 24 in the project · 21 left out, they fail in Node too");
 });
 
 it("shows a selection without a score", async () => {
   const tests = { kind: "upstream-suite", status: "blocked", admitted: 6, executed: 0 };
   const { row, open } = await page({ tests });
   expect(row()).toContain("–no result");
-  expect(open().details.Tests).toBe("No result: blocked · 6 selected · 0 executed");
+  expect(open().details["Tests, WasmGC"]).toBe("No result: blocked · 6 selected · 0 executed");
 });
 
 it("shows the first sample input that differs, without the stack of the program", async () => {
@@ -180,7 +197,7 @@ it("shows the first sample input that differs, without the stack of the program"
   );
   expect(open("pkg-0").details["First difference"]).toBe("Input 1: Node returned 1, js2 returned 0");
   expect(open("pkg-1").details["First difference"]).toBe("Input 0: Node returned 0, js2 threw (TypeError)");
-  expect(open("pkg-2").details.Tests).toBe("No result: Guest exception (payload unavailable)");
+  expect(open("pkg-2").details["Tests, WasmGC"]).toBe("No result: Guest exception (payload unavailable)");
   expect(root.textContent).not.toContain("/private");
 });
 
@@ -202,7 +219,7 @@ it("keeps packages without code or without a report out of the totals", async ()
       measuredAt: "2026-12-26T14:00:00Z",
     },
   );
-  expect(totals()[0]).toBe("1 of 1packages compile to valid WebAssembly");
+  expect(totals()[0]).toBe("1 of 1packages compile to valid WebAssembly (WasmGC)");
   expect(titles()).toEqual(["Packages (2)", "Types only (1)"]);
   expect(row("@types/node")).toContain("CheckedtypesOnly types, nothing to run");
   expect(open("@types/node").details.Check).toBe("TypeScript consumer passed.");

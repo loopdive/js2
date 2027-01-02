@@ -48,7 +48,7 @@ const CANARY_SOURCE = `beginFile(${JSON.stringify(CANARY)});
 register("", () => check(same({ a: [1] }, { a: [2] }), undefined, "as it has to"));
 `;
 
-/** One program of all these test files. It starts in the package's directory, which a compiled program has as its root. */
+/** One program of all these test files. It starts in the repository's directory, the root of a compiled program. */
 export function writeProgram(root, files, { name, framework, registry, setup, first = "" }) {
   const frameworks = join(root, ".own-tests");
   writeFileSync(join(frameworks, "registry.ts"), registry);

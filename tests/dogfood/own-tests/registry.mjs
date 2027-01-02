@@ -14,6 +14,7 @@ export const NOT_LOADED = "the file could not be loaded";
 const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
+let endsOfFile: any[] = [];
 const allHooks: any[] = [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll];
 let hooksOfSetup: any[] = [[], [], [], []];
 /** The hooks that the package's setup module registered belong to every file. */
@@ -29,7 +30,13 @@ export function atEndOfFile(work: any): void {
 export function beginFile(name: string): void {
   currentFile = name;
   allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
+  const ends: any[] = (endsOfFile = []);
+  afterAll(async () => {
+    while (ends.length > 0) await ends.pop()();
+  });
 }
+/** Runs the hook after the last test of the file, also where no test follows it. */
+export const afterFile = (hook: any): void => void endsOfFile.push(hook);
 export const fileName = (): string => currentFile;
 /** Runs a file, which registers its tests. What it throws costs only its own, as in a runner with a process for each. */
 export async function loadFile(name: string, load: any): Promise<any> {

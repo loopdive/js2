@@ -91,9 +91,12 @@ const partsHash = ({ folders, submodules }) =>
         .slice(0, 8)}`
     : "";
 
-/** The repository at the commit of the pin, as it was there: an earlier run changed its tests. */
+/** The repository at the commit of the pin, as it was there: an earlier run changed its tests and left files. */
 function clone(root, { repo, commit, folders, submodules }) {
-  if (existsSync(root)) return git(root, "checkout", "-q", "-f", commit);
+  if (existsSync(root)) {
+    git(root, "checkout", "-q", "-f", commit);
+    return git(root, "clean", "-q", "-ffdx");
+  }
   mkdirSync(dirname(root), { recursive: true });
   const fresh = mkdtempSync(join(dirname(root), "clone-"));
   try {
@@ -271,6 +274,8 @@ export async function setupOwnTests(name, pin) {
   const inRepository = new Set(files);
   const isBuilt = (path) => !inRepository.has(path) && existsSync(join(release.root, relative(base, join(root, path))));
   const { texts, links } = filesIn(root, isBuilt);
+  // A test can look for the repository itself.
+  texts["/.git/HEAD"] = readFileSync(join(root, ".git/HEAD"), "utf8");
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
   return { root, version: release.version, testFiles, deferred, computing, privateFiles };
