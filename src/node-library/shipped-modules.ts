@@ -109,6 +109,8 @@ export function shippedModule(
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
+export const isFileModule = (specifier: string): boolean => FILE_MODULES.has(specifier.replace(/^node:/, ""));
+
 export const importsVm = (specifier: string): boolean => specifier === "vm" || specifier === "node:vm";
 
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;

@@ -47,6 +47,8 @@ export interface WrapperNames {
   readonly requires: readonly RequireCall[];
   /** `require` is a value or is called with a computed name, so it can be called with any name. */
   readonly passesRequire: boolean;
+  /** `require` is a value, so other code can change its members. */
+  readonly holdsRequire: boolean;
   /** A guarded alias needs the loader, but all its calls have known names. */
   readonly moduleAlias: ModuleAliasAccess;
   /**
@@ -77,6 +79,9 @@ export function memberName(node: ts.Node): string | undefined {
   if (!ts.isElementAccessExpression(node)) return undefined;
   return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
+
+/** Whether `node` is the function that a call names. */
+export const isCalled = (node: ts.Node): boolean => ts.isCallExpression(node.parent) && node.parent.expression === node;
 
 /** The key in `const { exports: own } = object`. */
 const isBindingKey = (name: ts.Identifier): boolean =>
@@ -137,14 +142,14 @@ export function passedSpecifier(node: ts.Node): string | undefined {
 /** The call of `callee`, a `require`, by the name of a module. */
 export function requireCall(callee: ts.Expression): RequireCall | undefined {
   const call = callee.parent;
-  const specifier = ts.isCallExpression(call) && call.expression === callee ? literalArgument(call) : undefined;
+  const specifier = isCalled(callee) ? literalArgument(call as ts.CallExpression) : undefined;
   return specifier === undefined ? undefined : { specifier, call: call as ts.CallExpression };
 }
 
 /** The use of a member of `require` or `module` that the loaders do not provide. */
 export function memberUse(object: ts.Expression, what: string): UnsupportedUse {
   const { parent } = object;
-  const isCallee = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+  const isCallee = isCalled(parent);
   return { node: isCallee ? (parent as ts.Expression) : object, isCallee, what };
 }
 
@@ -167,6 +172,7 @@ class WrapperNamesReader implements WrapperNames {
   readonly mainReads: ts.Expression[] = [];
   readsProcess = false;
   passesRequire = false;
+  holdsRequire = false;
   readonly moduleAlias: ModuleAliasAccess = "open";
   keepsRequire = false;
   readsModuleRequire = false;
@@ -187,7 +193,7 @@ class WrapperNamesReader implements WrapperNames {
         !this.unsupported.length
       )
         this.moduleAlias = moduleAliasAccess(source, this.passedSpecifiers);
-      this.readsModuleRequire = this.keepsRequire = this.passesRequire = true;
+      this.readsModuleRequire = this.keepsRequire = this.passesRequire = this.holdsRequire = true;
     }
   }
 
@@ -248,7 +254,7 @@ class WrapperNamesReader implements WrapperNames {
     if (this.replaced.has("require")) {
       const { parent } = name;
       const isStore = ts.isBinaryExpression(parent) && parent.left === name;
-      if (!isStore) this.keepsRequire = this.passesRequire = true;
+      if (!isStore) this.keepsRequire = this.passesRequire = this.holdsRequire = true;
     } else if (this.linkCall(name)) return;
     else if (member === "main") this.mainReads.push(name.parent as ts.Expression);
     else if (member !== undefined && (name.parent as ts.AccessExpression).expression === name)
@@ -256,6 +262,7 @@ class WrapperNamesReader implements WrapperNames {
     else {
       this.keepsRequire = true;
       this.passesRequire ||= !ts.isTypeOfExpression(name.parent);
+      this.holdsRequire ||= !ts.isTypeOfExpression(name.parent) && !isCalled(name);
     }
   }
 

@@ -21,6 +21,7 @@ import {
   type RequireUses,
 } from "./cjs-module-loader.js";
 import {
+  isCalled,
   memberName,
   memberUse,
   passedSpecifier,
@@ -70,6 +71,7 @@ export class CreatedRequire implements RequireUses {
   readonly requires: RequireCall[] = [];
   /** Such a function has another use, so it can be called with any name and asked for its members. */
   passesRequire = false;
+  holdsRequire = false;
   readonly passedSpecifiers = new Set<string>();
   readonly unsupported: UnsupportedUse[] = [];
   private readonly creators: ReturnType<typeof creatorNames>;
@@ -138,13 +140,17 @@ export class CreatedRequire implements RequireUses {
     else if (member === "main") return;
     // `const { resolve } = createRequire(…)` and `createRequire(…).resolve` end no program that only holds the function.
     else if (ofMember && (ofMember.isCallee || ts.isIdentifier(use))) this.unsupported.push(ofMember);
-    else this.passesRequire = true;
+    else {
+      this.passesRequire = true;
+      this.holdsRequire ||= !isCalled(use);
+    }
   }
 
-  /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
-  link(linked: ReadonlyMap<string, string>, paths: CommonJsLinks["paths"]): string {
+  /** The file's text with its calls linked. */
+  link(links: CommonJsLinks): string {
     const { source, requires } = this;
-    const aborts = new Aborts(source);
+    const { linked, paths } = links;
+    const aborts = new Aborts(source, links);
     const require = freshName(source, "__cjs_require");
     const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
     const uses = [...edits, ...wrapperEdits(this, paths, aborts)];
