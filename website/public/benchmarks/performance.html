@@ -78,8 +78,8 @@
         <strong>Runtime</strong>
         in the menu turns every bar on this website into times, one step after another: startup loads the program, init
         runs its top-level code, cold is its first call, and warm is one call after many. The whole bar is the whole
-        time, and the thin bar below it is V8's. Starting Node.js or Wasmtime itself is not counted, and neither is
-        loading a native program.
+        time, and the two lines are V8's first run and its whole time. Starting Node.js or Wasmtime itself is not
+        counted, and neither is loading a native program.
       </p>
       <p class="lead">
         js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear

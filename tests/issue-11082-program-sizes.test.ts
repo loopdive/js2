@@ -19,7 +19,7 @@ const draw = (lane: object, options: object): HTMLElement => {
   return sizeChart(lanes, options).barsOf(lanes)(lane);
 };
 const parts = (bar: HTMLElement) =>
-  [...bar.querySelectorAll<HTMLElement>(".part.own")].map(({ className }) => className.split(" ").at(-1));
+  [...bar.querySelectorAll<HTMLElement>(".fill")].map(({ className }) => className.split(" ").at(-1));
 const figuresOf = (bar: HTMLElement) => [...bar.querySelectorAll(".value")].map(({ textContent }) => textContent);
 
 afterEach(() => document.body.replaceChildren());

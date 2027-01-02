@@ -1,41 +1,37 @@
 // A bar whose parts stand one after another and add up, for charts where the whole counts: times (benchmark-runtime-bar.js)
-// and sizes (benchmark-size-bar.js). The thin bar below it is the same for the baseline (V8, unless the page says otherwise).
+// and sizes (benchmark-size-bar.js). It looks like the bar of a speed (benchmark-bar.js), lines for the baseline included (V8,
+// unless the page says otherwise).
 //
-// The parts of a bar are `[name, amount]` in their order. A chart describes each name as `{ name, fill }`.
-import { element, placed } from "./benchmark-bar.js";
+// The parts of a bar are `[name, amount]` in their order. A chart describes each name as `{ name, tint }`, and each line as
+// `{ name, kind, at }`, where `at` says which amount of the baseline's parts it stands for.
+import { element, placed, tintStyle } from "./benchmark-bar.js";
 import { sumOf } from "./benchmark-speed-data.js";
 
 export const STACKED_STYLE = `
   .stacked .value { white-space: nowrap; }
-  .track .part { position: absolute; }
-  .stacked .own { top: 0; height: 64%; }
-  .stacked .baseline { bottom: 0; height: 22%; opacity: 0.75; }
-  .key .part { display: inline-block; width: 11px; height: 11px; margin: 0 7px 0 0; border-radius: 2px; vertical-align: -1px; }
-  .key .part.thin { height: 4px; vertical-align: 3px; background: var(--fg-faint); }
+  .stacked .fill:not(:last-of-type) { border-radius: 0; }
+  .key .fill { position: static; display: inline-block; width: 11px; height: 11px; margin: 0 7px 0 0; border-radius: 2px; vertical-align: -1px; animation: none; }
 `;
 
 export const partStyle = (kinds) =>
   Object.entries(kinds)
-    .map(([part, { fill }]) => `.part.${part} { background: ${fill}; }`)
-    .join("\n  ");
+    .map(([part, { tint }]) => tintStyle([part, tint]))
+    .join("");
 
-function stacked(className, parts, longest) {
+/** What the scale of the bars `all` ends at, with some room behind the longest. */
+export const scaleOf = (all) => Math.max(...all.map((parts) => sumOf(parts ?? []))) * 1.04;
+
+/** The parts of a program, and the `lines` of the baseline, on a scale that ends at `end`. Null was not measured. */
+export function stackedTrack(own, baseline, { end, lines }) {
   let from = 0;
-  return parts.map(([part, amount]) => {
-    const node = placed(`part ${className} ${part}`, from / longest, amount / longest);
+  const fills = (own ?? []).map(([part, amount]) => {
+    const fill = placed(`fill ${part}`, from / end, amount / end);
     from += amount;
-    return node;
+    return fill;
   });
+  const marks = baseline ? lines.map(({ kind, at }) => placed(`mark ${kind}`, at(baseline) / end)) : [];
+  return element("div", "track", ...fills, ...marks);
 }
-
-/** Both bars on a scale that ends at `longest`. Parts that were not measured are null. */
-export const stackedTrack = (own, baseline, longest) =>
-  element(
-    "div",
-    "track",
-    ...(own ? stacked("own", own, longest) : []),
-    ...(baseline ? stacked("baseline", baseline, longest) : []),
-  );
 
 export const figure = (kind, parts, write) =>
   parts ? element("span", `value ${kind}`, write(sumOf(parts))) : element("span", "value none", "–");
@@ -53,13 +49,15 @@ export function barWith(className, words, ...children) {
   return bar;
 }
 
-/** The names of those `kinds` that are in one of `bars`, of the thin bar, and how to read them. */
-export function partKey(kinds, bars, baselineName) {
+/** The names of those `kinds` that are in one of `bars`, of the lines, and how to read them. */
+export function partKey(kinds, bars, lines) {
   const shown = new Set(bars.flatMap((parts) => (parts ?? []).map(([part]) => part)));
-  const keys = Object.entries(kinds)
-    .filter(([part]) => shown.has(part))
-    .map(([part, { name }]) => element("span", "", element("i", `part ${part}`), name));
-  const thin = element("span", "", element("i", "part thin"), baselineName);
-  const note = element("span", "better", "lower is better, each program has its own scale");
-  return element("div", "key", ...keys, thin, note);
+  const names = Object.entries(kinds).filter(([part]) => shown.has(part));
+  return element(
+    "div",
+    "key",
+    ...names.map(([part, { name }]) => element("span", "", element("i", `fill ${part}`), name)),
+    ...lines.map(({ kind, name }) => element("span", "", element("i", `mark ${kind}`), name)),
+    element("span", "better", "lower is better, each program has its own scale"),
+  );
 }

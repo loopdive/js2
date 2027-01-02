@@ -39,7 +39,7 @@ Website:
 
 - `t262-view-state.js`: `siteChoice`, one rule for a choice that holds on every page (menu, address, memory). The target
   becomes its first use, `bars` its second. `site-nav.js` has a control for each.
-- `benchmark-runtime-bar.js`: the steps one after another on a linear scale per program, V8's below them.
+- `benchmark-runtime-bar.js`: the steps one after another on a linear scale per program, V8's first run and total as lines.
 - `benchmark-chart.js`: both ways to draw bars behind one interface, used by `benchmark-rows.js` and `benchmark-speeds.js`.
 - `speedsFrom` keeps the times behind the speeds, so every series has them, the npm page too.
 - A file from before this change, and the Python programs, have the first run as one striped step that says so.

@@ -16,22 +16,26 @@ const program = { name: "Richards", target: "linear", wasmUs: 2, jsUs: 1, coldWa
 const measured = { firstRuns: 10, coldWasmSteps: steps, coldJsSteps: { startup: 5, init: 5, cold: 20 } };
 const rowsOf = (...programs: object[]) => SERIES.octane.rows({ programs });
 const draw = (rows: any[], lane = rows[0]): HTMLElement => chartsOf(rows, { bars: "runtime" }).speed.barsOf(rows)(lane);
-const widths = (bar: HTMLElement, which: string) =>
-  [...bar.querySelectorAll<HTMLElement>(`.part.${which}`)].map(({ className, style }) => [
+/** The parts or the lines of a bar, each with a position as a share of V8's or the program's 80 µs. */
+const shares = (bar: HTMLElement, which: "fill" | "mark", side: "width" | "left") =>
+  [...bar.querySelectorAll<HTMLElement>(`.${which}`)].map(({ className, style }) => [
     className.split(" ").at(-1),
-    Math.round(Number.parseFloat(style.width)),
+    Math.round(Number.parseFloat(style[side]) * 1.04),
   ]);
 
-it("draws the four steps one after another, and V8's below them on the same scale", () => {
+it("draws the four steps one after another, and V8's first run and total as lines on the same scale", () => {
   const bar = draw(rowsOf({ ...program, ...measured }));
   // Ten runs each: 60 and 20 microseconds of the program, 30 and 10 of V8.
-  expect(widths(bar, "own")).toEqual([
+  expect(shares(bar, "fill", "width")).toEqual([
     ["startup", 13],
     ["init", 25],
     ["cold", 38],
     ["warm", 25],
   ]);
-  expect(widths(bar, "baseline").reduce((sum, [, width]) => sum + Number(width), 0)).toBe(50);
+  expect(shares(bar, "mark", "left")).toEqual([
+    ["cold", 38],
+    ["warm", 50],
+  ]);
   expect([...bar.querySelectorAll(".value")].map(({ textContent }) => textContent)).toEqual(["80 µs", "40 µs"]);
   expect(bar.title).toBe(
     "Total 80 µs: startup 10 µs, init 20 µs, cold 30 µs, warm 20 µs; " +
@@ -41,7 +45,7 @@ it("draws the four steps one after another, and V8's below them on the same scal
 
 it("says so where the first run was not measured in steps, or not at all", () => {
   const unsplit = rowsOf(program);
-  expect(widths(draw(unsplit), "own").map(([step]) => step)).toEqual(["first", "warm"]);
+  expect(shares(draw(unsplit), "fill", "width").map(([step]) => step)).toEqual(["first", "warm"]);
   expect(chartsOf(unsplit, { bars: "runtime" }).speed.heading().textContent).toContain("steps not split");
   const [warmOnly] = rowsOf({ ...program, coldWasmUs: undefined });
   expect(stepsOf(warmOnly.times.own)).toBeNull();

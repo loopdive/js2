@@ -42,8 +42,9 @@ What is counted:
 Website:
 
 - `speedsFrom` passes the sizes on as `bytes: { own, baseline }`, so every series has them in one shape.
-- `benchmark-stacked-bar.js` is the part of the runtime bar (#11078) that does not depend on time: parts that add up, the
-  baseline's below. `benchmark-runtime-bar.js` and `benchmark-size-bar.js` are its two users.
+- `benchmark-stacked-bar.js` is the part of the runtime bar (#11078) that does not depend on time: parts that add up, and lines
+  for the baseline. `benchmark-runtime-bar.js` and `benchmark-size-bar.js` are its two users. They look like the speed bars, by
+  the same `fill`, `mark` and `tint` (the project lead on 2027-01-02: "The bar chart style should be kept the same").
 - `sizes` is a third `siteChoice` (`?size=program`), remembered on every page. Its buttons stand beside the charts, with the
   choice of the engine, and in the controls of the npm page.
 - `chartsOf` makes the charts of every table, `whenChosen` hands each page the engines to count, so no page knows the switch.
