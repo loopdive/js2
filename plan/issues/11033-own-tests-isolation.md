@@ -58,5 +58,11 @@ Tests that count in Node, measured 2027-01-01 (before: b7fb5c9e64, which has the
 - minimatch (501) and picomatch (1,983) count as many as before.
 - Test: `tests/issue-11027-npm-own-tests.test.ts`.
 
-Compiled to WasmGC: minimatch 499 of 501, where two tests start Node as another process. glob 349 of 370 in a first run,
-with [#11031](https://github.com/loopdive/js2/pull/10807) and [#11041](https://github.com/loopdive/js2/pull/10802) on top.
+Two more gaps of the setup showed in the compiled runs: a name that holds the repository's path did not match, and a test
+was given up after 10,000 steps, where glob makes thousands of walks in one test. Now a path in a name means the same in
+both, and only time ends a test.
+
+Compiled to WasmGC: minimatch 499 of 501, where two tests start Node as another process. glob 368 of 370, measured
+2027-01-02 together with [#11031](https://github.com/loopdive/js2/pull/10807),
+[#11041](https://github.com/loopdive/js2/pull/10802), [#11052](https://github.com/loopdive/js2/pull/10812) and the fix for
+copies of `fs`.

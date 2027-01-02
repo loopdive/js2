@@ -97,7 +97,10 @@ export function runInNode(entry) {
       { timeout: NATIVE_LIMIT_MS, maxBuffer: 1 << 28, cwd: root },
       (error, _out, stderr) => {
         try {
-          resolve(JSON.parse(readFileSync(output, "utf8")));
+          const result = JSON.parse(readFileSync(output, "utf8"));
+          // A name can hold a path, and the repository's directory is the root of a compiled program.
+          const nameOfPath = (name) => name.replaceAll(`${root}/`, "/").replaceAll(root, "/");
+          resolve({ ...result, names: result.names.map(nameOfPath) });
         } catch {
           resolve({ ...NO_RESULT, fatal: error?.killed ? "Node did not finish" : stderr.slice(-2000) });
         }

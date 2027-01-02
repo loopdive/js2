@@ -266,6 +266,12 @@ describe("the npm packages' own tests", () => {
     expect(results).toEqual(Array(3).fill({ begin: "", run: "" }));
   });
 
+  it("names the directory of the repository as a compiled program does", async () => {
+    const name = "JSON.stringify([process.cwd(), process.cwd() + '/a'])";
+    const [names] = await outcomes("ubqtest", `import { test } from "ubqtest"; test(${name}, () => {});`);
+    expect(names).toEqual({ '["/","/a"]': "" });
+  });
+
   it("matches values by their class in tap alone", async () => {
     const pattern = "{ count: Number, name: String, list: Array, gone: undefined }";
     const value = '{ count: 1, name: "a", list: [] }';
