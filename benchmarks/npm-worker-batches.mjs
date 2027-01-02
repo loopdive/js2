@@ -7,11 +7,11 @@
 // Measures throughput including messaging. Not a single-document latency score.
 import { once } from "node:events";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { checksumMismatch } from "../scripts/lib/npm-compat-perf.mjs";
-import { NPM_COMPAT_CATALOG_NAMES } from "../tests/dogfood/npm-compat-catalog.mjs";
+import { checksumMismatch, packageBatch } from "../scripts/lib/npm-compat-perf.mjs";
 import {
+  batchOf,
   buildNpmCompatPerfDriver,
-  NPM_COMPAT_PERF_BENCHMARK_EXPORT,
+  NPM_COMPAT_PERF_PACKAGE_NAMES,
   NPM_COMPAT_PERF_SPECS,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
 import { packageNamespace } from "../tests/dogfood/workloads/workload.mjs";
@@ -25,22 +25,20 @@ const now = () => performance.now();
 async function nativeDriver(name, entry) {
   const spec = NPM_COMPAT_PERF_SPECS[name],
     pkg = await packageNamespace(entry, spec.parts);
-  return (n, seed) => {
-    let total = 0;
-    for (let i = 0; i < n; i++)
-      total += Number(spec.nativeOperation(pkg, spec.dynamicInput(spec.staticInput, seed, i)));
-    return total;
-  };
+  const operation = (seed, i) => spec.nativeOperation(pkg, spec.dynamicInput(spec.staticInput, seed, i));
+  return (n, seed) => packageBatch(operation, seed, spec.isAsync)(n);
 }
 
 async function serve({ module, name, entry }) {
   const native = await nativeDriver(name, entry);
   const instance = new WebAssembly.Instance(module, {});
   instance.exports.__module_init?.();
-  const run = instance.exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
-  parentPort.on("message", ({ seeds, engine }) => {
+  const run = batchOf(instance.exports);
+  parentPort.on("message", async ({ seeds, engine }) => {
     const op = engine === "V8" ? native : run;
-    parentPort.postMessage(seeds.map((seed) => op(iterations, seed)));
+    const results = [];
+    for (const seed of seeds) results.push(await op(iterations, seed));
+    parentPort.postMessage(results);
   });
   parentPort.postMessage("ready");
 }
@@ -49,7 +47,8 @@ async function measure(pool, oracle) {
   const cases = ["V8", "IR"].flatMap((engine) => [1, 2, 4].map((count) => ({ engine, count, elapsed: [], empty: [] })));
   for (let round = 0; round < 30; round++) {
     const seeds = Array.from({ length: jobs }, (_, i) => 4381 + round * jobs + i);
-    const expected = seeds.map((seed) => oracle(iterations, seed));
+    const expected = [];
+    for (const seed of seeds) expected.push(await oracle(iterations, seed));
     const order = cases.slice(round % cases.length).concat(cases.slice(0, round % cases.length));
     if (Math.floor(round / cases.length) % 2) order.reverse();
     for (const sample of order) {
@@ -94,9 +93,8 @@ async function measure(pool, oracle) {
 }
 
 async function benchmark(name = "marked", target = "linear") {
-  const workloads = ["marked", ...NPM_COMPAT_CATALOG_NAMES].filter((n) => Object.hasOwn(NPM_COMPAT_PERF_SPECS, n));
-  if (!["linear", "standalone"].includes(target) || !workloads.includes(name))
-    throw Error(`Expected one of ${workloads.join(", ")} and linear or standalone`);
+  if (!["linear", "standalone"].includes(target) || !NPM_COMPAT_PERF_PACKAGE_NAMES.includes(name))
+    throw Error(`Expected one of ${NPM_COMPAT_PERF_PACKAGE_NAMES.join(", ")} and linear or standalone`);
   const { compilePreparedBenchmark } = await import("../src/benchmarks/prepared-compile.ts");
   const { setupNpmCompatPackage } = await import("../tests/dogfood/npm-compat-setup.mjs");
   const { packagePerfEntry, resolvedDriverProgram } = await import("../scripts/lib/npm-compat-driver-program.mjs");
@@ -109,6 +107,7 @@ async function benchmark(name = "marked", target = "linear") {
   const program = await resolvedDriverProgram(entry.driverRoot, lane, driver, {
     privateFs: setup.privateFs ?? spec.privateFs,
     platform: spec.platform,
+    isAsync: spec.isAsync,
   });
   const start = now();
   const built = await compilePreparedBenchmark(program, { target, optimizeLevel: 4 });

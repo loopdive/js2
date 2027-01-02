@@ -10,6 +10,7 @@ import { setupNpmCompatPackage } from "../npm-compat-setup.mjs";
 import {
   buildNpmCompatPerfDriver,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
+  NPM_COMPAT_PERF_RESULT_EXPORT,
   NPM_COMPAT_PERF_SPECS,
   withProbeEnvironment,
 } from "../npm-compat-perf-specs.mjs";
@@ -24,10 +25,17 @@ const TIMED_MS = 50;
 function runDriver(spec, { driverRoot, specifier }) {
   if (spec.guestExecutables) return null;
   const file = join(driverRoot, `.js2-npm-workload-${process.pid}.mjs`);
-  const print = `console.log(JSON.stringify([0, 1, 2].map((seed) => ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(1, seed))));`;
+  const print = `
+const answers = [];
+for (const seed of [0, 1, 2]) {
+  let result = ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(1, seed);
+  ${spec.isAsync ? `while (Number.isNaN((result = ${NPM_COMPAT_PERF_RESULT_EXPORT}()))) await new Promise(setImmediate);` : ""}
+  answers.push(result);
+}
+console.log(JSON.stringify(answers));`;
   writeFileSync(file, `${buildNpmCompatPerfDriver(spec, specifier, "standalone-dynamic")}\n${print}`);
   try {
-    return JSON.parse(execFileSync(process.execPath, [file], { encoding: "utf8" }));
+    return JSON.parse(execFileSync(process.execPath, [file], { encoding: "utf8", timeout: 60_000 }));
   } finally {
     rmSync(file, { force: true });
   }
@@ -35,12 +43,16 @@ function runDriver(spec, { driverRoot, specifier }) {
 
 async function runNatively(spec, entry) {
   const namespace = await packageNamespace(entry, spec.parts);
-  const runAll = () => spec.samples.map((text) => spec.nativeOperation(namespace, text));
-  const results = runAll();
-  const again = runAll();
+  const runAll = async () => {
+    const results = [];
+    for (const text of spec.samples) results.push(await spec.nativeOperation(namespace, text));
+    return results;
+  };
+  const results = await runAll();
+  const again = await runAll();
   let calls = 0;
   const started = performance.now();
-  while (performance.now() - started < TIMED_MS) calls += runAll().length;
+  while (performance.now() - started < TIMED_MS) calls += (await runAll()).length;
   return { results, again, us: ((performance.now() - started) / calls) * 1000 };
 }
 

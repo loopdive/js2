@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { abortSiteOf, renderHarnessThrownText, safeStringifyThrown } from "../../../scripts/lib/wasm-exn-render.mjs";
-import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../npm-compat-perf-specs.mjs";
+import { batchOf, NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../npm-compat-perf-specs.mjs";
 
 const UNREADABLE_GUEST_ERROR = "WebAssembly.Exception (guest payload unavailable)";
 
@@ -20,7 +20,7 @@ export function compareModuleSamples(lane, module, instance, abortSites) {
     const { exports } = instance;
     if (typeof exports.__module_init === "function") exports.__module_init();
     lane.prepareRuntimeInput?.(exports);
-    const batch = exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
+    const batch = batchOf(exports);
     if (typeof batch !== "function") throw new Error("missing " + NPM_COMPAT_PERF_BENCHMARK_EXPORT + " export");
     return batch;
   };
@@ -30,13 +30,7 @@ export function compareModuleSamples(lane, module, instance, abortSites) {
     instance = undefined;
     return reason;
   };
-  return compareSamples(
-    lane.sampleCount,
-    lane.nodeOperation,
-    instance?.exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT],
-    restart,
-    describe,
-  );
+  return compareSamples(lane.sampleCount, lane.nodeOperation, instance && batchOf(instance.exports), restart, describe);
 }
 
 // A measured binary need not export its exception tag. A separate diagnostic
@@ -50,7 +44,7 @@ export async function replaySampleErrors(lane, tests, compile) {
     exceptionKindExport: true,
   });
   if (!build.ok) throw new Error(build.error);
-  const replay = compareModuleSamples(lane, new WebAssembly.Module(build.binary), undefined, build.abortSites);
+  const replay = await compareModuleSamples(lane, new WebAssembly.Module(build.binary), undefined, build.abortSites);
   return opaque.map(({ seed }) => {
     const input = replay.cases.find((entry) => entry.seed === seed);
     return { seed, reason: input?.error ?? replay.reason ?? "the throw did not recur" };
@@ -58,12 +52,12 @@ export async function replaySampleErrors(lane, tests, compile) {
 }
 
 // (#10244) Compare one call per input, never a sum that could hide a pair of errors.
-export function compareSamples(count, node, wasm, restart, describe = safeStringifyThrown) {
+export async function compareSamples(count, node, wasm, restart, describe = safeStringifyThrown) {
   const cases = [];
   for (let seed = 0; seed < count; seed++) {
     let expected;
     try {
-      expected = node(seed, 0);
+      expected = await node(seed, 0);
       if (!Number.isFinite(expected)) throw new Error("non-finite result");
     } catch (error) {
       return {

@@ -20,10 +20,10 @@ const FAST_TIMING = {
 };
 
 describe("#3781 npm performance harness placement", () => {
-  it("gives Wasm and Node the same batched loop scope and divides by its operation count", () => {
+  it("gives Wasm and Node the same batched loop scope and divides by its operation count", async () => {
     const wasmBatchSizes: number[] = [];
     const nodeBatchSizes: number[] = [];
-    const result = measureStandalonePerf(
+    const result = await measureStandalonePerf(
       "increment",
       (iterations: number) => {
         wasmBatchSizes.push(iterations);
@@ -45,8 +45,8 @@ describe("#3781 npm performance harness placement", () => {
     expect(nodeBatchSizes.filter((size) => size === result.iters)).toHaveLength(3);
   });
 
-  it("reports a standalone runtime input separately from a compile-time-static standalone input", () => {
-    const result = measureStandalonePerf(
+  it("reports a standalone runtime input separately from a compile-time-static standalone input", async () => {
+    const result = await measureStandalonePerf(
       "runtime-selected increment",
       (iterations) => iterations,
       (iterations) => iterations,
@@ -125,7 +125,7 @@ describe("#3781 npm performance harness placement", () => {
     });
   });
 
-  it("uses the native clock and rejects a different timed checksum", () => {
+  it("uses the native clock and rejects a different timed checksum", async () => {
     const timed = (checksum: (n: number) => number) =>
       measureStandalonePerf(
         "op",
@@ -142,13 +142,13 @@ describe("#3781 npm performance harness placement", () => {
     let ticks = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => ++ticks / 1000);
     try {
-      expect(timed((n) => n)).toMatchObject({ status: "measured", placement: "native", wasmUs: 5, iters: 400 });
-      expect(timed((n) => n + 1)).toMatchObject({
+      expect(await timed((n) => n)).toMatchObject({ status: "measured", placement: "native", wasmUs: 5, iters: 400 });
+      expect(await timed((n) => n + 1)).toMatchObject({
         status: "result-mismatch",
         placement: "native",
         diagnostic: expect.stringContaining("checksum mismatch: Native"),
       });
-      const failed = { name: "pkg", perf: { lanes: { nativeDynamic: timed(() => NaN) } } };
+      const failed = { name: "pkg", perf: { lanes: { nativeDynamic: await timed(() => NaN) } } };
       expect(npmPerfRows([failed])).toEqual([]);
       expect(npmPerfHistoryPoint([failed], "2026-12-28T00:00:00Z").packages).toEqual({});
     } finally {

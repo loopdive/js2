@@ -168,8 +168,8 @@ describe("#10899 small functions over lists", TIMEOUT, () => {
     // The functions of the program in their order: the last is `total`, the one with the loop.
     const methods = [...found.calls].filter(([name]) => /__closure_\d+$/.test(name));
     expect(methods).toHaveLength(11);
-    // What is left are the two `run`, of which one runs for each class. Without the rule there are six.
-    expect(methods.at(-1)![1].filter((name) => name === "<anonymous-function>")).toHaveLength(2);
+    // Without the rule there are six. (#11101) The two `run`, of which one runs for each class, are copied too.
+    expect(methods.at(-1)![1].filter((name) => name === "<anonymous-function>")).toHaveLength(0);
     expect([...found.steady]).toContain(".items");
   });
 

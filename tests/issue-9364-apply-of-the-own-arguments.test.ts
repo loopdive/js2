@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -14,6 +14,11 @@ function shown(a, b) {
   return [this === undefined ? "none" : this && this.tag, arguments.length, a, b, arguments[2]].join();
 }
 function forward() { return this.target.apply(this, arguments); }
+function restAll(...r) { return this.target.apply(this, r); }
+function restSome(a,b,...r) { return this.target["apply"](this, r); }
+const arrow = (tag,...r) => shown.apply({ tag }, r);
+function restLoop(...r) { let text=""; for(let i=0;i<2;i++)text+=this.target.apply(this,r);return text; }
+function restTwice(...r) { return this.target.apply(this,r) + this.target.apply(this,r); }
 function changing(a, b) { arguments[0] = "changed"; arguments.length = 1; return a + "," + shown.apply(this, arguments); }
 function mapped(a, b) { a = "assigned"; return this.target.apply(this, arguments); }
 function twice() { return this.target.apply(this, arguments) + "/" + this.target.apply(null, arguments); }
@@ -33,7 +38,7 @@ const callable = { apply: Function.prototype.apply };
 const proxy = new Proxy(shown, { apply(target, self, list) { return "trap" + self.tag + kindOf(list) + list[0]; } });
 const targets = [shown, changing, keeps, sum, own, keeping, callable, proxy, shown.bind({ tag: "bound" }, "first"), Math.max,
   String, Array, Strict, (...rest) => rest.length + rest.join("+"), {}, undefined, null, 5, "text", { apply: 1 }];
-const callers = [forward, mapped, twice, looped, defaults, branch, nested, late];
+const callers = [forward, restAll, restSome, arrow, restLoop, restTwice, mapped, twice, looped, defaults, branch, nested, late];
 const attempt = (f) => { try { return String(f()); } catch (e) { return e.name; } };
 function answer() {
   const lines = [];
@@ -48,6 +53,8 @@ function answer() {
   const apply = Function.prototype.apply;
   Function.prototype.apply = function (self, list) { return "replaced" + kindOf(list); };
   lines.push(attempt(() => new Strict(shown).go(1, 2)));
+  lines.push(attempt(() => ({target: shown, run: restSome}).run(0, 1, 2)));
+  lines.push(attempt(() => arrow("tag", 1, 2)));
   Function.prototype.apply = apply;
   return lines.join(";");
 }
@@ -68,7 +75,7 @@ describe.each(["wasmgc", "linear"] as const)("#9364 every kind of target and cal
 });
 
 it(
-  "makes the object only for another apply",
+  "forwards a single arguments or rest list outside loops",
   async () => {
     const result = await compileAfterRpc(SOURCE, { ...runnerOptions(), emitWat: true });
     expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
@@ -78,7 +85,31 @@ it(
       return [...body.matchAll(/\bcall (\d+)/g)].map((call) => names[Number(call[1])]!);
     };
     expect(callsOf("forward")).toContain("__builtin_apply_arguments");
+    for (const f of ["restAll", "restSome"]) expect(callsOf(f), f).toContain("__builtin_apply_arguments");
+    for (const f of ["restLoop", "restTwice"]) expect(callsOf(f), f).not.toContain("__builtin_apply_arguments");
     expect(callsOf("looped")).not.toContain("__builtin_apply_arguments");
+  },
+  SLOW,
+);
+
+// A bound argument takes the wrapper past the limit without exceeding it in the outer apply.
+it.each(["wasmgc", "linear"] as const)(
+  "checks the forwarded length after removing fixed parameters on %s",
+  async (backend) => {
+    const source = `
+    function lengthOf() { return arguments.length; }
+    function plain() { return lengthOf.apply(null, arguments); }
+    function rest(...r) { return lengthOf.apply(null, r); }
+    function skip(a, ...r) { return lengthOf.apply(null, r); }
+    const fake = { apply: Function.prototype.apply };
+    function invalid(...r) { return fake.apply(null, r); }
+    function check(fn) {
+      try { return fn.bind(null, 1).apply(null, { length: 120000 }); } catch (e) { return e.name; }
+    }
+    if (check(plain) !== "RangeError" || check(rest) !== "RangeError" ||
+        check(skip) !== 120000 || check(invalid) !== "TypeError") throw 1;
+  `;
+    expect(await runPrepared(source, { ...runnerOptions(), ...laneOptions(backend) })).toBe("returned");
   },
   SLOW,
 );
