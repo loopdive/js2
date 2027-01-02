@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   readdirSync,
   rmSync,
@@ -25,7 +26,8 @@ import { dirname, extname, join, relative } from "node:path";
 import { hasPopularEntry, installOnce, installPopular, setupPopular } from "../popular/setup.mjs";
 import * as ts from "typescript";
 import { addComputedImports } from "./computed-imports.mjs";
-import { addMockedModules, specifierFrom, withFirstLine } from "./mocks.mjs";
+import { specifierFrom, withFirstLine } from "./mocks.mjs";
+import { addOwnModules } from "./replaced-modules.mjs";
 import { REGISTRY_SOURCE } from "./registry.mjs";
 
 const HERE = import.meta.dirname;
@@ -192,8 +194,6 @@ const PLACES = {
   __dirname: "const __dirname = import.meta.dirname;",
   __filename: "const __filename = import.meta.filename;",
 };
-/** Jest and Vitest exchange whole modules before a test file imports them. This setup does not. */
-const REPLACES_MODULES = /^(?:vi|jest)\.mock\(/m;
 
 /** Whether a file uses a name and does not declare it itself. */
 const usesGlobal = (source, name) =>
@@ -230,8 +230,9 @@ export function addFrameworks(root) {
 export async function setupOwnTests(name, pin) {
   const dependencies = testDependencies();
   const release = releaseOf(name, dependencies);
-  const root = join(dependencies, "packages", `${name}-${pin.commit.slice(0, 12)}${partsHash(pin)}`);
-  clone(root, pin);
+  const place = join(dependencies, "packages", `${name}-${pin.commit.slice(0, 12)}${partsHash(pin)}`);
+  clone(place, pin);
+  const root = realpathSync(place);
   const files = git(root, "ls-files", ...(pin.folders ?? []))
     .split("\n")
     .filter((file) => existsSync(join(root, file)));
@@ -253,8 +254,7 @@ export async function setupOwnTests(name, pin) {
   const deferred = new Map(
     testFiles.flatMap((file) => {
       const reason = reasons.find(([files]) => files.test(file))?.[1];
-      const replaces = REPLACES_MODULES.test(readFileSync(join(root, file), "utf8"));
-      return reason || replaces ? [[file, reason ?? "replaces modules"]] : [];
+      return reason ? [[file, reason]] : [];
     }),
   );
   const testCode = files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path));
@@ -268,7 +268,13 @@ export async function setupOwnTests(name, pin) {
     });
     if (rewritten !== text) writeFileSync(path, rewritten);
   }
-  for (const file of testFiles) await addMockedModules(root, file);
+  for (const file of testFiles.filter((name) => !deferred.has(name))) {
+    try {
+      await addOwnModules(root, file, pin.framework);
+    } catch (error) {
+      deferred.set(file, `replaces modules: ${error.message}`);
+    }
+  }
   const computing = testCode.filter((file) => !isFixture(file) && addComputedImports(root, file));
   const privateFiles = join(frameworks, "files.json");
   const inRepository = new Set(files);
