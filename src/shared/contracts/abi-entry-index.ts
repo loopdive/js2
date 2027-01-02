@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId } from "./ir-identity.js";
-import { lazily } from "../lazily.js";
+import { lazily } from "./lazily.js";
 import { rowsByKey } from "./rows-by-key.js";
 
 interface AbiEntryOrder {

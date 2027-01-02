@@ -40,6 +40,7 @@ Measured 2027-01-02 on main, with CPU profiles:
   call is bound.
 - `abiEntryIndex` (`src/shared/contracts/abi-entry-index.ts`), which already has the lookups of a program's entries, gets
   the places in the order that they take.
+- `lazily` moves to `src/shared/contracts/`, next to this user: it imports nothing.
 
 ### Acceptance criteria
 

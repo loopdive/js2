@@ -4509,14 +4509,6 @@
       "nextBoundary": "Pure source-entry planner; becomes clean once src/ts-api.ts leaves migration debt."
     },
     {
-      "path": "src/shared/lazily.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10065",
-      "nextBoundary": "It imports nothing; it moves with the checker, its only user."
-    },
-    {
       "path": "src/shared/js-source-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
