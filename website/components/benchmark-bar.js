@@ -82,7 +82,8 @@ function figure(kind, speed) {
   return none;
 }
 
-const placed = (className, left, width) => {
+/** A part of a track, at a share of its width. */
+export const placed = (className, left, width) => {
   const node = element("div", className);
   node.style.left = percent(left);
   if (width !== undefined) node.style.width = percent(width);

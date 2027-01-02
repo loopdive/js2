@@ -6,15 +6,16 @@ import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../../tests/dogfood/npm-compat
 /**
  * @param {{ program: object, runtimeArgument?: number, inputText?: string }} lane
  * @param {Uint8Array} binary
- * @returns {Promise<{ coldWasmUs: number, coldNodeUs: number } | { coldDiagnostic: string }>} A lane whose cold runs
+ * @returns {Promise<{ coldWasmUs: number, coldNodeUs: number, coldWasmSteps: object, coldNodeSteps: object } | { coldDiagnostic: string }>} A lane whose cold runs
  *   fail keeps its warm figures and says why it has no cold ones.
  */
 export async function measureLaneCold({ program, runtimeArgument, inputText }, binary) {
   const args = runtimeArgument === undefined ? [1] : [1, runtimeArgument];
   try {
     const call = { entry: NPM_COMPAT_PERF_BENCHMARK_EXPORT, args, input: inputText };
-    const { jsUs, wasmUs } = await measureCold(program, [binary], call);
-    return { coldWasmUs: wasmUs[0], coldNodeUs: jsUs };
+    const { js, builds } = await measureCold(program, [binary], call);
+    const [wasm] = builds;
+    return { coldWasmUs: wasm.us, coldNodeUs: js.us, coldWasmSteps: wasm.steps, coldNodeSteps: js.steps };
   } catch (error) {
     return { coldDiagnostic: error instanceof Error ? error.message : String(error) };
   }

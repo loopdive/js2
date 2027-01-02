@@ -23,10 +23,16 @@ const OVERVIEW = {
 /** The other ways to run a program in Wasmtime. Their section compares them with js2. */
 const OTHER_RUNTIMES = ["Interpreter", "Engine"];
 
+/** The sections whose bars stay speeds (`states`). They have no runtimes to overlook. */
+const ONLY_SPEED = ["kernels"];
+
 /** The median program of every section. */
 async function overview(choice) {
+  const sections = Object.entries(OVERVIEW).filter(
+    ([section]) => choice.bars === "speed" || !ONLY_SPEED.includes(section),
+  );
   const programs = await Promise.all(
-    Object.entries(OVERVIEW).map(async ([section, name]) => {
+    sections.map(async ([section, name]) => {
       const lanes = (await medianLanes(section, choice)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
       if (lanes.length === 0)
         lanes.push({ build: "", warm: null, problem: "No program was measured in every build shown" });
@@ -54,14 +60,14 @@ class BenchmarkTable extends HTMLElement {
   async _content(choice) {
     const section = this.getAttribute("section");
     try {
-      if (section === "overview") return (await overview(choice)).map((group) => this._table(group));
+      if (section === "overview") return (await overview(choice)).map((group) => this._table(group, choice));
       const groups = await loadSection(section);
       if (!groups) return [element("p", "message", "Not measured yet.")];
       const shown = groupsFor(choice, groups);
       const lanes = groups.flatMap(({ programs }) => programs.flatMap((program) => program.lanes));
       const missing = missingFrom(choice, lanes);
       return [
-        ...shown.map((group) => this._table(group)),
+        ...shown.map((group) => this._table(group, choice)),
         ...(missing ? [element("p", "message", missing)] : []),
         ...(await benchmarkSetup(section, RESULTS)),
       ];
@@ -70,12 +76,12 @@ class BenchmarkTable extends HTMLElement {
     }
   }
 
-  _table(group) {
+  _table(group, { bars }) {
     const columns = (this.getAttribute("columns") ?? "speed trend").split(" ");
     const notes = Object.fromEntries(columns.map((name) => [name, this.getAttribute(name) ?? ""]));
     // The trends of a section begin together, those of the overview do not.
     if (this.getAttribute("section") !== "overview") notes.trend = trendStart(group.programs);
-    return speedTable(group, { columns, notes, states: this.getAttribute("states")?.split(" ") });
+    return speedTable(group, { columns, notes, bars, states: this.getAttribute("states")?.split(" ") });
   }
 }
 

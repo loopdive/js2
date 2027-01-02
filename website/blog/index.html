@@ -603,7 +603,7 @@
     <script src="../components/t262-target-donuts.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
     <script>
-      window.t262ViewState.onTargetChange(() => location.reload());
+      window.t262ViewState.targets.onChange(() => location.reload());
       (async () => {
         const donuts = window.t262TargetDonuts(document.getElementById("conformance-donuts"), "../benchmarks/results/");
         const measuredOn = (await donuts.loaded).map(({ report }) => new Date(report.timestamp));

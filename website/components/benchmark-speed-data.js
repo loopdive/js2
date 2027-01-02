@@ -1,9 +1,9 @@
 // The published benchmark series as one shape: rows of
-// { program, build, warm, cold, first, baselineCold, problem, error }.
+// { program, build, warm, cold, first, baselineCold, times, problem, error }.
 //
 // `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
 // not measured. `first` and `baselineCold` are the first runs of the program and of V8, both relative to V8's speed after
-// many runs. `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
+// many runs. `times` are the times behind them (`speedsFrom`). `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
 // compiled for, sometimes with the place it runs in: "Linear memory, Node.js".
 import "./t262-view-state.js";
 
@@ -74,13 +74,39 @@ export function missingFrom(choice, lanes) {
 /** How often `time` fits into `baselineTime`, or null when one of them was not measured. */
 export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? baselineTime / time : null);
 
-/** The speeds of a program from its times and those of the baseline, all in one unit. */
+/**
+ * The speeds of a program from its times and those of the baseline, each `{ cold, warm, steps }` in microseconds: the whole
+ * first run, a call after many, and what the first run consists of, if that was measured.
+ */
 export const speedsFrom = (times, baseline) => ({
   warm: relative(baseline.warm, times.warm),
   cold: relative(baseline.cold, times.cold),
   first: relative(baseline.warm, times.cold),
   baselineCold: relative(baseline.warm, baseline.cold),
+  times: { own: times, baseline },
 });
+
+/**
+ * (#11078) The steps of a program in their order: `startup` loads it, `init` runs its top-level code, `cold` is the first
+ * call and `warm` one after many. `first` stands for the first three where they were not measured apart.
+ */
+const STEPS = ["startup", "init", "first", "cold", "warm"];
+
+/** The steps that took a program time, as `[step, time]`, or null where a part of the whole was not measured. */
+export function stepsOf({ cold, warm, steps = { first: cold } } = {}) {
+  if (!(cold > 0 && warm > 0)) return null;
+  const times = { ...steps, warm };
+  // A native program, or one whose machine code is kept, has nothing to load.
+  return STEPS.flatMap((step) => (times[step] > 0 ? [[step, times[step]]] : []));
+}
+
+export const sumOf = (steps) => steps.reduce((total, [, time]) => total + time, 0);
+
+/** The whole time of a program, or null. */
+export function totalOf(times) {
+  const steps = stepsOf(times);
+  return steps && sumOf(steps);
+}
 
 const loaded = new Map();
 
@@ -107,11 +133,20 @@ export const groupBy = (items, key) => {
 /** Why a program has no speed. The pages keep the message closed (benchmark-problem.js). */
 const stops = (error) => error && { problem: "Does not run yet", error };
 
+/**
+ * The speeds of a row with the times of both programs. The published times are those of one run, and the first call can do
+ * `firstRuns` of them; the steps are of the whole call, so the other times become those of as many runs.
+ */
+const pairedSpeeds = ({ wasmUs, jsUs, coldWasmUs, coldJsUs, coldWasmSteps, coldJsSteps, firstRuns = 1 }) => {
+  const times = (cold, warm, steps) => ({ cold: cold * firstRuns, warm: warm * firstRuns, steps });
+  return speedsFrom(times(coldWasmUs, wasmUs, coldWasmSteps), times(coldJsUs, jsUs, coldJsSteps));
+};
+
 const octaneRows = ({ programs }) =>
-  programs.map(({ name, target = "standalone", wasmUs, jsUs, coldWasmUs, coldJsUs, error }) => ({
+  programs.map(({ name, target = "standalone", error, ...row }) => ({
     program: name,
     build: labelOf(target),
-    ...speedsFrom({ cold: coldWasmUs, warm: wasmUs }, { cold: coldJsUs, warm: jsUs }),
+    ...pairedSpeeds(row),
     ...stops(error),
   }));
 
@@ -119,17 +154,17 @@ const octaneRows = ({ programs }) =>
 const npmRows = (rows) =>
   rows
     .filter(({ inputMode }) => inputMode === "runtime-dynamic")
-    .map(({ name, harnessPlacement, wasmUs, jsUs, coldWasmUs, coldJsUs }) => ({
+    .map(({ name, harnessPlacement, ...row }) => ({
       program: name.split(" · ")[0],
       build: harnessPlacement === "native" ? NATIVE : harnessPlacement === "linear" ? LINEAR : WASMGC,
-      ...speedsFrom({ cold: coldWasmUs, warm: wasmUs }, { cold: coldJsUs, warm: jsUs }),
+      ...pairedSpeeds(row),
     }));
 
 /** The build that each strategy of the micro benchmarks measures. */
 export const SMALL_PROGRAM_BUILDS = { "gc-native": WASMGC, "linear-memory": LINEAR, native: NATIVE };
 
 function smallProgramRows(rows) {
-  const times = ({ coldMs, medianMs } = {}) => ({ cold: coldMs, warm: medianMs });
+  const times = ({ coldMs, medianMs, coldSteps }) => ({ cold: coldMs * 1e3, warm: medianMs * 1e3, steps: coldSteps });
   const javascript = new Map(rows.filter(({ strategy }) => strategy === "js").map((row) => [row.name, times(row)]));
   return rows
     .filter(({ strategy }) => SMALL_PROGRAM_BUILDS[strategy])
@@ -141,14 +176,21 @@ function smallProgramRows(rows) {
     }));
 }
 
+/** The times of one lane, such as "wasm" or "js", in the rows of both scenarios. */
+export const scenarioTimes = (cold, warm, lane) => ({
+  cold: cold?.[`${lane}Us`],
+  warm: warm?.[`${lane}Us`],
+  steps: cold?.[`${lane}Steps`],
+});
+
 /** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
-function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
+function scenarioRows(rows, coldScenario, describe, lane = "wasm") {
   const find = (name, scenario) => rows.find((row) => row.name === name && row.scenario === scenario);
   return [...new Set(rows.map(({ name }) => name))].map((name) => {
     const [cold, warm] = [find(name, coldScenario), find(name, "warm")];
     return {
       ...describe(name),
-      ...speedsFrom({ cold: cold?.[time], warm: warm?.[time] }, { cold: cold?.jsUs, warm: warm?.jsUs }),
+      ...speedsFrom(scenarioTimes(cold, warm, lane), scenarioTimes(cold, warm, "js")),
       ...stops(warm?.error),
     };
   });
@@ -157,9 +199,9 @@ function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
 /** The serverless case: always Wasmtime, whatever engine is chosen for the other benchmarks. */
 const wasmtimeRows = (rows) =>
   [
-    [WASMGC, "wasmUs"],
-    [LINEAR, "linearUs"],
-  ].flatMap(([build, time]) => scenarioRows(rows, "cold", (program) => ({ program, build, anyEngine: true }), time));
+    [WASMGC, "wasm"],
+    [LINEAR, "linear"],
+  ].flatMap(([build, lane]) => scenarioRows(rows, "cold", (program) => ({ program, build, anyEngine: true }), lane));
 
 /** (#9235) Every lane but JavaScript itself, which is the scale. */
 const acornRows = ({ benchmarks }) =>
@@ -172,11 +214,14 @@ const acornRows = ({ benchmarks }) =>
 const inBytes = (bytes) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 const evalRows = ({ programs }) =>
-  programs.flatMap(({ id, coldJsUs, jsUs, lanes }) =>
-    lanes.map(({ target, compileMs, coldUs, warmUs, bytes }) => ({
+  programs.flatMap(({ id, coldJsUs, coldJsSteps, jsUs, lanes }) =>
+    lanes.map(({ target, compileMs, coldUs, coldSteps, warmUs, bytes }) => ({
       program: id,
       build: labelOf(target),
-      ...speedsFrom({ cold: coldUs, warm: warmUs }, { cold: coldJsUs, warm: jsUs }),
+      ...speedsFrom(
+        { cold: coldUs, warm: warmUs, steps: coldSteps },
+        { cold: coldJsUs, warm: jsUs, steps: coldJsSteps },
+      ),
       compile: compileMs && `${(compileMs / 1e3).toFixed(1)} s`,
       size: inBytes(bytes),
     })),
@@ -229,14 +274,40 @@ export function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/** What a lane needs for the bars to show it in a median: a warm speed, or the whole times of the program and of V8. */
+const COMPLETE = {
+  speed: ({ warm }) => warm !== null,
+  runtime: ({ times }) => totalOf(times?.own) > 0 && totalOf(times?.baseline) > 0,
+};
+
 /**
  * The lanes of the programs that ran in every build, so that their medians compare the same programs. `programs` holds
  * the lanes of each program.
  */
-export function comparable(programs) {
-  const measured = programs.map((lanes) => lanes.filter(({ warm }) => warm !== null));
+export function comparable(programs, bars = "speed") {
+  const measured = programs.map((lanes) => lanes.filter(COMPLETE[bars]));
   const builds = new Set(measured.flat().map(({ build }) => build));
   return measured.filter((lanes) => lanes.length === builds.size).flat();
+}
+
+const scaled = ({ cold, warm, steps }, unit) => ({
+  cold: cold / unit,
+  warm: warm / unit,
+  steps: steps && Object.fromEntries(Object.entries(steps).map(([step, time]) => [step, time / unit])),
+});
+
+/**
+ * The times of the program in the middle, as shares of the baseline's whole time: programs take microseconds or seconds, and
+ * medians of each step would not add up to a whole.
+ */
+function medianTimes(rows) {
+  const wholes = rows
+    .filter(COMPLETE.runtime)
+    .map(({ times }) => ({ times, own: totalOf(times.own), baseline: totalOf(times.baseline) }))
+    .sort((left, right) => left.own / left.baseline - right.own / right.baseline);
+  if (wholes.length === 0) return undefined;
+  const { times, baseline } = wholes[wholes.length >> 1];
+  return { own: scaled(times.own, baseline), baseline: scaled(times.baseline, baseline), relative: true };
 }
 
 /** One row per build: the median of the programs that ran. */
@@ -248,5 +319,6 @@ export function medians(rows) {
     ...Object.fromEntries(
       ["warm", "cold", "first", "baselineCold"].map((speed) => [speed, median(programs.map((row) => row[speed]))]),
     ),
+    times: medianTimes(programs),
   }));
 }

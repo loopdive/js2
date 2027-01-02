@@ -1,6 +1,6 @@
 // The npm report (benchmarks/results/npm-compat.json) as programs of a speed table (benchmark-rows.js): how fast each
 // package runs in every build, how its tests went, and in which order the packages stand.
-import { relative, TARGETS } from "./benchmark-speed-data.js";
+import { relative, speedsFrom, TARGETS } from "./benchmark-speed-data.js";
 
 /** The editions a package can require, oldest first. */
 export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
@@ -66,24 +66,18 @@ function warmSpeed(lane) {
   return Number.isFinite(speed) && speed > 0 ? speed : null;
 }
 
-const pair = (compiledUs, nodeUs) =>
-  Number.isFinite(compiledUs) && Number.isFinite(nodeUs) && compiledUs > 0 && nodeUs > 0
-    ? { compiledUs, nodeUs }
-    : null;
+/** Times of a build and of V8 count only together. */
+const pair = (...times) => (times.every((us) => Number.isFinite(us) && us > 0) ? times : []);
 
 /** The speeds of a lane relative to V8, with the times behind them. */
 function speeds(lane) {
   const warm = warmSpeed(lane);
   if (warm === null) return { warm, cold: null, problem: laneProblem(lane) };
-  const coldTimes = lane.coldDiagnostic ? null : pair(lane.coldWasmUs, lane.coldNodeUs);
-  const times = { warm: pair(lane.wasmUs, lane.nodeUs), cold: coldTimes };
-  return {
-    warm,
-    cold: coldTimes && relative(coldTimes.nodeUs, coldTimes.compiledUs),
-    first: coldTimes && relative(times.warm?.nodeUs, coldTimes.compiledUs),
-    baselineCold: coldTimes && relative(times.warm?.nodeUs, coldTimes.nodeUs),
-    times,
-  };
+  const [wasmCold, nodeCold] = lane.coldDiagnostic ? [] : pair(lane.coldWasmUs, lane.coldNodeUs);
+  const [wasmWarm, nodeWarm] = pair(lane.wasmUs, lane.nodeUs);
+  const own = { cold: wasmCold, warm: wasmWarm, steps: lane.coldWasmSteps };
+  const node = { cold: nodeCold, warm: nodeWarm, steps: lane.coldNodeSteps };
+  return { ...speedsFrom(own, node), warm };
 }
 
 /**

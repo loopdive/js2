@@ -664,7 +664,7 @@
       const overviewLink = document.getElementById("conformance-overview-link");
       const linkOverview = () => (overviewLink.href = t262ViewState.linkTo(`${BASE_PATH || ""}/#goals`));
       linkOverview();
-      t262ViewState.onTargetChange(() => location.reload());
+      t262ViewState.targets.onChange(() => location.reload());
 
       function assetPath(path) {
         if (!BASE_PATH) return `/${path}`;

@@ -30,6 +30,8 @@ export interface NativeBenchmark {
 export interface NativeMeasurement {
   /** From the start of `main` to the first result. */
   readonly us: number;
+  /** (#11078) What `us` consists of, as in `ColdSteps` of benchmarks/cold/measure.mjs. */
+  readonly steps: { readonly startup: 0; readonly init: number; readonly cold: number };
   /** The first result, as a text. */
   readonly result: string;
   /** Result of the final timed call, when samples were requested. */
@@ -132,9 +134,12 @@ int main(int argc, char **argv) {
   double sample_us = atof(given[4]);
   double start = now_us();
   js2_prepare(argc, argv);
+  double prepared = now_us();
   double result = call();
+  double end = now_us();
   ${stableResult ? "expected = result;" : ""}
-  printf("{\"us\":%.3f,\"result\":\"%.17g\",\"samplesUs\":[", now_us() - start, result);
+  printf("{\"us\":%.3f,\"steps\":{\"startup\":0,\"init\":%.3f,\"cold\":%.3f},", end - start, prepared - start, end - prepared);
+  printf("\"result\":\"%.17g\",\"samplesUs\":[", result);
   timed(warmup);
   while (sample_us > 0 && batch < 1u << 20 && timed(batch) < sample_us) batch *= 2;
   for (u32 i = 0; i < samples; i++) printf("%s%.6f", i ? "," : "", timed(batch) / batch);

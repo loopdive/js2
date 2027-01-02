@@ -1,11 +1,12 @@
 // <benchmark-speeds series="acorn|octane|npm|small|wasmtime|python" view="near-v8|median" results="./benchmarks/results/">
 //
 // The homepage's summary of a series: speed of compiled programs relative to V8, the first run and the speed after many
-// in one bar. All figures come from the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a
+// in one bar, or their runtimes (benchmark-chart.js). All figures come from the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a
 // failed one with the reason. While no program is near V8, the view "near-v8" has nothing to show and the element is
 // `hidden`, so that the page can leave out its group. The visitor chooses which lanes it shows (benchmark-engine.js).
 // `results` is the folder of the published files, seen from the page.
-import { BAR_STYLE, element, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
+import { element } from "./benchmark-bar.js";
+import { CHART_STYLE, chartOf } from "./benchmark-chart.js";
 import { benchmarkSetup, SETUP_STYLE } from "./benchmark-setup.js";
 import {
   comparable,
@@ -23,7 +24,7 @@ import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 const VIEWS = {
   all: (rows) => rows,
   "near-v8": nearV8,
-  median: (rows) => medians(comparable([...groupBy(rows, ({ program }) => program).values()])),
+  median: (rows, bars) => medians(comparable([...groupBy(rows, ({ program }) => program).values()], bars)),
 };
 
 const STYLE = `
@@ -42,7 +43,7 @@ const STYLE = `
   td.build { padding-left: 24px; font-size: 12px; color: var(--fg-faint); }
   .problem { color: var(--fg-faint); font-size: 12px; overflow-wrap: anywhere; }
   .message { margin: 0; color: var(--fg-faint); font-size: 14px; line-height: 1.6; }
-  ${BAR_STYLE}
+  ${CHART_STYLE}
   ${SETUP_STYLE}
   ${PROBLEM_STYLE}
   .track { height: 28px; }
@@ -59,25 +60,26 @@ const STYLE = `
   }
 `;
 
-const speedCell = (row, range) =>
-  row.warm === null ? element("td", "problem", problemNote(row)) : element("td", "", speedBar(row, range));
+const barCell = (row, bar) =>
+  row.warm === null ? element("td", "problem", problemNote(row)) : element("td", "", bar(row));
 
 /** One program with a row for each of its builds. */
-function programBody([program, builds], range) {
+function programBody([program, builds], chart) {
+  const bar = chart.barsOf(builds);
   const name = element("th", "", program);
   name.scope = "rowgroup";
   name.rowSpan = builds.length;
-  const rows = builds.map((row) => element("tr", "", element("td", "build", row.build), speedCell(row, range)));
+  const rows = builds.map((row) => element("tr", "", element("td", "build", row.build), barCell(row, bar)));
   rows[0].prepend(name);
   return element("tbody", "", ...rows);
 }
 
-function table(rows, { baseline }) {
-  const range = speedRange(rows, { baseline });
+function table(rows, { baseline }, bars) {
+  const chart = chartOf(bars, rows, { baseline });
   const columns = element("colgroup", "", element("col", "program"), element("col", "build"), element("col"));
   const names = element("th", "names", element("span", "title", "Program"));
   names.colSpan = 2;
-  const titles = [names, element("th", "", element("span", "title", "Speed"), speedScale(range))];
+  const titles = [names, element("th", "", element("span", "title", chart.title), chart.heading())];
   for (const title of titles) title.scope = "col";
   const programs = [...groupBy(rows, ({ program }) => program)];
   return element(
@@ -85,7 +87,7 @@ function table(rows, { baseline }) {
     "",
     columns,
     element("thead", "", element("tr", "", ...titles)),
-    ...programs.map((program) => programBody(program, range)),
+    ...programs.map((program) => programBody(program, chart)),
   );
 }
 
@@ -119,12 +121,12 @@ class BenchmarkSpeeds extends HTMLElement {
     const view = this.getAttribute("view") ?? "all";
     if (!rows?.length) return content.replaceChildren(element("p", "message", message ?? "Not measured yet."));
     const measured = lanesFor(choice, rows);
-    const shown = VIEWS[view](measured);
+    const shown = VIEWS[view](measured, choice.bars);
     // "near-v8" says nothing about a series that has no program there.
     this.hidden = shown.length === 0 && view === "near-v8" && measured.length > 0;
     const missing = missingFrom(choice, rows) ?? (shown.length === 0 ? "Not measured yet." : null);
     content.replaceChildren(
-      ...(shown.length > 0 ? [table(shown, this._series)] : []),
+      ...(shown.length > 0 ? [table(shown, this._series, choice.bars)] : []),
       ...(missing ? [element("p", "message", missing)] : []),
       ...setup,
     );

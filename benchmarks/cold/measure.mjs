@@ -20,19 +20,27 @@ export const COLD_ROUNDS = 9;
  * @typedef {Uint8Array | { native: string, textFile?: string }} ColdBuild a module, or the file of a program of `buildNativeBenchmark`
  * @typedef {{ entry: string, args?: number[], input?: string, page?: string }} ColdCall the first call; `input` names
  *   a text file that the program gets before it (`loadRuntimeInput`), `page` a module like `benchmarks/page.ts`
+ * @typedef {{ startup: number, init: number, cold: number }} ColdSteps microseconds to load the program (V8 parses it or
+ *   its module), to run its top-level code, and of the first call. The system loads a native program before its clock runs.
+ * @typedef {{ us: number, steps: ColdSteps }} ColdTime all of them together, and each
  */
 
-function median(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[sorted.length >> 1];
+/**
+ * (#11078) The run with the median time, as a whole: its steps add up to its time, which medians of each step would not.
+ * @param {ColdSteps[]} runs
+ * @returns {ColdTime}
+ */
+export function medianRun(runs) {
+  const times = runs.map((steps) => ({ us: steps.startup + steps.init + steps.cold, steps }));
+  return times.sort((left, right) => left.us - right.us)[times.length >> 1];
 }
 
 /**
- * Median cold time in microseconds of each lane, in the order of `lanes`. The lanes take turns, so a slow moment of
- * the machine does not hit one of them alone. Rejects when the lanes disagree about the result.
+ * The median cold run of each lane, in the order of `lanes`. The lanes take turns, so a slow moment of the machine does
+ * not hit one of them alone. Rejects when the lanes disagree about the result.
  * @param {ColdLane[]} lanes
  * @param {ColdCall} call
- * @returns {Promise<number[]>}
+ * @returns {Promise<ColdTime[]>}
  */
 export async function measureColdFiles(lanes, { entry, args = [], input, page }, rounds = COLD_ROUNDS) {
   const samples = lanes.map(() => []);
@@ -44,14 +52,14 @@ export async function measureColdFiles(lanes, { entry, args = [], input, page },
           ? [lane.file, lane.textFile ? [String(args[0] ?? 0), lane.textFile] : args.map(String)]
           : [process.execPath, [CHILD, JSON.stringify({ ...lane, entry, args, input, page })]];
       const { stdout } = await run(...command, { timeout: TIMEOUT_MS });
-      const { us, result: told } = JSON.parse(stdout.trim().split("\n").at(-1));
+      const { steps, result: told } = JSON.parse(stdout.trim().split("\n").at(-1));
       const result = String(Number(told));
       expected ??= result;
       if (result !== expected) throw new Error(`cold runs disagree: ${lane.kind} returned ${result}, not ${expected}`);
-      samples[index].push(us);
+      samples[index].push(steps);
     }
   }
-  return samples.map(median);
+  return samples.map(medianRun);
 }
 
 /**
@@ -59,7 +67,7 @@ export async function measureColdFiles(lanes, { entry, args = [], input, page },
  * @param {Parameters<typeof programScript>[0]} program the source graph the compiler got
  * @param {ColdBuild[]} builds
  * @param {{ entry: string, args?: number[], input?: string, usesPage?: boolean }} call `input` is the text itself here
- * @returns {Promise<{ jsUs: number, wasmUs: number[] }>}
+ * @returns {Promise<{ js: ColdTime, builds: ColdTime[] }>}
  */
 export async function measureCold(program, builds, { input, usesPage, ...call }, rounds) {
   mkdirSync(join(ROOT, ".tmp"), { recursive: true });
@@ -79,8 +87,8 @@ export async function measureCold(program, builds, { input, usesPage, ...call },
     ];
     const inputFile = input && store("input.txt", input);
     const page = usesPage && store("page.mjs", await pageModule());
-    const [jsUs, ...wasmUs] = await measureColdFiles(lanes, { ...call, input: inputFile, page }, rounds);
-    return { jsUs, wasmUs };
+    const [js, ...compiled] = await measureColdFiles(lanes, { ...call, input: inputFile, page }, rounds);
+    return { js, builds: compiled };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

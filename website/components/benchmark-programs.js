@@ -11,6 +11,7 @@ import {
   median,
   medians,
   relative,
+  scenarioTimes,
   SERIES,
   SMALL_PROGRAM_BUILDS,
   speedsFrom,
@@ -136,7 +137,9 @@ export function kernels([cold, warm]) {
     const rowOf = (rows) => rows.find(({ path }) => path.endsWith(`/${id}.ts`));
     const [first, later] = [rowOf(cold), rowOf(warm)];
     const times = (time) => ({ cold: first?.[time], warm: later?.[time] });
-    return { build, ...speedsFrom(times(`${key}Us`), times("jsUs")), problem: later?.[`${key}Problem`] };
+    // With the optimizer off and on are two runs: their times are no steps of one.
+    const speeds = { ...speedsFrom(times(`${key}Us`), times("jsUs")), times: undefined };
+    return { build, ...speeds, problem: later?.[`${key}Problem`] };
   };
   const programs = Object.entries(KERNELS).map(([id, [name, note]]) => ({
     name,
@@ -154,22 +157,22 @@ const WASMTIME = {
   "string-hash": ["String build and hash", "Append, then read each character"],
 };
 const RUNTIMES = [
-  ["WasmGC", "wasmUs", "AOT compiled"],
-  ["Linear memory", "linearUs", "Linear memory"],
-  ["Interpreter", "javyUs", "Interpreter"],
-  ["Engine", "starlingMonkeyUs", "Engine"],
+  ["WasmGC", "wasm", "AOT compiled"],
+  ["Linear memory", "linear", "Linear memory"],
+  ["Interpreter", "javy", "Interpreter"],
+  ["Engine", "starlingMonkey", "Engine"],
 ];
 
 function wasmtime([rows, sizes]) {
-  const time = (id, scenario, key) => rows.find((row) => row.name === id && row.scenario === scenario)?.[key];
-  const times = (id, key) => ({ cold: time(id, "cold", key), warm: time(id, "warm", key) });
+  const rowOf = (id, scenario) => rows.find((row) => row.name === id && row.scenario === scenario);
+  const times = (id, lane) => scenarioTimes(rowOf(id, "cold"), rowOf(id, "warm"), lane);
   const programs = Object.entries(WASMTIME).map(([id, [name, note]]) => ({
     name,
     note,
-    lanes: RUNTIMES.map(([build, key, sizeName]) => ({
+    lanes: RUNTIMES.map(([build, lane, sizeName]) => ({
       build,
       anyEngine: true,
-      ...speedsFrom(times(id, key), times(id, "jsUs")),
+      ...speedsFrom(times(id, lane), times(id, "js")),
       size: sizes.find(({ path, name: runtime }) => path === id && runtime === sizeName)?.label,
     })),
     source: () => measuredCode(`./competitive/programs/${id}.js`),
@@ -245,7 +248,10 @@ export const groupsFor = (choice, groups) =>
 /** The median program of a section, one lane per build. */
 export async function medianLanes(name, choice) {
   const groups = groupsFor(choice, (await loadSection(name)) ?? []);
-  const lanes = comparable(groups.flatMap(({ programs }) => programs.map((program) => program.lanes)));
+  const lanes = comparable(
+    groups.flatMap(({ programs }) => programs.map((program) => program.lanes)),
+    choice.bars,
+  );
   return medians(lanes).map((lane) => ({
     ...lane,
     trend: medianTrend(lanes.filter(({ build }) => build === lane.build).map(({ trend }) => trend ?? [])),

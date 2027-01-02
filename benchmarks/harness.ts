@@ -28,6 +28,7 @@ import {
   typedEntryProgram,
 } from "../src/benchmarks/prepared-compile.js";
 import { ts } from "../src/ts-api.js";
+import type { ColdSteps } from "./cold/measure.mjs";
 import { addColdTimes } from "./cold-times.js";
 import { mockDocument, startOnPage } from "./page.js";
 import { BENCHMARK_SAMPLE_TARGET_MS, calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "./timing.js";
@@ -65,6 +66,8 @@ export interface BenchmarkResult {
   p95Ms: number;
   /** (#9435) A fresh process, from the module bytes or the program text to the first result. */
   coldMs?: number;
+  /** (#11078) What `coldMs` consists of, in microseconds: `ColdSteps` of cold/measure.mjs. */
+  coldSteps?: ColdSteps;
   binarySize?: number;
   /** (#8054) The Prepared compile alone; wasm-opt is `optimizeMs`. Before the switch this was one figure for both. */
   compileMs?: number;

@@ -52,14 +52,20 @@ export const SCENARIOS = Object.freeze(["start", "first", "warm"]);
 
 const formatMs = (ms) => `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
 
-/** The chart rows of one lane; a lane that failed keeps its rows, named "failed" (#3904). */
-export function laneRows(name, { times, error }, javascriptTimes) {
+/**
+ * The chart rows of one lane; a lane that failed keeps its rows, named "failed" (#3904). The `steps` (#11078) of the two
+ * first parses are those of benchmarks/cold/measure.mjs.
+ */
+export function laneRows(name, { times, steps, error }, javascript) {
   return SCENARIOS.map((scenario) => ({
     name,
     path: "acorn",
     scenario,
-    jsUs: javascriptTimes[scenario] * 1000,
-    ...(error ? { error, label: "failed" } : { wasmUs: times[scenario] * 1000, label: formatMs(times[scenario]) }),
+    jsUs: javascript.times[scenario] * 1000,
+    jsSteps: javascript.steps?.[scenario],
+    ...(error
+      ? { error, label: "failed" }
+      : { wasmUs: times[scenario] * 1000, wasmSteps: steps?.[scenario], label: formatMs(times[scenario]) }),
   }));
 }
 
