@@ -89,28 +89,38 @@ module.exports = function createLoader(library, builtinIds) {
     loaded: true,
   };
   library.modules.process = { exports: library.process, loaded: true };
-  // `entry.js` does more here for a program that Node's modules run as a whole.
-  function run(part) {
+  // What is around each entry into the program. `entry.js` adds how a program that Node's modules run as a whole ends.
+  /** Whether `part` ends without an error; `takeError` gets one. */
+  library.run = (part) => {
     try {
       part();
       return true;
     } catch (error) {
-      if (!library.fail) throw error;
-      library.fail(error, "uncaughtException");
+      if (!library.takeError) throw error;
+      library.takeError(error, "uncaughtException");
       return false;
+    } finally {
+      library.loadedBindings.async_wrap?.exports.clearAsyncIdStack();
     }
-  }
-  /** Runs `part` again after each error that `fail` took, as an error leaves the rest of the work undone. */
-  library.runThrough = (part) => {
-    while (!run(part));
   };
-  // The hook binding distinguishes the scheduler's own promises from application resources.
-  library.internalJob = (schedule) => schedule();
-  library.call = library.enter = (part) => {
-    const isWhole = run(part);
-    library.runThrough(() => library.loadedBindings.task_queue?.exports.endEntry());
+  /** Runs `part` again after each error that was taken, as one leaves the rest of the work undone. */
+  library.runThrough = (part) => {
+    let isWhole = true;
+    while (!library.hasEnded && !library.run(part)) isWhole = false;
     return isWhole;
   };
+  const endEntry = () => library.loadedBindings.task_queue?.exports.endEntry();
+  library.runQueues = endEntry;
+  /** Runs `part`, which calls the program once, and what that leaves in its queues; answers whether no error came. */
+  library.call = (part) => {
+    if (library.hasEnded) return false;
+    // The callbacks of `nextTick` come before the reactions of promises.
+    const isWhole = library.run(part) && library.run(endEntry);
+    return library.runThrough(library.runQueues) && isWhole;
+  };
+  library.enter = library.call;
+  // The hook binding distinguishes the scheduler's own promises from application resources.
+  library.internalJob = (schedule) => schedule();
   library.missing = (what) => missing(library, what);
   return library.require;
 };

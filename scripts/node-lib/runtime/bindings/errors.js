@@ -17,10 +17,11 @@ module.exports.exitCodes = {
   kAbort: 134,
 };
 module.exports.triggerUncaughtException = (error, fromPromise) => {
-  const { fail } = requireBuiltin.library;
+  const { library } = requireBuiltin;
   // Only `entry.js` and `task_queue.js` have a place for it.
-  if (!fail) throw error;
-  fail(error, fromPromise ? "unhandledRejection" : "uncaughtException");
+  if (!library.takeError) throw error;
+  library.takeError(error, fromPromise ? "unhandledRejection" : "uncaughtException");
+  library.stopAfterEnd?.();
 };
 /** V8's `Object::NoSideEffectsToString`: the class of an object without a `toString` of its own, else its kind. */
 module.exports.noSideEffectsToString = (value) => {

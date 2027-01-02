@@ -30,17 +30,18 @@ Programs for Node that are no command (platform `node`, target `standalone`), me
 
 ## Implementation Plan
 
-A command has the right rule already (`entry.js`): an uncaught error goes to `fail`, and the work that it left is taken up
-again (`runThrough`). The programs without an entry get the same rule in place of their own exceptions from it.
+A command has the right rule already (`entry.js`): an uncaught error goes to one place, and the work that it left is taken
+up again. That rule moves to `loader.js`, which every program has: `run`, `runThrough` and `call` are there once.
 
-- `loader.js`: `runThrough`, `call` and `enter` of such a program do so.
-- `task_queue.js`: the callbacks of a reaction run by `runThrough`. `fail` of a program without an entry gives the error to
-  js2 as a rejection that only js2 hears of, so that the host gets it as it gets an error in js2's own timers. A rejection
-  that nobody handles is looked at once no reaction is left, also where no timer or tick follows.
+- `entry.js` only adds what a command has more: who takes an error (`takeError`), its queues, and its end.
+- `task_queue.js`: the callbacks of a reaction run by `runThrough`. Without an entry, `takeError` gives the error to js2 as
+  a rejection that only js2 hears of, so that the host gets it as it gets an error in js2's own timers. A rejection that
+  nobody handles is looked at once no reaction is left, also where no timer or tick follows.
 
 ### Acceptance criteria
 
-- Ticks and timers go on after an error, and the host hears of each error once, as in Node with a listener.
+- Ticks and timers go on after an error, and a host that is asked about rejections hears of each error once, as in Node with a
+  listener.
 - Commands answer as before.
 
 ## Result

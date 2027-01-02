@@ -45,15 +45,21 @@ binding.promiseRejectEvents = {
   kPromiseResolveAfterResolved: 3,
 };
 const unhandled = new WeakSet();
+// As they are before the program, which can replace them.
+const OwnPromise = Promise;
+const { reject } = OwnPromise;
+const { then } = OwnPromise.prototype;
 let isLeaving = false;
 // Without `entry.js` an uncaught error goes to what runs the program, as a rejection that only js2 hears of. Thrown here,
 // it would end the callbacks that still wait.
-library.fail ??= (error) => {
+library.takeError ??= (error) => {
   isLeaving = true;
-  void Promise.reject(error);
-  isLeaving = false;
+  try {
+    library.internalJob(() => Reflect.apply(reject, OwnPromise, [error]));
+  } finally {
+    isLeaving = false;
+  }
 };
-const { then } = Promise.prototype;
 binding.setPromiseRejectCallback = (callback) => {
   const { kPromiseRejectWithNoHandler, kPromiseHandlerAddedAfterReject } = binding.promiseRejectEvents;
   __js2wasm_track_rejections((promise, isHandled) => {
@@ -62,7 +68,7 @@ binding.setPromiseRejectCallback = (callback) => {
     if (isHandled && !unhandled.delete(promise)) return;
     if (isHandled) callback(kPromiseHandlerAddedAfterReject, promise);
     else {
-      // Where no listener takes it, `fail` gets it; js2 must not report it before.
+      // Where no listener takes it, `takeError` gets it; js2 must not report it before.
       library.internalJob(() => Reflect.apply(then, promise, [undefined, () => {}]));
       unhandled.add(promise);
       const reason = __js2wasm_slot(promise, "promiseResult");

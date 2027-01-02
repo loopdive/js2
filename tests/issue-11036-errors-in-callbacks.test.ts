@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { expect, it } from "vitest";
 
 const PROGRAM = `
-import { setTimeout as later } from "node:timers";
+import { setImmediate, setTimeout as later } from "node:timers";
 later(() => { throw new Error("in a timer"); }, 10);
 later(() => console.log("next timer"), 10);
 later(() => {
@@ -15,7 +15,13 @@ later(() => {
   void Promise.reject(new Error("rejected"));
   Promise.reject(new Error("caught")).catch(() => console.log("caught"));
 }, 50);
-later(() => console.log("end"), 70);
+setImmediate(() => { throw new Error("in an immediate"); });
+setImmediate(() => console.log("next immediate"));
+later(() => {
+  process.nextTick(() => { throw new Error("first of two"); });
+  process.nextTick(() => { throw new Error("second of two"); });
+}, 70);
+later(() => { Promise.resolve().then(() => { throw new Error("last"); }); }, 90);
 `;
 // Prints what the host hears of, in place of ending.
 const HOST = `for (const event of ["uncaughtException", "unhandledRejection"])
@@ -31,6 +37,15 @@ it("goes on after an uncaught error, and tells the host of each", { timeout: 300
   });
   const lines = printed.trim().split("\n").slice(0, -1);
   const ofHost = lines.filter((line) => line.startsWith("host: "));
-  expect(ofHost).toEqual(["host: in a timer", "host: in a tick", "host: rejected"]);
-  expect(lines.filter((line) => !ofHost.includes(line))).toEqual(["next timer", "next tick", "caught", "end"]);
+  expect(ofHost).toEqual(
+    ["in an immediate", "in a timer", "in a tick", "rejected", "first of two", "second of two", "last"].map(
+      (message) => `host: ${message}`,
+    ),
+  );
+  expect(lines.filter((line) => !ofHost.includes(line))).toEqual([
+    "next immediate",
+    "next timer",
+    "next tick",
+    "caught",
+  ]);
 });
