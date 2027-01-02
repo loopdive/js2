@@ -1130,25 +1130,22 @@ function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
       clearTimeout(timer);
       resolve(value);
     };
+    /** Without a result of the worker: why, and how far it came. */
+    const fail = (message, reason = {}) => {
+      const workerDurationMs = Math.round(performance.now() - started);
+      const durationMs = compileDurationMs ?? workerDurationMs;
+      const errors = [{ message: `${message} (${stage})` }];
+      finish({
+        compile: { success: false, validates: false, durationMs, workerDurationMs, binaryBytes: 0, ...reason, errors },
+        wasm: null,
+      });
+    };
     const armTimeout = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         child.kill("SIGTERM");
         const detail = stripWorkerProtocol(stderr);
-        const timeoutLabel = stage === "compile" ? "compile" : "worker execution";
-        finish({
-          compile: {
-            success: false,
-            validates: false,
-            durationMs: stage === "execution" && compileDurationMs !== null ? compileDurationMs : timeoutMs,
-            workerDurationMs: Math.round(performance.now() - started),
-            binaryBytes: 0,
-            timedOut: true,
-            timeoutStage: stage,
-            errors: [{ message: `${timeoutLabel} timeout after ${timeoutMs}ms${detail ? `; worker: ${detail}` : ""}` }],
-          },
-          wasm: null,
-        });
+        fail(`timeout after ${timeoutMs}ms${detail && `; worker: ${detail}`}`, { timedOut: true, timeoutStage: stage });
       }, timeoutMs);
       timer.unref?.();
     };
@@ -1168,35 +1165,14 @@ function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
         }
       }
     });
-    child.on("error", (error) => {
-      finish({
-        compile: {
-          success: false,
-          validates: false,
-          durationMs: Math.round(performance.now() - started),
-          binaryBytes: 0,
-          errors: [{ message: errorText(error) }],
-        },
-        wasm: null,
-      });
-    });
+    child.on("error", (error) => fail(errorText(error)));
     child.on("exit", (code, signal) => {
       if (settled) return;
       try {
-        const result = JSON.parse(stdout.trim());
-        finish(result);
+        finish(JSON.parse(stdout.trim()));
       } catch {
         const detail = stripWorkerProtocol(stderr) || stdout.trim();
-        finish({
-          compile: {
-            success: false,
-            validates: false,
-            durationMs: Math.round(performance.now() - started),
-            binaryBytes: 0,
-            errors: [{ message: `worker exited with ${signal ?? `code ${code}`}${detail && `: ${detail}`}` }],
-          },
-          wasm: null,
-        });
+        fail(`worker exited with ${signal ?? `code ${code}`}${detail && `: ${detail}`}`);
       }
     });
     armTimeout();

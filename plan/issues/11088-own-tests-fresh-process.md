@@ -28,7 +28,7 @@ was the marker `__JS2WASM_COMPILE_COMPLETE__` and not that the process had been 
 
 - The worker writes the valid binary to a file and goes on as a new program with `process.execve`. The parent sees one
   process with the same pipes and the same two deadlines, so it does not change.
-- The parent says how a worker ended, and what it wrote without the marker.
+- The parent says how a worker ended and in which stage, in one place for its three cases.
 
 ### Acceptance criteria
 
