@@ -114,6 +114,9 @@ const unavailable = (name) => () => {
   throw new Error(`${name}: this setup does not replace modules`);
 };
 
+/** The modules of each test file since its last reset. `mocks.mjs` writes the arguments of both functions. */
+const registries = new Map();
+
 export const vi = {
   ...shared,
   fn: (implementation) => remember(shared.fn(implementation)),
@@ -129,7 +132,11 @@ export const vi = {
   doMock: unavailable("doMock"),
   unmock: unavailable("unmock"),
   importActual: unavailable("importActual"),
-  resetModules() {},
+  resetModules(modules) {
+    if (modules) registries.set(modules, modules.instance({}));
+    return vi;
+  },
+  importAfterReset: async (load, modules, name) => (registries.has(modules) ? registries.get(modules)[name]() : load()),
 
   useFakeTimers(options) {
     clock?.restore();

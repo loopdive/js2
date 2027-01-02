@@ -26,6 +26,7 @@ import {
   jsonLoader,
   linkRequireCalls,
   loadedCommonJs,
+  strictnessOf,
   type MainModule,
   replacement,
   PROCESS_IMPORT,
@@ -41,6 +42,7 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
+import { addsVar, annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { importExpressions, literalSpecifier } from "../shared/import-calls.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
@@ -50,7 +52,7 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
-import { nameBeside, packageText, pathMadeOf } from "./package-data.js";
+import { nameBeside, packageText, pathMadeOf, pathsRequired } from "./package-data.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -102,6 +104,9 @@ function withRequiresApart(written: ts.SourceFile, apart: ReadonlySet<string>): 
   });
   return applyEdits(written.text, edits);
 }
+
+/** (#10231) Whether a sloppy file binds the function of a block outside of it too, which the top of a module cannot. */
+const bindsBlockFunction = (source: ts.SourceFile): boolean => annexBBlockFunctions(source).some(addsVar);
 
 interface ModuleImports {
   readonly text: string;
@@ -211,11 +216,13 @@ class CjsLoaderGraph {
         linked,
         main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
         freshModule,
+        computed: this.computedNames(filePath, source, paths?.filename),
         paths: paths && { ...paths, readsFolder: (use: ts.Node) => this.takeData(filePath, paths.filename, use) },
       };
-      const text = inOrder.has(filePath)
-        ? evaluatedCommonJs(source, links)
-        : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
+      const text =
+        inOrder.has(filePath) && !bindsBlockFunction(source)
+          ? evaluatedCommonJs(source, links)
+          : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
     };
     // Local wrappers reserve their require.resolve answers before dependencies get names.
@@ -241,9 +248,25 @@ class CjsLoaderGraph {
     for (const filePath of later) emit(filePath, this.dependentPaths(filePath, this.dependencies.names));
   }
 
+  /**
+   * What a file requires by a path made from its folder, to that path as the program makes it. There is none where the
+   * program's folders end below the file's: `/` has no parent folder.
+   */
+  private computedNames(filePath: string, source: ts.SourceFile, filename = "/"): CommonJsLinks["computed"] {
+    const [folder, known] = [path.dirname(filePath), path.posix.dirname(filename)];
+    const made = pathsRequired(source, known);
+    return new Map(
+      pathsRequired(source, folder).map((name, index) => {
+        const isSame = path.relative(folder, name) === path.posix.relative(known, made[index]!);
+        return [name, isSame ? made[index] : undefined];
+      }),
+    );
+  }
+
   /** Gives the program the text that the file, which it knows as `filename`, names from its folder at `dirname`. */
   private takeData(filePath: string, filename: string, dirname: ts.Node): void {
-    const target = this.kind.privateFs ? pathMadeOf(dirname, path.dirname(filePath)) : undefined;
+    const made = this.kind.privateFs ? pathMadeOf(dirname, path.dirname(filePath)).path : undefined;
+    const target = made && path.normalize(made);
     const name = target && nameBeside(filename, filePath, target, this.canonicalize);
     const text = name && packageText(target);
     if (name && text !== undefined) this.packageData[name] = text;
@@ -454,7 +477,10 @@ class CjsLoaderGraph {
 
   private linkRequires(filePath: string, file: LoadedFile): void {
     const { source, imports, linked, loads } = file;
-    const modules = this.requiredModules(wrapperNames(source), filePath);
+    const { requires, passesRequire, passedSpecifiers } = wrapperNames(source);
+    const computed = this.guestPaths ? pathsRequired(source, path.dirname(filePath)) : [];
+    const uses = { requires, passesRequire, passedSpecifiers: new Set([...passedSpecifiers, ...computed]) };
+    const modules = this.requiredModules(uses, filePath);
     for (const [specifier, target] of modules) if (target === null) linked.set(specifier, specifier);
     const leading = leadingCode(source, (specifier) => modules.has(specifier));
     file.isTimeless = leading.isWholeFile;
@@ -512,7 +538,11 @@ class CjsLoaderGraph {
     // The rewrite exports no names of a file that uses `module` as a value, as `require.main === module` does.
     const answered = entry ? withMainAnswered(source, this.mainModule(filePath, filePath)) : source.text;
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
-    let text = isCommonJs || createdRequire ? source.text : rewriteCjsRequire(answered, { linkMembers: commonJsEntry });
+    const rewritten =
+      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(answered, { linkMembers: commonJsEntry });
+    // TypeScript takes every `.cjs` file for a module, and the rewrite makes one.
+    const isModule = entry && (rewritten !== source.text || filePath.endsWith(".cjs"));
+    let text = isModule ? rewritten.replace(/^(?:#!.*\r?\n)?/, (shebang) => shebang + strictnessOf(source)) : rewritten;
     let written = text === source.text ? source : parseModule(filePath, text);
     const calledFor = calledSpecifiers(written);
     const requires = rewrittenRequires(source, written);

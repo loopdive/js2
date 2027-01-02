@@ -4,6 +4,7 @@
  * put in a function, on the line it was on, and `require` of a file of the same package becomes a call of its loader.
  * What comes from another package is a global name that nothing defines, so the analysis takes it for unknown.
  */
+import { strictnessOf } from "../cjs-module-loader.js";
 import { type WrapperNames, wrapperNames } from "../cjs-wrapper-names.js";
 import { ownChecker } from "../checker/own-checker.js";
 import { type NamedFiles, syntaxErrors } from "../checker/source-program.js";
@@ -47,8 +48,6 @@ export interface LinkedPackage {
   readonly checker: ts.TypeChecker;
   readonly sources: readonly ts.SourceFile[];
   readonly entry: ts.SourceFile;
-  /** Those that hold a CommonJS file. */
-  readonly sloppy: ReadonlySet<ts.SourceFile>;
 }
 
 const isJson = (path: string): boolean => path.endsWith(".json");
@@ -135,7 +134,7 @@ function commonJsText({ file, source, names }: LinkedFile, isLoaded: (path: stri
   const imports = [...loaders].map(([path, name]) => `import { ${LOAD} as ${name} } from ${JSON.stringify(path)};`);
   const module = "__reach_module";
   return (
-    `${imports.join(" ")} const ${module} = { exports: {} }; export function ${LOAD}() { return ${module}.exports; } ` +
+    `${strictnessOf(source)}${imports.join(" ")} const ${module} = { exports: {} }; export function ${LOAD}() { return ${module}.exports; } ` +
     `(function (exports, module) { ${text}\n}).call(${module}.exports, ${module}.exports, ${module});`
   );
 }
@@ -183,7 +182,6 @@ export function linkPackage({ files: texts, entries }: Pick<PackageFiles, "files
   );
   const published = new Set([...entries, ...looselyLoaded(files)]);
   const entry = parse(ENTRY, entryText(files, published.size > 0 ? published : files.keys()));
-  const sloppy = new Set([...linked.keys()].filter(isCommonJs).map((path) => linked.get(path)!));
   linked.set(ENTRY, entry);
   const moduleOf = (specifier: string, from: string): ts.SourceFile | undefined => {
     const target = linked.has(specifier) ? { file: specifier } : files.get(from)?.file.target(specifier);
@@ -191,7 +189,7 @@ export function linkPackage({ files: texts, entries }: Pick<PackageFiles, "files
     return target && "file" in target ? linked.get(target.file) : undefined;
   };
   const sources = [...linked.values()];
-  return { files, checker: namesOf(sources, entry, moduleOf), sources, entry, sloppy };
+  return { files, checker: namesOf(sources, entry, moduleOf), sources, entry };
 }
 
 /** What the names in `sources` mean. */

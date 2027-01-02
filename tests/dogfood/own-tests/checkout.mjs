@@ -23,6 +23,7 @@ import { dirname, extname, join, relative } from "node:path";
 
 import { hasPopularEntry, installOnce, installPopular, setupPopular } from "../popular/setup.mjs";
 import * as ts from "typescript";
+import { addMockedModules } from "./mocks.mjs";
 import { REGISTRY_SOURCE } from "./registry.mjs";
 
 const HERE = import.meta.dirname;
@@ -37,6 +38,7 @@ const FRAMEWORKS = {
   tap: "tap",
   tape: "tap",
   "node:test": "node-test",
+  mocha: "mocha",
   ubqtest: "ubqtest",
   uvu: "uvu",
   "uvu/assert": "uvu-assert",
@@ -197,10 +199,10 @@ export function addFrameworks(root) {
 }
 
 /**
- * @returns {{ root: string, version: string, testFiles: string[], deferred: Map<string, string>, privateFiles: string }} `deferred`: the test
- * files that do not run here, each with the reason; `privateFiles`: the JSON file of what a compiled program can read
+ * @returns {Promise<{ root: string, version: string, testFiles: string[], deferred: Map<string, string>,
+ * privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `privateFiles`: the JSON file of what a compiled program can read
  */
-export function setupOwnTests(name, pin) {
+export async function setupOwnTests(name, pin) {
   const dependencies = testDependencies();
   const release = releaseOf(name, dependencies);
   const root = join(dependencies, "packages", `${name}-${pin.commit.slice(0, 12)}`);
@@ -245,6 +247,7 @@ export function setupOwnTests(name, pin) {
       }),
     );
   }
+  for (const file of testFiles) await addMockedModules(root, file);
   const privateFiles = join(frameworks, "files.json");
   const inRepository = new Set(files);
   const isBuilt = (path) => !inRepository.has(path) && existsSync(join(release.root, relative(base, join(root, path))));
