@@ -3,8 +3,8 @@
  * (#7354 O4, O3, M1) A member read, write or (#7471) delete of the dynamic value with a constant key, as one chain over
  * the receiver's kinds (`MEMBER_ACCESS_ARM`): a TypeError for `undefined` / `null`, the realm's [[Get]], [[Set]] or
  * [[Delete]] for an object ((#7354 G1) an error included), and for a primitive what its pristine wrapper answers. A key
- * a built-in prototype holds (the realm's prototypes do not hold it yet) refuses by name. (#7579) A read's or a write's
- * computed key is {@link computedAccess}; a delete's refuses by name.
+ * a built-in prototype holds (the realm's prototypes do not hold it yet) refuses by name. (#7579) A computed key is
+ * {@link computedAccess}.
  *
  * (#7561) Where the program can obtain a wrapper prototype (`ProgramObjects.wrappers`) it can change it, so a
  * primitive of that kind reads through the realm's prototype (§7.3.2 GetV: [[Get]] with the primitive as receiver),
@@ -97,8 +97,8 @@ import {
   stringConstantDelete,
   stringConstantRead,
   stringKeyRead,
-  stringKeyWrite,
   stringNumberRead,
+  whereStringOwns,
 } from "./string-own-properties.js";
 import { byLiteral } from "./string-operands.js";
 import {
@@ -855,16 +855,29 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     object: (r, _abort, throwTypeError) => remove("object", r, throwTypeError),
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, recv, name, r, (s) => remove("function", s, throwTypeError), abort, BOOLEAN),
-    primitive: (kind, r, throwTypeError) => {
-      const absent: Arm = (s) => [booleanConst(true, s)];
-      if (kind !== "string") return absent(r);
-      // A string's own keys are not configurable.
-      const owned: Arm = (s) =>
-        strict ? throwTypeError({ access: "delete", kind, name }, s) : [booleanConst(false, s)];
-      return stringConstantDelete(b, instr, recv, name, owned, absent, r);
-    },
+    primitive: (kind, r, throwTypeError) => primitiveDelete(b, site, kind, name, throwTypeError, r),
   };
   return [...instrs, ...memberAccess(b, site, access, instr.result!)];
+}
+
+/**
+ * The delete of `name`, a constant or (#11118) a converted key, of a primitive of `kind`. Only a string has keys of its own,
+ * which are not configurable.
+ */
+function primitiveDelete(
+  b: MemberAccessBuilders,
+  { instr, recv, mode: { strict } }: SiteOf<"delete">,
+  kind: CarrierKind,
+  name: string | IrValueId,
+  throwTypeError: ThrowTypeError,
+  result: IrValueId,
+): IrInstr[] {
+  const absent: Arm = (r) => [booleanConst(true, r)];
+  if (kind !== "string") return absent(result);
+  const kept: Arm = (r) => (strict ? throwTypeError({ access: "delete", kind, name }, r) : [booleanConst(false, r)]);
+  if (typeof name === "string") return stringConstantDelete(b, instr, recv, name, kept, absent, result);
+  const byString: Arm = (r) => whereStringOwns(b, instr, recv, name, kept, absent, r, BOOLEAN);
+  return byConvertedKey(b, instr, name, absent, byString, BOOLEAN)(result);
 }
 
 function ordinaryMemberDelete(
@@ -921,7 +934,7 @@ function accessProperty(
  * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
  * access, so after a write's value). (#8577) A compound's accesses take the key its reference
  * converted once (`dynamicReferenceKey`). A primitive receiver reads ({@link computedPrimitiveRead}) and writes
- * ({@link computedPrimitiveWrite}) through its prototype; a delete of one is the run-time abort.
+ * ({@link computedPrimitiveWrite}) through its prototype; a delete asks it alone ({@link primitiveDelete}).
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
@@ -1087,7 +1100,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, probed = fals
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r, throwTypeError) => {
       const abort: Arm = (s) => b.abort(instr, `${operation} of ${article(kind)}`, s);
-      if (mode.kind === "delete") return [...abort(b.fresh()), unread(r)];
+      if (mode.kind === "delete") {
+        const key = b.fresh();
+        const converted = b.propertyKeyOf(instr, site.key, key, b.kindsOf(site.key));
+        return [...converted, ...primitiveDelete(b, { ...site, mode }, kind, key, throwTypeError, r)];
+      }
       return mode.kind === "read"
         ? computedPrimitiveRead(b, site, kind, abort, r)
         : computedPrimitiveWrite(b, { ...site, mode }, kind, throwTypeError, abort, r);
@@ -1219,7 +1236,7 @@ function computedPrimitiveWrite(
       : unlessUnpinned(b, base, key, "write", inherited(key), abort, r, b.carrier);
   };
   const byString: Arm = (r) =>
-    kind === "string" ? stringKeyWrite(b, instr, recv, key, refused("assign", key), named, r) : named(r);
+    kind === "string" ? whereStringOwns(b, instr, recv, key, refused("assign", key), named, r, b.carrier) : named(r);
   const reached = prototype === undefined ? [] : b.realmIntrinsic(prototype, base);
   if (wellKnown !== undefined) return [...reached, ...bySymbol(result)];
   return [

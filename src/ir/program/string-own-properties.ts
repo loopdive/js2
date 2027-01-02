@@ -6,6 +6,7 @@
  * of a primitive), as the string's other keys do. (#7350 B3c) A string key's index is the realm's canonical index read
  * (`js.object.string-primitive-index`), which the own-property queries of a string share.
  */
+import type { IrType } from "../core/types.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
@@ -116,18 +117,19 @@ function indexOfKey(b: Pick<ChainBuilders, "fresh" | "anyKind">, instr: IrInstr,
   return { unit, missing, instrs };
 }
 
-/** The write under the constant index key `key` to the string `recv`: `readOnly` where it owns the index, else `absent`. */
-export function stringIndexWrite(
+/** `owned` where the string `recv` has the index that the string `key` names, else `absent`. */
+export function whereStringOwnsIndex(
   b: MemberAccessBuilders,
   instr: IrInstr,
   recv: IrValueId,
   key: IrValueId,
-  readOnly: Arm,
+  owned: Arm,
   absent: Arm,
   result: IrValueId,
+  resultType: IrType,
 ): IrInstr[] {
   const { missing, instrs } = indexOfKey(b, instr, recv, key);
-  return [...instrs, b.branch(missing, absent, readOnly, result, b.carrier)];
+  return [...instrs, b.branch(missing, absent, owned, result, resultType)];
 }
 
 /** (#9215) `owned` where the string `recv` owns the constant key `name`, else `absent`: Booleans, as a delete answers. */
@@ -143,8 +145,7 @@ export function stringConstantDelete(
   if (name === "length") return owned(result);
   if (!isArrayIndexKey(name)) return absent(result);
   const { key, instrs } = namedKey(b, name);
-  const { missing, instrs: read } = indexOfKey(b, instr, recv, key);
-  return [...instrs, ...read, b.branch(missing, absent, owned, result, BOOLEAN)];
+  return [...instrs, ...whereStringOwnsIndex(b, instr, recv, key, owned, absent, result, BOOLEAN)];
 }
 
 /** Whether `object` is a String object that owns the index the property key `key` names, into the Boolean `result`. */
@@ -180,18 +181,19 @@ export function stringKeyRead(
   return byLiteral(b, instr, key, [["length", length]], index, b.carrier)(result);
 }
 
-/** The write under the string `key` to the string `recv`: `readOnly` where it owns the key, else `absent`. */
-export function stringKeyWrite(
+/** `owned` where the string `recv` has the string `key` as its own, its `length` or an index, else `absent`. */
+export function whereStringOwns(
   b: MemberAccessBuilders,
   instr: IrInstr,
   recv: IrValueId,
   key: IrValueId,
-  readOnly: Arm,
+  owned: Arm,
   absent: Arm,
   result: IrValueId,
+  resultType: IrType,
 ): IrInstr[] {
-  const index: Arm = (r) => stringIndexWrite(b, instr, recv, key, readOnly, absent, r);
-  return byLiteral(b, instr, key, [["length", readOnly]], index, b.carrier)(result);
+  const index: Arm = (r) => whereStringOwnsIndex(b, instr, recv, key, owned, absent, r, resultType);
+  return byLiteral(b, instr, key, [["length", owned]], index, resultType)(result);
 }
 
 /**
