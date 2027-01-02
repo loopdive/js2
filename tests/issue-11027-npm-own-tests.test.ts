@@ -252,7 +252,7 @@ describe("the npm packages' own tests", () => {
     ]);
   });
 
-  it("replaces modules before a test file's imports (#NEW)", async () => {
+  it("replaces modules before a test file's imports (#11051)", async () => {
     writeFileSync(join(root, "dependency.mjs"), 'export const name = "real"; export default () => "real default";');
     writeFileSync(
       join(root, "dependent.mjs"),
@@ -284,7 +284,7 @@ describe("the npm packages' own tests", () => {
     expect([...vitest, ...jest]).toEqual([{ "is replaced": "" }, { "is its own": "" }, { "is replaced": "" }]);
   });
 
-  it("compares inline snapshots as Vitest and Jest write them (#NEW)", async () => {
+  it("compares inline snapshots as Vitest and Jest write them (#11051)", async () => {
     const value = `class Point { y = [1, , -0]; x = new Map([["a", new Set()]]); }
       const value = { point: new Point(), date: new Date(0), "a b": /a.b/, run() {}, none: undefined, "": 'say "hi"' };`;
     const snapshot = `\`
