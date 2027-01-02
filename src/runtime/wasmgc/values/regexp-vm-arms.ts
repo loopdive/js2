@@ -1033,15 +1033,17 @@ function indexedMiss(operands: Operands, offset: NeutralInstr[]) {
 }
 
 /** An indexed assertion is forward and read-only. Decide it once, before
- * saving a choice. A table hit still needs the entire assertion body. */
+ * saving a choice, at entry or after a single matched unit. On failure
+ * restore the original split position. A table hit still needs the body. */
 export function preferredAssertion(operands: Operands) {
   if (operands.inlineLiteralAssertions === false) return [];
-  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset);
   const flags = tee(EXIT_PC, word(2));
-  const indexed = andThen(eq(get(OP), c(ReOp.LOOKAROUND)), tee(EXIT_UNIT, assertionIndex(flags)));
+  const canFuse = and(eq(get(OP), c(ReOp.LOOKAROUND)), lt(get(STEPS), get(BUDGET)));
+  const indexed = andThen(canFuse, tee(EXIT_UNIT, assertionIndex(flags)));
   const match = andThen(eqz(indexedMiss(operands, get(EXIT_UNIT))), assertionCall(operands, c(0), word(1), c(1)));
   const passed = xor(match, and(get(EXIT_PC), c(1)));
-  const reject = [...set(PC, get(B)), ...set(FAILED, c(1))];
+  const reject = [...set(PC, get(B)), ...set(SP, get(TMPI)), ...set(FAILED, c(1))];
   return if_(indexed, [...inc(STEPS), ...if_(passed, inc(PC), reject)]);
 }
 

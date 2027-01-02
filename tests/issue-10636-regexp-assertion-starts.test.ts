@@ -27,6 +27,24 @@ for (var i = 0; i < 130; ++i) {
 check("^([ab]*?)(?:(?=z|b).|c)X$", "y", "abbbX");
 check("^(?:a(?:(?=x|y)x|z)|a)(b)$", "g", "ab");
 check("^(?:(?!x|y)(a)|b)$", "y", "a");
+// After a single unit the fallback must see the original position.
+// Keep the older lazy exit and any capture written before the split.
+check("^([ab]*?)(?:[ab](?=x)|b)X$", "y", "abbbX");
+check("^([ab]*?)(?:[ab](?=x|y)|b)X$", "y", "abbbX");
+check("^(?:.(?!x|y)z|(.))x$", "y", "ax");
+check("^(?:a(?=b|c)z|(a))b$", "y", "ab");
+check("^(?:a(?=bc)b|(a))b$", "y", "ab");
+check("^(?:a(?=b)b|(a))b$", "y", "ab");
+check("^(?:a(?=b)|(a))$", "y", "a");
+check("^(?:.(?<=a)z|(.))x$", "y", "bx");
+check("(?<=(?:(?<=x)a|(a)))b", "g", "ab");
+check("(?<=(?:(?=a|x)a|(a)))b", "g", "ab");
+check("(?<=(?:(?=x|y)a|(a)))b", "g", "ab");
+check("^(?:a(?=(b))z|a)b$", "y", "ab");
+check("^(?:a(?=(b))b|a)$", "y", "ab");
+check("^(?:a+(?=a)a|b)$", "y", "aa");
+check("^(?:.(?=é|a)é|z)$", "u", "xé");
+check("^(?:.(?=$)|z)$", "y", "x");
 // The initial character is possible, but the rest can still fail.
 // On success an older alternative must survive a later mismatch.
 check("^(?:(?=ax|by).|(.))$", "y", "a");
@@ -62,8 +80,9 @@ describe("#10636 dynamic lookahead start sets", () => {
         await compileDeferredModule(
           `
           export function choice(n:number):number {
-            const re = new RegExp("^(?:" + (n ? "(?=@|a|x)" : "") + "@| )$", "y");
-            return re.test(n === 2 ? "@" : " ") ? 1 : 0;
+            const arm = n === 3 ? " (?=a|x)" : n ? "(?=@|a|x)@" : "@";
+            const re = new RegExp("^(?:" + arm + "| ) $", "y");
+            return re.test(n === 2 ? "@ " : "  ") ? 1 : 0;
           }
           export function check(n:number):number {
             const re = new RegExp("(?=@|a|" + (n ? "~" : "x") + ").", "y");
@@ -77,7 +96,11 @@ describe("#10636 dynamic lookahead start sets", () => {
         if (!mod || !run) throw new Error("Missing RegExp VM");
         const dispatch = run.body.find((op) => op.op === "loop");
         if (!dispatch || dispatch.op !== "loop") throw new Error("Missing VM dispatch loop");
-        dispatch.body.unshift(...counter(mod, "turns"));
+        // Observe the charged steps on entry to the final dispatch.
+        const loadSteps = dispatch.body[0];
+        if (loadSteps?.op !== "local.get") throw new Error("Missing step counter");
+        const storeSteps = counter(mod, "steps").slice(-1);
+        dispatch.body.unshift(...counter(mod, "turns"), loadSteps, ...storeSteps);
         run.body.unshift(
           { op: "local.get", index: 8 },
           { op: "if", blockType: { kind: "empty" }, then: counter(mod, "children") },
@@ -95,11 +118,17 @@ describe("#10636 dynamic lookahead start sets", () => {
         const turns = exports.turns as WebAssembly.Global;
         turns.value = 0;
         expect(choice(0)).toBe(1);
+        const steps = exports.steps as WebAssembly.Global;
+        const directSteps = steps.value;
         const direct = turns.value;
         expect(direct).toBeGreaterThan(0);
-        turns.value = 0;
-        expect(choice(1)).toBe(1);
-        expect(turns.value).toBe(direct);
+        // An assertion can also reject a single matched unit in the same dispatch.
+        for (const n of [1, 3]) {
+          turns.value = 0;
+          expect(choice(n)).toBe(1);
+          expect(turns.value, String(n)).toBe(direct);
+          expect(steps.value).toBe(directSteps + (n === 1 ? 0 : 1));
+        }
         expect(children.value).toBe(1);
         expect(choice(2)).toBe(1);
         expect(children.value).toBe(2);
