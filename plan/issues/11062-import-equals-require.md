@@ -31,17 +31,24 @@ TypeScript compiles the statement to `const x = require("y")`. js2 already turns
 (`src/cjs-rewrite.ts`), so the statement takes the same way there. One text for both: `defaultImport`.
 
 That import was wrong for an ES module: `require` gives its namespace, but the import gave its default export, or
-nothing. This held for `const x = require("./es")` in any ES module or TypeScript file before. The module graph knows
-what the file is, so it now gives such a `require` a module whose default is the namespace (`requiredEsModule`). It
-shares the import with the loader that a CommonJS file uses for the same case (`importOfRequired`).
+nothing. This held for `const x = require("./es")` in any ES module or TypeScript file before. So the graph now names
+apart what a `require` gives as a whole (`cjs:whole:…`, as it already does for a created `require`). Such a name always
+resolves as a `require`, whatever else the file imports of that module, and its default is the namespace, made by the
+same code that serves the `require` of a CommonJS file (`addModuleOfRequired`). Members (`const { a } = require("x")`,
+`require("x").a`) stay imports by name.
 
-Acceptance: of CommonJS files and ES modules, the statement gives what `require` gives; with `type` it stays erased;
-`export import x = require("y")` exports it.
+The rewrite wrote "import the default" in five places; they share `defaultImport` now.
+
+Acceptance: of CommonJS files, ES modules and packages with a file for each, the statement gives what `require` gives;
+beside it `import … from`, `import type` and `import()` of the same module keep their own answers; a name that only
+types use loads nothing, as in TypeScript; `export import x = require("y")` exports it.
 
 ## Limits
 
 - `import x = Namespace.member` is no import, and stays as it was.
-- Where a file also has `import … from` of the same name of the same ES module, both get the import's answer.
+- A file that also calls `createRequire` gets no rewrite, so the statement still links nothing there.
+- `src/reach/link-package.ts` has a rewrite of its own for the reports on packages. It asks only which module is
+  named, and stays.
 
 ## Result
 

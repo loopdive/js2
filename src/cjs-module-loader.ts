@@ -424,11 +424,9 @@ function importOfRequired(moduleSpecifier: string, namesModuleExports: boolean):
   return `import ${binding} from ${JSON.stringify(moduleSpecifier)};\n`;
 }
 
-/** An ES module for a file whose `require` of it became an import: what `require` gives is the default there. */
+/** A module whose default is what `require` gives of an ES module. */
 export const requiredEsModule = (moduleSpecifier: string, namesModuleExports: boolean): string =>
-  `${importOfRequired(moduleSpecifier, namesModuleExports)}export * from ${JSON.stringify(moduleSpecifier)};
-export { __cjs_exports as default };
-`;
+  `${importOfRequired(moduleSpecifier, namesModuleExports)}export { __cjs_exports as default };\n`;
 
 /** The loader of an ES module. */
 export function esModuleLoader(moduleSpecifier: string, namesModuleExports: boolean): string {
