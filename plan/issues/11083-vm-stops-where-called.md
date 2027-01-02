@@ -17,6 +17,9 @@ related: [10064, 10180, 10762, 11039]
 
 # #11083 — an unknown `vm` script stops its call, not the program
 
+This replaces the rule of #10064 that such a program is refused also with `ir: true`, so that no one can catch a missing
+binding. Since #10762 there is no missing binding: the call throws an error that names js2.
+
 ## Problem
 
 ```js

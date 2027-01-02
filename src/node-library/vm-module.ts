@@ -18,6 +18,7 @@ import { elementMember, namedElements, wholeNames } from "./module-statements.js
 
 const VM_METHODS: ReadonlySet<string> = new Set(["runInNewContext", "isContext", "createContext", "runInContext"]);
 
+const NO_CONTEXT = "vm without a matching context creation";
 type Unsupported = { what: string; at: ts.Node };
 
 type Methods = Map<string, string>;
@@ -206,7 +207,9 @@ export function withScriptsVm<Import extends NodeImport>(
       };
     }
     const file = text.at.getSourceFile();
-    if (known.some((taking) => taking.source === file && !isRequired(taking))) lacks.push(text);
+    // A file taken out before may be the one that creates the context.
+    const isMissing = text.what !== NO_CONTEXT || known.length === all.length;
+    if (isMissing && known.some((taking) => taking.source === file && !isRequired(taking))) lacks.push(text);
     known = known.filter(({ source }) => source !== file);
   }
   return { imports, lacks };
@@ -254,6 +257,6 @@ function planVm(files: ReadonlyMap<ts.SourceFile, VmFile>, requireName: string):
   }
   const [reader] = uses.readers;
   if (reader ? !uses.methods.has("createContext") : !uses.count && !uses.methods.has("isContext"))
-    return { what: "vm without a matching context creation", at: reader ?? [...files.keys()][0]! };
+    return { what: NO_CONTEXT, at: reader ?? [...files.keys()][0]! };
   return uses;
 }

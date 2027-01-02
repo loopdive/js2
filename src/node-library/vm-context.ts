@@ -17,7 +17,7 @@ export interface VmUses {
 }
 
 /** What the module takes of Node's own `vm` with `besideNodes`. */
-export const USED_BESIDE: ReadonlySet<string> = new Set(["createContext", "isContext"]);
+export const USED_BESIDE: ReadonlySet<string> = new Set(["createContext", "isContext", "runInContext"]);
 
 /** With `besideNodes` other files of the program have Node's own `vm`: each of the two knows the contexts of both. */
 const check = (besideNodes: boolean) => `
@@ -115,7 +115,7 @@ function setGlobal(sandbox, key, value) {
 `;
 
 /** Only DONT_CONTEXTIFY can expose the realm global as the value of this. */
-function runInContext(bodies: ReadonlySet<string>) {
+function runInContext(bodies: ReadonlySet<string>, besideNodes: boolean) {
   const names = STANDALONE_GLOBAL_NAMES.filter((name) => /^[A-Za-z_$][\w$]*$/.test(name));
   return `
 // One string of data. Separate literal keys would pull in every optional realm library.
@@ -124,6 +124,7 @@ const known = globals.has.bind(globals);
 export function runInContext(code, sandbox, options) {
   validate(sandbox);
   const realm = lookup(sandbox);
+${besideNodes ? `  if (!realm && nodes.isContext(sandbox)) return nodes.runInContext(code, sandbox, options);` : ""}
   if (!realm) invalid('The "contextifiedObject" argument must be an vm.Context.');
   if (options !== undefined) {
     if (options.filename !== undefined && typeof options.filename !== "string") return ${REALM_CODE_STOP};
@@ -148,7 +149,7 @@ export function vmSource(file: string, count: number, uses: VmUses, besideNodes 
   if (uses.bodies.size || methods.has("createContext")) parts.push(registry(count, scripts));
   if (uses.bodies.size) parts.push(runInNewContext(uses.bodies));
   if (methods.has("createContext")) parts.push(create(count, methods.has("constants")));
-  if (methods.has("runInContext")) parts.push(runInContext(uses.reused));
+  if (methods.has("runInContext")) parts.push(runInContext(uses.reused, besideNodes));
   parts.push(`const vm = { ${[...methods].join(", ")} }; export default vm;`);
   if (uses.loaded) parts.push(`export function ${LOADER_EXPORT}() { return vm; }`);
   return withRealmCode(file, parts.join("\n"), sloppyScriptOrError);
