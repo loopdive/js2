@@ -239,11 +239,11 @@ function provenanceWith(
         storesAnotherType(declaration) ||
         (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true)
       );
-    // The initializer of a `let` or `const` is none of its writes. (#8466) A write to a `const` throws and stores
-    // nothing. `with` and direct `eval` refuse at their own site, so they do not cost a binding of numbers its typed
-    // global.
+    // The initializer of a `let` or `const` is none of its writes, nor (#11087) the `undefined` of `let x;`. (#8466) A
+    // write to a `const` throws and stores nothing. `with` and direct `eval` refuse at their own site, so they do not
+    // cost a binding of numbers its typed global.
     const { initializer, name } = declaration;
-    if (initializer !== undefined && walk(initializer, "may-carry")) return true;
+    if (initializer === undefined || walk(initializer, "may-carry")) return true;
     if ((lexical & ts.NodeFlags.Const) !== 0) return false;
     return (
       storesAnotherType(declaration) ||
