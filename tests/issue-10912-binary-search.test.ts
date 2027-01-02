@@ -191,14 +191,14 @@ it("keeps the version for all other values out of its entry", () => {
 it("declares what belongs to such a version in each object that names it", () => {
   const program: TranslatedModule = {
     functions: Array.from({ length: 12 }, (_, i) => ({
-      head: `i32 @fn_f$general.${i}()`,
-      body: " ".repeat(90_000) + "ret i32 load (ptr @global0.fn_f$general.0)",
+      head: `i32 @fn_f.general.${i}()`,
+      body: " ".repeat(90_000) + "ret i32 load (ptr @global0.fn_f.general.0)",
     })),
-    variables: [{ name: "@global0.fn_f$general.0", kind: "global", type: "i32", value: "1" }],
+    variables: [{ name: "@global0.fn_f.general.0", kind: "global", type: "i32", value: "1" }],
     start: [],
     frame: (lines) => lines.join("\n"),
   };
   const texts = Object.values(commandSources(program)).filter((text) => text.includes("load"));
   expect(texts.length).toBeGreaterThan(1);
-  for (const text of texts) expect(text).toMatch(/^@global0\.fn_f\$general\.0 = /m);
+  for (const text of texts) expect(text).toMatch(/^@global0\.fn_f\.general\.0 = /m);
 });

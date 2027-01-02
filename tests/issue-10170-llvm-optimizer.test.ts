@@ -57,6 +57,22 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
     expect(exchange!(0, 23)).toBe(17);
   });
 
+  it("#11077 reads and writes the globals of a function whose name has a $", async () => {
+    const results = await expectSame(
+      `(module (global (mut i32) (i32.const 3)) (global (mut i32) (i32.const 4))
+        (func $f.general (export "f") (param i32) (result i32)
+          (global.set 0 (i32.add (global.get 0) (local.get 0))) (global.get 0))
+        (func $f$general (export "g") (param i32) (result i32)
+          (global.set 1 (i32.add (global.get 1) (local.get 0))) (global.get 1)))`,
+      [
+        ["f", 2],
+        ["g", 5],
+        ["f", 1],
+      ],
+    );
+    expect(results).toEqual([5, 9, 6]);
+  });
+
   it("throws to the host and inside, and an exception that left is over", async () => {
     const results = await expectSame(
       `(module (type $f (func (param i32) (result i32)))
