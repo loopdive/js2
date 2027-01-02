@@ -25,6 +25,7 @@ export interface NativeBenchmark {
   /** Require the same numeric result from every invocation, including warmup. */
   readonly stableResult?: boolean;
   readonly train?: NativeOptions["train"];
+  readonly optimize?: NativeOptions["optimize"];
 }
 
 export interface NativeMeasurement {
@@ -162,7 +163,12 @@ export function buildNativeBenchmark(binary: Uint8Array, output: string, benchma
         ? ["resetSource", "appendSourceBlock", "appendSourceUnit", "finishSource"]
         : [];
   const names = [benchmark.entry, ...text, ...(benchmark.last ? [benchmark.last] : [])];
-  buildExecutable(binary, output, { train: benchmark.train }, { text: mainC(benchmark), entries: { names } });
+  buildExecutable(
+    binary,
+    output,
+    { train: benchmark.train, optimize: benchmark.optimize },
+    { text: mainC(benchmark), entries: { names } },
+  );
 }
 
 /** Runs the program in a fresh process. Throws with the program's last words when it stops early. */

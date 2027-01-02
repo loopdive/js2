@@ -7,7 +7,15 @@
 import { readFileSync, statSync } from "node:fs";
 
 import { buildNativeBenchmark, runNativeBenchmark } from "../../src/benchmarks/native-program.ts";
-import { describeThrown, emitReady, emitRow, octaneScore, parseWorkerArgs, runFigures } from "./common.mjs";
+import {
+  describeThrown,
+  emitReady,
+  emitRow,
+  llvmFinishes,
+  octaneScore,
+  parseWorkerArgs,
+  runFigures,
+} from "./common.mjs";
 import { MANIFEST } from "./fetch.mjs";
 
 /** Below the limit of run.mjs, which would end this worker and leave the program running. */
@@ -18,7 +26,10 @@ const program = wasm.replace(/\.wasm$/, "");
 
 const started = performance.now();
 try {
-  buildNativeBenchmark(readFileSync(wasm), program, {
+  const module = readFileSync(wasm);
+  row.optimized = llvmFinishes(module);
+  buildNativeBenchmark(module, program, {
+    optimize: row.optimized,
     entry: "octane_run",
     takesNumber: true,
     last: "octane_teardown",

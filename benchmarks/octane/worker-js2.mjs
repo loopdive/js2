@@ -27,6 +27,7 @@ import {
   describeThrown,
   emitReady,
   emitRow,
+  llvmFinishes,
   measureRun,
   octaneScore,
   parseWorkerArgs,
@@ -36,9 +37,6 @@ import { buildDriver, buildOptions } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const LANES = { ir: { target: "standalone" }, "ir-linear": LINEAR_COMPILE };
-
-/** LLVM takes 77 s for one function of a 30 MB module and did not finish all in half an hour (#11103). */
-const LLVM_MAX_BYTES = 20_000_000;
 
 const args = parseWorkerArgs();
 const meta = MANIFEST.benchmarks[args.bench];
@@ -94,7 +92,7 @@ let binary;
 const optimizeStarted = now();
 try {
   // LLVM takes no module with QuickJS, which has a memory of its own.
-  if (!runsTexts && result.binary.length <= LLVM_MAX_BYTES) row.optimizer = lane.optimizer;
+  if (!runsTexts && llvmFinishes(result.binary)) row.optimizer = lane.optimizer;
   ({ binary } = await optimizeBenchmark(result.binary, { ...lane, optimizer: row.optimizer, optimizeLevel: 3 }));
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `optimizer: ${describeThrown(e)}`, stack: stackTop(e) });

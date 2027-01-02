@@ -38,5 +38,8 @@ string of V8 ends at 512 million characters.
   text, 10,122 blocks): 77 s, of them 54 in "WebAssembly Fix Irreducible Control Flow", a pass of LLVM 18 whose time
   grows with the square of the blocks. LLVM can skip the pass, but nobody checks then that the loops are as it needs
   them, so js2 does not.
-- So the Octane lane leaves LLVM out for a module over 20 MB, and the row does not name it. Mandreel without LLVM and
+- So the Octane lane for linear memory leaves LLVM out for a module over 20 MB, and the row does not name it. Mandreel without LLVM and
   without Binaryen runs on linear memory: 1.8 to 2.7 s per run, warm, in Node 22 beside other builds (2 January 2027).
+- As a native program Mandreel needs LLVM, which did not finish the first of eight parts in five minutes with -O3 nor with
+  -O1. With -O0 the build takes 168 s, and a run 3.2 s. Above the same 20 MB the lane builds so, and the row says
+  `optimized: false`.
