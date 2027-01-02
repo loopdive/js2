@@ -217,17 +217,38 @@ const ORDERS = { popular: byPopularity, warm: fastest("warm"), cold: fastest("co
 /** The programs in one of the orders, as the groups of the page. */
 export const ordered = (order, programs) => ORDERS[order](programs).filter((group) => group.programs.length > 0);
 
+const not =
+  (fits) =>
+  (...args) =>
+    !fits(...args);
+const compiles = (pkg) => entryProblem(pkg) === null;
+const ownTests = not(sampled);
+
+/** The results that a visitor can pick, by the choice that they belong to. */
+const RESULTS = {
+  compile: { yes: compiles, no: not(compiles) },
+  tests: {
+    "own-pass": (pkg) => ownTests(pkg) && allPass(pkg),
+    "own-fail": (pkg) => ownTests(pkg) && !allPass(pkg),
+    "node-same": (pkg) => sampled(pkg) && allPass(pkg),
+    "node-differs": (pkg) => sampled(pkg) && !allPass(pkg),
+  },
+};
+
+/** The packages that ran with the result `value` of a choice; all of them where the value is none of its results. */
+export function withResult(programs, choice, value) {
+  const fits = RESULTS[choice][value];
+  return fits ? programs.filter(({ pkg }) => runs(pkg) && fits(pkg)) : programs;
+}
+
 const share = (packages, fits) => ({ count: packages.filter(fits).length, of: packages.length });
 
 /** How many packages compile, and how their tests went. */
 export function totals(programs) {
   const packages = programs.map(({ pkg }) => pkg).filter(runs);
-  const own = packages.filter((pkg) => !sampled(pkg));
+  const own = packages.filter(ownTests);
   return [
-    {
-      ...share(packages, (pkg) => entryProblem(pkg) === null),
-      label: `packages compile to valid WebAssembly (${WASMGC})`,
-    },
+    { ...share(packages, compiles), label: `packages compile to valid WebAssembly (${WASMGC})` },
     { ...share(own, allPass), label: `pass all of their own tests that we run on ${WASMGC}` },
     { ...share(packages.filter(sampled), allPass), label: `match Node on every sample input on ${WASMGC}` },
   ].filter(({ of }) => of > 0);
