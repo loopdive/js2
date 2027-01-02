@@ -22,7 +22,7 @@ import { type MemoryQuestion, questionOf } from "./memory-questions.js";
 import type { Access } from "./source-index.js";
 import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNullish, type Known, objectsOf, onlyHolds, type Type } from "./known.js";
+import { type Known, mayBeNullish, objectsOf, onlyHolds, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 
 /** What the file does with typed arrays. */
@@ -153,7 +153,7 @@ export class NumberMemoryUses {
     if (write.method === "fill") return args.every(this.#isNumeric);
     const source = this.known.expression(write.source);
     this.copies.push([this.known.expression(write.array), source]);
-    return args.slice(1).every(this.#isNumeric) && ![...source.types].some(isNullish);
+    return args.slice(1).every(this.#isNumeric) && !mayBeNullish(source);
   }
 }
 

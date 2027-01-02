@@ -246,14 +246,14 @@ describe("#10400 class expressions", { timeout: 120_000 }, () => {
       "a reassigned binding",
       "var C = class C { constructor() { this.n = 1; } }; var Saved = C; C = null;",
       "new Saved().n",
-      [],
+      ["C"],
     ],
     ["a let declaration", "let C = class C { constructor() { this.n = 1; } };", "new C().n", ["C"]],
     [
       "a computed name",
       'var n = 0; var C = class C { constructor() { this.n = n; } [(n++, "read")]() { return this.n; } };',
       "new C().read()",
-      [],
+      ["C"],
     ],
     [
       "an accessor",

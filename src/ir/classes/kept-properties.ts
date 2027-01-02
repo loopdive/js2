@@ -31,7 +31,7 @@ export type KeptRead = (access: Access) => KeptProperty | undefined;
 export function keptReads(known: KnownTypes): KeptRead {
   const byObject = new Map<AbstractObject, Map<string, KeptProperty | undefined>>();
   const find = (object: AbstractObject, key: string): KeptProperty | undefined => {
-    const stores = [...(object.onlyStoringAccesses(key) ?? [])];
+    const stores = object.onlyStoringAccesses(key);
     const isPlain = (store: ts.PropertyAccessExpression): boolean =>
       isAssigned(store) && oneObject(known.expression(store.expression)) === object;
     return stores.length > 0 && stores.every(isPlain) ? { key, stores } : undefined;
