@@ -14,7 +14,7 @@ goal: npm-library-support
 sprint: Backlog
 related: [10218, 11039]
 layer-budget-allow-built-ins:
-  count: 11
+  count: 7
   reason: "2027-01-02: the call that ended the program now makes the function; the error it replaces was one line, and the helpers for argument lists are reused."
 ---
 
@@ -41,7 +41,8 @@ compiled by js2 (2027-01-02, `tests/dogfood/own-tests/run.mjs --package zod`) ha
 ### Acceptance criteria
 
 - Calls, `new`, `Reflect.construct`, `apply` and a class that extends `Function` answer as in Node for any number.
-- One path for all counts; no new helper.
+- `eval` still reads only its first argument, however many it gets.
+- No new helper for argument lists.
 
 ## Result
 

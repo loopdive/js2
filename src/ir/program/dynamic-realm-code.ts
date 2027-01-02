@@ -14,7 +14,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { argumentCountOf, ownAllocation, passedArgument, vectorOf, type Allocation } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { crossesRealms, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 export { REALM_CODE } from "../../shared/contracts/realm-code-file.js";
@@ -87,20 +87,18 @@ export const realmFunctionTest = (
 /** The function that the constructor `id` makes of all arguments of `call`. */
 function functionOfTexts(b: ObjectStaticBuilders, call: TextCall, id: string): Arm {
   const { instr, args, argumentVector } = call;
-  const few = args.slice(0, REALM_CODE_ARGUMENTS.length);
-  const ofFew = textAnswer(b, call, id, few);
-  if (argumentVector === undefined && few.length === args.length) return ofFew;
+  const ofFew = textAnswer(b, call, id, args.slice(0, REALM_CODE_ARGUMENTS.length));
+  const [vector, list] = [argumentVector ?? b.fresh(), b.fresh()];
+  const ofMany: Arm = (r) => [
+    ...(argumentVector === undefined ? vectorOf(b, args, vector) : []),
+    ...argumentArray(b, vector, undefined, list),
+    ...textAnswer(b, call, id, [list])(r),
+  ];
+  if (argumentVector === undefined) return args.length > REALM_CODE_ARGUMENTS.length ? ofMany : ofFew;
   return (r) => {
-    const [more, vector, list] = [b.fresh(), argumentVector ?? b.fresh(), b.fresh()];
-    const ofMany: Arm = (s) => [
-      ...(argumentVector === undefined ? vectorOf(b, args, vector) : []),
-      ...argumentArray(b, vector, undefined, list),
-      ...textAnswer(b, call, id, [list])(s),
-    ];
-    return [
-      ...passedArgument(b, call, REALM_CODE_ARGUMENTS.length, more).instrs,
-      b.branch(more, ofMany, ofFew, r, CARRIER),
-    ];
+    const more = b.fresh();
+    const { instrs } = passedArgument(b, call, REALM_CODE_ARGUMENTS.length, more);
+    return [...instrs, b.branch(more, ofMany, ofFew, r, CARRIER)];
   };
 }
 
@@ -110,18 +108,17 @@ export const realmCodeRungs = (program: LegalizationProgram): BuiltinRung[] => [
     ? [program.realmCode ? EVAL_RUNG : identityRung(EVAL_ID, evalWithoutTexts, { name: "eval", thisless: true })]
     : []),
   ...realmFunctionConstructors(program).map(
-    ({ id }): BuiltinRung => ({
-      ids: [id],
-      constructible: true,
-      test: (b, call) => realmFunctionTest(b, call, id),
-    }),
+    ({ id }): BuiltinRung => ({ ids: [id], constructible: true, test: (b, call) => realmFunctionTest(b, call, id) }),
   ),
 ];
 
 const EVAL_RUNG: BuiltinRung = {
   ids: [EVAL_ID],
-  test: (b, call) =>
-    identityTest(b, call.instr, EVAL_ID, call.callee, textAnswer(b, call, EVAL_ID, call.args.slice(0, 1))),
+  // `eval` reads one argument, and the count says so.
+  test: (b, { instr, callee, args }) => {
+    const call = { instr, callee, args: args.slice(0, 1) };
+    return identityTest(b, instr, EVAL_ID, callee, textAnswer(b, call, EVAL_ID, call.args));
+  },
 };
 
 /** (#9723) `eval` in a program without realm texts (§19.2.1.1 step 2): what is no string is its own answer; a string stops. */

@@ -15,6 +15,7 @@ const PROGRAM = `
     return [Reflect.construct(F, texts), F.apply(null, texts)].map((made) => made(1, 2, 3)).join();
   };
   export const extended = (text) => { const made = new Made("a", "b", "c", text); return [made(1, 2, 3), made instanceof Made].join(); };
+  export const evaluated = (text) => [[text, 1].reduce(eval), [eval][0](text, 1, 2, 3), [eval][0](5, 1, 2, 3)].join();
   export const thrown = (text) => { try { return new F("a", "b", "c", text); } catch (error) { return error.name; } };`;
 
 itAnswersAsNode([
@@ -27,6 +28,7 @@ itAnswersAsNode([
       ["called", "return a + b + rest.length"],
       ["reflected", "return c - a"],
       ["extended", "return a + b + c"],
+      ["evaluated", "40 + 2"],
       ["thrown", "return ("],
     ],
   ],
