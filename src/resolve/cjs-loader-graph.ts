@@ -378,7 +378,7 @@ class CjsLoaderGraph {
     this.imports.set(filePath, file.imports);
     const { createdRequire, readsProcess } = file;
     let text = file.text;
-    if (createdRequire) text = createdRequire.link(this.linkLoaders(createdRequire, filePath, file));
+    if (createdRequire) text = createdRequire.link(this.linkLoaders(createdRequire, filePath, file), file.entryPaths);
     else if (file.commonJsEntry || file.entryPaths) text = this.linkEntry(filePath, file);
     // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
 
@@ -571,7 +571,7 @@ class CjsLoaderGraph {
       source: written,
       isCommonJs,
       startsAsCommonJs: commonJs,
-      entryPaths: entry ? this.guestPaths?.(filePath, text) : undefined,
+      entryPaths: entry || createdRequire ? this.guestPaths?.(filePath, text) : undefined,
       commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,
       requires,
