@@ -5,6 +5,7 @@
 import { annotateSource } from "./annotate-source.js";
 import { irFunctionLines } from "./function-lines.js";
 import { type AnnotatedProgram, entryText, SourceUnits } from "./source-units.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /**
  * `source` with the final IR of the program's functions, one instruction per comment. A line that belongs to several
@@ -29,9 +30,7 @@ export function annotateProgramIr(program: AnnotatedProgram, source: string): st
       origin = sourceLine;
       current = Math.max(current, sourceLine);
       const note = "  ".repeat(depth) + text + comesFrom;
-      const onLine = notes.get(current);
-      if (onLine) onLine.push(note);
-      else notes.set(current, [note]);
+      listUnder(notes, current, note);
     }
   }
   return annotateSource(source, notes);

@@ -20,8 +20,9 @@ export const COLD_ROUNDS = 9;
 /**
  * @typedef {{ kind: "wasm" | "js" | "native", file: string, textFile?: string }} ColdLane one build of the program, on disk
  * @typedef {Uint8Array | { native: string, textFile?: string }} ColdBuild a module, or the file of a program of `buildNativeBenchmark`
- * @typedef {{ entry: string, args?: number[], input?: string, page?: string }} ColdCall the first call; `input` names
- *   a text file that the program gets before it (`loadRuntimeInput`), `page` a module like `benchmarks/page.ts`
+ * @typedef {{ entry: string, args?: number[], input?: string, page?: string, settled?: string }} ColdCall the first call;
+ *   `settled` names the export that answers the result of an `entry` that left promise jobs, `input` names a
+ *   text file that the program gets before it (`loadRuntimeInput`), `page` a module like `benchmarks/page.ts`
  * @typedef {{ startup: number, init: number, cold: number }} ColdSteps microseconds to load the program (V8 parses it or
  *   its module), to run its top-level code, and of the first call. The system loads a native program before its clock runs.
  * @typedef {{ us: number, steps: ColdSteps }} ColdTime all of them together, and each
@@ -49,7 +50,7 @@ export function medianRun(runs) {
  * @param {ColdCall} call
  * @returns {Promise<ColdTime[]>}
  */
-export async function measureColdFiles(lanes, { entry, args = [], input, page }, rounds = COLD_ROUNDS) {
+export async function measureColdFiles(lanes, { entry, args = [], input, page, settled }, rounds = COLD_ROUNDS) {
   const samples = lanes.map(() => []);
   let expected;
   const started = performance.now();
@@ -58,7 +59,7 @@ export async function measureColdFiles(lanes, { entry, args = [], input, page },
       const command =
         lane.kind === "native"
           ? [lane.file, lane.textFile ? [String(args[0] ?? 0), lane.textFile] : args.map(String)]
-          : [process.execPath, [CHILD, JSON.stringify({ ...lane, entry, args, input, page })]];
+          : [process.execPath, [CHILD, JSON.stringify({ ...lane, entry, args, input, page, settled })]];
       const { stdout } = await run(...command, { timeout: TIMEOUT_MS });
       const { steps, result: told } = JSON.parse(stdout.trim().split("\n").at(-1));
       const result = String(Number(told));

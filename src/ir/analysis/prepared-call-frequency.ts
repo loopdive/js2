@@ -2,6 +2,7 @@
 
 import { blockSuccessors, dominanceOf } from "./dominance.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 const MAX_WEIGHT = 4096;
 const MAX_CFG_ROUNDS = 8;
@@ -246,9 +247,7 @@ export function preparedCallFrequencies(
     if (group.internal.length) {
       const byCaller = new Map<IrFunction, CallEdge[]>();
       for (const edge of group.internal) {
-        const outgoing = byCaller.get(edge.caller) ?? [];
-        outgoing.push(edge);
-        byCaller.set(edge.caller, outgoing);
+        listUnder(byCaller, edge.caller, edge);
       }
       let arrivals = new Map(
         group.members.flatMap((fn) => {

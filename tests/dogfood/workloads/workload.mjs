@@ -23,14 +23,16 @@ function importsOf(names, parts) {
 
 /**
  * One workload. `start(api)` prepares what a program prepares once, such as a schema, and answers the function that is
- * timed: a text in, a finite number out that depends on the result. It keeps nothing between two calls.
+ * timed: a text in, a finite number out that depends on the result. With `isAsync` it answers a promise of the
+ * number. It keeps nothing between two calls.
  *
  * @param {string} sampleOp what is timed, for the reader of the page
  * @param {readonly string[]} samples the texts that the calls take in turn. The program learns the first one at run time
- * @param {(api: any) => (text: string) => number} start uses nothing outside of itself: the driver holds its source
- * @param {{ names?: "default" | "*" | readonly string[], parts?: Record<string, string>, importPath?: string }} [options]
+ * @param {(api: any) => (text: string) => number | Promise<number>} start uses nothing outside of itself: the driver holds its source
+ * @param {{ names?: "default" | "*" | readonly string[], parts?: Record<string, string>, importPath?: string, isAsync?: boolean, unsupported?: string }} [options]
  *   `parts`: what more the function gets, each as `specifier#export` with a file of the installation or another
- *   package. They need `names` in a list. Other options go into the spec as they are.
+ *   package. They need `names` in a list. `unsupported`: why js2 can't run the package, which
+ *   the report gives in place of a figure. Other options go into the spec as they are.
  */
 export function workload(sampleOp, samples, start, { names = "default", parts = {}, ...options } = {}) {
   const imports = importsOf(names, parts);

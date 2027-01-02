@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
-import { barPosition, speedBar, speedRange, SPEED_TINTS } from "../website/components/benchmark-bar.js";
+import { speedBar, speedRange, speedScale, SPEED_TINTS } from "../website/components/benchmark-bar.js";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
 const CHARTS = ["benchmark-speeds.js", "benchmark-table.js", "npm-compat-chart.js"];
@@ -32,57 +32,63 @@ describe("cold and warm bars", () => {
     expect(Object.values(SPEED_TINTS).map(({ fill }) => strongest(fill))).toEqual(["blue", "red"]);
   });
 
-  const lane = { cold: 0.5, warm: 2, first: 0.05, baselineCold: 0.1 };
-  const bar = (shown: { cold: number | null; warm: number; first: number | null; baselineCold: number | null }) => {
+  type Lane = { cold: number | null; warm: number | null };
+  const bar = (shown: Lane, others: Lane[] = []) => {
     vi.stubGlobal("document", new JSDOM().window.document);
-    const drawn = speedBar(shown, { ...speedRange([]), from: -2, to: 2 });
+    const drawn = speedBar(shown, speedRange([shown, ...others]));
     const [cold, warm, track] = drawn.children;
     vi.unstubAllGlobals();
-    const parts = [...track.children].map(({ className, style }) => [
-      className,
-      ...[style.left, style.width].filter(Boolean).map((length) => Math.round(parseFloat(length))),
-    ]);
     return {
       figures: [cold, warm].map(({ textContent }) => textContent),
-      parts,
-      label: drawn.ariaLabel ?? drawn.title,
+      /** The end of each bar, and the place of the mark, in percent of the track without the room behind the scale. */
+      ends: Object.fromEntries(
+        [...track.children].map(({ className, style }) => [
+          className,
+          Math.round(Number.parseFloat(className.startsWith("mark") ? style.left : style.width) * 1.05),
+        ]),
+      ),
+      label: drawn.title,
     };
   };
 
-  it("draws a program blue up to its first run and red on to its warm speed, with V8's two speeds as marks", () => {
-    // Cold: half of V8's first run, which is a tenth of V8's warm speed.
-    expect(bar(lane)).toEqual({
-      figures: ["0.50×", "2.00×"],
-      label: "cold 0.50× of V8, warm 2.00× of V8, V8 itself cold 0.10× of warm",
-      parts: [
-        ["fill cold", 0, 17],
-        ["fill warm", 17, 40],
-        ["mark cold", 25],
-        ["mark warm", 50],
-      ],
+  it("draws cold and warm on a linear scale, where one mark is V8 in the same state", () => {
+    expect(bar({ cold: 0.5, warm: 1.5 })).toEqual({
+      figures: ["0.50×", "1.50×"],
+      label: "cold 0.50× of V8, warm 1.50× of V8",
+      ends: { "fill cold": 25, "fill warm": 75, "mark warm": 50 },
     });
   });
 
-  it("shows a warm speed below the first run as a line inside the blue", () => {
-    const { parts } = bar({ ...lane, first: 10 });
-    expect(parts.slice(0, 2)).toEqual([
-      ["fill cold", 0, 75],
-      ["fill warm", 58, 0],
-    ]);
-  });
-
-  it("draws only the warm speed of a program whose first run was not measured", () => {
-    const { figures, parts } = bar({ ...lane, cold: null, first: null });
+  it("draws only the speed that was measured", () => {
+    const { figures, ends } = bar({ cold: null, warm: 2 });
     expect(figures).toEqual(["–", "2.00×"]);
-    expect(parts[0]).toEqual(["fill warm", 0, 58]);
+    expect(ends).toEqual({ "fill warm": 100, "mark warm": 50 });
   });
 
-  it("has a scale that cuts no speed off", () => {
-    const range = speedRange([lane, { first: 1e-6, warm: 300, baselineCold: 1e-3 }, { first: null, warm: null }]);
-    for (const speed of [1e-6, 0.05, 1, 300]) {
-      expect(barPosition(speed, range)).toBeGreaterThan(0);
-      expect(barPosition(speed, range)).toBeLessThan(1);
-    }
+  it("lets a program far beyond the others leave the scale, and the scale grow when many are", () => {
+    const usual = { cold: 0.5, warm: 1 };
+    const fast = { cold: 7, warm: 0.5 };
+    expect(bar(fast, [usual]).ends).toEqual({ "fill cold beyond": 105, "fill warm": 25, "mark warm": 50 });
+    expect(bar(fast, [fast, { cold: 8, warm: 9 }]).ends).toMatchObject({ "fill cold": 70, "mark warm": 10 });
+  });
+
+  it("names the steps of the scale, the mark, and the arrow only where a bar has one", () => {
+    const headingOf = (...lanes: Lane[]) => {
+      vi.stubGlobal("document", new JSDOM().window.document);
+      const heading = speedScale(speedRange(lanes, { baseline: "CPython" }));
+      vi.unstubAllGlobals();
+      return ["scale", "key"].map((part) =>
+        [...heading.querySelectorAll(`.${part} > span`)].map(({ textContent }) => textContent),
+      );
+    };
+    expect(headingOf({ cold: 0.5, warm: 2 })).toEqual([
+      ["0×", "0.5×", "1×", "1.5×", "2×"],
+      ["CPython (1×)", "higher is better"],
+    ]);
+    expect(headingOf({ cold: 300, warm: 200 })).toEqual([
+      ["0×", "25×", "50×", "75×", "100×"],
+      ["CPython (1×)", "beyond the scale", "higher is better"],
+    ]);
   });
 
   it.each(CHARTS)("%s draws the shared bar, and the site build copies all it needs", (chart) => {

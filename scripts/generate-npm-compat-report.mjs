@@ -87,6 +87,7 @@ import { setupClsx } from "../tests/dogfood/setup-clsx.mjs";
 import { setupCookie } from "../tests/dogfood/setup-cookie.mjs";
 import { CLSX_OPS } from "../tests/dogfood/clsx-ops.mjs";
 import {
+  batchOf,
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
   withProbeEnvironment,
@@ -101,6 +102,7 @@ import {
   mergeNpmPerfHistory,
   npmPerfHistoryPoint,
   npmPerfRows,
+  packageBatch,
   packagePerfRecord,
   resolveStandalonePerfLanes,
   dynamicTargets,
@@ -414,7 +416,7 @@ async function captureRuntimeProfile(operation) {
   try {
     await inspectorPost(session, "Profiler.enable");
     await inspectorPost(session, "Profiler.start");
-    for (let iteration = 0; iteration < profileIterations; iteration++) operation();
+    for (let iteration = 0; iteration < profileIterations; iteration++) await operation();
     const { profile } = await inspectorPost(session, "Profiler.stop");
     writeFileSync(profileOutputPath, JSON.stringify(profile));
     console.log(
@@ -503,9 +505,9 @@ async function finishLaneBinary(build, fail, elapsed) {
  * Compile, instantiate host-free, check the checksum against native Node, and time one lane.
  *
  * @param {{ inputMode: string, sampleOp: string, program: object,
- *   sampleCount?: number, prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
+ *   sampleCount?: number, isAsync?: boolean, prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
  *   inputForSeed?: (seed: number,index:number) => string,
- *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
+ *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number | Promise<number>,
  *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
  *   `prepareRuntimeInput` leaves in the program
  */
@@ -598,7 +600,7 @@ async function measureBuilt(lane, placement, built) {
     });
   }
   const timings = { ...receipt, moduleCompileDurationMs, instantiateDurationMs, moduleInitDurationMs };
-  const wasmBatch = instance.exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
+  const wasmBatch = batchOf(instance.exports);
   if (typeof wasmBatch !== "function") {
     return fail("runtime-error", `missing ${NPM_COMPAT_PERF_BENCHMARK_EXPORT} export`, {
       phase: "resolve-export",
@@ -615,11 +617,7 @@ async function measureBuilt(lane, placement, built) {
 
   const invokeWasmBatch = (iterations) =>
     runtimeArgument === undefined ? wasmBatch(iterations) : wasmBatch(iterations, runtimeArgument);
-  const nodeBatch = (iterations) => {
-    let checksum = 0;
-    for (let index = 0; index < iterations; index++) checksum += lane.nodeOperation(runtimeArgument, index);
-    return checksum;
-  };
+  const nodeBatch = packageBatch(lane.nodeOperation, runtimeArgument, lane.isAsync);
 
   if (lane.prepareRuntimeInput) {
     try {
@@ -636,7 +634,7 @@ async function measureBuilt(lane, placement, built) {
   let actualChecksum;
   let firstBatchDurationMs;
   try {
-    expectedChecksum = nodeBatch(1);
+    expectedChecksum = await nodeBatch(1);
     const firstBatchStarted = performance.now();
     actualChecksum = invokeWasmBatch(1);
     firstBatchDurationMs = performance.now() - firstBatchStarted;
@@ -647,13 +645,13 @@ async function measureBuilt(lane, placement, built) {
       ...timings,
       firstBatchDurationMs,
       ...(lane.sampleCount && Number.isFinite(expectedChecksum)
-        ? { apiTests: compareModuleSamples(lane, module, undefined, abortSites) }
+        ? { apiTests: await compareModuleSamples(lane, module, undefined, abortSites) }
         : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
   if (lane.sampleCount) {
-    checked.apiTests = compareModuleSamples(lane, module, instance, abortSites);
+    checked.apiTests = await compareModuleSamples(lane, module, instance, abortSites);
     const tests = checked.apiTests;
     if (tests.status === "blocked") {
       const status = tests.phase === "setup" ? "runtime-error" : "oracle-unavailable";
@@ -671,7 +669,7 @@ async function measureBuilt(lane, placement, built) {
   try {
     if (profileRuntime === "wasm") await captureRuntimeProfile(() => invokeWasmBatch(1));
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
-    const result = measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode });
+    const result = await measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode });
     if (result.status !== "measured") return { ...checked, compilerPath: PREPARED_COMPILER_PATH, ...result };
     return {
       ...result,
@@ -751,11 +749,11 @@ async function perfAcorn() {
 // gets its own driver so a static lane cannot be contaminated by the dynamic
 // export.
 // ---------------------------------------------------------------------------
-function packagePerfFailure(spec, diagnostic) {
+function packagePerfFailure(spec, diagnostic, status = "compile-error") {
   const lanes = {};
   for (const { lane, key, inputMode } of STANDALONE_PERF_LANES) {
     lanes[key] = SELECTED_PERF_LANES[lane]
-      ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
+      ? failedLane(inputMode, status, diagnostic, { phase: "setup" })
       : skippedPerfLane("standalone", inputMode);
   }
   return packagePerfRecord(spec.sampleOp, selectedTargets(lanes), spec.workloadId);
@@ -822,6 +820,7 @@ function perfLaneInChild(name, lane) {
 
 async function perfNpmCompatPackage(name) {
   const spec = getNpmCompatPerfSpec(name);
+  if (spec.unsupported) return packagePerfFailure(spec, spec.unsupported, "unsupported");
 
   let entry, privateFs;
   try {
@@ -854,6 +853,7 @@ async function perfNpmCompatPackage(name) {
           observeFunctions: spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
           privateFs,
           platform: spec.platform,
+          isAsync: spec.isAsync,
         },
       );
     } catch (error) {
@@ -866,6 +866,7 @@ async function perfNpmCompatPackage(name) {
       inputMode,
       sampleOp: spec.sampleOp,
       program,
+      isAsync: spec.isAsync,
       ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED, sampleCount: spec.samples?.length } : {}),
       ...(trainSeed !== undefined && dynamic
         ? { inputForSeed: (seed, index) => spec.dynamicInput(spec.staticInput, seed, index) }
