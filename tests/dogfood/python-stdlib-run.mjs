@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The reference interpreter only sees fixed standard-library probes, never the supplied files. */
 import { execFileSync } from "node:child_process";
-import { CHARACTER_MAPS } from "../../src/frontend/python/staged/standard/names.ts";
+import { CHARACTER_MAPS } from "../../packages/frontend-python/src/staged/standard/names.ts";
 import { finderFor, nameOf, tryImport } from "./python-stdlib-imports.ts";
 
 const probes = new Map([

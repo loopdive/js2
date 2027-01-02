@@ -59,15 +59,12 @@ describe.each(Object.entries(ABSENT))("#10837 arrays of instances and %s", TIMEO
   });
 
   it("searches and visits what is no hole", async () => {
-    // These pass a hole over, which such an array does not tell from undefined.
-    const hasLists = !v.includes("undefined");
     await answersAsEngine(
       `var out = [], v = ${v}, a = [p, q, r]; a.push(v, p);
        out.push(a.indexOf(v), a.indexOf(r), a.indexOf(null), a.indexOf(new P(1)));
        a.forEach(function (e, i) { out.push(i + (e ? e.name() : e === null)); });
        out.push(a.filter(function (e) { return e; }).length, a.map(function (e) { return e ? e.n : 0; }).join());
        return out.join(";");`,
-      hasLists,
     );
   });
 

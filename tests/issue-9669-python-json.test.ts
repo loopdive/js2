@@ -2,7 +2,7 @@
 /** (#9669) `Any` and `json` in Python. `json-values.py`, which `issue-9491-python-frontend.test.ts` runs, compares them with CPython. */
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 const J = "import json\n";
 const X = `${J}x = json.loads('{"a": [1, "b"], "n": 1}')\n`;

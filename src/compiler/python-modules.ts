@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9504) The Python files that a program imports, each as a TypeScript module and the code that joins it. */
-import type { ImportedPython, MakeKernels } from "../frontend/python/imported/join.js";
-import type { KernelImage } from "../frontend/python/staged/kernel-code.js";
-import type { FindForeign } from "../frontend/python/staged/foreign.js";
-import type { FindModule, ResidualProgram } from "../frontend/python/staged/program.js";
-import type { Accelerator } from "../frontend/python/staged/support.js";
-import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
+import type { ImportedPython, MakeKernels } from "../../packages/frontend-python/src/imported/join.js";
+import type { KernelImage } from "../../packages/frontend-python/src/staged/kernel-code.js";
+import type { FindForeign } from "../../packages/frontend-python/src/staged/foreign.js";
+import type { FindModule, ResidualProgram } from "../../packages/frontend-python/src/staged/program.js";
+import type { Accelerator } from "../../packages/frontend-python/src/staged/support.js";
+import type { ImportedNames, Statement } from "../../packages/frontend-python/src/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
@@ -51,9 +51,9 @@ export async function withPythonModules<Program extends PythonProgram>(
   if (names.length === 0) return { program, failures: [] };
   const [{ importedPython }, { PythonCompileError }, { parsePython }, { importedFile, typeScriptFile }] =
     await Promise.all([
-      import("../frontend/python/imported/join.js"),
-      import("../frontend/python/diagnostics.js"),
-      import("../frontend/python/parser.js"),
+      import("../../packages/frontend-python/src/imported/join.js"),
+      import("../../packages/frontend-python/src/diagnostics.js"),
+      import("../../packages/frontend-python/src/parser.js"),
       import("./python-typescript.js"),
     ]);
   const failures: PythonFailure[] = [];
@@ -87,7 +87,7 @@ export async function withPythonModules<Program extends PythonProgram>(
   // (#9886) The evaluation takes programs without types and more of the language, but only if Python starts them.
   if (failures.length > 0 && isPythonFile(program.entry)) {
     const [{ residualProgram }, { compileKernels }] = await Promise.all([
-      import("../frontend/python/staged/program.js"),
+      import("../../packages/frontend-python/src/staged/program.js"),
       import("./python-kernels.js"),
     ]);
     failures.length = 0;

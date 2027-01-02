@@ -2,7 +2,7 @@
 /** The Python files that a program can import. */
 import { existsSync, readFileSync } from "node:fs";
 import { moduleFinder } from "../src/compiler/python-files.js";
-import type { FindModule } from "../src/frontend/python/staged/program.js";
+import type { FindModule } from "../packages/frontend-python/src/staged/program.js";
 
 /** Those in `folders`, such as the program's own and one that `pip install --target` has the packages in. */
 export const besides = (...folders: readonly string[]): FindModule =>

@@ -32,7 +32,13 @@ describe("cold and warm bars", () => {
     expect(Object.values(SPEED_TINTS).map(({ fill }) => strongest(fill))).toEqual(["blue", "red"]);
   });
 
-  type Lane = { cold: number | null; warm: number | null };
+  type Lane = Record<"cold" | "warm" | "first" | "baselineCold", number | null>;
+  const laneOf = (first: number | null, warm: number, baselineCold: number | null = 0.25): Lane => ({
+    cold: first && baselineCold && first / baselineCold,
+    warm,
+    first,
+    baselineCold,
+  });
   const bar = (shown: Lane, others: Lane[] = []) => {
     vi.stubGlobal("document", new JSDOM().window.document);
     const drawn = speedBar(shown, speedRange([shown, ...others]));
@@ -40,39 +46,46 @@ describe("cold and warm bars", () => {
     vi.unstubAllGlobals();
     return {
       figures: [cold, warm].map(({ textContent }) => textContent),
-      /** The end of each bar, and the place of the mark, in percent of the track without the room behind the scale. */
+      /** The length of each part, and the place of each mark, in percent of the track without the room behind the scale. */
       ends: Object.fromEntries(
         [...track.children].map(({ className, style }) => [
           className,
           Math.round(Number.parseFloat(className.startsWith("mark") ? style.left : style.width) * 1.05),
         ]),
       ),
+      captions: [...drawn.querySelectorAll(".caption")].map(({ textContent }) => textContent),
       label: drawn.title,
     };
   };
 
-  it("draws cold and warm on a linear scale, where one mark is V8 in the same state", () => {
-    expect(bar({ cold: 0.5, warm: 1.5 })).toEqual({
-      figures: ["0.50×", "1.50×"],
-      label: "cold 0.50× of V8, warm 1.50× of V8",
-      ends: { "fill cold": 25, "fill warm": 75, "mark warm": 50 },
+  it("extends one bar from cold to warm on a linear scale, where two marks are V8 cold and warm", () => {
+    expect(bar(laneOf(0.5, 1.5))).toMatchObject({
+      figures: ["2.00×", "1.50×"],
+      label: "cold 2.00× of V8, warm 1.50× of V8, V8 itself cold 0.25× of warm",
+      ends: { "fill cold": 25, "fill warm": 50, "mark cold": 12, "mark warm": 50 },
     });
   });
 
   it("draws only the speed that was measured", () => {
-    const { figures, ends } = bar({ cold: null, warm: 2 });
+    const { figures, ends } = bar(laneOf(null, 2, null));
     expect(figures).toEqual(["–", "2.00×"]);
     expect(ends).toEqual({ "fill warm": 100, "mark warm": 50 });
+    expect(bar({ ...laneOf(0.5, 1), warm: null }).ends).toEqual({ "fill cold": 25, "mark cold": 12, "mark warm": 50 });
+  });
+
+  it("shows a program that got slower as a red line in the blue, and every label on the bar itself", () => {
+    expect(bar(laneOf(1, 0.5)).ends).toMatchObject({ "fill cold": 50, "fill warm": 0 });
+    expect(bar(laneOf(1, 0.5)).captions).toEqual(["cold", "warm", "V8 coldV8 warm"]);
   });
 
   it("lets a program far beyond the others leave the scale, and the scale grow when many are", () => {
-    const usual = { cold: 0.5, warm: 1 };
-    const fast = { cold: 7, warm: 0.5 };
-    expect(bar(fast, [usual]).ends).toEqual({ "fill cold beyond": 105, "fill warm": 25, "mark warm": 50 });
-    expect(bar(fast, [fast, { cold: 8, warm: 9 }]).ends).toMatchObject({ "fill cold": 70, "mark warm": 10 });
+    const usual = laneOf(0.5, 1);
+    const fast = laneOf(1, 7);
+    expect(bar(fast, [usual, usual]).ends).toMatchObject({ "fill cold": 50, "fill warm beyond": 55, "mark warm": 50 });
+    expect(bar(fast, [fast, laneOf(8, 9)]).ends).toMatchObject({ "fill cold": 10, "fill warm": 60, "mark warm": 10 });
   });
 
-  it("names the steps of the scale, the mark, and the arrow only where a bar has one", () => {
+  it("names the steps of the scale, the marks, and the arrow only where a bar has one", () => {
     const headingOf = (...lanes: Lane[]) => {
       vi.stubGlobal("document", new JSDOM().window.document);
       const heading = speedScale(speedRange(lanes, { baseline: "CPython" }));
@@ -81,13 +94,13 @@ describe("cold and warm bars", () => {
         [...heading.querySelectorAll(`.${part} > span`)].map(({ textContent }) => textContent),
       );
     };
-    expect(headingOf({ cold: 0.5, warm: 2 })).toEqual([
+    expect(headingOf(laneOf(0.5, 2))).toEqual([
       ["0×", "0.5×", "1×", "1.5×", "2×"],
-      ["CPython (1×)", "higher is better"],
+      ["CPython cold", "CPython warm", "higher is better"],
     ]);
-    expect(headingOf({ cold: 300, warm: 200 })).toEqual([
+    expect(headingOf(laneOf(300, 200))).toEqual([
       ["0×", "25×", "50×", "75×", "100×"],
-      ["CPython (1×)", "beyond the scale", "higher is better"],
+      ["CPython cold", "CPython warm", "beyond the scale", "higher is better"],
     ]);
   });
 

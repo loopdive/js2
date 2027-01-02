@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compilePython, compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
-import { parsePython } from "../src/frontend/python/parser.js";
+import { parsePython } from "../packages/frontend-python/src/parser.js";
 import { PYTHON_MAIN } from "../src/native/python-c.js";
 import { nativeProgram } from "./native-helpers.js";
 import { finderFor } from "./dogfood/python-stdlib-imports.js";

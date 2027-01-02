@@ -25,7 +25,7 @@ const RANDOM = ["seed", "uniform", "uniform_double", "random_integers", "normal"
 const FUNCTIONS = [...KERNELS, ...RANDOM];
 const SOURCES = fileURLToPath(new URL("pytorch-kernels", import.meta.url));
 const OUTPUT = fileURLToPath(
-  new URL("../src/frontend/python/staged/torch/generated/pytorch-kernels.ts", import.meta.url),
+  new URL("../packages/frontend-python/src/staged/torch/generated/pytorch-kernels.ts", import.meta.url),
 );
 
 const [source, xnnpack, version = "20"] = process.argv.slice(2);

@@ -6,17 +6,32 @@
   "license": "Apache-2.0 WITH LLVM-exception",
   "type": "module",
   "exports": {
-    "./ir/core/*.js": "./ir/core/*.ts",
-    "./ir/builder.js": "./ir/builder.ts",
-    "./ir/intrinsics.js": "./ir/intrinsics.ts",
+    "./emit/opcodes.js": "./emit/opcodes.ts",
     "./frontend/addressed-module.js": "./frontend/addressed-module.ts",
     "./frontend/flow.js": "./frontend/flow.ts",
     "./frontend/machine-code.js": "./frontend/machine-code.ts",
     "./frontend/program-input.js": "./frontend/program-input.ts",
+    "./ir/abi-bindings.js": "./ir/abi-bindings.ts",
+    "./ir/analysis/alloc-registry.js": "./ir/analysis/alloc-registry.ts",
+    "./ir/arrays/number-arrays.js": "./ir/arrays/number-arrays.ts",
+    "./ir/builder.js": "./ir/builder.ts",
+    "./ir/core/*.js": "./ir/core/*.ts",
+    "./ir/intrinsics.js": "./ir/intrinsics.ts",
+    "./ir/numeric/boolean-brand.js": "./ir/numeric/boolean-brand.ts",
+    "./ir/numeric/remainder-fast-path.js": "./ir/numeric/remainder-fast-path.ts",
+    "./ir/prepared-program/program-source.js": "./ir/prepared-program/program-source.ts",
+    "./ir/program/abi.js": "./ir/program/abi.ts",
+    "./ir/program/input-contracts.js": "./ir/program/input-contracts.ts",
+    "./ir/program/startup.js": "./ir/program/startup.ts",
+    "./ir/runtime/prepared-instructions.js": "./ir/runtime/prepared-instructions.ts",
+    "./ir/vector-runtime.js": "./ir/vector-runtime.ts",
+    "./link/compiled-functions.js": "./link/compiled-functions.ts",
+    "./link/library.js": "./link/library.ts",
     "./shared/contracts/*.js": "./shared/contracts/*.ts"
   },
   "dependencies": {
     "@loopdive/js2-frontend-c": "workspace:*",
+    "@loopdive/js2-frontend-python": "workspace:*",
     "@loopdive/js2-frontend-rust": "workspace:*"
   }
 }

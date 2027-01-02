@@ -2,9 +2,9 @@
 /** Measure the staged compiler on the supplied sources, without interpreter fallback. */
 import { moduleFinder } from "../../src/compiler/python-files.js";
 import { compileEvaluatedPython, runPython } from "../../src/compiler/python-program.js";
-import { PythonCompileError } from "../../src/frontend/python/diagnostics.js";
-import { libraryWith } from "../../src/frontend/python/staged/libraries.js";
-import type { FindModule } from "../../src/frontend/python/staged/program.js";
+import { PythonCompileError } from "../../packages/frontend-python/src/diagnostics.js";
+import { libraryWith } from "../../packages/frontend-python/src/staged/libraries.js";
+import type { FindModule } from "../../packages/frontend-python/src/staged/program.js";
 
 type Backend = "wasmgc" | "linear";
 const MARK = "__js2_after_import__";

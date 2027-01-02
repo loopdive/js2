@@ -9,6 +9,7 @@ coordination PR #8775.
 | ----------------------------- | ------------------------- | --------------------------------------------- |
 | `@loopdive/js2-core`          | `src/`                    | what has not moved yet; the name is temporary |
 | `@loopdive/js2-frontend-c`    | `packages/frontend-c/`    | C to the shared IR                            |
+| `@loopdive/js2-frontend-python` | `packages/frontend-python/` | Python to the shared IR, with its library |
 | `@loopdive/js2-frontend-rust` | `packages/frontend-rust/` | rustc's MIR to the shared IR                  |
 
 `packages/js2wasm/` is something else: the published proxy `js2wasm`, which re-exports `@loopdive/js2`. It is no
@@ -53,9 +54,10 @@ needed after a package is added. A link folder inside `src/` would work for name
 
 ## Moving a folder into a package
 
-1. Write `packages/<name>/package.json`.
-2. `node scripts/move-to-package.mjs src/<folder> packages/<name>` moves the tracked files with `git mv`, adds the
-   link and rewrites every import that crosses the new boundary, in `src/`, the packages, the tests and the scripts.
+1. Write `packages/<name>/package.json` and add a row to `packages/moves.json`: what moves, and the package. What moves is
+   `src/<folder>`, or `src/<folder>/<start>*` for the files whose names start so; these go into `<folder>/` of the package.
+2. `node scripts/move-to-package.mjs` moves the tracked files with `git mv`, adds the link and rewrites every import that
+   crosses the new boundary, in `src/`, the packages, the tests and the scripts.
    It prints the modules that are not exported yet and the files that still name the old folder as text.
 3. Add to the manifests what `pnpm run check:package-imports` reports.
 4. In `scripts/compiler-boundaries.json` remove the rows of the moved folder and add the package's
@@ -66,8 +68,9 @@ needed after a package is added. A link folder inside `src/` would work for name
 6. Show that nothing else changed: the emitted Wasm of the scoped tests, and for the published package a build
    (`pnpm run build`) compared with one of `main`.
 
-A branch that was open during a move merges `main` and runs the same command again: it moves the files that the
-branch added to the old folder and rewrites the imports that the branch added.
+A branch that was open during any move merges `main` and runs the same command: it moves the files that the branch added to
+an old folder and rewrites the imports that the branch added. That holds, too, where git has merged the branch's changes into
+the moved files and their new imports still have the old paths.
 
 ## What follows from the layout
 
@@ -82,8 +85,8 @@ branch added to the old folder and rewrites the imports that the branch added.
 - A checkout needs a file system with symbolic links (on Windows: `git config core.symlinks true`).
 - Some gates still measure `src/` only: `check:import-cycles` and `check:prepared-closure` (one graph of imports),
   `check:ir-layering`, `check:jstag-seam`, `check:flat-dir-budget`, the layers of `check:loc-budget` and the boundary
-  inventory. A folder that one of them measures moves together with the change that teaches the gate. The two front
-  ends that moved have no cycle between their files (measured 2027-01-01), and their imports are held by their
+  inventory. A folder that one of them measures moves together with the change that teaches the gate. The front
+  ends of C and Rust have no cycle between their files (measured 2027-01-01), and their imports are held by their
   manifests now.
 - `@loopdive/js2-core` and each front end list each other as a dependency, because `src/` still holds both the
   driver, which imports every front end, and the IR, which every front end imports. That ends when the driver and

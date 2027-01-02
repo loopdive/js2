@@ -16,7 +16,7 @@ nn.modules.linear nn.modules.module nn.modules.normalization nn.modules.sparse n
 `;
 
 const OUTPUT = fileURLToPath(
-  new URL("../src/frontend/python/staged/torch/generated/pytorch-files.ts", import.meta.url),
+  new URL("../packages/frontend-python/src/staged/torch/generated/pytorch-files.ts", import.meta.url),
 );
 
 const [packages] = process.argv.slice(2);

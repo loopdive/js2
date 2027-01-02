@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { compilePython, outcomeOf, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -184,7 +184,7 @@ it("refuses what it would not run as Python does", () => {
 
 it("loads no TypeScript", async () => {
   const { metafile } = await build({
-    entryPoints: [fileURLToPath(new URL("../src/frontend/python/program.ts", import.meta.url))],
+    entryPoints: [fileURLToPath(new URL("../packages/frontend-python/src/program.ts", import.meta.url))],
     bundle: true,
     write: false,
     metafile: true,
@@ -192,7 +192,7 @@ it("loads no TypeScript", async () => {
     packages: "external",
   });
   const modules = Object.keys(metafile.inputs);
-  expect(modules.some((path) => path.endsWith("frontend/python/parser.ts"))).toBe(true);
+  expect(modules.some((path) => path.endsWith("frontend-python/src/parser.ts"))).toBe(true);
   expect(modules.filter((path) => path.endsWith("ts-api.ts"))).toEqual([]);
 });
 

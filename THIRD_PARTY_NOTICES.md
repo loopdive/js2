@@ -439,7 +439,7 @@ IN THE SOFTWARE.
 ## NumPy's random numbers
 
 Used by: `third_party/numpy/random.c`, and PCG64 and the mixing of seeds in
-`src/frontend/python/staged/numpy/random/kernels.ts`, written after NumPy's. A Python program that uses `numpy.random` gets
+`packages/frontend-python/src/staged/numpy/random/kernels.ts`, written after NumPy's. A Python program that uses `numpy.random` gets
 the parts that it uses.
 
 ```
@@ -676,64 +676,64 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## CPython 3.14
 
-`src/stdlib/generated/python-enum.ts` includes the automatic member values,
+`packages/frontend-python/src/generated/python-enum.ts` includes the automatic member values,
 namespace and lookup helpers from CPython 3.14.6's `Lib/enum.py`.
-`src/stdlib/generated/python-async-abc.ts` includes the asynchronous
+`packages/frontend-python/src/generated/python-async-abc.ts` includes the asynchronous
 protocol classes from the same release's `Lib/_collections_abc.py`.
 
-`src/stdlib/generated/python-collections.ts` uses selected definitions
+`packages/frontend-python/src/generated/python-collections.ts` uses selected definitions
 from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/enum.py` and `Lib/inspect.py` as well as the full
 `Lib/copy.py` and `Lib/__future__.py`. The generator adapts imports and uses the staged library's base classes.
-`src/stdlib/generated/python-contextlib.ts` contains CPython 3.14.6's original
+`packages/frontend-python/src/generated/python-contextlib.ts` contains CPython 3.14.6's original
 `Lib/contextlib.py`.
-`src/stdlib/generated/python-ipaddress.ts` contains CPython 3.14.6's original
-`Lib/ipaddress.py`. `src/stdlib/generated/python-functools.ts` contains `update_wrapper`,
+`packages/frontend-python/src/generated/python-ipaddress.ts` contains CPython 3.14.6's original
+`Lib/ipaddress.py`. `packages/frontend-python/src/generated/python-functools.ts` contains `update_wrapper`,
 `wraps`, `cached_property` and ordering helpers from `Lib/functools.py`. `scripts/cpython-objects/build-hash.mjs` compiles sections
 of `Python/pyhash.c`, `Objects/tupleobject.c` and `Include/internal/pycore_tuple.h`
-into `src/stdlib/generated/python-hash.ts` with adapters for compact strings, byte
+into `packages/frontend-python/src/generated/python-hash.ts` with adapters for compact strings, byte
 buffers and precomputed tuple item hashes.
 
-`src/stdlib/generated/python-library.ts` includes CPython 3.14.6's unmodified
+`packages/frontend-python/src/generated/python-library.ts` includes CPython 3.14.6's unmodified
 `Lib/string/templatelib.py`. The Python Software Foundation license
 is in `third_party/cpython/interpreter.LICENSE`.
 
-`src/frontend/python/staged/enumeration.ts` includes the `enumerate`
+`packages/frontend-python/src/staged/enumeration.ts` includes the `enumerate`
 docstring from CPython 3.14.6's `Objects/enumobject.c`. See
 `third_party/cpython/interpreter.LICENSE`.
 
-`src/stdlib/generated/python-opcode-tables.ts` and
-`src/stdlib/generated/python-dis.ts` include the original
+`packages/frontend-python/src/generated/python-opcode-tables.ts` and
+`packages/frontend-python/src/generated/python-dis.ts` include the original
 `Lib/opcode.py`, `Lib/_opcode_metadata.py` and `Lib/dis.py` from CPython
 3.14.6. `scripts/cpython-objects/build-opcode.mjs` adapts the predicates
 from `Modules/_opcode.c` and compiles the opcode headers and stack effects
-from `Python/flowgraph.c` into `src/stdlib/generated/python-opcode.ts`.
+from `Python/flowgraph.c` into `packages/frontend-python/src/generated/python-opcode.ts`.
 The description tables come from the same module, `Python/intrinsics.c`
 and `Python/ceval.c`. See `third_party/cpython/interpreter.LICENSE`.
 
-`src/stdlib/generated/python-file-io.ts` uses CPython 3.14.6's
+`packages/frontend-python/src/generated/python-file-io.ts` uses CPython 3.14.6's
 `Lib/_pyio.py`. The generator provides the staged platform bindings and
 copies the populated buffer prefix in `FileIO.readall` without resizing
 the scratch buffer. See `third_party/cpython/interpreter.LICENSE`.
 
-`src/stdlib/generated/python-warnings.ts` includes adapted sections of
+`packages/frontend-python/src/generated/python-warnings.ts` includes adapted sections of
 CPython 3.14.6's `Lib/_py_warnings.py` and the full `Lib/linecache.py`. The staged
 compiler supplies frame and source lookup and warning filter patterns.
 The Python Software Foundation license is in `third_party/cpython/interpreter.LICENSE`.
 
-`src/stdlib/generated/python-socket.ts` contains CPython 3.14.6's unmodified
-`Lib/socket.py`. The module export helper in `src/stdlib/generated/python-platform.ts`
+`packages/frontend-python/src/generated/python-socket.ts` contains CPython 3.14.6's unmodified
+`Lib/socket.py`. The module export helper in `packages/frontend-python/src/generated/python-platform.ts`
 comes from `Lib/os.py`. The class helpers and `DynamicClassAttribute` in the same file
 come from `Lib/types.py`. See `third_party/cpython/interpreter.LICENSE`.
 
 The lexer and staged Python compiler use the Unicode 16.0 and 3.2 tables and algorithms from CPython 3.14.6 in
-`src/stdlib/generated/python-unicode.ts`. The inputs are `Modules/unicodedata.c`, `Objects/unicodeobject.c`,
+`packages/frontend-python/src/generated/python-unicode.ts`. The inputs are `Modules/unicodedata.c`, `Objects/unicodeobject.c`,
 `Objects/unicodectype.c` and their generated data headers. The two Python Unicode escape codecs in
-`src/stdlib/generated/python-koi8.ts` come from the same release. The PSF license is in
+`packages/frontend-python/src/generated/python-koi8.ts` come from the same release. The PSF license is in
 `third_party/cpython/interpreter.LICENSE`. See also the Unicode license above.
 
 The staged Python compiler uses the elementary operations from
-`Objects/complexobject.c` in `src/stdlib/generated/python-complex.ts`.
+`Objects/complexobject.c` in `packages/frontend-python/src/generated/python-complex.ts`.
 The build script and C bridge are in `scripts/cpython-objects/`.
 The same operations can be linked into emitted programs as Wasm functions.
 The PSF license is in `third_party/cpython/objects.LICENSE`.
@@ -766,10 +766,10 @@ OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
 
 ## PyTorch
 
-Used by: `src/frontend/python/staged/torch/generated/pytorch-files.ts`, unchanged Python files of PyTorch 2.15.0 (`torch/nn` and what
+Used by: `packages/frontend-python/src/staged/torch/generated/pytorch-files.ts`, unchanged Python files of PyTorch 2.15.0 (`torch/nn` and what
 it needs). A Python program that imports `torch` is evaluated with them while it is compiled.
 
-Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, the CPU kernels of PyTorch 2.9.1, compiled to
+Used by: `packages/frontend-python/src/staged/torch/generated/pytorch-kernels.ts`, the CPU kernels of PyTorch 2.9.1, compiled to
 WebAssembly. The compiler copies those that a program calls into it.
 
 ```
@@ -861,7 +861,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ## avx_mathfun
 
-Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, the logarithm, sine and cosine of PyTorch's random
+Used by: `packages/frontend-python/src/staged/torch/generated/pytorch-kernels.ts`, the logarithm, sine and cosine of PyTorch's random
 numbers, from PyTorch's changed copy, compiled to WebAssembly.
 
 ```
@@ -897,7 +897,7 @@ numbers, from PyTorch's changed copy, compiled to WebAssembly.
 
 ## SIMDe
 
-Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, x86's vector instructions written in WebAssembly's, for the
+Used by: `packages/frontend-python/src/staged/torch/generated/pytorch-kernels.ts`, x86's vector instructions written in WebAssembly's, for the
 same functions.
 
 ```
@@ -928,7 +928,7 @@ SOFTWARE.
 
 ## XNNPACK
 
-Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, the matrix product, compiled to WebAssembly. The
+Used by: `packages/frontend-python/src/staged/torch/generated/pytorch-kernels.ts`, the matrix product, compiled to WebAssembly. The
 compiler copies it into a program that calls it.
 
 ```
@@ -967,12 +967,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## musl
 
-The Unicode database in `src/stdlib/generated/python-unicode.ts` uses string and memory routines from WASI SDK 29.
-The complex arithmetic module in `src/stdlib/generated/python-complex.ts`
+The Unicode database in `packages/frontend-python/src/generated/python-unicode.ts` uses string and memory routines from WASI SDK 29.
+The complex arithmetic module in `packages/frontend-python/src/generated/python-complex.ts`
 also links math functions from WASI SDK 29's wasi-libc.
-The IPv4 resolver in `src/stdlib/generated/python-resolver.ts` uses that library's address parsing and memory routines.
+The IPv4 resolver in `packages/frontend-python/src/generated/python-resolver.ts` uses that library's address parsing and memory routines.
 
-Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, `expf`, `expm1f`, `erff`, `tanhf`, `log1p`, `sin` and
+Used by: `packages/frontend-python/src/staged/torch/generated/pytorch-kernels.ts`, `expf`, `expm1f`, `erff`, `tanhf`, `log1p`, `sin` and
 `cos` of WASI's C library, compiled to WebAssembly.
 
 ```
@@ -1013,7 +1013,7 @@ is preserved.
 
 ## CPython 3.13
 
-Used by: `third_party/cpython/`, files of Python's library without a change, and `src/stdlib/generated/python-library.ts`, their
+Used by: `third_party/cpython/`, files of Python's library without a change, and `packages/frontend-python/src/generated/python-library.ts`, their
 texts. A Python program that imports one of these modules gets the functions that it calls.
 
 ```

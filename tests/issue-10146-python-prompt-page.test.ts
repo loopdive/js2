@@ -3,7 +3,7 @@
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { compilingSession } from "../src/compiler/python-session.js";
-import type { Answer } from "../src/frontend/python/interactive/session.js";
+import type { Answer } from "../packages/frontend-python/src/interactive/session.js";
 import type { Command } from "../website/playground/python-prompt-worker.js";
 
 class FakeWorker {

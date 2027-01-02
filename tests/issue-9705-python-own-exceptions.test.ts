@@ -2,7 +2,7 @@
 /** (#9705) Exceptions of the program's own. `own-exceptions.py`, which `issue-9491-python-frontend.test.ts` runs, compares them with CPython. */
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 const E = "class E(Exception):\n    pass\n";
 

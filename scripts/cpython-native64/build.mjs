@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildExecutable } from "../../src/native/build-executable.ts";
-import { pythonLibrary } from "../../src/stdlib/generated/python-library.ts";
+import { pythonLibrary } from "../../packages/frontend-python/src/generated/python-library.ts";
 import { compileNativeLibraries } from "./library.mjs";
 
 if (process.argv.length !== 4 || !["darwin", "linux"].includes(process.platform))

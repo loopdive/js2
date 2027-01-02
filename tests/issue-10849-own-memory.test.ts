@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compileSourceProgram, type OwnMemory, type SourceBackend } from "../src/compiler/source-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 const PAGE = 65536;
 const memories = (text: string, backend: SourceBackend, memory?: OwnMemory) =>

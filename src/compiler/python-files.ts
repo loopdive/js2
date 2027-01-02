@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import type { FindModule } from "../frontend/python/staged/program.js";
+import type { FindModule } from "../../packages/frontend-python/src/staged/program.js";
 
 export interface ProgramFiles {
   readonly files: Readonly<Record<string, string>>;

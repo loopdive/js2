@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { compileSourceProgram } from "../../src/compiler/source-program.ts";
 import { emitBinary } from "../../src/emit/binary.ts";
-import { programOf } from "../../src/frontend/python/program.ts";
+import { programOf } from "../../packages/frontend-python/src/program.ts";
 import { statisticsBinding } from "./statistics.mjs";
-import { parsePython } from "../../src/frontend/python/parser.ts";
+import { parsePython } from "../../packages/frontend-python/src/parser.ts";
 import { pythonLibraryMain } from "../../src/native/python-library-c.ts";
 import { connectHosts, openModule } from "../../src/runtime/platform/host-functions.ts";
-import { pythonLibrary } from "../../src/stdlib/generated/python-library.ts";
+import { pythonLibrary } from "../../packages/frontend-python/src/generated/python-library.ts";
 
 // The source of all seven functions comes from CPython. Only the ABI lives here.
 const shapes = {

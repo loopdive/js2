@@ -4,8 +4,8 @@
  * packages, stores the memory, and the module goes on from there.
  */
 import { createHash } from "node:crypto";
-import type { PythonCompileError } from "../../frontend/python/diagnostics.js";
-import type { SourceFile } from "../../frontend/python/staged/program.js";
+import type { PythonCompileError } from "../../../packages/frontend-python/src/diagnostics.js";
+import type { SourceFile } from "../../../packages/frontend-python/src/staged/program.js";
 import { RunningInterpreter } from "./instance.js";
 import { type InstalledFiles, type UsedPackages, usedPackages } from "./packages.js";
 

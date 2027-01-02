@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { declarationPlaces } from "../scripts/build/declaration-places.mjs";
 import { packageImportFaults } from "../scripts/check-package-imports.mjs";
 import { sourceFolders, workspacePackages } from "../scripts/lib/workspace-packages.mjs";
-import { moveToPackage } from "../scripts/move-to-package.mjs";
+import { moveToPackages } from "../scripts/move-to-package.mjs";
 import { scratchPackages } from "./helpers/scratch-packages.js";
 
 let root: string;
@@ -156,6 +156,7 @@ describe("#10820 the places of the published declarations", () => {
 });
 
 describe("#10820 moving a folder of src/ into a package", () => {
+  const TABLE = { "src/front/x": "packages/x" };
   const git = (...args: string[]): string =>
     execFileSync("git", args, {
       cwd: root,
@@ -189,7 +190,7 @@ describe("#10820 moving a folder of src/ into a package", () => {
   });
 
   it("moves the files, names the package, and rewrites every import that crosses the boundary", () => {
-    expect(moveToPackage(root, "src/front/x", "packages/x")).toEqual({
+    expect(moveToPackages(root, TABLE)).toEqual({
       moved: 3,
       rewritten: 3,
       unexported: ["@scratch/x: ./b.js"],
@@ -223,14 +224,62 @@ describe("#10820 moving a folder of src/ into a package", () => {
   });
 
   it("moves what a branch added to the old folder when it runs again", () => {
-    moveToPackage(root, "src/front/x", "packages/x");
+    moveToPackages(root, TABLE);
     scratch.file("src/front/x/c.ts", 'import { a } from "./a.js";\nimport { core } from "../../core.js";\n');
     scratch.file("src/late.ts", 'import { a } from "./front/x/a.js";\n');
     git("add", "--all");
-    expect(moveToPackage(root, "src/front/x", "packages/x")).toMatchObject({ moved: 1, rewritten: 2 });
+    expect(moveToPackages(root, TABLE)).toMatchObject({ moved: 1, rewritten: 2 });
     expect(read("packages/x/src/c.ts")).toBe(
       'import { a } from "./a.js";\nimport { core } from "@scratch/core/core.js";\n',
     );
     expect(read("src/late.ts")).toBe('import { a } from "../packages/x/src/a.js";\n');
+  });
+
+  it("repairs what git merged into the moved files with the paths of the old folder", () => {
+    const table = { "src/made/x-*": "packages/x", ...TABLE };
+    scratch.file("src/made/x-one.ts", "export const one = 1;\n");
+    git("add", "--all");
+    moveToPackages(root, table);
+    scratch.file("src/made/x-two.ts", "export const two = 2;\n");
+    scratch.file(
+      "packages/x/src/b.ts",
+      'import { core } from "../../core.js";\nimport { one } from "../../made/x-one.js";\n' +
+        'import { two } from "../../made/x-two.js";\nimport { a } from "./a.js";\n',
+    );
+    git("add", "--all");
+    expect(moveToPackages(root, table)).toMatchObject({ moved: 1, rewritten: 1 });
+    expect(read("packages/x/src/b.ts")).toBe(
+      'import { core } from "@scratch/core/core.js";\nimport { one } from "./made/x-one.js";\n' +
+        'import { two } from "./made/x-two.js";\nimport { a } from "./a.js";\n',
+    );
+  });
+
+  it("changes nothing when a move cannot be carried out", () => {
+    const driver = read("src/driver.ts");
+    scratch.file("packages/x/src/b.ts", "export const b = 2;\n");
+    git("add", "--all");
+    expect(() => moveToPackages(root, TABLE)).toThrow("already in the package: packages/x/src/b.ts");
+    expect(() => moveToPackages(root, { "src/dri*": "packages/x" })).toThrow("src/dri* names no folder below src/");
+    expect(read("src/driver.ts")).toBe(driver);
+  });
+
+  it("finds a module that an earlier move took into another package", () => {
+    scratch.manifest("packages/y", { name: "@scratch/y", exports: { "./p.js": "./src/p.ts" } });
+    scratch.file("src/front/y/p.ts", "export const p = 1;\n");
+    git("add", "--all");
+    const table = { "src/front/y": "packages/y", ...TABLE };
+    moveToPackages(root, table);
+    scratch.file("packages/x/src/b.ts", 'import { p } from "../y/p.js";\n');
+    expect(moveToPackages(root, table)).toMatchObject({ moved: 0, rewritten: 1 });
+    expect(read("packages/x/src/b.ts")).toBe('import { p } from "@scratch/y/p.js";\n');
+  });
+
+  it("moves the files that a start of their names chooses, with their folder", () => {
+    scratch.file("src/made/x-one.ts", 'export { core } from "../core.js";\n');
+    scratch.file("src/made/other.ts", 'export { core } from "./x-one.js";\n');
+    git("add", "--all");
+    expect(moveToPackages(root, { "src/made/x-*": "packages/x" })).toMatchObject({ moved: 1, rewritten: 2 });
+    expect(read("packages/x/src/made/x-one.ts")).toBe('export { core } from "@scratch/core/core.js";\n');
+    expect(read("src/made/other.ts")).toBe('export { core } from "../../packages/x/src/made/x-one.js";\n');
   });
 });

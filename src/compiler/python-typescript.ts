@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9520) What a Python file imports from a TypeScript file: its functions and classes as Python would declare them. */
-import { refuse } from "../frontend/python/diagnostics.js";
-import type { Definition, ImportedNames, Node } from "../frontend/python/syntax.js";
-import type { ImportedFile } from "../frontend/python/imported/facade.js";
+import { refuse } from "../../packages/frontend-python/src/diagnostics.js";
+import type { Definition, ImportedNames, Node } from "../../packages/frontend-python/src/syntax.js";
+import type { ImportedFile } from "../../packages/frontend-python/src/imported/facade.js";
 import { normalizeMultiFileName, stripMultiFileExtension } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import type { ProgramFiles } from "./python-files.js";

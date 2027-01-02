@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
-import { Heap } from "../src/frontend/python/staged/heap.js";
-import { DictCells, str } from "../src/frontend/python/staged/values.js";
+import { Heap } from "../packages/frontend-python/src/staged/heap.js";
+import { DictCells, str } from "../packages/frontend-python/src/staged/values.js";
 
 it("restores keys, values and order across nested deletion and permutation marks", () => {
   const heap = new Heap();
