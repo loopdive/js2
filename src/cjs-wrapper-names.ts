@@ -106,7 +106,7 @@ export function requireCall(callee: ts.Expression): RequireCall | undefined {
 }
 
 /** The use of a member of `require` or `module` that the loaders do not provide. */
-export function memberUse(object: ts.Identifier, what: string): UnsupportedUse {
+export function memberUse(object: ts.Expression, what: string): UnsupportedUse {
   const { parent } = object;
   const isCallee = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
   return { node: isCallee ? (parent as ts.Expression) : object, isCallee, what };
