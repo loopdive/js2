@@ -52,17 +52,17 @@ describe("npm popular packages", () => {
     }
     expect(buildNpmCompatPerfDriver(popularSpecs.ms, "x", "standalone-dynamic")).not.toContain("node:fs");
   });
-  it("catches mismatches that cancel out and traps without crediting blocked calls", () => {
+  it("catches mismatches that cancel out and traps without crediting blocked calls", async () => {
     const node = (seed: number) => seed;
-    const bad = compareSamples(3, node, (_: number, s: number) => 2 - s);
+    const bad = await compareSamples(3, node, (_: number, s: number) => 2 - s);
     expect(bad).toMatchObject({ passed: 1, total: 3, status: "measured" });
     expect(
-      compareSamples(3, node, () => {
+      await compareSamples(3, node, () => {
         throw Error("trap");
       }),
     ).toMatchObject({ passed: 0, total: 3 });
     expect(
-      compareSamples(
+      await compareSamples(
         3,
         () => NaN,
         () => 0,
