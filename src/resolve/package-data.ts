@@ -76,6 +76,33 @@ export function nameBeside(
   return path.posix.resolve(path.posix.dirname(filename), relative);
 }
 
+const LISTS: ReadonlySet<string | undefined> = new Set(["readdir", "readdirSync", "opendir", "opendirSync"]);
+
+/** The files below `folder`, without hidden ones, links and installed packages. */
+function filesBelow(folder: string): string[] {
+  return getDefaultEnvironment()
+    .fs!.readdirSync(folder, { withFileTypes: true })
+    .filter(({ name }) => !name.startsWith(".") && name !== "node_modules")
+    .flatMap((entry) => {
+      const file = path.join(folder, entry.name);
+      return entry.isDirectory() ? filesBelow(file) : entry.isFile() ? [file] : [];
+    });
+}
+
+/** The files that a made path stands for: all of a folder whose names the code reads (#11056), or the one file. */
+export function filesAt({ node, path: made }: MadePath): string[] {
+  const target = path.normalize(made);
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== node) return [target];
+  const { expression: callee } = call;
+  if (!LISTS.has(ts.isIdentifier(callee) ? callee.text : memberName(callee))) return [target];
+  try {
+    return filesBelow(target);
+  } catch {
+    return [];
+  }
+}
+
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** The text of `file`, undefined where it is none (private files hold text) or hidden (`.env`, `.npmrc`). */
