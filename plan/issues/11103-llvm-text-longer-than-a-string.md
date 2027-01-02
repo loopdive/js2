@@ -31,5 +31,7 @@ string of V8 ends at 512 million characters.
 
 ## Result
 
+- Tests: `tests/issue-10170-llvm-optimizer.test.ts` (one piece per function) and `tests/llvm-build-cache.test.ts` (the
+  cache finds an object wherever its text was cut).
 - The text of crypto, earley-boyer, navier-stokes, zlib and code-load is the same as before (same hash).
 - Mandreel's text, 645 MB, reaches clang. How long LLVM needs for it is measured apart.
