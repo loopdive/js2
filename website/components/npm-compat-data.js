@@ -71,13 +71,19 @@ const pair = (compiledUs, nodeUs) =>
     ? { compiledUs, nodeUs }
     : null;
 
-/** The speeds of a lane relative to Node, with the times behind them. */
+/** The speeds of a lane relative to V8, with the times behind them. */
 function speeds(lane) {
   const warm = warmSpeed(lane);
   if (warm === null) return { warm, cold: null, problem: laneProblem(lane) };
   const coldTimes = lane.coldDiagnostic ? null : pair(lane.coldWasmUs, lane.coldNodeUs);
   const times = { warm: pair(lane.wasmUs, lane.nodeUs), cold: coldTimes };
-  return { warm, cold: coldTimes && relative(coldTimes.nodeUs, coldTimes.compiledUs), times };
+  return {
+    warm,
+    cold: coldTimes && relative(coldTimes.nodeUs, coldTimes.compiledUs),
+    first: coldTimes && relative(times.warm?.nodeUs, coldTimes.compiledUs),
+    baselineCold: coldTimes && relative(times.warm?.nodeUs, coldTimes.nodeUs),
+    times,
+  };
 }
 
 /**

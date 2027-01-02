@@ -1,12 +1,14 @@
-// <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="cold warm trend">
+// <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="speed trend">
 //
-// The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
-// program with a source or a trend opens to show both. `cold`, `warm`, `compile` and `size` say in a few words what their
-// column measures, `no-builds` leaves out the column with the js2 build.
+// The one form of every section on the benchmark page: a program per row, its first run and its speed after many in
+// one bar, the trend beside it. A program with a source or a trend opens to show both. `speed`,
+// `compile` and `size` say in a few words what their column measures, `states="off on"` what blue and red stand for where
+// that is not the first run and the speed after many.
 // The visitor chooses which lanes it shows (benchmark-engine.js).
 import { element } from "./benchmark-bar.js";
-import { groupsFor, loadSection, medianLanes } from "./benchmark-programs.js";
+import { groupsFor, loadSection, medianLanes, RESULTS } from "./benchmark-programs.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
+import { benchmarkSetup } from "./benchmark-setup.js";
 import { missingFrom } from "./benchmark-speed-data.js";
 import { whenChosen } from "./benchmark-engine.js";
 
@@ -58,18 +60,22 @@ class BenchmarkTable extends HTMLElement {
       const shown = groupsFor(choice, groups);
       const lanes = groups.flatMap(({ programs }) => programs.flatMap((program) => program.lanes));
       const missing = missingFrom(choice, lanes);
-      return [...shown.map((group) => this._table(group)), ...(missing ? [element("p", "message", missing)] : [])];
+      return [
+        ...shown.map((group) => this._table(group)),
+        ...(missing ? [element("p", "message", missing)] : []),
+        ...(await benchmarkSetup(section, RESULTS)),
+      ];
     } catch (error) {
       return [element("p", "message", `The results failed to load: ${error.message}`)];
     }
   }
 
   _table(group) {
-    const columns = (this.getAttribute("columns") ?? "cold warm trend").split(" ");
+    const columns = (this.getAttribute("columns") ?? "speed trend").split(" ");
     const notes = Object.fromEntries(columns.map((name) => [name, this.getAttribute(name) ?? ""]));
     // The trends of a section begin together, those of the overview do not.
     if (this.getAttribute("section") !== "overview") notes.trend = trendStart(group.programs);
-    return speedTable(group, { columns, notes, showBuild: !this.hasAttribute("no-builds") });
+    return speedTable(group, { columns, notes, states: this.getAttribute("states")?.split(" ") });
   }
 }
 

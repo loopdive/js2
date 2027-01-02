@@ -1,8 +1,10 @@
-// The published benchmark series as one shape: rows of { program, build, warm, cold, problem }.
+// The published benchmark series as one shape: rows of
+// { program, build, warm, cold, first, baselineCold, problem }.
 //
 // `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
-// not measured. `problem` says why a row has no warm speed. `build` names the target js2 compiled for, sometimes with the
-// place it runs in: "Linear memory, Node.js".
+// not measured. `first` and `baselineCold` are the first runs of the program and of V8, both relative to V8's speed after
+// many runs. `problem` says why a row has no warm speed. `build` names the target js2 compiled for, sometimes with the place
+// it runs in: "Linear memory, Node.js".
 import "./t262-view-state.js";
 
 /** (#10056) What js2 compiles to, under the names of the conformance pages. */
@@ -72,6 +74,29 @@ export function missingFrom(choice, lanes) {
 /** How often `time` fits into `baselineTime`, or null when one of them was not measured. */
 export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? baselineTime / time : null);
 
+/** The speeds of a program from its times and those of the baseline, all in one unit. */
+export const speedsFrom = (times, baseline) => ({
+  warm: relative(baseline.warm, times.warm),
+  cold: relative(baseline.cold, times.cold),
+  first: relative(baseline.warm, times.cold),
+  baselineCold: relative(baseline.warm, baseline.cold),
+});
+
+const loaded = new Map();
+
+/** A results file that CI publishes, or null while it has not. Several charts of a page read the same files. */
+export function loadResults(url) {
+  if (!loaded.has(url)) loaded.set(url, fetchResults(url));
+  return loaded.get(url);
+}
+
+async function fetchResults(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
 /** The items of every key, in the order in which the keys first appear. */
 export const groupBy = (items, key) => {
   const groups = new Map();
@@ -85,8 +110,7 @@ const octaneRows = ({ programs }) =>
   programs.map(({ name, target = "standalone", wasmUs, jsUs, coldWasmUs, coldJsUs, error }) => ({
     program: name,
     build: labelOf(target),
-    warm: relative(jsUs, wasmUs),
-    cold: relative(coldJsUs, coldWasmUs),
+    ...speedsFrom({ cold: coldWasmUs, warm: wasmUs }, { cold: coldJsUs, warm: jsUs }),
     problem: stops(error),
   }));
 
@@ -97,36 +121,36 @@ const npmRows = (rows) =>
     .map(({ name, harnessPlacement, wasmUs, jsUs, coldWasmUs, coldJsUs }) => ({
       program: name.split(" · ")[0],
       build: harnessPlacement === "native" ? NATIVE : harnessPlacement === "linear" ? LINEAR : WASMGC,
-      warm: relative(jsUs, wasmUs),
-      cold: relative(coldJsUs, coldWasmUs),
+      ...speedsFrom({ cold: coldWasmUs, warm: wasmUs }, { cold: coldJsUs, warm: jsUs }),
     }));
 
 /** The build that each strategy of the micro benchmarks measures. */
 export const SMALL_PROGRAM_BUILDS = { "gc-native": WASMGC, "linear-memory": LINEAR, native: NATIVE };
 
 function smallProgramRows(rows) {
-  const javascript = new Map(rows.filter(({ strategy }) => strategy === "js").map((row) => [row.name, row]));
+  const times = ({ coldMs, medianMs } = {}) => ({ cold: coldMs, warm: medianMs });
+  const javascript = new Map(rows.filter(({ strategy }) => strategy === "js").map((row) => [row.name, times(row)]));
   return rows
     .filter(({ strategy }) => SMALL_PROGRAM_BUILDS[strategy])
-    .map(({ name, strategy, medianMs, coldMs, error }) => ({
-      program: name.replace("/", " / "),
-      build: SMALL_PROGRAM_BUILDS[strategy],
-      warm: relative(javascript.get(name)?.medianMs, medianMs),
-      cold: relative(javascript.get(name)?.coldMs, coldMs),
-      problem: stops(error),
+    .map((row) => ({
+      program: row.name.replace("/", " / "),
+      build: SMALL_PROGRAM_BUILDS[row.strategy],
+      ...speedsFrom(times(row), javascript.get(row.name) ?? {}),
+      problem: stops(row.error),
     }));
 }
 
 /** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
 function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
   const find = (name, scenario) => rows.find((row) => row.name === name && row.scenario === scenario);
-  const speed = (row) => (row ? relative(row.jsUs, row[time]) : null);
-  return [...new Set(rows.map(({ name }) => name))].map((name) => ({
-    ...describe(name),
-    warm: speed(find(name, "warm")),
-    cold: speed(find(name, coldScenario)),
-    problem: stops(find(name, "warm")?.error),
-  }));
+  return [...new Set(rows.map(({ name }) => name))].map((name) => {
+    const [cold, warm] = [find(name, coldScenario), find(name, "warm")];
+    return {
+      ...describe(name),
+      ...speedsFrom({ cold: cold?.[time], warm: warm?.[time] }, { cold: cold?.jsUs, warm: warm?.jsUs }),
+      problem: stops(warm?.error),
+    };
+  });
 }
 
 /** The serverless case: always Wasmtime, whatever engine is chosen for the other benchmarks. */
@@ -151,27 +175,28 @@ const evalRows = ({ programs }) =>
     lanes.map(({ target, compileMs, coldUs, warmUs, bytes }) => ({
       program: id,
       build: labelOf(target),
-      warm: relative(jsUs, warmUs),
-      cold: relative(coldJsUs, coldUs),
+      ...speedsFrom({ cold: coldUs, warm: warmUs }, { cold: coldJsUs, warm: jsUs }),
       compile: compileMs && `${(compileMs / 1e3).toFixed(1)} s`,
       size: inBytes(bytes),
     })),
   );
 
 /** (#10567) Python programs, relative to CPython. */
-const pythonRows = ({ programs }) =>
-  programs.flatMap(({ title, times: { cpython, ...compiled } }) =>
-    Object.entries(compiled).map(([target, { cold, warm }]) => ({
+function pythonRows({ programs }) {
+  // The file has first runs in milliseconds and later ones in microseconds.
+  const times = ({ cold, warm }) => ({ cold: cold * 1e3, warm });
+  return programs.flatMap(({ title, times: { cpython, ...compiled } }) =>
+    Object.entries(compiled).map(([target, measured]) => ({
       program: title,
       build: labelOf(target),
-      warm: relative(cpython.warm, warm),
-      cold: relative(cpython.cold, cold),
+      ...speedsFrom(times(measured), times(cpython)),
     })),
   );
+}
 
 /**
  * Every series: its published file, and how it becomes rows. `baseline` is what the speeds are relative to unless that is
- * JavaScript.
+ * V8.
  */
 export const SERIES = {
   acorn: { file: "acorn-benchmark.json", rows: acornRows },
@@ -197,7 +222,7 @@ export function nearV8(rows) {
 }
 
 export function median(values) {
-  const sorted = values.filter((value) => value !== null).sort((a, b) => a - b);
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (sorted.length === 0) return null;
   const middle = sorted.length >> 1;
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
@@ -219,7 +244,8 @@ export function medians(rows) {
   return [...groupBy(measured, ({ build }) => build)].map(([build, programs]) => ({
     program: programs.length === 1 ? "One program" : `Median of ${programs.length} programs`,
     build,
-    warm: median(programs.map(({ warm }) => warm)),
-    cold: median(programs.map(({ cold }) => cold)),
+    ...Object.fromEntries(
+      ["warm", "cold", "first", "baselineCold"].map((speed) => [speed, median(programs.map((row) => row[speed]))]),
+    ),
   }));
 }

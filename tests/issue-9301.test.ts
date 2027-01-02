@@ -8,6 +8,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { compareCompletion, loadIssues } from "../website/dashboard/load-issues.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
+// A git hook names the real repository in the environment, and `loadIssues` asks git.
+for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
 const project = mkdtempSync(join(tmpdir(), "issue-9301-"));
 afterAll(() => rmSync(project, { recursive: true, force: true }));
 

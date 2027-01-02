@@ -25,7 +25,8 @@ function program(bench, lane, { rows }) {
   const [node, js2] = ["node", lane].map((measured) =>
     rows.find((row) => row.bench === bench && row.lane === measured),
   );
-  const name = MANIFEST.benchmarks[bench].suiteName;
+  // The first call of a program does `minReps` runs.
+  const { suiteName: name, minReps } = MANIFEST.benchmarks[bench];
   if (!js2?.minUsPerRun || !node?.minUsPerRun) {
     return { bench, name, target, error: js2?.error ?? js2?.reason ?? js2?.status ?? "not measured" };
   }
@@ -35,7 +36,9 @@ function program(bench, lane, { rows }) {
     target,
     wasmUs: js2.minUsPerRun,
     jsUs: node.minUsPerRun,
-    ...(js2.coldUs ? { coldWasmUs: js2.coldUs, coldJsUs: node.coldUs } : { coldError: js2.coldError }),
+    ...(js2.coldUs
+      ? { coldWasmUs: js2.coldUs / minReps, coldJsUs: node.coldUs / minReps }
+      : { coldError: js2.coldError }),
   };
 }
 
@@ -59,11 +62,12 @@ export function publishedOctane(report, previous) {
   if (report.rows.length < benches.length * (lanes.length + 1)) {
     throw new Error("the run left programs out; publish only a run of all of them");
   }
+  const { node, v8, cpu, cpus } = report.machine;
   return {
     generatedAt: report.generatedAt,
     js2Commit: report.js2Commit,
     octaneCommit: report.octaneCommit,
-    node: report.machine.node,
+    environment: { node, v8, cpu, cpus },
     compilerPath: "prepared-ir",
     programs: benches.flatMap((bench) => lanes.map((lane) => program(bench, lane, report))),
     excluded: report.excluded,

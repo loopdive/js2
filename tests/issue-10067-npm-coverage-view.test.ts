@@ -21,10 +21,8 @@ it("takes the measured speed, not the quotient of the median times", async () =>
   const { row, open } = await page({ perf: { lanes } });
   expect(row()).toMatch(/WasmGC–0\.40×Linear memory–0\.25×Native–1\.95×/);
   const { details } = open();
-  expect(details.Times).toBe(
-    "WasmGC: warm 5 µs, Node 2 µsLinear memory: warm 8 µs, Node 2 µsNative: warm 1 µs, Node 2 µs",
-  );
-  expect(details["Input known to the compiler"]).toBe("3.00× of Node's speed, WasmGC");
+  expect(details.Times).toBe("WasmGC: warm 5 µs, V8 2 µsLinear memory: warm 8 µs, V8 2 µsNative: warm 1 µs, V8 2 µs");
+  expect(details["Input known to the compiler"]).toBe("3.00× of V8's speed, WasmGC");
 });
 
 it("gives the reason for a build without a speed, and never an old or a false one", async () => {
@@ -65,7 +63,7 @@ it("shows a cold speed only with two valid times of a successful run", async () 
   const pair = { ...measured, coldWasmUs: 1500, coldNodeUs: 300 };
   const { row, open } = await page({ perf: { lanes: { linearDynamic: pair } } });
   expect(row()).toContain("Linear memory0.20×0.40×");
-  expect(open().details.Times).toContain("cold 1,500 µs, Node 300 µs");
+  expect(open().details.Times).toContain("cold 1,500 µs, V8 300 µs");
   const invalid = [
     { coldWasmUs: undefined },
     { coldNodeUs: 0 },
