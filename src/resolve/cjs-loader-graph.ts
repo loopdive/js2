@@ -222,7 +222,7 @@ class CjsLoaderGraph {
     const inTexts = new Map<string, TextModule>();
     if (loaders.length > 0)
       for (const [filePath, file] of this.visited) {
-        this.linkTexts(filePath, file, inTexts);
+        this.linkTexts([filePath, ...loaders], file, inTexts);
         this.linkLater(filePath, file);
       }
     // The entry is then CommonJS as any other file.
@@ -240,18 +240,19 @@ class CjsLoaderGraph {
   }
 
   private filesThatLoadTexts(): readonly string[] {
-    return [...this.visited].filter(([, { source }]) => loadsTexts(source)).map(([filePath]) => filePath);
+    return [...this.visited].filter(([, file]) => loadsTexts(file)).map(([filePath]) => filePath);
   }
 
-  /** Adds to `linked` what code in the texts of the file requires. */
-  private linkTexts(filePath: string, { source }: LoadedFile, linked: Map<string, TextModule>): void {
-    for (const specifier of requiredInTexts(source)) {
-      const target = this.resolveRequire(specifier, filePath);
-      if (target === null && !this.getsOfNode(specifier)) continue;
-      const module = target === null ? null : this.textTarget(target, specifier);
-      const isSame = !linked.has(specifier) || linked.get(specifier) === module;
-      linked.set(specifier, isSame ? module : undefined);
-    }
+  /** Adds to `linked` what code in the texts of a file requires. `places`: the file, and those that load such texts. */
+  private linkTexts(places: readonly string[], { source }: LoadedFile, linked: Map<string, TextModule>): void {
+    for (const specifier of requiredInTexts(source))
+      for (const place of places) {
+        const target = this.resolveRequire(specifier, place);
+        if (target === null && !this.getsOfNode(specifier)) continue;
+        const module = target === null ? null : this.textTarget(target, specifier);
+        const isSame = !linked.has(specifier) || linked.get(specifier) === module;
+        linked.set(specifier, isSame ? module : undefined);
+      }
   }
 
   /** An ES module would run when the program starts, not when a text requires it. */

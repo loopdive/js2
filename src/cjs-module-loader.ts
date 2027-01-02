@@ -27,6 +27,7 @@ import {
   isJsPropertyDeclarationTarget,
   isStoredInto,
   isStoreTarget,
+  outermostParenthesized,
 } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contracts/cjs-loader-abi.js";
@@ -281,7 +282,7 @@ const isNullish = (node: ts.Node): boolean =>
 /** Whether `use` asks which module `module.parent` is. The one that {@link parentModule} makes can't answer. */
 function asksWhichParent({ node }: UnsupportedUse): boolean {
   // `node` is `module`.
-  const { parent } = node.parent;
+  const parent = outermostParenthesized(node.parent as ts.Expression).parent;
   if (!ts.isBinaryExpression(parent)) return false;
   if (parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return true;
   return isEqualityTest(parent) && !isNullish(parent.left) && !isNullish(parent.right);
@@ -318,12 +319,18 @@ function mainEdits(
   });
 }
 
-/** The text of a CommonJS entry that stays an ES module, with its reads of `require.main` answered. */
+/** The text of a CommonJS entry that stays an ES module, with its reads of `require.main` and `module.parent` answered. */
 export function withMainAnswered(source: ts.SourceFile, main: MainModule | undefined): string {
-  const names = source.text.includes("require") ? wrapperNames(source) : undefined;
-  if (!names?.mainReads.length) return source.text;
+  const names = /\brequire\b|\bparent\b/.test(source.text) ? wrapperNames(source) : undefined;
+  if (!names) return source.text;
   const aborts = new Aborts(source);
-  const text = applyEdits(source.text, mainEdits(names, main, aborts));
+  const edits = mainEdits(names, main, aborts);
+  for (const { node, isCallee, what } of main ? names.unsupported : []) {
+    const read = node.parent as ts.Expression;
+    if (what === "module.parent" && !isCallee && !isStoreTarget(read)) edits.push(replacement(read, "null"));
+  }
+  if (edits.length === 0) return source.text;
+  const text = applyEdits(source.text, edits);
   return [text, ...aborts.functions.values()].join("\n");
 }
 

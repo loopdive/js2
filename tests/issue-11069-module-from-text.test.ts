@@ -23,6 +23,10 @@ const FILES: Record<string, string> = {
   "node_modules/esm/index.js": "globalThis.ranEarly = true; export default 1;",
   "node_modules/other/node_modules/twice/index.js": "module.exports = 2;",
   "node_modules/other/index.js": "exports.code = 'require(\"twice\")';",
+  // The file that loads the texts has another `single`, and no text that names it.
+  "node_modules/single/index.js": "module.exports = 1;",
+  "node_modules/user/node_modules/single/index.js": "module.exports = 2;",
+  "node_modules/user/index.js": "exports.code = 'require(\"single\")';",
   "load.js": `
     const Module = require("module");
     const parent = module.parent;
@@ -63,13 +67,13 @@ const FILES: Record<string, string> = {
         answer(() => load("require('not-' + 'there')", ${JSON.stringify(PLACE)})),
       ]);
     };
-    const codes = ['require("twice")', require("other").code, 'require("broken")', 'require("esm")'];
+    const codes = ['require("twice")', require("other").code, require("user").code, 'require("broken")', 'require("esm")'];
     exports.refused = () => JSON.stringify([
       ...codes.map((code) => { try { load(code, "/made.js"); return "ran"; } catch (error) { return error.message; } }),
       String(globalThis.ranEarly),
     ]);`,
   "parent.js": "if (!module.parent) console.log('main'); exports.isSame = module.parent === require.main;",
-  "entry.js": "require('./parent');",
+  "entry.js": "require('./parent'); exports.isMain = module.parent === null;",
   "entry.mjs": "import './parent.js';",
 };
 for (const [name, text] of Object.entries(FILES)) {
@@ -87,7 +91,7 @@ it("runs the text with its module, and the packages that the program's texts nam
   // Names with two meanings, and modules that can't be there without a trace, are left out.
   const refusal = (name: string) => `js2 does not have one module '${name}' for a text that is known only at run time`;
   expect(JSON.parse(compiled.refused!() as string)).toEqual([
-    ...["twice", "twice", "broken", "esm"].map(refusal),
+    ...["twice", "twice", "single", "broken", "esm"].map(refusal),
     "undefined",
   ]);
 });
@@ -98,8 +102,9 @@ it.each([
 ])("knows that a file has a parent where only CommonJS files load it: %s", (name, isKnown) => {
   const entry = join(root, name);
   const resolver = new ModuleResolver(root, { target: "standalone", platform: "node", allowJs: true });
-  const { files } = resolveCjsLoaderGraph(entry, root, resolver, { exportsEntry: true });
+  const { files } = resolveCjsLoaderGraph(entry, root, resolver, { exportsEntry: true, hasSystem: true });
   const text = files["./parent.js"]!;
+  expect(files[`./${name}`]!.includes("null === null")).toBe(isKnown);
   expect(text.includes("parent: { children: []")).toBe(isKnown);
   expect(text.includes("module.parent ===")).toBe(false);
 });

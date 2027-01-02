@@ -14,8 +14,9 @@ import { ts } from "../ts-api.js";
 /** The specifier under which a file that loads texts imports {@link textModules}. */
 export const TEXTS_SPECIFIER = "cjs:texts";
 
-export const loadsTexts = (source: ts.SourceFile): boolean =>
-  source.text.includes(RUNS_TEXT) && nodesOf(source, (node) => memberName(node) === RUNS_TEXT).length > 0;
+/** The text first: an unchanged file is parsed when its `source` is read. */
+export const loadsTexts = (file: { readonly text: string; readonly source: ts.SourceFile }): boolean =>
+  file.text.includes(RUNS_TEXT) && nodesOf(file.source, (node) => memberName(node) === RUNS_TEXT).length > 0;
 
 const isText = (node: ts.Node): node is ts.LiteralLikeNode =>
   ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node);
