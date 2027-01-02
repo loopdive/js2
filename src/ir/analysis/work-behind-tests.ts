@@ -10,8 +10,9 @@ import { hasRareArm, usualArm, type IrBranch } from "./usual-arms.js";
 
 /**
  * What a turn of the usual arms does behind its last test, so that it can be given up at each test as if it had not begun:
- * its stores, and what needs them. (#11096) What an arm of another branch stores stays there, if no test follows. Nothing
- * where a test needs a store of the same turn, or where a turn does more than read and store. The tests are those in front of a usual arm, those of its answer behind it, and the condition of the loop.
+ * its stores, and what needs them. Nothing where a test needs a store of the same turn, or where a turn does more than read
+ * and store. The tests are those in front of a usual arm, those of its answer behind it, and the condition of the loop.
+ * (#11096) What an arm of another branch stores stays there, if no test follows.
  */
 export function workBehindTests(
   loop: IrLoop,
@@ -31,12 +32,13 @@ export function workBehindTests(
   /** Whether an arm has stored something, which stays in its place. So no test may follow. */
   let isStored = false;
   const visitArms = (branch: IrBranch): boolean => {
-    const wasStored = isStored;
+    const [storedBefore, wasStored] = [stored, isStored];
     if (behind.size > 0 || !visit(branch.then, true)) return false;
-    const thenStored = isStored;
-    isStored = wasStored;
+    const [storedThen, isStoredThen] = [stored, isStored];
+    [stored, isStored] = [storedBefore, wasStored];
     const answer = visit(branch.else, true);
-    isStored ||= thenStored;
+    stored = joinMemory(stored, storedThen);
+    isStored ||= isStoredThen;
     return answer;
   };
   const visit = (buffer: readonly IrInstr[], inArm = false): boolean =>
@@ -44,8 +46,8 @@ export function workBehindTests(
       if (hasRareArm(instr)) {
         const { instrs, value } = usualArm(instr);
         if (isStored || values.has(instr.cond) || !visit(instrs, inArm)) return false;
-        if (value === undefined || !values.has(value)) return true;
-        values.add(instr.result!);
+        if (value !== undefined && values.has(value)) values.add(instr.result!);
+        else if (!isStored) return true;
         return !testsAnswer(instr);
       }
       if (isBranch(instr) && someInstr(instr, hasRareArm)) return visitArms(instr);

@@ -8,6 +8,7 @@ import { agrees } from "./helpers/sealed-programs.js";
 const BODIES: readonly string[] = [
   "if (a[i][k] + b[j][k] < a[j][k]) a[j][k] = a[i][k] + b[j][k];",
   "if (a[i][k] > 2) a[i][k] = b[j][k]; else b[j][k] = a[i][k] + 0.5;",
+  "if (a[i][k] > b[j][k]) a[j][k] = a[i][k]; else a[j][k] = a[i][k + 1];",
   "if (a[i][k] > 1) { if (b[j][k] > 1) a[i][k] = -1; else t += a[i][k]; } t++;",
   "if (k % 2) { a[i][k] = 1; t += b[j][k]; }",
   "if (k % 2) a[i][k] = 1; t += b[j][k];",
@@ -45,7 +46,8 @@ function calls${f}() {
   const lower = "for (let k = 0; k < n; k++) if (a[i][k] + 1 < a[0][k]) a[0][k] = a[i][k] + 1;";
   const both = "let k = n; while (--k >= 0) { const r = a[i]; if (r[k] > 1) { r[k] = 0; } else { a[0][k] = 2; } }";
   const named = "for (let k = 0; k < n; k++) { const v = a[i][k]; if (v < 3) { a[i][k] = 3; } }";
-  it.each([lower, both, named])("has a copy that reads the rows in front: %s", (loop) => {
+  const others = "for (let k = 0; k < n; k++) { if (a[i][k] > 2) a[0][k] = a[i][k]; else a[0][k] = a[i][k + 1]; }";
+  it.each([lower, both, named, others])("has a copy that reads the rows in front: %s", (loop) => {
     const source = `${SETUP} function change(a, i, n) { ${loop} }
       export function start() { const a = new Table(5).rows; change(a, 1, 3); return shown(a); }`;
     const ir = annotateIr("main.js", source);
