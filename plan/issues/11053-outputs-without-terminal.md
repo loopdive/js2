@@ -48,5 +48,11 @@ Rule: js2 declares as missing only what Node has in the same situation.
 Both methods are gone from the two outputs. Node's own files that js2 ships ask for them before a call. A WASI command
 has Node's stream there and never had them.
 
-commander's own tests (standalone, 2027-01-02): 1,065 of 1,106 pass, 957 before. 35 of the other 41 start a second
-process, which a standalone program can't.
+commander's own tests (standalone, 2027-01-02): 1,065 of 1,106 pass, 957 before.
+Of the other 41, 34 start a second process, which a standalone program can't, and one does not fit the test setup.
+
+## Left open
+
+Six tests need `process.stdout.write`, which a program without a system still lacks (#9827). Its printing operation
+(`src/ir/program/dynamic-console-line.ts`) takes whole lines only. A `write` needs one for text without a line end, or the
+end of the output is lost.
