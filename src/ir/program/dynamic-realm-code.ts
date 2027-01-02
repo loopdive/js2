@@ -8,16 +8,20 @@ import { EVAL_ID, FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-r
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { FUNCTION_KINDS, realmConstructorId } from "./builtin-prototype-keys.js";
+import { argumentArray } from "./dynamic-array-like.js";
 import { identityRung, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
-import { argumentCountOf, ownAllocation, passedArgument, type Allocation } from "./dynamic-realm-calls.js";
+import { argumentCountOf, ownAllocation, passedArgument, vectorOf, type Allocation } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { crossesRealms, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 export { REALM_CODE } from "../../shared/contracts/realm-code-file.js";
-/** Its parameters after the built-in's id: the count of the call's arguments, and those, `undefined` past the last. */
+/**
+ * Its parameters after the built-in's id: the count of the call's arguments, and those, `undefined` past the last. Of a
+ * call with more arguments the first parameter is an Array of all.
+ */
 export const REALM_CODE_COUNT = "count";
 export const REALM_CODE_ARGUMENTS = ["a", "b", "c"] as const;
 export const REALM_CODE_PARAMETERS = ["kind", REALM_CODE_COUNT, ...REALM_CODE_ARGUMENTS] as const;
@@ -73,22 +77,29 @@ const textAnswer =
   };
 
 /** The test of `call`'s callee for the constructor of functions `id`, whose [[Construct]] is its [[Call]]. */
-export function realmFunctionTest(
+export const realmFunctionTest = (
   b: ObjectStaticBuilders,
   call: TextCall,
   id: string,
   allocate: Allocation = ownAllocation,
-): BuiltinMethodTest {
-  const { instr, callee } = call;
-  const args = call.args.slice(0, REALM_CODE_ARGUMENTS.length);
-  return identityTest(b, instr, id, callee, (r) => {
+): BuiltinMethodTest => identityTest(b, call.instr, id, call.callee, allocate(functionOfTexts(b, call, id)));
+
+/** The function that the constructor `id` makes of all arguments of `call`. */
+function functionOfTexts(b: ObjectStaticBuilders, call: TextCall, id: string): Arm {
+  const { instr, args, argumentVector } = call;
+  const ofFew = textAnswer(b, call, id, args.slice(0, REALM_CODE_ARGUMENTS.length));
+  const [vector, list] = [argumentVector ?? b.fresh(), b.fresh()];
+  const ofMany: Arm = (r) => [
+    ...(argumentVector === undefined ? vectorOf(b, args, vector) : []),
+    ...argumentArray(b, vector, undefined, list),
+    ...textAnswer(b, call, id, [list])(r),
+  ];
+  if (argumentVector === undefined) return args.length > REALM_CODE_ARGUMENTS.length ? ofMany : ofFew;
+  return (r) => {
     const more = b.fresh();
-    const unknown: Arm = (s) => b.abort(instr, `${id} of more arguments than its texts'`, s);
-    return [
-      ...passedArgument(b, call, REALM_CODE_ARGUMENTS.length, more).instrs,
-      b.branch(more, unknown, allocate(textAnswer(b, call, id, args)), r, CARRIER),
-    ];
-  });
+    const { instrs } = passedArgument(b, call, REALM_CODE_ARGUMENTS.length, more);
+    return [...instrs, b.branch(more, ofMany, ofFew, r, CARRIER)];
+  };
 }
 
 /** The [[Call]] rungs of `eval` and the constructors of functions. */
@@ -103,8 +114,11 @@ export const realmCodeRungs = (program: LegalizationProgram): BuiltinRung[] => [
 
 const EVAL_RUNG: BuiltinRung = {
   ids: [EVAL_ID],
-  test: (b, call) =>
-    identityTest(b, call.instr, EVAL_ID, call.callee, textAnswer(b, call, EVAL_ID, call.args.slice(0, 1))),
+  // `eval` reads one argument, and the count says so.
+  test: (b, { instr, callee, args }) => {
+    const call = { instr, callee, args: args.slice(0, 1) };
+    return identityTest(b, instr, EVAL_ID, callee, textAnswer(b, call, EVAL_ID, call.args));
+  },
 };
 
 /** (#9723) `eval` in a program without realm texts (§19.2.1.1 step 2): what is no string is its own answer; a string stops. */
