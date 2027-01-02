@@ -33,7 +33,9 @@ export function hasNoWrapperReturn(source: ts.SourceFile): boolean {
  * one at the top level of a module, and a variable in a function.
  */
 function repeatsFunctionName(source: ts.SourceFile): boolean {
-  const names = source.statements.flatMap((s) => (ts.isFunctionDeclaration(s) && s.name ? [s.name.text] : []));
+  const names = source.statements.flatMap((s) =>
+    ts.isFunctionDeclaration(s) && s.body && s.name ? [s.name.text] : [],
+  );
   const functions = new Set(names);
   const repeats = (node: ts.Node): boolean => {
     if (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node)) return false;

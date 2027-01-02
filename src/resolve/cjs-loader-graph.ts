@@ -37,7 +37,7 @@ import {
   wrapperEdits,
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
-import { wrapperNames } from "../cjs-wrapper-names.js";
+import { needsWrapper, withoutWrapperDeclarations, wrapperNames } from "../cjs-wrapper-names.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
@@ -530,8 +530,11 @@ class CjsLoaderGraph {
         linked: new Map(),
       };
     }
-    const source = parseModule(filePath, input);
-    const commonJs = this.isCommonJs(filePath, source);
+    const parsed = parseModule(filePath, input);
+    const running = withoutWrapperDeclarations(parsed);
+    const undeclared = running === input ? parsed : parseModule(filePath, running);
+    const commonJs = this.isCommonJs(filePath, undeclared);
+    const source = commonJs ? undeclared : parsed;
     // A return exits the wrapper, preserving module.exports and skipping subsequent requires.
     const entry = commonJs && filePath === this.exportingEntry && hasNoWrapperReturn(source);
     const isCommonJs = commonJs && !entry;
@@ -589,11 +592,15 @@ class CjsLoaderGraph {
     return this.resolver.foldEnvironment(text, this.otherNames);
   }
 
-  /** As Node tells them apart; a TypeScript file keeps its `import`s and is an ES module here. */
+  /**
+   * As Node tells them apart. A TypeScript file with `import` or `export` is an ES module here, whatever its name, and one
+   * that uses no CommonJS stays a script, whose types the whole program has.
+   */
   private isCommonJs(filePath: string, source: ts.SourceFile): boolean {
-    if (/\.(mjs|[cm]?tsx?)$/.test(filePath)) return false;
+    if (/\.m[jt]s$/.test(filePath)) return false;
     if (/\.(cjs|json)$/.test(filePath)) return true;
-    return !ts.isExternalModule(source) && this.resolver.packageType(filePath) !== "module";
+    if (ts.isExternalModule(source) || this.resolver.packageType(filePath) === "module") return false;
+    return !/\.[cm]?tsx?$/.test(filePath) || needsWrapper(source);
   }
 
   private exportNames(filePath: string, seen = new Set<string>()): ReadonlySet<string> {
