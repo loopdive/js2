@@ -45,6 +45,10 @@ it.each([
   [{ status: "skipped", reason: "lane not selected <img src=x>" }, "Skipped"],
   [{ status: "compile-error", diagnostic: "exceeded the 120000ms budget" }, "Time limit reached"],
   [
+    { status: "compile-error", diagnostic: "standalone-dynamic codegen left the machine less than 512 MB of memory" },
+    "Memory limit reached",
+  ],
+  [
     { status: "skipped", reason: "It requires external runtime input. Static evaluation is disabled." },
     "Runtime input",
   ],
