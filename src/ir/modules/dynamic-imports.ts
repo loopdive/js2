@@ -340,12 +340,21 @@ export function namedModules(
       module === target || (anyType && moduleFile(module.fileName) === moduleFile(target!.fileName));
     if (target) for (const module of modules.filter(names)) addName(named, module, specifier.text);
   }
-  const directory = packageDirectory(source.fileName);
-  if (held.some((call) => isComputed(checker, call)))
-    for (const module of modules)
-      if (directory === "" || packageDirectory(module.fileName) === directory)
-        addName(named, module, spelledFrom(source, module));
+  for (const module of computedModules(checker, source, held, modules))
+    addName(named, module, spelledFrom(source, module));
   return named;
+}
+
+/** Those of `modules` that a computed specifier of `held`, the calls of `source`, may name: for a package, only its own. */
+export function computedModules(
+  checker: ts.TypeChecker,
+  source: ts.SourceFile,
+  held: readonly ImportCall[],
+  modules: readonly ts.SourceFile[],
+): readonly ts.SourceFile[] {
+  if (!held.some((call) => isComputed(checker, call))) return [];
+  const directory = packageDirectory(source.fileName);
+  return directory === "" ? modules : modules.filter(({ fileName }) => packageDirectory(fileName) === directory);
 }
 
 /**

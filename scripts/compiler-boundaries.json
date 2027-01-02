@@ -6984,6 +6984,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/type-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #11106 leaf of src/ir-option/javascript-program.ts (the files of a program that only its types need); it moves with it."
+    },
+    {
       "path": "src/ir-option/page-classes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

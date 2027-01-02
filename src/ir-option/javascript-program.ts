@@ -8,6 +8,7 @@ import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
+import { typeFiles } from "./type-files.js";
 import { withSourceEdits } from "./source-edit-texts.js";
 import { type EditedText, editText, type FileOrigin, type FileOrigins, type TextEdit } from "./edited-text.js";
 
@@ -43,6 +44,21 @@ function projectedNames(entry: string, keys: readonly string[], resolutions?: Pr
   const outputs = new Set(keys.map((name) => normalizeMultiFileName(javaScriptName(name))));
   return outputs.size === keys.length ? javaScriptName : undefined;
 }
+
+/** `resolutions` between the files that are loaded, each importer under its name in the JavaScript form. */
+const loadedEdges = (
+  resolutions: ProjectModuleResolutions,
+  isLoaded: (name: string) => boolean,
+  outputOf: (name: string) => string,
+): ProjectModuleResolutions =>
+  Object.fromEntries(
+    Object.entries(resolutions)
+      .filter(([importer]) => isLoaded(importer))
+      .map(([importer, imports]) => [
+        outputOf(importer),
+        Object.fromEntries(Object.entries(imports).filter(([, target]) => isLoaded(target))),
+      ]),
+  );
 
 /** Whether a declaration only says that something is there. */
 export const isAmbient = (declaration: ts.Declaration): boolean =>
@@ -118,7 +134,10 @@ export function javaScriptProgram(
   const origins = new Map<string, FileOrigin>();
   const output: Record<string, string> = {};
   const names = new Map(keys.map((name) => [normalizeMultiFileName(name), outputOf(name)]));
+  const onlyTypes = typeFiles(ast, { files, entry, resolutions });
+  const isLoaded = (name: string): boolean => !onlyTypes.has(normalizeMultiFileName(name));
   for (const [name, text] of Object.entries(files)) {
+    if (!isLoaded(name)) continue;
     const source = sources.get(normalizeMultiFileName(name));
     if (!source) {
       output[name] = text;
@@ -131,10 +150,7 @@ export function javaScriptProgram(
       origins.set(normalizeMultiFileName(outputName), { file: name, edited });
     }
   }
-  const edges =
-    resolutions && rename
-      ? Object.fromEntries(Object.entries(resolutions).map(([name, imports]) => [rename(name), imports]))
-      : resolutions;
+  const edges = resolutions && loadedEdges(resolutions, isLoaded, outputOf);
   return {
     files: output,
     entry: outputOf(entry),

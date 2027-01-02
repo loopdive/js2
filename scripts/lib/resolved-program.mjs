@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withThreadlessModule } from "../../src/compiler/worker-programs.ts";
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { ModuleResolver } from "../../src/index.ts";
 import { projectGraphRoot, projectGuestFiles } from "../../src/project-resolution.ts";
@@ -33,8 +34,9 @@ export async function resolvedProgram(root, path, exports, { privateFs = false, 
   const typed = typedEntryProgram(files[key], exports, key);
   // resolveCjsLoaderGraph turns JSON into lazy ES modules under their original file names.
   const jsonLoaders = Object.keys(files).filter((key) => key.endsWith(".json"));
+  const linked = { ...files, ...typed.files };
   const joined = await withNodeModules(
-    { files: { ...files, ...typed.files }, resolutions: projectResolutions },
+    { files: options.isForNode ? withThreadlessModule(linked) : linked, resolutions: projectResolutions },
     options,
   );
   return {

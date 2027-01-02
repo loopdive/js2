@@ -53,6 +53,29 @@ const refusedAt = (line: number, column: number): string =>
   `${UNSUPPORTED_PREFIX}${REASON} (test.js:${line}:${column})`;
 
 describe("#9021 — unsupported code throws when it is reached", () => {
+  // `code` ends before the constant is made, in a way that only the lowering sees.
+  it.each([
+    ["a refused statement", `const r = ${REFUSED}; const g = (x) => (k ? x : 1);`],
+    [
+      "a refused one in a case",
+      `switch (k) { case 1: out.f = (x) => g(x) + 1; const r = ${REFUSED}; const g = (x) => (k ? x : 1); }`,
+    ],
+    ["a folded return", 'if ("a" !== "b") return 1; const g = (x) => (k ? x : 1);'],
+    ["a break", "for (;;) { out.f = (x) => g(x) + 1; break; const g = (x) => (k ? x : 1); }"],
+  ])(
+    "(#11112) a function that calls a constant one behind %s meets an uninitialized name",
+    async (_, code) => {
+      const first = code.includes("out.f") ? "" : "function f(x) { return g(x) + 1; } out.f = f;";
+      const { printed } = await run(`const out = {};
+function outer(k) { ${first} ${code} }
+try { outer(1); } catch (e) { console.log(e.name); }
+try { out.f(1); } catch (e) { console.log(e.name); }`);
+      expect(printed.at(-1)).toBe("ReferenceError");
+      expect(printed).toHaveLength(code.includes(REFUSED) ? 2 : 1);
+    },
+    SLOW,
+  );
+
   it(
     "a refused statement: the function's other paths run, and the report names it",
     async () => {

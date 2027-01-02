@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watFunction, watFunctionNames } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -74,6 +74,29 @@ describe.each(["wasmgc", "linear"] as const)("#9364 every kind of target and cal
   );
 });
 
+it.each(["wasmgc", "linear"] as const)(
+  "keeps the original count and a separate rest range on %s",
+  async (backend) => {
+    const source = `
+      function nested(...a) { return a.length; }
+      function describe(...a) { return [a.length, String(a[0]), a[1]].join(":"); }
+      function forward(a, b = nested(7, 8), ...r) {
+        return [b, arguments.length, describe.apply(null, r)].join("/");
+      }
+      function withObject(a, b, ...r) {
+        const original = arguments;
+        const copy = describe.apply(null, r);
+        r[0] = 99;
+        return [original.length, original[2], copy].join("/");
+      }
+      var out = [forward(), forward(1), forward(1, 2), forward(1, undefined, undefined),
+        forward(1, undefined, 3, 4), withObject(1, 2, 3, 4)].join("|");
+    `;
+    await agreesWithNode(source, true, { ...runnerOptions(), ...laneOptions(backend) });
+  },
+  SLOW,
+);
+
 it(
   "forwards a single arguments or rest list outside loops",
   async () => {
@@ -82,11 +105,26 @@ it(
     const names = watFunctionNames(result.wat!);
     const callsOf = (name: string) => {
       const body = watFunction(result.wat!, names.find((candidate) => new RegExp(`\\b${name}\\b`).test(candidate))!);
-      return [...body.matchAll(/\bcall (\d+)/g)].map((call) => names[Number(call[1])]!);
+      return watCallTargets(result.wat!, body);
     };
     expect(callsOf("forward")).toContain("__builtin_apply_arguments");
     for (const f of ["restAll", "restSome"]) expect(callsOf(f), f).toContain("__builtin_apply_arguments");
     for (const f of ["restLoop", "restTwice"]) expect(callsOf(f), f).not.toContain("__builtin_apply_arguments");
+    // A private rest range has one slot. Sharing with arguments keeps both slots of defaults.
+    for (const [fn, size] of [
+      ["restSome", 1],
+      ["defaults", 2],
+    ] as const) {
+      const calls = callsOf(fn);
+      expect(
+        calls.filter((name) => name.startsWith("__closure_vector_")),
+        fn,
+      ).toEqual([`__closure_vector_${size}`]);
+      expect(
+        calls.filter((name) => name === "__builtin_arguments"),
+        fn,
+      ).toHaveLength(1);
+    }
     expect(callsOf("looped")).not.toContain("__builtin_apply_arguments");
   },
   SLOW,

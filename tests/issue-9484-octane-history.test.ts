@@ -68,3 +68,18 @@ it("leaves out a run in which no program ran, and starts a trend where a program
   expect(last.history.map(({ generatedAt }: { generatedAt: string }) => generatedAt)).toEqual([splay.generatedAt]);
   expect(octane([last])[0].programs[0].lanes[0].trend).toHaveLength(1);
 });
+
+it("#11103 names the builds that LLVM did not optimize", () => {
+  const run = report(13, 2);
+  for (const row of run.rows)
+    if (row.bench === "splay" && row.lane === "native") Object.assign(row, { optimizer: "llvm" });
+  const ran = {
+    ...run,
+    rows: run.rows.map((row) => (row.bench === "splay" ? { ...row, minUsPerRun: 1, coldUs: 1 } : row)),
+  };
+  const [{ programs }] = octane([publishedOctane(ran, { programs: [] })]);
+  const notes = Object.fromEntries(programs.map(({ name, note }: { name: string; note?: string }) => [name, note]));
+  expect(notes.Splay).toBe("Not optimized by LLVM: Linear memory");
+  expect(notes.Richards).toBe("Not optimized by LLVM: Linear memory, Native");
+  expect(notes.Mandreel).toBeUndefined();
+});
