@@ -2,11 +2,12 @@
 //
 // Lists every package of the sample-call set (benchmarks/results/npm-sample-calls.json,
 // written by scripts/npm-corpus/run.mts): how many calls returned what Node
-// returns, and the first error otherwise. These are a few calls per package,
+// returns, and behind the result the first error otherwise. These are a few calls per package,
 // not the package's own tests, so the list stays apart from <npm-compat-chart>.
 // Packages that others bring along (`parents-src`) follow the ones installed for themselves.
 
 import { element } from "./benchmark-bar.js";
+import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
 import { loadOptional, npmAddress, packageNote } from "./npm-compat-data.js";
 
@@ -20,6 +21,7 @@ const OUTCOMES = [
 const STYLE = `
   :host { display: block; }
   ${CHOICE_STYLE}
+  ${PROBLEM_STYLE}
   .choice { margin-bottom: 36px; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
@@ -28,20 +30,25 @@ const STYLE = `
     padding: 0 32px 10px 0; border: 0; white-space: nowrap;
     font: 500 11px var(--mono, monospace); letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-soft);
   }
-  td:not(:last-child) { white-space: nowrap; }
-  td:last-child { min-width: 260px; padding-right: 0; overflow-wrap: anywhere; }
+  td:not(.outcome) { white-space: nowrap; }
+  .outcome { width: 100%; }
   a { color: inherit; text-decoration: none; }
   a:hover { text-decoration: underline; }
   .version, .source, .message { color: var(--fg-faint); font-size: 13px; line-height: 1.45; }
   .version { display: block; }
   .calls { font-variant-numeric: tabular-nums; }
-  .error { font-family: var(--mono, monospace); font-size: 13px; color: var(--fg-faint); }
   npm-package-links { display: flex; gap: 16px; font-size: 13px; color: var(--fg-faint); }
   npm-package-links a { text-decoration: underline; text-underline-offset: 3px; }
   .good { color: #87ddc0; }
   .warn { color: #e3b341; }
   .bad { color: #ffae91; }
   .source { margin-top: 20px; }
+  @media (max-width: 640px) {
+    th, td { padding-right: 16px; }
+    td:not(.calls) { white-space: normal; overflow-wrap: anywhere; }
+    npm-package-links { flex-direction: column; gap: 2px; }
+    .failure pre { min-width: 0; }
+  }
 `;
 
 const packageRow = (pkg, parent) => {
@@ -56,9 +63,8 @@ const packageRow = (pkg, parent) => {
     "tr",
     "",
     element("td", "", link, element("span", "version", packageNote(pkg, parent)), sources),
-    element("td", outcome.tone, outcome.label),
     element("td", "calls", `${pkg.matched} of ${pkg.total}`),
-    element("td", "error", pkg.error ?? ""),
+    element("td", `outcome ${outcome.tone}`, problemNote({ problem: outcome.label, error: pkg.error })),
   );
   row.dataset.outcome = pkg.outcome;
   return row;
@@ -92,11 +98,7 @@ class NpmSampleCalls extends HTMLElement {
           rank(left) - rank(right) || helper(left) - helper(right) || left.name.localeCompare(right.name),
       )
       .map((pkg) => packageRow(pkg, parents[pkg.name]));
-    const head = element(
-      "tr",
-      "",
-      ...["Package", "Result", "Calls", "First error"].map((name) => element("th", "", name)),
-    );
+    const head = element("tr", "", ...["Package", "Calls", "Result"].map((name) => element("th", "", name)));
     const table = element("table", "", element("thead", "", head), element("tbody", "", ...rows));
     const source = `Measured ${generatedAt.slice(0, 10)} at commit ${commit.slice(0, 9)} against Node ${node}.`;
     return [this._filters(rows), element("div", "scroll", table), element("p", "source", source)];
