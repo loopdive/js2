@@ -352,6 +352,8 @@ export function npmPerfRows(packages) {
         harnessPlacement: lane.placement,
         inputMode: lane.inputMode,
         ...(lane.compilerPath ? { compilerPath: lane.compilerPath } : {}),
+        measuredAt: pkg.measuredAt,
+        environment: pkg.environment,
       });
     }
   }

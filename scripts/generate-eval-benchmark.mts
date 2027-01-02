@@ -7,7 +7,6 @@
  * `compile()`.
  */
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { cpus } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 
@@ -19,6 +18,7 @@ import { sideModuleSource, startWithSideModules } from "../benchmarks/side-modul
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compile, type CompileOptions } from "../src/index.js";
 import { EMBEDDER_CLOCK } from "../src/shared/contracts/host-time.js";
+import { measurementEnvironment } from "./lib/measurement-environment.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const OUTPUT = join(ROOT, "website/public/benchmarks/results/runtime-eval.json");
@@ -164,8 +164,12 @@ try {
   // The same JavaScript as for QuickJS: V8 runs the text by `eval` in both.
   const { coldJsUs, jsUs } = programs.at(-1)!;
   programs.push({ id: "side-module", source: SIDE_MODULE_SOURCE, coldJsUs, jsUs, lanes: sideModules });
-  const environment = { node: process.version, v8: process.versions.v8, cpu: cpus()[0]?.model, cpus: cpus().length };
-  const document = { generatedAt: new Date().toISOString(), environment, turns: TURNS, programs };
+  const document = {
+    generatedAt: new Date().toISOString(),
+    environment: measurementEnvironment(),
+    turns: TURNS,
+    programs,
+  };
   writeFileSync(OUTPUT, `${JSON.stringify(document, null, 2)}\n`);
   for (const { id, coldJsUs, jsUs, lanes } of programs) console.log(id, { coldJsUs, jsUs }, lanes);
 } finally {

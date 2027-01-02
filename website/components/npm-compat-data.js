@@ -25,12 +25,12 @@ export const isOlder = ({ refresh }) => refresh?.status === "stale";
 
 /** Known classes of failure. Compiler internals, paths and raw process logs stay out of the page. */
 const FAILURES = [
-  [/out of memory|heap limit|allocation failed/i, "Memory limit reached"],
+  [/out of memory|heap limit|allocation failed|less than \d+ MB of memory/i, "Memory limit reached"],
   [/maximum call stack|stack overflow/i, "Stack limit reached"],
   [/timed? out|timeout|exceeded .*budget|compile-budget/i, "Time limit reached"],
   [/no Prepared home/, "Unresolved dynamic import"],
   [/computed_name|no exact AST-site plan/, "Unresolved module request"],
-  [/dynamic code/, "Unsupported dynamic code"],
+  [/\bdynamic code\b/, "Unsupported dynamic code"],
   [/not in scope/, "Unresolved identifier"],
   [/runtimeerror|trapped/i, "Runtime error"],
 ];
@@ -71,13 +71,19 @@ const pair = (compiledUs, nodeUs) =>
     ? { compiledUs, nodeUs }
     : null;
 
-/** The speeds of a lane relative to Node, with the times behind them. */
+/** The speeds of a lane relative to V8, with the times behind them. */
 function speeds(lane) {
   const warm = warmSpeed(lane);
   if (warm === null) return { warm, cold: null, problem: laneProblem(lane) };
   const coldTimes = lane.coldDiagnostic ? null : pair(lane.coldWasmUs, lane.coldNodeUs);
   const times = { warm: pair(lane.wasmUs, lane.nodeUs), cold: coldTimes };
-  return { warm, cold: coldTimes && relative(coldTimes.nodeUs, coldTimes.compiledUs), times };
+  return {
+    warm,
+    cold: coldTimes && relative(coldTimes.nodeUs, coldTimes.compiledUs),
+    first: coldTimes && relative(times.warm?.nodeUs, coldTimes.compiledUs),
+    baselineCold: coldTimes && relative(times.warm?.nodeUs, coldTimes.nodeUs),
+    times,
+  };
 }
 
 /**

@@ -29,6 +29,7 @@ import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { measurementEnvironment } from "../../scripts/lib/measurement-environment.mjs";
 import { COLD_ROUNDS, measureColdFiles } from "../cold/measure.mjs";
 import { READY_MARKER, ROW_MARKER, SAMPLES } from "./common.mjs";
 import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
@@ -136,10 +137,8 @@ async function addColdTimes(bench, nodeRow, row) {
 
 function machineInfo() {
   return {
-    cpu: os.cpus()[0]?.model ?? "unknown",
-    cores: os.cpus().length,
+    ...measurementEnvironment(),
     memMB: Math.round(os.totalmem() / 2 ** 20),
-    node: process.version,
     platform: `${process.platform}-${process.arch}`,
     uptimeSec: Math.round(os.uptime()),
     loadavg: os.loadavg().map((l) => Number(l.toFixed(2))),

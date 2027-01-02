@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9457, #9481) Cold is blue and warm is red in every chart, no bar is cut off, and the site has every file they load.
+// (#9457, #9481) (#11024) One bar per program, cold in blue and on to warm in red. No bar is cut off, and the site has every file they load.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
-import { barLength, speedBar, SPEED_TINTS } from "../website/components/benchmark-bar.js";
+import { barPosition, speedBar, speedRange, SPEED_TINTS } from "../website/components/benchmark-bar.js";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
 const CHARTS = ["benchmark-speeds.js", "benchmark-table.js", "npm-compat-chart.js"];
@@ -32,20 +32,57 @@ describe("cold and warm bars", () => {
     expect(Object.values(SPEED_TINTS).map(({ fill }) => strongest(fill))).toEqual(["blue", "red"]);
   });
 
-  it("makes a faster program's bar longer, up to 64 times the speed of V8", () => {
-    const lengths = [0, 0.5, 1, 2, 2.5, 4, 16, 64].map(barLength);
-    expect(lengths).toEqual([...new Set(lengths)].sort((left, right) => left - right));
-    expect(lengths[1]).toBeCloseTo(lengths[2] / 2);
-    expect(lengths.at(-1)).toBeCloseTo(1);
-    expect(barLength(1000)).toBe(1);
+  const lane = { cold: 0.5, warm: 2, first: 0.05, baselineCold: 0.1 };
+  const bar = (shown: { cold: number | null; warm: number; first: number | null; baselineCold: number | null }) => {
+    vi.stubGlobal("document", new JSDOM().window.document);
+    const drawn = speedBar(shown, { ...speedRange([]), from: -2, to: 2 });
+    const [cold, warm, track] = drawn.children;
+    vi.unstubAllGlobals();
+    const parts = [...track.children].map(({ className, style }) => [
+      className,
+      ...[style.left, style.width].filter(Boolean).map((length) => Math.round(parseFloat(length))),
+    ]);
+    return {
+      figures: [cold, warm].map(({ textContent }) => textContent),
+      parts,
+      label: drawn.ariaLabel ?? drawn.title,
+    };
+  };
+
+  it("draws a program blue up to its first run and red on to its warm speed, with V8's two speeds as marks", () => {
+    // Cold: half of V8's first run, which is a tenth of V8's warm speed.
+    expect(bar(lane)).toEqual({
+      figures: ["0.50×", "2.00×"],
+      label: "cold 0.50× of V8, warm 2.00× of V8, V8 itself cold 0.10× of warm",
+      parts: [
+        ["fill cold", 0, 17],
+        ["fill warm", 17, 40],
+        ["mark cold", 25],
+        ["mark warm", 50],
+      ],
+    });
   });
 
-  it.each([0.57, null])("puts the figure before its bar, for a speed of %s (#10130)", (speed) => {
-    vi.stubGlobal("document", new JSDOM().window.document);
-    const [figure, track] = speedBar("cold", speed).children;
-    vi.unstubAllGlobals();
-    expect(figure.textContent).toBe(speed === null ? "–" : "0.57×");
-    expect(track.className).toBe("track cold");
+  it("shows a warm speed below the first run as a line inside the blue", () => {
+    const { parts } = bar({ ...lane, first: 10 });
+    expect(parts.slice(0, 2)).toEqual([
+      ["fill cold", 0, 75],
+      ["fill warm", 58, 0],
+    ]);
+  });
+
+  it("draws only the warm speed of a program whose first run was not measured", () => {
+    const { figures, parts } = bar({ ...lane, cold: null, first: null });
+    expect(figures).toEqual(["–", "2.00×"]);
+    expect(parts[0]).toEqual(["fill warm", 0, 58]);
+  });
+
+  it("has a scale that cuts no speed off", () => {
+    const range = speedRange([lane, { first: 1e-6, warm: 300, baselineCold: 1e-3 }, { first: null, warm: null }]);
+    for (const speed of [1e-6, 0.05, 1, 300]) {
+      expect(barPosition(speed, range)).toBeGreaterThan(0);
+      expect(barPosition(speed, range)).toBeLessThan(1);
+    }
   });
 
   it.each(CHARTS)("%s draws the shared bar, and the site build copies all it needs", (chart) => {

@@ -93,7 +93,7 @@ export function renderApplications(data) {
     [
       data.verify
         ? "Output checks only"
-        : "Warm time per operation, median and interquartile range across five processes",
+        : "Warm time per operation, lower is better, median and interquartile range across five processes",
       "Node.js " + data.node,
       data.at.slice(0, 10) + " UTC",
     ].join(" · "),

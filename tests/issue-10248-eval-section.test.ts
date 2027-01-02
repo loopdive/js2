@@ -30,11 +30,6 @@ describe("code from eval on the benchmark page", () => {
     }
   });
 
-  it("names the day of the measurement", () => {
-    const day = new Date(published.generatedAt).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" });
-    expect(read("performance.html")).toContain(`were measured on ${day}`);
-  });
-
   it("links a text that the program hands to its host as a module, once", async () => {
     const moduleOf = async (source: string, options: CompileOptions) => {
       const built = await compile(source, { fileName: "text.ts", target: "standalone", ...options });

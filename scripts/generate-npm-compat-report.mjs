@@ -112,6 +112,7 @@ import {
 } from "./lib/npm-compat-perf.mjs";
 import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
 import { compileInOwnProcess } from "./lib/npm-compat-codegen.mjs";
+import { measurementEnvironment } from "./lib/measurement-environment.mjs";
 import { trainingSeed } from "./lib/npm-compat-training.mjs";
 import { measureNativePackage } from "./lib/npm-compat-native.mjs";
 import {
@@ -1021,8 +1022,8 @@ async function buildPackageEntry({
 // assembled) and is still what the promotion freshness compare comes down to.
 class MeasuredPackageList extends Array {
   push(...rows) {
-    const measuredAt = new Date().toISOString();
-    return super.push(...rows.map((row) => (row?.measuredAt ? row : { ...row, measuredAt })));
+    const measured = { measuredAt: new Date().toISOString(), environment: measurementEnvironment() };
+    return super.push(...rows.map((row) => (row?.measuredAt ? row : { ...row, ...measured })));
   }
 }
 

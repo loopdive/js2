@@ -188,13 +188,13 @@ function times({ times: measured, problem, build }) {
   if (!measured) return before + problem;
   const texts = ["warm", "cold"]
     .filter((kind) => measured[kind])
-    .map((kind) => `${kind} ${microseconds(measured[kind].compiledUs)}, Node ${microseconds(measured[kind].nodeUs)}`);
+    .map((kind) => `${kind} ${microseconds(measured[kind].compiledUs)}, V8 ${microseconds(measured[kind].nodeUs)}`);
   return before + texts.join(" · ");
 }
 
 /** With an input that is known at compile time, the optimizer can compute part of the answer. */
 function fixedInputRow({ warm, problem }) {
-  return warm === null ? problem : `${warm.toFixed(2)}× of Node's speed, WasmGC`;
+  return warm === null ? problem : `${warm.toFixed(2)}× of V8's speed, higher is better, WasmGC`;
 }
 
 // An issue here is a file of this project (plan/issues), shown by the dashboard. Its number can be another pull request's
@@ -237,7 +237,8 @@ function resultRows(program) {
     [`Failed test, ${WASMGC}`]: firstFailedTest(pkg),
     "Package entry": entryRow(pkg),
     "Measured call": pkg.perf?.sampleOp,
-    Times: pkg.perf && element("span", "lines", ...lanes.map((lane) => element("span", "", times(lane)))),
+    "Times, lower is better":
+      pkg.perf && element("span", "lines", ...lanes.map((lane) => element("span", "", times(lane)))),
     "Input known to the compiler": fixedInput && fixedInputRow(fixedInput),
   };
 }

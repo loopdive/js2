@@ -1,4 +1,4 @@
-import { choice, duration, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
+import { choice, cost, duration, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
 import { element, kilobytes } from "../../shared/element.js";
 import { askWorker } from "../../shared/measure.js";
 
@@ -24,7 +24,7 @@ function figuresOf({ id, engine, measures, gzipBytes }, node, measured) {
     { build: "node", title: node, about: "the file above" },
     { build: "js2", title: "js2", about: engine },
   ];
-  const { node: content, cells } = table("Run by", [{ title: "Size, compressed" }, ...measures], rows);
+  const { node: content, cells } = table("Run by", [{ title: "Size, compressed" }, ...measures].map(cost), rows);
   const times = measured.times[id];
   rows.forEach(({ build }, row) => {
     cells[row][0].textContent = kilobytes(gzipBytes[build]);
