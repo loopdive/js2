@@ -37,8 +37,8 @@ import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORKERS = {
   node: { script: "worker-node.mjs", nodeArgs: [] },
-  ir: { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=8192", "--import", "tsx"] },
-  "ir-linear": { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=8192", "--import", "tsx"] },
+  ir: { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=12288", "--import", "tsx"] },
+  "ir-linear": { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=12288", "--import", "tsx"] },
   native: { script: "worker-native.mjs", nodeArgs: ["--import", "tsx"] },
   porffor: { script: "worker-porffor.mjs", nodeArgs: [] },
 };

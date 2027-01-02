@@ -75,7 +75,7 @@ jobs:
     needs: source
     if: ${{ !inputs.reuse_octane }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     continue-on-error: true
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}

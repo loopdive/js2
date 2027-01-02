@@ -32,6 +32,7 @@ them where the ways join. That is slots times branches, for an answer that many 
   `MAX_GROWN_CALLER_INSTRS` instructions. A caller beyond that takes in only what the floor for tiny callers allows.
 - `src/ir/analysis/slot-state.ts`: the state of all slots at one place. Copies share the parts that none of them has
   written, and a join looks only at parts that differ. `slot-ssa.ts` keeps its walk and its rules for definitions.
+- `benchmarks/octane/run.mjs` and `benchmark-refresh.yml`: time and memory for such a compile.
 - `listUnder` (#11084) takes the place of 28 hand-written copies of itself under `src/ir/`. The copies in `async`,
   `eval`, `modules` and `realm` stay for a change there.
 - Acceptance: the other Octane programs compile to the same bytes, the layer gets no larger, no name or shape of a
@@ -39,9 +40,13 @@ them where the ways join. That is slots times branches, for an answer that many 
 
 ## Result
 
-Mandreel's compile ends: after 30 minutes beside other builds, 39 of processor time, with up to 9.5 GB. Before it was in
-the optimizer at that time. What is left is spread over all passes. The refresh on GitHub stops a program after 10
-minutes and 8 GB, so its row needs larger limits there as well.
+Mandreel's compile ends and the program runs: 30 minutes to compile beside other builds, 39 of processor time, with up
+to 9.5 GB. Before it was in the optimizer at that time. One run takes 2.2 s (WasmGC, score 753). What is left is spread
+over all passes.
+
+Binaryen does not finish its `-O3` of that module within its 10 minutes, mostly in `ssa-nomerge` and `merge-locals` on
+the one large function, so the module ships without it. The refresh on GitHub stopped a program after 10 minutes and
+8 GB. It now gives an hour and 12 GB, and the job four hours in place of two.
 
 Richards, Box2D, EarleyBoyer, Crypto, RegExp and zlib compile to the same bytes as on main.
 
