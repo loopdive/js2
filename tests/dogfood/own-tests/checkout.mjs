@@ -125,6 +125,13 @@ function addPublishedFiles(from, to) {
   }
 }
 
+/** Links a package into a folder of packages that does not have it. */
+function linkPackage(source, target) {
+  if (existsSync(target)) return;
+  mkdirSync(dirname(target), { recursive: true });
+  symlinkSync(source, target, "dir");
+}
+
 /** Gives the repository the versions that the published package depends on, where the tests' own may have others. */
 function linkDependencies(from, to) {
   const { dependencies, optionalDependencies, peerDependencies } = JSON.parse(
@@ -134,10 +141,21 @@ function linkDependencies(from, to) {
     const target = join(to, "node_modules", name);
     const places = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
     const source = places.map((place) => join(place, name)).find((path) => existsSync(path));
-    if (!source || existsSync(target)) continue;
-    mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target, "dir");
+    if (source) linkPackage(source, target);
   }
+}
+
+/**
+ * By the package's name the tests' own dependencies mean the repository, where they extend the package, as `ajv-formats`
+ * does for `ajv`. Installed beside the tests of all packages they would find another copy of it.
+ */
+export function linkRepository(name, dependencies, base) {
+  linkPackage(base, join(base, "node_modules", name));
+  const { packages } = JSON.parse(readFileSync(join(dependencies, "package-lock.json"), "utf8"));
+  const helpers = Object.keys(packages).filter((place) => packages[place].peerDependencies?.[name]);
+  // One inside another package comes with that package.
+  for (const place of new Set(helpers.map((helper) => helper.split("/node_modules/")[0])))
+    cpSync(join(dependencies, place), join(base, place), { recursive: true });
 }
 
 /** Larger ones are data that no test reads as a file. */
@@ -242,6 +260,7 @@ export async function setupOwnTests(name, pin) {
 
   const base = join(root, pin.directory ?? "");
   addPublishedFiles(release.root, base);
+  linkRepository(name, dependencies, base);
   linkDependencies(release.root, base);
   // The repository's own script that writes test files.
   if (pin.prepare) execFileSync(process.execPath, [pin.prepare], { cwd: root, stdio: "pipe" });
