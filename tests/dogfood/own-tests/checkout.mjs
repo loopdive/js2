@@ -113,23 +113,16 @@ function addPublishedFiles(from, to) {
 const MOST_BYTES = 1 << 18;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-/** The folder that holds the package and its tests. */
-const commonFolder = (directory, testFiles) => {
-  const parts = directory.split("/").filter(Boolean);
-  while (parts.length > 0 && !testFiles.every((file) => file.startsWith(`${parts.join("/")}/`))) parts.pop();
-  return parts.join("/");
-};
-
 /**
- * The text files and links of a directory, by the paths that a program has whose root directory is `root`.
+ * The text files and links of a repository, by the paths that a program has whose root directory is `root`.
  * @param isBuilt whether the release's build wrote a file: tests import such files, and do not read them
  */
-function filesIn(root, directory, isBuilt, found = { texts: {}, links: [] }) {
+function filesIn(root, isBuilt, directory = "", found = { texts: {}, links: [] }) {
   for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
     if (["node_modules", ".git", ".own-tests"].includes(entry.name) || entry.name.startsWith("own-tests-")) continue;
     const path = join(directory, entry.name);
     const inProgram = `/${path.replaceAll("\\", "/")}`;
-    if (entry.isDirectory()) filesIn(root, path, isBuilt, found);
+    if (entry.isDirectory()) filesIn(root, isBuilt, path, found);
     if (entry.isSymbolicLink()) found.links.push([readlinkSync(join(root, path)), inProgram]);
     if (!entry.isFile() || isBuilt(path) || statSync(join(root, path)).size > MOST_BYTES) continue;
     try {
@@ -254,9 +247,8 @@ export function setupOwnTests(name, pin) {
   }
   const privateFiles = join(frameworks, "files.json");
   const inRepository = new Set(files);
-  const directory = pin.directory ?? "";
-  const isBuilt = (path) => !inRepository.has(path) && existsSync(join(release.root, relative(directory, path)));
-  const { texts, links } = filesIn(root, commonFolder(directory, testFiles), isBuilt);
+  const isBuilt = (path) => !inRepository.has(path) && existsSync(join(release.root, relative(base, join(root, path))));
+  const { texts, links } = filesIn(root, isBuilt);
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
   return { root, version: release.version, testFiles, deferred, privateFiles };

@@ -6,7 +6,7 @@
 //   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--json]
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
@@ -130,16 +130,25 @@ function failureOf({ compile, wasm }) {
   return resultOfFile(wasm, CANARY).statuses[0] === false ? undefined : "a test that has to fail did not fail";
 }
 
+/** The two programs that may run in place of one that gave no result: the files it names and the others, or halves. */
+function splitFiles(files, named = []) {
+  const rest = files.filter((file) => !named.includes(file));
+  if (rest.length > 0 && rest.length < files.length) return [named, rest];
+  const middle = Math.ceil(files.length / 2);
+  return [files.slice(0, middle), files.slice(middle)];
+}
+
 /**
- * Runs the files as one program in the lane \`run\`. Where that gives no result, each half runs on its own, so a file
+ * Runs the files as one program in the lane \`run\`. Where that gives no result, each part runs on its own, so a file
  * that stops a whole program costs only itself.
  */
-async function runInHalves(files, run) {
+async function runInParts(files, run) {
   const isLate = performance.now() > TOTAL_LIMIT_MS;
   const outcome = isLate ? OUT_OF_TIME : await run(files);
   if (!outcome.failure || isLate || files.length === 1) return files.map((file) => ({ file, outcome }));
-  const middle = Math.ceil(files.length / 2);
-  return [...(await runInHalves(files.slice(0, middle), run)), ...(await runInHalves(files.slice(middle), run))];
+  const outcomes = [];
+  for (const part of splitFiles(files, outcome.named)) outcomes.push(...(await runInParts(part, run)));
+  return outcomes;
 }
 
 /**
@@ -183,7 +192,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
       first,
     });
   const inNode = nodeLane((files) => runInNode(program("node", files, REGISTRY_IN_NODE_SOURCE)));
-  const native = await runInHalves(selected, async (files) => {
+  const native = await runInParts(selected, async (files) => {
     const outcome = await inNode(files);
     if (outcome.failure) log(`Node, ${namesOf(files)}: ${outcome.failure.slice(0, 400)}`);
     return outcome;
@@ -206,7 +215,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
   // What Node could run together, js2 does too.
   for (const group of Map.groupBy(measured, ({ outcome }) => outcome).values())
     compiled.push(
-      ...(await runInHalves(
+      ...(await runInParts(
         group.map(({ file }) => file),
         async (files) => {
           const links = existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "";
@@ -220,7 +229,9 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
           });
           const failure = failureOf(result);
           log(`js2, ${namesOf(files)}, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
-          return { result, failure };
+          const isIn = ({ file }, test) => file !== undefined && resolve(root, file) === join(root, test);
+          const errors = (result.compile?.errors ?? []).filter(({ severity }) => severity === "error");
+          return { result, failure, named: files.filter((test) => errors.some((error) => isIn(error, test))) };
         },
       )),
     );

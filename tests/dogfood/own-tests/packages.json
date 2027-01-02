@@ -362,6 +362,7 @@
     "tests": "^packages/zod/src/.*\\.test\\.ts$",
     "framework": "vitest",
     "directory": "packages/zod",
+    "folders": ["packages/zod"],
     "deferred": {
       "redos\\.test\\.ts$": "runs the program recheck",
       "language-server\\.test\\.ts$": "runs the TypeScript compiler",
