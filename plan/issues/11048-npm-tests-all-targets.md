@@ -29,16 +29,38 @@ Thomas, 2027-01-01, on the npm page: "The page should not be limited to one targ
   (`own-tests/executable.c`) and without clang's optimizer. That takes seconds: nothing is compiled by js2 again. The program
   runs the tests through the same boundary and begins again behind a test that ends it.
 - A native program has no host that wakes it. `executable-worker.mjs` turns that import into a variable of the module,
-  which `main` reads each time the module returns. No compiler file changes.
-- `run.mjs --all-targets` runs all three. The same tests count on each: those that pass in Node.
+  which `main` reads each time the module returns. Its clocks jump to the next timer, as in the lanes of the modules. An
+  exception that nothing catches fails the test that runs, as there. No compiler file changes.
+- `run.mjs --all-targets` runs all three. The same tests count on each: those that pass in Node. Each target halves a program that
+  gives no result on its own, so a file that stops a native program does not cost the others their result.
 - On the npm page's data `tests` stays WasmGC. `tests.targets.linear` and `tests.targets.native` have `passed`, `total`
-  and `kind`, as agreed with the session that owns the page.
+  and `kind`, as agreed with the session that owns the page. They also have `executed`, and `reason` where a program gave no
+  result. Such tests count as not passed, as on WasmGC.
 
 Reused: the registry, the boundary and its runner, `buildExecutable`, `summarizeUpstreamRuns`.
 
-Limits: timers of native programs take their real time, in the modules the clock jumps. Linear memory and native together get 90
-minutes for a package, after the 150 minutes of WasmGC.
+Limits:
+
+- A native program has none of Node's web globals (such as `URL` or `crypto`). A package whose tests need them gives no result
+  there, with the reason in the data.
+- A test that ends a native program costs the tests behind it what earlier tests had prepared, because they run in a new one.
+- Linear memory and native together get 90 minutes for a package once WasmGC is done. What is left then counts as not passed.
 
 ## Result
 
-Being measured.
+Original tests that pass, 2027-01-02, in a cloud container with three packages at a time:
+
+| Package              |     WasmGC | Linear memory |     Native |
+| -------------------- | ---------: | ------------: | ---------: |
+| ansi-regex           | 542 of 543 |    542 of 543 | 542 of 543 |
+| mime-types           |   47 of 47 |      47 of 47 |   47 of 47 |
+| glob-parent          |   19 of 19 |      19 of 19 |   19 of 19 |
+| json-schema-traverse |   10 of 10 |      10 of 10 |   10 of 10 |
+| safe-buffer          |     7 of 7 |        7 of 7 |     7 of 7 |
+| escape-string-regexp |     3 of 3 |        3 of 3 |     3 of 3 |
+
+Compiling one of these takes js2 two to four minutes for WasmGC and as long again for linear memory. Larger packages are not
+measured on the two new targets yet; CI does that with its next run of the npm page.
+
+Review by an agent with fresh context: nine findings, all fixed or stated as limits above. The main ones were about native runs: one
+file could cost the others their result, and a time limit or an uncaught exception lost results.

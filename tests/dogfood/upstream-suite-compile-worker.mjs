@@ -113,8 +113,8 @@ async function main() {
       // instead of inside WebAssembly.start, so a throw there is reported as a
       // module-init failure rather than an instantiation failure.
       deferTopLevelInit: true,
-      // (#7013, #8057) The standalone lane is the only lane: same module, an
-      // empty import object, and the numeric test boundary.
+      // (#7013, #8057) No JavaScript host: an empty import object and the
+      // numeric test boundary, on either memory.
       ...STANDALONE_COMPILE_OVERRIDES,
       target,
     };

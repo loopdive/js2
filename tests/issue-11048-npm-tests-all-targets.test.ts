@@ -16,13 +16,15 @@ const root = mkdtempSync(join(tmpdir(), "own-tests-targets-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const TESTS = `
-const names = ["passes", "fails", "waits", "never settles", "throws in a timer", "runs after that \\u2603"];
+const names = ["passes", "fails", "waits", "never settles", "throws in a timer", "recurses without end", "runs after that \\u2603"];
 const errors: string[] = [];
+function deep(n: number): number { return n < 0 ? 0 : deep(n + 1) + 1; }
 function run(index: number): any {
   if (index === 1) { errors[1] = "1 is not 2"; return 0; }
-  if (index === 2) return new Promise((resolve) => setTimeout(() => resolve(1), 20));
+  if (index === 2) return new Promise((resolve) => setTimeout(() => resolve(1), 30_000));
   if (index === 3) return new Promise(() => {});
   if (index === 4) return new Promise(() => setTimeout(() => { throw new Error("late"); }, 5));
+  if (index === 5) return deep(index) > 0 ? 0 : 1;
   return 1;
 }
 `;
@@ -48,12 +50,20 @@ describe("the npm packages' own tests on linear memory and as an executable", ()
     const module = await runStandaloneUpstreamTests(program);
     const executable = await runAsExecutable(binary);
 
-    const names = ["passes", "fails", "waits", "never settles", "throws in a timer", "runs after that \u2603"];
+    const names = [
+      "passes",
+      "fails",
+      "waits",
+      "never settles",
+      "throws in a timer",
+      "recurses without end",
+      "runs after that \u2603",
+    ];
     for (const run of [module, executable]) {
       expect(run.fatal).toBeUndefined();
       expect(run.count).toBe(names.length);
       expect(run.names).toEqual(names);
-      expect(run.statuses).toEqual([true, false, true, false, false, true]);
+      expect(run.statuses).toEqual([true, false, true, false, false, false, true]);
       expect(run.errors[1]).toBe("1 is not 2");
     }
     expect(executable.errors[4]).toContain("uncaught exception");

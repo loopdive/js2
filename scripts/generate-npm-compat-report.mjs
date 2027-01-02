@@ -1631,7 +1631,7 @@ for (const name of popularNames) {
   const withoutOwn = own ? { ...samples, ownTests: { status: "no-result", reason } } : samples;
   const { kind } = evidence?.tests ?? {};
   const targets = Object.fromEntries(
-    Object.entries(own?.targets ?? {}).map(([target, { passed, total }]) => [target, { kind, passed, total }]),
+    Object.entries(own?.targets ?? {}).map(([target, { tests: _, ...score }]) => [target, { kind, ...score }]),
   );
   const tests = evidence ? { ...evidence.tests, targets, packageApiWorkload: samples } : withoutOwn;
   packages.push(await buildPackageEntry({ ...identity, report, perf, tests, playground: evidence?.playground }));
