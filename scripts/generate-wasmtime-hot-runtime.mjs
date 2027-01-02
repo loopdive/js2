@@ -102,8 +102,9 @@ import {
   typedEntryProgram,
 } from "./compiler-bundle.mjs";
 import { medianRun } from "../benchmarks/cold/measure.mjs";
+import { sourceBytes } from "../benchmarks/cold/script.mjs";
 import { LANDING_BENCHMARK_PROGRAMS } from "./lib/landing-benchmark-corpus.mjs";
-import { buildLandingModuleSizeRows, minifiedJavaScriptByteLength } from "./lib/landing-module-size.mjs";
+import { buildLandingModuleSizeRows } from "./lib/landing-module-size.mjs";
 import {
   landingAuxiliaryRuntimeSource,
   landingNodeVmFreshCompileSample,
@@ -481,14 +482,13 @@ function buildRow({
   return row;
 }
 
-async function buildModuleSizeRows(programId, source, modules, auxiliarySizes) {
-  return buildLandingModuleSizeRows({
-    programId,
-    jsBytes: await minifiedJavaScriptByteLength(stripBenchmarkMetadata(source)),
+async function moduleSizes(source, modules, auxiliarySizes) {
+  return {
+    jsBytes: await sourceBytes(stripBenchmarkMetadata(source)),
     aotBytes: statSync(modules.wasm).size,
     linearBytes: statSync(modules.linear).size,
     ...auxiliarySizes,
-  });
+  };
 }
 
 function readJsonArray(path, label) {
@@ -628,7 +628,8 @@ async function main() {
     } else {
       auxiliarySizes = inheritedModuleSizes(inheritedAuxiliary.moduleSizeRows, program.id);
     }
-    moduleSizeRows.push(...(await buildModuleSizeRows(program.id, source, modules, auxiliarySizes)));
+    const sizes = await moduleSizes(source, modules, auxiliarySizes);
+    moduleSizeRows.push(...buildLandingModuleSizeRows({ programId: program.id, ...sizes }));
 
     // Cold path (#1764): warm engine / fresh context-or-instance per request,
     // no OS-process startup in the measured samples.
@@ -738,6 +739,12 @@ async function main() {
           wasmSteps: medianRun(compiledCold.wasm.steps).steps,
           linearSteps: medianRun(compiledCold.linear.steps).steps,
           jsSteps: medianRun(v8Cold.steps).steps,
+          // (#11082) Under the names of the lanes, as their times.
+          wasmBytes: sizes.aotBytes,
+          linearBytes: sizes.linearBytes,
+          jsBytes: sizes.jsBytes,
+          javyBytes: sizes.interpreterBytes,
+          starlingMonkeyBytes: sizes.engineBytes,
           wasmColdMode: "rust-wasmtime-compile-once-fresh-store-instance",
           wasmColdEngine: "wasmtime-cranelift",
           wasmColdHost: "benchmarks/wasmtime-cold-host",

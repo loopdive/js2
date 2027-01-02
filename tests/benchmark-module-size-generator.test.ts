@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { buildLandingModuleSizeRows, minifiedJavaScriptByteLength } from "../scripts/lib/landing-module-size.mjs";
+import { sourceBytes } from "../benchmarks/cold/script.mjs";
+import { buildLandingModuleSizeRows } from "../scripts/lib/landing-module-size.mjs";
 
 describe("displayed Wasmtime module-size artifact", () => {
   it("emits the existing chart schema from same-run artifact byte sizes", () => {
@@ -29,8 +30,9 @@ describe("displayed Wasmtime module-size artifact", () => {
         return doubled + 1;
       }
     `;
-    const minifiedBytes = await minifiedJavaScriptByteLength(source);
-    expect(minifiedBytes).toBeGreaterThan(0);
-    expect(minifiedBytes).toBeLessThan(Buffer.byteLength(source));
+    const minifiedBytes = await sourceBytes(source);
+    // Nothing of the bundler is in it.
+    expect(minifiedBytes).toBeGreaterThan(20);
+    expect(minifiedBytes).toBeLessThan(70);
   });
 });

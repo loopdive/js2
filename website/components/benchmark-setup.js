@@ -2,9 +2,8 @@
 // machine, and the command that repeats the run (#11024). It comes from the result files; what a file does not say is left
 // out.
 import { element } from "./benchmark-bar.js";
-import { loadResults } from "./benchmark-speed-data.js";
+import { loadResults, nodeTool, wasmtimeTool } from "./benchmark-speed-data.js";
 
-const nodeTool = ({ node, v8 }) => node && `Node.js ${node.replace(/^v/, "")}${v8 ? ` (V8 ${v8.split("-")[0]})` : ""}`;
 const machineOf = ({ cpu, cpus }) => cpu && `${cpu}, ${cpus} cores`;
 
 /** What `environment` in a results file says (scripts/lib/measurement-environment.mjs). */
@@ -16,7 +15,7 @@ const inManifest = (command, { inWasmtime = false } = {}) => ({
   command,
   runs({ generatedAt, sourceSha, toolVersions, environment = toolVersions }) {
     const { tools, machine } = ranOn(environment);
-    const wasmtime = inWasmtime && `Wasmtime ${/\d[\d.]*/.exec(toolVersions.wasmtime)[0]}`;
+    const wasmtime = inWasmtime && wasmtimeTool(toolVersions);
     return [{ measuredAt: generatedAt, commit: sourceSha, tools: [...tools, wasmtime], machine }];
   },
 });

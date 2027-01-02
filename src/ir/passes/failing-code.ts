@@ -7,7 +7,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { type IrEffects, ownEffectsOf, writesMemory } from "../analysis/effects.js";
 import { rememberedByFunction } from "../analysis/function-answers.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
-import { fillsCache, isLoop, isView } from "../core/node-questions.js";
+import { fillsCache, isLoop, isView, someInstr } from "../core/node-questions.js";
 import {
   asValueId,
   forEachInstrDeep,
@@ -31,11 +31,8 @@ const NO_CODE: ReadonlySet<IrInstr> = new Set();
 
 /** Whether the buffer ends with a throw and nothing in it jumps out before. */
 function fails(buffer: Buffer): boolean {
-  if (buffer.at(-1)?.kind !== "throw") return false;
-  let jumps = false;
-  for (const instr of buffer)
-    forEachInstrDeep(instr, ({ kind }) => (jumps ||= kind === "br.label" || kind === "early.return"));
-  return !jumps;
+  const jumps = ({ kind }: IrInstr): boolean => kind === "br.label" || kind === "early.return";
+  return buffer.at(-1)?.kind === "throw" && !buffer.some((instr) => someInstr(instr, jumps));
 }
 
 /** The instructions of code that ends with a throw. None where a `try` could go on after it. */

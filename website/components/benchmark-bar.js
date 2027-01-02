@@ -23,7 +23,8 @@ export const barPosition = (speed, { from, to }) => (Math.log10(speed) - from) /
 
 const percent = (share) => `${(share * 100).toFixed(2)}%`;
 
-const tint = (from, to, text) => ({
+/** The colors of a part of a bar, which gets brighter towards its end, and of its figure. */
+export const tint = (from, to, text) => ({
   fill: `linear-gradient(to right, rgba(${from}, 0.35), rgb(${to}))`,
   text: `rgb(${text})`,
 });
@@ -33,7 +34,7 @@ export const SPEED_TINTS = {
   warm: tint("240, 70, 60", "250, 100, 85", "255, 150, 130"),
 };
 
-const tintStyle = ([name, { fill, text }]) => `
+export const tintStyle = ([name, { fill, text }]) => `
   :host { --${name}: ${text}; }
   .value.${name} { color: ${text}; }
   .fill.${name} { background: ${fill}; }`;
@@ -42,7 +43,7 @@ export const BAR_STYLE = `
   .bar { display: grid; grid-template-columns: 6ch 6ch 1fr; gap: 14px; align-items: center; font-family: var(--mono, monospace); font-size: 13px; }
   .track { position: relative; height: 22px; border-radius: 4px; background: rgba(150, 170, 210, 0.08); }
   .fill { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; animation: grow 1.2s ease-out; }
-  .fill.cold + .fill.warm { border-radius: 0 4px 4px 0; }
+  .fill + .fill { border-radius: 0 4px 4px 0; }
   .mark { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; box-shadow: 0 0 0 1px rgba(6, 10, 20, 0.7); }
   .mark.cold { background: repeating-linear-gradient(#b9d5ff 0 4px, transparent 4px 6px); box-shadow: none; }
   .mark.warm { background: #fff; }
