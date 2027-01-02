@@ -62,7 +62,15 @@ The times were taken beside other work and only show the order.
 
 ## Result
 
-Tests: `tests/issue-11058-whole-node-module.test.ts`.
+Tests: `tests/issue-11058-whole-node-module.test.ts`. Reading every member of the 17 modules, and a copy of `http`, stops
+no program any more.
 
-Known limits: `typeof` answers "function" for a member that is left out, also where Node has an object. `subtle` in a copy
-of `crypto` is `undefined` if the program does not name it.
+A namespace (`import * as fs`) that is used as a value reads its members the same way, so it has the stand-ins too. Before,
+it had `undefined` for them.
+
+Known limits, all for members that the program names nowhere:
+
+- `typeof` answers "function", also where Node has an object.
+- Members of such an object are `undefined`: those of `promises` in a copy of `fs`, and `subtle` in one of `crypto`. So are
+  `WebSocket` and its events in a copy of `http`, whose file js2 does not have.
+- `process.getBuiltinModule` with a name made at run time can answer a stand-in where it threw.

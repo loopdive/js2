@@ -419,9 +419,10 @@ function unnamedFiles(library: LibraryFiles, taken: ModuleUses, held: ReadonlySe
     ...(file?.requires.filter(({ lazy }) => lazy) ?? []),
     ...(file?.lazyExports ?? []),
   ]);
-  return [...new Set(later.map(({ name }) => name))].flatMap((name) => {
-    const file = held.has(name) ? undefined : library.file(name);
-    return file ? [[name, [...outlineOf(name, file.text).exports.keys()]]] : [];
+  const names = new Set(later.map(({ name }) => name).filter((name) => !held.has(name)));
+  return [...names].map((name) => {
+    const file = library.file(name);
+    return [name, file ? [...outlineOf(name, file.text).exports.keys()] : []];
   });
 }
 
