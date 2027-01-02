@@ -124,12 +124,17 @@ function perModule<T>(answer: (module: ts.SourceFile) => T): (module: ts.SourceF
 /** A module whose requests are found after it. */
 type ParsedModule = Omit<ProgramModule, "requests"> & { requests: readonly ModuleRequest[] };
 
-/** The modules that the entry of a program reaches. */
-export function moduleGraph({ files, entry, resolutions }: ProgramFiles): ModuleGraph {
+/** How the files of a program, by their normalized names, find each other. */
+export function programResolver({ files, resolutions }: Omit<ProgramFiles, "entry">) {
   const names = new Map(Object.keys(files).map((file) => [normalizeMultiFileName(file), file]));
-  const bare = buildBareSpecifierLookup(names);
   const resolved = buildProjectModuleResolutionLookup(resolutions);
-  const resolveImport = multiFileResolver(names, bare, resolved);
+  return { names, resolved, resolveImport: multiFileResolver(names, buildBareSpecifierLookup(names), resolved) };
+}
+
+/** The modules that the entry of a program reaches. */
+export function moduleGraph(program: ProgramFiles): ModuleGraph {
+  const { files, entry } = program;
+  const { names, resolveImport } = programResolver(program);
   const modules = new Map<string, ParsedModule>();
   const waiting: ParsedModule[] = [];
   const moduleOf = (file: string): ProgramModule => {
