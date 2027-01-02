@@ -177,11 +177,8 @@ export function knownNumber(builder: IrFunctionBuilder, value: IrValueId): IrVal
  * A number, or undefined or null, as a site's value, whose box only the uses make that need one. ToNumber of undefined
  * reads the f64. That of null is another number.
  */
-function fromOptionalNumber(
-  builder: IrFunctionBuilder,
-  content: IrValueId,
-  { absent }: OptionalNumberStorage,
-): IrValueId {
+function fromOptionalNumber(builder: IrFunctionBuilder, content: IrValueId, storage: OptionalNumberStorage): IrValueId {
+  const { absent } = storage;
   const value = builder.deferValue(irDynamic(), () =>
     builder.emitIfElseValue(
       emitF64IsHole(builder, content),
@@ -190,6 +187,16 @@ function fromOptionalNumber(
       irDynamic(),
     ),
   );
+  return noteOptionalNumber(builder, value, content, storage);
+}
+
+/** `value`, whose uses as a number take `content` from here on. */
+export function noteOptionalNumber(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  content: IrValueId,
+  { absent }: OptionalNumberStorage,
+): IrValueId {
   if (absent === "undefined") builder.noteNumberContent(value, content);
   else nullableNumbers.set(builder, value, content);
   return value;

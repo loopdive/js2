@@ -14,7 +14,15 @@ import { enclosingFunctionBody } from "../functions/function-declaration-values.
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import type { SealedArrayCall, SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, fromContent, intoContent, referenceStorage, undefinedTest, valueType } from "./sealed-values.js";
+import {
+  emptyContent,
+  fromContent,
+  intoContent,
+  noteOptionalNumber,
+  referenceStorage,
+  undefinedTest,
+  valueType,
+} from "./sealed-values.js";
 
 /** What the slot of `local` holds, or undefined where it holds what the lowering gives it. */
 export function localStorage(
@@ -95,7 +103,12 @@ export function bindParameter(
   isWritten: boolean,
 ) {
   if (isWritten) return declareSealedLocal(builder, name, content, value);
-  const read = fromContent(builder, intoContent(builder, value, content), content);
+  const held = intoContent(builder, value, content);
+  // The box of a number that arrives in one serves every use that takes a general value.
+  const read =
+    content.kind === "optional-f64"
+      ? noteOptionalNumber(builder, value, held, content)
+      : fromContent(builder, held, content);
   return { kind: "local", value: read, type: builder.typeOf(read) } as const;
 }
 
@@ -165,7 +178,10 @@ export function parameterStorage(
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
   const { name, initializer, dotDotDotToken, type } = parameter;
-  if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || !isInPlainFrame(parameter)) return undefined;
+  // The parameters of a function inside another one are given `any`, which says nothing. Nor does a written one.
+  const isAnnotated = type !== undefined && type.kind !== api.SyntaxKind.AnyKeyword;
+  if (!api.isIdentifier(name) || initializer || dotDotDotToken || isAnnotated || !isInPlainFrame(parameter))
+    return undefined;
   const storage = typed(storageOf(typeOfLocal(parameter)));
   // The dynamic value of a Boolean is no allocation, and most uses take that.
   return storage?.kind === "boolean" ? undefined : storage;
