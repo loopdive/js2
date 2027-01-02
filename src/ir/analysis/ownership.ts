@@ -54,6 +54,7 @@ import {
   topAnnotation,
 } from "./lattice.js";
 import { operandUses } from "./operand-fates.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /**
  * The analysis result for one function. `of` returns the inferred annotation
@@ -326,9 +327,7 @@ function collectAliases(fn: IrFunction): AliasInfo {
     edges.push([result, input]);
   };
   const recordSlot = (slotIndex: number, value: IrValueId): void => {
-    const values = slotValues.get(slotIndex) ?? [];
-    values.push(value);
-    slotValues.set(slotIndex, values);
+    listUnder(slotValues, slotIndex, value);
   };
   const visit = (instr: IrInstr): void => {
     if (instr.kind === "slot.read" && instr.result !== null) {

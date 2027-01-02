@@ -54,6 +54,7 @@ import { Held, Kind, Op } from "../packed/codes.js";
 import { NONE } from "../packed/packed-function.js";
 import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import type { SlotTest } from "./slot-tests.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
@@ -161,9 +162,7 @@ export class IntegerRanges {
     const headers = new Map<IrLoop, SlotMerge[]>();
     for (const place of this.placeList) {
       if (!isLoopMerge(place)) continue;
-      const ofLoop = headers.get(place.loop);
-      if (ofLoop) ofLoop.push(place);
-      else headers.set(place.loop, [place]);
+      listUnder(headers, place.loop, place);
     }
     const known: KnownRanges = {
       defs: this.defs,

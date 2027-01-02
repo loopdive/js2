@@ -27,6 +27,22 @@ test("data cannot add an interpolation or end the template", () => {
   assert.equal(runInNewContext(replaced), sample + "42xyz");
 });
 
+test("escaped fixtures keep calls and names out of the source and preserve both text token kinds", () => {
+  const value = 'data.table(promises)\x60${oops}"\\\r\n\0😀';
+  const empty = "x".repeat(value.length);
+  const source = "let number = 42; '" + empty + "' + \x60" + empty + "${number}!\x60";
+  const texts = [
+    { start: source.indexOf("'"), value },
+    { start: source.indexOf("\x60") + 1, value },
+  ];
+  const encoded = withSamples(source, texts, true);
+  assert.match(withSamples(source, texts), /\.table\(promises\)/);
+  assert.doesNotMatch(encoded, /table|promises|oops/);
+  assert.equal(runInNewContext(encoded), value + value + "42!");
+  assert.throws(() => withSamples(source, texts, "false"), /boolean/);
+  assert.throws(() => withSamples("'one'", [{ start: 0, value: "one" }], true), /shares an input/);
+});
+
 test("rejects unchanged input, different lengths, duplicate sites and edits outside text tokens", () => {
   const source = "let s = 'x'";
   const input = { start: 8, value: "y" };
@@ -63,6 +79,14 @@ test("pins the original bundle and external fixture separately and reproduces th
   assert.throws(() => inputs(join(dir, same.file)), /observable/);
   const file = join(dir, put("manifest.json", JSON.stringify({ program, training })).file);
   assert.equal(inputs(file).sample.bytes, 'void "two"');
+  training.escapeText = true;
+  put("manifest.json", JSON.stringify({ program, training }));
+  assert.throws(() => inputs(file), /Training digest/);
+  const escaped = 'void "\\u0074\\u0077\\u006f"';
+  training.sha256 = hash("sha256", escaped);
+  put("manifest.json", JSON.stringify({ program, training }));
+  assert.equal(inputs(file).sample.bytes, escaped);
+  assert.equal(inputs(file).original.bytes, "void 'one'");
   put("input.txt", "six");
   assert.throws(() => inputs(file), /input.txt/);
   put("input.txt", "two");

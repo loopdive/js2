@@ -62,6 +62,7 @@ export type {
   IrAsyncTerminator,
   IrAsyncPlan,
 } from "../core/async-plan.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 export function asAsyncStateId(value: number): IrAsyncStateId {
   return value as IrAsyncStateId;
@@ -201,9 +202,7 @@ function verifyResumeIncomingEdges(
   const incomingEdges = new Map<IrAsyncStateId, StateEdge[]>();
   for (const source of plan.states) {
     for (const edge of stateEdges(source, handlers)) {
-      const incoming = incomingEdges.get(edge.target) ?? [];
-      incoming.push(edge);
-      incomingEdges.set(edge.target, incoming);
+      listUnder(incomingEdges, edge.target, edge);
     }
   }
   for (const state of plan.states) {

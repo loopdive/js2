@@ -73,10 +73,11 @@
 // ## Size budget
 //
 // To avoid runaway code growth, a single caller will not grow beyond
-// `max(4× original, original + 2× MAX_RARE_CALLEE_INSTRS)` instructions (nested ones
+// `max(min(4× original, MAX_GROWN_CALLER_INSTRS), original + 2× MAX_RARE_CALLEE_INSTRS)` instructions (nested ones
 // included) across all inline decisions. The floor lets a trivially-small
 // caller (e.g. a one-instr thunk `return abs(n);`) absorb one or two small
 // callees that would otherwise be blocked by the strict multiplicative bound.
+// The middle limit keeps a caller that is very large already from taking in tens of thousands of copies (#11093).
 // The copies a profile selects are bounded by `MAX_PROFILED_CALLER_GROWTH` and,
 // for the program, `MAX_PROFILED_PROGRAM_GROWTH`.
 //
@@ -122,9 +123,7 @@ import { onPacked, readingOf } from "../packed/reading.js";
 import { BodyCopier, type CopiedCall } from "./copy-body.js";
 import { effectsOf } from "../analysis/effects.js";
 import { functionContents } from "../analysis/function-contents.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
-import { irValueTypes } from "../analysis/value-types.js";
-import { knownClassOf } from "./fold-instance-tests.js";
+import { classesIn, type ClassOf } from "./fold-instance-tests.js";
 import { InstanceVersions } from "./instance-versions.js";
 import { planInlineCfg } from "../analysis/inline-cfg.js";
 import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
@@ -146,6 +145,8 @@ const MAX_RARE_ARM_INSTRS = 48;
 /** (#10899) So much of the rare arms in the copies of one caller does not count towards its size budget. */
 const FREE_RARE_ARM_INSTRS = 4 * MAX_RARE_ARM_INSTRS;
 const CALLER_SIZE_BUDGET_MULTIPLIER = 4;
+/** Each pass holds the slots and values of a whole function, and what some do grows with their square. */
+const MAX_GROWN_CALLER_INSTRS = 40_000;
 const MAX_PROFILED_CALLEE_INSTRS = 144;
 const MAX_PROFILED_CALLER_GROWTH = 320;
 const MAX_PROFILED_PROGRAM_GROWTH = 2200;
@@ -223,12 +224,10 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
     rebuild: options.rebuild,
     isHot: (call) => hotCalls.has(call),
     isRare: (callee) => callSiteCounts.get(callee.unitId)! <= MAX_RARE_CALLS,
-    bodiesOf: (caller, call, callee) => {
+    bodiesOf: (call, callee, classOf) => {
       const grown = inlined.get(callee.unitId) ?? callee;
       const bodies = hotCalls.has(call) ? [largeBody(callee)] : [smallBody(grown), smallBody(callee)];
-      const version = versions.of(call, grown, (value) =>
-        knownClassOf(value, definitionsOf(caller), irValueTypes(caller)),
-      );
+      const version = versions.of(call, grown, classOf);
       if (version) bodies.push(smallBody(version));
       return bodies.filter((body) => body !== undefined);
     },
@@ -373,7 +372,7 @@ interface InlineSites {
   readonly isHot: (call: IrInstr) => boolean;
   readonly isRare: (callee: IrFunction) => boolean;
   /** What can take its place, the best one first. */
-  readonly bodiesOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => readonly InlineBody[];
+  readonly bodiesOf: (call: IrInstrCall, callee: IrFunction, classOf: ClassOf) => readonly InlineBody[];
   readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
 }
 
@@ -392,7 +391,7 @@ export function replaceCalls(
   registry: AllocSiteRegistry,
   direct?: InlineSites["direct"],
 ): IrFunction {
-  const bodiesOf = (_: IrFunction, call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
+  const bodiesOf = (call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
   const sites = { direct, isHot: () => true, isRare: () => true, bodiesOf, foldOf: () => undefined };
   return inlineIntoFunction(caller, false, byUnitId, sites, replacedCalls, registry);
 }
@@ -452,8 +451,10 @@ function planCopies(
   if (contents.ofKind("call").length === 0) return copies;
   const packed = readingOf(caller);
   const places = placesIn(packed);
+  const classOf = classesIn(caller);
   const originalSize = contents.blockSize;
-  const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
+  const grownTo = Math.min(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, MAX_GROWN_CALLER_INSTRS);
+  const budget = Math.max(grownTo, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
   let currentSize = originalSize;
   let freeRareSize = FREE_RARE_ARM_INSTRS;
   const countedSize = ({ size, rareSize }: InlineBody) => size - Math.min(rareSize, freeRareSize);
@@ -475,7 +476,7 @@ function planCopies(
         ((body.operations <= MAX_CALLEE_INSTRS && !body.hasLoop) ||
           (!body.callsFunctions && sites.isRare(callee) && !(place & Place.besideLoop))));
     const body = sites
-      .bodiesOf(caller, original, callee)
+      .bodiesOf(original, callee, classOf)
       .find((body) => isAffordable(body) && canCopy(body.fn, repeats));
     if (!body) continue;
     currentSize += countedSize(body);

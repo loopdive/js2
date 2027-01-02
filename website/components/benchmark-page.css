@@ -50,12 +50,18 @@ site-nav + section:first-of-type {
 }
 /* Below the navigation while the sections scroll by. */
 benchmark-engine {
-  display: block;
+  display: flex;
   position: sticky;
   top: 76px;
   z-index: 10;
   width: fit-content;
   margin: 96px auto 0;
+}
+@media (max-width: 640px) {
+  /* Two rows of buttons would cover too much of a phone. */
+  benchmark-engine {
+    position: static;
+  }
 }
 h1,
 h2 {

@@ -55,6 +55,7 @@ import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selecti
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { argumentsAliasOf, plainArgumentRead, usesArgumentsReceiver } from "./arguments-alias.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /**
  * #1452 — Walk a binding pattern (array / object / nested / rest) and yield
@@ -364,9 +365,7 @@ export function namesakesOf(identifier: ts.Identifier): readonly ts.Identifier[]
     const found = new Map<string, ts.Identifier[]>();
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node)) {
-        const alike = found.get(node.text);
-        if (alike) alike.push(node);
-        else found.set(node.text, [node]);
+        listUnder(found, node.text, node);
       }
       forEachChild(node, visit);
     };
@@ -418,9 +417,7 @@ function storesOf(scope: ts.Node): ScopeStores {
   const stores = new Map<string, ScopeStore[]>();
   const variables = new Map<string, ts.VariableDeclaration>();
   const add = (name: string, node: ts.Node, write?: IdentifierWrite): void => {
-    const found = stores.get(name);
-    if (found) found.push({ node, write });
-    else stores.set(name, [{ node, write }]);
+    listUnder(stores, name, { node, write });
   };
   const visit = (node: ts.Node, nested: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node !== scope && node.name) add(node.name.text, node);

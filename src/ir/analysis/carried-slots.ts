@@ -10,6 +10,7 @@ import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { definitionsOf } from "./value-ranges.js";
 import { irValueTypes } from "./value-types.js";
 import { isArithmetic } from "./word-operations.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 export interface CarriedSlots {
   /** The slots that a turn writes and that something reads after it, by the type that they are read with. */
@@ -149,9 +150,7 @@ function slotsOfTurn(turn: readonly IrInstr[]) {
       if (nested.kind !== "slot.read") return;
       reads.add(nested.result!);
       if (settled.has(nested.slotIndex)) return;
-      const seen = entering.get(nested.slotIndex);
-      if (seen) seen.push(nested.result!);
-      else entering.set(nested.slotIndex, [nested.result!]);
+      listUnder(entering, nested.slotIndex, nested.result!);
     });
     if (instr.kind === "slot.write") settled.add(instr.slotIndex);
   }

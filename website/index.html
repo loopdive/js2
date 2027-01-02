@@ -260,6 +260,12 @@
         width: fit-content;
         margin: 40px auto 0;
       }
+      @media (max-width: 640px) {
+        /* Two rows of buttons would cover too much of a phone. */
+        benchmark-engine {
+          position: static;
+        }
+      }
       /* Donut and edition bar styles are now in <t262-donut> / <t262-edition-bars> shadow DOM */
       .edition-chart {
         grid-column: span 1;
@@ -3204,14 +3210,20 @@ match (value) {
             <strong>Cold</strong>
             (blue) is the first run: load the program, start it and get the first result.
             <strong>Warm</strong>
-            (red) is the speed once the program has run often enough for V8 to optimize it. The two lines are V8's own
-            cold (dashed) and warm speed.
+            (red) is the speed once the program has run often enough for V8 to optimize it. Each is compared with
+            V8 in the same state, the white line.
           </p>
           <p>
             With
             <strong>Runtime</strong>
             chosen in the menu, the bars are times, one step after another: startup loads the program, init runs its
-            top-level code, cold is then only the first call, and warm is a call after many. The thin bar below is V8's.
+            top-level code, cold is then only the first call, and warm is a call after many. The lines are V8's first
+            run and total.
+          </p>
+          <p>
+            <strong>Size</strong>
+            is the module, the executable, or for V8 the minified script, extended by the engine that it needs to run. A
+            native executable needs none.
           </p>
           <p>
             js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear

@@ -10,11 +10,11 @@ const headings = (table: Element) =>
 
 it("says it in each column of a benchmark table, beside the note of the column", () => {
   const table = speedTable(
-    { title: "", programs: [{ name: "a", lanes: [{ build: "WasmGC", warm: 1, cold: 1 }] }] },
-    { columns: ["speed", "compile", "size", "trend"], notes: { size: ".wasm file" } },
+    { title: "", programs: [{ name: "a", lanes: [{ build: "WasmGC", warm: 1, cold: 1, bytes: { own: 1 } }] }] },
+    { columns: ["speed", "compile", "size", "trend"], notes: { compile: "at run time" } },
   );
   expect(headings(table).filter(Boolean)).toEqual(["higher", "lower", "lower", "higher"]);
-  expect(table.textContent).toContain(".wasm file · lower is better");
+  expect(table.textContent).toContain("at run time · lower is better");
 });
 
 it("says it for the times and the size of a demo, not for the number of files", () => {

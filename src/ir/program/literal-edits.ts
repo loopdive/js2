@@ -12,6 +12,7 @@ import { OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { isRuntimeCall, realmCall } from "./dynamic-realm-calls.js";
 import { booleanConst } from "./dynamic-value-types.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /** No instruction here can reveal the receiver, call user code or change its properties. */
 function operand(i: IrInstr, owner: IrValueId, alias?: IrValueId) {
@@ -61,9 +62,7 @@ export function literalEdits(buffer: readonly IrInstr[], start: number, owner: I
       const data = field(i, owner, defs);
       if (!data) break;
       word = data.word;
-      const previous = fields.get(data.key);
-      if (previous) previous.push(at);
-      else fields.set(data.key, [at]);
+      listUnder(fields, data.key, at);
     } else if (
       (isRuntimeCall(i, IR_DYN_DELETE_STRICT_HELPER) || isRuntimeCall(i, IR_DYN_DELETE_SLOPPY_HELPER)) &&
       i.args[0] === alias

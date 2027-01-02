@@ -11,6 +11,7 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, nullConst, booleanOf, numberConst } from "./dynamic-value-types.js";
 import { atPlaceOf } from "./expansion-places.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 type Read = Extract<IrInstr, { kind: "dyn.member_get" }>;
 type FixedKey = NonNullable<ReturnType<typeof constantKey>>;
@@ -176,9 +177,7 @@ export function fixedMemberPairs(
       const name = constantKeyOf(b.definitions, first.key);
       if (name !== undefined) {
         const id = first.recv + ":" + name;
-        const group = groups.get(id);
-        if (group) group.push(first);
-        else groups.set(id, [first]);
+        listUnder(groups, id, first);
         continue;
       }
       if (uses.get(first.result) !== 1) continue;

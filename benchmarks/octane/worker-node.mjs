@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { performance as perf } from "node:perf_hooks";
 import vm from "node:vm";
 
-import { SCRIPT_GLOBAL } from "../cold/script.mjs";
+import { SCRIPT_GLOBAL, sourceBytes } from "../cold/script.mjs";
 import {
   calibrateReps,
   classifyThrow,
@@ -24,7 +24,7 @@ import {
   parseWorkerArgs,
   stackTop,
 } from "./common.mjs";
-import { buildDriver, forScript } from "./driver.mjs";
+import { buildDriver, forCommonJs, forScript } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const args = parseWorkerArgs();
@@ -33,7 +33,9 @@ const meta = MANIFEST.benchmarks[args.bench];
 const now = () => perf.now();
 const row = { bench: args.bench, lane: "node", engine: `node ${process.version}` };
 
-const src = forScript(buildDriver(args.bench, { tamper: args.tamper }));
+const driver = buildDriver(args.bench, { tamper: args.tamper });
+const src = forScript(driver);
+row.scriptBytes = await sourceBytes(forCommonJs(driver), "cjs");
 const outDir = join(REPO_ROOT, ".tmp", "octane");
 mkdirSync(outDir, { recursive: true });
 const driverPath = join(outDir, `${args.bench}${args.tamper ? ".tampered" : ""}.js`);

@@ -72,7 +72,7 @@ export function landingBenchmarkProgram(id) {
   return program;
 }
 
-/** The module-size lanes the page shows, each with the name of its byte count in the generator. */
+/** The module-size lanes that the regression check compares, each with the name of its byte count in the generator. */
 export const MODULE_SIZE_LANES = Object.freeze({
   "AOT compiled": "aotBytes",
   "Linear memory": "linearBytes",

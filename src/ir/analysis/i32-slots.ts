@@ -68,6 +68,7 @@ import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
 import { detectI32LoopVar } from "./loop-counter.js";
 import { isRelationalOperator, jsBitwiseBinop, numberCompoundBinaryOperator } from "./operand-admissibility.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 const I32_MIN = -2147483648;
 const I32_MAX = 2147483647;
@@ -237,9 +238,7 @@ function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
   const walk = (node: ts.Node): void => {
     if (node !== fn && isFunctionLikeNode(node)) return;
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-      const list = byName.get(node.name.text);
-      if (list) list.push(node);
-      else byName.set(node.name.text, [node]);
+      listUnder(byName, node.name.text, node);
     }
     forEachChild(node, walk);
   };

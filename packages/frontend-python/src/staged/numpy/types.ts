@@ -93,6 +93,9 @@ class generic(_Operators):
     def __float__(self):
         return _float(self._value)
 
+    def __hash__(self):
+        return hash(self._value)
+
     def __getitem__(self, index):
         assert index == () or index is ..., "an index of a single number is not supported"
         return self if index == () else mu.asarray(self)
@@ -203,6 +206,9 @@ class dtype:
 
     def __ne__(self, other):
         return not self == other
+
+    def __hash__(self):
+        return hash(self._code)
 
 
 def _code_if_any(type):

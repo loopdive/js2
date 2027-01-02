@@ -185,3 +185,10 @@ export function guardedStringInput(test: IrInstr, cast: IrInstrIf) {
   )
     return input;
 }
+
+/** Whether `holds` for the instruction or one inside of it. */
+export function someInstr(root: IrInstr, holds: (instr: IrInstr) => boolean): boolean {
+  let found = false;
+  forEachInstrDeep(root, (instr) => (found ||= holds(instr)));
+  return found;
+}
