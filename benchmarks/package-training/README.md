@@ -15,7 +15,13 @@ Node executes this bundle and a separate training copy with normal process permi
    segment. Expressions stay in place.
 3. Record an independent expected answer for each input. A manifest can also pin the generated bundle in
    `training.sha256`. The two answers must differ so a change to unused data alone cannot pass.
-4. Run from the repository root with its dependencies installed and a matching clang and llvm-profdata.
+4. For fixtures that look like source code, you can set `training.escapeText` to `true`. For example, a call
+   inside a sample can make the compiler include a library that the measured command never uses. This option
+   writes each UTF-16 unit of the sample as a Unicode escape in the training source. It preserves the string
+   value and can make the source much larger. Use only with ordinary strings or untagged templates when the
+   program does not inspect its source. If present, update `training.sha256` for the new spelling. Keep the
+   original hashes for the measured bundle and the external texts. The default spelling remains unchanged.
+5. Run from the repository root with its dependencies installed and a matching clang and llvm-profdata.
 
 ```sh
 node --test benchmarks/package-training/inputs.test.mjs
