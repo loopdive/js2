@@ -615,7 +615,7 @@ chose. Both are an error now, and so is what only the older one had: `--link`, `
 Where a program needs something js2 does not support yet, it stops with an error that names it and the place in the source.
 That holds for:
 
-- a program for a web page that uses `process` or `Buffer`, unless a `typeof` test guards the use. Any other program that
+- a program for a web page that uses `process`, `Buffer` or `global`, unless a `typeof` test guards the use. Any other program that
   uses one of them gets Node's own;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:

@@ -145,7 +145,7 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: Sy
   );
 }
 
-const NEEDS_OF_NODE: ReadonlySet<string> = new Set(["'process'", "'Buffer'"]);
+const NEEDS_OF_NODE: ReadonlySet<string> = new Set(["'process'", "'Buffer'", "'global'"]);
 
 /** (#10057) Whether the need is a global that a program made for Node has. */
 export const isMetInNode = ({ what }: { readonly what: string }): boolean => NEEDS_OF_NODE.has(what);
