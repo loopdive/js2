@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { equals, ifEmpty, increment } from "./emit-idioms.js";
 import type { JsonParseBindings } from "./json-parse-bodies.js";
-import { JSON_PARSE_ERRORS, literalEscape } from "./json-parse-errors.js";
+import { JSON_CURSOR_FIELD } from "./json-parse-cursor.js";
 import { hexDigitValue } from "./string-number-grammar.js";
 const i32: ValType = { kind: "i32" };
 const S_P = 0; // anyref
@@ -20,34 +21,27 @@ const S_K = 11; // i32 hex loop counter
 const S_SCAN = 12; // i32 first-pass scan cursor
 
 function stringCursor(b: JsonParseBindings) {
-  const { strDataTypeIdx, throwSyntaxError } = b;
+  const { strDataTypeIdx } = b;
+  const refuse: NeutralInstr[] = [{ op: "local.get", index: S_P }, ...b.refuse];
   const sLoadC: NeutralInstr[] = [
     { op: "local.get", index: S_DATA },
     { op: "local.get", index: S_POS },
     { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: S_C },
   ];
-  const sAdvance: NeutralInstr[] = [
-    { op: "local.get", index: S_POS },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: S_POS },
-  ];
+  const sAdvance = increment(S_POS);
   const sEmit = (valueInstrs: NeutralInstr[]): NeutralInstr[] => [
     { op: "local.get", index: S_OUT },
     { op: "local.get", index: S_N },
     ...valueInstrs,
     { op: "sequence.set", type: strDataTypeIdx },
-    { op: "local.get", index: S_N },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: S_N },
+    ...increment(S_N),
   ];
   const sHexDigit: NeutralInstr[] = [
     { op: "local.get", index: S_POS },
     { op: "local.get", index: S_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
+    ifEmpty(refuse),
     ...sLoadC,
     // §25.5.1 HexDigit strictness: a non-hex code unit (the `"` in a short `\u005"` escape, the `X` in `\u0X50`) is a
     // SyntaxError (15.12.1.1-g5-2 / g5-3). S_C is the classifier's scratch, then the digit.
@@ -55,7 +49,7 @@ function stringCursor(b: JsonParseBindings) {
     { op: "local.tee", index: S_C },
     { op: "i32.const", value: 0 },
     { op: "i32.lt_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.unicode) },
+    ifEmpty(refuse),
     { op: "local.get", index: S_HEX },
     { op: "i32.const", value: 4 },
     { op: "i32.shl" },
@@ -65,36 +59,47 @@ function stringCursor(b: JsonParseBindings) {
     ...sAdvance,
   ];
 
-  return { sLoadC, sAdvance, sEmit, sHexDigit };
+  /** Of the simple escapes only quote, slash and backslash represent themselves. */
+  const literalEscape: NeutralInstr[] = [
+    ...equals(S_C, 34),
+    ...equals(S_C, 47),
+    { op: "i32.or" },
+    ...equals(S_C, 92),
+    { op: "i32.or" },
+    { op: "i32.eqz" },
+    ifEmpty(refuse),
+    { op: "local.get", index: S_C },
+  ];
+  return { refuse, sLoadC, sAdvance, sEmit, sHexDigit, literalEscape };
 }
 
 export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
   const strings = stringCursor(b);
-  const { jsonPTypeIdx, strDataTypeIdx, strTypeIdx, throwSyntaxError } = b;
-  const { sLoadC, sAdvance, sEmit, sHexDigit } = strings;
+  const { jsonPTypeIdx, strDataTypeIdx, strTypeIdx } = b;
+  const { refuse, sLoadC, sAdvance, sEmit, sHexDigit, literalEscape } = strings;
   const strParseBody: NeutralInstr[] = [
     { op: "local.get", index: S_P },
     { op: "object.as", type: jsonPTypeIdx },
     { op: "local.set", index: S_PS },
     { op: "local.get", index: S_PS },
-    { op: "record.get", type: jsonPTypeIdx, field: 0 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.data },
     { op: "local.set", index: S_DATA },
     { op: "local.get", index: S_PS },
-    { op: "record.get", type: jsonPTypeIdx, field: 1 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
     { op: "local.set", index: S_POS },
     { op: "local.get", index: S_PS },
-    { op: "record.get", type: jsonPTypeIdx, field: 2 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.end },
     { op: "local.set", index: S_END },
     // opening '"'
     { op: "local.get", index: S_POS },
     { op: "local.get", index: S_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
+    ifEmpty(refuse),
     ...sLoadC,
     { op: "local.get", index: S_C },
     { op: "i32.const", value: 34 },
     { op: "i32.ne" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
+    ifEmpty(refuse),
     ...sAdvance,
     { op: "local.get", index: S_POS },
     { op: "local.set", index: S_START },
@@ -112,7 +117,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
             { op: "local.get", index: S_SCAN },
             { op: "local.get", index: S_END },
             { op: "i32.ge_s" },
-            { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.unterminated) },
+            ifEmpty(refuse),
             { op: "local.get", index: S_DATA },
             { op: "local.get", index: S_SCAN },
             { op: "sequence.get_unsigned", type: strDataTypeIdx },
@@ -127,17 +132,9 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
             {
               op: "if",
               blockType: { kind: "empty" },
-              then: [
-                { op: "local.get", index: S_SCAN },
-                { op: "i32.const", value: 1 },
-                { op: "i32.add" },
-                { op: "local.set", index: S_SCAN },
-              ],
+              then: [...increment(S_SCAN)],
             },
-            { op: "local.get", index: S_SCAN },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: S_SCAN },
+            ...increment(S_SCAN),
             { op: "br", depth: 0 },
           ],
         },
@@ -178,11 +175,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
                 { op: "local.get", index: S_POS },
                 { op: "local.get", index: S_RAWEND },
                 { op: "i32.ge_s" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: throwSyntaxError(JSON_PARSE_ERRORS.unterminated),
-                },
+                ifEmpty(refuse),
                 ...sLoadC,
                 { op: "local.get", index: S_C },
                 { op: "i32.const", value: 117 }, // 'u'
@@ -209,10 +202,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
                             { op: "i32.ge_s" },
                             { op: "br_if", depth: 1 },
                             ...sHexDigit,
-                            { op: "local.get", index: S_K },
-                            { op: "i32.const", value: 1 },
-                            { op: "i32.add" },
-                            { op: "local.set", index: S_K },
+                            ...increment(S_K),
                             { op: "br", depth: 0 },
                           ],
                         },
@@ -261,9 +251,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
                                         op: "if",
                                         blockType: { kind: "val", type: i32 },
                                         then: [{ op: "i32.const", value: 9 }],
-                                        else: b.checkSimpleEscapes
-                                          ? literalEscape(b, S_C)
-                                          : [{ op: "local.get", index: S_C }],
+                                        else: literalEscape,
                                       },
                                     ],
                                   },
@@ -286,11 +274,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
                 { op: "local.get", index: S_C },
                 { op: "i32.const", value: 0x20 },
                 { op: "i32.lt_u" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: throwSyntaxError(JSON_PARSE_ERRORS.control),
-                },
+                ifEmpty(refuse),
                 ...sEmit([{ op: "local.get", index: S_C }]),
                 ...sAdvance,
               ],
@@ -307,7 +291,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
     { op: "local.set", index: S_POS },
     { op: "local.get", index: S_PS },
     { op: "local.get", index: S_POS },
-    { op: "record.set", type: jsonPTypeIdx, field: 1 },
+    { op: "record.set", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
     // struct.new $NativeString(len=S_N, off=0, data=S_OUT)
     { op: "local.get", index: S_N },
     { op: "i32.const", value: 0 },

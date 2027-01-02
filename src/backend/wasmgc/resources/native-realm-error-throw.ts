@@ -10,26 +10,29 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { nativeBuiltinFunctionOperands, NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 
 /**
- * A thrown error of the constructor `name` whose message is a realm literal. Where the realm holds the Error family it
+ * A thrown error of the constructor `name` whose message is a realm literal, or the text that instructions leave. Where the realm holds the Error family it
  * holds that constructor with the family that throws it (`native-realm-requirements.ts`). Elsewhere no code of the
  * program reads a thrown value, but its host does (#9181): the runtime's record says the name.
  */
 export const realmErrorThrow =
   (name: NativeErrorConstructor) =>
   (d: ReturnType<typeof nativeBuiltinFunctionOperands>, { errorCreate }: NativeBuiltinFunctionReservations) =>
-  (message: string): NeutralInstr[] => [
-    ...(errorCreate
-      ? [
-          ...d.text(message),
-          { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf(name) } as const,
-          { op: "call", funcIdx: errorCreate.handle } as const,
-        ]
-      : buildErrorConstructorBody(
-          d.errorTypeIdx,
-          NATIVE_ERROR_TAGS.TypeError,
-          1,
-          { kind: "instructions", instructions: d.text(name) },
-          d.text(message),
-        )),
-    { op: "throw", tagIdx: d.exceptionTag },
-  ];
+  (message: string | readonly NeutralInstr[]): NeutralInstr[] => {
+    const text = typeof message === "string" ? d.text(message) : message;
+    return [
+      ...(errorCreate
+        ? [
+            ...text,
+            { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf(name) } as const,
+            { op: "call", funcIdx: errorCreate.handle } as const,
+          ]
+        : buildErrorConstructorBody(
+            d.errorTypeIdx,
+            NATIVE_ERROR_TAGS.TypeError,
+            1,
+            { kind: "instructions", instructions: d.text(name) },
+            text,
+          )),
+      { op: "throw", tagIdx: d.exceptionTag },
+    ];
+  };
