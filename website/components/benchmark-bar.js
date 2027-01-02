@@ -1,27 +1,31 @@
-// The bar of every speed chart, on the homepage, the benchmark page, the npm page and the Python page. It holds both speeds
-// of a program: blue its first run (cold), red below it its speed after many (warm). Each is relative to the baseline (V8,
-// unless the page says otherwise) in the same state, so one mark at 1× stands for both, and the scale is linear (#11104):
-// a program with a quarter of the baseline's speed gets a quarter of the way to the mark.
+// The bar of every speed chart, on the homepage, the benchmark page, the npm page and the Python page. One bar holds both
+// speeds of a program: blue up to its first run (cold), red from there to its speed after many (warm). Two marks show the
+// same two speeds of the baseline (V8, unless the page says otherwise).
 //
-// A lane has these two speeds as `cold` and `warm`. Null was not measured.
+// Every position is a speed relative to the warm baseline, on a linear scale (#11104, #11119): a program with a quarter of
+// its speed gets a quarter of the way to its mark. A first run can be thousands of times slower than later ones. Blue is then
+// only a line at the start, and the figure before the bar says how it compares.
+//
+// A lane has `cold` and `warm`, relative to the baseline's own first run and its speed after many, and two speeds relative
+// to the warm baseline: `first` of its own first run and `baselineCold` of the baseline's. Null was not measured.
 
 /** Where a scale can end. */
 const ENDS = [2, 4, 10, 20, 40, 100];
 
 /**
- * The scale for the speeds of `lanes`: the smallest that holds two thirds of them, or the largest. So a few programs that are many
- * times as fast do not squeeze the others; their bars end in an arrow. `states` names what blue and red stand for where
- * that is not the first run and the speed after many.
+ * The scale for `lanes`: the smallest that holds the bars of two thirds of them, or the largest. So a few programs that are
+ * many times as fast do not squeeze the others; their bars end in an arrow. `states` names what blue and red stand for
+ * where that is not the first run and the speed after many.
  */
 export function speedRange(lanes, { baseline = "V8", states = ["cold", "warm"] } = {}) {
-  const speeds = lanes.flatMap(({ cold, warm }) => [cold, warm]).filter(Boolean);
+  const speeds = lanes.map(({ first, warm }) => Math.max(first, warm)).filter(Boolean);
   const end =
     ENDS.find((each) => speeds.filter((speed) => speed <= each).length >= (speeds.length * 2) / 3) ?? ENDS.at(-1);
   return { end, baseline, states, cutsOff: speeds.some((speed) => speed > end) };
 }
 
 /** Where a speed stands on a scale, as a share of its width. Behind the last step is some room. */
-const barPosition = (speed, { end }) => speed / (end * 1.05);
+const barPosition = (speed, { end }) => (speed > end ? 1 : speed / (end * 1.05));
 
 const percent = (share) => `${(share * 100).toFixed(2)}%`;
 
@@ -44,15 +48,17 @@ export const tintStyle = ([name, { fill, text }]) => `
   .fill.${name} { background: ${fill}; }`;
 
 export const BAR_STYLE = `
-  .bar { display: grid; grid-template-columns: 6ch 6ch 1fr; gap: 14px; align-items: center; font-family: var(--mono, monospace); font-size: 13px; }
+  .bar { display: grid; grid-template-columns: 7ch 7ch 1fr; gap: 14px; align-items: center; font-family: var(--mono, monospace); font-size: 13px; }
   .track { position: relative; height: 22px; border-radius: 4px; background: rgba(150, 170, 210, 0.08); }
   .fill { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; animation: grow 1.2s ease-out; }
-  .speeds .fill.cold { bottom: calc(50% + 1px); }
-  .speeds .fill.warm { top: calc(50% + 1px); }
-  .speeds .fill { border-radius: 3px; }
+  .fill + .fill { border-radius: 0 4px 4px 0; }
+  /* The first part lies on top, so it is seen where it is only a few pixels long. */
+  .fill:has(+ .fill) { z-index: 1; border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .fill.beyond { border-radius: 3px 0 0 3px; clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%); }
-  .mark { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; box-shadow: 0 0 0 1px rgba(6, 10, 20, 0.7); }
+  .mark { position: absolute; z-index: 2; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; box-shadow: 0 0 0 1px rgba(6, 10, 20, 0.7); }
+  .mark.cold { background: repeating-linear-gradient(#b9d5ff 0 4px, transparent 4px 6px); box-shadow: none; }
   .mark.warm { background: #fff; }
+  .bar > .caption { display: none; margin-top: -8px; font-size: 11px; line-height: 1.3; color: var(--fg-faint); }
   .value.none { color: var(--fg-faint); }
   .scale { position: relative; height: 20px; font-size: 11px; color: var(--fg-faint); }
   .scale span { position: absolute; bottom: 0; transform: translateX(-50%); white-space: nowrap; }
@@ -65,7 +71,13 @@ export const BAR_STYLE = `
   ${Object.entries(SPEED_TINTS).map(tintStyle).join("")}
   @keyframes grow { from { width: 0; } }
   @media (prefers-reduced-motion: reduce) { .fill { animation: none; } }
-  @media (max-width: 860px) { .bar { grid-template-columns: 6ch 6ch 1fr; gap: 6px; font-size: 12px; } }
+  @media (max-width: 860px) {
+    .bar { gap: 6px; font-size: 12px; }
+    /* There the heading is soon out of sight, so the first speed bar of each program says again what it shows. */
+    .bar > .caption { margin-top: 0; }
+    tbody tr:nth-child(1 of :has(.bar:not(.sizes))) .bar > .caption { display: block; }
+    tbody tr:nth-child(1 of :has(.bar:not(.sizes))) .bar > .caption.key { display: flex; }
+  }
 `;
 
 export function element(tag, className, ...children) {
@@ -95,41 +107,72 @@ export const placed = (className, left, width) => {
 };
 
 /** The bar of a lane in words, for who cannot see it or points at it. */
-const barInWords = (lane, { baseline, states }) =>
-  KINDS.flatMap((kind, index) => (lane[kind] ? `${states[index]} ${factor(lane[kind])} of ${baseline}` : [])).join(
-    ", ",
+function barInWords(lane, { baseline, states }) {
+  const own = KINDS.flatMap((kind, index) =>
+    lane[kind] ? `${states[index]} ${factor(lane[kind])} of ${baseline}` : [],
   );
-
-function speedFill(kind, speed, range) {
-  const isBeyond = speed > range.end;
-  return placed(`fill ${kind}${isBeyond ? " beyond" : ""}`, 0, isBeyond ? 1 : barPosition(speed, range));
+  const other = lane.baselineCold
+    ? [`${baseline} itself ${states[0]} ${factor(lane.baselineCold)} of ${states[1]}`]
+    : [];
+  return [...own, ...other].join(", ");
 }
 
+/** An entry of a legend: what a part of a bar (`fill`) or a line (`mark`) of a `kind` stands for. */
+export const keyOf = (shape, kind, name) => element("span", "", element("i", `${shape} ${kind}`), name);
+
 /**
- * The bar of a lane on a scale (`speedRange`), after its two figures: behind the bar they would seem to belong to the next
- * column (#10130).
+ * A bar with its two figures before it: behind the bar they would seem to belong to the next column (#10130). `figures` are
+ * `[node, name]`. Their names and `legend` stand below where the style shows a `caption`. It says `words` to who cannot see
+ * it or points at it.
  */
-export function speedBar(lane, range) {
-  const fills = KINDS.filter((kind) => lane[kind]).map((kind) => speedFill(kind, lane[kind], range));
-  const track = element("div", "track", ...fills, placed("mark warm", barPosition(1, range)));
-  const bar = element("div", "bar speeds", ...KINDS.map((kind) => figure(kind, lane[kind])), track);
+export function barWith(className, words, figures, track, legend) {
+  const names = figures.map(([, name]) => element("span", "caption", name));
+  const nodes = figures.map(([node]) => node);
+  const bar = element("div", `bar ${className}`, ...nodes, track, ...names, element("div", "caption key", ...legend));
   bar.setAttribute("role", "img");
-  bar.title = barInWords(lane, range);
-  bar.setAttribute("aria-label", bar.title);
+  bar.title = words;
+  bar.setAttribute("aria-label", words);
   return bar;
 }
 
-/** The names of the figures, the mark and the scale, above a column of bars. Five steps fit on a phone. */
+const marksOf = ({ baseline, states }) =>
+  KINDS.map((kind, index) => keyOf("mark", kind, `${baseline} ${states[index]}`));
+
+/**
+ * The bar of a lane on a scale (`speedRange`). A program that got slower after its first run shows its warm speed as a red
+ * line inside the blue.
+ */
+export function speedBar(lane, range) {
+  const at = (speed) => barPosition(speed, range);
+  const coldEnd = lane.first ? at(lane.first) : 0;
+  const warmEnd = at(lane.warm);
+  const fill = (kind, speed, from, width) =>
+    speed ? [placed(`fill ${kind}${speed > range.end ? " beyond" : ""}`, from, width)] : [];
+  const cold = fill("cold", lane.first, 0, coldEnd);
+  const warm = fill("warm", lane.warm, Math.min(coldEnd, warmEnd), Math.max(0, warmEnd - coldEnd));
+  const track = element(
+    "div",
+    "track",
+    // The one that ends first comes first and lies on top.
+    ...(warmEnd < coldEnd ? [...warm, ...cold] : [...cold, ...warm]),
+    ...(lane.baselineCold ? [placed("mark cold", at(lane.baselineCold))] : []),
+    placed("mark warm", at(1)),
+  );
+  const figures = KINDS.map((kind, index) => [figure(kind, lane[kind]), range.states[index]]);
+  return barWith("speeds", barInWords(lane, range), figures, track, marksOf(range));
+}
+
+/** The names of the figures, the marks and the scale, above a column of bars. Five steps fit on a phone. */
 export function speedScale(range) {
-  const { end, baseline, states, cutsOff } = range;
+  const { end, states, cutsOff } = range;
   const steps = [0, 0.25, 0.5, 0.75, 1].map((share) => {
     const step = element("span", "", `${share * end}×`);
     step.style.left = percent(barPosition(share * end, range));
     return step;
   });
   const key = [
-    element("span", "", element("i", "mark warm"), `${baseline} (1×)`),
-    ...(cutsOff ? [element("span", "", element("i", "fill beyond"), "beyond the scale")] : []),
+    ...marksOf(range),
+    ...(cutsOff ? [keyOf("fill", "beyond", "beyond the scale")] : []),
     element("span", "better", "higher is better"),
   ];
   return element(

@@ -1,8 +1,8 @@
 // (#11082) The bar of a program's size: the program itself, extended by the engine that it needs to run. JavaScript needs V8,
 // WebAssembly needs V8 or Wasmtime, and a native executable needs neither. The visitor can leave the engines out.
-import { element, tint } from "./benchmark-bar.js";
-import { engineOf, inBytes, sumOf } from "./benchmark-speed-data.js";
-import { barWith, figure, inWords, partKey, partStyle, scaleOf, stackedTrack } from "./benchmark-stacked-bar.js";
+import { barWith, element, keyOf, tint } from "./benchmark-bar.js";
+import { engineOf, ENGINES, inBytes, sumOf } from "./benchmark-speed-data.js";
+import { figure, inWords, partKey, partStyle, scaleOf, stackedTrack } from "./benchmark-stacked-bar.js";
 
 const PARTS = {
   code: { name: "program", tint: tint("20, 140, 120", "70, 205, 180", "111, 214, 195") },
@@ -10,10 +10,8 @@ const PARTS = {
 };
 
 export const SIZE_STYLE = `
-  .bar.sizes { grid-template-columns: 7ch 7ch 1fr; gap: 4px 8px; font-size: 12px; }
-  /* A program of some kB is not seen beside an engine. */
-  .sizes .fill.code { z-index: 1; }
-  .sizes .mark { z-index: 2; }
+  .bar.sizes > .caption { display: block; }
+  .bar.sizes > .caption.key { display: flex; }
   ${partStyle(PARTS)}
 `;
 
@@ -47,12 +45,18 @@ export function sizeChart(lanes, { baseline: baselineName = "V8", engines = {} }
       const end = scaleOf(builds.flatMap(barsOf));
       return (lane) => {
         const [own, baseline] = barsOf(lane);
+        const figures = [[figure("code", own?.slice(0, 1), inBytes), own ? PARTS.code.name : ""]];
+        figures.push(
+          own?.length > 1
+            ? [figure("total", own, inBytes), `with ${ENGINES[engineOf(lane)].label}`]
+            : [element("span"), ""],
+        );
         return barWith(
-          "sizes",
+          "stacked sizes",
           `${words("Size", own)}; ${words(baselineName, baseline)}`,
-          figure("code", own?.slice(0, 1), inBytes),
-          own?.length > 1 ? figure("total", own, inBytes) : element("span"),
+          figures,
           stackedTrack(own, baseline, { end, lines }),
+          baseline ? [keyOf("mark", "warm", `${baselineName} ${inBytes(sumOf(baseline))}`)] : [],
         );
       };
     },
