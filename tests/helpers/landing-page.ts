@@ -6,7 +6,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 const WEBSITE = resolve(import.meta.dirname, "..", "..", "website");
 
 /** The plain scripts of the conformance pages, in their order. */
-export const CONFORMANCE_SCRIPTS = ["t262-view-state.js", "t262-target-donuts.js"];
+export const CONFORMANCE_SCRIPTS = ["t262-view-state.js", "t262-target-donut.js"];
 export const conformanceScript = (name: string) => readFileSync(resolve(WEBSITE, "components", name), "utf8");
 
 /** A measured IR envelope of 100 cases, as the site's publisher writes it, with `fields` added. */

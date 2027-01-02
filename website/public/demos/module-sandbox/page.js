@@ -1,4 +1,4 @@
-import { duration, figuresTable, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
+import { cost, duration, figuresTable, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
 import { element } from "../../shared/element.js";
 
 const BUILDS = [
@@ -115,7 +115,7 @@ function accessorsTable({ times }) {
     { title: "JavaScript, one read" },
     { title: "Merged, one read" },
   ];
-  const { node, cells } = table("The package reads", columns, ACCESSORS);
+  const { node, cells } = table("The package reads", columns.map(cost), ACCESSORS);
   ACCESSORS.forEach(({ loop }, row) => {
     const { javascript, merged } = times[loop];
     const texts = [

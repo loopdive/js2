@@ -64,5 +64,5 @@ it("says so when no package is left", async () => {
   const page = await open([{ esEdition: { required: 2020, requiredLabel: "ES2020" } }]);
   page.set(0);
   expect(page.names()).toEqual([]);
-  expect(page.root.querySelector(".results")?.textContent).toContain("No tested package runs with this edition.");
+  expect(page.root.querySelector(".results")?.textContent).toContain("No tested package fits this choice.");
 });

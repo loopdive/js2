@@ -24,21 +24,25 @@ function trendCell(lane) {
   );
 }
 
-const textColumn = (title, name) => ({
+/** A column with a time or a size. */
+const costColumn = (title, name) => ({
   title,
+  better: "lower",
   kind: "size",
   cell: (lane) => element("td", "size", lane[name] ?? "–"),
 });
 
 const COLUMNS = {
   speed: { title: "Speed", kind: "speed", cell: (lane, range) => element("td", "speed", speedBar(lane, range)) },
-  compile: textColumn("Compile", "compile"),
-  size: textColumn("Size", "size"),
-  trend: { title: "Trend", kind: "trend", cell: trendCell },
+  compile: costColumn("Compile", "compile"),
+  size: costColumn("Size", "size"),
+  trend: { title: "Trend", kind: "trend", better: "higher", cell: trendCell },
 };
 
-function heading({ title, kind }, note, ...more) {
-  const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", note), ...more);
+/** `better` says whether the higher or the lower figure of a column is the better one. The scale of the bars says its own. */
+function heading({ title, kind, better }, note, ...more) {
+  const notes = [note, better && `${better} is better`].filter(Boolean).join(" · ");
+  const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", notes), ...more);
   cell.scope = "col";
   return cell;
 }
@@ -58,7 +62,7 @@ function detailRow(program, columnCount) {
   if (program.source) parts.append(element("div", "", element("h4", "", "Source"), sourceCode(program)));
   const lanes = program.lanes.filter(hasTrend);
   if (lanes.length > 0) {
-    parts.append(element("div", "", element("h4", "", "Warm speed over time"), trendChart(lanes)));
+    parts.append(element("div", "", element("h4", "", "Warm speed over time, higher is better"), trendChart(lanes)));
   }
   const cell = element("td", "detail", parts);
   cell.colSpan = columnCount;
