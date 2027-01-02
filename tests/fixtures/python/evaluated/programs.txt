@@ -361,11 +361,11 @@ print(x, "ab"[False], [0] * True)
 ====
 print(1.5 % 0)
 -->
-!ZeroDivisionError: float modulo by zero
+!ZeroDivisionError: division by zero
 ====
 print(1 // 0)
 -->
-!ZeroDivisionError: integer division or modulo by zero
+!ZeroDivisionError: division by zero
 ====
 def f(a, /, b, *, c, d=4): return (a, b, c, d)
 print(f(1, 2, c=3), f(1, b=2, c=3, d=5))

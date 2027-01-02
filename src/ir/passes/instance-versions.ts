@@ -7,36 +7,39 @@
 import { instructionsUsing } from "../analysis/function-uses.js";
 import type { IrFunction, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { cleanUp } from "./clean-up.js";
-import { foldInstanceTests, type KnownClass, type KnownParameters } from "./fold-instance-tests.js";
+import { type ClassOf, foldInstanceTests, type KnownClass, type KnownParameters } from "./fold-instance-tests.js";
+
+/** The parameters that a function uses, with their positions, and its versions so far. */
+function calleeWithoutVersions(fn: IrFunction) {
+  const usersOf = instructionsUsing(fn);
+  const used = fn.params.map(({ value }, index) => [index, value] as const);
+  return { used: used.filter(([, value]) => usersOf(value).length > 0), versions: new Map<string, IrFunction>() };
+}
 
 export class InstanceVersions {
-  readonly #versions = new Map<IrFunction, Map<string, IrFunction>>();
+  readonly #callees = new Map<IrFunction, ReturnType<typeof calleeWithoutVersions>>();
 
   /** `finish` is what else to do with a version whose parameters are known. */
   constructor(private readonly finish = (version: IrFunction, _known: KnownParameters): IrFunction => version) {}
 
   /** `callee` for arguments of the classes that `classOf` knows, or undefined where they tell it nothing. */
-  of(
-    call: IrInstrCall,
-    callee: IrFunction,
-    classOf: (value: IrValueId) => KnownClass | undefined,
-  ): IrFunction | undefined {
-    const known = new Map<IrValueId, KnownClass>();
-    const usersOf = instructionsUsing(callee);
+  of(call: IrInstrCall, callee: IrFunction, classOf: ClassOf): IrFunction | undefined {
+    const classes = new Map<IrValueId, KnownClass>();
+    let known = this.#callees.get(callee);
+    if (!known) this.#callees.set(callee, (known = calleeWithoutVersions(callee)));
+    const { used, versions } = known;
     let key = "";
-    for (const [index, { value }] of callee.params.entries()) {
-      const given = usersOf(value).length > 0 && classOf(call.args[index]!);
+    for (const [index, value] of used) {
+      const given = classOf(call.args[index]!);
       if (!given) continue;
-      known.set(value, given);
+      classes.set(value, given);
       key += `${index} ${given.shape.classId} ${given.exact} ${given.isPresent};`;
     }
-    if (known.size === 0) return undefined;
-    let versions = this.#versions.get(callee);
-    if (!versions) this.#versions.set(callee, (versions = new Map()));
+    if (classes.size === 0) return undefined;
     let version = versions.get(key);
     // No registry: the allocations that go here stay in the function itself.
     if (!version) {
-      version = this.finish(cleanUp(foldInstanceTests(callee, known), { decidedBranches: "take-arm" }), known);
+      version = this.finish(cleanUp(foldInstanceTests(callee, classes), { decidedBranches: "take-arm" }), classes);
       versions.set(key, version);
     }
     return version;

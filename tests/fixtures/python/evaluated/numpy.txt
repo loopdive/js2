@@ -1209,7 +1209,7 @@ d = {np.int64(1): "a"}; print(d[1], 1 in d, np.float64(1) in d, np.int64(1) in {
 {np.zeros(2): 1}
 -->
 a True True True True
-!TypeError: unhashable type: 'numpy.ndarray'
+!TypeError: cannot use 'numpy.ndarray' as a dict key (unhashable type: 'numpy.ndarray')
 ====
 import numpy as np
 a = np.arange(3); a[[0, 5]]
