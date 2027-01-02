@@ -2,11 +2,8 @@
 /** (#9351) `Event`, `CustomEvent` and `EventTarget` (DOM Standard §2), for targets that are in no tree. */
 import { argumentCount, globalClass, isObject } from "./values.js";
 
-interface EventOptions {
-  readonly bubbles?: boolean;
-  readonly cancelable?: boolean;
-  readonly composed?: boolean;
-}
+type Flags<Name extends string> = Partial<Readonly<Record<Name, boolean>>>;
+type EventOptions = Flags<"bubbles" | "cancelable" | "composed">;
 
 // (#9776) Taken while the library starts: the program may put its own in their place.
 const currentTime = performance.now;
@@ -119,8 +116,7 @@ class Event {
 
   stopImmediatePropagation(): void {
     const dispatch = dispatchOf(this);
-    dispatch.isStopped = true;
-    dispatch.isStoppedNow = true;
+    dispatch.isStopped = dispatch.isStoppedNow = true;
   }
 }
 
@@ -140,10 +136,7 @@ class CustomEvent extends Event {
 
 type Callback = ((event: Event) => unknown) | { handleEvent(event: Event): unknown };
 
-interface ListenerOptions {
-  readonly capture?: boolean;
-  readonly once?: boolean;
-  readonly passive?: boolean;
+interface ListenerOptions extends Flags<"capture" | "once" | "passive"> {
   readonly signal?: EventTarget & { readonly aborted: boolean };
 }
 
@@ -175,8 +168,22 @@ function callListener(target: EventTarget, { callback }: Listener, event: Event)
   }
 }
 
+/** What Node's `events` asks a target that is not its own (`lib/internal/event_target.js`). */
+const IS_TARGET: unique symbol = Symbol.for("nodejs.event_target");
+const LISTENERS: unique symbol = Symbol.for("kEvents");
+
 class EventTarget {
+  static readonly [IS_TARGET] = true;
   readonly #listeners = new Map<string, Listener[]>();
+
+  get [LISTENERS](): { get(type: string): object } {
+    const get = (type: string): object => {
+      const all = this.#listeners.get(type) ?? [];
+      const before = (next: object | undefined, { callback }: Listener): object => ({ listener: callback, next });
+      return { size: all.length, next: all.reduceRight(before, undefined) };
+    };
+    return { get };
+  }
 
   addEventListener(type: string, callback: Callback | null, options?: boolean | ListenerOptions | null): void {
     argumentCount(arguments, 2, 'The "type" and "listener" arguments must be specified');
@@ -205,10 +212,8 @@ class EventTarget {
 
   #remove(name: string, removed: Listener): void {
     removed.isRemoved = true;
-    this.#listeners.set(
-      name,
-      this.#listeners.get(name)!.filter((listener) => listener !== removed),
-    );
+    const others = this.#listeners.get(name)!.filter((listener) => listener !== removed);
+    this.#listeners.set(name, others);
   }
 
   dispatchEvent(event: Event): boolean {
@@ -221,10 +226,8 @@ class EventTarget {
     dispatch.isRunning = true;
     const listeners = dispatch.isStopped ? [] : (this.#listeners.get(event.type) ?? []);
     // At the target, those of the capture phase come first.
-    for (const listener of [
-      ...listeners.filter((one) => one.isCapture),
-      ...listeners.filter((one) => !one.isCapture),
-    ]) {
+    const ordered = [true, false].flatMap((isFirst) => listeners.filter((one) => one.isCapture === isFirst));
+    for (const listener of ordered) {
       if (listener.isRemoved) continue;
       if (listener.isOnce) this.#remove(event.type, listener);
       dispatch.isPassive = listener.isPassive;
@@ -232,9 +235,7 @@ class EventTarget {
       dispatch.isPassive = false;
       if (dispatch.isStoppedNow) break;
     }
-    dispatch.isRunning = false;
-    dispatch.isStopped = false;
-    dispatch.isStoppedNow = false;
+    dispatch.isRunning = dispatch.isStopped = dispatch.isStoppedNow = false;
     return !dispatch.isCanceled;
   }
 }
