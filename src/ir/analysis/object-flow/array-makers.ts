@@ -33,21 +33,16 @@ export function countedArray(node: ts.Node): CountedArray | undefined {
  * not. */
 export function mayMakeArray(node: ts.Node): boolean {
   if (api.isArrayLiteralExpression(node) || countedArray(node)) return true;
-  if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;
+  if (!api.isCallOrNewExpression(node)) return false;
   return api.isIdentifier(node.expression) && node.expression.text === "Array";
 }
 
 /** Whether the expression makes a new array of the language, whose elements nothing else can have changed. */
-export function isArrayMaker(
-  node: ts.Node | string,
-  known: KnownTypes,
-  iteratesByIndex: boolean,
-): node is ts.Expression {
-  if (typeof node === "string") return false;
+export function isArrayMaker(node: ts.Node, known: KnownTypes, iteratesByIndex: boolean): boolean {
   if (api.isArrayLiteralExpression(node)) return iteratesByIndex || !node.elements.some(api.isSpreadElement);
   const counted = countedArray(node);
   if (counted) return iteratesByIndex && makesCounted(node as ts.CallExpression, counted, known);
-  if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;
+  if (!api.isCallOrNewExpression(node)) return false;
   // One argument is the length, or the element undefined; several are the elements.
   const args = node.arguments ?? [];
   const isLength = (argument: ts.Expression): boolean =>
@@ -55,6 +50,13 @@ export function isArrayMaker(
   const isTaken = args.length > 1 ? !args.some(api.isSpreadElement) : args.every(isLength);
   return isTaken && namedBuiltIn(node.expression, known) === "Array";
 }
+
+/** Whether it can be `Array(3)`, whose elements are holes. */
+export const hasOnlyLength = (at: ts.Node | string, known: KnownTypes): boolean =>
+  typeof at !== "string" &&
+  api.isCallOrNewExpression(at) &&
+  at.arguments?.length === 1 &&
+  namedBuiltIn(at.expression, known) === "Array";
 
 function makesCounted(
   { expression }: ts.CallExpression,
