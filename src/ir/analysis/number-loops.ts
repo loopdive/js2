@@ -27,6 +27,7 @@ import { convertedToNumber, convertsOneOf, dynamicOperationOf, isOnNumbers } fro
 import { runsUnseen, steadyArraysOf, type SteadyArrays } from "./steady-array-reads.js";
 import { unguarded, type IrLoop, type SlotDef, type SlotSsa, type SlotValue } from "./slot-ssa.js";
 import { isF64, numberInBox } from "./value-types.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /** What a function says about its values and slots. */
 export interface NumberLoopFacts {
@@ -163,9 +164,7 @@ class LoopBody {
     const reads = new Map<number, IrValueId[]>();
     for (const instr of this.instrs) {
       if (instr.kind !== "slot.read") continue;
-      const ofSlot = reads.get(instr.slotIndex);
-      if (ofSlot) ofSlot.push(instr.result!);
-      else reads.set(instr.slotIndex, [instr.result!]);
+      listUnder(reads, instr.slotIndex, instr.result!);
     }
     const owned = new Set(this.instrs.flatMap(stateSlotsOf));
     const slots = new Map<number, Incoming>();

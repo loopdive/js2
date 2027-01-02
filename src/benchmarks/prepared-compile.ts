@@ -32,6 +32,7 @@ import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import type { LaneWidth, ModuleOptimizer } from "../shared/contracts/build-preference.js";
 import { DOM_CALLS, DOM_LITERALS } from "../shared/contracts/direct-dom.js";
+import { RUN_REALM_JOBS } from "../shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
@@ -58,6 +59,8 @@ export interface PreparedBenchmarkProgram {
 export interface TypedEntryExport {
   readonly name: string;
   readonly arity: number;
+  /** The call first runs the promise jobs that earlier calls queued, as the program's host would between two calls. */
+  readonly runsJobs?: boolean;
 }
 
 /** Collect on raw standalone Wasm, then apply on a separate compile before optimization. */
@@ -162,12 +165,14 @@ export function typedEntryProgram(
   moduleFile = "bench.mjs",
 ): PreparedBenchmarkProgram {
   const imports = exports.map(({ name }, index) => `${name} as __body${index}`).join(", ");
-  const wrappers = exports.map(({ name, arity }, index) => {
+  const wrappers = exports.map(({ name, arity, runsJobs }, index) => {
     const params = Array.from({ length: arity }, (_, i) => `p${i}`);
     const signature = params.map((p) => `${p}: number`).join(", ");
-    return `export function ${name}(${signature}): number {\n  return Number(__body${index}(${params.join(", ")}));\n}`;
+    return `export function ${name}(${signature}): number {\n${runsJobs ? `  ${RUN_REALM_JOBS}();\n` : ""}  return Number(__body${index}(${params.join(", ")}));\n}`;
   });
-  const entry = `import { ${imports} } from "./${moduleFile}";\n${wrappers.join("\n")}\n`;
+  // The IR path lowers the call. In JavaScript the host runs the jobs, and the function does nothing.
+  const jobs = exports.some(({ runsJobs }) => runsJobs) ? `function ${RUN_REALM_JOBS}(): void {}\n` : "";
+  const entry = `import { ${imports} } from "./${moduleFile}";\n${jobs}${wrappers.join("\n")}\n`;
   return {
     files: { [moduleFile]: jsModule, "entry.ts": entry },
     entry: "entry.ts",

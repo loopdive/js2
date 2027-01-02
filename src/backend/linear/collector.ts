@@ -147,7 +147,6 @@ export class Collector {
       follow: () => call(this.#block("follow")),
       start: image.start,
       followRange: (block, first, end) => this.#followAll(block, first, end),
-      size: (block) => this.#blockSize([get(block), i32(BLOCK_HEADER.size), op("i32.add")]),
     });
   }
 

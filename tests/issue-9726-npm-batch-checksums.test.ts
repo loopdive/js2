@@ -18,10 +18,10 @@ describe("#9726 npm benchmark checksums", () => {
     [4, "measure", 1],
     [5, "measure", 2],
     [6, "measure", 3],
-  ] as const)("rejects a wrong Wasm result on invocation %i", (badCall, phase, pair) => {
+  ] as const)("rejects a wrong Wasm result on invocation %i", async (badCall, phase, pair) => {
     // One probe and one calibration call precede the paired rounds.
     let calls = 0;
-    const result = measureStandalonePerf(
+    const result = await measureStandalonePerf(
       "op",
       () => (++calls === badCall ? 2 : 1),
       () => 1,
@@ -42,8 +42,8 @@ describe("#9726 npm benchmark checksums", () => {
     expect(npmPerfRows([{ name: "sample", perf: { lanes: { linearDynamic: result } } }])).toEqual([]);
   });
 
-  it.each([NaN, Infinity, -Infinity, undefined])("rejects equal invalid values (%s)", (value) => {
-    const result = measureStandalonePerf(
+  it.each([NaN, Infinity, -Infinity, undefined])("rejects equal invalid values (%s)", async (value) => {
+    const result = await measureStandalonePerf(
       "op",
       () => value,
       () => value,
@@ -54,11 +54,11 @@ describe("#9726 npm benchmark checksums", () => {
     expect(saved.diagnostic).toContain(`Wasm ${String(value)}, Node ${String(value)}`);
   });
 
-  it("catches a driver that only computes index zero of a multi-call batch", () => {
+  it("catches a driver that only computes index zero of a multi-call batch", async () => {
     let ticks = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => ++ticks);
     try {
-      const result = measureStandalonePerf(
+      const result = await measureStandalonePerf(
         "op",
         () => 1,
         (n: number) => n,
@@ -77,8 +77,8 @@ describe("#9726 npm benchmark checksums", () => {
     }
   });
 
-  it("reports the sign of a different zero", () => {
-    const result = measureStandalonePerf(
+  it("reports the sign of a different zero", async () => {
+    const result = await measureStandalonePerf(
       "op",
       () => -0,
       () => 0,
@@ -87,10 +87,10 @@ describe("#9726 npm benchmark checksums", () => {
     expect(result.diagnostic).toContain("Wasm -0, Node 0");
   });
 
-  it("uses the timed returns without extra calls or a constant-result assumption", () => {
+  it("uses the timed returns without extra calls or a constant-result assumption", async () => {
     let wasm = 0,
       node = 0;
-    const result = measureStandalonePerf(
+    const result = await measureStandalonePerf(
       "op",
       () => ++wasm,
       () => ++node,

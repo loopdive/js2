@@ -22,6 +22,8 @@ export interface NativeBenchmark {
   readonly takesText?: boolean | "utf16";
   /** An export to call once after the last run, which may check the results. */
   readonly last?: string;
+  /** An export that runs the promise jobs `entry` queued and answers the result in its place (`TypedEntryExport.runsJobs`). */
+  readonly settled?: string;
   /** Require the same numeric result from every invocation, including warmup. */
   readonly stableResult?: boolean;
   readonly train?: NativeOptions["train"];
@@ -96,13 +98,21 @@ static void hand_over_text(void) { pass_text(text, text_length); }`
 }
 `;
 
-const mainC = ({ entry, takesNumber, takesSeed, takesText, last, stableResult }: NativeBenchmark): string => String.raw`
+const mainC = ({
+  entry,
+  takesNumber,
+  takesSeed,
+  takesText,
+  last,
+  settled,
+  stableResult,
+}: NativeBenchmark): string => String.raw`
 #include <stdio.h>
 #ifndef MAP_POPULATE
 #define MAP_POPULATE 0
 #endif
 double js2_${entry}(${takesSeed ? "double, double" : takesNumber ? "double" : "void"});
-${last ? `double js2_${last}(void);` : ""}
+${[last, settled].map((name) => (name ? `double js2_${name}(void);` : "")).join("\n")}
 ${takesText ? textC(takesText === "utf16") : ""}
 static double now_us(void) {
   struct timespec now;
@@ -113,7 +123,8 @@ static double argument, seed, sample_result;
 ${stableResult ? "static double expected;" : ""}
 static double call(void) {
   ${takesText ? "hand_over_text();" : ""}
-  return js2_${entry}(${takesSeed ? "argument, seed" : takesNumber ? "argument" : ""});
+  ${settled ? "" : "return "}js2_${entry}(${takesSeed ? "argument, seed" : takesNumber ? "argument" : ""});
+  ${settled ? `return js2_${settled}();` : ""}
 }
 static double timed(u32 calls) {
   double result = 0, start = now_us();
@@ -161,7 +172,7 @@ export function buildNativeBenchmark(binary: Uint8Array, output: string, benchma
       : benchmark.takesText
         ? ["resetSource", "appendSourceBlock", "appendSourceUnit", "finishSource"]
         : [];
-  const names = [benchmark.entry, ...text, ...(benchmark.last ? [benchmark.last] : [])];
+  const names = [benchmark.entry, benchmark.settled, ...text, benchmark.last].filter((name) => name !== undefined);
   buildExecutable(binary, output, { train: benchmark.train }, { text: mainC(benchmark), entries: { names } });
 }
 

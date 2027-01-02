@@ -519,12 +519,12 @@ export const popularSpecs = {
     { names: ["Buffer"] },
   ),
   esbuild: workload(
-    "transformSync(70 lines)",
+    "transformSync(60 lines)",
     variants(javascript),
     ({ transformSync }) =>
       (source) =>
         transformSync(source, { minify: true }).code.length,
-    { names: ["transformSync"] },
+    { names: ["transformSync"], unsupported: "Starts its own native program, which a compiled module can't do" },
   ),
   ignore: workload("40 paths against 6 rules", variants(paths), (ignore) => (text) => {
     const rules = ignore().add(["node_modules", "dist/", "*.log", "!keep.log", "src/**/*.test.js", "/.github"]);
@@ -547,15 +547,22 @@ export const popularSpecs = {
     },
   ),
   "p-limit": workload(
-    "hand over 20 tasks to a limit and drop those that wait",
+    "run 20 tasks, a few at a time",
     ["1", "3", "8"],
-    (pLimit) => (concurrency) => {
+    (pLimit) => async (concurrency) => {
       const limit = pLimit(Number(concurrency));
-      for (let i = 0; i < 20; i++) limit(() => i);
-      const waiting = limit.pendingCount;
-      limit.clearQueue();
-      return waiting * 100 + limit.pendingCount + limit.concurrency;
+      let most = 0;
+      const task = async (i) => {
+        most = Math.max(most, limit.activeCount);
+        await null;
+        return i;
+      };
+      const tasks = [];
+      for (let i = 0; i < 20; i++) tasks.push(limit(task, i));
+      const results = await Promise.all(tasks);
+      return results.reduce((sum, i) => sum + i, most * 1000);
     },
+    { isAsync: true },
   ),
   "mime-db": workload(
     "a table from file extensions to types, out of the whole database",
@@ -697,7 +704,7 @@ export const popularSpecs = {
     { names: ["findUpSync"], ...PRIVATE_NODE },
   ),
   "@babel/parser": workload(
-    "parse(70 lines).end",
+    "parse(60 lines).end",
     variants(javascript),
     ({ parse }) =>
       (source) => {
@@ -759,6 +766,3 @@ export const popularSpecs = {
     { names: ["format", "parse"] },
   ),
 };
-
-/** What more a file needs that is only for the Node entry. */
-export const privateNodeSpec = (spec) => Object.freeze({ ...spec, ...PRIVATE_NODE });

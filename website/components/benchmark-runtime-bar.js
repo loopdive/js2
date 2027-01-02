@@ -22,6 +22,7 @@ const linesOf = (baselineName) => [
 
 export const RUNTIME_STYLE = `
   .bar.runtime { grid-template-columns: 7ch 7ch 1fr; }
+  .mark.cold { background: repeating-linear-gradient(#b9d5ff 0 4px, transparent 4px 6px); box-shadow: none; }
   ${partStyle(STEPS)}
 `;
 

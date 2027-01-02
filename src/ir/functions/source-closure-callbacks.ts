@@ -3,6 +3,7 @@
 import { ts } from "../../ts-api.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { SourceClosureInvocationPlan } from "./source-closure-invocation.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 export interface SourceClosureCallbackArgument {
   readonly index: number;
@@ -77,9 +78,7 @@ export function sourceClosureCallbackGraph(
   const calls = new Map<ts.CallExpression, readonly ts.VariableDeclaration[]>();
   const incoming = new Map<ts.VariableDeclaration, (readonly ts.Expression[])[]>();
   const addIncoming = (declaration: ts.VariableDeclaration, args: readonly ts.Expression[]): void => {
-    const list = incoming.get(declaration) ?? [];
-    list.push(args);
-    incoming.set(declaration, list);
+    listUnder(incoming, declaration, args);
   };
   for (const plan of plans.values()) {
     protectedFunctions.add(plan.declaration);

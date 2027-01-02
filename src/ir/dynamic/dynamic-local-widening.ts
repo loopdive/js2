@@ -5,6 +5,7 @@ import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js
 import { ts } from "../../ts-api.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import type { LocalDeclaration } from "./source-dynamic-locals.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /**
  * #3795 — prove the narrow mutable-local shape needed by Acorn's
@@ -82,9 +83,7 @@ export function collectDynamicStringLocalWidening(
       ) {
         invalid.add(text);
       } else {
-        const list = writes.get(text);
-        if (list) list.push(node.right);
-        else writes.set(text, [node.right]);
+        listUnder(writes, text, node.right);
       }
     } else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       const target = updatedIdentifier(node);

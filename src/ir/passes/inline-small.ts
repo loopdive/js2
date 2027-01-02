@@ -73,10 +73,11 @@
 // ## Size budget
 //
 // To avoid runaway code growth, a single caller will not grow beyond
-// `max(4× original, original + 2× MAX_RARE_CALLEE_INSTRS)` instructions (nested ones
+// `max(min(4× original, MAX_GROWN_CALLER_INSTRS), original + 2× MAX_RARE_CALLEE_INSTRS)` instructions (nested ones
 // included) across all inline decisions. The floor lets a trivially-small
 // caller (e.g. a one-instr thunk `return abs(n);`) absorb one or two small
 // callees that would otherwise be blocked by the strict multiplicative bound.
+// The middle limit keeps a caller that is very large already from taking in tens of thousands of copies (#11093).
 // The copies a profile selects are bounded by `MAX_PROFILED_CALLER_GROWTH` and,
 // for the program, `MAX_PROFILED_PROGRAM_GROWTH`.
 //
@@ -146,6 +147,8 @@ const MAX_RARE_ARM_INSTRS = 48;
 /** (#10899) So much of the rare arms in the copies of one caller does not count towards its size budget. */
 const FREE_RARE_ARM_INSTRS = 4 * MAX_RARE_ARM_INSTRS;
 const CALLER_SIZE_BUDGET_MULTIPLIER = 4;
+/** Each pass holds the slots and values of a whole function, and what some do grows with their square. */
+const MAX_GROWN_CALLER_INSTRS = 40_000;
 const MAX_PROFILED_CALLEE_INSTRS = 144;
 const MAX_PROFILED_CALLER_GROWTH = 320;
 const MAX_PROFILED_PROGRAM_GROWTH = 2200;
@@ -453,7 +456,8 @@ function planCopies(
   const packed = readingOf(caller);
   const places = placesIn(packed);
   const originalSize = contents.blockSize;
-  const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
+  const grownTo = Math.min(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, MAX_GROWN_CALLER_INSTRS);
+  const budget = Math.max(grownTo, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
   let currentSize = originalSize;
   let freeRareSize = FREE_RARE_ARM_INSTRS;
   const countedSize = ({ size, rareSize }: InlineBody) => size - Math.min(rareSize, freeRareSize);

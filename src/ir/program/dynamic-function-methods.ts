@@ -10,7 +10,11 @@
  * key's string are the program's; it reads a dense array itself.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
+import {
+  IR_CLOSURE_ARGUMENTS,
+  IR_CLOSURE_ARGUMENT_LIST,
+  IR_CLOSURE_BIND,
+} from "../core/closure-invocation-callables.js";
 import type { BuiltinCall, Call, InPlaceCall } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
@@ -36,6 +40,7 @@ import {
   vectorOf,
   argumentCount,
   argumentOf,
+  callbackCall,
   callSpliced,
   callWithList,
   closureCall,
@@ -55,7 +60,18 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, I32, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  STRING,
+  booleanOf,
+  carried,
+  difference,
+  nullConst,
+  numberConst,
+} from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 
@@ -96,10 +112,7 @@ function call(
   result: IrValueId,
 ): IrInstr[] {
   const none = b.fresh();
-  return [
-    { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-    ...callSpliced(b, receiver, args[0]!, vector, 1, none, result),
-  ];
+  return [nullConst(none), ...callSpliced(b, receiver, args[0]!, vector, 1, none, result)];
 }
 
 /**
@@ -144,6 +157,44 @@ function listElementTest(
   };
 }
 
+/** Check the same limit for an array-like and a forwarded tail. A negative difference denotes an empty tail. */
+function withinLimit(b: ObjectStaticBuilders, instr: IrInstr, count: IrValueId, then: Arm): Arm {
+  const [limit, short] = [b.fresh(), b.fresh()];
+  const overflow: Arm = (r) => rangeErrorAnswer(b, instr, "Maximum call stack size exceeded", r);
+  return (result) => [
+    numberConst(LIST_LIMIT, limit),
+    booleanOf("f64.le", count, limit, short),
+    b.branch(short, then, overflow, result, CARRIER),
+  ];
+}
+
+/** Only %Function.prototype.apply% can take the vector instead of an observable object. */
+export function forwardApply(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValueId, from?: IrValueId): Arm {
+  const { instr, receiver, args } = call;
+  const invoke = callWithList(receiver, args[0]!);
+  const [none, count] = [b.fresh(), b.fresh()];
+  if (from === undefined) {
+    // An entry without parameters can have a null extras vector.
+    const empty: Arm = (r) => callbackCall(b, instr, "apply", receiver, args[0]!, [], r);
+    const checked = withinLimit(b, instr, count, invoke(vector));
+    const present: Arm = (r) => [argumentCount(vector, count), ...checked(r)];
+    const all: Arm = (r) => [
+      { kind: "unary", op: "ref.is_null", rand: vector, result: none, resultType: BOOLEAN },
+      b.branch(none, empty, present, r, CARRIER),
+    ];
+    return (r) => whereCallable(b, call, all, r);
+  }
+  const [length, list] = [b.fresh(), b.fresh()];
+  const tail: Arm = (r) => [
+    nullConst(none),
+    closureCall(IR_CLOSURE_ARGUMENTS, [vector, from, none], list),
+    ...invoke(list)(r),
+  ];
+  const checked = withinLimit(b, instr, length, tail);
+  const apply: Arm = (r) => [argumentCount(vector, count), difference(count, from, length), ...checked(r)];
+  return (r) => whereCallable(b, call, apply, r);
+}
+
 /**
  * §7.3.19 CreateListFromArrayLike(argArray) as the dispatcher's argument list, then `then` over it: an object's or a
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
@@ -169,18 +220,10 @@ export function withArgumentList(
     return [numberConst(0, zero), ...listOf(zero, r)];
   };
   const arrayLike: Arm = (r) => {
-    const [count, limit, short] = Array.from({ length: 3 }, b.fresh);
+    const count = b.fresh();
     return [
       ...readArrayLikeLength(b, instr, argArray, count).instrs,
-      numberConst(LIST_LIMIT, limit),
-      { kind: "binary", op: "f64.le", lhs: count, rhs: limit, result: short, resultType: BOOLEAN },
-      b.branch(
-        short,
-        (s) => listOf(count, s),
-        (s) => rangeErrorAnswer(b, instr, "Maximum call stack size exceeded", s),
-        r,
-        CARRIER,
-      ),
+      ...withinLimit(b, instr, count, (s) => listOf(count, s))(r),
     ];
   };
   const byList = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
@@ -195,12 +238,8 @@ export function withArgumentList(
 /** §20.2.3.1 Function.prototype.apply(thisArg, argArray): Call(`this`, thisArg, the list of argArray). */
 function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const [thisArg, argArray] = call.args as [IrValueId, IrValueId];
-  return whereCallable(
-    b,
-    call,
-    withArgumentList(b, call.instr, argArray, true, callWithList(call.receiver, thisArg)),
-    result,
-  );
+  const invoke = withArgumentList(b, call.instr, argArray, true, callWithList(call.receiver, thisArg));
+  return whereCallable(b, call, invoke, result);
 }
 
 /**
@@ -387,35 +426,29 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
   // A conversion calls another realm's `toString` through its value (#9218).
   const spelled = (name: FunctionPrototypeMethod) =>
     program.objects.prototypeMethodNames.has(name) || (name === "toString" && crossesRealms(program));
+  const rungs: CallerRung[] = [];
+  if (spelled("apply") || program.objects.argumentLists) rungs.push({ ids: [], test: listElementTest });
+  if (bindsFunctions(program))
+    rungs.push({
+      ids: [],
+      test: (b, site) => boundFunctionTest(b, site.callee, (record) => (r) => boundCall(b, record, site, r)),
+    });
   const method = (
     name: FunctionPrototypeMethod,
     algorithm: (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[],
-  ): CallerRung[] =>
-    spelled(name)
-      ? [
-          {
-            name,
-            ids: [functionPrototypeMethodId(name)],
-            test: (b, site) => functionMethodTest(b, site.instr, name, site.callee, (r) => algorithm(b, site, r)),
-          },
-        ]
-      : [];
-  return [
-    ...(spelled("apply") || program.objects.argumentLists ? [{ ids: [], test: listElementTest }] : []),
-    ...(bindsFunctions(program)
-      ? [
-          {
-            ids: [],
-            test: (b: FunctionMethodBuilders, site: CallerCall) =>
-              boundFunctionTest(b, site.callee, (record) => (r) => boundCall(b, record, site, r)),
-          },
-        ]
-      : []),
-    ...method("call", call),
-    ...method("apply", apply),
-    ...method("bind", bind),
-    ...method("toString", functionToString),
-  ];
+  ) => {
+    if (spelled(name))
+      rungs.push({
+        name,
+        ids: [functionPrototypeMethodId(name)],
+        test: (b, site) => functionMethodTest(b, site.instr, name, site.callee, (r) => algorithm(b, site, r)),
+      });
+  };
+  method("call", call);
+  method("apply", apply);
+  method("bind", bind);
+  method("toString", functionToString);
+  return rungs;
 }
 
 /** Bind private state to a non-constructible realm algorithm with an anonymous public name. */
