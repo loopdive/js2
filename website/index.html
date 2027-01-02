@@ -19,7 +19,7 @@
          resolves, and early so the inline page scripts below call
          window.t262ViewState synchronously. -->
     <script src="./components/t262-view-state.js"></script>
-    <script src="./components/t262-target-donuts.js"></script>
+    <script src="./components/t262-target-donut.js"></script>
     <title>JS² — Ahead-of-time JavaScript to WebAssembly compiler</title>
     <meta
       name="description"
@@ -278,19 +278,6 @@
         .edition-chart {
           grid-column: span 1;
         }
-      }
-
-      /* Several targets need the whole width for their donuts. */
-      .conformance-diagrams:has(.several) {
-        grid-template-columns: 1fr;
-        text-align: center;
-      }
-      .conformance-diagrams:has(.several) .feat-filter {
-        justify-content: center;
-      }
-      .conformance-diagrams:has(.several) .conformance-trend {
-        max-width: 720px;
-        margin: 0 auto;
       }
 
       @media (max-width: 720px) {
@@ -3808,7 +3795,7 @@ document.querySelector("#account"); // null
         const linkReport = () => (reportLink.href = t262ViewState.linkTo("./benchmarks/report.html"));
         linkReport();
 
-        const donuts = window.t262TargetDonuts(donutSlot, "./benchmarks/results/");
+        const donut = window.t262TargetDonut(donutSlot, "./benchmarks/results/");
         // The slider reports missing edition data by itself. It loads after the
         // listener below is in place, so that no scope is missed.
         const loadTimeline = () => editionTimeline.setAttribute("src", EDITIONS_URL);
@@ -3817,7 +3804,7 @@ document.querySelector("#account"); // null
         window.updateConformanceDonut = () => {
           const { scope, scopeMap, captionMain } = selection;
           const { editions, captionMain: caption = captionMain } = scopeMap?.get(scope) ?? {};
-          donuts.show({
+          donut.show({
             all: scope === "overall+proposal",
             editions: scope === "overall" ? null : editions,
             caption: scope === "overall" ? "ECMAScript" : caption,
@@ -3826,7 +3813,7 @@ document.querySelector("#account"); // null
         };
         window.updateConformanceDonut();
 
-        const measured = await donuts.loaded;
+        const measured = await donut.loaded;
         if (measured.length === 0) {
           loadTimeline();
           return;

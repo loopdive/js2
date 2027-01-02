@@ -6,7 +6,7 @@
  */
 import { type CutLibrary, cutFiles, type OwnPart } from "./cut-files.js";
 import type { LazyExports, LibraryFile, LibraryFiles, Mentions } from "./library-file.js";
-import { GET_BUILTIN, PROCESS } from "./module-names.js";
+import { GET_BUILTIN, PROCESS, RUNS_TEXT } from "./module-names.js";
 import { type ModuleUses, outlineOf } from "./outline.js";
 import { primordialsText } from "./primordials.js";
 
@@ -68,6 +68,8 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/encoding", ["string_decoder"]],
   ["internal/abort_controller", ["internal/per_context/domexception"]],
   ["internal/perf/usertiming", ["internal/per_context/domexception"]],
+  // The binding that runs texts as modules does.
+  ["internal/modules/cjs/loader", ["path", "internal/validators"]],
   // `process` becomes an emitter when it loads.
   ["internal/process/promises", WARNINGS],
   ["internal/streams/end-of-stream", ["async_hooks"]],
@@ -370,6 +372,7 @@ const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["messaging/clone", ["internal/perf/usertiming"]],
   ["modules/get-builtin", [GET_BUILTIN]],
   ["modules/builtin-names", [GET_BUILTIN, "internal/modules/cjs/loader"]],
+  ["modules/texts", [RUNS_TEXT]],
   ["fs/requests", ["internal/async_hooks"]],
   ["async_wrap/hooks", ["internal/promise_hooks"]],
 ]);
