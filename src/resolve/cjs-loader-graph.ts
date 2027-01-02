@@ -12,7 +12,13 @@ import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { syntaxErrors } from "../checker/source-program.js";
 import { cjsExportNames } from "../cjs-export-names.js";
-import { FILES_SPECIFIER, type ProgramModule, runTimeFiles } from "../shared/cjs-run-time-files.js";
+import {
+  FILE_MODULES,
+  FILES_SPECIFIER,
+  NO_FILES,
+  type ProgramModule,
+  runTimeFiles,
+} from "../shared/cjs-run-time-files.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
   Aborts,
@@ -177,6 +183,8 @@ class CjsLoaderGraph {
   readonly dependencies?: DependencyFilenames;
   private readonly guestPaths?: ReturnType<typeof projectGuestPaths>;
   private filesModuleName?: string;
+  /** The modules of Node that the program requires. */
+  private readonly requiredOfNode = new Set<string>();
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
@@ -257,7 +265,18 @@ class CjsLoaderGraph {
     };
   }
 
+  private get readsFiles(): boolean {
+    const files = [...this.visited.values()];
+    return FILE_MODULES.some(
+      (name) => this.requiredOfNode.has(name) || files.some(({ specifiers }) => specifiers.has(name)),
+    );
+  }
+
   private writeFilesModule(): void {
+    if (!this.readsFiles) {
+      this.files.set(this.filesModule, NO_FILES);
+      return;
+    }
     const names = this.dependencies?.names;
     const modules = [...this.visited.keys()].flatMap((specifier) => {
       const filename = this.guestPaths?.(specifier)?.filename ?? names?.get(specifier);
@@ -556,7 +575,10 @@ class CjsLoaderGraph {
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target, specifier)) modules.set(specifier, target);
-      else if (supplies(specifier, this.kind)) modules.set(specifier, null);
+      else if (supplies(specifier, this.kind)) {
+        modules.set(specifier, null);
+        this.requiredOfNode.add(specifier);
+      }
     }
     return modules;
   }

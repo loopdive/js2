@@ -50,6 +50,7 @@ const CODE: Record<string, string> = {
       code,
     ];`,
   "/main.mjs": `
+    import { existsSync } from "node:fs";
     import { createRequire } from "node:module";
     import { answers } from "./names.js";
     import read from "./reader.js";
@@ -62,6 +63,7 @@ const CODE: Record<string, string> = {
       ...NAMES.flatMap((name) => [answer((id) => require(id), "./data/" + name), answer((id) => require.resolve(id), "./data/" + name)]),
       answer((id) => require(id) === require(id + ".json"), "./data/one"),
       answer((id) => { try { require(id); } catch (error) { return error.name; } }, "./data/bad"),
+      existsSync("./data/none"),
       answer(read, "folder"),
       ...answers(answer),
     ].join("\\n");`,

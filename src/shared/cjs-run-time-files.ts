@@ -41,6 +41,12 @@ export interface ProgramModule {
   readonly isData: boolean;
 }
 
+/** The modules by which a program reads files itself. Only then are the lookups worth Node's library for files. */
+export const FILE_MODULES: readonly string[] = ["fs", "node:fs", "fs/promises", "node:fs/promises"];
+
+/** The module with the lookups of a program that reads no files itself. They have no answer. */
+export const NO_FILES = "export const findFile = () => undefined;\nexport const loadData = findFile;\n";
+
 /**
  * The module with the lookups. The program's own `modules` are no files when it runs. `mains`: the folders with a
  * package.json that names a main file, and that name.

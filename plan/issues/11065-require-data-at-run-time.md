@@ -35,7 +35,9 @@ A data file needs no compiler, and a program with files can read it. `@babel/hel
 - A file that asks for a computed name imports it. The uses that it answers are a table, `RUN_TIME_LOOKUPS`; `Aborts` gives
   them a function that looks first, and ends the program by name as before where there is no answer: for a file of code,
   for a package, and for a relative name that leads out of the program's root.
-- Only a program with files gets the module: a WASI command, or one with private files.
+- Only a program with files gets the module: a WASI command, or one with private files. It needs Node's library for files,
+  which is large. So it looks for names only where the program itself imports or requires `fs`; otherwise a computed name
+  ends the program as before.
 - `CommonJsLinks` gets `findsFiles`, which also says which file needs the module; `CreatedRequire.link` takes the links as `loadedCommonJs` does, in place of two of them.
 - `isCalled` replaces two copies of the same test in `src/cjs-wrapper-names.ts`.
 
