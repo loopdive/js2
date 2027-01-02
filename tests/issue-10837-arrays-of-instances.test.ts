@@ -29,10 +29,10 @@ const ABSENT = {
   "null or undefined": "at([null, undefined], p.n)",
 };
 
-async function answersAsEngine(body: string): Promise<void> {
+async function answersAsEngine(body: string, hasLists = true): Promise<void> {
   const source = `${PROGRAM}\n function test() { ${body} }`;
   expect((await run(source)).answer).toBe(engineAnswerOf(source));
-  expect(hadInstanceArrays()).toBe(true);
+  expect(hadInstanceArrays()).toBe(hasLists);
 }
 
 describe.each(Object.entries(ABSENT))("#10837 arrays of instances and %s", TIMEOUT, (_, v) => {
