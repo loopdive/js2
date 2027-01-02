@@ -39,4 +39,5 @@ LLVM code for WebAssembly reads a global in an assembler text, where a `$` is an
 ## Result
 
 Run locally, Crypto, NavierStokes and EarleyBoyer pass for linear memory and native. CodeLoad gets past
-clang and then needs an engine for its run-time code (#11080). Typescript was not run locally. The new test fails without the change.
+clang and then needs an engine for its run-time code (#11080). Typescript was not run locally. The new test in
+`tests/issue-10170-llvm-optimizer.test.ts` fails without the change.
