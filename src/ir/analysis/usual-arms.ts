@@ -39,15 +39,20 @@ export const usualParts = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     hasRareArm(step) ? step : [step, ...nestedBuffers(step).flatMap((inner) => usualParts(inner))],
   );
 
-/** (#10764) `loop` with each arm that leaves it as a rare one, because it takes such an arm once at most. */
-export function withRareExits(loop: IrLoop): IrLoop {
+/** Answers whether an arm in `loop` ends by leaving it. */
+export function exitsFrom(loop: IrLoop): (arm: readonly IrInstr[]) => boolean {
   const labels = labelsSetIn(instructionsOf(loop));
-  const leaves = (arm: readonly IrInstr[]): boolean => {
+  return (arm) => {
     const last = arm.at(-1);
     if (last?.kind === "early.return") return true;
     if (last?.kind !== "br.label") return false;
     return last.label === labelOf(loop) ? last.mode === "break" : !labels.has(last.label);
   };
+}
+
+/** (#10764) `loop` with each arm that leaves it as a rare one, because it takes such an arm once at most. */
+export function withRareExits(loop: IrLoop): IrLoop {
+  const leaves = exitsFrom(loop);
   const marked = (instr: IrInstr): IrInstr => {
     const own = mapNestedBuffers(instr, (buffer) => buffer.map(marked));
     if (!isBranch(own) || rareArmOf(own)) return own;

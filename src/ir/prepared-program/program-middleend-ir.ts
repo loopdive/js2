@@ -214,7 +214,9 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
   const dividesLoops = controls.threads === true && backend === "linear" && standalone;
   // The tests of a copy bound its variables too, so it is made before the tested values are split.
   replaceEach(functions, (fn) =>
-    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
+    splitTestedValues(
+      separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops, allocations),
+    ),
   );
   const ranges = narrowNumbers(functions, checkBounds(functions, pipeline), pipeline);
   if (limits.checksLoopBounds && backend === "linear" && standalone)

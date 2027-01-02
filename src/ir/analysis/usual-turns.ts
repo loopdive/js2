@@ -10,19 +10,20 @@
  * not there, have ranges, so `narrowIntegers` computes them without an f64, and what never changes is asked once.
  */
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { bufferHasBrLabel, labelOf } from "../core/labels.js";
 import { asVal } from "../core/types.js";
 import { carriedSlotsIn, type CarriedSlots } from "./carried-slots.js";
 import type { IrEffects } from "./effects.js";
 import { instructionsOf } from "./loop-constants.js";
-import { valuesReadOutside } from "./loop-copies.js";
+import { CopyBudget, sizeOf, valuesReadOutside } from "./loop-copies.js";
 import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { steadyStepsOf } from "./steady-steps.js";
-import { hasRareArm, usualParts, usualSteps, withRareExits, type IrBranch } from "./usual-arms.js";
+import { exitsFrom, hasRareArm, rareArm, usualParts, usualSteps, withRareExits, type IrBranch } from "./usual-arms.js";
 import { forEachInstr } from "./value-types.js";
 import { workBehindTests } from "./work-behind-tests.js";
 
 export interface UsualTurns extends CarriedSlots {
-  /** The loop, whose way out is a rare arm too: the copy leaves in front of it, and the loop goes there. */
+  /** The loop, whose way out is a rare arm too: unless it is one of `exits`, the copy leaves in front of it. */
   readonly loop: IrLoop;
   /** The instructions of a turn behind the condition of the loop. */
   readonly body: readonly IrInstr[];
@@ -42,8 +43,25 @@ export interface UsualTurns extends CarriedSlots {
    * or where code behind the loop reads what it computed.
    */
   readonly finishes: boolean;
+  /** The rare arms by which a turn leaves the loop, where the copy can take them itself: nothing waits behind the tests. */
+  readonly exits: ReadonlySet<readonly IrInstr[]>;
   /** The copy asks, behind the usual arm of `branch`, whether its answer is an int32: only the low bits of it count. */
   readonly testsAnswer: (branch: IrBranch) => boolean;
+}
+
+/** The instructions that the ways out of a copy may have together. The others stay with the loop behind it. */
+const MAX_EXIT_INSTRS = 60;
+
+/** Those of the rare arms in `steps` that the copy can take itself. Only the loop can go on with the next turn in one. */
+function exitsOf(loop: IrLoop, steps: readonly IrInstr[]): readonly (readonly IrInstr[])[] {
+  const leaves = exitsFrom(loop);
+  const label = labelOf(loop);
+  const budget = new CopyBudget(MAX_EXIT_INSTRS);
+  return steps
+    .filter(hasRareArm)
+    .map(rareArm)
+    .filter((arm) => leaves(arm) && (label === undefined || !bufferHasBrLabel(arm, label, "continue")))
+    .filter((arm) => budget.take(arm.reduce((size, instr) => size + sizeOf(instr), 0)));
 }
 
 const bodyOf = (loop: IrLoop): readonly IrInstr[] =>
@@ -90,7 +108,8 @@ export function usualTurnsIn(
     const factors = factorsOf(turn, parts, { steady, changing }, isKey);
     const storesInCondition = usualParts(loop.cond).some((part) => behindTests.has(part));
     const finishes = !storesInCondition && valuesReadOutside(fn, instructionsOf(original)).length === 0;
-    return { ...slots, loop, body, size: parts.length, behindTests, steady, factors, finishes, testsAnswer };
+    const exits = new Set(finishes && behindTests.size === 0 ? exitsOf(loop, steps) : []);
+    return { ...slots, loop, body, size: parts.length, behindTests, steady, factors, finishes, exits, testsAnswer };
   };
 }
 
