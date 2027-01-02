@@ -31,6 +31,7 @@ import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contrac
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { hasUseStrictPrologue } from "./shared/is-strict-function.js";
 import { jsonInitializer } from "./shared/json-initializer.js";
+import { COMPUTED_NAME, COMPUTED_RESOLVE, lookupFunction, RUN_TIME_LOOKUPS } from "./shared/cjs-run-time-files.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
@@ -48,14 +49,16 @@ export interface MainModule {
 
 /** Which modules a CommonJS file's text is linked to. */
 export interface CommonJsLinks {
-  /** The specifiers the graph has a module for. */
-  readonly linked: ReadonlySet<string>;
+  /** What the file requires and the graph has: a specifier to the one under which the file imports its loader. */
+  readonly linked: ReadonlyMap<string, string>;
   /** For a specifier that the program computes: the text that it has then, undefined where it can't have it. */
   readonly computed?: ReadonlyMap<string, string | undefined>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
+  /** Called where the file looks for a name that it computes. Undefined for a program without files when it runs. */
+  readonly findsFiles?: () => void;
   /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
   readonly paths?: {
     readonly filename: string;
@@ -80,12 +83,24 @@ export function freshName(source: ts.SourceFile, base: string): string {
 export class Aborts {
   readonly functions = new Map<string, string>();
 
-  constructor(private readonly source: ts.SourceFile) {}
+  /** `links`: where the program may have files when it runs, whether it has, and the name of this one. */
+  constructor(
+    private readonly source: ts.SourceFile,
+    private readonly links: Pick<CommonJsLinks, "findsFiles" | "paths"> = {},
+  ) {}
 
   /** The name of the function for `what`. */
   name(what: string): string {
     const name = freshName(this.source, `__cjs_unsupported_${what.replace(/\W+/g, "_")}`);
-    this.functions.set(name, `function ${name}() {\n  return ${unsupportedCall(what)};\n}\n`);
+    const abort = `return ${unsupportedCall(what)};`;
+    const lookup = this.links.findsFiles ? RUN_TIME_LOOKUPS.get(what) : undefined;
+    if (lookup !== undefined) this.links.findsFiles!();
+    this.functions.set(
+      name,
+      lookup === undefined
+        ? `function ${name}() {\n  ${abort}\n}\n`
+        : lookupFunction(name, lookup, this.links.paths?.filename, abort),
+    );
     return name;
   }
 
@@ -130,7 +145,8 @@ export function requireFunction(
   const loads = [...loaders].map(([specifier, loader]) => `  if (${isOneOf([specifier])}) return ${loader}();\n`);
   if (closedModuleAlias) return `function ${name}(id) {\n${loads.join("")}  ${MISSING_MODULE}}\n`;
   const missing = [...requiredSpecifiers(uses)].filter((specifier) => !loaders.has(specifier));
-  const unseen = `  ${missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "return "}${aborts.call("require of a computed name")};\n`;
+  const isUnseen = missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "";
+  const unseen = `  ${isUnseen}return ${aborts.name(COMPUTED_NAME)}(id);\n`;
   return `function ${name}(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
 }
 
@@ -170,7 +186,7 @@ function requireEdit(call: ts.CallExpression, loader: string): TextEdit {
 
 /**
  * The calls of `requires` linked to the loaders of their modules, one with no module to the function `require`.
- * `linked`: a specifier to the one under which the file imports its loader.
+ * `linked`: as in {@link CommonJsLinks}.
  */
 export function linkRequireCalls(
   source: ts.SourceFile,
@@ -228,13 +244,26 @@ function pathRead(
   return path === undefined ? undefined : replacement(call, JSON.stringify(path));
 }
 
-export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+/** Whether `use` is `require.resolve(name)`. What a literal name is, the compiler knows: it is no name of a file here. */
+function resolvesComputedName({ what, node, isCallee }: UnsupportedUse): boolean {
+  if (what !== "require.resolve" || !isCallee) return false;
+  const { arguments: values } = node.parent as ts.CallExpression;
+  return values.length === 1 && !ts.isStringLiteralLike(values[0]!) && !ts.isSpreadElement(values[0]!);
+}
+
+export function wrapperEdits(
+  names: Pick<WrapperNames, "holdsRequire" | "unsupported">,
+  paths: CommonJsLinks["paths"],
+  aborts?: Aborts,
+): TextEdit[] {
   // A non-call use may replace or delete the wrapper's resolve property.
   const stableResolver =
-    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
+    !names.holdsRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
   const edits: TextEdit[] = [];
   for (const use of names.unsupported) {
-    const edit = pathRead(use, paths, stableResolver) ?? aborts?.edit(use);
+    const isLookup = stableResolver && resolvesComputedName(use);
+    const edit =
+      pathRead(use, paths, stableResolver) ?? aborts?.edit(isLookup ? { ...use, what: COMPUTED_RESOLVE } : use);
     if (edit) edits.push(edit);
   }
   return edits;
@@ -274,10 +303,11 @@ export const strictnessOf = (source: ts.SourceFile): string =>
   hasUseStrictPrologue(source.statements) ? "" : SLOPPY_DIRECTIVE;
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, computed, main, freshModule, paths }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
+  const { linked, computed, main, freshModule, paths } = links;
   const names = wrapperNames(source);
-  const aborts = new Aborts(source);
-  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
+  const aborts = new Aborts(source, links);
+  const calls = linkRequireCalls(source, names.requires, linked, "require");
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
@@ -386,20 +416,26 @@ export function __cjs_load() {
 /**
  * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. As in
  * Node, each is read once, when the file has run, and is undefined if it is no own property or its getter throws.
+ * `members`: names that code compiled to CommonJS reads of `module.exports`, inherited ones too.
  */
-export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>, nodeMarker = false): string {
+export function commonJsFacade(
+  loaderSpecifier: string,
+  names: ReadonlySet<string>,
+  members: ReadonlySet<string>,
+  nodeMarker = false,
+): string {
   const reads: string[] = [];
   const exported = ["__cjs_exports as default"];
   // Node 23+ also names the snapshot itself, even if the object has an own property by this name.
   if (nodeMarker) exported.push('__cjs_exports as "module.exports"');
-  for (const name of names) {
+  for (const name of new Set([...names, ...members])) {
     if (name === "default" || (nodeMarker && name === "module.exports")) continue;
     const isIdentifier = /^[A-Za-z_$][\w$]*$/.test(name);
     const quoted = JSON.stringify(name);
     const variable = `__cjs_export${reads.length}`;
     exported.push(`${variable} as ${isIdentifier ? name : quoted}`);
     reads.push(`let ${variable};
-if (Object.hasOwn(__cjs_exports, ${quoted})) {
+if (${names.has(name) ? `Object.hasOwn(__cjs_exports, ${quoted})` : "__cjs_exports != null"}) {
   try {
     ${variable} = __cjs_exports${isIdentifier ? `.${name}` : `[${quoted}]`};
   } catch {}
@@ -418,11 +454,19 @@ export function esModuleInterop(moduleSpecifier: string): string {
   return `export * from ${from};\nexport { default } from ${from};\nexport const __esModule = true;\n`;
 }
 
-/** The loader of an ES module: `require` gives its namespace, or the export it names `module.exports`. */
-export function esModuleLoader(moduleSpecifier: string, namesModuleExports: boolean): string {
-  const binding = namesModuleExports ? `{ "module.exports" as __cjs_exports }` : "* as __cjs_exports";
-  return `import ${binding} from ${JSON.stringify(moduleSpecifier)};
-export function __cjs_load() {
+/** What `require` gives of an ES module, as `__cjs_exports`: its namespace, or the export `whole` that stands for it. */
+function importOfRequired(moduleSpecifier: string, whole: string | undefined): string {
+  const binding = whole === undefined ? "* as __cjs_exports" : `{ ${JSON.stringify(whole)} as __cjs_exports }`;
+  return `import ${binding} from ${JSON.stringify(moduleSpecifier)};\n`;
+}
+
+/** A module whose default is what `require` gives of an ES module. */
+export const requiredEsModule = (moduleSpecifier: string, whole: string | undefined): string =>
+  `${importOfRequired(moduleSpecifier, whole)}export { __cjs_exports as default };\n`;
+
+/** The loader of an ES module. */
+export function esModuleLoader(moduleSpecifier: string, whole: string | undefined): string {
+  return `${importOfRequired(moduleSpecifier, whole)}export function __cjs_load() {
   return __cjs_exports;
 }
 `;

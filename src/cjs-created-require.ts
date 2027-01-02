@@ -16,9 +16,12 @@ import {
   linkRequireCalls,
   replacement,
   requireFunction,
+  wrapperEdits,
+  type CommonJsLinks,
   type RequireUses,
 } from "./cjs-module-loader.js";
 import {
+  isCalled,
   memberName,
   memberUse,
   passedSpecifier,
@@ -68,6 +71,7 @@ export class CreatedRequire implements RequireUses {
   readonly requires: RequireCall[] = [];
   /** Such a function has another use, so it can be called with any name and asked for its members. */
   passesRequire = false;
+  holdsRequire = false;
   readonly passedSpecifiers = new Set<string>();
   readonly unsupported: UnsupportedUse[] = [];
   private readonly creators: ReturnType<typeof creatorNames>;
@@ -130,25 +134,29 @@ export class CreatedRequire implements RequireUses {
   private readUse(use: ts.Expression): void {
     const call = requireCall(use);
     const member = memberName(use.parent);
+    const ofMember = member === undefined ? undefined : memberUse(use, `require.${member}`);
     if (call) this.requires.push(call);
     // `require.main` is undefined, as in a program whose entry is an ES module.
     else if (member === "main") return;
-    else if (member !== undefined && ts.isIdentifier(use)) this.unsupported.push(memberUse(use, `require.${member}`));
-    else this.passesRequire = true;
+    // `const { resolve } = createRequire(…)` and `createRequire(…).resolve` end no program that only holds the function.
+    else if (ofMember && (ofMember.isCallee || ts.isIdentifier(use))) this.unsupported.push(ofMember);
+    else {
+      this.passesRequire = true;
+      this.holdsRequire ||= !isCalled(use);
+    }
   }
 
-  /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
-  link(linked: ReadonlyMap<string, string>): string {
+  /** The file's text with its calls linked. */
+  link(links: CommonJsLinks): string {
     const { source, requires } = this;
-    const aborts = new Aborts(source);
+    const { linked, paths } = links;
+    const aborts = new Aborts(source, links);
     const require = freshName(source, "__cjs_require");
     const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
-    const called = new Set<ts.Expression>(requires.map(({ call }) => call.expression));
-    const text = applyEdits(source.text, [
-      ...edits,
-      ...[...this.creations].filter((made) => !called.has(made)).map((made) => replacement(made, require)),
-      ...this.unsupported.map((use) => aborts.edit(use)),
-    ]);
+    const uses = [...edits, ...wrapperEdits(this, paths, aborts)];
+    const made = [...this.creations].map((creation) => replacement(creation, require));
+    const isLeft = ({ start, end }: (typeof made)[number]) => !uses.some((use) => use.start <= start && end <= use.end);
+    const text = applyEdits(source.text, [...uses, ...made.filter(isLeft)]);
     const requireText = requireFunction(require, this, loaders, aborts);
     const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
     // The loaders last: ES modules are evaluated in the order of their imports, and the file's own come first.

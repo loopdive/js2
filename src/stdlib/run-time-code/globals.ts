@@ -12,5 +12,5 @@ Object.defineProperties(globalThis, {
 
 /** `REALM_CODE` of dynamic-realm-code.ts. */
 function __js2wasm_realm_code(kind: string, count: number, a: unknown, b: unknown, c: unknown): unknown {
-  return runTexts(kind, [a, b, c].slice(0, count));
+  return runTexts(kind, count > 3 ? (a as unknown[]) : [a, b, c].slice(0, count));
 }

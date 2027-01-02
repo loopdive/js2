@@ -88,7 +88,7 @@ function take(directory, name) {
 
 function absolutePath(path) {
   const text = textOf(path) || refuse("ENOENT");
-  return text.startsWith("/") ? text : `${requireBuiltin.library.process.cwd()}/${text}`;
+  return text.startsWith("/") ? text : `${requireBuiltin.library.cwd}/${text}`;
 }
 const byteLength = (text) => requireBuiltin("buffer").Buffer.byteLength(text);
 const isTooLong = (name) =>
@@ -392,7 +392,7 @@ Object.assign(module.exports, {
 
 // What is there from the start: the program's directory and `os.tmpdir()`, and the files that the build brings.
 const { mkdirAll } = module.exports;
-mkdirAll(requireBuiltin.library.process.cwd(), 0o755);
+mkdirAll(requireBuiltin.library.cwd, 0o755);
 mkdirAll("/tmp", 0o777);
 for (const [path, encoded] of Object.entries(requireBuiltin.library.givenFiles ?? {})) {
   mkdirAll(path.slice(0, path.lastIndexOf("/")) || "/", 0o755);
