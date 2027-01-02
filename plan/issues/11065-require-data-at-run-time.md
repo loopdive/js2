@@ -36,7 +36,7 @@ A data file needs no compiler, and a program with files can read it. `@babel/hel
   them a function that looks first, and ends the program by name as before where there is no answer: for a file of code,
   for a package, and for a relative name that leads out of the program's root.
 - Only a program with files gets the module: a WASI command, or one with private files. It needs Node's library for files,
-  which is large. So it looks for names only where the program itself imports or requires `fs`; otherwise a computed name
+  which is large. So it looks for names only where the program itself imports (`import()` included) or requires `fs`; otherwise a computed name
   ends the program as before.
 - `CommonJsLinks` gets `findsFiles`, which also says which file needs the module; `CreatedRequire.link` takes the links as `loadedCommonJs` does, in place of two of them.
 - `isCalled` replaces two copies of the same test in `src/cjs-wrapper-names.ts`.
@@ -59,4 +59,5 @@ Left:
 - `require.resolve` of a computed name still ends the program where the file also hands `require` on as a value, because
   other code may then replace `resolve`.
 - A CommonJS file that starts the program and requires only computed names still has no `require` at all, as before.
+- A program that gets `fs` only by `process.getBuiltinModule` does not look for names.
 - Packages by a computed name, and code that no import names, need a compiler at run time.

@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 import { afterAll, expect, it } from "vitest";
 import { exportsOf } from "./helpers/answers-as-node.js";
 import { compileProjectApart } from "./helpers/child-compile.js";
+import { ModuleResolver } from "../src/index.js";
+import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-11065-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -72,6 +74,21 @@ for (const [name, text] of Object.entries({ ...DATA, ...CODE })) {
   mkdirSync(dirname(join(root, name)), { recursive: true });
   writeFileSync(join(root, name), text);
 }
+
+it.each([
+  ['import "node:fs";', true],
+  ['import("fs/promises");', true],
+  ['require("fs");', true],
+  ['import "node:path";', false],
+])("adds the lookups only for a program that reads files: %s", (use, isAdded) => {
+  const entry = join(root, "use.mjs");
+  const text = `import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
+    ${use} export const read = (name) => require(name);`;
+  writeFileSync(entry, text);
+  const resolver = new ModuleResolver(root, { target: "standalone", platform: "node", allowJs: true });
+  const { files } = resolveCjsLoaderGraph(entry, root, resolver, { privateFs: true });
+  expect(Object.values(files).some((file) => file.includes("statSync"))).toBe(isAdded);
+});
 
 it("finds and loads what Node does", { timeout: 300_000 }, async () => {
   const entry = join(root, "main.mjs");

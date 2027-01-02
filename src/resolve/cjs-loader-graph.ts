@@ -12,13 +12,7 @@ import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { syntaxErrors } from "../checker/source-program.js";
 import { cjsExportNames } from "../cjs-export-names.js";
-import {
-  FILE_MODULES,
-  FILES_SPECIFIER,
-  NO_FILES,
-  type ProgramModule,
-  runTimeFiles,
-} from "../shared/cjs-run-time-files.js";
+import { FILES_SPECIFIER, NO_FILES, type ProgramModule, runTimeFiles } from "../shared/cjs-run-time-files.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
   Aborts,
@@ -45,6 +39,7 @@ import {
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { needsWrapper, withoutWrapperDeclarations, wrapperNames } from "../cjs-wrapper-names.js";
+import { isFileModule } from "../node-library/shipped-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
@@ -183,8 +178,8 @@ class CjsLoaderGraph {
   readonly dependencies?: DependencyFilenames;
   private readonly guestPaths?: ReturnType<typeof projectGuestPaths>;
   private filesModuleName?: string;
-  /** The modules of Node that the program requires. */
-  private readonly requiredOfNode = new Set<string>();
+  /** Whether the program itself imports or requires Node's module for files. */
+  private readsFiles = false;
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
@@ -265,11 +260,11 @@ class CjsLoaderGraph {
     };
   }
 
-  private get readsFiles(): boolean {
-    const files = [...this.visited.values()];
-    return FILE_MODULES.some(
-      (name) => this.requiredOfNode.has(name) || files.some(({ specifiers }) => specifiers.has(name)),
-    );
+  /** Whether `joinNodeModules` gives the program the module that a file of it names. */
+  private getsOfNode(specifier: string): boolean {
+    if (!supplies(specifier, this.kind)) return false;
+    this.readsFiles ||= isFileModule(specifier);
+    return true;
   }
 
   private writeFilesModule(): void {
@@ -516,7 +511,7 @@ class CjsLoaderGraph {
   private linkImport(filePath: string, file: LoadedFile, specifier: string): string | undefined {
     // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
     // A web project resolves its packages and browser replacements first.
-    if (!this.resolver.browserFiles && supplies(specifier, this.kind)) return undefined;
+    if (!this.resolver.browserFiles && this.getsOfNode(specifier)) return undefined;
     const isApart = specifier.startsWith(REQUIRED);
     const named = isApart ? specifier.slice(REQUIRED.length) : specifier;
     const target = this.resolve(named, filePath, (from) =>
@@ -575,10 +570,7 @@ class CjsLoaderGraph {
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target, specifier)) modules.set(specifier, target);
-      else if (supplies(specifier, this.kind)) {
-        modules.set(specifier, null);
-        this.requiredOfNode.add(specifier);
-      }
+      else if (this.getsOfNode(specifier)) modules.set(specifier, null);
     }
     return modules;
   }

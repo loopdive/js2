@@ -41,10 +41,10 @@ export interface ProgramModule {
   readonly isData: boolean;
 }
 
-/** The modules by which a program reads files itself. Only then are the lookups worth Node's library for files. */
-export const FILE_MODULES: readonly string[] = ["fs", "node:fs", "fs/promises", "node:fs/promises"];
-
-/** The module with the lookups of a program that reads no files itself. They have no answer. */
+/**
+ * The module with the lookups of a program that reads no files itself. They have no answer: Node's library for files is
+ * large, and such a program rarely needs it.
+ */
 export const NO_FILES = "export const findFile = () => undefined;\nexport const loadData = findFile;\n";
 
 /**
