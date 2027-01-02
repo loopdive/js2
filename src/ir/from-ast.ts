@@ -577,8 +577,10 @@ import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bin
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
 import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import {
+  declarationListKind,
   isInLoopOfOwnFunction,
   isModuleInitVarList,
+  isTopLevelStatementDeclaration,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
   type ScriptVarModel,
@@ -3290,7 +3292,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
   if (!redeclaredModuleVar) refuseRedeclaration(d, name, cx);
-  if (!d.initializer) return void lowerUninitializedVar(d, name, isConst, cx);
+  if (!d.initializer) return void lowerUninitializedVar(d, name, cx);
   if (ts.isClassExpression(d.initializer) && isConst && preparedLocalClassExpressionBinding(d.initializer, name, cx)) {
     // Selection proved the class definition inert and the exact Program ABI
     // component already installed every constructor/method body. The class
@@ -3626,8 +3628,8 @@ function bindLocalName(
  * (#7106 Stage 4) `var x;`: the dynamic carrier's `undefined`, in a slot when the body reassigns it. In a loop the
  * declaration runs again and is no write: the store moves before the loop (#7354); elsewhere it stays (same bytes).
  */
-function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
-  const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, cx: LowerCtx): void {
+  const kind = declarationListKind(d.parent as ts.VariableDeclarationList);
   const home = cx.moduleBindings?.get(name);
   const content = cx.resolver?.sealedSites?.localStorage(d);
   if (!home && !content && cx.resolver?.localHoldsLateNumbers?.(d)) {
@@ -3636,8 +3638,7 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     return;
   }
   const isDynamicLet =
-    isLexical &&
-    !isConst &&
+    kind === "let" &&
     !d.type &&
     !!(d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile) &&
     functionObjects.onPreparedDynamicLane(cx.resolver);
@@ -3646,18 +3647,14 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     bindLocalName(d, name, cx.builder.emitDynUndefined(), false, cx);
     return;
   }
-  if (
-    isDynamicLet &&
-    home?.tdzGlobalRef &&
-    home.type.kind === "dynamic" &&
-    ts.isVariableStatement(d.parent.parent) &&
-    ts.isSourceFile(d.parent.parent.parent)
-  ) {
+  if (isDynamicLet && home?.tdzGlobalRef && isTopLevelStatementDeclaration(d)) {
     requireMatchingModuleBindingOwner(home, cx.ownerUnitId, cx.funcName);
-    storeModuleBinding(name, home, cx.builder.emitDynUndefined(), cx);
+    // (#11092) One of numbers or booleans alone, as the object flow found: no read sees what it holds before a store.
+    if (home.type.kind !== "dynamic") endTdz(cx.builder, home);
+    else storeModuleBinding(name, home, cx.builder.emitDynUndefined(), cx);
     return;
   }
-  if (isConst || isLexical || d.type || home) {
+  if (kind !== "var" || d.type || home) {
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: Phase 1 requires an initializer for '${name}' in ${cx.funcName}`,
