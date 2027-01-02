@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { needsMore } from "../src/frontend/python/interactive/input.js";
-import { PythonSession } from "../src/frontend/python/interactive/session.js";
+import { needsMore } from "../packages/frontend-python/src/interactive/input.js";
+import { PythonSession } from "../packages/frontend-python/src/interactive/session.js";
 
 const SESSION = readFileSync(new URL("fixtures/python/prompt/session.txt", import.meta.url), "utf8");
 

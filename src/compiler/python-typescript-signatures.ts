@@ -7,7 +7,7 @@ import type {
   FunctionDefinition,
   Node,
   Parameter,
-} from "../frontend/python/syntax.js";
+} from "../../packages/frontend-python/src/syntax.js";
 import { ts } from "../ts-api.js";
 
 /** Or why Python cannot use it. */

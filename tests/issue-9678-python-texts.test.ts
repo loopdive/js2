@@ -2,7 +2,7 @@
 /** (#9678) The methods of `str` and `textwrap`. `texts.py`, which `issue-9491-python-frontend.test.ts` runs, compares them with CPython. */
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 it.each(["wasmgc", "linear"] as const)("converts Unicode decimal digits at runtime on %s", async (backend) => {
   // The starts of the 37 BMP decimal blocks in CPython 3.14.6.

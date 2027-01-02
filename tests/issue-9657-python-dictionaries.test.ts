@@ -2,7 +2,7 @@
 /** (#9657) Dictionaries in Python. `dictionaries.py`, which `issue-9491-python-frontend.test.ts` runs, compares them with CPython. */
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 const D = "d: dict[str, int] = {}\n";
 

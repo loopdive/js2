@@ -72,7 +72,7 @@ WANTED_RANDOM = [
 ]
 # NumPy calls these through pointers, which the C frontend of js2 does not support: staged/numpy/random/kernels.ts.
 BIT_GENERATORS = "bitgen_t next_uint32 next_uint64 next_double legacy_double".split()
-# Only functions of the C API that raise use these. What takes their place: src/frontend/python/staged/numpy/kernels.ts.
+# Only functions of the C API that raise use these. What takes their place: packages/frontend-python/src/staged/numpy/kernels.ts.
 PYTHON_C_API = ["PyObject", "PyArrayObject", "PyErr_SetString", "PyExc_RuntimeError", "PyExc_ValueError", "npy_gil_error"]
 
 WANTED_PYTHON = {

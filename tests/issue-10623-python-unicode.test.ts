@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it, describe } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
-import { characterByName, unicodeText } from "../src/frontend/python/unicode.js";
-import { UNICODE_DATA } from "../src/stdlib/generated/python-unicode.js";
+import { characterByName, unicodeText } from "../packages/frontend-python/src/unicode.js";
+import { UNICODE_DATA } from "../packages/frontend-python/src/generated/python-unicode.js";
 
 it("keeps CPython's character database independent of the host", () => {
   const module = new WebAssembly.Module(Uint8Array.from(atob(UNICODE_DATA), (c) => c.charCodeAt(0)));

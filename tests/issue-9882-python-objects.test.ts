@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
 import { compileSourceProgram } from "../src/compiler/source-program.js";
 import { emitBinary } from "../src/emit/binary.js";
-import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { IntegerLibrary, ObjectLibrary } from "../packages/frontend-python/src/objects/library.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 import { joinLibrary } from "../src/compiler/joined-library.js";
 
 const file = (path: string): Buffer => readFileSync(new URL(path, import.meta.url));

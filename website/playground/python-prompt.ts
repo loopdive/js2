@@ -2,7 +2,7 @@
 /** (#10146) The Python tab: type a command, see what it answers, and use what it made in the next one. */
 import "./python-prompt.css";
 import { CommandLine } from "./python-command-line.js";
-import type { Answer } from "../../src/frontend/python/interactive/session.js";
+import type { Answer } from "../../packages/frontend-python/src/interactive/session.js";
 import type { Command, OpenFiles } from "./python-prompt-worker.js";
 import PromptWorker from "./python-prompt-worker.js?worker";
 import { Transcript } from "./python-transcript.js";

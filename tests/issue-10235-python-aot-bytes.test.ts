@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
-import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { IntegerLibrary, ObjectLibrary } from "../packages/frontend-python/src/objects/library.js";
 
 const file = (path: string): Buffer => readFileSync(new URL(path, import.meta.url));
 const objects = new ObjectLibrary(

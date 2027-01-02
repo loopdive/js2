@@ -22,8 +22,8 @@ import {
   type PythonInterpreter,
 } from "../src/compiler/python-interpreter/program.js";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
-import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
-import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { PythonCompileError } from "../packages/frontend-python/src/diagnostics.js";
+import { IntegerLibrary, ObjectLibrary } from "../packages/frontend-python/src/objects/library.js";
 import { buildExecutable } from "../src/native/build-executable.js";
 import { PYTHON_MAIN } from "../src/native/python-c.js";
 import { withTorch } from "./native-torch/library.mjs";

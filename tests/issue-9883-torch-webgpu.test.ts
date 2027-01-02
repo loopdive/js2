@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
-import type { Accelerator } from "../src/frontend/python/staged/support.js";
+import type { Accelerator } from "../packages/frontend-python/src/staged/support.js";
 import { WEBGPU_KERNEL_HOST } from "../src/shared/contracts/webgpu-kernels-abi.js";
 import { expectClose } from "./helpers/close-numbers.js";
 import { runOnWebgpu } from "./helpers/webgpu-page.js";

@@ -6,7 +6,7 @@ import { HOST_KERNELS, PYTORCH } from "../shared/contracts/compiled-functions.js
 import type { HostStub } from "../shared/contracts/host-stub.js";
 import type { ModuleHome } from "../frontend/addressed-module.js";
 import { Code, type CValue } from "../../packages/frontend-c/src/code.js";
-import { COMPLEX_KERNELS } from "../stdlib/generated/python-complex.js";
+import { COMPLEX_KERNELS } from "../../packages/frontend-python/src/generated/python-complex.js";
 import { CModule, HOSTS } from "../../packages/frontend-c/src/module.js";
 import { cUnits } from "../../packages/frontend-c/src/program.js";
 import type { TranslationUnit } from "../../packages/frontend-c/src/syntax.js";
@@ -19,13 +19,18 @@ import {
   UNSIGNED,
 } from "../../packages/frontend-c/src/types.js";
 import { irTypeOf } from "../frontend/machine-code.js";
-import type { CompileKernels, KernelImage, KernelOptions, Kernels } from "../frontend/python/staged/kernel-code.js";
-import type { ForeignCode } from "../frontend/python/code.js";
-import { refuse } from "../frontend/python/diagnostics.js";
-import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../frontend/python/syntax.js";
-import { F64 } from "../frontend/python/types.js";
-import { isComplexKernel } from "../frontend/python/staged/complex-arithmetic.js";
-import { PYTORCH_KERNELS } from "../frontend/python/staged/torch/generated/pytorch-kernels.js";
+import type {
+  CompileKernels,
+  KernelImage,
+  KernelOptions,
+  Kernels,
+} from "../../packages/frontend-python/src/staged/kernel-code.js";
+import type { ForeignCode } from "../../packages/frontend-python/src/code.js";
+import { refuse } from "../../packages/frontend-python/src/diagnostics.js";
+import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../../packages/frontend-python/src/syntax.js";
+import { F64 } from "../../packages/frontend-python/src/types.js";
+import { isComplexKernel } from "../../packages/frontend-python/src/staged/complex-arithmetic.js";
+import { PYTORCH_KERNELS } from "../../packages/frontend-python/src/staged/torch/generated/pytorch-kernels.js";
 
 const CPYTHON = "cpython";
 const libraries = [

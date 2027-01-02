@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9621) Write `src/stdlib/generated/python-library.ts`: the files of CPython's library in `third_party/cpython/Lib/`,
+ * (#9621) Write `packages/frontend-python/src/generated/python-library.ts`: the files of CPython's library in `third_party/cpython/Lib/`,
  * unchanged, as texts by the names of their modules. `--check` only tells whether it is up to date.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const path = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const FOLDER = path("third_party/cpython/Lib/");
-const TARGET = path("src/stdlib/generated/python-library.ts");
+const generated = (name) => path(`packages/frontend-python/src/generated/${name}.ts`);
+const TARGET = generated("python-library");
 
 const modules = readdirSync(FOLDER, { recursive: true })
   .map((file) => file.split(sep).join("/"))
@@ -41,40 +42,40 @@ export const pythonLibrary = (name: string): string | undefined =>
 const streams = pythonStreams(path("third_party/cpython/interpreter-library.json.br"), linesOf);
 for (const [target, output] of [
   [TARGET, text],
-  [path("src/stdlib/generated/python-re.ts"), streams.re],
-  [path("src/stdlib/generated/python-re-parser.ts"), streams.reParser],
-  [path("src/stdlib/generated/python-re-compiler.ts"), streams.reCompiler],
-  [path("src/stdlib/generated/python-ast.ts"), streams.ast],
-  [path("src/stdlib/generated/python-annotationlib.ts"), streams.annotations],
-  [path("src/stdlib/generated/python-collections.ts"), streams.collections],
-  [path("src/stdlib/generated/python-contextlib.ts"), streams.contextlib],
-  [path("src/stdlib/generated/python-platform.ts"), streams.platform],
-  [path("src/stdlib/generated/python-async-abc.ts"), streams.asyncAbc],
-  [path("src/stdlib/generated/python-enum.ts"), streams.enum],
-  [path("src/stdlib/generated/python-socket.ts"), streams.socket],
-  [path("src/stdlib/generated/python-dispatch.ts"), streams.dispatch],
-  [path("src/stdlib/generated/python-processes.ts"), streams.processes],
-  [path("src/stdlib/generated/python-ipaddress.ts"), streams.ipaddress],
-  [path("src/stdlib/generated/python-imports.ts"), streams.imports],
-  [path("src/stdlib/generated/python-logging.ts"), streams.logging],
-  [path("src/stdlib/generated/python-threading.ts"), streams.threading],
-  [path("src/stdlib/generated/python-dataclasses.ts"), streams.dataclasses],
-  [path("src/stdlib/generated/python-functools.ts"), streams.functools],
-  [path("src/stdlib/generated/python-inspect-discovery.ts"), streams.inspection],
-  [path("src/stdlib/generated/python-introspection.ts"), streams.introspection],
-  [path("src/stdlib/generated/python-opcode-tables.ts"), streams.opcode],
-  [path("src/stdlib/generated/python-dis.ts"), streams.dis],
-  [path("src/stdlib/generated/python-containers.ts"), streams.containers],
-  [path("src/stdlib/generated/python-ntpath.ts"), streams.ntpath],
-  [path("src/stdlib/generated/python-paths.ts"), streams.paths],
-  [path("src/stdlib/generated/python-warnings.ts"), streams.warnings],
-  [path("src/stdlib/generated/python-unpickle.ts"), streams.unpickle],
-  [path("src/stdlib/generated/python-wide-utf.ts"), streams.wideUtf],
-  [path("src/stdlib/generated/python-koi8.ts"), streams.encodings],
-  [path("src/stdlib/generated/python-pickle.ts"), streams.pickle],
-  [path("src/stdlib/generated/python-streams.ts"), streams.binary],
-  [path("src/stdlib/generated/python-file-io.ts"), streams.files],
-  [path("src/stdlib/generated/python-text-io.ts"), streams.text],
+  [generated("python-re"), streams.re],
+  [generated("python-re-parser"), streams.reParser],
+  [generated("python-re-compiler"), streams.reCompiler],
+  [generated("python-ast"), streams.ast],
+  [generated("python-annotationlib"), streams.annotations],
+  [generated("python-collections"), streams.collections],
+  [generated("python-contextlib"), streams.contextlib],
+  [generated("python-platform"), streams.platform],
+  [generated("python-async-abc"), streams.asyncAbc],
+  [generated("python-enum"), streams.enum],
+  [generated("python-socket"), streams.socket],
+  [generated("python-dispatch"), streams.dispatch],
+  [generated("python-processes"), streams.processes],
+  [generated("python-ipaddress"), streams.ipaddress],
+  [generated("python-imports"), streams.imports],
+  [generated("python-logging"), streams.logging],
+  [generated("python-threading"), streams.threading],
+  [generated("python-dataclasses"), streams.dataclasses],
+  [generated("python-functools"), streams.functools],
+  [generated("python-inspect-discovery"), streams.inspection],
+  [generated("python-introspection"), streams.introspection],
+  [generated("python-opcode-tables"), streams.opcode],
+  [generated("python-dis"), streams.dis],
+  [generated("python-containers"), streams.containers],
+  [generated("python-ntpath"), streams.ntpath],
+  [generated("python-paths"), streams.paths],
+  [generated("python-warnings"), streams.warnings],
+  [generated("python-unpickle"), streams.unpickle],
+  [generated("python-wide-utf"), streams.wideUtf],
+  [generated("python-koi8"), streams.encodings],
+  [generated("python-pickle"), streams.pickle],
+  [generated("python-streams"), streams.binary],
+  [generated("python-file-io"), streams.files],
+  [generated("python-text-io"), streams.text],
 ]) {
   if (!process.argv.includes("--check")) writeFileSync(target, output);
   else if (readFileSync(target, "utf8") !== output) {

@@ -3,8 +3,8 @@
 // A syntax census. Importing, compiling and running a module are separate checks.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
-import { PythonCompileError } from "../../src/frontend/python/diagnostics.ts";
-import { parsePython } from "../../src/frontend/python/parser.ts";
+import { PythonCompileError } from "../../packages/frontend-python/src/diagnostics.ts";
+import { parsePython } from "../../packages/frontend-python/src/parser.ts";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Pass the Lib directory of an unpacked CPython release");

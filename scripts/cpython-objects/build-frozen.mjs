@@ -52,7 +52,7 @@ const output = [
   lines(sources) + "]);",
   "",
 ].join("\n");
-const target = new URL("../../src/stdlib/generated/python-frozen.ts", import.meta.url);
+const target = new URL("../../packages/frontend-python/src/generated/python-frozen.ts", import.meta.url);
 if (flag === "--check") {
   if (readFileSync(target, "utf8") !== output) throw Error("Regenerate python-frozen.ts");
 } else writeFileSync(target, output);

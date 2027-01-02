@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9721) `lambda`. `lambdas.py`, which `issue-9491-python-frontend.test.ts` runs, compares it with CPython. */
 import { expect, it } from "vitest";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {

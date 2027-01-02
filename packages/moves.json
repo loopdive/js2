@@ -1,0 +1,6 @@
+{
+  "src/frontend/c": "packages/frontend-c",
+  "src/frontend/rust": "packages/frontend-rust",
+  "src/stdlib/generated/python-*": "packages/frontend-python",
+  "src/frontend/python": "packages/frontend-python"
+}

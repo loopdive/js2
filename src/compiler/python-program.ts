@@ -1,22 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Compile a Python program (`frontend/python/`) with the optimizer, the runtime and the backends of JavaScript
+ * Compile a Python program (`packages/frontend-python/`) with the optimizer, the runtime and the backends of JavaScript
  * programs. The module exports the program's functions of numbers. `src/runtime/python-run.ts` starts one as its host.
  */
 import { buildCapabilityRequirements } from "../capability-registry.js";
 import { emitBinary } from "../emit/binary.js";
 import { emitWat } from "../emit/wat.js";
-import type { ObjectLibrary } from "../frontend/python/objects/library.js";
+import type { ObjectLibrary } from "../../packages/frontend-python/src/objects/library.js";
 import {
   type FindModule,
   type ResidualProgram,
   residualProgram,
   type SourceFile,
-} from "../frontend/python/staged/program.js";
-import type { KernelOptions } from "../frontend/python/staged/kernel-code.js";
-import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
-import { pythonProgram } from "../frontend/python/program.js";
-import type { Accelerator } from "../frontend/python/staged/support.js";
+} from "../../packages/frontend-python/src/staged/program.js";
+import type { KernelOptions } from "../../packages/frontend-python/src/staged/kernel-code.js";
+import { evaluatedProgram } from "../../packages/frontend-python/src/staged/whole-program.js";
+import { pythonProgram } from "../../packages/frontend-python/src/program.js";
+import type { Accelerator } from "../../packages/frontend-python/src/staged/support.js";
 import { buildHostImportInventory } from "../host-import-policy.js";
 import type { CompileOptions, CompileResult } from "../index.js";
 import type { WasmModule } from "../ir/types.js";

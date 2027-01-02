@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
-import type { Accelerator } from "../src/frontend/python/staged/support.js";
+import type { Accelerator } from "../packages/frontend-python/src/staged/support.js";
 import { expectClose } from "./helpers/close-numbers.js";
 
 const read = (name: string): string =>

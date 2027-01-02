@@ -10,7 +10,7 @@ import {
   interpreterReport,
   type PackageStore,
 } from "../src/compiler/python-interpreter/program.js";
-import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
+import { PythonCompileError } from "../packages/frontend-python/src/diagnostics.js";
 import { runPython } from "../src/runtime/python-run.js";
 
 const read = (name: string): Buffer =>

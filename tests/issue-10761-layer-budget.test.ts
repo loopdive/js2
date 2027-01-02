@@ -77,7 +77,7 @@ describe("#10761 — layers", () => {
     expect(layerOf("src/stdlib/generated/intl-library.ts")).toBeUndefined();
     expect(layerOf("src/runtime/direct-dom.generated.ts")).toBeUndefined();
     expect(layerOf("src/checker/oracle.ts")).toBeUndefined();
-    expect(layerOf("src/frontend/python/parser.ts")).toBeUndefined();
+    expect(layerOf("packages/frontend-python/src/parser.ts")).toBeUndefined();
     expect(layerOf("src/cli.ts")).toBeUndefined();
   });
 

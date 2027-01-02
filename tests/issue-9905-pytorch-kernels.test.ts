@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
 import { createEmptyModule } from "../src/ir/types.js";
-import { PYTORCH_KERNELS } from "../src/frontend/python/staged/torch/generated/pytorch-kernels.js";
+import { PYTORCH_KERNELS } from "../packages/frontend-python/src/staged/torch/generated/pytorch-kernels.js";
 import { joinFunctions, placeFunctions } from "../src/link/compiled-functions.js";
 import { defineFunction, openModule } from "../src/runtime/platform/host-functions.js";
 import { expectClose } from "./helpers/close-numbers.js";

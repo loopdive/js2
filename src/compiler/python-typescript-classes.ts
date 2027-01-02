@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9520) A class of TypeScript as a class of Python, with a method for each thing that Python can do with an object. */
-import { getterOf, setterOf } from "../frontend/python/member-names.js";
-import type { ClassDefinition, Foreign, FunctionDefinition, Parameter } from "../frontend/python/syntax.js";
+import { getterOf, setterOf } from "../../packages/frontend-python/src/member-names.js";
+import type {
+  ClassDefinition,
+  Foreign,
+  FunctionDefinition,
+  Parameter,
+} from "../../packages/frontend-python/src/syntax.js";
 import { ts } from "../ts-api.js";
 import {
   constant,

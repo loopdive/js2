@@ -7,8 +7,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
 import type { SourceBackend } from "../src/compiler/source-program.js";
-import { residualProgram, type SourceFile } from "../src/frontend/python/staged/program.js";
-import type { Statement } from "../src/frontend/python/syntax.js";
+import { residualProgram, type SourceFile } from "../packages/frontend-python/src/staged/program.js";
+import type { Statement } from "../packages/frontend-python/src/syntax.js";
 
 const FIXTURES = new URL("fixtures/python/", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, FIXTURES), "utf8");

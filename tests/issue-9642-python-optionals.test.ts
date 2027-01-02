@@ -2,7 +2,7 @@
 /** (#9642) `int | None` in Python. `optionals.py`, which `issue-9491-python-frontend.test.ts` runs, compares it with CPython. */
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
-import { pythonProgram } from "../src/frontend/python/program.js";
+import { pythonProgram } from "../packages/frontend-python/src/program.js";
 
 const F = "def f(x: int | None, y: int | None) -> None:\n    ";
 const G = "x: int | None = 1\ndef g() -> None:\n    global x\n    x = None\n";

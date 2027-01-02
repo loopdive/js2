@@ -23,7 +23,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 | `absent.txt` | parts that no program needs: a reference to them is null |
 
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
-A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.
+A function that is new in `exports.txt` can be called from `packages/frontend-python/src/objects/` at once.
 
 ## Bisection
 

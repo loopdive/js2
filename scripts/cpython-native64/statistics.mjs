@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createHash } from "node:crypto";
-import { parsePython } from "../../src/frontend/python/parser.ts";
+import { parsePython } from "../../packages/frontend-python/src/parser.ts";
 
 // Select one original function by name. Its double ABI comes from the
 // _statistics accelerator, including the positional-only parameter rule.

@@ -5,7 +5,7 @@ import { programSnapshot, testRuntime, VERSION } from "../tests/dogfood/cpython/
 import { wasmRunner } from "../tests/dogfood/cpython/targets.mjs";
 
 const source = new URL("./cpython-interpreter/builtin-docs.py", import.meta.url);
-const target = new URL("../src/stdlib/generated/python-builtin-docs.ts", import.meta.url);
+const target = new URL("../packages/frontend-python/src/generated/python-builtin-docs.ts", import.meta.url);
 const program = await programSnapshot(testRuntime(), new Map(), source);
 const [version, docs] = JSON.parse(await wasmRunner(program, 30000)(""));
 if (version !== VERSION || !docs.str?.[0] || !docs.len?.[1])

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9872: a list of numbers crosses the border between TypeScript and Python without a copy where nobody can tell. */
 import { describe, expect, it } from "vitest";
-import { PythonCode } from "../src/frontend/python/code.js";
-import { ListOwnership } from "../src/frontend/python/imported/ownership.js";
-import { parsePython } from "../src/frontend/python/parser.js";
+import { PythonCode } from "../packages/frontend-python/src/code.js";
+import { ListOwnership } from "../packages/frontend-python/src/imported/ownership.js";
+import { parsePython } from "../packages/frontend-python/src/parser.js";
 import { compileMulti } from "../src/index.js";
 import { checkArrays } from "./helpers/array-claims.js";
 import { engineAnswerOf, POINT, run } from "./helpers/sealed-programs.js";
