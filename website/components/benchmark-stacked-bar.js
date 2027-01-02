@@ -9,8 +9,8 @@ import { sumOf } from "./benchmark-speed-data.js";
 
 export const STACKED_STYLE = `
   .stacked .value { white-space: nowrap; }
+  .stacked .fill + .fill { border-radius: 0 4px 4px 0; }
   .stacked .fill:has(+ .fill) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  .key .fill { position: static; display: inline-block; width: 11px; height: 11px; margin: 0 7px 0 0; border-radius: 2px; vertical-align: -1px; animation: none; }
 `;
 
 export const partStyle = (kinds) =>
