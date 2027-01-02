@@ -37,7 +37,9 @@ The names of the readers and their places are known where the functions are made
 ### Acceptance criteria
 
 - A program with more than 100,000 globals runs its setup while it compiles.
-- Programs compile to the same bytes as before.
+- Programs keep what they compile to. One thing moves: what the setup made may take a third of the module's size, and the
+  names of the exports counted there (about 16 bytes for each function). A large program close to that limit can now keep
+  its setup at run time.
 - The output layer does not grow.
 
 ## Result
