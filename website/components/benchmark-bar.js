@@ -136,5 +136,10 @@ export function speedScale(range) {
   const marks = kinds.map((kind, index) =>
     element("span", "", element("i", `mark ${kind}`), `${baseline} ${states[index]}`),
   );
-  return element("div", "bar heading", ...names, element("div", "", element("div", "key", ...marks), scale));
+  return element(
+    "div",
+    "bar heading",
+    ...names,
+    element("div", "", element("div", "key", ...marks, element("span", "better", "higher is better")), scale),
+  );
 }

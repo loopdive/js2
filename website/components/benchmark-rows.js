@@ -33,18 +33,13 @@ const costColumn = (title, name) => ({
 });
 
 const COLUMNS = {
-  speed: {
-    title: "Speed",
-    kind: "speed",
-    better: "higher",
-    cell: (lane, range) => element("td", "speed", speedBar(lane, range)),
-  },
+  speed: { title: "Speed", kind: "speed", cell: (lane, range) => element("td", "speed", speedBar(lane, range)) },
   compile: costColumn("Compile", "compile"),
   size: costColumn("Size", "size"),
   trend: { title: "Trend", kind: "trend", better: "higher", cell: trendCell },
 };
 
-/** `better` says whether the higher or the lower figure of a column is the better one. */
+/** `better` says whether the higher or the lower figure of a column is the better one. The scale of the bars says its own. */
 function heading({ title, kind, better }, note, ...more) {
   const notes = [note, better && `${better} is better`].filter(Boolean).join(" · ");
   const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", notes), ...more);

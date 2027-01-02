@@ -194,7 +194,7 @@ function times({ times: measured, problem, build }) {
 
 /** With an input that is known at compile time, the optimizer can compute part of the answer. */
 function fixedInputRow({ warm, problem }) {
-  return warm === null ? problem : `${warm.toFixed(2)}× of V8's speed, WasmGC`;
+  return warm === null ? problem : `${warm.toFixed(2)}× of V8's speed, higher is better, WasmGC`;
 }
 
 // An issue here is a file of this project (plan/issues), shown by the dashboard. Its number can be another pull request's

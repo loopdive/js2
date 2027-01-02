@@ -105,7 +105,8 @@
           <h2>Faster than regular Python.</h2>
           <p>
             The same Python files, without type annotations: in CPython, the regular Python, and compiled by js2 to
-            WebAssembly and to a native program. The bars show how long one run takes, so shorter is better.
+            WebAssembly and to a native program. The large figure is the speed of the
+            WebAssembly module: higher is better. The bars show how long one run takes: shorter is better.
           </p>
         </div>
         <div id="speed-cards"></div>
@@ -238,7 +239,7 @@
                 </td>
               </tr>
               <tr>
-                <th scope="row">Size, compressed</th>
+                <th scope="row">Size, compressed (lower is better)</th>
                 <td data-label="Compiled by js2">From about 1 kB</td>
                 <td data-label="In CPython’s interpreter">About 7 MB, more with packages</td>
               </tr>

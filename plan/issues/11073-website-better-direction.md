@@ -27,11 +27,11 @@ bars stand beside times and sizes, where the smaller figure is the better one, a
 
 The direction belongs to the column that a figure stands in, so it is stated once where the site defines its columns:
 
-- `benchmark-rows.js` (benchmark page, npm page): `better` on every entry of `COLUMNS`, shown by `heading` beside the note.
-- `benchmark-speeds.js` (homepage, Python page): the heading of the one speed column.
-- `shared/demo.js`: `cost` marks a column with times or sizes, for `figuresTable` and the tables of the demos.
-- Written by hand, so edited by hand: the homepage's WASI figures, the edge demo's two tables, the white paper, the
-  application benchmark's line, the Python page's source line, the playground's sidebar and its output.
+- `benchmark-bar.js`: `speedScale`, which stands above every column of speed bars on all pages.
+- `benchmark-rows.js` (benchmark page, npm page): `better` on the other entries of `COLUMNS`, shown by `heading`.
+- `shared/demo.js`: the same field for the tables of the demos; `cost` marks a column with times or sizes, for `figuresTable` and the tables of the demos.
+- Written by hand, so edited by hand: the homepage's WASI figures, the edge demo's two tables, both files of the white paper,
+  the application benchmark's line, the Python page's introduction and size, the playground's sidebar and its output.
 
 Acceptance criteria:
 

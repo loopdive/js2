@@ -32,7 +32,6 @@ const STYLE = `
   * + th, * + td { padding-left: 24px; }
   thead th { padding-bottom: 0; }
   .title { color: var(--fg-faint); font-size: 11px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; }
-  .better { margin-left: 12px; color: var(--fg-soft); font-size: 12px; }
   tbody th { color: var(--fg-soft); line-height: 20px; overflow-wrap: anywhere; vertical-align: top; }
   tbody > tr > * { padding-top: 4px; padding-bottom: 4px; }
   tbody tr:first-child > * { padding-top: 14px; }
@@ -76,16 +75,7 @@ function table(rows, { baseline }) {
   const columns = element("colgroup", "", element("col", "program"), element("col", "build"), element("col"));
   const names = element("th", "names", element("span", "title", "Program"));
   names.colSpan = 2;
-  const titles = [
-    names,
-    element(
-      "th",
-      "",
-      element("span", "title", "Speed"),
-      element("span", "better", "higher is better"),
-      speedScale(range),
-    ),
-  ];
+  const titles = [names, element("th", "", element("span", "title", "Speed"), speedScale(range))];
   for (const title of titles) title.scope = "col";
   const programs = [...groupBy(rows, ({ program }) => program)];
   return element(

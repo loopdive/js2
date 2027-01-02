@@ -24,7 +24,7 @@ it("takes the measured speed, not the quotient of the median times", async () =>
   expect(details["Times, lower is better"]).toBe(
     "WasmGC: warm 5 µs, V8 2 µsLinear memory: warm 8 µs, V8 2 µsNative: warm 1 µs, V8 2 µs",
   );
-  expect(details["Input known to the compiler"]).toBe("3.00× of V8's speed, WasmGC");
+  expect(details["Input known to the compiler"]).toBe("3.00× of V8's speed, higher is better, WasmGC");
 });
 
 it("gives the reason for a build without a speed, and never an old or a false one", async () => {
