@@ -125,9 +125,7 @@ import { onPacked, readingOf } from "../packed/reading.js";
 import { BodyCopier, type CopiedCall } from "./copy-body.js";
 import { effectsOf } from "../analysis/effects.js";
 import { functionContents } from "../analysis/function-contents.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
-import { irValueTypes } from "../analysis/value-types.js";
-import { knownClassOf } from "./fold-instance-tests.js";
+import { classesIn, type ClassOf } from "./fold-instance-tests.js";
 import { InstanceVersions } from "./instance-versions.js";
 import { planInlineCfg } from "../analysis/inline-cfg.js";
 import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
@@ -233,12 +231,10 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
     isHot: (call) => hotCalls.has(call),
     isRare: (callee) => callSiteCounts.get(callee.unitId)! <= MAX_RARE_CALLS,
     growth: { left: MAX_PROGRAM_GROWTH },
-    bodiesOf: (caller, call, callee) => {
+    bodiesOf: (call, callee, classOf) => {
       const grown = inlined.get(callee.unitId) ?? callee;
       const bodies = hotCalls.has(call) ? [largeBody(callee)] : [smallBody(grown), smallBody(callee)];
-      const version = versions.of(call, grown, (value) =>
-        knownClassOf(value, definitionsOf(caller), irValueTypes(caller)),
-      );
+      const version = versions.of(call, grown, classOf);
       if (version) bodies.push(smallBody(version));
       return bodies.filter((body) => body !== undefined);
     },
@@ -384,7 +380,7 @@ interface InlineSites {
   /** By how much the larger copies in loops may still grow the program. */
   readonly growth: { left: number };
   /** What can take its place, the best one first. */
-  readonly bodiesOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => readonly InlineBody[];
+  readonly bodiesOf: (call: IrInstrCall, callee: IrFunction, classOf: ClassOf) => readonly InlineBody[];
   readonly foldOf?: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
 }
 
@@ -403,7 +399,7 @@ export function replaceCalls(
   registry: AllocSiteRegistry,
   direct?: InlineSites["direct"],
 ): IrFunction {
-  const bodiesOf = (_: IrFunction, call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
+  const bodiesOf = (call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
   const sites = { direct, isHot: () => true, isRare: () => true, growth: { left: 0 }, bodiesOf };
   return inlineIntoFunction(caller, false, byUnitId, sites, replacedCalls, registry);
 }
@@ -463,6 +459,7 @@ function planCopies(
   if (contents.ofKind("call").length === 0) return copies;
   const packed = readingOf(caller);
   const places = placesIn(packed);
+  const classOf = classesIn(caller);
   const originalSize = contents.blockSize;
   const grownTo = Math.min(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, MAX_GROWN_CALLER_INSTRS);
   const budget = Math.max(grownTo, originalSize + LEAST_CALLER_GROWTH);
@@ -490,7 +487,7 @@ function planCopies(
       return isRare || (repeats && body.size <= sites.growth.left);
     };
     const body = sites
-      .bodiesOf(caller, original, callee)
+      .bodiesOf(original, callee, classOf)
       .find((body) => (isHot || isAffordable(body)) && canCopy(body.fn, repeats));
     if (!body) continue;
     if (!isHot && body.operations > MAX_CALLEE_INSTRS) sites.growth.left -= body.size;

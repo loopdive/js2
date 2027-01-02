@@ -544,6 +544,6 @@ export class Cart {
         const { $0: _caller, ...options } = await buildArgv(line.split(" "));
         return JSON.stringify(options).length;
       },
-    { isAsync: true, names: ["buildArgv"], importPath: "package/build/index.mjs" },
+    { isAsync: true, names: ["buildArgv"], importPath: "package/build/index.mjs", ...PRIVATE_NODE },
   ),
 };

@@ -237,7 +237,7 @@ for i in range(100):
     if i == 50:
         done // (i - 50)
 -->
-!ZeroDivisionError: integer division or modulo by zero
+!ZeroDivisionError: division by zero
 ====
 done, i
 -->
@@ -730,7 +730,7 @@ for i in range(30):
 else:
     n // 0
 -->
-!ZeroDivisionError: integer division or modulo by zero
+!ZeroDivisionError: division by zero
 ====
 n, i
 -->

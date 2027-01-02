@@ -65,6 +65,7 @@ import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
+import { throughClosures } from "../functions/unmade-callees.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { instantiation, PreparedSourceGlobal } from "./program-source-globals.js";
@@ -294,6 +295,7 @@ function lowerUnitOnce(
     const unitId = strictness.ambientThisStrict === false ? identity.unitIdByDeclaration.get(code) : undefined;
     return unitId && sealed?.receivesObject(unitId) ? { ...strictness, ambientThisStrict: true } : strictness;
   };
+  const calledConstants = new Set<IrUnitId>();
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
@@ -422,6 +424,7 @@ function lowerUnitOnce(
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
     abortedBody: isAborted,
     ...(abortBodies && { refusedCode: (node) => abortBodies.messageOf(node) }),
+    callsConstant: (unitId) => calledConstants.add(unitId),
   };
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
@@ -494,7 +497,8 @@ function lowerUnitOnce(
     ts.isFunctionDeclaration(declaration)
       ? lowerNumericBody(declaration, options, lowering.numericBodies)
       : lowerFunctionAstToIr(declaration, options);
-  const lowered = sealed ? sealed.withUnreached(unit.id, own, lowering.allocations) : own;
+  const reached = throughClosures(own, calledConstants);
+  const lowered = sealed ? sealed.withUnreached(unit.id, reached, lowering.allocations) : reached;
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
   if (
     lowering.certifiedDelays.has(unit.id) &&

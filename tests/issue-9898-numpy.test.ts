@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9898) Python programs with NumPy. The expected texts are those of NumPy 2.5.3 on CPython 3.13. */
+/** (#9898) Python programs with NumPy. The expected texts are those of NumPy 2.5.3 on CPython 3.13, errors of Python itself those of 3.14. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";

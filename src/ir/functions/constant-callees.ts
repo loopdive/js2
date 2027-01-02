@@ -25,28 +25,29 @@ interface ConstantTarget {
   readonly signature: IrClosureSignature;
 }
 
+/** Where the lowering of a call stands. */
+interface CallHost<Asked extends keyof IrFromAstResolver> {
+  readonly checker?: ts.TypeChecker;
+  readonly resolver?: Pick<IrFromAstResolver, Asked>;
+  readonly identityContext?: { readonly unitIdByDeclaration: ReadonlyMap<ts.Node, IrUnitId> };
+}
+
 /** What {@link constantFunction} answers for a declaration. */
 const functions = new WeakMap<ts.Declaration, ConstantFunction | null>();
 
 /** The code that `call` runs whatever the program does, if the function does not look at how it was called. */
 export function constantTarget(
   call: ts.CallExpression,
-  {
-    checker,
-    resolver,
-    identityContext,
-  }: {
-    readonly checker?: ts.TypeChecker;
-    readonly resolver?: Pick<IrFromAstResolver, "dynamicClosureSignature">;
-    readonly identityContext?: { readonly unitIdByDeclaration: ReadonlyMap<ts.Node, IrUnitId> };
-  },
+  { checker, resolver, identityContext }: CallHost<"dynamicClosureSignature" | "callsConstant">,
 ): ConstantTarget | undefined {
   const { expression } = call;
   if (!checker || !ts.isIdentifier(expression) || ts.isOptionalChain(call) || hasSpreadArgument(call)) return undefined;
   const fn = constantFunction(expression, checker);
   const signature = fn && resolver?.dynamicClosureSignature?.(fn);
   const unitId = fn && identityContext?.unitIdByDeclaration.get(fn);
-  return signature && unitId ? { signature, target: irUnitFuncRef({ unitId, name: expression.text }) } : undefined;
+  if (!signature || !unitId) return undefined;
+  resolver!.callsConstant?.(unitId);
+  return { signature, target: irUnitFuncRef({ unitId, name: expression.text }) };
 }
 
 /**
@@ -56,13 +57,7 @@ export function constantTarget(
  */
 export function onlyCodeOf(
   call: ts.CallExpression,
-  {
-    resolver,
-    identityContext,
-  }: {
-    readonly resolver?: Pick<IrFromAstResolver, "onlyClosureOf" | "sealedBodiesOf">;
-    readonly identityContext?: { readonly unitIdByDeclaration: ReadonlyMap<ts.Node, IrUnitId> };
-  },
+  { resolver, identityContext }: CallHost<"onlyClosureOf" | "sealedBodiesOf">,
 ): IrFuncRef | undefined {
   const closure = resolver?.onlyClosureOf?.(call);
   const unitId = closure && identityContext?.unitIdByDeclaration.get(closure);
