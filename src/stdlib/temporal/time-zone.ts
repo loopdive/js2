@@ -84,11 +84,13 @@ function getFixedOffset(timeZone: string): number | undefined {
   return (parseTimeZoneIdentifier(timeZone) as ParsedTimeZone).offsetNanoseconds;
 }
 
+/** The name that stands for all names of the time zone. One with a fixed offset has no other. */
+export const toPrimaryTimeZone = (timeZone: string): string =>
+  isOffsetTimeZone(timeZone) ? timeZone : getPrimaryIdentifier(timeZone);
+
 /** TimeZoneEquals. */
 export function timeZoneEquals(one: string, two: string): boolean {
-  if (one === two) return true;
-  if (isOffsetTimeZone(one) || isOffsetTimeZone(two)) return false;
-  return getPrimaryIdentifier(one) === getPrimaryIdentifier(two);
+  return one === two || toPrimaryTimeZone(one) === toPrimaryTimeZone(two);
 }
 
 /** The whole second of an exact time, rounded down. */

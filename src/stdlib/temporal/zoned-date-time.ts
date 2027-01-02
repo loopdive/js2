@@ -82,6 +82,7 @@ import {
   interpretISODateTimeOffset,
   timeZoneEquals,
   toConstructorTimeZone,
+  toPrimaryTimeZone,
   toTemporalTimeZoneIdentifier,
 } from "./time-zone.js";
 import { toTemporalTime } from "./to-temporal-time.js";
@@ -369,8 +370,11 @@ export class ZonedDateTime {
     return temporalZonedDateTimeToString(zoned, precision, { calendarName, timeZoneName, offset });
   }
 
+  /** (#11123) Without Intl the text of `toString`, but as a DateTimeFormat it has one name for each time zone. */
   toLocaleString(): string {
-    return temporalZonedDateTimeToString(requireZonedDateTime(this), AUTO_PRECISION, SHOW_EVERYTHING);
+    const zoned = requireZonedDateTime(this);
+    const named = { ...zoned, timeZone: toPrimaryTimeZone(zoned.timeZone) };
+    return temporalZonedDateTimeToString(named, AUTO_PRECISION, SHOW_EVERYTHING);
   }
 
   toJSON(): string {
@@ -383,8 +387,7 @@ export class ZonedDateTime {
 
   startOfDay(): ZonedDateTime {
     const zoned = requireZonedDateTime(this);
-    const { isoDate } = getLocalDateTime(zoned);
-    return createWithEpoch(zoned, getStartOfDay(zoned.timeZone, isoDate));
+    return createWithEpoch(zoned, getStartOfDay(zoned.timeZone, getLocalDateTime(zoned).isoDate));
   }
 
   getTimeZoneTransition(directionParam: unknown): ZonedDateTime | null {
@@ -411,9 +414,8 @@ export class ZonedDateTime {
   }
 
   toPlainDateTime(): PlainDateTime {
-    const zoned = requireZonedDateTime(this);
-    const { isoDate, time } = getLocalDateTime(zoned);
-    return createTemporalDateTime(isoDate, time, zoned.calendar);
+    const { isoDate, time, calendar } = getLocalDateTime(requireZonedDateTime(this));
+    return createTemporalDateTime(isoDate, time, calendar);
   }
 }
 
