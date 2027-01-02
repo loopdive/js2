@@ -63,7 +63,7 @@ interface Taking {
 export interface NodeImport extends Taking {
   readonly source: ts.SourceFile;
   /** The name in the import; for a file that reads the module, or a member of it, as a global the import to add. */
-  readonly place: ts.StringLiteral | string;
+  readonly place: ts.StringLiteralLike | string;
   readonly id: string;
 }
 
@@ -133,6 +133,9 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 const onlyCreatesRequire = (members: NodeImport["members"], names: NodeImport["names"]): boolean =>
   members !== "all" && !names.includes(LOADER_EXPORT) && [...members].every((name) => name === "createRequire");
 
+const shippedId = (specifier: string, { provided, privateFs, isForNode }: NodeImportOptions): string | undefined =>
+  shippedModule(specifier, provided !== undefined, privateFs, isForNode);
+
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
 function nodeImports(
   name: string,
@@ -145,13 +148,14 @@ function nodeImports(
     resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
+  const moduleOf = (specifier: string) => (answered(specifier) ? undefined : shippedId(specifier, options));
   const source = parsed(name, files[name]!);
   let uses: ModuleUses | undefined;
   const imports = source.statements.flatMap((statement): NodeImport[] => {
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
-    if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text, options.provided !== undefined, options.privateFs, options.isForNode);
+    if (!specifier || !ts.isStringLiteral(specifier)) return [];
+    const id = moduleOf(specifier.text);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -169,6 +173,12 @@ function nodeImports(
       },
     ];
   });
+  // (#11121) An `import()` answers the namespace, whose uses nobody follows.
+  for (const call of importExpressions(source)) {
+    const place = literalSpecifier(call);
+    const id = place && moduleOf(place.text);
+    if (id) imports.push({ source, place, id, members: "all", names: [], whole: true, typeOnly: false });
+  }
   if (!hasNodeGlobals(options)) return imports;
   const ofGlobalObject = readsOfGlobalObject(
     source,
@@ -230,7 +240,7 @@ function namedBuiltins(files: ProgramFiles["files"], options: NodeImportOptions)
     const visit = (node: ts.Node): void => {
       if (isNamedBuiltin(node)) {
         const [{ text: name }] = node.arguments;
-        const id = shippedModule(name, options.provided !== undefined, options.privateFs, options.isForNode);
+        const id = shippedId(name, options);
         if (id) addUse(all, id, uses.get(name) ?? "all");
       }
       ts.forEachChild(node, visit);
@@ -371,7 +381,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       continue;
     }
     const start = place.end - place.text.length - 1;
-    files[file] = files[file]!.slice(0, start) + withoutScheme(place.text) + program.files[file]!.slice(place.end - 1);
+    files[file] = files[file]!.slice(0, start) + withoutScheme(place.text) + files[file]!.slice(place.end - 1);
     resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
   }
   if (taken.size === 0) return program;

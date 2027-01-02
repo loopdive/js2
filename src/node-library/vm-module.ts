@@ -2,6 +2,7 @@
 /** (#10064) An imported vm call is the boundary of a Script, not an eval in the importing module. */
 import { sloppyScriptOrError } from "../frontend/eval/script.js";
 import { resolvesBelowScript } from "../ir/analysis/ast-scope.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import { countRealmSites } from "../ir/realm/realm-entry.js";
 import { isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
@@ -195,7 +196,8 @@ export function withScriptsVm<Import extends NodeImport>(
 ): { readonly imports: readonly Import[]; readonly text?: string; readonly lacks: readonly Unsupported[] } {
   const all = imports.filter(({ id, typeOnly }) => id === "vm" && !typeOnly);
   const lacks: Unsupported[] = [];
-  let known = all;
+  // (#11121) The uses of a namespace that an `import()` answers are not known here.
+  let known = all.filter(({ place }) => typeof place === "string" || !isImportExpression(place.parent));
   while (known.length > 0) {
     const text = scriptsText(known, known.length < all.length);
     if (typeof text === "string") {
