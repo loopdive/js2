@@ -57,16 +57,16 @@
       <h1>Every benchmark, cold and warm.</h1>
       <p class="lead">
         Each bar compares a compiled program with the same program as JavaScript in V8, the engine of Node.js and
-        Chrome. The white line is V8: a program with half its speed gets half the way there. A bar that ends in an arrow
-        goes beyond the scale.
+        Chrome. The white line is V8's speed after many runs: a program with half that speed gets half the way there.
+        The dashed line is V8's own first run. A bar that ends in an arrow goes beyond the scale.
       </p>
       <p class="lead">
         <strong class="cold">Cold</strong>
         (blue) is the first run: a new process loads the program, starts it and gets the first result.
         <strong class="warm">Warm</strong>
         (red) is the speed after enough runs for V8 to optimize the program. Each is compared with V8 in the same state,
-        its own first run or its own speed after many. The trend is the warm speed over time, with the change since its
-        first run.
+        its own first run or its own speed after many. A first run is often so much slower that blue is only a thin
+        line. The trend is the warm speed over time, with the change since its first run.
       </p>
       <p class="lead">
         <strong>Size</strong>

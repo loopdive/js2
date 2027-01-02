@@ -2,9 +2,9 @@
 // the whole time. Two lines show the first run and the whole time of the baseline (V8, unless the page says otherwise).
 //
 // The steps, and the `times` of a lane, are those of benchmark-speed-data.js.
-import { element, SPEED_TINTS, tint } from "./benchmark-bar.js";
+import { barWith, element, SPEED_TINTS, tint } from "./benchmark-bar.js";
 import { stepsOf, sumOf } from "./benchmark-speed-data.js";
-import { barWith, figure, inWords, partKey, partStyle, scaleOf, stackedTrack } from "./benchmark-stacked-bar.js";
+import { figure, inWords, partKey, partNames, partStyle, scaleOf, stackedTrack } from "./benchmark-stacked-bar.js";
 
 const STEPS = {
   startup: { name: "startup", tint: tint("110, 125, 160", "150, 165, 200", "175, 188, 218") },
@@ -21,8 +21,6 @@ const linesOf = (baselineName) => [
 ];
 
 export const RUNTIME_STYLE = `
-  .bar.runtime { grid-template-columns: 7ch 7ch 1fr; }
-  .mark.cold { background: repeating-linear-gradient(#b9d5ff 0 4px, transparent 4px 6px); box-shadow: none; }
   ${partStyle(STEPS)}
 `;
 
@@ -52,12 +50,16 @@ function timesInWords(name, { warm } = {}, steps, write) {
 function runtimeBar({ times = {} }, end, baselineName) {
   const write = times.relative ? share : duration;
   const [own, baseline] = [stepsOf(times.own), stepsOf(times.baseline)];
+  const lines = linesOf(baselineName);
   return barWith(
-    "runtime",
+    "stacked runtime",
     `${timesInWords("Total", times.own, own, write)}; ${timesInWords(baselineName, times.baseline, baseline, write)}`,
-    figure("total", own, write),
-    figure("reference", baseline, write),
-    stackedTrack(own, baseline, { end, lines: linesOf(baselineName) }),
+    [
+      [figure("total", own, write), "total"],
+      [figure("reference", baseline, write), baselineName],
+    ],
+    stackedTrack(own, baseline, { end, lines }),
+    partNames(STEPS, [own], lines),
   );
 }
 

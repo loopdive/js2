@@ -18,7 +18,7 @@ const rowsOf = (...programs: object[]) => SERIES.octane.rows({ programs });
 const draw = (rows: any[], lane = rows[0]): HTMLElement => chartsOf(rows, { bars: "runtime" }).speed.barsOf(rows)(lane);
 /** The parts or the lines of a bar, each with a position as a share of V8's or the program's 80 µs. */
 const shares = (bar: HTMLElement, which: "fill" | "mark", side: "width" | "left") =>
-  [...bar.querySelectorAll<HTMLElement>(`.${which}`)].map(({ className, style }) => [
+  [...bar.querySelectorAll<HTMLElement>(`.track > .${which}`)].map(({ className, style }) => [
     className.split(" ").at(-1),
     Math.round(Number.parseFloat(style[side]) * 1.04),
   ]);

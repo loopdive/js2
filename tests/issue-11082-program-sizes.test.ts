@@ -22,7 +22,9 @@ const parts = (bar: HTMLElement) =>
   [...bar.querySelectorAll<HTMLElement>(".fill")].map(({ className }) => className.split(" ").at(-1));
 /** Where V8's line stands, in percent of the track. */
 const lineOf = (bar: HTMLElement) => Math.round(Number.parseFloat(bar.querySelector<HTMLElement>(".mark")!.style.left));
-const figuresOf = (bar: HTMLElement) => [...bar.querySelectorAll(".value")].map(({ textContent }) => textContent);
+const textsOf = (bar: HTMLElement, which: string) =>
+  [...bar.querySelectorAll(which)].map(({ textContent }) => textContent);
+const figuresOf = (bar: HTMLElement) => textsOf(bar, ".value");
 
 afterEach(() => document.body.replaceChildren());
 
@@ -34,6 +36,8 @@ it("extends a program by the engine that runs it, and a native one by none", () 
   expect(parts(draw(native, { engines }))).toEqual(["code"]);
   expect(figuresOf(draw(wasm, { engines }))).toEqual(["20 MB", "120 MB"]);
   expect(figuresOf(draw(native, { engines }))).toEqual(["20 MB"]);
+  expect(textsOf(draw(wasm, { engines }), ".caption")).toEqual(["program", "with V8", "V8 100 MB"]);
+  expect(textsOf(draw(native, { engines }), ".caption")).toEqual(["program", "", "V8 100 MB"]);
   expect(lineOf(draw(wasm, { engines }))).toBe(80);
   expect(sizeChart([native], { engines }).heading().textContent).not.toContain("engine");
   expect(engineNote([wasm], engines)[0].textContent).toContain("Node.js 25, 100 MB; Wasmtime 46, 50 MB");

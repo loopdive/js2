@@ -313,7 +313,14 @@ pre {
   .bar.sizes {
     grid-template-columns: 1fr 1fr;
   }
-  .bar.sizes .track {
+  .bar.sizes > * {
+    order: 1;
+  }
+  .bar.sizes > .value {
+    order: 0;
+  }
+  .bar.sizes :is(.track, .key) {
+    order: 2;
     grid-column: 1 / -1;
   }
 }
