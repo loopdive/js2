@@ -30,6 +30,9 @@ filesystem where its code names it by a constant path from its own folder. A fol
 - A folder that is only named, and not listed by that call, stays out. Otherwise a mere `join(__dirname, "lib")` would put
   all sources of a package into the program.
 
-Limit: private files hold text, so a file that is no text is missing from the list, too.
+- Only the package's own folders are read at all, and nothing hidden is taken, also not below a hidden folder (`.git`).
+
+Limits: private files hold text, so a file that is no text is missing from the list, too. The path has to stand in the
+call itself: `const folder = join(__dirname, "cases"); readdirSync(folder)` is not followed.
 
 Quality: no second way to a package's files; `takeData` keeps its one rule for the name and the text.

@@ -14,6 +14,8 @@ const files = {
 const folder = join(__dirname, "unlisted");
 exports.text = () => readdirSync(join(__dirname, "../cases"));
 exports.outside = () => readdirSync(join(__dirname, "../../other"));
+exports.all = () => readdirSync(join(__dirname, "../../.."));
+exports.hidden = () => readdirSync(join(__dirname, "../.git"));
 exports.missing = () => readdirSync(join(__dirname, "missing"));`,
   "node_modules/cases/cases/a.css": "a {}",
   "node_modules/cases/cases/b.json": "[1]",
@@ -21,6 +23,7 @@ exports.missing = () => readdirSync(join(__dirname, "missing"));`,
   "node_modules/cases/cases/.env": "hidden",
   "node_modules/cases/cases/node_modules/x/x.txt": "installed",
   "node_modules/cases/lib/unlisted/u.txt": "its names are not read",
+  "node_modules/cases/.git/config": "a token",
   "node_modules/other/o.txt": "another package's",
   "main.ts": 'import { text } from "cases"; text();',
 };

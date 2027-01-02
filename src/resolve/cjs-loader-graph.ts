@@ -228,7 +228,7 @@ class CjsLoaderGraph {
   /** Gives the program the texts that the file, which it knows as `filename`, names from its folder at `dirname`. */
   private takeData(filePath: string, filename: string, dirname: ts.Node): void {
     if (!this.kind.privateFs) return;
-    for (const target of filesAt(pathMadeOf(dirname, path.dirname(filePath)))) {
+    for (const target of filesAt(pathMadeOf(dirname, path.dirname(filePath)), filePath)) {
       const name = nameBeside(filename, filePath, target, this.canonicalize);
       const text = name && packageText(target);
       if (name && text !== undefined) this.packageData[name] = text;

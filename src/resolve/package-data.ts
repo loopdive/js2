@@ -24,6 +24,15 @@ interface MadePath {
   readonly path: string;
 }
 
+const calleeName = (callee: ts.Expression): string | undefined =>
+  ts.isIdentifier(callee) ? callee.text : memberName(callee);
+
+/** What is called with `node` as its first argument. */
+function calleeWith(node: ts.Node): ts.Expression | undefined {
+  const call = node.parent;
+  return ts.isCallExpression(call) && call.arguments[0] === node ? call.expression : undefined;
+}
+
 /** The path that the code makes of `folder`, which `dirname` (a use of `__dirname`) stands for, as far as it is constant. */
 export function pathMadeOf(dirname: ts.Node, folder: string): MadePath {
   const fold = (node: ts.Node): string | undefined => constantStringValue(node as ts.Expression, known);
@@ -37,7 +46,7 @@ export function pathMadeOf(dirname: ts.Node, folder: string): MadePath {
     }
     if (!ts.isCallExpression(node)) return undefined;
     const { expression: callee, arguments: given } = node;
-    const make = PATHS.get(ts.isIdentifier(callee) ? callee.text : memberName(callee));
+    const make = PATHS.get(calleeName(callee));
     const parts = given.map(fold);
     return parts.includes(undefined) ? undefined : make?.(...(parts as string[]));
   };
@@ -56,14 +65,15 @@ export function pathsRequired(source: ts.SourceFile, folder: string): string[] {
   return wrapperNames(source).unsupported.flatMap(({ what, node: use }) => {
     if (what !== "__dirname") return [];
     const { node, path } = pathMadeOf(use, folder);
-    const call = node.parent;
-    const isRequired =
-      ts.isCallExpression(call) && call.arguments[0] === node && isWrapperName(call.expression, "require", source);
-    return isRequired ? [path] : [];
+    const callee = calleeWith(node);
+    return callee && isWrapperName(callee, "require", source) ? [path] : [];
   });
 }
 
-/** The name that the program, which knows `file` as `filename`, has for `target` if both are of one installed package. */
+/**
+ * The name that the program, which knows `file` as `filename`, has for `target` if both are of one installed package.
+ * Hidden files (`.env`, `.git/config`) have none.
+ */
 export function nameBeside(
   filename: string,
   file: string,
@@ -72,6 +82,7 @@ export function nameBeside(
 ): string | undefined {
   const root = installation(file)?.root;
   if (root === undefined || installation(target)?.root !== root || canonicalize(target) !== target) return undefined;
+  if (/[\\/]\./.test(target.slice(root.length))) return undefined;
   const relative = path.relative(path.dirname(file), target).split(path.sep).join("/");
   return path.posix.resolve(path.posix.dirname(filename), relative);
 }
@@ -80,27 +91,26 @@ const LISTS: ReadonlySet<string | undefined> = new Set(["readdir", "readdirSync"
 
 /** The files below `folder`, without hidden ones, links and installed packages. */
 function filesBelow(folder: string): string[] {
-  return getDefaultEnvironment()
-    .fs!.readdirSync(folder, { withFileTypes: true })
-    .filter(({ name }) => !name.startsWith(".") && name !== "node_modules")
-    .flatMap((entry) => {
-      const file = path.join(folder, entry.name);
-      return entry.isDirectory() ? filesBelow(file) : entry.isFile() ? [file] : [];
-    });
-}
-
-/** The files that a made path stands for: all of a folder whose names the code reads (#11056), or the one file. */
-export function filesAt({ node, path: made }: MadePath): string[] {
-  const target = path.normalize(made);
-  const call = node.parent;
-  if (!ts.isCallExpression(call) || call.arguments[0] !== node) return [target];
-  const { expression: callee } = call;
-  if (!LISTS.has(ts.isIdentifier(callee) ? callee.text : memberName(callee))) return [target];
+  let entries;
   try {
-    return filesBelow(target);
+    entries = getDefaultEnvironment().fs!.readdirSync(folder, { withFileTypes: true });
   } catch {
     return [];
   }
+  return entries.flatMap((entry) => {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") return [];
+    const file = path.join(folder, entry.name);
+    return entry.isDirectory() ? filesBelow(file) : entry.isFile() ? [file] : [];
+  });
+}
+
+/** What the package of `file` has at a made path: all of a folder whose names the code reads (#11056), or the one file. */
+export function filesAt({ node, path: made }: MadePath, file: string): string[] {
+  const target = path.normalize(made);
+  const callee = calleeWith(node);
+  if (!callee || !LISTS.has(calleeName(callee))) return [target];
+  const root = installation(file)?.root;
+  return root !== undefined && (target + path.sep).startsWith(root + path.sep) ? filesBelow(target) : [];
 }
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
