@@ -5,6 +5,8 @@
 // accessors that the piece which declares it makes at its start.
 
 import { outermostParenthesized } from "../shared/binding-writes.js";
+import { SLOPPY_DIRECTIVE } from "../shared/contracts/cjs-loader-abi.js";
+import { isSloppyModule } from "../shared/is-strict-function.js";
 import { isAnonymousFunctionDefinition, namesFunction } from "../shared/named-evaluation.js";
 import { ownTextMark } from "../shared/written-over-source.js";
 import { ts } from "../ts-api.js";
@@ -246,6 +248,7 @@ export function piecesOf(
   let shared = SHARED;
   while (module.text.includes(shared)) shared += "_";
   const importing = importedIn(cut);
+  const strictness = isSloppyModule(module) ? SLOPPY_DIRECTIVE : "";
   const texts = pieces.map((own, piece) => {
     const marks = textMarks(own.reached);
     if (!marks) return undefined;
@@ -262,7 +265,10 @@ export function piecesOf(
       own.exported.length > 0 ? `export { ${own.exported.join(", ")} };` : "",
     ];
     return editText(module.text, [
-      insertion(module.statements[0]!.getStart(), [...earlier, pieceStart(shared, piece, own, cut)].join("")),
+      insertion(
+        module.statements[0]!.getStart(),
+        [strictness, ...earlier, pieceStart(shared, piece, own, cut)].join(""),
+      ),
       ...edits,
       insertion(module.text.length, `\n${end.join("")}`),
     ]);

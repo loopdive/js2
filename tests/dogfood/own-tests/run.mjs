@@ -21,7 +21,8 @@ export const hasOwnTests = (name) => Object.hasOwn(PINS, name);
 export const ownTestNames = Object.keys(PINS);
 
 const NATIVE_LIMIT_MS = 300_000;
-const COMPILE_LIMIT_MS = 600_000;
+/** The tests of glob take 13 minutes, next to another compile. */
+const COMPILE_LIMIT_MS = 1_500_000;
 /** Since this process began: a package has its own in CI, which gives it 350 minutes for everything. */
 const TOTAL_LIMIT_MS = 9_000_000;
 const NO_RESULT = { count: 0, names: [], statuses: [], errors: [] };

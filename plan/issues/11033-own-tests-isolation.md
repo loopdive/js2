@@ -33,6 +33,8 @@ there, so they do not count:
   file goes back to the directory that the file left. No framework needs to know.
 - `checks.js`: `looksLike` gets tap's two rules under the flag that it already has for tap.
 - `ubqtest.js`: `skip` ends the test. It fails in Node too, so it does not count.
+- `run.mjs`: a compile may take 25 minutes. The 43 files of glob are 62,000 functions and take 13, without one pass that
+  stands out.
 - `packages.json`: the pattern of glob leaves out the two files that hold no tests.
 
 ### Acceptance criteria
@@ -55,3 +57,6 @@ Tests that count in Node, measured 2027-01-01 (before: b7fb5c9e64, which has the
 - The four of semver compare with stored snapshots of a started process.
 - minimatch (501) and picomatch (1,983) count as many as before.
 - Test: `tests/issue-11027-npm-own-tests.test.ts`.
+
+Compiled to WasmGC: minimatch 499 of 501, where two tests start Node as another process. glob 349 of 370 in a first run,
+with [#11031](https://github.com/loopdive/js2/pull/10807) and [#11041](https://github.com/loopdive/js2/pull/10802) on top.
