@@ -5,7 +5,7 @@ import * as units from "../../src/native/program-units.js";
 
 const { programFiles } = units;
 
-/** The LLVM files of a program that is too long for one. */
+/** The partition of a program that is too long for one. */
 export const splitProgram = (module: TranslatedModule) => programFiles(module, "whole", undefined, undefined, 1);
 
 /** Every native build takes its program for too long until the mock is restored. */
