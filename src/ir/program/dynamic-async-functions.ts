@@ -214,11 +214,14 @@ function rejectedPromise(b: ObjectStaticBuilders, instr: IrInstr, error: IrValue
 export const asyncFunctionRejected = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   rejectedPromise(b, instr, instr.args[0]!, instr.result!);
 
-/** `IR_DYN_PROMISE_FULFILL(promise, value)` or, with the state `rejected`, `IR_DYN_PROMISE_REJECT(promise, error)`. */
+/**
+ * `IR_DYN_PROMISE_FULFILL(promise, value)` or, with the state `rejected`, `IR_DYN_PROMISE_REJECT(promise, error)` or
+ * `IR_DYN_PROMISE_REJECT_HANDLED(promise, error)`.
+ */
 export const settledPromise =
-  (state: Parameters<typeof settlePromise>[3]) =>
+  (state: Parameters<typeof settlePromise>[3], isHandled?: true) =>
   (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
-    settlePromise(b, instr, instr.args[0]!, state, instr.args[1]!);
+    settlePromise(b, instr, instr.args[0]!, state, instr.args[1]!, isHandled);
 
 /** (#8898) `answer`, or where it throws a promise rejected with the error (IfAbruptRejectPromise, §27.2.1.1.1). */
 export const orRejected =

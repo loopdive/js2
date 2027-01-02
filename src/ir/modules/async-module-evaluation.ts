@@ -15,6 +15,7 @@ import {
   IR_DYN_ASYNC_START,
   IR_DYN_PROMISE_FULFILL,
   IR_DYN_PROMISE_REJECT,
+  IR_DYN_PROMISE_REJECT_HANDLED,
 } from "../../shared/contracts/async-function-helper.js";
 import { moduleHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -62,6 +63,7 @@ export interface RequestedModule extends StartableModule {
 export type DeferredGraph = readonly RequestedModule[];
 
 export interface AsyncModule extends StartableModule {
+  readonly isEntry: boolean;
   readonly initializer: IrFuncRef;
   /** `AsyncModuleGraph.requestsOf`, each with the module, or for a deferred one what is below it. */
   readonly requests: readonly (RequestedModule | { readonly deferred: DeferredGraph })[];
@@ -153,18 +155,22 @@ function callModuleHelper(
 export const emitGraphEvaluation = (builder: IrFunctionBuilder, source: number): IrValueId =>
   builder.emitCall(irRuntimeFuncRef(moduleHelper("evaluateGraph", source)), [], DYNAMIC)!;
 
-/** Complete the evaluation, with `error` if it failed. */
-function settle(builder: IrFunctionBuilder, evaluation: ModuleBindingGlobal, error?: IrValueId): void {
+/**
+ * Complete the evaluation, with `error` if it failed. (#11120) Of the modules, only the entry has a promise that the host
+ * asks for and that ends a program as an unhandled rejection: an importer gets the error in its own way.
+ */
+function settle(builder: IrFunctionBuilder, { evaluation, isEntry }: AsyncModule, error?: IrValueId): void {
   setState(builder, evaluation, error === undefined ? "evaluated" : "failed");
-  const helper = error === undefined ? IR_DYN_PROMISE_FULFILL : IR_DYN_PROMISE_REJECT;
+  const rejection = isEntry ? IR_DYN_PROMISE_REJECT : IR_DYN_PROMISE_REJECT_HANDLED;
+  const helper = error === undefined ? IR_DYN_PROMISE_FULFILL : rejection;
   const value = error ?? builder.emitDynUndefined();
   builder.emitCall(irRuntimeFuncRef(helper), [evaluationPromise(builder, evaluation), value], null);
 }
 
 /** Run `body` and complete the evaluation with what it throws. */
-function settlingErrors(builder: IrFunctionBuilder, evaluation: ModuleBindingGlobal, body: () => void): void {
+function settlingErrors(builder: IrFunctionBuilder, module: AsyncModule, body: () => void): void {
   const payloadSlot = builder.declareSlot("__evaluation_error", EXTERNREF);
-  const caught = (): void => settle(builder, evaluation, builder.emitSlotReadAs(payloadSlot, DYNAMIC));
+  const caught = (): void => settle(builder, module, builder.emitSlotReadAs(payloadSlot, DYNAMIC));
   builder.emitTry({
     body: builder.collectBodyInstrs(body),
     catchClause: { payloadSlot, body: builder.collectBodyInstrs(caught) },
@@ -319,11 +325,9 @@ const liftRequestsStart = (host: LiftedFunctionHost, { requests }: AsyncModule):
   });
 
 /** Run a waiting module if those it waits for have completed, or fail it with the error of one that failed. */
-export const liftModuleResume = (
-  host: LiftedFunctionHost,
-  { evaluation, initializer, awaits, waits }: AsyncModule,
-): IrFuncRef =>
+export const liftModuleResume = (host: LiftedFunctionHost, module: AsyncModule): IrFuncRef =>
   liftFunction(host, "__resume_module", [], [], (builder) => {
+    const { evaluation, initializer, awaits, waits } = module;
     const forEachWait = (visit: (other: ModuleBindingGlobal) => void): void => {
       for (const { evaluation: other, inCycle } of waits) {
         if (!inCycle) visit(other);
@@ -335,28 +339,28 @@ export const liftModuleResume = (
     };
     forEachWait((other) =>
       ifModuleIs(builder, other, FAILED, () => {
-        settle(builder, evaluation, emitEvaluationError(builder, other));
+        settle(builder, module, emitEvaluationError(builder, other));
         builder.emitEarlyReturn(null);
       }),
     );
     forEachWait((other) => ifModuleIs(builder, other, PENDING, () => builder.emitEarlyReturn(null)));
     setState(builder, evaluation, "running");
-    settlingErrors(builder, evaluation, () => {
+    settlingErrors(builder, module, () => {
       builder.emitCall(initializer, [], null);
-      if (!awaits) settle(builder, evaluation);
+      if (!awaits) settle(builder, module);
     });
     return [];
   });
 
 /** ExecuteAsyncModule's reactions (§16.2.1.6.1.3.2 steps 4-7) to the promise of the module's body. */
-export function liftModuleWatch(host: LiftedFunctionHost, { evaluation }: AsyncModule): IrFuncRef {
+export function liftModuleWatch(host: LiftedFunctionHost, module: AsyncModule): IrFuncRef {
   const parameter = [["body", DYNAMIC]] as const;
   const steps = liftFunction(host, "__watch_module_steps", parameter, [DYNAMIC], (builder, [body]) => {
     builder.setFuncKind("generator");
     emitCoroutineStart(builder);
-    settlingErrors(builder, evaluation, () => {
+    settlingErrors(builder, module, () => {
       builder.emitGenYield(body!);
-      settle(builder, evaluation);
+      settle(builder, module);
     });
     callModuleHelper(builder, "advance", WHOLE_GRAPH);
     return [builder.emitDynUndefined()];

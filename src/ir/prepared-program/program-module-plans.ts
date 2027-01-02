@@ -32,7 +32,7 @@ export const sourceIndex = (
 ): number => inventory.sources.findIndex(({ id }) => id === sourceIdBySourceFile.get(source));
 
 /** The program's modules as its `import()` functions reach them. The refusals admit none without a namespace. */
-export function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
+export function importCallPlan({ input, identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
   const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
   const indexOf = (module: ts.SourceFile) => sourceIndex(identity, module);
   const homeOf = (declaration: ts.Node) => globalByDeclaration.get(declaration)!.binding;
@@ -69,15 +69,13 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
       });
       return { modules, unloadable: unloadable.map(names), takeOptions };
     },
-    deferredModule: (source) => {
-      const module = sourceAt(source);
-      return { initializer: initializerOf(module), namespace: homeOf(module) };
-    },
+    deferredModule: (source) => ({ initializer: initializerOf(sourceAt(source)), namespace: homeOf(sourceAt(source)) }),
     evaluatedModule: (source) => ({ graph: below(sourceAt(source)), namespace: homeOf(sourceAt(source)) }),
     asyncModule: (source) => {
       const module = sourceAt(source);
       return {
         ...startable(module),
+        isEntry: module === input.entrySource,
         initializer: initializerOf(module),
         requests: graph!
           .requestsOf(module)
