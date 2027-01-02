@@ -20,8 +20,8 @@ describeRows<keyof (typeof STRING_OPERATIONS & typeof ARRAY_OPERATIONS & typeof 
   "string.char_at": ["carried,read; linear", "-,i32,string"],
   "string.char_code_at": ["read,read; linear", "-,i32,f64"],
   "vec.len": ["read; reads vector length; linear", "-,-"],
-  "vec.get": ["read,read; reads vector elements; linear", "-,i32,-"],
-  "vec.set": ["write,read,stored; writes vector elements; linear", "-,i32,-,none"],
+  "vec.get": ["read,read; reads vector numbers; linear", "-,i32,-"],
+  "vec.set": ["write,read,stored; writes vector numbers; linear", "-,i32,-,none"],
   "vec.set_length": ["write,read; writes vector length; linear", "-,i32,none"],
   "vec.new_fixed": ["stored; creates; linear", "-,-"],
   "buffer.value": ["", "-"],
@@ -34,7 +34,7 @@ describeRows<keyof (typeof STRING_OPERATIONS & typeof ARRAY_OPERATIONS & typeof 
   "memory.store": ["read,read; writes addressed i32.store; linear", "i32,-,none"],
   "memory.bulk": [`read,read,read; reads ${ALL_ADDRESSED}; writes ${ALL_ADDRESSED}; linear`, "i32,i32,i32,none"],
   "memory.grow": [`read; reads ${ALL_ADDRESSED}; writes ${ALL_ADDRESSED}; linear`, "i32,i32"],
-  "forof.vec": ["read; reads vector length,vector elements; slots 5", "-,none"],
+  "forof.vec": ["read; reads vector length,vector numbers,vector references; slots 5", "-,none"],
   "forof.string": ["opaque; reads any; slots 4", "-,none"],
 });
 

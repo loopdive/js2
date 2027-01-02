@@ -13,7 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
-import type { IrCallEffects } from "./call-effects.js";
+import type { IrCallEffects, IrElementMemory } from "./call-effects.js";
 import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
@@ -1155,18 +1155,15 @@ export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
  */
 export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";
+  readonly memory: IrElementMemory;
   readonly vec: IrValueId;
   readonly index: IrValueId;
 }
 
-/**
- * Mutate one already-allocated dense-vector element. The index is i32 and the
- * value must match the vector element type. Bounds/growth policy stays
- * explicit in surrounding IR; this terminal instruction performs one planned
- * store.
- */
+/** Store into an element that the vector has. The index is an i32, and the value has the type of the elements. */
 export interface IrInstrVecSet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.set";
+  readonly memory: IrElementMemory;
   readonly vec: IrValueId;
   readonly index: IrValueId;
   readonly newValue: IrValueId;

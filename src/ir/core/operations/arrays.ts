@@ -11,13 +11,13 @@ export const ARRAY_OPERATIONS: Operations<ArrayKind> = {
   "vec.len": { operands: { vec: READ }, reads: ["vector length"], backends: ["linear"] },
   "vec.get": {
     operands: { vec: READ, index: READ_I32 },
-    reads: ["vector elements"],
+    reads: { named: "memory" },
     backends: ["linear"],
   },
   "vec.set": {
     operands: { vec: WRITE, index: READ_I32, newValue: STORED },
     result: "none",
-    writes: ["vector elements"],
+    writes: { named: "memory" },
     backends: ["linear"],
   },
   "vec.set_length": {
