@@ -195,4 +195,5 @@ absent(process, [
   "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setegid",
   "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "unref",
 ]);
-for (const stream of [process.stderr, process.stdout]) absent(stream, ["getColorDepth", "hasColors", "write"]);
+// No `getColorDepth` or `hasColors`, as in Node where an output is no terminal: a program asks whether they are there.
+for (const stream of [process.stderr, process.stdout]) absent(stream, ["write"]);
