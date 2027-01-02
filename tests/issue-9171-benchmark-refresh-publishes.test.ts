@@ -39,50 +39,59 @@ describe("#9171 performance.now() in a WASI program", () => {
 
 const workflow = readFileSync(resolve(import.meta.dirname, "../.github/workflows/benchmark-refresh.yml"), "utf8");
 
-describe("the optional Octane run", () => {
-  const script = workflowStepScript(workflowStep(workflow, "Select Octane results"));
+describe("the optional runs", () => {
+  const script = workflowStepScript(workflowStep(workflow, "Select optional results"));
   const sha = "a".repeat(40);
-  const old = JSON.stringify({ js2Commit: "b".repeat(40), generatedAt: "2026-12-27T00:00:00Z" });
-  const fresh = JSON.stringify({ js2Commit: sha, generatedAt: "2026-12-28T00:00:00Z" });
+  const runs = [
+    { variable: "OCTANE", other: "APPLICATIONS", file: "octane.json", revision: "js2Commit" },
+    { variable: "APPLICATIONS", other: "OCTANE", file: "applications.json", revision: "sourceSha" },
+  ];
 
-  it("isolates Octane from the required measurements and preserves cancellation", () => {
+  it("isolates them from the required measurements and preserves cancellation", () => {
     const required = workflow.slice(workflow.indexOf("  measure-and-gate:"), workflow.indexOf("  promote-benchmarks:"));
     expect(required).toContain("!cancelled() && needs.source.result == 'success'");
     expect(required).toContain("refresh:benchmarks:acorn");
     expect(required).not.toContain("refresh:benchmarks:octane");
+    expect(required).not.toContain("benchmark:apps");
     expect(workflowStep(workflow, "Measure Octane")).toContain("refresh:benchmarks:octane");
+    expect(workflowStep(workflow, "Measure applications")).toContain("benchmark:apps");
   });
 
-  it.each([
-    ["skipped", undefined, 0, old],
-    ["failure", fresh, 0, old],
-    ["success", old, 1, old],
-    ["success", fresh, 0, fresh],
-  ] as const)(
-    "selects only a complete result for this revision (%s, case %#)",
-    (outcome, artifact, status, expected) => {
-      const root = mkdtempSync(join(tmpdir(), "octane-"));
-      try {
-        const results = join(root, "candidate/benchmarks/results");
-        mkdirSync(results, { recursive: true });
-        const output = join(results, "octane.json");
-        writeFileSync(output, old);
-        if (artifact) {
-          mkdirSync(join(root, "octane"));
-          writeFileSync(join(root, "octane/octane.json"), artifact);
+  describe.each(runs)("$file", ({ variable, other, file, revision }) => {
+    const old = JSON.stringify({ [revision]: "b".repeat(40), at: "2026-12-27T00:00:00Z" });
+    const fresh = JSON.stringify({ [revision]: sha, at: "2026-12-28T00:00:00Z" });
+
+    it.each([
+      ["skipped", undefined, 0, old],
+      ["failure", fresh, 0, old],
+      ["success", old, 1, old],
+      ["success", fresh, 0, fresh],
+    ] as const)(
+      "selects only a complete result for this revision (%s, case %#)",
+      (outcome, artifact, status, expected) => {
+        const root = mkdtempSync(join(tmpdir(), "optional-"));
+        try {
+          const results = join(root, "candidate/benchmarks/results");
+          mkdirSync(results, { recursive: true });
+          const output = join(results, file);
+          writeFileSync(output, old);
+          if (artifact) {
+            mkdirSync(join(root, "optional"));
+            writeFileSync(join(root, "optional", file), artifact);
+          }
+          const run = spawnSync("bash", ["-c", script], {
+            cwd: root,
+            env: { PATH: process.env.PATH, [variable]: outcome, [other]: "skipped", BENCHMARK_SOURCE_SHA: sha },
+            encoding: "utf8",
+          });
+          expect(run.status, run.stderr).toBe(status);
+          expect(readFileSync(output, "utf8")).toBe(expected);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
         }
-        const run = spawnSync("bash", ["-c", script], {
-          cwd: root,
-          env: { PATH: process.env.PATH, DOWNLOAD: outcome, BENCHMARK_SOURCE_SHA: sha },
-          encoding: "utf8",
-        });
-        expect(run.status, run.stderr).toBe(status);
-        expect(readFileSync(output, "utf8")).toBe(expected);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
+      },
+    );
+  });
 });
 
 describe("#9171 promotion of a finished measurement", () => {

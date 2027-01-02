@@ -40,4 +40,4 @@ Idle RSS is the process RSS after setup. Peak RSS is the process high-water mark
 
 ## Updating the website
 
-Run the full suite on a clean commit. Review errors, confirm a second checkout reproduces each output digest and use the same host for timing comparisons. Copy the complete validated report to `website/public/benchmarks/results/applications.json` in a reviewed change. A verification-only report shows coverage without speed claims. Keep old results in Git. For a new case add a driver under `programs/`, declare dependencies in `setup.mjs`, add a count and a test, and update the website labels. Increment the report version when measurement boundaries change.
+The **Refresh Benchmarks** workflow runs the full suite on main and publishes the validated report as `benchmarks/results/applications.json`, together with the other benchmarks. A program that fails is a row of the report. If the job itself fails, the last report stays with its date. For a new case add a driver under `programs/`, declare dependencies in `setup.mjs`, add a count and a test, and update the website labels. Increment the report version when measurement boundaries change.

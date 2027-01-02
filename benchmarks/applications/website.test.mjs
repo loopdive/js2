@@ -7,8 +7,7 @@ import { renderApplications } from "../../website/components/benchmark-applicati
 import { validate } from "./report.mjs";
 import { scenarios } from "./setup.mjs";
 
-const snapshot = () =>
-  JSON.parse(readFileSync(new URL("../../website/public/benchmarks/results/applications.json", import.meta.url)));
+const snapshot = () => JSON.parse(readFileSync(new URL("../results/applications.json", import.meta.url)));
 
 function render(data) {
   const page = new JSDOM("<!doctype html><body></body>");
