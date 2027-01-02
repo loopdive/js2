@@ -10,14 +10,14 @@ import { cleanUp } from "./clean-up.js";
 import { type ClassOf, foldInstanceTests, type KnownClass, type KnownParameters } from "./fold-instance-tests.js";
 
 /** The parameters that a function uses, with their positions, and its versions so far. */
-function calleeWithoutVersions(fn: IrFunction) {
+function withoutVersions(fn: IrFunction) {
   const usersOf = instructionsUsing(fn);
   const used = fn.params.map(({ value }, index) => [index, value] as const);
   return { used: used.filter(([, value]) => usersOf(value).length > 0), versions: new Map<string, IrFunction>() };
 }
 
 export class InstanceVersions {
-  readonly #callees = new Map<IrFunction, ReturnType<typeof calleeWithoutVersions>>();
+  readonly #callees = new Map<IrFunction, ReturnType<typeof withoutVersions>>();
 
   /** `finish` is what else to do with a version whose parameters are known. */
   constructor(private readonly finish = (version: IrFunction, _known: KnownParameters): IrFunction => version) {}
@@ -25,9 +25,9 @@ export class InstanceVersions {
   /** `callee` for arguments of the classes that `classOf` knows, or undefined where they tell it nothing. */
   of(call: IrInstrCall, callee: IrFunction, classOf: ClassOf): IrFunction | undefined {
     const classes = new Map<IrValueId, KnownClass>();
-    let known = this.#callees.get(callee);
-    if (!known) this.#callees.set(callee, (known = calleeWithoutVersions(callee)));
-    const { used, versions } = known;
+    let entry = this.#callees.get(callee);
+    if (!entry) this.#callees.set(callee, (entry = withoutVersions(callee)));
+    const { used, versions } = entry;
     let key = "";
     for (const [index, value] of used) {
       const given = classOf(call.args[index]!);

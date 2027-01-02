@@ -1334,3 +1334,10 @@ b = np.arange(6); m = b[b > 1]; print(m.tolist(), m.reshape(-1, 2))
  [4 5]]
 
 ====
+import numpy as np
+d = {np.dtype("int64"): "i", np.dtype("float64"): "f"}
+print(d[np.zeros(2).dtype], np.dtype("bool") in d, len({np.dtype("int64"), np.dtype("int64")}), hash(np.int64(5)))
+-->
+f False 1 5
+
+====

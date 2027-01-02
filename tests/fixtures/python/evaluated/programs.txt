@@ -716,3 +716,10 @@ a
 [3, 2, 1] 1 range(2, 5)
 
 ====
+import torch
+sizes = {torch.float32: 4, torch.int64: 8, torch.device("cpu"): 1}
+print(sizes[torch.zeros(2).dtype], sizes[torch.zeros(1).device], torch.float32 == torch.float, torch.bool in sizes)
+-->
+4 1 True False
+
+====
