@@ -997,9 +997,8 @@ is linked again.
 ### Profile-guided native builds
 
 Use a representative input to tell LLVM which functions and branches run often.
-Use the same clang, source and build settings for both builds. You need clang's
-profiling runtime and a matching `llvm-profdata`. The following example uses a program
-that reads from standard input on macOS or Linux.
+Use the same source, settings and clang with its profiling runtime and a matching
+`llvm-profdata`. This example reads from standard input on macOS or Linux.
 
 ```bash
 js2wasm app.js --native --native-profile-generate
@@ -1009,14 +1008,14 @@ js2wasm app.js --native --native-profile-use app.profdata
 ./app < test.txt
 ```
 
-`--train` does all of this in one step. Only running the first executable collects counters. SIGTERM and SIGINT end it with
-status 0 after it has written them. The second build replaces
-it. Recreate the profile when the program or toolchain changes. Compare the
-result on a separate input against the ordinary optimized build. LLVM can
-discard counters when the control flow changes. The CLI forwards clang's
-warnings during profile use even if the build succeeds. Code size
-and build time can increase. Both modes skip the native object cache and
-require optimization. Leave off `-O0` and `--prefer quick-build`.
+`--train` automates these steps. Only the first executable collects counters. SIGTERM and SIGINT flush
+them and exit with status 0. The second build replaces it. Rebuild the profile after source or toolchain
+changes. LLVM may discard stale counts. The CLI forwards clang warnings even on success.
+Both modes bypass the native object cache and require optimization. Omit `-O0` and `--prefer quick-build`.
+Build time and code size can increase.
+
+Compare against the ordinary optimized build on a separate input. For benchmarks with embedded text,
+use [separate training fixtures](../benchmarks/package-training/README.md).
 
 For a command split into regular LLVM code files (`code-1.ll` and peers),
 `--native-profile-use` lets Apple clang and its linker optimize frequent calls
