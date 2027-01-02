@@ -97,7 +97,7 @@ describe("return values of npm packages against their type definitions", () => {
       files: 1,
     });
     const program = { name: "program", framework: "node:test", registry: REGISTRY_IN_NODE_SOURCE, typed: true };
-    const result = await runInNode(writeProgram(base, [file], program).directory);
+    const result = await runInNode(writeProgram(base, [file], program));
     const { names, statuses, errors } = resultOfFile(result, TYPES_FILE);
     const said = (name: string) => {
       const index = names.indexOf(`index.${extension} ${name}`);

@@ -1,5 +1,5 @@
-import { writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { readFileSync, writeFileSync } from "node:fs";
 
 import { compileProject } from "../../src/index.ts";
 import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-worker-protocol.mjs";
@@ -92,6 +92,9 @@ async function runStandaloneLane(result, durationMs) {
   emit({ compile, wasm: { ...run, unhandledRejections } });
 }
 
+/** An empty filesystem of the program's own (`1`), or one with the texts that a JSON file holds by their paths. */
+const privateFiles = (value) => value === "1" || JSON.parse(readFileSync(value, "utf8"));
+
 async function main() {
   const started = performance.now();
   const platform = process.env.DOGFOOD_PLATFORM ?? "web";
@@ -101,7 +104,7 @@ async function main() {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform,
-      ...(process.env.DOGFOOD_PRIVATE_FS === "1" && { privateFs: true }),
+      ...(process.env.DOGFOOD_PRIVATE_FS && { privateFs: privateFiles(process.env.DOGFOOD_PRIVATE_FS) }),
       // The upstream compatibility lane only needs the binary. WAT is a
       // diagnostic artifact and can become quadratic for large generated
       // closed-dispatch functions, turning a valid compile into a watchdog

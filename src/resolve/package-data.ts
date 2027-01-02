@@ -6,7 +6,7 @@
  * hidden ones stay out: one of those can hold what its author does not want in the output (`.env`).
  */
 import * as path from "path";
-import { memberName } from "../cjs-wrapper-names.js";
+import { isWrapperName, memberName, wrapperNames } from "../cjs-wrapper-names.js";
 import { getDefaultEnvironment } from "../env.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
@@ -18,8 +18,14 @@ const PATHS: ReadonlyMap<string | undefined, (...parts: string[]) => string> = n
   ["normalize", path.normalize],
 ]);
 
+/** The path that `node` makes of a folder. */
+interface MadePath {
+  readonly node: ts.Node;
+  readonly path: string;
+}
+
 /** The path that the code makes of `folder`, which `dirname` (a use of `__dirname`) stands for, as far as it is constant. */
-export function pathMadeOf(dirname: ts.Node, folder: string): string {
+export function pathMadeOf(dirname: ts.Node, folder: string): MadePath {
   const fold = (node: ts.Node): string | undefined => constantStringValue(node as ts.Expression, known);
   const known = (node: ts.Node): string | undefined => {
     if (node === dirname) return folder;
@@ -36,10 +42,25 @@ export function pathMadeOf(dirname: ts.Node, folder: string): string {
     return parts.includes(undefined) ? undefined : make?.(...(parts as string[]));
   };
   const around = ({ parent }: ts.Node): ts.Node => (ts.isTemplateSpan(parent) ? parent.parent : parent);
-  let made = folder;
+  let made = { node: dirname, path: folder };
   for (let node = dirname, value = fold(node); value !== undefined; node = around(node), value = fold(node))
-    made = value;
-  return path.normalize(made);
+    made = { node, path: value };
+  return made;
+}
+
+/**
+ * The names in calls such as `require(path.join(__dirname, "../lib"))` of a CommonJS file in `folder`, in the order of
+ * the text. The program still evaluates the argument, so a name only says which module such a call can load.
+ */
+export function pathsRequired(source: ts.SourceFile, folder: string): string[] {
+  return wrapperNames(source).unsupported.flatMap(({ what, node: use }) => {
+    if (what !== "__dirname") return [];
+    const { node, path } = pathMadeOf(use, folder);
+    const call = node.parent;
+    const isRequired =
+      ts.isCallExpression(call) && call.arguments[0] === node && isWrapperName(call.expression, "require", source);
+    return isRequired ? [path] : [];
+  });
 }
 
 /** The name that the program, which knows `file` as `filename`, has for `target` if both are of one installed package. */

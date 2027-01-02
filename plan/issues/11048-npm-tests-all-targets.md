@@ -58,6 +58,10 @@ Original tests that pass, 2027-01-02, in a cloud container with three packages a
 | json-schema-traverse |   10 of 10 |      10 of 10 |   10 of 10 |
 | safe-buffer          |     7 of 7 |        7 of 7 |     7 of 7 |
 | escape-string-regexp |     3 of 3 |        3 of 3 |     3 of 3 |
+| path-key             |     1 of 1 |        1 of 1 |     1 of 1 |
+
+After a merge of main the same day, which changed how the programs are written, path-key and escape-string-regexp were
+measured again, with the same results. The others were not.
 
 Compiling one of these takes js2 two to four minutes for WasmGC and as long again for linear memory. Larger packages are not
 measured on the two new targets yet; CI does that with its next run of the npm page.
