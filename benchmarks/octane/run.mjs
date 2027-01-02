@@ -270,7 +270,7 @@ const report = {
     },
     native: {
       js2: pkg.version,
-      options: "the module of ir-linear as an executable (LLVM, -O3, or -O0 where the row says `optimized: false`)",
+      options: "the module of ir-linear as an executable (LLVM, -O3 where the row names it as `optimizer`, else -O0)",
     },
     porffor: porfforAvailable
       ? { available: true, dir: porfforDir }

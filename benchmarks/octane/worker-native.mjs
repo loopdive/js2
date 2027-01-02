@@ -27,9 +27,9 @@ const program = wasm.replace(/\.wasm$/, "");
 const started = performance.now();
 try {
   const module = readFileSync(wasm);
-  row.optimized = llvmFinishes(module);
+  if (llvmFinishes(module)) row.optimizer = "llvm";
   buildNativeBenchmark(module, program, {
-    optimize: row.optimized,
+    optimize: row.optimizer !== undefined,
     entry: "octane_run",
     takesNumber: true,
     last: "octane_teardown",

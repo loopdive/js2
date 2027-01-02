@@ -184,9 +184,10 @@ const pairedSpeeds = ({ firstRuns = 1, ...row }) => {
 };
 
 const octaneRows = ({ programs }) =>
-  programs.map(({ name, target = "standalone", error, ...row }) => ({
+  programs.map(({ name, target = "standalone", error, withoutLlvm, ...row }) => ({
     program: name,
     build: labelOf(target),
+    withoutLlvm,
     ...pairedSpeeds(row),
     ...stops(error),
   }));

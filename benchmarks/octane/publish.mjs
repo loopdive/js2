@@ -18,7 +18,7 @@ const TARGETS = { ir: "standalone", "ir-linear": "linear", native: "native" };
 
 /**
  * One program for one target: times of one run in microseconds, for JavaScript in V8 and for the js2 build. A program
- * that does not run has an `error` in place of the figures. The steps (#11078) are those of the whole first call, which
+ * that does not run has an `error` in place of the figures. `withoutLlvm` marks a build that LLVM usually optimizes (#11103). The steps (#11078) are those of the whole first call, which
  * does `firstRuns` runs.
  */
 function program(bench, lane, { rows }) {
@@ -37,6 +37,7 @@ function program(bench, lane, { rows }) {
     target,
     wasmUs: js2.minUsPerRun,
     jsUs: node.minUsPerRun,
+    ...(lane !== "ir" && js2.optimizer === undefined ? { withoutLlvm: true } : {}),
     wasmBytes: js2.binaryBytes,
     jsBytes: node.scriptBytes,
     ...(js2.coldUs
