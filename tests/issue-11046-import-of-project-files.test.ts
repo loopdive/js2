@@ -80,13 +80,13 @@ it("has the same files on a second build of a watched project", () => {
   expect(filesOf()).toEqual(first);
 });
 
-it("does not follow the import() of a CommonJS file, nor one of JSON", () => {
+it("follows the import() of a CommonJS file and one of JSON too (#11038)", () => {
   const filesOf = (name: string, text: string) => {
     writeFileSync(join(root, name), text);
     return Object.keys(resolveProject(join(root, name), { target: "wasi" }).program.files);
   };
-  expect(filesOf("entry.cjs", `require("./common.cjs"); import("./late.mjs");`)).not.toContain("./late.mjs");
+  expect(filesOf("entry.cjs", `require("./common.cjs"); import("./late.mjs");`)).toContain("./late.mjs");
   writeFileSync(join(root, "data.json"), "{}");
   const load = `import("./data.json", { with: { type: "json" } });`;
-  expect(filesOf("json.mjs", `${load} export {};`)).toEqual(["./json.mjs"]);
+  expect(filesOf("json.mjs", `${load} export {};`).join()).toContain("data.json");
 });
