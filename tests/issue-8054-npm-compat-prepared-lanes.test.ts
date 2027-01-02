@@ -188,8 +188,8 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
     expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("lodash"), notInScope("api"))).toBe(
       `driver: ${notInScope("api")}`,
     );
-    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("jest"), notInScope("__pkgNs"))).toBe(
-      `driver: ${notInScope("__pkgNs")}`,
+    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("tslib"), notInScope("api"))).toBe(
+      `driver: ${notInScope("api")}`,
     );
     // A named import, or a refusal that names no driver binding, stays the package's.
     expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("clsx"), notInScope("clsx"))).toBe(notInScope("clsx"));

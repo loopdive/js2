@@ -11,6 +11,7 @@ import { runtimeInputDriver } from "../../tests/dogfood/acorn-runtime-input.mjs"
 import {
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
   NPM_COMPAT_PERF_LANE_ARITY,
+  NPM_COMPAT_PERF_RESULT_EXPORT,
 } from "../../tests/dogfood/npm-compat-perf-specs.mjs";
 import { resolvedProgram } from "./resolved-program.mjs";
 
@@ -61,7 +62,12 @@ export async function profiledDriverProgram(root, driverPath, name, args, option
 }
 
 /** The package graph a generated driver imports. */
-export async function resolvedDriverProgram(root, lane, driver, { observeFunctions, privateFs, platform } = {}) {
+export async function resolvedDriverProgram(
+  root,
+  lane,
+  driver,
+  { observeFunctions, privateFs, platform, isAsync } = {},
+) {
   // The process id keeps two concurrent runs on one package install from overwriting each other's driver.
   const options = { privateFs, platform, define: PRODUCTION };
   const driverPath = join(root, `.js2-npm-compat-perf-${lane}-${process.pid}.mjs`);
@@ -72,7 +78,10 @@ export async function resolvedDriverProgram(root, lane, driver, { observeFunctio
       const args = arity === 2 ? [1, 0] : [1];
       return await profiledDriverProgram(root, driverPath, NPM_COMPAT_PERF_BENCHMARK_EXPORT, args, options);
     }
-    const exports = [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity }];
+    const exports = [
+      { name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity },
+      ...(isAsync ? [{ name: NPM_COMPAT_PERF_RESULT_EXPORT, arity: 0, runsJobs: true }] : []),
+    ];
     return await resolvedProgram(root, driverPath, exports, options);
   } finally {
     rmSync(driverPath, { force: true });

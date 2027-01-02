@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { join } from "node:path";
 import { runNativeBenchmark } from "../../src/benchmarks/native-program.ts";
-import { checksumMismatch } from "./npm-compat-perf.mjs";
+import { checksumMismatch, packageBatch } from "./npm-compat-perf.mjs";
 
 // A matrix partial may later become public, even when its worker ran with --no-write.
 export function trainingSeed(args, { native, partial }) {
@@ -15,14 +15,6 @@ export function trainingSeed(args, { native, partial }) {
   if (values.length !== 1 || !/^\d+$/.test(value) || Number(value) > 0xffffffff)
     throw new Error(name + " expects one unsigned 32-bit integer");
   return Number(value);
-}
-
-export function packageBatch(operation, seed) {
-  return (iterations) => {
-    let sum = 0;
-    for (let i = 0; i < iterations; i++) sum += operation(seed, i);
-    return sum;
-  };
 }
 
 const BATCH = 32;
@@ -41,6 +33,7 @@ export function checkTrainingInputs(input, training, measured, count) {
 }
 
 export function trainPackage(lane, seed, run = runNativeBenchmark) {
+  if (lane.isAsync) throw new Error("Training needs a workload that answers at once");
   if (
     typeof lane.inputForSeed !== "function" ||
     lane.runtimeArgument === undefined ||

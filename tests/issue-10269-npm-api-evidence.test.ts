@@ -49,7 +49,7 @@ describe("npm dynamic API evidence after a trap", () => {
     const instance = new WebAssembly.Instance(module);
     (instance.exports.__module_init as () => void)();
     expect(() => (instance.exports[entry] as CallableFunction)(1, 4381)).toThrow(WebAssembly.RuntimeError);
-    const apiTests = compareModuleSamples(lane, module);
+    const apiTests = await compareModuleSamples(lane, module);
     const standaloneDynamic = failedPerfLane("standalone", "runtime-error", "unreachable", {
       inputMode: "runtime-dynamic",
       phase: "checksum",
@@ -69,7 +69,7 @@ describe("npm dynamic API evidence after a trap", () => {
 
   it("reads each guest throw with the tag of the instance that produced it", async () => {
     const module = await throwingFixture("public");
-    expect(compareModuleSamples(lane, module, new WebAssembly.Instance(module))).toMatchObject({
+    expect(await compareModuleSamples(lane, module, new WebAssembly.Instance(module))).toMatchObject({
       status: "measured",
       passed: 1,
       total: 3,
@@ -82,12 +82,12 @@ describe("npm dynamic API evidence after a trap", () => {
   });
 
   it("reports unavailable payloads and distinguishes an exception at setup", async () => {
-    const inaccessible = compareModuleSamples(lane, await throwingFixture("private"));
+    const inaccessible = await compareModuleSamples(lane, await throwingFixture("private"));
     expect(inaccessible.cases[0]).toMatchObject({
       match: false,
       error: expect.stringContaining("payload unavailable"),
     });
-    const blocked = compareModuleSamples(lane, await throwingFixture("setup"));
+    const blocked = await compareModuleSamples(lane, await throwingFixture("setup"));
     expect(blocked).toMatchObject({ status: "blocked", phase: "setup", reason: "Wasm setup failed: 91", cases: [] });
     expect(blocked).not.toHaveProperty("passed");
   });
@@ -102,13 +102,13 @@ describe("npm dynamic API evidence after a trap", () => {
     if (!build.ok) throw new Error(build.error);
     const module = new WebAssembly.Module(build.binary as BufferSource);
     expect(WebAssembly.Module.exports(module).some((item) => item.name === "__exn_tag")).toBe(false);
-    const measurement = compareModuleSamples(lane, module);
+    const measurement = await compareModuleSamples(lane, module);
     expect(measurement).toMatchObject({ passed: 2, total: 3 });
     const original = structuredClone(measurement);
     const diagnostic = await replaySampleErrors({ ...lane, program }, measurement, compilePreparedBenchmark);
     expect(diagnostic).toEqual([{ seed: 0, reason: "TypeError: bad input" }]);
     expect(measurement).toEqual(original);
-    const known = compareModuleSamples(lane, await throwingFixture("public"));
+    const known = await compareModuleSamples(lane, await throwingFixture("public"));
     expect(
       await replaySampleErrors(lane, known, () => {
         throw Error("unnecessary build");
@@ -120,7 +120,7 @@ describe("npm dynamic API evidence after a trap", () => {
     const module = await fixture(1);
     const instance = new WebAssembly.Instance(module);
     (instance.exports.__module_init as () => void)();
-    const result = compareModuleSamples(lane, module, instance);
+    const result = await compareModuleSamples(lane, module, instance);
     expect(result).toMatchObject({
       status: "measured",
       passed: 2,
@@ -143,7 +143,7 @@ describe("npm dynamic API evidence after a trap", () => {
         throw Error("unexpected restart");
       },
     };
-    expect(compareModuleSamples(noRestart, module, instance)).toMatchObject({ passed: 3, total: 3 });
+    expect(await compareModuleSamples(noRestart, module, instance)).toMatchObject({ passed: 3, total: 3 });
   });
 
   it("blocks a failed restart or unavailable oracle without assigning a partial score", async () => {
@@ -155,10 +155,10 @@ describe("npm dynamic API evidence after a trap", () => {
         if (++starts === 2) throw Error("setup");
       },
     };
-    const result = compareModuleSamples(broken, module);
+    const result = await compareModuleSamples(broken, module);
     expect(result).toMatchObject({ status: "blocked", reason: expect.stringContaining("setup"), cases: [{ seed: 0 }] });
     expect(result).not.toHaveProperty("passed");
-    expect(compareModuleSamples({ ...lane, nodeOperation: () => NaN }, module)).toMatchObject({
+    expect(await compareModuleSamples({ ...lane, nodeOperation: () => NaN }, module)).toMatchObject({
       status: "blocked",
       reason: expect.stringContaining("Node reference failed"),
       cases: [],

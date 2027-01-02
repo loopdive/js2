@@ -26,6 +26,9 @@ const rareArmOf = (branch: IrBranch): RareArm | undefined =>
 
 export const hasRareArm = (instr: IrInstr): instr is IrBranch => isBranch(instr) && rareArmOf(instr) !== undefined;
 
+/** Its other arm, if it has a rare one. */
+export const rareArm = (branch: IrBranch): readonly IrInstr[] => (usualArm(branch).holds ? branch.else : branch.then);
+
 /** The instructions of `buffer` and of its usual arms, each arm in front of its branch. */
 export const usualSteps = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
   buffer.flatMap((instr) => (hasRareArm(instr) ? [...usualSteps(usualArm(instr).instrs), instr] : instr));
