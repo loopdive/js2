@@ -5,7 +5,7 @@
 // failed one with the reason. While no program is near V8, the view "near-v8" has nothing to show and the element is
 // `hidden`, so that the page can leave out its group. The visitor chooses which lanes it shows (benchmark-engine.js).
 // `results` is the folder of the published files, seen from the page.
-import { BAR_STYLE, element, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
+import { BAR_STYLE, element, problemCell, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
 import { benchmarkSetup, SETUP_STYLE } from "./benchmark-setup.js";
 import {
   comparable,
@@ -57,8 +57,7 @@ const STYLE = `
   }
 `;
 
-const speedCell = (row, range) =>
-  row.warm === null ? element("td", "problem", row.problem) : element("td", "", speedBar(row, range));
+const speedCell = (row, range) => (row.warm === null ? problemCell(row) : element("td", "", speedBar(row, range)));
 
 /** One program with a row for each of its builds. */
 function programBody([program, builds], range) {

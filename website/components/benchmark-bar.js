@@ -38,6 +38,14 @@ const tintStyle = ([name, { fill, text }]) => `
   .value.${name} { color: ${text}; }
   .fill.${name} { background: ${fill}; }`;
 
+/** For `problemCell`, which BAR_STYLE includes. */
+export const PROBLEM_STYLE = `
+  .problem summary { width: fit-content; cursor: pointer; }
+  .problem summary:hover { color: var(--fg); }
+  tr:has(.problem [open]) > .build { vertical-align: top; }
+  .problem pre { text-align: left; max-height: 320px; margin: 8px 0 4px; overflow: auto; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+`;
+
 export const BAR_STYLE = `
   .bar { display: grid; grid-template-columns: 6ch 6ch 1fr; gap: 14px; align-items: center; font-family: var(--mono, monospace); font-size: 13px; }
   .track { position: relative; height: 22px; border-radius: 4px; background: rgba(150, 170, 210, 0.08); }
@@ -53,6 +61,7 @@ export const BAR_STYLE = `
   .key .mark { position: static; display: inline-block; height: 11px; margin: 0 7px 0 0; vertical-align: -1px; }
   .heading { align-items: end; }
   .heading .value { font-size: 11px; }
+  ${PROBLEM_STYLE}
   ${Object.entries(SPEED_TINTS).map(tintStyle).join("")}
   @keyframes grow { from { width: 0; } }
   @media (prefers-reduced-motion: reduce) { .fill { animation: none; } }
@@ -64,6 +73,12 @@ export function element(tag, className, ...children) {
   if (className) node.className = className;
   node.append(...children);
   return node;
+}
+
+/** Why a lane has no speed: a few words, which open to the whole message where there is one in `error`. */
+export function problemCell({ problem, error }) {
+  if (!error) return element("td", "problem", problem);
+  return element("td", "problem", element("details", "", element("summary", "", problem), element("pre", "", error)));
 }
 
 /** At most six characters, as wide as the columns of the figures. */

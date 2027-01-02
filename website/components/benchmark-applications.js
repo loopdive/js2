@@ -1,3 +1,4 @@
+import { PROBLEM_STYLE, problemCell } from "./benchmark-bar.js";
 import { median } from "./benchmark-speed-data.js";
 
 const programs = {
@@ -25,15 +26,15 @@ function element(tag, text) {
 }
 
 function result(row, count, verify) {
-  const cell = element("td", "");
   if (!row || !Object.hasOwn(states, row.status)) throw new Error("Missing result");
   if (row.status !== "verified") {
-    cell.append(
-      element("strong", states[row.status]),
-      element("small", row.phase || row.error || (row.status === "timeout" ? "15 min limit" : "Input " + row.input)),
-    );
-    cell.className = "problem";
-  } else if (verify) {
+    const reason = [row.phase, row.error].filter(Boolean).join(": ");
+    if (reason) return problemCell({ problem: states[row.status], error: reason });
+    const detail = row.status === "timeout" ? "15 min limit" : "input " + row.input;
+    return problemCell({ problem: `${states[row.status]}, ${detail}` });
+  }
+  const cell = element("td", "");
+  if (verify) {
     cell.append(
       element("strong", row.target === "node" ? "Reference" : "Matched"),
       element("small", count.toLocaleString("en-US") + " checked"),
@@ -106,7 +107,8 @@ export function renderApplications(data) {
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "region");
   wrap.setAttribute("aria-label", "Application results");
-  return [note, wrap];
+  const style = element("style", PROBLEM_STYLE);
+  return [style, note, wrap];
 }
 
 const container = globalThis.document?.getElementById("application-results");
