@@ -39,17 +39,18 @@ Measured 2027-01-02 on main, with CPU profiles:
 - `calls` is the program's own map, not a copy of its functions. That an entry is no import is checked where a plan's
   call is bound.
 - `abiEntryIndex` (`src/shared/contracts/abi-entry-index.ts`), which already has the lookups of a program's entries, gets
-  the places in the order that they take.
+  the places in the order that they take. `src/ir/program/abi.ts` names a place by the same function.
 - `lazily` moves to `src/shared/contracts/`, next to this user: it imports nothing.
 
 ### Acceptance criteria
 
 - The same Wasm, byte for byte. The work in these places depends on the frame's own calls alone.
-- Less code than before.
+- Fewer code lines in `src/` than before.
 
 ## Result
 
-The program of 800 classes takes 46.8 s (59.2 s before), with the same 3,147,577 bytes. The frames' share is below
+The program of 800 classes takes 46.8 s (59.2 s before), with the same 3,147,577 bytes. The SDK takes 709 s
+(780 s before), with other compiles on the machine at the same time. The frames' share is below
 what the profile shows.
 
 Tests: `tests/issue-8962-large-program-compile-time.test.ts` (the lookup) and those of the frames, `tests/issue-7873-generator-frame.test.ts`, `tests/issue-7886-native-generator-frame.test.ts`,
