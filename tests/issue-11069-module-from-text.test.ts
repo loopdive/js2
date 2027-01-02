@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** #11069: a program that loads a CommonJS module from a text of its own, with Node's `Module`. */
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, expect, it } from "vitest";
+import { exportsOf } from "./helpers/answers-as-node.js";
+import { compileProjectApart } from "./helpers/child-compile.js";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-11069-")));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/** Node looks for the packages from the place of the text, js2 in what the program contains. */
+const PLACE = join(root, "made.js");
+const FILES: Record<string, string> = {
+  "node_modules/equal/index.js": "module.exports = { name: 'equal' };",
+  "load.js": `
+    const Module = require("module");
+    const parent = module.parent;
+    module.exports = (text, name) => {
+      const made = new Module(name, parent);
+      const held = parent.children.includes(made);
+      made.filename = name;
+      made.paths = Module._nodeModulePaths(${JSON.stringify(root)});
+      made._compile(text, name);
+      parent.children.splice(parent.children.indexOf(made), 1);
+      return { made, held: held && !parent.children.includes(made), isModule: made instanceof Module };
+    };`,
+  "main.mjs": 'import program from "./program.js"; export const result = () => program.result();',
+  "program.js": `
+    const load = require("./load");
+    const equal = require("equal");
+    equal.code = 'require("equal")';
+    const sep = 'require("path").sep';
+    const answer = (run) => { try { return run(); } catch (error) { return error.name; } };
+    exports.result = () => {
+      const { made, held, isModule } = load(
+        '"use strict"; exports.equal = ' + equal.code + "; exports.sep = " + sep +
+        "; exports.own = [__filename, __dirname, this === exports, typeof module.exports];",
+        ${JSON.stringify(PLACE)},
+      );
+      return JSON.stringify([
+        made.exports, made.exports.equal === equal, made.id, held, isModule,
+        answer(() => load("#!/bin/node\\nmodule.exports = 7", ${JSON.stringify(PLACE)}).made.exports),
+        answer(() => load("throw new TypeError('x')", ${JSON.stringify(PLACE)})),
+        answer(() => load("(", ${JSON.stringify(PLACE)})),
+        answer(() => load("require(1)", ${JSON.stringify(PLACE)})),
+        answer(() => load("require('not-' + 'there')", ${JSON.stringify(PLACE)})),
+      ]);
+    };`,
+};
+for (const [name, text] of Object.entries(FILES)) {
+  mkdirSync(dirname(join(root, name)), { recursive: true });
+  writeFileSync(join(root, name), text);
+}
+
+it("runs the text with its module, and the packages that the program's texts name", { timeout: 300_000 }, async () => {
+  const options = { ir: true, platform: "node", prefer: "quick-build", allowJs: true } as const;
+  const compiled = await exportsOf(
+    await compileProjectApart(join(root, "main.mjs"), { ...options, skipSemanticDiagnostics: true }),
+  );
+  const expected = (createRequire(import.meta.url)(join(root, "program.js")) as { result(): string }).result();
+  expect(JSON.parse(compiled.result!() as string)).toEqual(JSON.parse(expected));
+});

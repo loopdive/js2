@@ -55,6 +55,11 @@ export interface CommonJsLinks {
   readonly computed?: ReadonlyMap<string, string | undefined>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
+  /**
+   * What `module.parent` is: the module of the file that requires this one first; null in the main one; undefined where only
+   * ES modules import this one. Without it the program does not know.
+   */
+  readonly parent?: "module" | "null" | "undefined";
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
   /** Called where the file looks for a name that it computes. Undefined for a program without files when it runs. */
@@ -269,6 +274,16 @@ export function wrapperEdits(
   return edits;
 }
 
+/**
+ * `module.parent` where it is a module: with a list for modules that the program makes itself. The graph's are not in it,
+ * and no other member is known.
+ */
+function parentModule(aborts: Aborts): string {
+  const unknown = ["exports", "filename", "id", "loaded", "parent", "path", "paths", "require"];
+  const getters = unknown.map((member) => `get ${member}() { return ${aborts.call(`module.parent.${member}`)}; }`);
+  return `{ children: [], ${getters.join(", ")} }`;
+}
+
 /** `require.main === module` answered, its filename where it has one; an abort for its other members. */
 function mainEdits(
   { mainReads, comparesModule }: WrapperNames,
@@ -304,17 +319,19 @@ export const strictnessOf = (source: ts.SourceFile): string =>
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
-  const { linked, computed, main, freshModule, paths } = links;
+  const { linked, computed, main, parent, freshModule, paths } = links;
   const names = wrapperNames(source);
   const aborts = new Aborts(source, links);
   const calls = linkRequireCalls(source, names.requires, linked, "require");
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
+  const isAnswered = ({ what }: UnsupportedUse): boolean => parent !== undefined && what === "module.parent";
+  const unsupported = names.unsupported.filter((use) => !isAnswered(use));
   const edits = [
     ...thisEdits,
     ...calls.edits,
-    ...wrapperEdits(names, paths, aborts),
+    ...wrapperEdits({ holdsRequire: names.holdsRequire, unsupported }, paths, aborts),
     ...mainEdits(names, main, aborts),
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
@@ -327,13 +344,17 @@ function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
   );
   const requireText = leavesRequire ? requireFunction("require", names, byName, aborts, closed) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
+  const members = ["exports: {}"];
+  if (names.readsModuleRequire) members.push("require: require");
+  if (names.unsupported.some(isAnswered))
+    members.push(`parent: ${parent === "module" ? parentModule(aborts) : parent}`);
   return {
     prelude: strictnessOf(source) + imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),
     /** The name of the module's own `this`, where it is used. */
     thisName: thisEdits.length > 0 ? thisName : undefined,
     /** The members of the file's `module` object. */
-    module: names.readsModuleRequire ? "{ exports: {}, require: require }" : "{ exports: {} }",
+    module: `{ ${members.join(", ")} }`,
     /** A `var require` of the file is the wrapper's parameter. */
     bindsRequire: names.replaced.has("require") && names.keepsRequire,
   };

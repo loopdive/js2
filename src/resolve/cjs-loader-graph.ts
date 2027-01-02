@@ -39,7 +39,7 @@ import {
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { needsWrapper, withoutWrapperDeclarations, wrapperNames } from "../cjs-wrapper-names.js";
-import { isFileModule } from "../node-library/shipped-modules.js";
+import { FILE_MODULES } from "../node-library/shipped-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
@@ -56,6 +56,7 @@ import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
 import { filesAt, nameBeside, packageText, pathMadeOf, pathsRequired } from "./package-data.js";
+import { loadsTexts, requiredInTexts, textModules, TEXTS_SPECIFIER } from "./module-texts.js";
 import { directExportNames, importedNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -157,8 +158,8 @@ class CjsLoaderGraph {
   readonly dependencies?: DependencyFilenames;
   private readonly guestPaths?: ReturnType<typeof projectGuestPaths>;
   private filesModuleName?: string;
-  /** Whether the program itself imports or requires Node's module for files. */
-  private readsFiles = false;
+  /** The modules of Node that the program itself imports or requires. */
+  private readonly usedOfNode = new Set<string>();
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
@@ -208,26 +209,67 @@ class CjsLoaderGraph {
     }
     this.isStartupComplete = true;
     // The map grows by what these modules import and call for in turn.
-    for (const [filePath, file] of this.visited)
-      for (const specifier of file.laterSpecifiers)
-        if (!file.imports.has(specifier)) this.linkImport(filePath, file, specifier);
+    for (const [filePath, file] of this.visited) this.linkLater(filePath, file);
+    const loaders = this.usedOfNode.has("module") ? this.filesThatLoadTexts() : [];
+    const inTexts = new Map<string, string | undefined>();
+    if (loaders.length > 0)
+      for (const [filePath, file] of this.visited) {
+        this.linkTexts(filePath, file, inTexts);
+        this.linkLater(filePath, file);
+      }
     // The entry is then CommonJS as any other file.
     if (this.isEntryImported)
       return new CjsLoaderGraph(this.resolver, undefined, this.kind, this.rootDir, this.otherNames).build(entry);
     if (this.visited.has(entry)) this.emitCommonJs(entry);
     if (this.filesModuleName !== undefined) this.writeFilesModule();
+    if (loaders.length > 0) this.writeTextModules(loaders, inTexts);
     return { modules: this, entryModule };
   }
 
-  /** A name in the program's folder, which no file has, for the module that looks for files when the program runs. */
-  private get filesModule(): string {
-    if (this.filesModuleName === undefined) {
-      const folder = this.canonicalize(this.rootDir);
-      let name = "__cjs_files.js";
-      while (readText(path.join(folder, name)) !== undefined) name = `_${name}`;
-      this.filesModuleName = path.join(folder, name);
+  private linkLater(filePath: string, file: LoadedFile): void {
+    for (const specifier of file.laterSpecifiers)
+      if (!file.imports.has(specifier)) this.linkImport(filePath, file, specifier);
+  }
+
+  private filesThatLoadTexts(): readonly string[] {
+    return [...this.visited].filter(([, { text }]) => loadsTexts(text)).map(([filePath]) => filePath);
+  }
+
+  /**
+   * Adds to `linked` what code in the texts of the file requires: the module, or undefined for one of Node's. A name has
+   * one meaning in all texts.
+   */
+  private linkTexts(filePath: string, { source }: LoadedFile, linked: Map<string, string | undefined>): void {
+    for (const specifier of requiredInTexts(source)) {
+      if (linked.has(specifier)) continue;
+      const target = this.resolveRequire(specifier, filePath);
+      const module = target === null ? undefined : this.requireTarget(target);
+      if (module !== undefined || this.getsOfNode(specifier)) linked.set(specifier, module);
     }
-    return this.filesModuleName;
+  }
+
+  private writeTextModules(loaders: readonly string[], linked: ReadonlyMap<string, string | undefined>): void {
+    const module = this.nameInFolder("__cjs_texts.js");
+    const files = new Map([...linked].filter((entry): entry is [string, string] => entry[1] !== undefined));
+    const ofNode = [...linked.keys()].filter((specifier) => !files.has(specifier));
+    this.files.set(module, textModules([...files.keys()], ofNode));
+    this.imports.set(module, files);
+    for (const filePath of loaders) {
+      this.files.set(filePath, `${this.files.get(filePath)}\nimport ${JSON.stringify(TEXTS_SPECIFIER)};\n`);
+      this.visited.get(filePath)!.imports.set(TEXTS_SPECIFIER, module);
+    }
+  }
+
+  /** A path in the program's folder, like `name`, that no file has. */
+  private nameInFolder(name: string): string {
+    const folder = this.canonicalize(this.rootDir);
+    while (readText(path.join(folder, name)) !== undefined) name = `_${name}`;
+    return path.join(folder, name);
+  }
+
+  /** The module that looks for files when the program runs. */
+  private get filesModule(): string {
+    return (this.filesModuleName ??= this.nameInFolder("__cjs_files.js"));
   }
 
   /** Lets a file with these `imports` look for files when the program runs, if it has any then. */
@@ -242,12 +284,12 @@ class CjsLoaderGraph {
   /** Whether `joinNodeModules` gives the program the module that a file of it names. */
   private getsOfNode(specifier: string): boolean {
     if (!supplies(specifier, this.kind)) return false;
-    this.readsFiles ||= isFileModule(specifier);
+    this.usedOfNode.add(specifier.replace(/^node:/, ""));
     return true;
   }
 
   private writeFilesModule(): void {
-    if (!this.readsFiles) {
+    if (![...FILE_MODULES].some((name) => this.usedOfNode.has(name))) {
       this.files.set(this.filesModule, NO_FILES);
       return;
     }
@@ -276,6 +318,7 @@ class CjsLoaderGraph {
       const links = {
         linked,
         main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
+        parent: source.text.includes("parent") ? this.parentOf(filePath, entry) : undefined,
         freshModule,
         findsFiles: this.fileFinder(file),
         computed: this.computedNames(filePath, source, paths?.filename),
@@ -357,6 +400,16 @@ class CjsLoaderGraph {
   private mainModule(entry: string, filePath: string): MainModule | undefined {
     if (this.exportingEntry !== undefined && !this.kind.hasSystem) return undefined;
     return { isThisFile: filePath === entry, filename: this.guestPaths?.(entry)?.filename };
+  }
+
+  /** What `module.parent` is in the file; undefined where that depends on which file loads it first, or on the host. */
+  private parentOf(filePath: string, entry: string): CommonJsLinks["parent"] {
+    if (filePath === entry) return this.mainModule(entry, filePath) && "null";
+    if (!this.files.has(importedCommonJsName(filePath))) return "module";
+    const isRequired = [...this.visited.values()].some(({ isCommonJs, loads }) =>
+      loads.some(({ target, leading }) => target === filePath && (isCommonJs || !leading)),
+    );
+    return isRequired ? undefined : "undefined";
   }
 
   /** The module that `import … from` the file reaches. */
