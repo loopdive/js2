@@ -18,6 +18,9 @@
  * the settled result of the test that was running.
  */
 
+/** As it is before any test replaces it. */
+const realSetImmediate = globalThis.setImmediate;
+
 /** A rejection reason as a single line of report text. */
 export function rejectionText(reason) {
   if (reason instanceof Error) {
@@ -54,7 +57,7 @@ export function createUnhandledRejectionSink({ label = "dogfood", stream = proce
   let armed = false;
   process.on("unhandledRejection", onRejection);
   const takeAfterOneTurn = async (queue) => {
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => realSetImmediate(resolve));
     return queue.splice(0, queue.length);
   };
   return {

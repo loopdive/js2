@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addFrameworks, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
 import { TYPES_FILE, checkReturns, signaturesOf } from "./dogfood/own-tests/types.mjs";
@@ -85,8 +85,6 @@ describe("return values of npm packages against their type definitions", () => {
         `${imports}\ntest("t", () => { made.right(1); made.wrong(1); made.date(1); made.called("as it should not"); });`,
         {
           toFrameworks: "./.own-tests",
-          usesMocha: false,
-          announcement: announcementOf(file),
         },
       ),
     );
