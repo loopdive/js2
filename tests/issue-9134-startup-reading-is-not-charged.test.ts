@@ -68,3 +68,10 @@ it("reads the objects of a start that took all its steps", () => {
   const { run } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(evaluated) as BufferSource)).exports;
   expect((run as () => number)()).toBe(7);
 });
+
+it("(#11115) reads a program with more globals than an engine allows exports", () => {
+  const [box] = PROGRAM.globals;
+  const many: WasmModule = { ...PROGRAM, globals: Array.from({ length: 100_001 }, () => box!) };
+  const evaluated = unpackModule(evaluateStartup(packModule(many, false), RUNS_NOW));
+  expect(evaluated.functions[0]!.body).toEqual([{ op: "unreachable" }]);
+});
