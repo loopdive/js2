@@ -230,8 +230,9 @@ describe("#8888 the place of the call", () => {
     expect(calls).toBeGreaterThan(0);
     expect(calls).toBeLessThan(40);
     // The loop, its condition, 40 calls, and the write and the read of the slot.
-    expect(size).toBeGreaterThan(3 * 44);
-    expect(size).toBeLessThanOrEqual(4 * 44);
+    // (#11101) A small caller may grow by 200.
+    expect(size).toBeGreaterThan(44 + 150);
+    expect(size).toBeLessThanOrEqual(44 + 200);
   });
 });
 
