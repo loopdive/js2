@@ -25,8 +25,11 @@ export function beginFile(name: string): void {
 /** Runs the hook after the last test of the file, also where no test follows it. */
 export const afterFile = (hook: any): void => void endsOfFile.push(hook);
 export const fileName = (): string => currentFile;
-export function register(name: string, body: any): void {
-  __upstreamRegister(currentFile + ${JSON.stringify(FILE_END)} + currentGroups.concat(String(name)).join(" > "), body);
+/** Answers the name that the test has within its file. */
+export function register(name: string, body: any): string {
+  const fullName = currentGroups.concat(String(name)).join(" > ");
+  __upstreamRegister(currentFile + ${JSON.stringify(FILE_END)} + fullName, body);
+  return fullName;
 }
 /** Runs the body of a suite, whose tests and hooks belong to it. */
 export function group(name: any, body: any): void {

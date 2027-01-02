@@ -29,6 +29,13 @@ class Test extends TestRun {
   diagnostic() {}
   setTimeout() {}
   jobs() {}
+  /** `mocks.mjs` put a function that loads the module in the place of its name. */
+  mock(subject, mocks) {
+    return subject(mocks);
+  }
+  async mockImport(subject, mocks) {
+    return subject(mocks);
+  }
 
   onAssertion(value) {
     if (this.onProgress && this.isOver()) this.onProgress();
@@ -164,7 +171,19 @@ function current() {
 
 // Each of them is also a function of its own: const { test } = require("tap").
 const t = (...args) => current().test(...args);
-const methods = ["test", "plan", "end", "teardown", "beforeEach", "afterEach", "comment", "testdir", "fixture"];
+const methods = [
+  "test",
+  "plan",
+  "end",
+  "teardown",
+  "beforeEach",
+  "afterEach",
+  "comment",
+  "testdir",
+  "fixture",
+  "mock",
+  "mockImport",
+];
 for (const name of [...Object.keys(names), ...methods]) t[name] = (...args) => current()[name](...args);
 t.test.skip = t.test.todo = t.skip = t.todo = () => undefined;
 t.test.only = t.only = t;

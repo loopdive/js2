@@ -76,7 +76,10 @@ describe("#9590 methods under well-known symbols", () => {
     "a loop asks the array itself first",
     async () => {
       const result = await compileAfterRpc(
-        `var out = 0; [[1, 2]].forEach(function (a) { for (var v of a) out += v; });`,
+        `var out = 0, row = [1, 2];
+         row[Symbol.iterator] = function () { return [5].values(); };
+         [row, [3, 4]].forEach(function (a) { for (var v of a) out += v; });
+         if (out !== 12) throw new Error();`,
         { ...runnerOptions(), emitWat: true },
       );
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
