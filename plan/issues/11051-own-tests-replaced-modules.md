@@ -26,15 +26,18 @@ almost all at an inline snapshot, and 4 of 5 test files of the Codex SDK could n
 - `frameworks/inline-snapshots.js` writes a value as `pretty-format` does with the settings of Vitest and Jest: sorted
   keys, one entry on each line, class names, `Map`, `Set`, errors. The shared `expect` asks the framework to compare;
   the suites that have no such framework compare as before.
-- `replaced-modules.mjs` writes a test file that reaches a `vi.mock(name, factory)` or `jest.mock(name, factory)` as one
-  module, in the order in which the framework runs it: `vi.hoisted` and the factories, then the imports, then the rest.
-  It has its own copies of the modules that reach a replaced one, as both frameworks give each test file modules of its
-  own. Everything else is the program's. `importActual`, `requireActual` and the factory's `importOriginal` answer the
-  module itself.
+- `replaced-modules.mjs` writes a test file that reaches `vi.mock(name, factory)`, `jest.mock(name, factory)` or
+  `vi.hoisted` as one module with its own copies of the modules that reach a replaced one, as both frameworks give each
+  test file modules of its own. Everything else is the program's. What a file hoists becomes a module that it imports
+  first; the two import what they use of each other, so the file's own imports stay as they are.
+- `frameworks/replacements.js` holds the factories of one test file. Each runs when its module is first loaded, and the
+  exports are read when they are used. The rules for a default or a missing export are the framework's.
+- `importActual`, `requireActual` and the factory's `importOriginal` answer the module itself.
 - It reuses `mocks.mjs` (#11029): the graph, the choice of the copies and the plugin that places each module. What both
   share there is exported, not copied.
-- A replacement without a factory, and `doMock`, still fail with a clear message: no test of the pinned packages counts
-  on them.
+- Not supported, each with a clear message: a replacement without a factory, `doMock`, a file that replaces modules and
+  also calls `vi.resetModules()`, property matchers in inline snapshots. No test of the pinned packages counts on them.
+- Packages that reach no replaced module run before hoisted code, unlike in the frameworks.
 
 ## Acceptance
 

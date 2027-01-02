@@ -264,6 +264,7 @@ describe("the npm packages' own tests", () => {
         'import { sep } from "node:path"; import make, { name, spare } from "./dependency.mjs"; export const all = () => `${name} ${make()} ${sep}`; export const unused = () => spare;',
       "nested/helper.mjs":
         'export const place = import.meta.dirname; jest.mock("../dependency.mjs", () => ({ __esModule: true, name: "from a helper", default: () => "" }));',
+      "late.mjs": "export const top = 1;",
       "between.mjs": 'export * from "./nested/helper.mjs";',
       "whole.mjs": 'import run from "./config.mjs"; export const ran = () => run();',
     };
@@ -276,6 +277,9 @@ describe("the npm packages' own tests", () => {
        const later = vi.fn(() => "later");
        vi.mock("./dependency.mjs", async (importOriginal) => ({ name: (await importOriginal()).name, default: mark }));
        vi.mock("./config.mjs", () => ({ get level() { return state.level; }, raise: () => later(), flag: globalThis.ownTestsFlag }));
+       vi.mock("./late.mjs", () => vi.importActual("./late.mjs").then((real) => ({ ...real, top })));
+       const top = "declared below";
+       it("waits for its factory", async () => expect((await import("./late.mjs")).top).toBe(top));
        vi.mock("path", async () => ({ ...(await vi.importActual("path")), sep: "|" }));
        it("is replaced", () => {
          expect(all()).toBe("real 5 mocked |"); expect(path.sep).toBe("|");
@@ -299,7 +303,7 @@ describe("the npm packages' own tests", () => {
        });`,
     );
     expect([...vitest, ...jest]).toEqual([
-      { "is replaced": "", "is live": "", "has no other exports": "" },
+      { "is replaced": "", "is live": "", "has no other exports": "", "waits for its factory": "" },
       { "is its own": "" },
       { "runs first": "" },
       { "is replaced": "" },

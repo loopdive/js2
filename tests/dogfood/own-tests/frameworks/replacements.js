@@ -7,21 +7,27 @@ export class Replacements {
     this.isVitest = framework === "vitest";
     this.factories = new Map();
     this.made = new Map();
+    this.loading = new Set();
   }
   /** The factory runs when the module is first loaded, and a later one for the same module counts. */
   set(key, factory) {
     this.factories.set(key, factory);
     this.made.delete(key);
   }
-  /** Runs a factory that answers a promise before anything can load its module. */
-  async setAsync(key, factory) {
-    this.set(key, factory);
-    this.made.set(key, await factory());
+  /** Waits for a factory that answers a promise. */
+  async load(key) {
+    if (this.loading.has(key)) throw new Error("the replacement of " + key + " loads itself");
+    this.loading.add(key);
+    this.made.set(key, await this.make(key));
+    this.loading.delete(key);
+  }
+  make(key) {
+    if (!this.factories.has(key)) throw new Error("the test setup loaded " + key + " before its replacement");
+    return this.factories.get(key)();
   }
   get(key) {
     if (!this.made.has(key)) {
-      if (!this.factories.has(key)) throw new Error("the test setup loaded " + key + " before its replacement");
-      const made = this.factories.get(key)();
+      const made = this.make(key);
       if (isPromise(made)) throw new Error("the test setup did not wait for the replacement of " + key);
       this.made.set(key, made);
     }

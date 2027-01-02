@@ -24,7 +24,7 @@ const SETTINGS = {
   logLevel: "silent",
 };
 
-export const builtinName = (name) => (name.startsWith("node:") ? name : `node:${name}`);
+const builtinName = (name) => (name.startsWith("node:") ? name : `node:${name}`);
 /** How the module `output` names a module. */
 export const pathFrom = (output) => (key) =>
   isBuiltin(key)
@@ -141,6 +141,15 @@ return ${answer};
 `;
 }
 
+/** The key of the module that a name stands for in a folder. */
+export async function resolveKey(builder, name, place) {
+  if (isBuiltin(name)) return { key: builtinName(name) };
+  const { path, errors } = await builder.resolve(name, { ...place, pluginData: "resolved" });
+  return errors.length > 0 ? { errors } : { key: path };
+}
+
+export const loaderOf = (path) => (/\.[cm]?ts$/.test(path) ? "ts" : "js");
+
 /** A module as it is in its own place, also when it is written into another one. */
 export function readModule(path) {
   const places = { url: pathToFileURL(path).href, dirname: dirname(path), filename: path };
@@ -172,9 +181,8 @@ function instancePlugin({ mocks, copied, commonJs, required, pathOf, sourceOf })
       );
       builder.onResolve({ filter: /./ }, async ({ path, importer, resolveDir, kind, pluginData }) => {
         if (pluginData === "resolved") return undefined;
-        if (isBuiltin(path)) return place(builtinName(path), kind === "require-call");
-        const found = await builder.resolve(path, { importer, resolveDir, kind, pluginData: "resolved" });
-        return found.errors.length > 0 ? found : place(found.path, kind === "require-call");
+        const { key, errors } = await resolveKey(builder, path, { importer, resolveDir, kind });
+        return key === undefined ? { errors } : place(key, kind === "require-call");
       });
       for (const namespace of ["mock", "required-mock"])
         builder.onLoad({ filter: /./, namespace }, async ({ pluginData: key }) => ({
@@ -190,7 +198,7 @@ function instancePlugin({ mocks, copied, commonJs, required, pathOf, sourceOf })
       });
       builder.onLoad({ filter: /\.[cm]?[jt]s$/ }, ({ path }) => ({
         contents: readModule(path),
-        loader: /\.[cm]?ts$/.test(path) ? "ts" : "js",
+        loader: loaderOf(path),
       }));
     },
   };

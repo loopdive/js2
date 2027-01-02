@@ -5,7 +5,6 @@
 // above the imports. So such a test file is written here as one module with its own copies of all that reaches a replaced
 // module. What is hoisted becomes a module that the file imports first.
 import { readFileSync, writeFileSync } from "node:fs";
-import { isBuiltin } from "node:module";
 import { dirname, join } from "node:path";
 
 import ts from "typescript";
@@ -13,14 +12,15 @@ import ts from "typescript";
 import {
   addMockedModules,
   buildCopies,
-  builtinName,
   exportNames,
   importedName,
+  loaderOf,
   mocksOf,
   moduleGraph,
   modulesToCopy,
   pathFrom,
   readModule,
+  resolveKey,
   withEdits,
 } from "./mocks.mjs";
 
@@ -28,6 +28,7 @@ const HOISTS = /\b(?:vi|vitest|jest)\s*\.(?:mock|hoisted)\b/;
 const HOISTED = "hoisted:";
 const ACTUAL = "actual:";
 const EXPORTS = "exports:";
+const LOADED = "loaded:";
 const parse = (source, path) => ts.createSourceFile(path, source, ts.ScriptTarget.ESNext, true);
 const aliasOf = (name) => `__hoisted_${name}`;
 
@@ -77,6 +78,7 @@ function declaredNames(statement) {
 function identifiersIn(nodes) {
   const names = new Set();
   const visit = (node) => {
+    if (ts.isTypeNode(node)) return;
     if (ts.isIdentifier(node)) names.add(node.text);
     ts.forEachChild(node, visit);
   };
@@ -96,28 +98,21 @@ function actualEdits(file) {
   return edits;
 }
 
-const isAsync = (factory) =>
-  factory.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ||
-  (factory.body && ts.isCallExpression(factory.body) && factory.body.expression.kind === ts.SyntaxKind.ImportKeyword);
-
 /**
  * A test file in two parts: `hoisted` runs first, `rest` is the file without it. Each imports what it uses of the other.
- * `keyOf` answers the key of the module that a name stands for. What an async factory loads finds all other replacements.
+ * `keyOf` answers the key of the module that a name stands for.
  */
 async function splitFile(source, path, keyOf) {
   const file = parse(source, path);
-  if (/\.resetModules\(/.test(source)) throw new Error("the file resets modules too");
   const { replaced, statements } = hoistedIn(file);
   const edits = actualEdits(file);
   const textOf = (node) => withEdits(source, edits, node.getStart(), node.getEnd());
   const codeLines = statements.filter((statement) => !replaced.has(statement)).map(textOf);
-  const [lines, asyncLines] = [[], []];
+  const lines = [];
   for (const { name, factory } of replaced.values()) {
     const actual = `() => import(${JSON.stringify(ACTUAL + name)})`;
     const make = `() => (${textOf(factory)})(__replaced.isVitest ? ${actual} : undefined)`;
-    const args = `(${JSON.stringify(await keyOf(name))}, ${make});`;
-    if (isAsync(factory)) asyncLines.push(`await __replaced.setAsync${args}`);
-    else lines.push(`__replaced.set${args}`);
+    lines.push(`__replaced.set(${JSON.stringify(await keyOf(name))}, ${make});`);
   }
   const used = identifiersIn(statements);
   const others = file.statements.filter((statement) => !statements.includes(statement));
@@ -127,7 +122,7 @@ async function splitFile(source, path, keyOf) {
   const from = JSON.stringify(HOISTED + path);
   return {
     hoisted: `import { ${list(given, (name) => `${aliasOf(name)} as ${name}`)} } from ${JSON.stringify(path)};
-${[...codeLines, ...lines, ...asyncLines].join("\n")}
+${[...codeLines, ...lines].join("\n")}
 export { ${list(own, (name) => name)} };`,
     rest: `import ${from}; import { ${list(own, (name) => name)} } from ${from};
 ${withEdits(source, [...edits, ...statements.map((at) => ({ at, text: "" }))], 0, source.length)}
@@ -136,28 +131,29 @@ export { ${list(given, (name) => `${name} as ${aliasOf(name)}`)} };`,
 }
 
 /** What a file imports that replaces `key`. CommonJS gets what the factory made, as it is. */
-function replacementSource(key, isRequired) {
+function replacementSource(key, isRequired, framework) {
   const name = JSON.stringify(key);
   if (isRequired) return `module.exports = __replaced.get(${name});`;
-  return `export * from ${JSON.stringify(`${EXPORTS}${key}.cjs`)};\nconst made = __replaced.defaultOf(${name});\nexport { made as default };`;
+  const load = framework === "vitest" ? `import ${JSON.stringify(LOADED + key)};\n` : "";
+  return `${load}export * from ${JSON.stringify(`${EXPORTS}${key}.cjs`)};
+const made = __replaced.defaultOf(${name});
+export { made as default };`;
 }
 
-/** Gives a file that hoists its two parts, and makes the modules behind `actual:name` and `exports:key`. */
+/** Gives a file that hoists its two parts, and makes the modules behind `actual:name`, `exports:key` and `loaded:key`. */
 function hoistingPlugin({ files, mocks, exportNamesOf }) {
   return {
     name: "hoisting",
     setup(builder) {
       const keyOf = async (name, resolveDir, kind) => {
-        if (isBuiltin(name)) return builtinName(name);
-        const found = await builder.resolve(name, { resolveDir, kind, pluginData: "resolved" });
-        if (found.errors.length > 0) throw new Error(found.errors[0].text);
-        return found.path;
+        const { key, errors } = await resolveKey(builder, name, { resolveDir, kind });
+        if (key === undefined) throw new Error(errors[0].text);
+        return key;
       };
       const splitAt = (path) =>
         splitFile(readModule(path), path, async (name) =>
           mocks.get(await keyOf(name, dirname(path), "dynamic-import")),
         );
-      const loaderOf = (path) => (/\.[cm]?ts$/.test(path) ? "ts" : "js");
       const virtual = (prefix, namespace) =>
         builder.onResolve({ filter: new RegExp(`^${prefix}`) }, ({ path }) => ({
           path: path.slice(prefix.length),
@@ -165,6 +161,7 @@ function hoistingPlugin({ files, mocks, exportNamesOf }) {
         }));
       virtual(HOISTED, "hoisted");
       virtual(EXPORTS, "exports");
+      virtual(LOADED, "loaded");
       builder.onResolve({ filter: new RegExp(`^${ACTUAL}`) }, async ({ path, resolveDir, kind }) => {
         const key = await keyOf(path.slice(ACTUAL.length), resolveDir, kind);
         return builder.resolve(`real:${key}`, { resolveDir, kind });
@@ -173,6 +170,9 @@ function hoistingPlugin({ files, mocks, exportNamesOf }) {
         contents: (await splitAt(path)).hoisted,
         loader: loaderOf(path),
         resolveDir: dirname(path),
+      }));
+      builder.onLoad({ filter: /./, namespace: "loaded" }, ({ path }) => ({
+        contents: `await __replaced.load(${JSON.stringify(path)});`,
       }));
       builder.onLoad({ filter: /./, namespace: "exports" }, async ({ path }) => {
         const key = path.replace(/\.cjs$/, "");
@@ -190,9 +190,10 @@ function hoistingPlugin({ files, mocks, exportNamesOf }) {
 async function findHoists(root, path) {
   const { graph } = await moduleGraph(root, dirname(path), [path], { packages: "external" });
   const files = new Map();
-  let hoistsCode = false;
+  let [hoistsCode, resets] = [false, false];
   for (const file of graph.keys()) {
     const source = /\.[cm]?[jt]s$/.test(file) ? readFileSync(file, "utf8") : "";
+    resets ||= /\.resetModules\(/.test(source);
     if (!HOISTS.test(source)) continue;
     const { replaced, statements } = hoistedIn(parse(source, file));
     if (statements.length === 0) continue;
@@ -202,6 +203,7 @@ async function findHoists(root, path) {
     );
     hoistsCode ||= statements.length > replaced.size;
   }
+  if (files.size > 0 && resets) throw new Error("the modules are reset too");
   return { files, hoistsCode };
 }
 
@@ -216,13 +218,11 @@ async function replaceModules(root, file, framework) {
     const found = await moduleGraph(root, dirname(from), names);
     for (const key of found.commonJs) commonJs.add(key);
     for (const [key, imports] of found.graph) graph.set(key, imports);
-    const mocked = names.map((name) => ({
-      name,
-      key: found.keyOf(name, "dynamic-import") ?? found.keyOf(name, "require-call"),
-    }));
+    const mocked = names.map((name) => ({ name, key: found.keyOf(name, "dynamic-import") }));
     for (const [file, key] of mocksOf(found.keyOf, mocked)) mocks.set(file, key);
   }
-  // Hoisted code runs before the imports, so nothing of the project may have run. Vitest leaves packages as they are.
+  // Hoisted code runs before the project's modules; packages that nothing replaces run before it, unlike in the
+  // frameworks. Vitest does not replace what packages import.
   const copied = modulesToCopy(graph, [path, ...files.keys()], mocks, {
     isFresh: hoistsCode,
     inPackages: framework === "jest",
@@ -235,7 +235,7 @@ async function replaceModules(root, file, framework) {
     copied,
     commonJs,
     pathOf: pathFrom(path),
-    sourceOf: (key, isRequired) => replacementSource(mocks.get(key), isRequired),
+    sourceOf: (key, isRequired) => replacementSource(mocks.get(key), isRequired, framework),
   });
   const replacements = pathFrom(path)(join(root, ".own-tests/replacements.js"));
   writeFileSync(
