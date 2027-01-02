@@ -15,7 +15,7 @@ import {
   thrownBy,
 } from "./checks.js";
 import { fixture, makeDirectory } from "./directories.js";
-import { afterAll, fileName, register } from "./registry.ts";
+import { afterFile, fileName, register } from "./registry.ts";
 
 class Test extends TestRun {
   constructor(name) {
@@ -142,7 +142,7 @@ class FileTest extends Test {
   }
   /** After the last test of the file. */
   cleanup(hook) {
-    afterAll(hook);
+    afterFile(hook);
   }
   attempt(assertion, isThrown) {
     if (!this.isRegistered) {
