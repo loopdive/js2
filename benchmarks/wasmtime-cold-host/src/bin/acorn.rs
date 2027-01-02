@@ -4,13 +4,13 @@
 //   acorn compile <module.wasm> <module.cwasm>   machine code, ahead of time
 //   acorn run <module.cwasm> <source.js> <warmup> <measured>
 // `run` prints the time from opening the .cwasm file to the first finished
-// parse in this fresh process, then the time of each later parse.
+// parse in this fresh process, in steps, then the time of each later parse.
 
 use std::env;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wasmtime::{Config, Engine, Instance, Module, Store, TypedFunc, Val};
 
@@ -86,10 +86,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             let start = Instant::now();
             // SAFETY: the file was written by `compile` above, with the same engine settings.
             let module = unsafe { Module::deserialize_file(&engine, Path::new(module))? };
+            let loaded = start.elapsed();
             let mut parser = Parser::new(&engine, &module)?;
-            let load_ms = milliseconds(start);
+            let started = start.elapsed();
             let statements = parser.parse(&source)?;
-            let cold_ms = milliseconds(start);
+            let finished = start.elapsed();
+            let us = |time: Duration| time.as_secs_f64() * 1e6;
+            let (startup, init, cold) = (us(loaded), us(started - loaded), us(finished - started));
             let check = |count| {
                 if count == statements {
                     Ok(())
@@ -108,7 +111,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 check(count)?;
             }
             println!(
-                "{{\"loadMs\":{load_ms},\"coldMs\":{cold_ms},\"warmMs\":{samples:?},\"statements\":{statements}}}"
+                "{{\"steps\":{{\"startup\":{startup},\"init\":{init},\"cold\":{cold}}},\"warmMs\":{samples:?},\"statements\":{statements}}}"
             );
         }
         _ => return Err(

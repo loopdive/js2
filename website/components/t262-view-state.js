@@ -1,8 +1,9 @@
 /**
  * What the visitor looks at, on every page of the website, and the access to the test262 data.
  *
- * The target (#11021): all targets beside each other (the default), or one of them. <site-nav> has the control. The
- * choice is remembered for every page. The address names a chosen target (`?target=linear`), so a link to it shows the same.
+ * Two choices for the whole website, each with its control in <site-nav>, remembered for every page and named by the
+ * address, so that a link shows the same: the target (#11021), all beside each other (the default) or one of them
+ * (`?target=linear`), and whether the bars of the benchmarks are speeds or runtimes (#11078, `?bars=runtime`).
  *
  * Conformance pages (website/index.html, website/public/benchmarks/report.html) also have `?edition=ES2015`. Its value is
  * a scope of <t262-edition-timeline>. Callers MUST validate an incoming one against the timeline's own scope map: an
@@ -34,26 +35,6 @@
 
   const params = () => new URLSearchParams(global.location?.search || "");
 
-  const ALL = "all";
-  const TARGET_KEY = "js2-target";
-  const TARGET_CHANGED = "js2-target-changed";
-  const isTarget = (value) => value === ALL || Object.hasOwn(BACKENDS, value ?? "");
-
-  const remembered = () => {
-    try {
-      return global.localStorage?.getItem(TARGET_KEY);
-    } catch {
-      return null; // storage is blocked: a choice lasts until the next page
-    }
-  };
-  const remember = (value) => {
-    try {
-      global.localStorage?.setItem(TARGET_KEY, value);
-    } catch {
-      // see above
-    }
-  };
-
   /** Puts `search` into the address. No navigation: the Back button must not have to unwind it. */
   const replaceSearch = (search) => {
     const query = search.toString();
@@ -66,41 +47,73 @@
   };
 
   /** An opened link decides. After a reload or a step back its address can be older than what the visitor chose since. */
-  const firstTarget = () => {
-    const linked = params().get("target");
-    const opened = (global.performance?.getEntriesByType?.("navigation")[0]?.type ?? "navigate") === "navigate";
-    return (opened ? [linked, remembered()] : [remembered(), linked]).find(isTarget) ?? ALL;
+  const isOpened = () => (global.performance?.getEntriesByType?.("navigation")[0]?.type ?? "navigate") === "navigate";
+
+  /**
+   * A choice of the visitor for the whole website: one of `labels`, an object from value to label whose first entry is the
+   * default. It is remembered for every page, and the address names it as `param` unless it is the default.
+   */
+  const siteChoice = (param, labels) => {
+    const key = `js2-${param}`;
+    const event = `${key}-changed`;
+    const [fallback] = Object.keys(labels);
+    const isValue = (value) => Object.hasOwn(labels, value ?? "");
+
+    const remembered = () => {
+      try {
+        return global.localStorage?.getItem(key);
+      } catch {
+        return null; // storage is blocked: a choice lasts until the next page
+      }
+    };
+    const apply = (value) => {
+      try {
+        global.localStorage?.setItem(key, value);
+      } catch {
+        // see above
+      }
+      const search = params();
+      const before = search.toString();
+      if (value === fallback) search.delete(param);
+      else search.set(param, value);
+      if (search.toString() !== before) replaceSearch(search);
+    };
+
+    const linked = params().get(param);
+    let chosen = (isOpened() ? [linked, remembered()] : [remembered(), linked]).find(isValue) ?? fallback;
+    if (global.location) apply(chosen);
+
+    const choose = (next) => {
+      if (next === chosen || !isValue(next)) return;
+      chosen = next;
+      apply(chosen);
+      global.dispatchEvent(new global.Event(event));
+    };
+    // Another tab, or a page that the browser kept while the visitor chose on another one.
+    const follow = () => choose(remembered());
+    global.addEventListener?.("storage", follow);
+    global.addEventListener?.("pageshow", follow);
+
+    return {
+      labels,
+      read: () => chosen,
+      choose,
+      /** Calls `changed` after every change. */
+      onChange: (changed) => global.addEventListener?.(event, changed),
+    };
   };
 
-  let target = firstTarget();
-
-  const applyTarget = () => {
-    remember(target);
-    const search = params();
-    const before = search.toString();
-    if (target === ALL) search.delete("target");
-    else search.set("target", target);
-    if (search.toString() !== before) replaceSearch(search);
-  };
-  if (global.location) applyTarget();
-
-  const chooseTarget = (next) => {
-    if (next === target || !isTarget(next)) return;
-    target = next;
-    applyTarget();
-    global.dispatchEvent(new global.Event(TARGET_CHANGED));
-  };
-
-  /** Calls `changed` after every change of the target. */
-  const onTargetChange = (changed) => global.addEventListener?.(TARGET_CHANGED, changed);
-
-  // Another tab, or a page that the browser kept while the visitor chose on another one.
-  const follow = () => chooseTarget(remembered());
-  global.addEventListener?.("storage", follow);
-  global.addEventListener?.("pageshow", follow);
+  const ALL = "all";
+  const targets = siteChoice("target", {
+    [ALL]: "All targets",
+    ...Object.fromEntries(Object.entries(BACKENDS).map(([name, { label }]) => [name, label])),
+  });
+  /** (#11078) What the bars of the benchmarks show. */
+  const bars = siteChoice("bars", { speed: "Speed", runtime: "Runtime" });
 
   /** What the page shows: `shown` are the backends of the chosen target, `backend` the one whose details it shows. */
   const read = () => {
+    const target = targets.read();
     const search = params();
     const detail = (search.get("backend") || "").trim().toLowerCase();
     return {
@@ -113,7 +126,7 @@
 
   // Defaults (WasmGC, overall) are dropped so a shared URL only names what differs.
   const applyKnobs = (search, { backend, edition }) => {
-    if (target !== ALL || backend === "wasmgc") search.delete("backend");
+    if (targets.read() !== ALL || backend === "wasmgc") search.delete("backend");
     else search.set("backend", backend);
     if (edition && edition !== "overall") search.set("edition", edition);
     else search.delete("edition");
@@ -297,8 +310,8 @@
     BACKENDS,
     DIRECT,
     ALL,
-    chooseTarget,
-    onTargetChange,
+    targets,
+    bars,
     read,
     write,
     linkTo,

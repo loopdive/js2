@@ -18,7 +18,8 @@ const TARGETS = { ir: "standalone", "ir-linear": "linear", native: "native" };
 
 /**
  * One program for one target: times of one run in microseconds, for JavaScript in V8 and for the js2 build. A program
- * that does not run has an `error` in place of the figures.
+ * that does not run has an `error` in place of the figures. The steps (#11078) are those of the whole first call, which
+ * does `firstRuns` runs.
  */
 function program(bench, lane, { rows }) {
   const target = TARGETS[lane];
@@ -37,7 +38,13 @@ function program(bench, lane, { rows }) {
     wasmUs: js2.minUsPerRun,
     jsUs: node.minUsPerRun,
     ...(js2.coldUs
-      ? { coldWasmUs: js2.coldUs / minReps, coldJsUs: node.coldUs / minReps }
+      ? {
+          coldWasmUs: js2.coldUs / minReps,
+          coldJsUs: node.coldUs / minReps,
+          firstRuns: minReps,
+          coldWasmSteps: js2.coldSteps,
+          coldJsSteps: node.coldSteps,
+        }
       : { coldError: js2.coldError }),
   };
 }

@@ -63,10 +63,10 @@ it("shows every build of a package, or the one of the website's target (#11021)"
     const builds = () => [...root.querySelectorAll("tbody .build")].map((build) => build.textContent);
     expect(builds()).toEqual(["WasmGC", "Linear memory", "Native"]);
     expect(root.querySelector(".problem")?.textContent).toBe("Benchmark did not compile");
-    const { chooseTarget } = (globalThis as any).t262ViewState;
-    chooseTarget("linear");
+    const { choose } = (globalThis as any).t262ViewState.targets;
+    choose("linear");
     expect(builds()).toEqual(["Linear memory"]);
-    chooseTarget("all");
+    choose("all");
     expect(builds()).toHaveLength(3);
   }
 });

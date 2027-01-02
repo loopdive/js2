@@ -16,6 +16,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { medianRun } from "../benchmarks/cold/measure.mjs";
+import { SCRIPT_GLOBAL } from "../benchmarks/cold/script.mjs";
 import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
 import { PREPARED_COMPILER_PATH, runNativeBenchmark } from "./compiler-bundle.mjs";
 import {
@@ -69,9 +72,9 @@ try {
   const measureOnce = ({ host, parser, bridge }, source, warmup, measured) => {
     if (host === "native") {
       const run = { textFile: inUtf16(source), warmup, samples: measured };
-      const { us, result, sampleResult, samplesUs } = runNativeBenchmark(parser, run);
+      const { steps, result, sampleResult, samplesUs } = runNativeBenchmark(parser, run);
       if (measured && sampleResult !== result) throw new Error("statement count changed during measurement");
-      return { coldMs: us / 1000, statements: Number(result), warmMs: samplesUs.map((sample) => sample / 1000) };
+      return { steps, statements: Number(result), warmMs: samplesUs.map((sample) => sample / 1000) };
     }
     const [command, first] =
       host === "wasmtime"
@@ -87,14 +90,16 @@ try {
     const cold = (source, expected) => {
       const samples = Array.from({ length: COLD_PROCESSES }, () => measureOnce(program, source, 0, 0));
       if (samples.some(({ statements }) => statements !== expected)) throw new Error("wrong cold statement count");
-      if (samples.some(({ coldMs }) => !(coldMs > 0 && Number.isFinite(coldMs))))
-        throw new Error("missing or invalid cold measurements");
-      return median(samples.map(({ coldMs }) => coldMs));
+      const { us, steps } = medianRun(samples.map((sample) => sample.steps));
+      if (!(us > 0 && Number.isFinite(us))) throw new Error("missing or invalid cold measurements");
+      return { ms: us / 1000, steps };
     };
     const { warmMs, statements } = measureOnce(program, acornFile, WARMUP_PARSES[program.host], WARM_PARSES);
     if (warmMs.length !== WARM_PARSES || warmMs.some((ms) => !(ms > 0 && Number.isFinite(ms))))
       throw new Error("missing or invalid warm measurements");
-    return { times: { start: cold(oneLine, 1), first: cold(acornFile, statements), warm: median(warmMs) }, statements };
+    const [start, first] = [cold(oneLine, 1), cold(acornFile, statements)];
+    const times = { start: start.ms, first: first.ms, warm: median(warmMs) };
+    return { times, steps: { start: start.steps, first: first.steps }, statements };
   };
 
   // Compile a pair per mode. Never substitute a separately prepared target.
@@ -145,7 +150,9 @@ try {
 
   // Finish all code generation before timing the reference and the compiled programs.
   const programs = COMPILED_LANES.map(prepare);
-  const javascript = measureLane({ host: "node", parser: acornFile });
+  const script = join(work, "acorn.js");
+  await build({ entryPoints: [acornFile], outfile: script, bundle: true, format: "iife", globalName: SCRIPT_GLOBAL });
+  const javascript = measureLane({ host: "node", parser: script });
   if (javascript.statements !== 422) throw new Error("unexpected Acorn reference statement count");
   const measureCompiled = (program) => {
     if (program.error) return program;
@@ -167,7 +174,7 @@ try {
           : host === "node" && !target.startsWith("linear")
             ? "utf16-blocks-64"
             : "utf16-copy";
-    return laneRows(name, result, javascript.times).map((row) => ({ ...row, inputPath }));
+    return laneRows(name, result, javascript).map((row) => ({ ...row, inputPath }));
   };
 
   const document = {

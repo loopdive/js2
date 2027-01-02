@@ -49,8 +49,8 @@ describe("native benchmark programs", () => {
     expect(run).toMatchObject({ result: "36", sampleResult: "36" });
     expect(runNativeBenchmark(native, { argument: 3, seed: 0 }).result).toBe("3");
     const cold = await measureCold(program, [{ native }], { entry: "batch", args: [3, 5] }, 1);
-    expect(cold.wasmUs[0]).toBeGreaterThan(0);
-    expect(cold.jsUs).toBeGreaterThan(0);
+    expect(cold.builds[0].us).toBeGreaterThan(0);
+    expect(cold.js.us).toBeGreaterThan(0);
   });
 
   it("rejects transient changes even when the last measured result would match", async () => {
@@ -72,8 +72,8 @@ describe("native benchmark programs", () => {
     expect(Number(run.result)).toBe(2.625);
     expect(run.samplesUs).toHaveLength(3);
     expect(run.batchSize).toBeGreaterThan(1);
-    const { wasmUs } = await measureCold(program, [{ native }], { entry: "run", args: [21] }, 1);
-    expect(wasmUs).toEqual([expect.any(Number)]);
+    const { builds } = await measureCold(program, [{ native }], { entry: "run", args: [21] }, 1);
+    expect(builds).toMatchObject([{ us: expect.any(Number), steps: { startup: 0 } }]);
   });
 
   it("hand over a text before every call, and check the results at the end", async () => {
