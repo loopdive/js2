@@ -8,10 +8,11 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf, withoutTexts } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, canNameSlot, isIndexName, type OnlyAccessors } from "./objects.js";
+import { type AbstractObject, isIndexName, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ArrayKind } from "./array-forms.js";
 import type { ProvenArrays } from "./proven-arrays.js";
+import { isPlainLiteral, lateField, namesBeside } from "./start-order.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
@@ -33,6 +34,8 @@ export interface Field {
   readonly type: FieldType;
   /** A new object starts with what its prototype has under the name at that moment, or with undefined. */
   readonly isInherited: boolean;
+  /** (#10886) A store in the finished object throws or does nothing. */
+  readonly isReadOnly: boolean;
 }
 
 export interface SealedLayout {
@@ -41,6 +44,10 @@ export interface SealedLayout {
   readonly name: string;
   /** In the order of the stores. */
   readonly fields: readonly Field[];
+  /** (#10886) The properties that are with the elements. */
+  readonly beside: ReadonlySet<string>;
+  /** The field whose first store has a place in the order in which an object that holds more properties got them. */
+  readonly late?: string;
 }
 
 export interface Refusal {
@@ -75,6 +82,10 @@ export const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin
  * finds an accessor above.
  */
 export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
+  ownFields(object)?.filter((name) => !object.beside.has(name));
+
+/** (#10886) The same with those that a struct has beside it. */
+const ownFields = (object: AbstractObject): readonly string[] | undefined =>
   object
     .namesBesideElements()
     ?.filter(
@@ -103,9 +114,13 @@ export function settledPrototypes(instance: AbstractObject, key: string): readon
     : undefined;
 }
 
-/** (#10187) Whether a store that spells no field can mean `name`, or `name` is that of an element. */
+/** (#10187) Whether a store that spells no field can mean `name`, or `name` is that of an element or kept with them. */
 export const isBesideFields = (object: AbstractObject, name: string): boolean =>
-  isIndexName(name) || object.isIndexedUnder(name);
+  isIndexName(name) || object.beside.has(name) || object.isIndexedUnder(name);
+
+/** Whether an object beside the struct can have some of the properties. */
+export const hasHolder = (object: AbstractObject): boolean =>
+  object.beside.size > 0 || (object.names()?.some(isIndexName) ?? true);
 
 /** Whether an accessor of a prototype can run where the file reads or stores an element. */
 const runsForElements = (object: AbstractObject): boolean =>
@@ -114,9 +129,9 @@ const runsForElements = (object: AbstractObject): boolean =>
 /** The property that tells the object with the elements of a struct from a prototype (`indexed-instances.ts`). */
 export const HOLDS_ELEMENTS = "#elements";
 
-/** Whether the file stores elements in the object, one of whose prototypes has such a property by chance. */
+/** Whether the object can have a holder, and one of its prototypes has such a property by chance. */
 const looksLikeHolder = (object: AbstractObject): boolean =>
-  (object.names()?.some(isIndexName) ?? true) && [...object.chain()].some((above) => above.offers(HOLDS_ELEMENTS));
+  hasHolder(object) && [...object.chain()].some((above) => above.offers(HOLDS_ELEMENTS));
 
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
@@ -152,6 +167,8 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   const layouts = new Map<AbstractObject, SealedLayout | Refusal>();
   const instances = instancesOf(flow);
   const literals = literalsOf(flow);
+  const printed = flow.conversions.printed();
+  for (const object of printed) object.beside = namesBeside(object, ownFields(object) ?? []);
 
   const layout = (object: AbstractObject): SealedLayout | undefined => {
     const found = layouts.get(object);
@@ -186,12 +203,13 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
       continue;
     }
     const fields: Field[] = [];
-    layouts.set(object, { declaration, name, fields });
+    const late = printed.has(object) && hasHolder(object) ? lateField(object, fieldNames(object)!)?.late : undefined;
+    layouts.set(object, { declaration, name, fields, beside: object.beside, late });
     pending.push(() => {
       for (const field of fieldNames(object)!) {
         const isInherited = !object.isAlways(field) && inheritedFrom(object, field).length > 0;
         const value = isInherited ? flow.read({ types: new Set([object]) }, field, declaration) : object.own(field);
-        fields.push({ name: field, type: typeOf(value), isInherited });
+        fields.push({ name: field, type: typeOf(value), isInherited, isReadOnly: object.isReadOnly(field) });
       }
     });
   }
@@ -241,17 +259,6 @@ export const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
 /** The objects of literals that name their properties and give each a value, once. */
 const literalsOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter(({ origin: { at } }) => typeof at !== "string" && isPlainLiteral(at));
-
-/** Whether the literal only gives values to properties that it names, each once. */
-export function isPlainLiteral(node: ts.Node): node is ts.ObjectLiteralExpression {
-  if (!api.isObjectLiteralExpression(node)) return false;
-  const names = node.properties.map((property) => {
-    const isValue = api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property);
-    const { name } = property;
-    return isValue && name && (api.isIdentifier(name) || api.isStringLiteral(name)) ? name.text : undefined;
-  });
-  return names.every((name) => name !== undefined && canNameSlot(name)) && new Set(names).size === names.length;
-}
 
 function nullableOf({ types, open }: Known): Nullable {
   if (open) return "both";
