@@ -198,6 +198,20 @@ export function importedName(node) {
   return isImport && ts.isStringLiteralLike(call.arguments[0]) ? call.arguments[0].text : undefined;
 }
 
+/** `node`, or the text that it stands for: a name that the file declares once, as a constant. */
+function constantOf(node, file) {
+  if (!ts.isIdentifier(node)) return node;
+  const declared = [];
+  const visit = (part) => {
+    ts.forEachChild(part, visit);
+    if ((ts.isVariableDeclaration(part) || ts.isParameter(part)) && part.name.text === node.text) declared.push(part);
+  };
+  visit(file);
+  const [{ initializer, parent } = {}] = declared;
+  const isText = declared.length === 1 && parent.flags & ts.NodeFlags.Const && ts.isStringLiteralLike(initializer);
+  return isText ? initializer : node;
+}
+
 /** The names of an object that a test file writes, in its literal or later: one is `undefined` where it does not say. */
 function propertyNames(node, file) {
   if (ts.isObjectLiteralExpression(node)) return node.properties.map(({ name }) => name?.text);
@@ -247,11 +261,12 @@ function findInstances(source, path) {
       const textWith = (made) => `vi.importAfterReset(() => ${node.getText()}, ${made}, ${JSON.stringify(specifier)})`;
       reset.edits.push({ at: node, textWith });
     } else if ((name === "mock" || name === "mockImport") && mocks) {
-      const specifier = importedName(subject);
+      const module = constantOf(subject, file);
+      const specifier = importedName(module);
       const mocked = mockedModules(mocks, file);
       // tap names the module, and loads all files of the project anew. ubqtest has the import, which needs no instance
       // where nothing is mocked.
-      const isFresh = ts.isStringLiteralLike(subject);
+      const isFresh = ts.isStringLiteralLike(module);
       if (!specifier || !mocked || !(isFresh || mocked.length > 0)) return;
       const textWith = (made) => `(mocks) => ${made}.instance(mocks)[${JSON.stringify(specifier)}]()`;
       const kind = name === "mock" ? "require-call" : "dynamic-import";
@@ -279,7 +294,9 @@ export function loadLine(source, path, name, target) {
 /** `source` with `line` before its code, and after the directive that makes the code strict. */
 export function withFirstLine(source, line) {
   const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(source)?.[0] ?? "";
-  return directive + line + source.slice(directive.length);
+  // The line follows at once, where an end of line ended the directive.
+  const end = /["']$/.test(directive) ? ";" : "";
+  return directive + end + line + source.slice(directive.length);
 }
 
 /** `source` with the text of each edit in the place of the node that it is `at`. */
