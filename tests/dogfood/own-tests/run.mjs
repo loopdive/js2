@@ -215,7 +215,8 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
             entryFile: basename(program("js2", files, REGISTRY_SOURCE, links)),
             files: {},
             timeoutMs: COMPILE_LIMIT_MS,
-            workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles },
+            // What the tests answer is measured here, not how fast: the passes for speed take most of a compile.
+            workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles, DOGFOOD_PREFER: "quick-build" },
           });
           const failure = failureOf(result);
           log(`js2, ${namesOf(files)}, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
