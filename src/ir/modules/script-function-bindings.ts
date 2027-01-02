@@ -19,6 +19,7 @@
  * `ownsEvalVar`, program-source's `propertyBackedDeclaration`, all `publishingEvalSources`), whose store that route
  * lowers, and `scriptVarProperties` owns no `var` of a function's name (`moduleDeclares`).
  */
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { isUntypedTopLevelVar } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { moduleInitBindings } from "./module-init-vars.js";
@@ -59,12 +60,6 @@ function scriptFunctionBindings(source: ts.SourceFile): ReadonlyMap<string, Scri
   );
   bindingsBySource.set(source, bindings);
   return bindings;
-}
-
-function listUnder<T>(lists: Map<string, T[]>, key: string, item: T): void {
-  const list = lists.get(key);
-  if (list) list.push(item);
-  else lists.set(key, [item]);
 }
 
 function bindingOf(declaration: ts.FunctionDeclaration): ScriptFunctionBinding | undefined {

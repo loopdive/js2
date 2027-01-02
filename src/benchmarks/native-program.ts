@@ -22,6 +22,8 @@ export interface NativeBenchmark {
   readonly takesText?: boolean | "utf16";
   /** An export to call once after the last run, which may check the results. */
   readonly last?: string;
+  /** An export that runs the promise jobs `entry` queued and answers the result in its place (`TypedEntryExport.runsJobs`). */
+  readonly settled?: string;
   /** Require the same numeric result from every invocation, including warmup. */
   readonly stableResult?: boolean;
   readonly train?: NativeOptions["train"];
@@ -30,6 +32,8 @@ export interface NativeBenchmark {
 export interface NativeMeasurement {
   /** From the start of `main` to the first result. */
   readonly us: number;
+  /** (#11078) What `us` consists of, as in `ColdSteps` of benchmarks/cold/measure.mjs. */
+  readonly steps: { readonly startup: 0; readonly init: number; readonly cold: number };
   /** The first result, as a text. */
   readonly result: string;
   /** Result of the final timed call, when samples were requested. */
@@ -94,13 +98,21 @@ static void hand_over_text(void) { pass_text(text, text_length); }`
 }
 `;
 
-const mainC = ({ entry, takesNumber, takesSeed, takesText, last, stableResult }: NativeBenchmark): string => String.raw`
+const mainC = ({
+  entry,
+  takesNumber,
+  takesSeed,
+  takesText,
+  last,
+  settled,
+  stableResult,
+}: NativeBenchmark): string => String.raw`
 #include <stdio.h>
 #ifndef MAP_POPULATE
 #define MAP_POPULATE 0
 #endif
 double js2_${entry}(${takesSeed ? "double, double" : takesNumber ? "double" : "void"});
-${last ? `double js2_${last}(void);` : ""}
+${[last, settled].map((name) => (name ? `double js2_${name}(void);` : "")).join("\n")}
 ${takesText ? textC(takesText === "utf16") : ""}
 static double now_us(void) {
   struct timespec now;
@@ -111,7 +123,8 @@ static double argument, seed, sample_result;
 ${stableResult ? "static double expected;" : ""}
 static double call(void) {
   ${takesText ? "hand_over_text();" : ""}
-  return js2_${entry}(${takesSeed ? "argument, seed" : takesNumber ? "argument" : ""});
+  ${settled ? "" : "return "}js2_${entry}(${takesSeed ? "argument, seed" : takesNumber ? "argument" : ""});
+  ${settled ? `return js2_${settled}();` : ""}
 }
 static double timed(u32 calls) {
   double result = 0, start = now_us();
@@ -134,9 +147,12 @@ int main(int argc, char **argv) {
   double sample_us = atof(given[4]);
   double start = now_us();
   js2_prepare(argc, argv);
+  double prepared = now_us();
   double result = call();
+  double end = now_us();
   ${stableResult ? "expected = result;" : ""}
-  printf("{\"us\":%.3f,\"result\":\"%.17g\",\"samplesUs\":[", now_us() - start, result);
+  printf("{\"us\":%.3f,\"steps\":{\"startup\":0,\"init\":%.3f,\"cold\":%.3f},", end - start, prepared - start, end - prepared);
+  printf("\"result\":\"%.17g\",\"samplesUs\":[", result);
   timed(warmup);
   while (sample_us > 0 && batch < 1u << 20 && timed(batch) < sample_us) batch *= 2;
   for (u32 i = 0; i < samples; i++) printf("%s%.6f", i ? "," : "", timed(batch) / batch);
@@ -156,7 +172,7 @@ export function buildNativeBenchmark(binary: Uint8Array, output: string, benchma
       : benchmark.takesText
         ? ["resetSource", "appendSourceBlock", "appendSourceUnit", "finishSource"]
         : [];
-  const names = [benchmark.entry, ...text, ...(benchmark.last ? [benchmark.last] : [])];
+  const names = [benchmark.entry, benchmark.settled, ...text, benchmark.last].filter((name) => name !== undefined);
   buildExecutable(binary, output, { train: benchmark.train }, { text: mainC(benchmark), entries: { names } });
 }
 

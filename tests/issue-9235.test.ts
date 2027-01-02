@@ -14,10 +14,10 @@ import {
 import { lanesFor, SERIES } from "../website/components/benchmark-speed-data.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const javascript = { start: 8, first: 59, warm: 7 };
+const javascript = { times: { start: 8, first: 59, warm: 7 } };
 const document = (lane: object) => ({
   benchmarks: [
-    ...laneRows(JAVASCRIPT_LANE, { times: javascript }, javascript),
+    ...laneRows(JAVASCRIPT_LANE, javascript, javascript),
     ...COMPILED_LANES.flatMap(({ name }) => laneRows(name, lane, javascript)),
   ],
 });

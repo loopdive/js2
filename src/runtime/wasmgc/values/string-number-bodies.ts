@@ -42,11 +42,7 @@ const L_FRACCOUNT = 15; // i32: number of fraction digits consumed
 const L_TEXP = 16; // i32: total decimal exponent (expSign*exp + intDrop - fracCount)
 const L_POW = 17; // f64: 10^|totalExp|
 const L_INTDROP = 18; // i32: integer digits dropped past the ~18-digit cap (mant < 9e17)
-// (#3570) i32: 1 iff an explicit '+'/'-' sign char was consumed. A
-// NonDecimalIntegerLiteral (0x/0o/0b) is INVALID with any leading sign
-// (§7.1.4.1), so `Number('+0x10')`/`Number('-0x10')` must be NaN. The old
-// radix guard keyed on `sign==1`, which admits the '+' case (it leaves
-// sign=+1); this flag distinguishes "no sign" from "explicit +".
+// i32: 1 iff an explicit '+'/'-' was consumed, which no 0x/0o/0b literal has (`emitRadixPrefixParse`).
 const L_SAWSIGN = 19;
 /** Complete scanner through exponent/full-match rejection; no power allocation. */
 export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHandle: FuncHandle): NeutralInstr[] {
@@ -127,13 +123,22 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     // --- Infinity (must be exactly "Infinity" to the end) ---
     ...emitInfinityExact(L_I, L_END, L_DATA, L_SIGN, strDataTypeIdx),
 
-    // --- radix prefix 0x / 0o / 0b (only valid when NO sign was consumed;
-    //     StrNumericLiteral allows them only as NonDecimalIntegerLiteral with
-    //     no sign). We detect "0[xob]" at the current i and require i to be the
-    //     original start with sign==1; to keep it simple we allow it whenever
-    //     two chars remain — sign already shifted i, and a signed 0x is NaN per
-    //     spec, so guard on sign==1. ---
-    ...emitRadixPrefixParse(L_I, L_END, L_DATA, L_C, L_SAWSIGN, L_RADIX, L_DIG, L_RESULT, L_SAW, strDataTypeIdx),
+    // --- 0x / 0o / 0b ---
+    ...emitRadixPrefixParse(
+      {
+        data: L_DATA,
+        i: L_I,
+        end: L_END,
+        c: L_C,
+        dig: L_DIG,
+        start: L_START,
+        mant: L_MANT,
+        scale: L_RESULT,
+        sawSign: L_SAWSIGN,
+        radix: L_RADIX,
+      },
+      strDataTypeIdx,
+    ),
 
     { op: "i64.const", value: 0n },
     { op: "local.set", index: L_MANT },

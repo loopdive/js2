@@ -37,12 +37,12 @@ export function readAnsweredBy(
       const vec = typeOf(write.vec);
       const resultType = typeOf(write.newValue);
       if (vec?.kind !== "vec" || !resultType || !irTypeEquals(vec.elementType, resultType)) return undefined;
-      const access = write.inBounds ? IN_BOUNDS : {};
       const read: IrInstr = {
         kind: "vec.get",
         vec: write.vec,
         index: write.index,
-        ...access,
+        memory: write.memory,
+        ...(write.inBounds && IN_BOUNDS),
         result: null,
         resultType,
       };

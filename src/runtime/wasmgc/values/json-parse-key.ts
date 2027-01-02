@@ -20,7 +20,7 @@ import {
   recordSet,
 } from "./emit-idioms.js";
 import { type JsonNames, KEPT_NAMES, type NameStrings } from "./json-names.js";
-import { JSON_CURSOR_FIELD } from "./json-parse-bodies.js";
+import { JSON_CURSOR_FIELD } from "./json-parse-cursor.js";
 
 const QUOTE = 34;
 const BACKSLASH = 92;

@@ -16,6 +16,7 @@ const largeGraphs = new Set([
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
   "lodash",
   "postcss",
+  "prettier", // Without wasm-opt the compile took 340 s beside two others (#11085).
   "readable-stream", // Both drivers still in Prepared codegen at 120 s (#10278).
   "stylelint",
   "source-map", // Including the private fs graph reached 119.45 s before timing (#10279).

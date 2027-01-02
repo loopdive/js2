@@ -80,6 +80,9 @@ export function freshName(source: ts.SourceFile, base: string): string {
   return name;
 }
 
+/** What an ES module imports of `node:module` to make its own `require`. */
+export const CREATE_REQUIRE = "createRequire";
+
 /**
  * Functions that end the program, by what they stand for: a caught error would let the program go on with an answer
  * Node does not give. No path lowers an `unsupportedCall`, so its function is one that aborts and that a build names
@@ -96,6 +99,7 @@ export class Aborts {
 
   /** The name of the function for `what`. */
   name(what: string): string {
+    if (what === CREATE_REQUIRE) return this.createRequire();
     const name = freshName(this.source, `__cjs_unsupported_${what.replace(/\W+/g, "_")}`);
     const abort = `return ${unsupportedCall(what)};`;
     const lookup = this.links.findsFiles ? RUN_TIME_LOOKUPS.get(what) : undefined;
@@ -105,6 +109,18 @@ export class Aborts {
       lookup === undefined
         ? `function ${name}() {\n  ${abort}\n}\n`
         : lookupFunction(name, lookup, this.links.paths?.filename, abort),
+    );
+    return name;
+  }
+
+  /** It makes a `require` that ends the program when it is called: many a program makes one that it never needs. */
+  private createRequire(): string {
+    const name = freshName(this.source, "__cjs_create_require");
+    const members = `  require.resolve = ${this.name("require.resolve")};\n`;
+    const abort = `return ${unsupportedCall(CREATE_REQUIRE)};`;
+    this.functions.set(
+      name,
+      `function ${name}() {\n  const require = () => { ${abort} };\n${members}  return require;\n}\n`,
     );
     return name;
   }

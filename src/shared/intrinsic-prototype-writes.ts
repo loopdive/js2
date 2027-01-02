@@ -44,6 +44,7 @@
  *     member installed under a name the source does not spell) and
  *     {@link sourceCreatePrototypes} (what every `Object.create` makes from).
  */
+import { listUnder } from "./contracts/list-under.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
 import { EQUALITY_OPERATORS, isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
@@ -391,12 +392,6 @@ export function sourceMayReplaceArrayIterator(
   );
 }
 
-function addPlace<Key>(places: Map<Key, ts.Node[]>, key: Key, at: ts.Node): void {
-  const listed = places.get(key);
-  if (listed) listed.push(at);
-  else places.set(key, [at]);
-}
-
 function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
   let use = cache.get(sourceFile);
   if (!use) {
@@ -424,7 +419,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
     const found = use;
     const ownNames = ownLexicalNames(sourceFile);
     const callbacks: { readonly at: ts.Node; readonly intrinsic: PatchableIntrinsic; readonly method: string }[] = [];
-    const mayPatch = (intrinsic: PatchableIntrinsic, at: ts.Node): void => addPlace(found.mayPatch, intrinsic, at);
+    const mayPatch = (intrinsic: PatchableIntrinsic, at: ts.Node): void => listUnder(found.mayPatch, intrinsic, at);
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
         const owner = prototypeOwner(node);
@@ -444,7 +439,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           const intrinsic = name as PatchableIntrinsic;
           const members = found.constructorMembers.get(intrinsic) ?? new Map<string | undefined, ts.Node[]>();
           found.constructorMembers.set(intrinsic, members);
-          constructorUse(reference).forEach((member) => addPlace(members, member, node));
+          constructorUse(reference).forEach((member) => listUnder(members, member, node));
         }
         if (isComputedGlobalRead(reference)) {
           found.computedGlobalReads.push(reference);

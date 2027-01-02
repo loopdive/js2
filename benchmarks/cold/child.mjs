@@ -8,41 +8,30 @@
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
-import vm from "node:vm";
 
 import { loadRuntimeInput } from "../../tests/dogfood/acorn-runtime-input.mjs";
-import { SCRIPT_GLOBAL } from "./script.mjs";
+import { KINDS, timed } from "./steps.mjs";
 
-/** The clock that a module with QuickJS asks its host for, `EMBEDDER_CLOCK`. */
-const CLOCK = { env: { __date_now: Date.now } };
-
-/** How each kind of program is loaded and started. Both return the program's exports. */
-const START = {
-  wasm(bytes, page) {
-    const module = new WebAssembly.Module(bytes);
-    const { exports } = page ? page.startOnPage(module) : new WebAssembly.Instance(module, CLOCK);
-    exports.__module_init?.();
-    return exports;
-  },
-  js(text, page) {
-    if (page) globalThis.document = page.mockDocument;
-    new vm.Script(text).runInThisContext();
-    return globalThis[SCRIPT_GLOBAL];
-  },
-};
-
-const { kind, file, entry, args, input, page: pageFile } = JSON.parse(process.argv[2]);
-const program = readFileSync(file, kind === "js" ? "utf8" : undefined);
+const { kind, file, entry, args, input, page: pageFile, settled } = JSON.parse(process.argv[2]);
+const content = readFileSync(file, kind === "js" ? "utf8" : undefined);
 // The page is there before the program, like the browser's.
 const page = pageFile && (await import(pathToFileURL(pageFile)));
 const inputText = input && readFileSync(input, "utf8");
 
-const loadStarted = performance.now();
-const exports = START[kind](program, page);
-let ms = performance.now() - loadStarted;
+const { load, start } = KINDS[kind];
+const [program, startup] = timed(() => load(content));
+const [exports, init] = timed(() => start(program, page));
 // Handing over the input is the work of the host, not of the program.
 if (inputText) loadRuntimeInput(exports, inputText);
 const callStarted = performance.now();
-const result = Number(exports[entry](...args));
-ms += performance.now() - callStarted;
-console.log(JSON.stringify({ us: ms * 1000, result: String(result) }));
+let result = Number(exports[entry](...args));
+if (settled) {
+  result = exports[settled]();
+  // The module ran its promise jobs itself. Those of JavaScript run when this code waits.
+  while (kind === "js" && Number.isNaN(result)) {
+    await new Promise(setImmediate);
+    result = exports[settled]();
+  }
+}
+const cold = (performance.now() - callStarted) * 1000;
+console.log(JSON.stringify({ steps: { startup, init, cold }, result: String(result) }));

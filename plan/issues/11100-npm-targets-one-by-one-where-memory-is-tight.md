@@ -39,6 +39,7 @@ WasmGC and for linear memory (#10576), and both together do not fit into the 16 
 
 - One target alone is known to fit: CI compiles TypeScript for WasmGC in 36 minutes and jsdom's entry as a quick build in
   27. TypeScript, webpack and jsdom for linear memory alone are measured for the first time by the next refresh.
+- clsx, sent through the new path on purpose, is measured on WasmGC, linear memory and as a native program.
 - jest shares `tightHeap`, so its targets are compiled one by one as well. Its rows fail for another reason, an exception at
   the start of the program, which this does not change.
 

@@ -1,7 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { i32Const, inRangeInstrs, localGet } from "./emit-idioms.js";
+import {
+  counterLoopInstrs,
+  equals,
+  f64Const,
+  i32Const,
+  i32If,
+  i64Const,
+  ifEmpty,
+  increment,
+  inRangeInstrs,
+  localGet,
+  localSet,
+  localTee,
+} from "./emit-idioms.js";
 
 export const C_TAB = 9;
 export const C_LF = 10;
@@ -131,154 +144,148 @@ export function emitInfinityExact(
   ];
 }
 
+/** What the scan of an integer in a radix reads and writes; `mant` is 0 before it. */
+export interface RadixIntegerLocals {
+  readonly data: number;
+  readonly i: number;
+  readonly end: number;
+  readonly c: number;
+  readonly dig: number;
+  /** i32: receives `i`, where the digits start. */
+  readonly start: number;
+  /** i64. */
+  readonly mant: number;
+  /** f64: 1 unless there were more digits than `mant` holds. */
+  readonly scale: number;
+}
+
+/** A mantissa below it takes one more digit of any radix up to 36 within 64 bits; one above it has more bits than a double. */
+const RADIX_MANTISSA_LIMIT = 1n << 58n;
+
 /**
- * Detect a `0x`/`0X`/`0o`/`0O`/`0b`/`0B` prefix at `L_I` and, if present, parse
- * the remainder as a NonDecimalIntegerLiteral in radix 16/8/2. The entire
- * remaining range must be valid digits, else NaN. Only fires when no sign was
- * consumed (sign==1) — a signed non-decimal literal is NaN per spec. Returns
- * directly from the enclosing function on a match (value or NaN).
+ * (#11095) Takes the digits of `radix` (an i32) from `i` on and leaves their number, `mant · scale`, as a double. Up to
+ * the limit the mantissa is the number itself. Of a later digit only its place counts, in `scale`, and whether it is 0,
+ * in the last bit of `mant`, which is enough to round once and right where the radix is a power of two.
  */
-export function emitRadixPrefixParse(
-  L_I: number,
-  L_END: number,
-  L_DATA: number,
-  L_C: number,
-  L_SAWSIGN: number,
-  L_RADIX: number,
-  L_DIG: number,
-  L_RESULT: number,
-  L_SAW: number,
+export function emitRadixInteger(
+  { data, i, end, c, dig, start, mant, scale }: RadixIntegerLocals,
+  radix: NeutralInstr,
   strDataTypeIdx: number,
 ): NeutralInstr[] {
-  // Build a single prefix arm. Self-conditioned: it reads data[i+1] and uses
-  // the (== lc || == uc) test as its own `if` condition, so multiple arms can
-  // be sequenced inside the shared `0`-prefix guard — a non-matching arm is a
-  // no-op and control falls through to the next arm.
-  const buildArm = (lc: number, uc: number, radix: number): NeutralInstr[] => [
-    // second char is lc/uc?
-    { op: "local.get", index: L_DATA },
-    { op: "local.get", index: L_I },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "sequence.get_unsigned", type: strDataTypeIdx },
-    { op: "local.tee", index: L_C },
-    { op: "i32.const", value: lc },
-    { op: "i32.eq" },
-    { op: "local.get", index: L_C },
-    { op: "i32.const", value: uc },
-    { op: "i32.eq" },
-    { op: "i32.or" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "i32.const", value: radix },
-        { op: "local.set", index: L_RADIX },
-        // advance past "0x"/"0o"/"0b"
-        { op: "local.get", index: L_I },
-        { op: "i32.const", value: 2 },
-        { op: "i32.add" },
-        { op: "local.set", index: L_I },
-        // require at least one digit
-        { op: "local.get", index: L_I },
-        { op: "local.get", index: L_END },
-        { op: "i32.ge_s" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [{ op: "f64.const", value: NaN }, { op: "return" }],
-        },
-        { op: "f64.const", value: 0 },
-        { op: "local.set", index: L_RESULT },
-        // digit loop over [i, end)
-        {
-          op: "block",
-          blockType: { kind: "empty" },
-          body: [
-            {
-              op: "loop",
-              blockType: { kind: "empty" },
-              body: [
-                { op: "local.get", index: L_I },
-                { op: "local.get", index: L_END },
-                { op: "i32.ge_s" },
-                { op: "br_if", depth: 1 },
-                ...([
-                  { op: "local.get", index: L_DATA },
-                  { op: "local.get", index: L_I },
-                  { op: "sequence.get_unsigned", type: strDataTypeIdx },
-                  { op: "local.set", index: L_C },
-                ] satisfies NeutralInstr[]),
-                ...emitDigitValue(L_C, L_DIG),
-                // invalid digit or >= radix → NaN
-                { op: "local.get", index: L_DIG },
-                { op: "i32.const", value: 0 },
-                { op: "i32.lt_s" },
-                { op: "local.get", index: L_DIG },
-                { op: "i32.const", value: radix },
-                { op: "i32.ge_s" },
-                { op: "i32.or" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [{ op: "f64.const", value: NaN }, { op: "return" }],
-                },
-                { op: "local.get", index: L_RESULT },
-                { op: "f64.const", value: radix },
-                { op: "f64.mul" },
-                { op: "local.get", index: L_DIG },
-                { op: "f64.convert_i32_s" },
-                { op: "f64.add" },
-                { op: "local.set", index: L_RESULT },
-                { op: "local.get", index: L_I },
-                { op: "i32.const", value: 1 },
-                { op: "i32.add" },
-                { op: "local.set", index: L_I },
-                { op: "br", depth: 0 },
-              ],
-            },
-          ],
-        },
-        { op: "local.get", index: L_RESULT },
-        { op: "return" },
-      ],
-    },
-  ];
-  void L_SAW;
   return [
-    // guard: NO sign char consumed (sawSign==0) && i+1 < end && data[i]=='0'.
-    // (#3570) A NonDecimalIntegerLiteral admits no leading sign, so both
-    // '+0x10' and '-0x10' must fall through to the decimal scanner → NaN. The
-    // old `sign==1` test let '+' through (it leaves sign=+1); keying on the
-    // explicit sawSign flag rejects both signs.
-    { op: "local.get", index: L_SAWSIGN },
+    localGet(i),
+    localSet(start),
+    f64Const(1),
+    localSet(scale),
+    ...counterLoopInstrs<NeutralInstr>({
+      i,
+      bound: [localGet(end)],
+      body: [
+        localGet(data),
+        localGet(i),
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
+        localSet(c),
+        ...emitDigitValue(c, dig),
+        // What is no digit is -1, which is not below the radix either.
+        localGet(dig),
+        radix,
+        { op: "i32.ge_u" },
+        { op: "br_if", depth: 1 },
+        localGet(mant),
+        i64Const(RADIX_MANTISSA_LIMIT),
+        { op: "i64.lt_u" },
+        ifEmpty<NeutralInstr>(
+          [
+            localGet(mant),
+            radix,
+            { op: "i64.extend_i32_u" },
+            { op: "i64.mul" },
+            localGet(dig),
+            { op: "i64.extend_i32_u" },
+            { op: "i64.add" },
+            localSet(mant),
+          ],
+          [
+            localGet(mant),
+            localGet(dig),
+            i32Const(0),
+            { op: "i32.ne" },
+            { op: "i64.extend_i32_u" },
+            { op: "i64.or" },
+            localSet(mant),
+            localGet(scale),
+            radix,
+            { op: "f64.convert_i32_s" },
+            { op: "f64.mul" },
+            localSet(scale),
+          ],
+        ),
+      ],
+    }),
+    localGet(mant),
+    { op: "f64.convert_i64_u" },
+    localGet(scale),
+    { op: "f64.mul" },
+  ];
+}
+
+/**
+ * §7.1.4.1: a `0x`, `0o` or `0b` (either case) at `i` makes the rest a NonDecimalIntegerLiteral; returns its number from
+ * the enclosing function, NaN where the rest is not one digit of the radix after another, up to `end`. (#3570) Such a
+ * literal has no sign, so after one (`sawSign`) this does nothing, and the decimal scan answers NaN.
+ */
+export function emitRadixPrefixParse(
+  locals: RadixIntegerLocals & { readonly sawSign: number; readonly radix: number },
+  strDataTypeIdx: number,
+): NeutralInstr[] {
+  const { data, i, end, c, start, sawSign, radix } = locals;
+  const isLetter = (letter: number, letterRadix: number, otherwise: NeutralInstr[]): NeutralInstr[] => [
+    ...equals(c, letter),
+    i32If([i32Const(letterRadix)], otherwise),
+  ];
+  return [
+    localGet(sawSign),
     { op: "i32.eqz" },
-    { op: "local.get", index: L_I },
-    { op: "i32.const", value: 1 },
+    localGet(i),
+    i32Const(1),
     { op: "i32.add" },
-    { op: "local.get", index: L_END },
+    localGet(end),
     { op: "i32.lt_s" },
     { op: "i32.and" },
-    // (#8959) The read stands behind the bound: `i32.and` reads both sides, and a lone sign leaves i at the end.
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: L_DATA },
-        { op: "local.get", index: L_I },
+    // (#8959) The reads stand behind the bound: `i32.and` reads both sides, and a lone sign leaves i at the end.
+    ifEmpty<NeutralInstr>([
+      localGet(data),
+      localGet(i),
+      { op: "sequence.get_unsigned", type: strDataTypeIdx },
+      i32Const(C_ZERO),
+      { op: "i32.eq" },
+      ifEmpty<NeutralInstr>([
+        localGet(data),
+        localGet(i),
+        i32Const(1),
+        { op: "i32.add" },
         { op: "sequence.get_unsigned", type: strDataTypeIdx },
-        { op: "i32.const", value: C_ZERO },
-        { op: "i32.eq" },
-        // §7.1.4.1 StringToNumber: 0x/0X → hex, 0o/0O → octal, 0b/0B → binary.
-        // Each arm re-reads data[i+1] and only acts on its prefix letter, so a
-        // non-matching arm is a no-op and control falls through to the next.
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [...buildArm(C_LC_X, C_UC_X, 16), ...buildArm(C_LC_O, C_UC_O, 8), ...buildArm(C_LC_B, C_UC_B, 2)],
-        },
-      ],
-    },
+        i32Const(0x20),
+        { op: "i32.or" },
+        localSet(c),
+        ...isLetter(C_LC_X, 16, isLetter(C_LC_O, 8, isLetter(C_LC_B, 2, [i32Const(0)]))),
+        localTee(radix),
+        ifEmpty<NeutralInstr>([
+          ...increment(i, 2),
+          ...emitRadixInteger(locals, localGet(radix), strDataTypeIdx),
+          f64Const(NaN),
+          localGet(i),
+          localGet(start),
+          { op: "i32.gt_s" },
+          localGet(i),
+          localGet(end),
+          { op: "i32.eq" },
+          { op: "i32.and" },
+          { op: "select" },
+          { op: "return" },
+        ]),
+      ]),
+    ]),
   ];
 }
 

@@ -824,6 +824,16 @@ export interface MultiTypedAST {
   fixedWidthRefusals?: readonly ts.Diagnostic[];
 }
 
+/** `ast` with the given diagnostics. Unlike a spread, it does not ask for the types, which takes minutes for 5 MB. */
+export const withDiagnostics = (
+  ast: MultiTypedAST,
+  given: Partial<Pick<MultiTypedAST, "diagnostics" | "syntacticDiagnostics">>,
+): MultiTypedAST =>
+  Object.defineProperties({} as MultiTypedAST, {
+    ...Object.getOwnPropertyDescriptors(ast),
+    ...Object.getOwnPropertyDescriptors(given),
+  });
+
 /**
  * Parse and type-check multiple TS source files.
  * In-memory CompilerHost — no filesystem needed.

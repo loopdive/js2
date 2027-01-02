@@ -82,7 +82,11 @@ export const FLAT_TEXT_ROWS: Readonly<
 > = {
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: (dependencies, tx) => buildParseIntDefinition(flatStringBindings(dependencies, tx)),
+    body: (dependencies, tx) =>
+      buildParseIntDefinition({
+        ...flatStringBindings(dependencies, tx),
+        decimalFromSpan: dependencies.scanner.decimal.functions.fromSpan.handle,
+      }),
   },
   "js.object.parse-float": {
     signature: { params: [EXTERNREF], results: [F64] },

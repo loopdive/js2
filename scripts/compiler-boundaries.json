@@ -601,6 +601,7 @@
       "roots": [
         "src/runtime/wasmgc",
         "src/stdlib/date",
+        "src/stdlib/json",
         "src/stdlib/library-function.ts",
         "src/stdlib/number",
         "src/stdlib/text.ts",
@@ -617,7 +618,7 @@
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
-        "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/json-parse-cursor.ts",
         "src/runtime/wasmgc/values/raw-json-body.ts",
         "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
@@ -2481,7 +2482,8 @@
     {
       "path": "src/ir/lowering/buffer-walks.ts",
       "issue": 9921
-    }
+    },
+    { "path": "src/runtime/wasmgc/values/json-parse-errors.ts", "issue": 11089 }
   ],
   "moves": [
     {
@@ -2896,6 +2898,11 @@
     },
     {
       "path": "src/stdlib/date",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/json",
       "state": "clean",
       "layer": "native-runtime"
     },

@@ -16,6 +16,7 @@ import {
   code,
   TEXT_COPY,
   TEXT_DIGITS,
+  TEXT_NUMBER,
   TEXT_FOUR_DIGITS,
   TEXT_NEW,
   TEXT_OF,
@@ -181,16 +182,10 @@ const NUMBER: LibraryFunction = {
   name: "Date_number",
   params: [TEXT_BUFFER, INT32, INT32, INT32],
   result: INT32,
-  callees: [TEXT_DIGITS, TEXT_SET],
+  callees: [TEXT_NUMBER, TEXT_SET],
   source: `
 export function Date_number(text: unknown, start: number, value: number, unit: number): number {
-  let count = 1;
-  let rest = (value / 10) | 0;
-  while (rest > 0) {
-    count = (count + 1) | 0;
-    rest = (rest / 10) | 0;
-  }
-  const end = Text_digits(text, start, value, count) | 0;
+  const end = Text_number(text, start, value) | 0;
   Text_set(text, end, unit);
   return end + 1;
 }

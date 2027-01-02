@@ -613,6 +613,8 @@ for (const file of [
   "trend-chart.js",
   "benchmark-applications.js",
   "benchmark-bar.js",
+  "benchmark-chart.js",
+  "benchmark-runtime-bar.js",
   "benchmark-page.css",
   "benchmark-problem.js",
   "benchmark-programs.js",

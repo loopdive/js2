@@ -3,9 +3,9 @@ import { performance } from "node:perf_hooks";
 export const PERF_WARMUP_ROUNDS = 2;
 export const PERF_MEASURED_ROUNDS = 9;
 
-function timedBatch(batch, iterations) {
+async function timedBatch(batch, iterations) {
   const started = performance.now();
-  const checksum = batch(iterations);
+  const checksum = await batch(iterations);
   const elapsed = performance.now() - started;
   return { checksum, us: (elapsed / iterations) * 1000 };
 }
@@ -18,12 +18,27 @@ export function checksumMismatch(actual, expected, target = "Wasm") {
   return `checksum mismatch: ${target} ${show(actual)}, Node ${show(expected)}`;
 }
 
-function calibrate(fn, calibrationMs, targetMs) {
+/** The batch in Node. One whose operation answers promises awaits each call, as the driver does. */
+export function packageBatch(operation, seed, isAsync = false) {
+  if (isAsync)
+    return async (iterations) => {
+      let sum = 0;
+      for (let i = 0; i < iterations; i++) sum += await operation(seed, i);
+      return sum;
+    };
+  return (iterations) => {
+    let sum = 0;
+    for (let i = 0; i < iterations; i++) sum += operation(seed, i);
+    return sum;
+  };
+}
+
+async function calibrate(fn, calibrationMs, targetMs) {
   let iterations = 0;
   const started = performance.now();
   let elapsed = 0;
   do {
-    fn();
+    await fn();
     iterations++;
     elapsed = performance.now() - started;
   } while (elapsed < calibrationMs);
@@ -49,12 +64,12 @@ function stddev(values) {
  * scheduler, CPU-frequency, and thermal drift from always favouring the lane
  * measured second.
  */
-function measurePair(round, measureWasm, measureNode) {
+async function measurePair(round, measureWasm, measureNode) {
   if (round % 2 === 0) {
-    return { wasm: measureWasm(), node: measureNode() };
+    return { wasm: await measureWasm(), node: await measureNode() };
   }
-  const node = measureNode();
-  const wasm = measureWasm();
+  const node = await measureNode();
+  const wasm = await measureWasm();
   return { wasm, node };
 }
 
@@ -110,18 +125,19 @@ function measuredResult(sampleOp, placement, inputMode, iterations, wasmSamplesU
 /**
  * The compiled program and Node each own the same repeated-call loop through their respective
  * batch functions. Both samples are divided by the same operation count. This
- * gives both optimizers the same loop scope. Compare completed checksums
- * outside the timers, before including either sample in the report.
+ * gives both optimizers the same loop scope. The Node batch of a workload that
+ * answers promises is one itself. Compare completed checksums outside the
+ * timers, before including either sample in the report.
  */
-export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = {}) {
+export async function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = {}) {
   const config = timingConfig(options);
-  wasmBatch(1);
-  nodeBatch(1);
+  await wasmBatch(1);
+  await nodeBatch(1);
   const iterations = Math.min(
     options.nativeBatch
       ? nativeIterations(options.nativeBatch, config)
-      : calibrate(() => wasmBatch(1), config.calibrationMs, config.targetMs),
-    calibrate(() => nodeBatch(1), config.calibrationMs, config.targetMs),
+      : await calibrate(() => wasmBatch(1), config.calibrationMs, config.targetMs),
+    await calibrate(() => nodeBatch(1), config.calibrationMs, config.targetMs),
   );
   const placement = options.placement ?? "standalone";
   const inputMode = options.inputMode ?? inputModeForPlacement(placement);
@@ -134,7 +150,7 @@ export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = 
     ["measure", config.measuredRounds],
   ]) {
     for (let round = 0; round < count; round++) {
-      const { wasm, node } = measurePair(round, runWasm, runNode);
+      const { wasm, node } = await measurePair(round, runWasm, runNode);
       const mismatch = checksumMismatch(wasm.checksum, node.checksum, placement === "native" ? "Native" : "Wasm");
       if (mismatch) {
         return failedPerfLane(
@@ -212,7 +228,7 @@ export function dynamicTargets({ standaloneDynamic, linearDynamic, nativeDynamic
   const absent = (placement) =>
     failedPerfLane(
       placement,
-      "compile-error",
+      standaloneDynamic.phase === "setup" ? standaloneDynamic.status : "compile-error",
       standaloneDynamic.diagnostic ?? "Missing target in dynamic child report",
       {
         inputMode: "runtime-dynamic",
@@ -352,6 +368,7 @@ export function npmPerfRows(packages) {
         jsStdUs: lane.nodeStdUs,
         ratioStd: lane.ratioStd ?? 0,
         ...(lane.coldWasmUs ? { coldWasmUs: lane.coldWasmUs, coldJsUs: lane.coldNodeUs } : {}),
+        ...(lane.coldWasmSteps ? { coldWasmSteps: lane.coldWasmSteps, coldJsSteps: lane.coldNodeSteps } : {}),
         wasmOptimized: optimizationVerified,
         wasmOptimizeLevel: optimizationVerified ? lane.optimizationLevel : null,
         wasmOmittedPasses: optimizationVerified ? (lane.optimizationOmittedPasses ?? []) : [],

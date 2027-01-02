@@ -1,69 +1,18 @@
 /**
  * Performance workloads for the npm compatibility report.
  *
- * Every package uses the same shape of workload: a synchronous operation that
- * consumes a string and produces a number.  Keeping the operation numeric
+ * Every package uses the same shape of workload: an operation that
+ * consumes a string and produces a number, or a promise of one.  Keeping the operation numeric
  * makes the Wasm lanes and native Node directly comparable and avoids timing
  * result marshalling as part of the package workload.
  */
 
-import { popularSpecs, privateNodeSpec } from "./popular/operations.mjs";
+import { popularSpecs } from "./popular/operations.mjs";
 import { catalogSpecs } from "./workloads/catalog.mjs";
-
-const valueOf = (namespace) => namespace?.default ?? namespace;
-
-const dynamicComment = (staticInput, seed, index) =>
-  `${staticInput}\n/* npm-compat-runtime:${seed % 7}:${index % 11} */`;
-
-const DEFAULT_DYNAMIC_SOURCE =
-  '__npmCompatStaticInput + "\\n/* npm-compat-runtime:" + (seed % 7) + ":" + (index % 11) + " */"';
-
-const SPEC = (spec) => Object.freeze(spec);
 
 export const NPM_COMPAT_PERF_SPECS = Object.freeze({
   ...popularSpecs,
   ...catalogSpecs,
-  // (#11072) The work of these four packages answers a promise, which a timed batch does not await yet.
-  prettier: SPEC({
-    sampleOp: "prettier.version.length + source.length",
-    importPath: "package/standalone.mjs",
-    staticInput: "const answer=42",
-    dynamicInput: dynamicComment,
-    dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "{ version }",
-    operation: '(String(version ?? "").length + input.length)',
-    nativeOperation: (namespace, input) => String(namespace.version ?? "").length + input.length,
-  }),
-  jest: SPEC({
-    sampleOp: "typeof jest.run + source.length",
-    importPath: "package/build/index.mjs",
-    staticInput: "test",
-    dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
-    dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
-    importClause: "* as __pkgNs",
-    operation: '((typeof __pkgNs.run === "function" ? 1 : 0) + input.length)',
-    nativeOperation: (namespace, input) => (typeof namespace.run === "function" ? 1 : 0) + input.length,
-  }),
-  stylelint: privateNodeSpec({
-    sampleOp: "typeof stylelint.lint + source.length",
-    importPath: "package/lib/index.mjs",
-    staticInput: "a { color: red; }",
-    dynamicInput: dynamicComment,
-    dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "__pkg",
-    operation: '(typeof __pkg.lint === "function" ? 1 : 0) + input.length',
-    nativeOperation: (namespace, input) => (typeof valueOf(namespace).lint === "function" ? 1 : 0) + input.length,
-  }),
-  tailwindcss: SPEC({
-    sampleOp: "exportCount + source.length",
-    importPath: "package/dist/lib.mjs",
-    staticInput: "text-red-500",
-    dynamicInput: dynamicComment,
-    dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "* as __pkgNs",
-    operation: "Object.keys(__pkgNs).length + input.length",
-    nativeOperation: (namespace, input) => Object.keys(namespace).length + input.length,
-  }),
 });
 
 export const NPM_COMPAT_PERF_PACKAGE_NAMES = Object.freeze(Object.keys(NPM_COMPAT_PERF_SPECS));
@@ -74,8 +23,11 @@ export function getNpmCompatPerfSpec(packageName) {
   return spec;
 }
 
-/** The one export a standalone perf driver has; the typed entry re-declares it with number parameters (#8054). */
+/** The export of a standalone perf driver that runs a batch; the typed entry re-declares it with number parameters (#8054). */
 export const NPM_COMPAT_PERF_BENCHMARK_EXPORT = "__npmCompatStandaloneBenchmark";
+
+/** What the last batch of an `isAsync` workload came to, once its promise jobs ran: NaN before, and its error thrown. */
+export const NPM_COMPAT_PERF_RESULT_EXPORT = "__npmCompatStandaloneResult";
 
 /** The benchmark export's parameters per lane: `(iterations)`, or `(iterations, seed)` with a post-compile seed. */
 export const NPM_COMPAT_PERF_LANE_ARITY = Object.freeze({ "standalone-static": 1, "standalone-dynamic": 2 });
@@ -138,6 +90,55 @@ function driverExecutables(paths = []) {
   ];
 }
 
+/** The timed batch. A workload that answers promises runs its calls one after the other, and is read by a second export. */
+function driverBatch(spec, params, input) {
+  const loop = (operation) => `
+  let checksum = 0;
+  for (let index = 0; index < iterations; index += 1) {
+    const input = ${input};
+    checksum += Number(${operation});
+  }
+  return checksum;
+}
+`;
+  if (!spec.isAsync) return `export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {${loop(spec.operation)}`;
+  return `let settled = NaN;
+let failure;
+async function batch(${params}) {${loop(`await ${spec.operation}`)}
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
+  settled = NaN;
+  failure = undefined;
+  batch(${params}).then(
+    (checksum) => {
+      settled = checksum;
+    },
+    (error) => {
+      failure = { error };
+    },
+  );
+  return 0;
+}
+export function ${NPM_COMPAT_PERF_RESULT_EXPORT}() {
+  if (failure) throw failure.error;
+  return settled;
+}
+`;
+}
+
+/**
+ * The batch of a compiled driver or of one in Node, as one function that answers its checksum. It runs the promise jobs
+ * of a module itself, as they are a part of the work.
+ */
+export function batchOf(exports) {
+  const batch = exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
+  const settle = exports[NPM_COMPAT_PERF_RESULT_EXPORT];
+  if (!settle) return batch;
+  return (...args) => {
+    batch(...args);
+    return settle();
+  };
+}
+
 /**
  * The JS driver one standalone lane compiles on the Prepared path. What the workload prepares once is top-level code,
  * so that no batch times it, as in Node (#11072). The accumulated value is a `Number(...)` because a dynamic `+=`
@@ -161,13 +162,5 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
 
 ${driverEnvironment(spec)}const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
 ${spec.helperSource ?? ""}
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
-  let checksum = 0;
-  for (let index = 0; index < iterations; index += 1) {
-    const input = ${input};
-    checksum += Number(${spec.operation});
-  }
-  return checksum;
-}
-`;
+${driverBatch(spec, params, input)}`;
 }

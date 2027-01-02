@@ -1,5 +1,8 @@
-/** Set when the visitor chose a target, for the page that reloads to show it. */
-const FOCUS_KEY = "js2-target-focus";
+/** The choices for the whole website that have a control here (t262-view-state.js). */
+const CHOICES = ["bars", "targets"];
+
+/** Names the choice that the visitor changed, for the page that reloads to show it. */
+const FOCUS_KEY = "js2-choice-focus";
 
 class SiteNav extends HTMLElement {
   static get observedAttributes() {
@@ -22,31 +25,33 @@ class SiteNav extends HTMLElement {
     document.addEventListener("click", this._onOutsideClick);
     // Some pages load this file as a plain script, which cannot import statically.
     import("./t262-view-state.js").then(() => {
-      this._fillTargets();
-      globalThis.t262ViewState.onTargetChange(() => this._fillTargets());
+      this._fillChoices();
+      for (const name of CHOICES) globalThis.t262ViewState[name].onChange(() => this._fillChoices());
       const reloaded = performance.getEntriesByType?.("navigation")[0]?.type === "reload";
-      if (reloaded && sessionStorage.getItem(FOCUS_KEY) !== null)
-        this.shadowRoot.querySelector(".target select").focus({ preventScroll: true });
+      const chosen = sessionStorage.getItem(FOCUS_KEY);
+      if (reloaded && CHOICES.includes(chosen)) this._select(chosen).focus({ preventScroll: true });
       sessionStorage.removeItem(FOCUS_KEY);
     });
   }
 
-  /** The control for the target that the whole website shows. */
-  _fillTargets() {
-    const { ALL, BACKENDS, chooseTarget, read } = globalThis.t262ViewState ?? {};
-    if (!read) return;
-    const select = this.shadowRoot.querySelector(".target select");
-    const labels = {
-      [ALL]: "All targets",
-      ...Object.fromEntries(Object.entries(BACKENDS).map(([name, { label }]) => [name, label])),
-    };
-    select.replaceChildren(...Object.entries(labels).map(([value, label]) => new Option(label, value)));
-    select.value = read().target;
-    select.onchange = () => {
-      // Some pages answer with a reload, after which a keyboard user goes on from here.
-      sessionStorage.setItem(FOCUS_KEY, "");
-      chooseTarget(select.value);
-    };
+  _select(name) {
+    return this.shadowRoot.querySelector(`.choice.${name} select`);
+  }
+
+  /** The controls for what the whole website shows. */
+  _fillChoices() {
+    for (const name of CHOICES) {
+      const choice = globalThis.t262ViewState?.[name];
+      if (!choice) return;
+      const select = this._select(name);
+      select.replaceChildren(...Object.entries(choice.labels).map(([value, label]) => new Option(label, value)));
+      select.value = choice.read();
+      select.onchange = () => {
+        // Some pages answer with a reload, after which a keyboard user goes on from here.
+        sessionStorage.setItem(FOCUS_KEY, name);
+        choice.choose(select.value);
+      };
+    }
   }
 
   disconnectedCallback() {
@@ -171,14 +176,25 @@ class SiteNav extends HTMLElement {
           background: var(--surface, rgba(255, 255, 255, 0.05));
         }
 
-        .target {
-          position: relative;
-          flex: none;
-          width: 136px;
+        .choices {
+          display: flex;
+          flex: 0 1 auto;
+          gap: 8px;
+          min-width: 0;
           margin: 0 12px 0 auto;
         }
 
-        .target span {
+        .choice {
+          position: relative;
+          flex: 0 1 136px;
+          min-width: 0;
+        }
+
+        .choice.bars {
+          flex-basis: 96px;
+        }
+
+        .choice span {
           position: absolute;
           width: 1px;
           height: 1px;
@@ -186,7 +202,7 @@ class SiteNav extends HTMLElement {
           clip-path: inset(50%);
         }
 
-        .target select {
+        .choice select {
           width: 100%;
           height: 38px;
           padding: 0 10px;
@@ -198,7 +214,7 @@ class SiteNav extends HTMLElement {
           cursor: pointer;
         }
 
-        .target select:hover {
+        .choice select:hover {
           border-color: var(--line-strong, rgba(255, 255, 255, 0.22));
         }
 
@@ -244,7 +260,7 @@ class SiteNav extends HTMLElement {
         }
 
         /* Too narrow for labelled social buttons: collapse all to icon-only. */
-        @media (max-width: 1680px) {
+        @media (max-width: 1800px) {
           .nav-actions .btn-label {
             display: none;
           }
@@ -255,7 +271,7 @@ class SiteNav extends HTMLElement {
         }
 
         /* The footer and the mobile panel have these too. */
-        @media (max-width: 1480px) {
+        @media (max-width: 1510px) {
           .nav-actions .optional {
             display: none;
           }
@@ -316,7 +332,7 @@ class SiteNav extends HTMLElement {
         }
 
         /* ── Responsive ── */
-        @media (max-width: 1280px) {
+        @media (max-width: 1350px) {
           .site-nav {
             padding: 0 20px;
           }
@@ -414,10 +430,16 @@ class SiteNav extends HTMLElement {
         <ul class="nav-links">
           ${navLinksHtml}
         </ul>
-        <label class="target" title="Which compile targets this website shows">
-          <span>Compile target</span>
-          <select></select>
-        </label>
+        <div class="choices">
+          <label class="choice bars" title="What the bars of the benchmarks show">
+            <span>Bars</span>
+            <select></select>
+          </label>
+          <label class="choice targets" title="Which compile targets this website shows">
+            <span>Compile target</span>
+            <select></select>
+          </label>
+        </div>
         <div class="nav-actions">
           <a class="btn-outline" href="https://github.com/loopdive/js2wasm">
             <span class="btn-icon" aria-hidden="true">
@@ -525,7 +547,7 @@ class SiteNav extends HTMLElement {
     this.shadowRoot.querySelectorAll(".mobile-panel a").forEach((a) => {
       a.addEventListener("click", () => this._close());
     });
-    this._fillTargets();
+    this._fillChoices();
   }
 }
 

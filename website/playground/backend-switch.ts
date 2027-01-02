@@ -10,7 +10,7 @@ type Choices = { readonly wasmgc: Choice<"standalone">; readonly linear: Choice<
 interface ViewState {
   readonly BACKENDS: Choices;
   read(): { readonly target: string };
-  onTargetChange(changed: () => void): void;
+  readonly targets: { onChange(changed: () => void): void };
 }
 const { t262ViewState } = globalThis as unknown as { t262ViewState: ViewState };
 const { wasmgc, linear } = t262ViewState.BACKENDS;
@@ -53,7 +53,7 @@ export function renderBackendSwitch(node: HTMLElement, onChange: () => void): vo
   };
   showSelected();
   // Another tab can change the target of the website.
-  t262ViewState.onTargetChange(() => {
+  t262ViewState.targets.onChange(() => {
     if (selectedBackend() === shown) return;
     showSelected();
     onChange();
