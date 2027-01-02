@@ -44,7 +44,8 @@ const CREATES: RuntimeOperation = { ...CONSTANT, creates: true };
 const NAMES_REALM_OBJECT: RuntimeOperation = { ...CONSTANT, throws: true };
 
 /** Where properties are: an element of an array or of a typed array is one too. */
-const PROPERTIES = memoryOf("object state", "vector elements", "vector length");
+const PLACES = ["object state", "vector numbers", "vector references", "vector length"] as const;
+const PROPERTIES = memoryOf(...PLACES);
 const FINDS_PROPERTY: RuntimeOperation = { ...CONSTANT, reads: PROPERTIES };
 /** The getters of the realm throw for a receiver that is not theirs. */
 const GETS_PROPERTY: RuntimeOperation = { ...FINDS_PROPERTY, throws: true, runs: "accessors" };
@@ -57,7 +58,7 @@ const SETS_ANY_PROPERTY: RuntimeOperation = { ...DEFINES_PROPERTY, runs: "access
 const READS_FRAME: RuntimeOperation = { ...CONSTANT, reads: memoryOf("call frame") };
 const LEAVES_FRAME: RuntimeOperation = { ...READS_FRAME, writes: memoryOf("call frame") };
 /** A function of the realm may be the callee: it works on the properties of what it gets. */
-const FRAME_AND_PROPERTIES = memoryOf("call frame", "object state", "vector elements", "vector length");
+const FRAME_AND_PROPERTIES = memoryOf("call frame", ...PLACES);
 export const CALLS_CLOSURE: RuntimeOperation = {
   reads: FRAME_AND_PROPERTIES,
   writes: FRAME_AND_PROPERTIES,

@@ -44,6 +44,7 @@ import {
   IrValueId,
   IrValueIdAllocator,
   IrVecAccess,
+  elementMemory,
   irFnctor,
   irTypeEquals,
   mapDirectUses,
@@ -1550,17 +1551,15 @@ export class IrFunctionBuilder {
     return this.produce({ kind: "vec.len", vec, integer: true }, irVal({ kind: "i32" }));
   }
 
-  /**
-   * Index into a vec's data array. `indexI32` MUST be an i32-typed SSA value
-   * (not f64). `elemType` is the element's IrType, and the result carries it.
-   */
-  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType, access: IrVecAccess = {}): IrValueId {
-    return this.produce({ kind: "vec.get", vec, index: indexI32, ...access }, elemType);
+  /** Read element `index`, an i32, of the vector. The element has the type `type`. */
+  emitVecGet(vec: IrValueId, index: IrValueId, type: IrType, access: IrVecAccess = {}): IrValueId {
+    return this.produce({ kind: "vec.get", vec, index, memory: elementMemory(type), ...access }, type);
   }
 
   /** Store one value into a planned dense-vector element. */
-  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
-    this.emitVoid({ kind: "vec.set", vec, index: indexI32, newValue, ...access });
+  emitVecSet(vec: IrValueId, index: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
+    const memory = elementMemory(this.typeOf(newValue));
+    this.emitVoid({ kind: "vec.set", vec, index, newValue, memory, ...access });
   }
 
   /** Read an element the number buffer has. */

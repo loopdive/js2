@@ -40,6 +40,7 @@ export function sample(kind: IrInstrKind, resultType: IrType | null, fields: obj
     count: 1,
     formals: 1,
     target: { name: "F", binding: { kind: "unit" } },
+    ...(/^vec\.[gs]et$/.test(kind) && { memory: "vector numbers" }),
     ...(/load|store/.test(kind) && { access: "int32", alias: "same", offset: 0 }),
     ...Object.fromEntries(slots.map((name) => [name, 0])),
     ...Object.fromEntries(operands.map(({ name }, value) => [name, LISTS.has(name) ? [value] : value])),
