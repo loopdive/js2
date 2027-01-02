@@ -35,7 +35,7 @@ const WASMGC = "test262-standalone-ir-report.json";
 const LINEAR = "ir/linear/test262-standalone-ir-report.json";
 
 describe("#9303 blog post", () => {
-  it("shows a figure per backend and dates the numbers by the older run", async () => {
+  it("shows linear memory with the others in a line, and dates the numbers by the older run", async () => {
     const { document, cell, requests } = await boot({
       [WASMGC]: report("standalone", 80, "2026-12-25T04:00:00Z"),
       [LINEAR]: report("linear", 60, "2026-12-24T12:00:00Z"),

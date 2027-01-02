@@ -157,17 +157,12 @@
         color: var(--fg);
       }
 
-      /* ── Conformance charts (landing donut + timeline components) ──
-         No surrounding box. The chart block breaks out wider than the text
-         column so both donuts get their full ~380px orbit without clipping. */
+      /* ── Conformance charts ── without a surrounding box. */
       .figure {
         margin: 34px 0;
         padding: 0;
         background: none;
         border: none;
-        width: min(1120px, calc(100vw - 32px));
-        margin-left: 50%;
-        transform: translateX(-50%);
       }
 
       .trend-wrap {
@@ -395,8 +390,8 @@
         <h2>Where it actually stands</h2>
         <p>
           Progress is measured against the full Test262 suite, the same conformance corpus the browser engines certify
-          against, with nothing cherry-picked. The circle shows WebAssembly with linear memory, the line below it WebAssembly
-          with garbage collection (WasmGC) and native programs.
+          against, with nothing cherry-picked. js² has three targets, each with its own number: WebAssembly with linear
+          memory, WebAssembly with garbage collection (WasmGC), and native programs.
         </p>
 
         <div class="figure">

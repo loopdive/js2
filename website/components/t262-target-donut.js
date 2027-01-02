@@ -1,27 +1,27 @@
 /**
- * The test262 donut of the homepage, the conformance report and the blog. It shows linear memory, with the shares of the
- * other targets in a line below, or the one target that the visitor chose (t262-view-state.js). A target without a
+ * The test262 donut of the homepage, the conformance report and the blog. It shows linear memory,
+ * or the target that the visitor chose (t262-view-state.js), and the other shown targets in a line below. A target without a
  * measurement says so.
  *
  *   const donut = window.t262TargetDonut(host, "./benchmarks/results/");
  *   donut.show({ editions: ["ES5", "ES2015"], caption: "ECMAScript 2015", strict: false, legacy: true });
- *   const measured = await donut.loaded; // [{ backend, label, report }]
+ *   const measured = await donut.loaded; // [{ backend, label, report }], that of the donut first
  *
  * A plain script, so that inline scripts can call it synchronously.
  */
 (function attachT262TargetDonut(global) {
   /** The target of the donut while all are shown. */
-  const MAIN = "linear";
+  const PRIMARY = "linear";
 
   const STYLE = `
-    .unmeasured {
+    .target-donut .unmeasured {
       display: grid; align-content: center; gap: 8px; min-height: 360px; text-align: center; color: var(--fg-faint, #ffffff75);
     }
-    .unmeasured strong { font-size: 24px; color: var(--fg-soft, #ffffffad); }
+    .target-donut .unmeasured strong { font-size: 24px; color: var(--fg-soft, #ffffffad); }
     /* The labels around the ring overhang its box where they stand outside of it. */
-    .other-targets { margin: 44px 0 0; font-size: 13px; text-align: center; color: var(--fg-faint, #ffffff75); }
-    .other-targets:empty { display: none; }
-    @media (max-width: 440px) { .other-targets { margin-top: 12px; } }
+    .target-donut .other-targets { margin: 44px 0 0; font-size: 13px; text-align: center; color: var(--fg-faint, #ffffff75); }
+    .target-donut .other-targets:empty { display: none; }
+    @media (max-width: 440px) { .target-donut .other-targets { margin-top: 12px; } }
   `;
 
   /** Reports count compile errors and timeouts apart, edition rows together as `ce`. */
@@ -114,7 +114,7 @@
   global.t262TargetDonut = (host, results) => {
     const { BACKENDS, read } = global.t262ViewState;
     const { shown } = read();
-    const main = shown.includes(MAIN) ? MAIN : shown[0];
+    const main = shown.includes(PRIMARY) ? PRIMARY : shown[0];
     const others = shown.filter((backend) => backend !== main);
     const cell = global.document.createElement("div");
     cell.dataset.backend = main;
@@ -123,24 +123,26 @@
     note.className = "other-targets";
     const style = global.document.createElement("style");
     style.textContent = STYLE;
+    host.classList.add("target-donut");
     host.replaceChildren(style, cell, note);
 
-    let measured;
+    /** The measurements that have arrived. The donut does not wait for the other targets. */
+    const measured = new Map();
     let selection = {};
     const draw = () => {
-      if (!measured) return;
-      drawDonut(cell, BACKENDS[main].label, measured[main], selection);
-      note.textContent = others.map((other) => shareOf(BACKENDS[other].label, measured[other], selection)).join(" · ");
+      if (measured.has(main)) drawDonut(cell, BACKENDS[main].label, measured.get(main), selection);
+      const known = others.filter((other) => measured.has(other));
+      note.textContent = known
+        .map((other) => shareOf(BACKENDS[other].label, measured.get(other), selection))
+        .join(" · ");
     };
-    const loaded = Promise.all(shown.map(async (backend) => [backend, await measurement(results, backend)])).then(
-      (entries) => {
-        measured = Object.fromEntries(entries);
-        draw();
-        return entries
-          .filter(([, data]) => data)
-          .map(([backend, { report }]) => ({ backend, label: BACKENDS[backend].label, report }));
-      },
-    );
+    const load = async (backend) => {
+      const data = await measurement(results, backend);
+      measured.set(backend, data);
+      draw();
+      return data && { backend, label: BACKENDS[backend].label, report: data.report };
+    };
+    const loaded = Promise.all([main, ...others].map(load)).then((reports) => reports.filter(Boolean));
     return {
       loaded,
       show(next) {

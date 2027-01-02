@@ -64,6 +64,7 @@ describe("#9212 — the targets on the landing page", () => {
     const linear = { "ir/linear/test262-standalone-ir-report.json": report("linear", 93) };
     page = await bootLandingPage({ ...FILES, ...linear }, "?target=linear");
     expect(donut()).toEqual(["93", "Linear memory"]);
+    expect(page.document.querySelector(".other-targets")!.textContent).toBe("");
   });
 
   it("shows every target unless one is chosen, and names the targets where their counts differ", async () => {

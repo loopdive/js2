@@ -29,6 +29,8 @@ the blog had a circle for each of the three.
 - `t262-target-donut.js` (before: `t262-target-donuts.js`): one circle. It shows linear memory, or the target that the
   visitor chose for the website. A line below gives the other shown targets for the same selection (edition, strict mode,
   Annex B), with the counts, because the shares alone can round to the same figure.
+- Left as they are: WasmGC has the longest history and stays the thick line of the trend, the details below the circle on the report page start with WasmGC, and the circle rounds 99.998% to
+  100.0%, with the counts beside it.
 - The layout for several circles beside each other goes from the homepage and the report.
 
 Acceptance criteria:
