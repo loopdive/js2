@@ -1,9 +1,9 @@
 // The published benchmark series as one shape: rows of
-// { program, build, warm, cold, first, baselineCold, times, bytes, problem, error }.
+// { program, build, warm, cold, times, bytes, problem, error }.
 //
-// `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
-// not measured. `first` and `baselineCold` are the first runs of the program and of V8, both relative to V8's speed after
-// many runs. `times` are the times behind them (`speedsFrom`), and `bytes` the sizes of both programs. `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
+// `warm` and `cold` are speeds relative to the same program as JavaScript in V8 in the same state: 1 is as fast, 2 twice as
+// fast, null not measured. `times` are the times behind them (`speedsFrom`), and `bytes` the sizes of both programs.
+// `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
 // compiled for, sometimes with the place it runs in: "Linear memory, Node.js".
 import "./t262-view-state.js";
 
@@ -99,8 +99,6 @@ export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? 
 export const speedsFrom = ({ bytes: own, ...times }, { bytes, ...baseline }) => ({
   warm: relative(baseline.warm, times.warm),
   cold: relative(baseline.cold, times.cold),
-  first: relative(baseline.warm, times.cold),
-  baselineCold: relative(baseline.warm, baseline.cold),
   times: { own: times, baseline },
   bytes: { own, baseline: bytes },
 });
@@ -364,9 +362,7 @@ export function medians(rows) {
   return [...groupBy(measured, ({ build }) => build)].map(([build, programs]) => ({
     program: programs.length === 1 ? "One program" : `Median of ${programs.length} programs`,
     build,
-    ...Object.fromEntries(
-      ["warm", "cold", "first", "baselineCold"].map((speed) => [speed, median(programs.map((row) => row[speed]))]),
-    ),
+    ...Object.fromEntries(["warm", "cold"].map((speed) => [speed, median(programs.map((row) => row[speed]))])),
     times: medianTimes(programs),
     bytes: medianBytes(programs),
     anyEngine: programs[0].anyEngine,
