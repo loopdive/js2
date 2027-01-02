@@ -237,7 +237,8 @@ function resultRows(program) {
     [`Failed test, ${WASMGC}`]: firstFailedTest(pkg),
     "Package entry": entryRow(pkg),
     "Measured call": pkg.perf?.sampleOp,
-    Times: pkg.perf && element("span", "lines", ...lanes.map((lane) => element("span", "", times(lane)))),
+    "Times, lower is better":
+      pkg.perf && element("span", "lines", ...lanes.map((lane) => element("span", "", times(lane)))),
     "Input known to the compiler": fixedInput && fixedInputRow(fixedInput),
   };
 }

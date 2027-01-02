@@ -147,7 +147,7 @@ async function showBenchmarks() {
     .sort((a, b) => b.speed - a.speed);
   byId("speed-cards").append(...compared.map(speedCard));
   byId("speed-source").textContent =
-    `Speed of the WebAssembly module (WasmGC) relative to CPython once it is warm. ${source}`;
+    `Speed of the WebAssembly module (WasmGC) relative to CPython once it is warm, higher is better. ${source}`;
   const faster = compared.filter(({ speed }) => speed >= 2).length;
   byId("speed-summary").textContent =
     `${faster} of ${compared.length} programs run at least twice as fast as regular Python, the best ` +

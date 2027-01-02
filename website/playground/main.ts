@@ -2841,6 +2841,10 @@ async function t262Render() {
       const filesEl = document.createElement("div");
       filesEl.className = "t262-files";
       filesEl.style.paddingLeft = "22px";
+      const legend = document.createElement("div");
+      legend.className = "bench-result-label";
+      legend.textContent = "Speed against JavaScript, higher is better";
+      filesEl.append(legend);
       for (const bench of benchMatches) renderBenchmarkFile(bench, filesEl);
       if (benchMatches.some((bench) => bench.path === program.entry)) {
         appendOutputFolder(filesEl);
@@ -4559,6 +4563,8 @@ async function compareWithJavaScript(): Promise<void> {
 
   const lines: string[] = [
     optimizationStatus,
+    "",
+    "Times, lower is better. Ratio: how much faster the winner is.",
     "",
     "Benchmark" + " ".repeat(nameW - 9 + 2) + "  WASM          JS        Ratio     n",
     "\u2500".repeat(nameW + 52),

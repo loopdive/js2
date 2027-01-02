@@ -32,6 +32,12 @@ export function choice(items, label, choose) {
 const heading = ({ title, about }, scope) =>
   element("th", { scope }, title, ...(about ? [element("span", { textContent: about })] : []));
 
+/** The heading of a column with times or sizes. */
+export const cost = ({ title, about }) => ({
+  title,
+  about: [about, "lower is better"].filter(Boolean).join(" · "),
+});
+
 /** A table with a heading, `{ title, about }`, for each column and row. `cells[row][column]` are its empty cells. */
 export function table(corner, columns, rows) {
   const cells = rows.map(() => columns.map(() => element("td")));
@@ -77,7 +83,7 @@ const compressed = (bytes) => (bytes < 10_000 ? `${(bytes / 1000).toFixed(1)} kB
  * build without files there is a program that a page cannot load. The warm times are compared with those of `base`.
  */
 export function figuresTable(builds, { builds: made, measured }, base = { id: "javascript", name: "JavaScript" }) {
-  const columns = ["Cold", "Warm", "Size, compressed", "Files"].map((title) => ({ title }));
+  const columns = [...["Cold", "Warm", "Size, compressed"].map((title) => cost({ title })), { title: "Files" }];
   const { node, cells } = table("Build", columns, builds);
   const show = (times) =>
     builds.forEach(({ id }, row) => {
