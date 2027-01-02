@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: async-iteration
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8386, 8412]
 related: [8109, 8139, 8333, 8386, 8412]
 loc-budget-allow:

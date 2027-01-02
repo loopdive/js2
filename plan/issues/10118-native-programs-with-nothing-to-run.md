@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bug
 area: ir
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 9904
 related: [9904, 10046]
 ---

@@ -3,7 +3,7 @@ id: 10662
 title: Share forward references within groups of mutually recursive closures
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2026-12-31
 updated: 2026-12-31

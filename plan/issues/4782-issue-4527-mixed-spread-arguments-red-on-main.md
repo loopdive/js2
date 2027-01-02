@@ -2,7 +2,7 @@
 id: 4782
 title: "tests/issue-4527-call-dyn-bridge.test.ts mixed-spread row is red on main and nothing gates it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 completed: 2026-08-27
 assignee: ttraenkler/opus-4782

@@ -10,7 +10,7 @@ reasoning_effort: medium
 task_type: infrastructure
 area: ci
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [7864, 7860, 4242, 2928]
 ---
 

@@ -3,7 +3,7 @@ id: 7653
 title: "Native `Number.prototype.toString(radix)` body: shortest round-trip digits for fractions, and integers above 2^53 − 1"
 status: done
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-11-28
 updated: 2026-12-24
 priority: medium

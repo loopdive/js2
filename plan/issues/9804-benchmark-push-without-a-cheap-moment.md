@@ -2,7 +2,7 @@
 id: 9804
 title: "The benchmark refresh doesn't throw away a long round of the merge queue"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

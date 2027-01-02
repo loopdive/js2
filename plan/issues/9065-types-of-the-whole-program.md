@@ -2,7 +2,7 @@
 id: 9065
 title: "IR: parameters and results stay dynamic values where the whole program proves their type"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

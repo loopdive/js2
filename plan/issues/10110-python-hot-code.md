@@ -2,7 +2,7 @@
 id: 10110
 title: "Python at a prompt: compile hot loops and functions for the objects that are there"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

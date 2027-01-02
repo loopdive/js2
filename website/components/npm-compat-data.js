@@ -8,6 +8,9 @@ export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 
 /** The latest edition that runs `pkg`, as an index of EDITIONS; -1 when it is not known. */
 export const editionOf = (pkg) => EDITIONS.indexOf(pkg.esEdition?.required);
 
+/** What a report says about a whole package is about this build. */
+export const WASMGC = TARGETS.wasmgc.label;
+
 const LANES = Object.values(TARGETS).map(({ label, target }) => ({ build: label, target, lane: `${target}Dynamic` }));
 
 /** A package whose measurement failed has no report; its compile flags are placeholders. */
@@ -97,19 +100,30 @@ function trend(pkg, target, { generatedAt, performanceMethodology }, runs) {
   return points.filter(({ time, speed }) => time > 0 && speed > 0).sort((left, right) => left.time - right.time);
 }
 
+/**
+ * The tests of a package in one build: undefined where it says nothing about single builds, null where this one is not
+ * tested. What a report says about a package's tests is about WasmGC, unless `targets` says more.
+ */
+function testsIn({ tests }, target) {
+  if (Object.keys(tests?.targets ?? {}).length === 0) return undefined;
+  return target === TARGETS.wasmgc.target ? tests : (tests.targets[target] ?? null);
+}
+
 function lanes(pkg, report, history) {
   const without = (problem) => [{ build: "", warm: null, cold: null, problem }];
   if (noReport(pkg)) return without("No measurement report available");
   if (onlyTypes(pkg)) return without("Only types, nothing to run");
-  if (!pkg.perf) return without("Not measured");
   const all = LANES.map(({ build, target, lane }) => ({
     build,
-    ...speeds(pkg.perf.lanes?.[lane]),
+    ...speeds(pkg.perf?.lanes?.[lane]),
     trend: trend(pkg, target, report, history),
+    tests: testsIn(pkg, target),
   }));
-  // One row is enough when every build stops for the same reason.
+  // One row is enough when every build stops for the same reason, and the tests are not told apart either.
   const [{ problem }] = all;
-  const same = all.every((lane) => lane.warm === null && lane.problem === problem && lane.trend.length === 0);
+  const same = all.every(
+    (lane) => lane.warm === null && lane.problem === problem && lane.trend.length === 0 && !lane.tests,
+  );
   return same ? without(problem) : all;
 }
 
@@ -124,9 +138,11 @@ export const hasScore = (tests) =>
   tests.passed >= 0 &&
   tests.passed <= tests.total;
 
+export const OWN_TESTS = "own tests";
+
 const SUITES = {
-  "official-suite": "own tests",
-  "upstream-suite": "own tests",
+  "official-suite": OWN_TESTS,
+  "upstream-suite": OWN_TESTS,
   "upstream-unit": "one unit of its own tests",
   "upstream-api-vectors": "its own API examples",
   "api-workload": "sample inputs",
@@ -208,9 +224,12 @@ export function totals(programs) {
   const packages = programs.map(({ pkg }) => pkg).filter(runs);
   const own = packages.filter((pkg) => !sampled(pkg));
   return [
-    { ...share(packages, (pkg) => entryProblem(pkg) === null), label: "packages compile to valid WebAssembly" },
-    { ...share(own, allPass), label: "pass all of their own tests that we run" },
-    { ...share(packages.filter(sampled), allPass), label: "match Node on every sample input" },
+    {
+      ...share(packages, (pkg) => entryProblem(pkg) === null),
+      label: `packages compile to valid WebAssembly (${WASMGC})`,
+    },
+    { ...share(own, allPass), label: `pass all of their own tests that we run on ${WASMGC}` },
+    { ...share(packages.filter(sampled), allPass), label: `match Node on every sample input on ${WASMGC}` },
   ].filter(({ of }) => of > 0);
 }
 

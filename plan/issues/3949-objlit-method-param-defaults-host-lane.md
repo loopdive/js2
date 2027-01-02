@@ -3,7 +3,7 @@ id: 3949
 title: "Host lane: object-literal method parameter defaults are silently ignored — `{ m(a = 5) }.m()` evaluates to 0 in the DEFAULT target, no generator involved"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-01
 updated: 2026-12-25
 priority: high

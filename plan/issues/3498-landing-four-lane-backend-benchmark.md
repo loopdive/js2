@@ -3,7 +3,7 @@ id: 3498
 title: "Landing benchmark: four honest backend/runtime lanes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-20
 updated: 2026-12-25
 priority: high

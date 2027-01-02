@@ -3,7 +3,7 @@ id: 4227
 title: "js-host: reflection over a constructed instance sees ONLY the sidecar expando — for-in/Object.keys/`in` miss every ctor field (drift since 2026-08-06)"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-08
 updated: 2026-12-25
 priority: medium

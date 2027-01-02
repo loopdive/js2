@@ -2,7 +2,7 @@
 id: 6459
 title: "A host object resolved through a COMPILED function's promise loses its WebIDL brand — `crypto.subtle.verify` answers `2nd argument is not of type CryptoKey`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: medium

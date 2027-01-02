@@ -2,7 +2,7 @@
 id: 6849
 title: "prettier standalone-dynamic: env.Navigator_get_platform leak, then __closure_532 fails Wasm validation"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: medium

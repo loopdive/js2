@@ -11,7 +11,15 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { Activation } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
-import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
+import {
+  isNullish,
+  type Known,
+  mayBeNullish,
+  objectsOf,
+  only,
+  ownObjects,
+  type Type,
+} from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
 import type { ArrayTest } from "./proven-array-tests.js";
@@ -70,6 +78,8 @@ export interface SealedAccess {
   /** Whether a value that is no instance of `receivers`, null and undefined aside, can reach it too. */
   readonly hasOtherReceivers: boolean;
   readonly mayBeNullish: boolean;
+  /** (#10886) It gives the property its first value, which a read-only one takes too. */
+  readonly isFirstStore?: boolean;
   /** (#9512) The getters that the read runs, by the receivers that have one. */
   readonly getters: Running;
   /** The setters that the store runs, by the receivers that have one. */
@@ -79,8 +89,10 @@ export interface SealedAccess {
 /** A `new` that makes an instance of a sealed constructor. */
 export interface SealedConstruction {
   readonly maker: SealedConstructor;
-  /** The constructor's code, where it has a body for direct calls and the callee is never undefined or null. */
+  /** The constructor's code, where it has a body for direct calls. */
   readonly callable: SealedCallable | undefined;
+  /** (#10771) Whether the callee can be undefined or null. */
+  readonly mayBeNullish: boolean;
   /** With `callable`: whether the callee needs no evaluation, since it is there for good. */
   readonly isSteady: boolean;
   /** Whether the constructor can return another instance of its own. */
@@ -197,6 +209,8 @@ export interface SealedView {
   readonly callees: KnownCallees;
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
+  /** (#10771) Whether `name` is one of `oneRun` that only ever holds numbers. */
+  holdsOnlyNumbers(name: ts.Identifier): boolean;
 }
 
 /** The accessors that run at the accesses. */
@@ -230,6 +244,8 @@ export interface SealedFacts extends SealedView {
   hasIdleObject(fn: ts.Node): boolean;
   /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
   readonly tableMemory?: SealedArrays["memoryOf"];
+  /** (#10890) Whether an instance with a struct can be a key of a Map, Set, WeakMap or WeakSet. */
+  readonly areKeys: boolean;
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
   readonly convertsStructs: boolean;
   /**
@@ -291,6 +307,11 @@ function factsWith(
 ): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
+
+  const inNumberGlobals = new Set<ts.Node | undefined>(
+    oneRun.filter(({ holdsNumber }) => holdsNumber).flatMap(({ declarations }) => declarations),
+  );
+  const holdsOnlyNumbers = (name: ts.Identifier): boolean => inNumberGlobals.has(known.declarationOf(name));
 
   const instanceAt = (callee: ts.Expression) => instanceMadeWith(callee, known);
   /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
@@ -363,7 +384,7 @@ function factsWith(
       getters: isRead ? running("get") : NONE_RUNS,
       setters: isStored ? running("set") : NONE_RUNS,
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
-      mayBeNullish: open !== undefined || [...types].some(isNullish),
+      mayBeNullish: open !== undefined || mayBeNullish({ types }),
     };
   };
   const accessUnder = (node: Access, key: string | undefined) => {
@@ -395,6 +416,7 @@ function factsWith(
     setters: NONE_RUNS,
     hasOtherReceivers: false,
     mayBeNullish: false,
+    isFirstStore: true,
   });
   /** (#9530) */
   const fieldAt = (node: ts.PropertyDeclaration): SealedAccess | undefined => {
@@ -430,11 +452,12 @@ function factsWith(
     if (!maker) return undefined;
     const fn = makerOf(instance, known)!;
     const { context, at } = fn.origin;
-    const callable = runsDirectly(callee, known) ? callables.of(fn) : undefined;
+    const callable = runsDirectly(callee) ? callables.of(fn) : undefined;
     const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedFunction));
     return {
       maker,
       callable,
+      mayBeNullish: mayBeNullish(known.expression(callee)),
       isSteady: callable !== undefined && steadyObject(callee, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
       isTemporary: temporary.has(instance),
@@ -442,7 +465,7 @@ function factsWith(
   };
 
   const generalConstructionAt = (node: ts.NewExpression): SealedCallable | undefined => {
-    const instance = runsDirectly(node.expression, known) ? instanceAt(node.expression) : undefined;
+    const instance = runsDirectly(node.expression) ? instanceAt(node.expression) : undefined;
     if (!instance || constructors.of(instance)) return undefined;
     return generalConstruction(node, instance, makerOf(instance, known)!, known, callables);
   };
@@ -506,6 +529,7 @@ function factsWith(
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
+      holdsOnlyNumbers,
       callees: knownCallees(known, here),
     };
   };
@@ -562,6 +586,7 @@ function factsWith(
       !uses.areAll && !areWorthStructs && isOnlyMemory
         ? (array) => (isOnlyMemory(known.expression(array)) ? all.arrays.memoryOf(array) : undefined)
         : undefined,
+    areKeys: objectsOf(flow.collectionKeys).some((key) => constructors.of(key)),
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

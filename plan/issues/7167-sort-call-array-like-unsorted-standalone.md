@@ -1,7 +1,7 @@
 ---
 id: 7167
 title: "Standalone: Array.prototype.sort.call(arrayLike) leaves typed literal fields unsorted"
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 completed: 2026-10-31

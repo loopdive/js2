@@ -14,7 +14,7 @@ task_type: bug
 area: compiler
 language_feature: es5
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [3418, 6880, 6750, 6708]
 # 2026-10-07: +4 comment lines at the Step 1a gate explaining why it keys on the

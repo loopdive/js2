@@ -11,7 +11,7 @@ area: codegen, runtime
 goal: es5
 related: [1006, 1054, 1066, 1073, 1102, 2927, 2928]
 blocked-by: [1102, 1066]
-sprint: current
+sprint: Backlog
 ---
 
 # #3630 — runtime eval compilation via acorn + IR→codegen

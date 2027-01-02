@@ -3,7 +3,7 @@ id: 7336
 title: "WASI: static eval splices bailed to an unlinkable provider after joining the native regime"
 status: done
 completed: 2026-11-08
-sprint: current
+sprint: 79
 created: 2026-11-08
 updated: 2026-11-08
 priority: high

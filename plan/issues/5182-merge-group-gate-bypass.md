@@ -2,7 +2,7 @@
 id: 5182
 title: "Merge queue landed PRs despite red/absent merge_group verdicts — skip-twin check names satisfy the ruleset"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: critical

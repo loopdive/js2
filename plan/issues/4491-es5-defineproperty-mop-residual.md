@@ -3,7 +3,7 @@ id: 4491
 title: "ES5 standalone: Object.defineProperty/defineProperties/create residual (90 tests) — descriptor MOP semantics on the dynamic object runtime"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-12-25
 assignee: claude/es6-standalone-session

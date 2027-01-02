@@ -3,7 +3,7 @@ id: 8684
 title: "IR path: the Promise built-ins read a proxy by its get trap"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: high

@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 es_edition: multi
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8887, 7732, 8589, 8593, 8337, 8587]
 ---
 

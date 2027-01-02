@@ -3,7 +3,7 @@ id: 7352
 title: "IR foundation: object literals are open objects; array literals share the typed vec slot"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-16
 updated: 2026-11-27
 priority: high

@@ -12,7 +12,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: default-parameters
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 5385
 related: [6979, 3521, 7095]
 ---

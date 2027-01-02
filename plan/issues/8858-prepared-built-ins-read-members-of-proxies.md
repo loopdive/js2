@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: proxy
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8039, 8158, 8602, 8582]
 ---
 

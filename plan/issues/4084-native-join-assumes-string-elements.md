@@ -2,7 +2,7 @@
 id: 4084
 title: "native-string `join` lane assumes any non-numeric element is a string ref — an object element emits an INVALID module"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: s
 feasibility: medium

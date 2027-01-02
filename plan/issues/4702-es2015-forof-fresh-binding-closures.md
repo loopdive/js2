@@ -3,7 +3,7 @@ id: 4702
 title: "ES2015 for-of const/let fresh-binding closures — callable externref array elements"
 status: done
 completed: 2026-08-25
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 priority: high

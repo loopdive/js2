@@ -11,7 +11,7 @@ feasibility: medium
 task_type: bug
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8896, 10026]
 ---
 

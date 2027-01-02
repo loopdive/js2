@@ -8,7 +8,7 @@ priority: high
 feasibility: hard
 reasoning_effort: max
 goal: standalone-mode
-sprint: current
+sprint: Backlog
 active_slice: prettier-generator-shapes
 active_branch: issue-680-prettier-generators
 required_by: [681, 735, 762, 1042]

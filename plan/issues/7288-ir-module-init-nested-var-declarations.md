@@ -3,7 +3,7 @@ id: 7288
 title: "IR module-init: a nested top-level `var` (block / `for` / `for-in` head) lowers to its module binding instead of withdrawing"
 status: done
 completed: 2026-11-07
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

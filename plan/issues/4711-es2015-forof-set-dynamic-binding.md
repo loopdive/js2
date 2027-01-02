@@ -3,7 +3,7 @@ id: 4711
 title: "ES2015 for-of Set dynamic and mutable binding values"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-12-25
 priority: high

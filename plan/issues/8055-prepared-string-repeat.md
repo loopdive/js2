@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: feature
 area: compiler
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 8046
 # 2026-12-16: one realm-callable row (the table every realm string callable is bound in) and one name in the catalog's

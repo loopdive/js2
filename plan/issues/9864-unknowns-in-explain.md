@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: feature
 area: tooling
 goal: performance
-sprint: current
+sprint: 79
 related: [9184, 9355, 9476, 9577, 8839]
 ---
 

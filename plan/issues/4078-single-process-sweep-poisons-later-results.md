@@ -2,7 +2,7 @@
 id: 4078
 title: "A long SINGLE-PROCESS test262 sweep poisons its own later results — 19 apparent regressions, 4 real; state leaks across files in the shared process"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

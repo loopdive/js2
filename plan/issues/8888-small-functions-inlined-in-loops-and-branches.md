@@ -2,7 +2,7 @@
 id: 8888
 title: "IR: a small function takes the place of its call inside loops and branches too"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

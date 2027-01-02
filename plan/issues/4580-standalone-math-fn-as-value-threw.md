@@ -3,7 +3,7 @@ id: 4580
 title: "STANDALONE: `Math.<fn>` read as a VALUE threw 'not yet implemented' — `[1,4,9].map(Math.sqrt)` and `derivative(Math.sin, dx)` failed while the direct call worked"
 status: done
 completed: 2026-08-20
-sprint: current
+sprint: 79
 created: 2026-08-20
 updated: 2026-08-20
 priority: high

@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: builtin-function-properties
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [8547, 8812]
 ---

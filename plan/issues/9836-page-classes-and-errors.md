@@ -12,7 +12,7 @@ task_type: bug
 area: ir, runtime
 language_feature: dom
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9168, 9613, 9760]
 ---
 

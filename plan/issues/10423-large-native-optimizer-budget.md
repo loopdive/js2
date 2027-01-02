@@ -2,7 +2,7 @@
 id: 10423
 title: Budget large standalone package optimizations for native Binaryen
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-29
 completed: 2026-12-29

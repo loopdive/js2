@@ -2,7 +2,7 @@
 id: 3645
 title: "Regression test: an allowance must be readable everywhere it is enforced (trap-growth-allow in the baseline writers)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

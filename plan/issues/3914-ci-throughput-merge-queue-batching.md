@@ -9,7 +9,7 @@ reasoning_effort: high
 task_type: ci
 area: ci, merge-queue
 goal: dev-velocity
-sprint: current
+sprint: Backlog
 related: [1956, 2519, 2522, 2674, 3431, 3438, 3448, 3456, 3470]
 created: 2026-07-31
 ---

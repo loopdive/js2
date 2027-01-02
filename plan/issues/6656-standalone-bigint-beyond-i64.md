@@ -3,7 +3,7 @@ id: 6656
 title: "Standalone BigInt is a branded i64 — exact ToString, then arbitrary precision"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 priority: high
 horizon: xl
 goal: standalone

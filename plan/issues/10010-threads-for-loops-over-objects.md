@@ -2,7 +2,7 @@
 id: 10010
 title: "Threads for long loops that read fields of objects, getters and methods"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

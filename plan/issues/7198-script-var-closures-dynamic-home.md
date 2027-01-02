@@ -3,7 +3,7 @@ id: 7198
 title: "IR: store a script `var f = function () {}` into its dynamic home on standalone (vardecl-let-closure)"
 status: done
 completed: 2026-10-29
-sprint: current
+sprint: 79
 created: 2026-10-29
 updated: 2026-10-29
 priority: high

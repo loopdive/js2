@@ -2,7 +2,7 @@
 id: 5315
 title: "An own property installed over a prototype method never wins the call, and two neighbours on the same path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-04
 completed: 2026-09-04

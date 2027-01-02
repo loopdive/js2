@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [10123, 10432, 10867]
 layer-budget-allow-built-ins:
   count: 120

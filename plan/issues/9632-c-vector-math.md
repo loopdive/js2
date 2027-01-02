@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 language_feature: c
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9535, 9581, 8495]
 ---
 

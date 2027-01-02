@@ -2,7 +2,7 @@
 id: 6742
 title: "npm-compat standalone lanes: budget-aware wasm-opt level, recorded per lane — a valid module never ends in optimization-error"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-29
 updated: 2026-10-05
 completed: 2026-10-05

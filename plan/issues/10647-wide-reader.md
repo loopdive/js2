@@ -3,7 +3,7 @@ id: 10647
 title: Reuse checked wide rows and table positions before the full property lookup
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2026-12-30
 updated: 2026-12-30

@@ -2,7 +2,7 @@
 id: 3648
 title: "The regression gate clones the baseline AT GATE TIME, so two PRs in the same queue are judged against different baselines — pass/park becomes a race with the promote job"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

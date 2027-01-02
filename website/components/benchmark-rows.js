@@ -2,7 +2,8 @@
 // speed after many in one bar, the trend beside it. A program with a source, a trend or details opens to show them.
 //
 // A program is { name, note, href, source, details, tests, lanes }. `lanes` are the ways to run it (benchmark-programs.js);
-// `details()` and `tests` are nodes: what an open program shows first, and what stands in the column with its tests.
+// `details()` and `tests` are nodes: what an open program shows first, and what stands in the column with its tests. A lane
+// can have `tests` of its own instead.
 import { BAR_STYLE, element, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
 import { SETUP_STYLE } from "./benchmark-setup.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
@@ -86,10 +87,13 @@ function nameCell(program) {
   return cell;
 }
 
-function testsCell({ tests, lanes }) {
-  const cell = element("td", "tests", tests);
-  cell.rowSpan = lanes.length;
-  return cell;
+/** The cells with tests in the row of a lane: its own, or in the first row those of the program. */
+function testsCells(program, lane) {
+  if (lane.tests) return [element("td", "tests of-build", lane.tests)];
+  if (lane !== program.lanes[0]) return [];
+  const cell = element("td", "tests", program.tests);
+  cell.rowSpan = program.lanes.length;
+  return [cell];
 }
 
 function laneCells(lane, columns, range) {
@@ -101,9 +105,15 @@ function laneCells(lane, columns, range) {
 
 function programBody(program, columns, { showTests, range }) {
   const rows = program.lanes.map((lane) =>
-    element("tr", "", element("td", "build", lane.build), ...laneCells(lane, columns, range)),
+    element(
+      "tr",
+      "",
+      ...(showTests ? testsCells(program, lane) : []),
+      element("td", "build", lane.build),
+      ...laneCells(lane, columns, range),
+    ),
   );
-  rows[0].prepend(nameCell(program), ...(showTests ? [testsCell(program)] : []));
+  rows[0].prepend(nameCell(program));
   const body = element("tbody", "", ...rows);
   const button = body.querySelector("button");
   button?.addEventListener("click", () => {

@@ -3,7 +3,7 @@ id: 3796
 title: "Receiver-correct stable named FunctionDeclaration.call"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-30
 updated: 2026-12-25
 priority: high

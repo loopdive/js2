@@ -2,7 +2,7 @@
 id: 4411
 title: "TsFacade: one frontend interface over TS5 and TS7, so the implementation can be swapped underneath"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-14
 updated: 2026-08-14
 priority: high

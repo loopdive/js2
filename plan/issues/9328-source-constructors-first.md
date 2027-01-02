@@ -2,7 +2,7 @@
 id: 9328
 title: "Prepared path: new of a value tries the program's own functions last"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

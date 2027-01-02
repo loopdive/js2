@@ -3,7 +3,7 @@ id: 10388
 title: "Reduce compiler work in the PostCSS standalone benchmark"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

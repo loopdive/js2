@@ -3,7 +3,7 @@ id: 9837
 title: "The second try of a slow test262 file gets the time of the first"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

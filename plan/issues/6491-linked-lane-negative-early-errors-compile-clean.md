@@ -2,7 +2,7 @@
 id: 6491
 title: "Linked lane: 36 negative early-error rows compile with no diagnostic (honest lane reports the SyntaxError)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-16
 updated: 2026-12-25
 priority: medium

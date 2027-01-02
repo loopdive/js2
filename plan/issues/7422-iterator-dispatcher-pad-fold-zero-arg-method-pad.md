@@ -2,7 +2,7 @@
 id: 7422
 title: "Fold the iterator dispatcher's padMissingArg into zero-arg-method-pad.ts absentArgInstrs (also fixes a trapping `ref` pad and an invalid anyref pad)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-19
 priority: medium

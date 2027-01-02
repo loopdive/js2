@@ -2,7 +2,7 @@
 id: 3115
 title: "Refresh workflow stale-checkout guard: recompute source-derived baselines after re-anchor"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-09
 updated: 2026-07-09
 priority: high

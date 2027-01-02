@@ -3,7 +3,7 @@ id: 6947
 title: "An inline `function(){…}` argument to a method call on an `any` receiver is host-wrapped (`__make_callback_ctor`), and the callee's `f(x)` traps `dereferencing a null pointer` instead of taking the host-callable arm (Octane splay `traverse_`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-12-25
 priority: low

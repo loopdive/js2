@@ -12,7 +12,7 @@ task_type: performance
 area: runtime
 language_feature: function-apply
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #10021 — Copy the elements of an array into an argument list at once

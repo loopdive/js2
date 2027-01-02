@@ -17,13 +17,12 @@ export const withNavigatorAsNeeded = <Import extends NodeImport>(
   imports: readonly Import[],
   texts: readonly string[],
 ): readonly Import[] => {
-  const names = (member: RegExp) => texts.some((text) => member.test(text));
   return globalsAsNeeded(
     imports,
     NAVIGATOR,
     (globals) =>
-      !names(WEBGPU) &&
+      !texts.some((text) => WEBGPU.test(text)) &&
       (globals.some((taking) => needsClass(taking, CLASSES)) ||
-        needsObject("navigator", MEMBERS, globals, false, () => names(MEMBER_READ))),
+        needsObject("navigator", MEMBERS, globals, false, texts, MEMBER_READ)),
   );
 };

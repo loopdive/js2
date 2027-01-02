@@ -3,7 +3,7 @@ id: 6999
 title: "standalone: relational `<,<=,>,>=` on `any`/`unknown`/`string|number` string operands compares numerically (NaN → false) — the #2059 string-aware any-arm is gated on `anyValueTypeIdx < 0`, which is never true in standalone, so `"b" > "a"` is false and `any[].sort((x,y)=>x<y?-1:1)` leaves strings unsorted; the IR lane (`__ir_dyn_lt`) is correct"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

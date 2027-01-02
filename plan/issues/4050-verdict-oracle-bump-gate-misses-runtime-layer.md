@@ -2,7 +2,7 @@
 id: 4050
 title: "`check-verdict-oracle-bump.mjs` watches 5 files and misses `src/runtime.ts` / `src/runtime/**` — a runtime change can flip ~1,000 verdicts with no bump demanded"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

@@ -2,7 +2,7 @@
 id: 4522
 title: "Inventory and retirement plan for IR/direct env kill-switches"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-12-25
 priority: medium

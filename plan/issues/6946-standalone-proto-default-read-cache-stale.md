@@ -3,7 +3,7 @@ id: 6946
 title: "standalone: reading an inherited default (`T.prototype.v = null`) before the instance writes `this.v` leaves later reads stuck on the prototype value — per-key lookup cache is not shadowed by the own write (Octane splay `root_`)"
 status: done
 completed: 2026-10-10
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-10-12
 priority: high

@@ -2,7 +2,7 @@
 id: 8465
 title: "auto-enqueue sees only the newest 100 open PRs, so older ones never enter the merge queue"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

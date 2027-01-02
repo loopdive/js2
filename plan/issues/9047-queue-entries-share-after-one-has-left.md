@@ -2,7 +2,7 @@
 id: 9047
 title: "Queue entries share one test262 run also after an entry has left"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -6,7 +6,7 @@ completed: 2026-12-25
 updated: 2026-12-25
 model: fable
 fable_role: spec
-sprint: current
+sprint: 79
 created: 2026-07-05
 priority: high
 feasibility: hard

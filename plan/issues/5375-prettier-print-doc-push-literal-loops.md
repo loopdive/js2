@@ -2,7 +2,7 @@
 id: 5375
 title: "prettier `printDocToString` never terminates on an array doc: the `DOC_TYPE_ARRAY` arm's `commands.push({ indent, mode, doc: doc[index] })` loops when the object literal is inline in the push argument"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

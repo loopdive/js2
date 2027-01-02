@@ -2,7 +2,7 @@
 id: 4410
 title: "TypeScript is not ground truth: 366 oracle queries where the checker is weaker or plainly wrong"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-14
 updated: 2026-08-14
 priority: high

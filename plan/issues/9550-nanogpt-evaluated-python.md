@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9491, 9497, 9520, 9535]
 import-cycles-allow:
   - frontend->ir: 53 # 2026-12-25 (#9550): Python (45) and C (42, both with the 35 of main) in one program; nothing in src/ir imports a frontend

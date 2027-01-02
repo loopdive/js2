@@ -3,7 +3,7 @@ id: 9514
 title: "A module that exports an object or a function goes through every back-end step"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

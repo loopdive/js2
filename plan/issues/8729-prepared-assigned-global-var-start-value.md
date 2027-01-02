@@ -2,7 +2,7 @@
 id: 8729
 title: 'Prepared: `var parseInt; parseInt("7"); parseInt = f;` reads undefined before the assignment'
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

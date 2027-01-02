@@ -2,7 +2,7 @@
 id: 10054
 title: "Prepared path: two small integers are added, subtracted and compared as integers, and Numbers are stored faster"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

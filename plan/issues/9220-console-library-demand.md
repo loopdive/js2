@@ -2,7 +2,7 @@
 id: 9220
 title: "Printing a value of unknown type compiles the whole object printer"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

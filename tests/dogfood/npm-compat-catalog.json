@@ -76,6 +76,9 @@
     "entryModule": "package/lib/api.js",
     "shape": "cjs-project",
     "issue": 4299,
+    "timeoutMs": 5400000,
+    "tightHeap": true,
+    "prefer": "quick-build",
     "upstreamSuite": {
       "repo": "https://github.com/jsdom/jsdom.git",
       "tag": "v30.0.1",

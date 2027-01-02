@@ -2,7 +2,7 @@
 id: 6669
 title: "linked graphs: a module-level variable resolved to ANOTHER module's same-named top-level function (styled-components `oe` vs stylis `oe` — wasm-opt \"call param types must match\")"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 completed: 2026-09-24
 priority: high

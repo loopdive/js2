@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9351, 10057, 10768]
 # The merge puts back the root certificates that main had lost: three lines of the generated file.
 loc-budget-allow:

@@ -2,7 +2,7 @@
 id: 7634
 title: "Runtime-link probe: the stub parser's function ASTs lack the body span #7441 checks"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-28
 updated: 2026-11-28
 priority: medium

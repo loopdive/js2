@@ -2,7 +2,7 @@
 id: 9633
 title: "The packages on the website are loaded in a way that keeps the browser from storing their machine code"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

@@ -2,7 +2,7 @@
 id: 7370
 title: "`x?.toFixed()` on a `number | undefined` receiver returns `undefined` even for a defined `x`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

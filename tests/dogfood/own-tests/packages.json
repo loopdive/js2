@@ -1,0 +1,282 @@
+{
+  "ansi-regex": {
+    "repo": "https://github.com/chalk/ansi-regex.git",
+    "tag": "v6.6.0",
+    "commit": "7e21a3e137887b61c7f4148992c220548577ba3a",
+    "tests": "^test\\.js$"
+  },
+  "ansi-styles": {
+    "repo": "https://github.com/chalk/ansi-styles.git",
+    "tag": "v7.0.0",
+    "commit": "c1c3dd4e017a2938807aaff0d361f46d086aeab7",
+    "tests": "^test/.*\\.js$"
+  },
+  "balanced-match": {
+    "repo": "https://github.com/juliangruber/balanced-match.git",
+    "tag": "v5.0.2",
+    "commit": "b3ca96de4ab538c94a086c37daa1bfeab3d5d450",
+    "tests": "^test/test\\.ts$"
+  },
+  "brace-expansion": {
+    "repo": "https://github.com/juliangruber/brace-expansion.git",
+    "tag": "v5.1.6",
+    "commit": "40cafd25f50fadaeaa32350692b69fc2bebb521b",
+    "tests": "^test/index\\.js$"
+  },
+  "chalk": {
+    "repo": "https://github.com/chalk/chalk.git",
+    "tag": "v6.0.1",
+    "commit": "47fc05abd46171b235e24174cd2dba83d25bf037",
+    "tests": "^test/[^_/][^/]*\\.js$"
+  },
+  "color-convert": {
+    "repo": "https://github.com/Qix-/color-convert.git",
+    "tag": "3.1.3",
+    "commit": "5c106a633b5cd2de554d9c287ad31f9eeca7a271",
+    "tests": "^test/basic\\.js$",
+    "framework": "script"
+  },
+  "commander": {
+    "repo": "https://github.com/tj/commander.js.git",
+    "tag": "v15.1.0",
+    "commit": "a5a7dc084d4d2b7932e85ca049c5204e50a2c721",
+    "tests": "^tests/.*\\.test\\.js$"
+  },
+  "content-type": {
+    "repo": "https://github.com/jshttp/content-type.git",
+    "tag": "v3.1.1",
+    "commit": "d005d8bfd9846bb9eb73a9aad0944536e1a5cf39",
+    "tests": "^src/.*\\.spec\\.ts$"
+  },
+  "debug": {
+    "repo": "https://github.com/debug-js/debug.git",
+    "tag": "4.4.3",
+    "commit": "6b2c5fbdb7d414483d9e306ef234acb4cd7ea67c",
+    "tests": "^test(\\.node)?\\.js$",
+    "framework": "mocha"
+  },
+  "emoji-regex": {
+    "repo": "https://github.com/mathiasbynens/emoji-regex.git",
+    "tag": "v11.0.0",
+    "commit": "28a10d9e23663582faed522853d2ddae38868ca9",
+    "tests": "^test/tests\\.mjs$"
+  },
+  "entities": {
+    "repo": "https://github.com/fb55/entities.git",
+    "tag": "v9.0.0",
+    "commit": "a007e7256d47924f43389e3eaf66d2825f6773ef",
+    "tests": "^src/.*\\.spec\\.ts$"
+  },
+  "escape-string-regexp": {
+    "repo": "https://github.com/sindresorhus/escape-string-regexp.git",
+    "tag": "v5.0.0",
+    "commit": "ba9a4473850cb367936417e97f1f2191b7cc67dd",
+    "tests": "^test\\.js$"
+  },
+  "eslint-visitor-keys": {
+    "repo": "https://github.com/eslint/js.git",
+    "tag": "eslint-visitor-keys-v5.0.1",
+    "commit": "a52a694e064952bd55cf6050049062464a0c1304",
+    "tests": "^packages/eslint-visitor-keys/tests/lib/.*\\.js$",
+    "framework": "mocha",
+    "directory": "packages/eslint-visitor-keys"
+  },
+  "find-up": {
+    "repo": "https://github.com/sindresorhus/find-up.git",
+    "tag": "v8.0.0",
+    "commit": "5a009c227a484e503b78566412b1c0fd3dab3c27",
+    "tests": "^test/find(up|down)\\.js$"
+  },
+  "glob": {
+    "repo": "https://github.com/isaacs/node-glob.git",
+    "tag": "v15.0.17",
+    "commit": "b4b017d9ed67a61884794fe45606bc123ccb927d",
+    "tests": "^test/(?!00)[^/]+\\.ts$"
+  },
+  "glob-parent": {
+    "repo": "https://github.com/gulpjs/glob-parent.git",
+    "tag": "v7.0.0",
+    "commit": "14213ad96719c9035b94613709dea4f1687933a4",
+    "tests": "^test/.*\\.js$"
+  },
+  "iconv-lite": {
+    "repo": "https://github.com/pillarjs/iconv-lite.git",
+    "tag": "v0.7.3",
+    "commit": "43694e28291d3b0cb3a452c77be40c4fd3a4bd85",
+    "tests": "^test/[^/]+-test\\.js$",
+    "framework": "mocha"
+  },
+  "ignore": {
+    "repo": "https://github.com/kaelzhang/node-ignore.git",
+    "tag": "7.0.18",
+    "commit": "db809fd69670f3d34a9f62b09b24e64acd62c2c8",
+    "tests": "^test/[^/]+\\.test\\.js$",
+    "deferred": {
+      "test/git-check-ignore.test.js": "runs git"
+    }
+  },
+  "isexe": {
+    "repo": "https://github.com/isaacs/isexe.git",
+    "tag": "v4.0.0",
+    "commit": "2e7df7dabc4f68e88cf6b32b9029225ba52c6b0c",
+    "tests": "^test/[^/]+\\.ts$"
+  },
+  "json-schema-traverse": {
+    "repo": "https://github.com/epoberezkin/json-schema-traverse.git",
+    "tag": "v1.0.0",
+    "commit": "6b45983cd76270042cc79527da5c8972f13599ec",
+    "tests": "^spec/.*\\.spec\\.js$",
+    "framework": "mocha"
+  },
+  "lru-cache": {
+    "repo": "https://github.com/isaacs/node-lru-cache.git",
+    "tag": "v11.6.8",
+    "commit": "0bfa1566b2b6720b7e02049f1a8d7b56de849725",
+    "tests": "^test/[^/]+\\.test\\.m?[jt]s$"
+  },
+  "magic-string": {
+    "repo": "https://github.com/made-in-common/magic-string.git",
+    "tag": "v1.5.3",
+    "commit": "ba8d7fea28252cd9f02b65818a3707ea04871390",
+    "tests": "^(src|tests)/.*\\.test\\.ts$"
+  },
+  "mime-db": {
+    "repo": "https://github.com/jshttp/mime-db.git",
+    "tag": "v1.54.0",
+    "commit": "5207a32f76e77ed2f63421641449f8addeacb0a5",
+    "tests": "^test/index\\.js$",
+    "framework": "mocha"
+  },
+  "mime-types": {
+    "repo": "https://github.com/jshttp/mime-types.git",
+    "tag": "v3.0.2",
+    "commit": "29a0302d799933a45384892df0722f3c5bb1b033",
+    "tests": "^test/test\\.js$",
+    "framework": "mocha"
+  },
+  "minimatch": {
+    "repo": "https://github.com/isaacs/minimatch.git",
+    "tag": "v11.0.28",
+    "commit": "750187f380ebb528e038ad65f421447faf9c42ac",
+    "tests": "^test/(?!patterns)[^/]+\\.[jt]s$"
+  },
+  "ms": {
+    "repo": "https://github.com/vercel/ms.git",
+    "tag": "2.1.3",
+    "commit": "1c6264b795492e8fdecbc82cb8802fcfbfc08d26",
+    "tests": "^tests\\.js$",
+    "framework": "mocha"
+  },
+  "nanoid": {
+    "repo": "https://github.com/ai/nanoid.git",
+    "tag": "6.0.2",
+    "commit": "3167e108865702c0539d8e552365ed840ac9d8d9",
+    "tests": "^test/[^/]+\\.test\\.js$"
+  },
+  "p-limit": {
+    "repo": "https://github.com/sindresorhus/p-limit.git",
+    "tag": "v7.3.3",
+    "commit": "4d4ec71803d8736567249c3dde06ea82795ae7c7",
+    "tests": "^test\\.js$"
+  },
+  "path-key": {
+    "repo": "https://github.com/sindresorhus/path-key.git",
+    "tag": "v4.0.0",
+    "commit": "d5ad08865acad539d2d64655f14987a7ad764451",
+    "tests": "^test\\.js$"
+  },
+  "picomatch": {
+    "repo": "https://github.com/micromatch/picomatch.git",
+    "tag": "4.0.7",
+    "commit": "6bb40679c218cefba5d4e9662408c5fdf699a8bb",
+    "tests": "^test/[^/]+\\.js$",
+    "framework": "mocha"
+  },
+  "postcss": {
+    "repo": "https://github.com/postcss/postcss.git",
+    "tag": "8.5.35",
+    "commit": "7c6320aa2e0b538be78d7a10e1c0668d167df1b8",
+    "tests": "^test/.*\\.test\\.ts$"
+  },
+  "readable-stream": {
+    "repo": "https://github.com/nodejs/readable-stream.git",
+    "tag": "v4.8.0",
+    "commit": "ffeeda66ce1c154ab43ada0f74e7110896a5d9dc",
+    "tests": "^test/ours/test-.*\\.js$"
+  },
+  "safe-buffer": {
+    "repo": "https://github.com/feross/safe-buffer.git",
+    "tag": "v5.2.1",
+    "commit": "e4d9032c56faa8a024dce8b501b4e31d5c2ab300",
+    "tests": "^test/.*\\.js$"
+  },
+  "semver": {
+    "repo": "https://github.com/npm/node-semver.git",
+    "tag": "v7.8.6",
+    "commit": "b37b033b585ad5e575afeccadb426ea41bc6cea4",
+    "tests": "^test/(?!fixtures/).*\\.js$"
+  },
+  "signal-exit": {
+    "repo": "https://github.com/tapjs/signal-exit.git",
+    "tag": "v4.1.0",
+    "commit": "458776d9cf8be89712aa1f7b45bb2163ce15ef4a",
+    "tests": "^test/[^/]+\\.[jt]s$"
+  },
+  "source-map": {
+    "repo": "https://github.com/mozilla/source-map.git",
+    "tag": "v0.8.0",
+    "commit": "ac0a1a6342dd0e50b407b1997b32784a3fbe8a67",
+    "tests": "^test/test-.*\\.js$",
+    "framework": "exports",
+    "deferred": {
+      "test/test-spec-tests.js": "reads a Git submodule"
+    }
+  },
+  "string-width": {
+    "repo": "https://github.com/sindresorhus/string-width.git",
+    "tag": "v9.0.0",
+    "commit": "3082bffe020ae22b11b7288bb831a9cf0fd82d69",
+    "tests": "^test\\.js$"
+  },
+  "strip-ansi": {
+    "repo": "https://github.com/chalk/strip-ansi.git",
+    "tag": "v8.0.0",
+    "commit": "a27c6e05e06318f47c5b2635597355d7b44d3361",
+    "tests": "^test\\.js$"
+  },
+  "supports-color": {
+    "repo": "https://github.com/chalk/supports-color.git",
+    "tag": "v11.0.0",
+    "commit": "e2a4cd3c44eb384b075161ef32859cd29ce1aa7f",
+    "tests": "^test\\.js$"
+  },
+  "tslib": {
+    "repo": "https://github.com/Microsoft/tslib.git",
+    "tag": "v2.9.1",
+    "commit": "f16778939f07f107f3caa52db371f0a853a96708",
+    "tests": "^test/node/.*\\.test\\.js$"
+  },
+  "which": {
+    "repo": "https://github.com/npm/node-which.git",
+    "tag": "v7.0.0",
+    "commit": "297db11d58eebe01551ae0875a127a89ee63d2cb",
+    "tests": "^test/.*\\.js$"
+  },
+  "wrap-ansi": {
+    "repo": "https://github.com/chalk/wrap-ansi.git",
+    "tag": "v11.0.0",
+    "commit": "07b67b39728c45ed2438a297ba010009ae87106a",
+    "tests": "^test\\.js$"
+  },
+  "ws": {
+    "repo": "https://github.com/websockets/ws.git",
+    "tag": "8.23.4",
+    "commit": "ad13b491cb21315e96a720087003322b59da0ccd",
+    "tests": "^test/[^/]+\\.test\\.js$",
+    "framework": "mocha",
+    "deferred": {
+      "test/websocket-server.test.js": "opens network connections and does not end",
+      "test/websocket.test.js": "opens network connections and does not end"
+    }
+  }
+}

@@ -10,10 +10,6 @@ export const VALUE_OF = "Object.prototype.valueOf";
 /** The conversion methods that do not look into the object they get. */
 const BUILT_IN: ReadonlySet<unknown> = new Set([VALUE_OF, "Object.prototype.toString"]);
 
-/** Whether neither the instance nor a prototype can have a `Symbol.toPrimitive`. */
-export const hasNoSymbol = (instance: AbstractObject): boolean =>
-  [...instance.chain()].every((above) => above.namesBesideElements()?.includes(SYMBOL) === false);
-
 /**
  * (#10199) Whether a conversion finds its methods from the prototype on (`program/sealed-method-holder.ts`): the
  * instance has none of its own, no getter runs, which would get the prototype as `this`, and no built-in one reads the
@@ -24,11 +20,14 @@ export function convertsByPrototype(instance: AbstractObject, { flow }: KnownTyp
   const isInherited = (name: string): boolean => {
     if (instance.runsCode(name)) return false;
     const { types, open } = flow.read(only(instance), name, instance.origin.at as ts.Node);
-    const isKnown = [...types].every(
-      (type) => typeof type === "string" || !type.isBuiltIn || BUILT_IN.has(type.origin.at),
+    // (#10886) A text under a symbol can be a `Symbol.toStringTag`, which the built-in `toString` reads.
+    const isKnown = [...types].every((type) =>
+      typeof type === "string"
+        ? name !== SYMBOL || type === "undefined"
+        : !type.isBuiltIn || BUILT_IN.has(type.origin.at),
     );
     const isOnlyAbove = own?.includes(name) === false && !isBesideFields(instance, name);
     return isKnown && !open && isOnlyAbove;
   };
-  return hasNoSymbol(instance) && ["toString", "valueOf"].every(isInherited);
+  return ["toString", "valueOf", SYMBOL].every(isInherited);
 }

@@ -2,7 +2,7 @@
 id: 9498
 title: "A priority label that keeps conflicting PRs out of the queue, and the queue's checks before queueing"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

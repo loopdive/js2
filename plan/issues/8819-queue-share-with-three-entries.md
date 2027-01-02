@@ -2,7 +2,7 @@
 id: 8819
 title: "Two queue entries can share a test262 run when the queue builds three"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

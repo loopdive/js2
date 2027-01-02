@@ -2,7 +2,7 @@
 id: 9987
 title: "Calls of a function that is declared inside another function pass numbers as values of any type"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

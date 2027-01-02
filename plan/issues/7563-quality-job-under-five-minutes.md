@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: ci
 area: ci
 goal: ci-hardening
-sprint: current
+sprint: 79
 horizon: s
 related: [7558, 7556, 7551]
 ---

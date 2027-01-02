@@ -14,7 +14,7 @@ task_type: bug
 area: ir
 language_feature: operators
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 8802
 related: [4503, 8941, 8970]
 ---

@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8194, 8863, 9133, 9569, 9900]
 assignee: "ttraenkler/npm-speed"
 ---

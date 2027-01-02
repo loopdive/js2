@@ -10,7 +10,7 @@ reasoning_effort: medium
 task_type: refactor
 area: codegen
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [7862, 6651, 1225]
 ---
 

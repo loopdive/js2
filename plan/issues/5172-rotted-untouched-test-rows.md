@@ -2,7 +2,7 @@
 id: 5172
 title: "Four rotted test rows fail on current main but never run in CI (fix-on-touch ratchet blind spot): #3529 dataflow unary `!` ×2, #3529 externref console identity, #3522 standalone console parity"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: medium

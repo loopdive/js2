@@ -14,7 +14,7 @@ task_type: feature
 area: ir
 language_feature: classes
 goal: standalone-mode
-sprint: current
+sprint: 79
 parent: 6651
 related: [8167, 8901, 9020]
 ---

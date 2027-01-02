@@ -2,7 +2,7 @@
 id: 4197
 title: "runtime-eval consumer mode: a function DECLARATION used as a descriptor get/set is a broken callable — accessor reads answer null/0 on EVERY carrier; caps ~119 propertyHelper accessor files (standalone)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-07
 updated: 2026-08-07
 priority: high

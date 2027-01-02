@@ -3,7 +3,7 @@ id: 10512
 title: Keep proofs through known calls and confine uncertainty to reachable values
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-30
 assignee: ttraenkler/codex

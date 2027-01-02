@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: date
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7909, 8062, 7350, 8138]
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-source-objects.ts

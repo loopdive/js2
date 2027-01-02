@@ -2,7 +2,7 @@
 id: 3578
 title: "Relocate ref→f64 ToPrimitive dispatch into coercion-engine.ts (lazy-registry) + Stage C #2108 seal"
 status: ready
-sprint: current
+sprint: Backlog
 model: opus
 created: 2026-07-24
 priority: medium

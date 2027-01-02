@@ -3,7 +3,7 @@ id: 6610
 title: "standalone: `x.toPrecision(p)` on a number PRIMITIVE through an `any` receiver throws `called value is not a function` — `__extern_method_call` has no number-primitive arm"
 status: done
 completed: 2026-09-14
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

@@ -2,7 +2,7 @@
 id: 7369
 title: "Prepared IR path: a native RegExp provider (pure VM bodies, then create / test / exec)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-12-25
 priority: high

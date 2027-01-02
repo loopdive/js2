@@ -2,7 +2,7 @@
 id: 4447
 title: "standalone: for-of destructuring residual (~200 non-generator tests) — iterator close/abrupt-completion + trailing-iterator state + nested patterns"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-08-25
 completed: 2026-08-25

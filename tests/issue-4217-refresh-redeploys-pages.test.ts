@@ -70,22 +70,30 @@ describe("#4217 — the site serves the artifact the refresh publishes", () => {
     expect(verify).toContain("steps.upload.outputs.artifact_id");
     expect(deployPages.indexOf(verify)).toBeGreaterThan(deployPages.indexOf("uses: actions/upload-pages-artifact@"));
     expect(deployPages.indexOf(verify)).toBeLessThan(deployPages.indexOf("uses: actions/deploy-pages@"));
+    // ANSWERS says for each read whether the server lists the artifact; the last one repeats.
     const script = `
-      sleep() { delay=$1; }
+      sleep() { reads=$((\${reads:-0} + 1)); }
       gh() {
         [ "$2" = "repos/o/r/actions/runs/42/artifacts?name=github-pages" ] || exit 2
-        if [ "$delay" = 1 ]; then return 0; fi
-        echo 123
+        local at=$((reads < \${#ANSWERS} ? reads : \${#ANSWERS}))
+        [ "\${ANSWERS:at-1:1}" = n ] || echo 123
       }
+      trap 'echo "$reads"' EXIT
       ${workflowStepScript(verify)}
     `;
-    const run = (id: string) =>
-      spawnSync("bash", ["-e", "-c", script], {
-        env: { GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "42", ARTIFACT_ID: id },
-      }).status;
-    expect(run("123")).toBe(0);
-    expect(run("456")).toBe(1);
-    expect(run("")).not.toBe(0);
+    const run = (id: string, answers: string) => {
+      const { status, stdout } = spawnSync("bash", ["-e", "-c", script], {
+        env: { GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "42", ARTIFACT_ID: id, ANSWERS: answers },
+        encoding: "utf-8",
+      });
+      return { status, reads: Number(stdout.trim().split("\n").at(-1)) };
+    };
+    expect(run("123", "ny")).toEqual({ status: 0, reads: 6 });
+    // (#11054) One server lists it and the next one does not: the count starts again.
+    expect(run("123", "yyyyny")).toEqual({ status: 0, reads: 10 });
+    expect(run("123", "n").status).toBe(1);
+    expect(run("456", "y").status).toBe(1);
+    expect(run("", "n").status).not.toBe(0);
   });
 
   it("does not dispatch deploy-pages from the refresh run itself", () => {

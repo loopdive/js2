@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: performance
 goal: ir-full-coverage
 related: [3673, 7754]
-sprint: current
+sprint: 79
 loc-budget-allow:
   - src/ir/from-ast.ts
 ---

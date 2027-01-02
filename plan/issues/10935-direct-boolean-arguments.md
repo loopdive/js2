@@ -3,7 +3,7 @@ id: 10935
 title: Pass known Boolean arguments directly to predicate parameters
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

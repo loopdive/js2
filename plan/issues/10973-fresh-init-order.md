@@ -3,7 +3,7 @@ id: 10973
 title: Keep throwing preparations and allocating calls after earlier property writes
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

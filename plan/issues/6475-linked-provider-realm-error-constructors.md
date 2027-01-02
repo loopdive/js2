@@ -2,7 +2,7 @@
 id: 6475
 title: "Linked provider rebuilds its own env, so it resolves different error constructors than the consumer's realm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-14
 updated: 2026-09-15
 completed: 2026-09-15

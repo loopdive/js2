@@ -2,7 +2,7 @@
 id: 8938
 title: "IR: the Atomics functions on BigInt arrays"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -2,7 +2,7 @@
 id: 3756
 title: "Compiled acorn's parse() is ~400-500x slower than native at real-file scale — large constant-factor gap, likely method-dispatch overhead (NOT super-linear, see correction)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-28
 updated: 2026-07-28
 priority: high

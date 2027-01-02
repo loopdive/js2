@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: functions
 goal: performance
-sprint: current
+sprint: 79
 related: [7983, 7984, 8012, 8327, 8483, 8773, 8842]
 ---
 

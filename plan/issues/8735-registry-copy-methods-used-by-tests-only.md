@@ -2,7 +2,7 @@
 id: 8735
 title: "AllocSiteRegistry: four copying methods have no caller outside tests"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: low

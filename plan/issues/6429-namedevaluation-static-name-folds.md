@@ -3,7 +3,7 @@ id: 6429
 title: "`.name` on a statically known closure folds to the STORAGE key, not the declaration's name"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-12-25
 priority: medium

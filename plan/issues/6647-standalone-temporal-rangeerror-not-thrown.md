@@ -4,7 +4,7 @@ title: "standalone Temporal: the five `Expected a RangeError … no exception th
 status: done
 completed: 2026-09-20
 assignee: ttraenkler/sendev-s69
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

@@ -2,7 +2,7 @@
 id: 10424
 title: Reduce startup work for constant arrays in large standalone programs
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-29
 completed: 2026-12-29

@@ -3,7 +3,7 @@ id: 7528
 title: "Native core: `new Error(msg, { cause: obj }).cause === obj` is false"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

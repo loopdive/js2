@@ -2,7 +2,7 @@
 id: 4510
 title: "#4605 baseline traded a pre-claim rejection for 2 post-claim resolve-stage demotes — the drift #4462's design notes set out to avoid"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-21
 completed: 2026-08-21

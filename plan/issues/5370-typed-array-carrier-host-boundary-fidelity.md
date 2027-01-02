@@ -2,7 +2,7 @@
 id: 5370
 title: "Typed-array carriers are not faithful at the host boundary: `ArrayBuffer.isView()` answers false for a compiled carrier, a host-built typed array loses its brand crossing in, and `new Uint8Array(<host typed array>)` builds an EMPTY carrier"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

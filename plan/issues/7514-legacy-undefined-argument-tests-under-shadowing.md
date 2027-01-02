@@ -3,7 +3,7 @@ id: 7514
 title: "Legacy argument handling reads a shadowed `undefined` as the global (`x === undefined`, `g(undefined)`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: low

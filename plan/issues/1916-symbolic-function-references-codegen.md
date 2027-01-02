@@ -3,7 +3,7 @@ id: 1916
 title: "Symbolic function references in WasmGC codegen — retire the late-import index-shift machinery"
 status: ready
 pipeline_unblocked: 1927
-sprint: current
+sprint: Backlog
 model: fable
 created: 2026-06-10
 updated: 2026-07-02

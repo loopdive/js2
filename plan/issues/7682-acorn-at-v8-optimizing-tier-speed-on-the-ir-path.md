@@ -2,7 +2,7 @@
 id: 7682
 title: "umbrella: Acorn at V8 optimizing-tier speed on the IR path"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-02
 updated: 2026-12-02
 priority: critical

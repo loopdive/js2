@@ -10,7 +10,7 @@ reasoning_effort: low
 task_type: feature
 area: compiler, observability
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 horizon: s
 es_edition: n/a
 related: [1400, 3339, 3672, 3687]

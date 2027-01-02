@@ -2,7 +2,7 @@
 id: 5356
 title: "A hoisted inner function that mutates an outer `let` gets its ref cell minted at the first CALL site — a conditional call leaves every later read null"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

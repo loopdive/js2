@@ -3,7 +3,7 @@ id: 10243
 title: "A key that a variable or a parameter hands on doesn't bring in the methods of all built-ins"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

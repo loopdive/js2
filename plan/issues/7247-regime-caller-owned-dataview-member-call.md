@@ -12,7 +12,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: DataView
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 5385
 related: [4397, 6979, 7102]
 ---

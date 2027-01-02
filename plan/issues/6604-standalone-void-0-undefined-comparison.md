@@ -3,7 +3,7 @@ id: 6604
 title: "standalone: `void 0 === x` / `void 0 !== x` answers WRONG for an undefined `x` — the nullish-comparison arm recognises only the identifier `undefined`, so every minified `undefined` test is miscompiled"
 slug: 6604-standalone-void-0-undefined-comparison
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

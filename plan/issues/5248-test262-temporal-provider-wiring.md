@@ -3,7 +3,7 @@ id: 5248
 title: "Wire the test262 runner to the compiled Temporal provider (#4628 acceptance criterion 2)"
 status: done
 completed: 2026-08-31
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

@@ -2,7 +2,7 @@
 id: 9097
 title: "IR path: localeCompare, Object.constructor, {} + function, a comma's boolean, new of a bound built-in"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

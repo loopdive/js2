@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7487, 7980, 8292]
 loc-budget-allow:
   # The global object must expose the existing Function constructor by identity.

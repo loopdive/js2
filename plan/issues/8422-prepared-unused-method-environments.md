@@ -3,7 +3,7 @@ id: 8422
 title: "Omit unused closure arguments after a proven Prepared method guard"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

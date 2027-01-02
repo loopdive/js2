@@ -2,7 +2,7 @@
 id: 5382
 title: "Publish Temporal synthetic projects atomically and keep published source trees immutable"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-07
 updated: 2026-09-07
 priority: high

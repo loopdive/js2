@@ -17,7 +17,7 @@ import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
 import { withSameArguments } from "../passes/same-arguments.js";
-import { shareDirectEnvironments } from "../passes/direct-environments.js";
+import { settleEnvironments, shareDirectEnvironments } from "../passes/direct-environments.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
@@ -229,7 +229,7 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
   if (standalone)
-    replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate, derived.originOf));
+    replaceFunctions(functions, settleEnvironments(functions, allocations, passes.validate, derived.originOf));
 }
 
 /** Puts `next` into `functions` in the place of what it holds. */

@@ -2,7 +2,7 @@
 id: 7411
 title: "Legacy i32 locals: `x >>>= 0` on a negative value and `x++` at INT32_MAX give wrong results"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 completed: 2026-11-26

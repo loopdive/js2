@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
+import { madeOfTexts } from "../texts.js";
 import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
 import { From, join, type Known, WHOLE, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
-import { type Call, callAdded, first, type Row } from "./calls.js";
+import { type Call, callAdded, first, GETTER, type Row } from "./calls.js";
 
 /** What the method of a string gives, unless its argument finds a method of the file for it. */
 const unlessDelegated =
-  (row: (call: Call) => Known): Row =>
-  (call) => {
+  (row: (call: Call) => Known) =>
+  (call: Call): Known => {
     const { self, args } = call;
     const pattern = first(call);
     return join(
@@ -18,6 +19,18 @@ const unlessDelegated =
       callAdded(call, pattern, "exec", { listed: [STRING] }),
     );
   };
+
+/** The methods that make a text of nothing but texts, and always the same one. */
+const OF_TEXTS =
+  /^String\.prototype\.(concat|replace(All)?|to(LowerCase|String|UpperCase|WellFormed)|trim(End|Start)?|valueOf)$/;
+
+/** (#10885) What such a method gives for the few texts that it can get. */
+export function madeByMethod(path: string, { self, args, in: { machine } }: Call): Known | undefined {
+  const name = OF_TEXTS.exec(path)?.[1] as "concat" | undefined;
+  if (!name || args.more) return undefined;
+  const make = (text: string, ...others: string[]): Known => machine.leadingKeys.made(text[name](...others));
+  return madeOfTexts([self, ...args.listed], make);
+}
 
 const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
 
@@ -47,5 +60,10 @@ export const STRINGS: Record<string, Row> = {
     call.in.machine.convert(argumentsFrom(call.args, 1), "part of a text", call.at);
     return STRING;
   },
-  "RegExp.prototype.exec": matches,
+  "RegExp.prototype.exec": (call) => call.in.patterns.exec(call) ?? matches(call),
+  "RegExp.prototype.compile": ({ self, in: { patterns } }) => {
+    patterns.forget(self);
+    return self;
+  },
+  [`${GETTER}RegExp.prototype.source`]: ({ self, in: { patterns } }) => patterns.sourceOf(self),
 };

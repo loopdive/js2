@@ -2,7 +2,7 @@
 id: 7022
 title: "npm-compat: publish the #7013 standalone unit-lane numbers as `tests.standalone` per package (report + dashboard), without doubling the refresh job"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-16
 updated: 2026-10-16
 priority: medium

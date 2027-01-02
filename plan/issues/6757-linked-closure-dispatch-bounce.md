@@ -8,7 +8,7 @@ updated: 2026-09-29
 priority: high
 horizon: s
 goal: core-semantics
-sprint: current
+sprint: 79
 # (#6757) The fix lives in the new leaf src/runtime/linked-closure-dispatch.ts.
 # runtime.ts keeps only the call sites (+6 lines): the import, the configure
 # call, the `linkedPeer` bridge parameter, the two `isRepeat` checks in the

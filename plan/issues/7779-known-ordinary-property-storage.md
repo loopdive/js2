@@ -3,7 +3,7 @@ id: 7779
 title: "Read properties from known ordinary storage without reclassifying the receiver"
 status: done
 completed: 2026-12-04
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-04
 priority: high

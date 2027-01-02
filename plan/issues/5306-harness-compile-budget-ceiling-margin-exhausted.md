@@ -2,7 +2,7 @@
 id: 5306
 title: "check:harness-compile-budget sits 29 traversals under its ceiling on main (150,774 / 150,803) — the next harness-path PR trips a gate that measures drift since 2026-08-20, not its own change"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-04
 completed: 2026-09-04

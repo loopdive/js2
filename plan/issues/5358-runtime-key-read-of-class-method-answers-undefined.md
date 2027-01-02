@@ -2,7 +2,7 @@
 id: 5358
 title: "A runtime-key read of a class instance's prototype method answers `undefined` — bare `__extern_get`, nothing to delegate to (marked Hooks cluster B, 10 tests)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-06
 completed: 2026-09-06

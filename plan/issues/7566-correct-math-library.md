@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: implementation
 area: stdlib, ir, compiler
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 horizon: xl
 es_edition: ES5
 related: [7564, 7354]

@@ -2,7 +2,7 @@
 id: 9157
 title: "IR path: --target wasi, with main, both streams and node's exit status"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

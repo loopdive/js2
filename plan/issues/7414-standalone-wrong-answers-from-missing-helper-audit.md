@@ -2,7 +2,7 @@
 id: 7414
 title: "Tracking: 16 wrong answers (most also on gc) found during the missing-helper audit (one row per bug)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-19
 priority: high

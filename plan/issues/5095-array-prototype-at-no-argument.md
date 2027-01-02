@@ -3,7 +3,7 @@ id: 5095
 title: "Array.prototype.at() with NO argument returns the index, not the element (native vec lowering only)"
 status: done
 completed: 2026-08-28
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-08-28
 # +4 lines in src/codegen/array-methods.ts (2026-08-28). The fix itself is a

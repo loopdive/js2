@@ -2,7 +2,7 @@
 id: 6420
 title: "Standalone IsCallable conflates class values with `typeof \"function\"` after #5383's class-value tag repair"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 priority: high

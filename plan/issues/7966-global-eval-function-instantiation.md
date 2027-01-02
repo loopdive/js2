@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 related: [7354, 7363]
-sprint: current
+sprint: 79
 ---
 
 # Instantiate global eval functions before executing the eval body

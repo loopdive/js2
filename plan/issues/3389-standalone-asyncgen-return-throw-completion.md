@@ -2,7 +2,7 @@
 id: 3389
 title: "standalone: `return` completion in driven async-gen bodies (settleReturn terminator) + AsyncGeneratorPrototype.return/.throw residual (~300 rows)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-17
 updated: 2026-07-17
 priority: medium

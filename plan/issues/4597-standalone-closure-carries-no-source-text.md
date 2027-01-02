@@ -2,7 +2,7 @@
 id: 4597
 title: "STANDALONE representation limit: a closure struct carries no source-text pointer, so STATIC `fn.toString()` resolves real text while every DYNAMIC path emits the [native code] placeholder — the two can disagree in one expression"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-21
 updated: 2026-08-21
 priority: medium

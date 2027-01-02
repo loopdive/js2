@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: documentation
 area: website
 goal: developer-experience
-sprint: current
+sprint: 79
 horizon: s
 es_edition: n/a
 related: [8057, 8054, 8910]

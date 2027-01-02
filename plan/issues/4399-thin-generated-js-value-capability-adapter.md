@@ -11,7 +11,7 @@ task_type: refactor
 area: runtime, host-interop
 language_feature: wasm-js-interop
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 4395
 depends_on: [4397, 4398]
 required_by: [4401]

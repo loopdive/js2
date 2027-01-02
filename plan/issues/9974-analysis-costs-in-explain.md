@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: feature
 area: tooling
 goal: performance
-sprint: current
+sprint: 79
 related: [9864, 9782, 9445]
 ---
 

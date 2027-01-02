@@ -11,7 +11,7 @@ feasibility: easy
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7671, 8376, 8600, 8867]
 assignee: "ttraenkler/claude-es2015-w16"
 ---

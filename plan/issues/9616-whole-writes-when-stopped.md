@@ -12,7 +12,7 @@ task_type: bug
 area: runtime
 language_feature: map-set
 goal: standalone-mode
-sprint: current
+sprint: 79
 related: [9449, 9486, 9553]
 ---
 

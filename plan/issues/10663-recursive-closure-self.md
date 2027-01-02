@@ -3,7 +3,7 @@ id: 10663
 title: Reuse the current closure for an immutable recursive binding
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 assignee: ttraenkler/codex

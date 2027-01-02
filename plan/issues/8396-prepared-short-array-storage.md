@@ -3,7 +3,7 @@ id: 8396
 title: "Keep short standalone arrays inline until a dictionary is required"
 status: wont-fix
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

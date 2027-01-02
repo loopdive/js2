@@ -2,7 +2,7 @@
 id: 10052
 title: "IR: an index out of a bitwise operator surely finds an element"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: global-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7609, 8004, 8045, 8143, 8414, 8547, 8718]
 assignee: "ttraenkler/gdyn"
 # 2026-12-22 (#8551): +3 lines: the second selector of the global object and its name, at the end of the one list that

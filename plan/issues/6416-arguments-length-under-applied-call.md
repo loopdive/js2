@@ -3,7 +3,7 @@ id: 6416
 title: "`arguments.length` inside an under-applied `.call`/`.apply` target reports the FORMAL count, not the supplied one"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-12-25
 priority: medium

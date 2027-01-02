@@ -11,7 +11,7 @@ task_type: refactor
 area: ir, codegen, async, runtime
 language_feature: async-functions, Promise, Promise.all, setTimeout
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 3527
 depends_on: [4573]
 assignee: ttraenkler/codex

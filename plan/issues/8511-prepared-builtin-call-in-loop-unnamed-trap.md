@@ -13,7 +13,7 @@ task_type: bug
 area: ir
 language_feature: built-in-functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7564, 7566, 8482, 8501, 8543]
 ---
 

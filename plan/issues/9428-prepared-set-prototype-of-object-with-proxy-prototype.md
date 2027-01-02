@@ -2,7 +2,7 @@
 id: 9428
 title: "Prepared: changing the prototype of an object created with a proxy as its prototype stops"
 status: backlog
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: low

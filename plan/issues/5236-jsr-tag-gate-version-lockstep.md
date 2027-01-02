@@ -2,7 +2,7 @@
 id: 5236
 title: "JSR tag gate omits jsr.json version and can authorize a stale publish"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-31
 updated: 2026-08-31
 priority: high

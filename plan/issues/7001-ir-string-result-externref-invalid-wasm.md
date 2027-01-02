@@ -3,7 +3,7 @@ id: 7001
 title: "ir: a `string`-declared result fed by a dynamic/externref value is patched into the slot unchecked (from-ast `coerceReturnValue` and verify `returnTypeAssignable` both encode host-only string≡externref), so on every native-string lane the IR body returns externref into `(ref null $String)` and the module FAILS Wasm validation — a valid program that compiles with `experimentalIR: false`; the ABI-parity withdrawal cascade also misses callers whose call was inlined away"
 status: done
 completed: 2026-10-15
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-15
 priority: high

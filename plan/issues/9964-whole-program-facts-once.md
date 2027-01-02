@@ -2,7 +2,7 @@
 id: 9964
 title: "The support check finds all units in one pass, and freezing the program is quicker"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

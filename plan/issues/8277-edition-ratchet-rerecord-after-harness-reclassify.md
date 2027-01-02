@@ -12,7 +12,7 @@ task_type: infrastructure
 area: ci, test262
 language_feature: n/a
 goal: test-infrastructure
-sprint: current
+sprint: Backlog
 depends_on: [8270]
 related: [8270, 7551]
 ---

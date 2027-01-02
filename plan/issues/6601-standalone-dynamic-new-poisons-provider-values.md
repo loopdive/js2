@@ -4,7 +4,7 @@ title: "standalone: a provider CLASS OBJECT passes a bare `ref.test $__ta_ctor`,
 status: done
 completed: 2026-09-13
 assignee: ttraenkler/dev-5383-s14
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 parent: 5383

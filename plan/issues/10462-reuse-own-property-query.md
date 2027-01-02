@@ -2,7 +2,7 @@
 id: 10462
 title: Reuse the own-property guard's answer for computed keys
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-29
 completed: 2026-12-29

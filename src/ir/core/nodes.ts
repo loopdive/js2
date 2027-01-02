@@ -812,10 +812,8 @@ export interface IrInstrClosureNew extends IrInstrBase {
 }
 
 /**
- * Read a capture field from the implicit `__self` closure struct. Only
- * valid inside a lifted closure body whose IrFunction carries
- * `closureSubtype` metadata. `index` is the 0-based capture position
- * (post-funcref).
+ * Read a capture field from a closure struct. `index` is the 0-based
+ * capture position (post-funcref).
  *
  * Lowering emits:
  *   <self>
@@ -824,9 +822,11 @@ export interface IrInstrClosureNew extends IrInstrBase {
  */
 export interface IrInstrClosureCap extends IrInstrBase {
   readonly kind: "closure.cap";
-  /** SSA value of the closure-typed __self param (the lifted func's param 0). */
+  /** SSA value of the closure-typed __self param (the lifted func's param 0), or a closure of `environment`. */
   readonly self: IrValueId;
   readonly index: number;
+  /** (#10920) The layout of `self` if that is the environment of an outer function. */
+  readonly environment?: Pick<NonNullable<IrFunction["closureSubtype"]>, "signature" | "captureFieldTypes">;
 }
 
 /**

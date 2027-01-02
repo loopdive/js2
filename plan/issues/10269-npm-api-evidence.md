@@ -3,7 +3,7 @@ id: 10269
 title: Keep npm API comparisons when the performance checksum traps
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 priority: high
 horizon: s

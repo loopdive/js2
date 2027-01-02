@@ -12,7 +12,7 @@ reasoning_effort: medium
 task_type: perf
 area: test262-runner
 goal: test262-conformance
-sprint: current
+sprint: 79
 es_edition: n/a
 related: [3433, 3461, 3451, 6462]
 files:

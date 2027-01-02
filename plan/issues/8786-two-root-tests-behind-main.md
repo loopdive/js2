@@ -12,7 +12,7 @@ task_type: test
 area: tests
 language_feature: arguments-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7471, 7562]
 ---

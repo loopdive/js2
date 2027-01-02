@@ -2,7 +2,7 @@
 id: 6643
 title: "standalone: `Function.prototype.apply`/`.call` on a PROVIDER-OWNED method value returns `null` — the `__apply_closure` peer arm claims the consumer's OWN `%Function.prototype%` glue closure"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

@@ -12,7 +12,7 @@ task_type: refactor
 area: compiler, runtime, cli, ci, docs, tests, website
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 related: [7143, 6979, 6708, 8043]
 ---
 

@@ -13,7 +13,7 @@ area: ir
 language_feature: explicit-resource-management
 goal: ir-full-coverage
 parent: 8896
-sprint: current
+sprint: 79
 depends_on: [8973, 8565, 8477]
 related: [8591, 8415, 8760, 3231]
 assignee: "ttraenkler/legacy-migration-using"

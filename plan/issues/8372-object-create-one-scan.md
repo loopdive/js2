@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8341, 3518, 7354]
 # 2026-12-22: the program's proof is a field of `SourceUnitLowering`, beside `allocations` and `signatures`, and is
 # made where that object is built. That is 5 lines in a file and 2 in a function that sit at their budgets. The

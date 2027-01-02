@@ -2,7 +2,7 @@
 id: 10298
 title: "The eval section tells known texts from run-time texts, and measures side modules"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

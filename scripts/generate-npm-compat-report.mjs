@@ -152,9 +152,11 @@ import {
   replaySampleErrors,
   sampleEvidence,
 } from "../tests/dogfood/popular/evidence.mjs";
+import { hasOwnTests, runOwnTests } from "../tests/dogfood/own-tests/run.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
+const OWN_TESTS_ISSUE = 11027;
 const PACKAGE_NAMES = [...NPM_COMPAT_ALL_PACKAGE_NAMES];
 const UPSTREAM_SUITE_RUNNERS = new Map([
   ["acorn", runAcornOfficialSuite],
@@ -903,7 +905,7 @@ const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-repo
  * exhaustion / child failure.
  */
 function perfLaneInChild(name, lane) {
-  const { timeoutMs, nodeArgs } = packagePerfLimits(name);
+  const { timeoutMs, nodeArgs, env } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const dynamic = inputMode === "runtime-dynamic";
   // Allow for lowering the second module, optimizing it and building the executable.
@@ -915,6 +917,7 @@ function perfLaneInChild(name, lane) {
   const started = performance.now();
   const child = spawnSync(process.execPath, args, {
     cwd: ROOT,
+    env: { ...process.env, ...env },
     encoding: "utf-8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: budgetMs,
@@ -1622,7 +1625,13 @@ for (const name of popularNames) {
   const setupFactory = () => setup;
   const report = await createPackageEntryHarness({ name, issue: 10244, setup: setupFactory })({ quiet: true });
   const perf = await perfNpmCompatPackage(name, { setupFactory });
-  packages.push(await buildPackageEntry({ ...identity, report, perf, tests: sampleEvidence(perf) }));
+  const samples = sampleEvidence(perf);
+  const own = hasOwnTests(name) ? await runOwnTests(name).catch((error) => ({ error })) : null;
+  const evidence = own?.results?.scored > 0 ? upstreamSuiteEvidence(own, `${name}'s own tests`, OWN_TESTS_ISSUE) : null;
+  const reason = String(own?.error?.message ?? own?.summary.headline);
+  const withoutOwn = own ? { ...samples, ownTests: { status: "no-result", reason } } : samples;
+  const tests = evidence ? { ...evidence.tests, packageApiWorkload: samples } : withoutOwn;
+  packages.push(await buildPackageEntry({ ...identity, report, perf, tests, playground: evidence?.playground }));
 }
 
 for (const entry of NPM_COMPAT_CATALOG) {

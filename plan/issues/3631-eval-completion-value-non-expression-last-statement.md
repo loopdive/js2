@@ -4,7 +4,7 @@ title: "eval returns `undefined` when the last statement is not an ExpressionSta
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 goal: es5
 priority: high
 horizon: m

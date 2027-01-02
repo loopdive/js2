@@ -3,7 +3,7 @@ id: 10515
 title: Measure numeric field markers before choosing a storage strategy
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-30
 assignee: ttraenkler/codex

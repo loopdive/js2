@@ -4,7 +4,7 @@ title: "standalone: linking the compiled Temporal provider still costs 1.8× a r
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/temporal-new-size
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: l
 goal: standalone

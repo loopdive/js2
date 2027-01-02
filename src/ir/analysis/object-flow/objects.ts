@@ -18,6 +18,7 @@ import {
   objectsOf,
   type Open,
   openPart,
+  textOf,
   type Type,
   UNDEFINED,
   wider,
@@ -35,6 +36,7 @@ import {
   spells,
   SYMBOL,
 } from "./property-values.js";
+import { blurred, marksOf } from "./texts.js";
 
 export { ANY, canNameSlot, INDEX, isIndexName, isPrivate, type Key, NUMBERED, SYMBOL };
 
@@ -60,6 +62,14 @@ export class Cell extends Fact implements Known {
     return this.#open;
   }
 
+  /** (#10885) Keeps the texts apart only while they are few. */
+  #blur(): void {
+    const types = blurred(this.#types, this.growth.everywhere);
+    if (types === this.#types) return;
+    for (const type of this.#types) if (!types.has(type)) this.#types.delete(type);
+    for (const type of types) this.#types.add(type);
+  }
+
   add(value: Known): void {
     const widest = wider(this.#open, value.open);
     if (widest !== this.#open) {
@@ -68,9 +78,15 @@ export class Cell extends Fact implements Known {
       for (const type of this.#types) if (!isListed(type)) this.#types.delete(type);
     }
     const before = this.#types.size;
-    for (const type of value.types) if (!widest || isListed(type)) this.#types.add(type);
+    const isAnyText = this.#types.has("string");
+    for (const type of value.types) {
+      if (this.#types.has(type) || (widest && !isListed(type))) continue;
+      if (!isAnyText || textOf(type) === undefined) this.#types.add(type);
+      else for (const mark of marksOf(type, this.growth.everywhere)) this.#types.add(mark);
+    }
     if (this.#types.size === before) return;
     this.growth.values += this.#types.size - before;
+    this.#blur();
     this.changed();
   }
 }
@@ -212,13 +228,15 @@ export class AbstractObject {
   /** When the last definition of the property has run for certain, where there is one. */
   readonly #defined = new Map<string, number>();
   /** (#9664) The one define that gives each such object the property, or "several" where other code stores it too. */
-  readonly #definitions = new Map<string, ts.Node | "several">();
+  readonly #definitions = new Map<string, { readonly at: ts.Node; readonly isReadOnly: boolean } | "several">();
   #start?: Fields;
   /** (#9664) What each constructor stores first, to be asked once the analysis is at its end. */
   readonly starts = new Map<AbstractObject, () => StartOrder | undefined>();
   readonly #removed = new Set<Key>();
-  /** The accesses that store a property, or undefined where something else does too. */
-  readonly #accesses = new Map<string, Set<ts.PropertyAccessExpression> | undefined>();
+  /** The targets that store a property, with an undefined where something else does too. */
+  readonly #storedAt = new Map<string, Set<ts.Node | undefined>>();
+  /** (#10886) Properties for which its struct has no slot, so that they are with the elements: `sealedLayouts` says which. */
+  beside: ReadonlySet<string> = new Set();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
@@ -323,7 +341,7 @@ export class AbstractObject {
    */
   store(key: Key, value: Known, run?: Run, access?: ts.Node): void {
     if (this.#isOfElement(key)) return;
-    if (typeof key === "string") this.#noteAccess(key, access);
+    if (typeof key === "string") this.#storedAt.set(key, (this.#storedAt.get(key) ?? new Set()).add(access));
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (key === NUMBERED) this.#nameElements();
@@ -332,10 +350,15 @@ export class AbstractObject {
     if (run) this.runSetters(key, run);
   }
 
-  #noteAccess(name: string, access: ts.Node | undefined): void {
-    const accesses = this.#accesses.has(name) ? this.#accesses.get(name) : new Set<ts.PropertyAccessExpression>();
-    const isSpelled = access && api.isPropertyAccessExpression(access);
-    this.#accesses.set(name, isSpelled ? accesses?.add(access) : undefined);
+  /** Whether only stores under a key in brackets, which nothing says to be meant, give the object the property. */
+  isOnlyUnderKeys(name: string): boolean {
+    const isUnderKeys = this.#isStoredBy(name, api.isElementAccessExpression);
+    return isUnderKeys && !this.isFixed(name) && !this.isDefined(name) && !this.isRemoved(name);
+  }
+
+  /** Whether each store of `name` has a target of this kind. It holds of those so far, so it is for the end. */
+  #isStoredBy(name: string, isOfKind: (target: ts.Node) => boolean): boolean {
+    return [...(this.#storedAt.get(name) ?? [])].every((target) => target && isOfKind(target));
   }
 
   #nameElements(): void {
@@ -393,17 +416,30 @@ export class AbstractObject {
   }
 
   /** `at` gives the property to each such object, and only once. */
-  defineOnce(name: string, at: ts.Node | "several"): void {
+  defineOnce(name: string, at: ts.Node | "several", isReadOnly = false): void {
     const before = this.#definitions.get(name);
-    if (before === at || before === "several") return;
-    this.#definitions.set(name, before ? "several" : at);
-    this.progress.growth.count++;
+    if (before === "several" || before?.at === at) return;
+    this.#definitions.set(name, before || at === "several" ? "several" : { at, isReadOnly });
+    this.#state.changed();
+  }
+
+  /**
+   * (#10886) Whether every such object has the property from the start, and no store changes it: code throws there, or
+   * goes on as if nothing was.
+   */
+  isReadOnly(name: string): boolean {
+    this.#state.read();
+    return !this.isHandedOut && this.#onlyDefinition(name)?.isReadOnly === true && this.isAlways(name);
   }
 
   /** Whether one define gives the property, so that it is a plain field although a store would fail. */
   isDefinedOnce(name: string): boolean {
+    return this.#onlyDefinition(name) !== undefined;
+  }
+
+  #onlyDefinition(name: string): { readonly isReadOnly: boolean } | undefined {
     const definition = this.#definitions.get(name);
-    return definition !== undefined && definition !== "several" && !this.#hasAccessor(name);
+    return definition === "several" || this.#hasAccessor(name) ? undefined : definition;
   }
 
   /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
@@ -526,11 +562,11 @@ export class AbstractObject {
     return this.#isOnlyFromStores(name) ? oneObject(this.#properties.get(name) ?? NONE) : undefined;
   }
 
-  /** The accesses that store `name`, where this is one object and only they give or take the property. */
-  onlyStoringAccesses(name: string): Iterable<ts.PropertyAccessExpression> | undefined {
-    return this.#isOnlyFromStores(name) && !this.#always.has(name) && !this.isRemoved(name)
-      ? this.#accesses.get(name)
-      : undefined;
+  /** The accesses that store `name`, where this is one object and only they give or take the property; none elsewhere. */
+  onlyStoringAccesses(name: string): readonly ts.PropertyAccessExpression[] {
+    const isOnlyStored = this.#isOnlyFromStores(name) && !this.#always.has(name) && !this.isRemoved(name);
+    const targets = isOnlyStored && this.#isStoredBy(name, api.isPropertyAccessExpression) && this.#storedAt.get(name);
+    return targets ? ([...targets] as ts.PropertyAccessExpression[]) : [];
   }
 
   /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */

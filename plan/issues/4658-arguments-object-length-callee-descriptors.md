@@ -27,7 +27,7 @@ title: "ES5 standalone: arguments-object `length`/`callee` own-property descript
 status: done
 completed: 2026-08-24
 assignee: ttraenkler/dev-4658
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-24
 priority: high

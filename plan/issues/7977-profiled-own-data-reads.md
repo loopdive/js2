@@ -2,7 +2,7 @@
 id: 7977
 title: "Profile-guided inlining of guarded own-data reads at fused Prepared WasmGC property reads"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-05
 updated: 2026-12-15
 completed: 2026-12-15

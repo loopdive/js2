@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: assignment
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 8113, 7377, 8392, 8393]
 loc-budget-allow:
   - src/ir/from-ast.ts

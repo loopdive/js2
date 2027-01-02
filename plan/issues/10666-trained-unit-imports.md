@@ -3,7 +3,7 @@ id: 10666
 title: Bound cross-unit LLVM imports by measured call weights
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 assignee: ttraenkler/codex

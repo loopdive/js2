@@ -12,7 +12,7 @@ task_type: test
 area: tests
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 4577
 related: [6979, 7143]
 ---

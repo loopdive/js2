@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: arrays, instanceof, symbols
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #9842 — Ask for a property under a well-known symbol only where the program can reach the symbol

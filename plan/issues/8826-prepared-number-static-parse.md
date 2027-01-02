@@ -2,7 +2,7 @@
 id: 8826
 title: "Prepared path: Number.parseInt(…) and Number.parseFloat(…) are the global functions' calls"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

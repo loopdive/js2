@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: arithmetic
 goal: performance
-sprint: current
+sprint: 79
 related: [9024, 9059, 9099, 9305, 8495]
 ---
 

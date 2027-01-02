@@ -3,7 +3,7 @@ id: 4664
 title: "ES5 standalone: a deleted RegExp.prototype ACCESSOR is resurrected by the member CSV — 3 rows, same defect #4491 T9 closed for `constructor`, one member-kind over"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-24
 updated: 2026-12-25
 priority: medium

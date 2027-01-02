@@ -3,7 +3,7 @@ id: 6988
 title: "Script goal with a synthetic `export` entry: duplicate top-level function declarations rejected as 'Duplicate identifier' (Octane mandreel, 11 compile errors)"
 status: done
 assignee: ttraenkler/octane-mandreel
-sprint: current
+sprint: 79
 created: 2026-10-14
 updated: 2026-10-14
 completed: 2026-10-14

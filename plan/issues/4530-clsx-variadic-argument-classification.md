@@ -3,7 +3,7 @@ id: 4530
 title: "clsx: variadic argument classification broken — strings iterate per-character ('f o o'), numbers and object keys drop; 12/32 upstream tests fail"
 status: done
 completed: 2026-08-21
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-21
 priority: high

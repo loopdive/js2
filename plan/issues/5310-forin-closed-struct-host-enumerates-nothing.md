@@ -12,7 +12,7 @@ task_type: bug
 area: codegen
 language_feature: for-in, enumeration
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: m
 related: [1243, 1271, 2572, 2575, 5311]
 # Reverting PR #5557 restores `loops.ts` to its ORIGINAL 4437 lines. The fix had

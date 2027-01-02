@@ -4,7 +4,7 @@ title: "Standalone array semantics: `delete arr[k]` never makes the index absent
 status: done
 completed: 2026-12-25
 pr: 4450
-sprint: current
+sprint: 79
 created: 2026-08-08
 updated: 2026-12-25
 priority: high

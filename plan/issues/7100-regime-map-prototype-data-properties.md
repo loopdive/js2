@@ -13,7 +13,7 @@ task_type: bug
 area: compiler, runtime
 language_feature: Map
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [7092, 7099, 6979]
 ---

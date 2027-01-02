@@ -3,7 +3,7 @@ id: 4518
 title: "standalone: reflective String-method arm renders the undefined singleton as '[object Object]' — blocks 3 of #4489's R1 rows"
 status: done
 completed: 2026-08-23
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-08-23
 priority: medium

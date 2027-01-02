@@ -3,7 +3,7 @@ id: 4367
 title: "Jest parenthesized accessor descriptors miss the getter-callback import"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-11
 updated: 2026-12-25
 priority: high

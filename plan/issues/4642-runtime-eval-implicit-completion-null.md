@@ -3,7 +3,7 @@ id: 4642
 title: "codegen: a LIFTED function that falls off its end completes with null, not undefined — Function(\"\")() === null (filed as a runtime-eval provider bug; the provider was not involved)"
 status: done
 assignee: dev-4647
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 completed: 2026-08-23

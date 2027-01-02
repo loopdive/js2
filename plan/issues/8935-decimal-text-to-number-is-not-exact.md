@@ -13,7 +13,7 @@ task_type: bug
 area: runtime
 language_feature: number-conversion
 goal: core-semantics
-sprint: current
+sprint: Backlog
 related: [2654, 4234, 7351]
 ---
 

@@ -2,7 +2,7 @@
 id: 10425
 title: "Benchmarks: Acorn trained on sample runs, and a choice of memory and engine for WebAssembly"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

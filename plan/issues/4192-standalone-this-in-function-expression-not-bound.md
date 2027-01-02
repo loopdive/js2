@@ -13,7 +13,7 @@ feasibility: hard
 reasoning_effort: max
 # assignee cleared 2026-08-07 (W22): `ttraenkler/W13-builtin-proto-residue` is a
 # dead lane; slice 1 landed, the remainder below is unowned.
-sprint: current
+sprint: 79
 horizon: l
 related: [4025, 3983, 3796, 2152, 1636, 4163]
 # Slice 1 (this PR): +31 LOC in calls.ts — the receiver-install plan + the three

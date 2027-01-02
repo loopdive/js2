@@ -2,7 +2,7 @@
 id: 5099
 title: "fix(standalone): expose StringIteratorPrototype.next metadata"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-08-28
 completed: 2026-08-28

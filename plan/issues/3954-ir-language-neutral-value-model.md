@@ -2,7 +2,7 @@
 id: 3954
 title: "Name the IR's ambient ECMAScript assumptions: factor the JS value model behind a tag-domain seam"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-12-25
 assignee: "ttraenkler/claude-js-ir-generalization"

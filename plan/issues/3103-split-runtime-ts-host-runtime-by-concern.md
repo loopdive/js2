@@ -2,7 +2,7 @@
 id: 3103
 title: "Split src/runtime.ts (18,786 LOC) host runtime by concern and remove duplicate helper implementations"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-09
 updated: 2026-08-31
 priority: high

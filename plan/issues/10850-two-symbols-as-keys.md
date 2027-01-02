@@ -2,7 +2,7 @@
 id: 10850
 title: "A property under one symbol is read under another"
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

@@ -2,7 +2,7 @@
 id: 9798
 title: "IR: a number behind a condition of several operands tests each operand once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

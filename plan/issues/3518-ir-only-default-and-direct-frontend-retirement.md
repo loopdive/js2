@@ -11,7 +11,7 @@ task_type: refactor
 area: ir, codegen, codegen-linear, compiler
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 depends_on: [3519]
 horizon: xl
 complexity: XL

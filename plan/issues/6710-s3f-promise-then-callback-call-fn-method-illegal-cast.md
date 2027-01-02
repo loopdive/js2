@@ -18,7 +18,7 @@ task_type: bug
 area: codegen, runtime
 language_feature: promise
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6686]
 related: [2867, 3178, 4397, 6685, 6687]

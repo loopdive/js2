@@ -2,7 +2,7 @@
 id: 9931
 title: "The middle end frees the older versions of the functions while it runs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

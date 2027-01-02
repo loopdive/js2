@@ -2,7 +2,7 @@
 id: 8878
 title: "Prepared path: a call of a method name with two to five implementations enters the right one directly"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-24
 completed: 2026-12-24

@@ -69,8 +69,7 @@ const JAMMED: Record<string, string> = {
     "let s = 0; let t = 1;",
   ),
   "a count behind a test": sum("if (a[k] < a[i]) s++;"),
-  // Without the `+` the store is refused: #11011.
-  "a maximum": sum("const v = +a[(i * k) % 20]; if (v > s) s = v;"),
+  "a maximum": sum("const v = a[(i * k) % 20]; if (v > s) s = v;"),
   "steps of three": sum("s += a[i + k];", "c[i] = s; c[i + 1] = s * 2;", "let i = 0; i <= 20; i += 3"),
   "a sum that varies only through a later assignment": sum("s = s * 0.5 + t; t = a[i + k] * 2;").replace(
     "let s = 0;",

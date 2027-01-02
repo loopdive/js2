@@ -14,7 +14,7 @@ task_type: test
 area: testing
 language_feature: commonjs
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [10490, 10511, 10727]
 ---
 

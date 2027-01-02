@@ -2,7 +2,7 @@
 id: 8798
 title: "The park job removes a red entry from the merge queue"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

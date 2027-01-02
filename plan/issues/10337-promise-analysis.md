@@ -2,7 +2,7 @@
 id: 10337
 title: "Terminate recursive promise analysis for async exports"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

@@ -11,7 +11,7 @@ feasibility: medium
 reasoning_effort: high
 task_type: refactor
 area: ir
-sprint: current
+sprint: 79
 goal: architecture
 parent: 8177
 assignee: ttraenkler/claude-ir-structure

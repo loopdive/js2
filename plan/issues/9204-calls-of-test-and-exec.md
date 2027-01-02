@@ -11,7 +11,7 @@ task_type: performance
 area: ir
 language_feature: regexp
 goal: standalone-mode
-sprint: current
+sprint: 79
 related: [8988, 9152, 7756]
 ---
 

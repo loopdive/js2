@@ -3,7 +3,7 @@ id: 8328
 title: "Prepared path: String.fromCodePoint through the realm"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-21
 updated: 2026-12-25
 priority: high

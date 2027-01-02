@@ -3,7 +3,7 @@ id: 7430
 title: "`o?.f?.()` traps when the class field `f` holds `undefined` instead of short-circuiting"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-12-25
 priority: medium

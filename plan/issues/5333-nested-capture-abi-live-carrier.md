@@ -2,7 +2,7 @@
 id: 5333
 title: "P0 — main emits invalid Wasm: reserved nested-capture plan pins a stale carrier onto a live local"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

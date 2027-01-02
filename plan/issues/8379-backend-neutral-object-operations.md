@@ -2,7 +2,7 @@
 id: 8379
 title: "Backend-neutral object operations under the IR: one runtime for WasmGC and linear memory"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

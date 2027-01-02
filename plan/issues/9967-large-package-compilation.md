@@ -2,7 +2,7 @@
 id: 9967
 title: "Reuse built-in call choices and avoid outer-scope scans when lowering large JavaScript bundles"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

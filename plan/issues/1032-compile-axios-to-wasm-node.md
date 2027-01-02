@@ -10,7 +10,7 @@ feasibility: hard
 model: fable
 reasoning_effort: high
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 depends_on: [1044]
 ---
 

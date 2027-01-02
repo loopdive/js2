@@ -30,6 +30,7 @@ import { withConsoleAsNeeded } from "./node-console.js";
 import { withNavigatorAsNeeded } from "./node-navigator.js";
 import { withPerformanceAsNeeded } from "./node-performance.js";
 import { withStreamsAsNeeded } from "./node-web-streams.js";
+import { URL_CLASSES, URL_MODULE, withUrlsAsNeeded } from "./node-url.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
@@ -67,7 +68,7 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   ...[PROCESS, CONSOLE].map((name) => ({ name, id: name, statement: `import ${name} from` })),
   ...[
     ["Buffer", BUFFER],
-    ["URLPattern", "url"],
+    ...["URLPattern", ...URL_CLASSES].map((name) => [name, URL_MODULE]),
     ...["navigator", "Navigator"].map((name) => [name, NAVIGATOR]),
     ...[...WEB_STREAM_CLASSES.own, ...WEB_STREAM_CLASSES.lacking].map((name) => [name, WEB_STREAMS]),
     ...["performance", ...PERFORMANCE_CLASSES].map((name) => [name, PERF_HOOKS]),
@@ -299,7 +300,13 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const all = Object.keys(program.files).flatMap((file) =>
     nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
   );
-  const asNeeded = [withConsoleAsNeeded, withNavigatorAsNeeded, withPerformanceAsNeeded, withStreamsAsNeeded] as const;
+  const asNeeded = [
+    withConsoleAsNeeded,
+    withNavigatorAsNeeded,
+    withPerformanceAsNeeded,
+    withStreamsAsNeeded,
+    withUrlsAsNeeded,
+  ] as const;
   const vm = withScriptsVm(asNeeded.reduce<typeof all>((rest, choose) => [...choose(rest, texts)], all));
   if ("what" in vm) {
     if (!options.unsupported) throw new Error(vm.what);

@@ -13,7 +13,7 @@ area: codegen
 es_edition: multi
 language_feature: array-methods
 goal: builtin-methods
-sprint: current
+sprint: 79
 horizon: l
 related: [3169, 3170, 3180, 2036, 3022, 1589, 2670, 2668, 4119]
 origin: "2026-07-12 Fable codebase audit (plan/log/2026-07-12-fable-codebase-audit.md, §F2)"

@@ -2,7 +2,7 @@
 id: 6674
 title: "standalone Object.prototype.toString refused RegExp/Date/class/Symbol/BigInt/Map/Set/Promise/Proxy receivers (moment standalone-dynamic module-init blocker)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-25
 completed: 2026-09-25

@@ -3,7 +3,7 @@ id: 4662
 title: "runtime-eval: `++`/`--` on a name LOCAL to eval'd or Function-minted code throws ReferenceError — but only when the eval/mint sits inside an enclosing function; plain reads and `x = x + 1` are fine"
 status: done
 assignee: ttraenkler/dev-4662
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-24
 completed: 2026-08-24

@@ -2,7 +2,7 @@
 id: 3603
 title: "verifyProperty is vacuous on BOTH lanes — two distinct root causes (standalone: object literals have no runtime own-property table; host: uncurried __push is a silent no-op)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-25
 updated: 2026-12-25
 assignee: ttraenkler/opus-loop-a

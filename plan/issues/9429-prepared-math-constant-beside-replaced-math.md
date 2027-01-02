@@ -2,7 +2,7 @@
 id: 9429
 title: "Prepared: Math.PI beside globalThis.Math = {…} stops at run time"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: low

@@ -2,7 +2,7 @@
 id: 9423
 title: "Land six speed PRs together (function store, unfolded recursion, property reads, typed arrays, numbers across modules)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -3,7 +3,7 @@ id: 5197
 title: "ES2015 standalone promise — r2 residual pass"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 loc-budget-allow:

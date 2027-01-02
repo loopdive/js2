@@ -2,7 +2,7 @@
 id: 6625
 title: "standalone: `Object.getPrototypeOf(<provider-owned CLASS OBJECT>)` answers `null` instead of `Function.prototype` across the wasm<->wasm link boundary — 8 of the 9 `builtin.js` files S37 moved past `isExtensible`"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: hard

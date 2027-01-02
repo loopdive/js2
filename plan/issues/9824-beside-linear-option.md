@@ -11,7 +11,7 @@ feasibility: easy
 task_type: feature
 area: cli
 goal: test262-conformance
-sprint: current
+sprint: 79
 related: [9668, 9821]
 # 2026-12-26: the public option and result field are declared with all others in index.ts; the direct path refuses it in
 # the one place that checks its options (compiler.ts, one line).

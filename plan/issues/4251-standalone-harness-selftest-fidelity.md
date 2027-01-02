@@ -4,7 +4,7 @@ title: "Standalone-compiled test262 harness fails 72 of its own 116 self-tests â
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: xl
 goal: standalone-gap

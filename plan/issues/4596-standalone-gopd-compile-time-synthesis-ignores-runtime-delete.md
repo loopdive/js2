@@ -3,7 +3,7 @@ id: 4596
 title: "STANDALONE: gOPD on a builtin prototype returns a SYNTHESIZED descriptor for a member deleted at runtime — has/delete/read agree, gOPD does not (#2885 Site-2 compile-time synthesis)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-21
 updated: 2026-12-25
 priority: medium

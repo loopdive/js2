@@ -4,7 +4,7 @@ title: "standalone: dynamic `new K(…)` pads an omitted externref argument with
 status: done
 completed: 2026-09-23
 assignee: ttraenkler/temporal-A
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

@@ -2,7 +2,7 @@
 id: 9308
 title: "Queue groups of more than five entries share one test262 run"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -2,7 +2,7 @@
 id: 5234
 title: "Checked-in dashboard issue snapshots are thousands of records stale and no required check notices"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-31
 updated: 2026-08-31
 priority: medium

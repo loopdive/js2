@@ -4,7 +4,7 @@ title: "ES5 standalone: Function.prototype residual — 23 rows: this-binding wr
 status: done
 completed: 2026-12-25
 assignee: dev-4656
-sprint: current
+sprint: 79
 loc-budget-allow:
   # +4 lines at the `!leftType || !rightType` bail-out of
   # `compileBinaryExpression`. That fork is the DEFECT SITE — the bail-out is

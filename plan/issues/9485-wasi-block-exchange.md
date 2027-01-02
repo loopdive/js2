@@ -2,7 +2,7 @@
 id: 9485
 title: "Prepared path: a command and its WASI host exchange the bytes of an array as one block"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

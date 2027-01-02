@@ -2,7 +2,7 @@
 id: 5371
 title: "`await` of a compiled async function that returns a HOST promise hands back the Promise itself — hono `verifySignature` passes a pending Promise where `getCryptoKey` should have resolved to a CryptoKey"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

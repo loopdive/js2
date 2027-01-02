@@ -2,7 +2,7 @@
 id: 9590
 title: "Prepared path: a loop over an array asks for its iterator once"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

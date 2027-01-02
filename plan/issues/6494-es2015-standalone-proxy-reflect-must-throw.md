@@ -4,7 +4,7 @@ title: "ES2015 standalone: six Proxy/Reflect paths that must throw a TypeError r
 status: done
 completed: 2026-09-18
 pr: 5969
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-09-17
 priority: high

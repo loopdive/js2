@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-25
 updated: 2026-12-25
 assignee: ttraenkler/W6-dynamic-scope
-sprint: current
+sprint: 79
 created: 2026-08-06
 priority: high
 horizon: s

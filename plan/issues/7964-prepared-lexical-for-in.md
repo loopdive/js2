@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 goal: ir-full-coverage
 related: [7354, 7363, 7377]
-sprint: current
+sprint: 79
 ---
 
 # Lexical declarations in Prepared for-in loops

@@ -2,7 +2,7 @@
 id: 8851
 title: "Prepared path: an int32 stays an i32, and its quotient by a constant is an i32 division"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

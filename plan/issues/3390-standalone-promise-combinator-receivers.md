@@ -2,7 +2,7 @@
 id: 3390
 title: "standalone: Promise combinators with non-Promise receivers — `Promise.all.call(nonCtor)` TypeError + custom-constructor admission (~119 rows)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-17
 updated: 2026-07-17
 priority: medium

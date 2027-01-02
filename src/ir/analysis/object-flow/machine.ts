@@ -40,7 +40,7 @@ export interface Machine {
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
   runByStartUp(node: ts.Node): StartUpRun;
   ownKey(key: Key): Key;
-  readonly leadingKeys: Pick<LeadingKeys, "apart" | "areFollowed" | "canBe" | "lose" | "ofText" | "parseJson">;
+  readonly leadingKeys: Pick<LeadingKeys, "apart" | "areFollowed" | "canBe" | "lose" | "made" | "ofText" | "parseJson">;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
@@ -63,6 +63,8 @@ export interface Machine {
   readonly at: ts.Node;
   readonly audit?: Audit;
   readonly limit: CallLimit;
+  /** (#10890) What becomes a key of a Map, Set, WeakMap or WeakSet. */
+  readonly collectionKeys: { add(value: Known): void };
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "giveTexts">;

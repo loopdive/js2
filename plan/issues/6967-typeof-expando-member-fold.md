@@ -3,7 +3,7 @@ id: 6967
 title: "typeof fold: `typeof NS.member == \"undefined\"` is constant-folded to false for a JS expando (assignment-declared) member, so the guarded namespace init `if (typeof Flog.RT == \"undefined\") Flog.RT = {}` never runs (Octane raytrace)"
 status: done
 completed: 2026-10-11
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: s

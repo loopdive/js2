@@ -36,6 +36,10 @@ const SENTENCES: Readonly<Record<FailedAccess, (kind: CarrierKind) => readonly [
   create: (kind) => ["Cannot create property '", `' on ${kind}`],
 };
 
+/** The sentence for the property `name`. */
+export const propertyErrorText = ({ access, kind }: PropertySentence, name: string): string =>
+  SENTENCES[access](kind).join(name);
+
 /** (#8577) An access of `kind` whose key is an object or a function: V8 names it by a rendering the realm lacks. */
 export const unnamedAccessError = (verb: "read" | "set", kind: CarrierKind) => `Cannot ${verb} properties of ${kind}`;
 

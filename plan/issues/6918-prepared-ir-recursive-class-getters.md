@@ -3,7 +3,7 @@ id: 6918
 title: "Prepared IR recursive class detection must not invoke getters"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-08
 updated: 2026-12-25
 priority: high

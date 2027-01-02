@@ -2,7 +2,7 @@
 id: 3642
 title: "Instance member value-read of a builtin prototype method reads as null — UNCONDITIONAL on standalone, SHAPE-DEPENDENT on host (`var a: any[]` and cast-at-use)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 priority: high
 horizon: m

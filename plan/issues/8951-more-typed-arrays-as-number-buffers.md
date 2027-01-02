@@ -2,7 +2,7 @@
 id: 8951
 title: "IR: a typed array over its own ArrayBuffer, or one that is filled, stays a realm array"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

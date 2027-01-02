@@ -12,7 +12,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8634]
 related: [8358, 8371, 8397, 8360]
 # 2026-12-23: the rows of %Iterator% and %IteratorHelperPrototype%, their ids and selectors. The catalog is one table; its

@@ -14,7 +14,7 @@ task_type: bugfix
 area: reflection, object-model
 language_feature: property-reflection
 goal: standalone-mode
-sprint: current
+sprint: 79
 es_edition: es5
 related: [1781, 3254]
 ---

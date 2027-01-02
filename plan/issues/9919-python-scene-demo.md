@@ -2,7 +2,7 @@
 id: 9919
 title: "A page with a 3D scene in Python that is edited while it runs"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

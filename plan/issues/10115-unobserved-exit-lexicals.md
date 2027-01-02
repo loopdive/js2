@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 goal: npm-library-support
 horizon: s
-sprint: current
+sprint: 79
 related: [7590, 8206, 8477, 8952, 10107]
 ---
 

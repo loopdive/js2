@@ -2,7 +2,7 @@
 id: 9849
 title: "IR: a file with hundreds of DataViews in one variable is analysed as fast as before #9765"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

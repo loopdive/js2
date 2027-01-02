@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: operators
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: ES5
 related: [4503, 8906, 8966]

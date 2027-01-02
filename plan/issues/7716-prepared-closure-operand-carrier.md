@@ -3,7 +3,7 @@ id: 7716
 title: "Prepared IR path: a closure operand of || / && or a dynamic var initializer takes its function value"
 status: done
 completed: 2026-12-03
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 priority: high

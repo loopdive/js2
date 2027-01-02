@@ -2,7 +2,7 @@
 id: 9175
 title: "The website shows Acorn on linear memory beside WasmGC"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

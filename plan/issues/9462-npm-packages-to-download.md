@@ -2,7 +2,7 @@
 id: 9462
 title: "npm packages as WebAssembly on the website, to run there and to download"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

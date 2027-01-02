@@ -2,7 +2,7 @@
 id: 10007
 title: "A finished module keeps its code in columns, which the encoder and the stored texts work on"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

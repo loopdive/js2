@@ -4,7 +4,7 @@ title: "Test262 harness self-tests: drive the 116-test cohort to 100% (GC lane)"
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: high
 horizon: xl
 goal: test-infrastructure

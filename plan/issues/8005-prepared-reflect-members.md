@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7979, 7579, 7574, 7710, 7471]
 loc-budget-allow:
   # 2026-12-15 (#8005): +1 line, the `js.object.own-keys` row beside its two sibling own-key list rows in the

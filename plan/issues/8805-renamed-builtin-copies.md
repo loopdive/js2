@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [4376, 8142, 8455, 8547, 8551, 8575, 8663]
 assignee: "ttraenkler/renamed"
 ---

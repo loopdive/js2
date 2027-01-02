@@ -2,7 +2,7 @@
 id: 8818
 title: "The queue's IR merge job checks out only what its report reads"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

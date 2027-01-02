@@ -4,7 +4,7 @@ title: "A compiled class reached as a VALUE has no constructor bridge — 'compi
 status: done
 completed: 2026-08-31
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

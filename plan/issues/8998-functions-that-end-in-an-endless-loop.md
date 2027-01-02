@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: loops
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [5165, 8886, 8997]
 ---
 

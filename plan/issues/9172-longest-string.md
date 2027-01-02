@@ -2,7 +2,7 @@
 id: 9172
 title: "A string longer than V8's longest stops the program instead of a RangeError"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 completed: 2026-12-24
 priority: medium

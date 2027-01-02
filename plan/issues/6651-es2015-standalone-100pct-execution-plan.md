@@ -2,7 +2,7 @@
 id: 6651
 title: "ES2015 standalone → 100%: cluster execution plan from the 2026-09-20 census"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-20
 updated: 2026-12-25
 priority: high

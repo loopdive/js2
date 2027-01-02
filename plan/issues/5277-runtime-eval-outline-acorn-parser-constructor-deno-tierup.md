@@ -4,7 +4,7 @@ title: "perf(runtime-eval): outline Acorn Parser construction so the standalone 
 status: ready
 created: 2026-08-31
 updated: 2026-09-02
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

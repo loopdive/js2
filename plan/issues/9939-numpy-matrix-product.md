@@ -13,7 +13,7 @@ task_type: performance
 area: frontend
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [9933]
 related: [9898, 9905]
 ---

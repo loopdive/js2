@@ -250,7 +250,6 @@
         "src/ir/analysis/called-parameters.ts",
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
-        "src/ir/analysis/unsigned-indexes.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/index-numbers.ts",
         "src/ir/analysis/search-loops.ts",
@@ -4646,6 +4645,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/first-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4699,6 +4706,14 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "10028",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/single-runs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -9170,11 +9185,6 @@
     },
     {
       "path": "src/ir/analysis/index-conversions.ts",
-      "state": "clean",
-      "layer": "ir-analysis"
-    },
-    {
-      "path": "src/ir/analysis/unsigned-indexes.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

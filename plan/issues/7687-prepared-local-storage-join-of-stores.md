@@ -3,7 +3,7 @@ id: 7687
 title: "Prepared IR path: a local's storage is the join of all its stores"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-02
 updated: 2026-12-25
 priority: high

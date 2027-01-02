@@ -11,7 +11,7 @@ task_type: bug
 area: compiler, codegen, program-abi
 language_feature: multi-module-compilation
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 horizon: l
 required_by: [1400, 1282, 2693]
 es_edition: n/a

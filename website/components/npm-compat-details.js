@@ -11,8 +11,10 @@ import {
   noReport,
   npmAddress,
   onlyTypes,
+  OWN_TESTS,
   readable,
   suiteOf,
+  WASMGC,
 } from "./npm-compat-data.js";
 
 const number = (value) => value.toLocaleString("en-US");
@@ -29,17 +31,40 @@ function link(text, href, title) {
 
 const note = (text, kind = "") => element("span", `note ${kind}`.trim(), text);
 
+const resultMissing = ({ total, executed = total }) => Math.max(0, total - executed);
+
+const scored = ({ passed, total }) =>
+  element("span", passed === total ? "pass" : "fail", `${number(passed)} / ${number(total)}`);
+
+/** A note when the package's entry does not run. */
+const entryNote = (pkg) => [entryProblem(pkg)].filter(Boolean).map((problem) => note(problem, "fail"));
+
+/** The tests of a package in one build, `null` when this build is not tested. The entry is only checked for WasmGC. */
+function resultInBuild(pkg, { build, tests }) {
+  const notes = tests === pkg.tests ? entryNote(pkg) : [];
+  if (!hasScore(tests)) return element("div", "", "–", note(tests ? "no result" : "not tested"), ...notes);
+  const suite = suiteOf({ tests });
+  if (suite !== OWN_TESTS) notes.unshift(note(suite));
+  const result = element("div", "", scored(tests), ...notes);
+  const missing = resultMissing(tests);
+  result.title = `${build}: ${suite}${missing > 0 ? `, ${number(missing)} without a result` : ""}`;
+  return result;
+}
+
+/** What the table shows of a program's tests: a result beside each build, or one for the package where only that is known. */
+export const testResults = ({ pkg, lanes }) =>
+  lanes.some(({ tests }) => tests !== undefined)
+    ? { lanes: lanes.map((lane) => ({ ...lane, tests: resultInBuild(pkg, lane) })) }
+    : { lanes, tests: testResult(pkg) };
+
 /** The cell with the tests of a package. */
-export function testResult(pkg) {
+function testResult(pkg) {
   const { tests } = pkg;
   if (noReport(pkg)) return element("div", "", "–");
   if (onlyTypes(pkg)) return element("div", "", tests?.status === "typechecked" ? "Checked" : "–", note("types"));
-  const problem = entryProblem(pkg);
-  const parts = problem ? [note(problem, "fail")] : [];
+  const parts = entryNote(pkg);
   if (!hasScore(tests)) return element("div", "", "–", note(tests ? "no result" : "not tested"), ...parts);
-  const verdict = tests.passed === tests.total ? "pass" : "fail";
-  const score = element("span", verdict, `${number(tests.passed)} / ${number(tests.total)}`);
-  return element("div", "", score, note(suiteOf(pkg)), ...parts);
+  return element("div", "", scored(tests), note(`${suiteOf(pkg)}, ${WASMGC}`), ...parts);
 }
 
 /** How the scored tests relate to all tests of the project. Only scored ones have a result from Node to compare with. */
@@ -79,11 +104,22 @@ function testsRow({ name, tests }) {
   return [`No result: ${reason}`, testScope(name, tests)].filter(Boolean).join(" · ");
 }
 
+/** The tests in the builds that the other rows are not about. */
+function testsInOtherBuilds({ pkg, lanes }) {
+  const others = lanes.filter(({ tests }) => tests && tests !== pkg.tests);
+  return Object.fromEntries(
+    others.map(({ build, tests }) => {
+      const reason = hasScore(tests) && resultMissing(tests) > 0 && failure(tests.reason, "some tests gave no result");
+      return [`Tests, ${build}`, [testsRow({ name: pkg.name, tests }), reason].filter(Boolean).join(" · ")];
+    }),
+  );
+}
+
 /** Whether the results are the same as in Node. A test without a result is not a wrong result. */
 function comparison({ tests, correctness }) {
   if (!correctness) return null;
   if (correctness.status === "verified") return "All results match Node";
-  const missing = hasScore(tests) && Number.isFinite(tests.executed) ? tests.total - tests.executed : 0;
+  const missing = hasScore(tests) ? resultMissing(tests) : 0;
   if (missing > 0) return `${missing} of ${tests.total} scored cases without an execution result`;
   const reason = readable(correctness.reason ?? "no comparison");
   return correctness.status === "divergent" ? `Differs: ${reason}` : `Not verified: ${reason}`;
@@ -190,13 +226,15 @@ function measuredRow(pkg) {
 }
 
 /** What is known of a package that ran, in the order of its rows. */
-function resultRows({ pkg, lanes, fixedInput }) {
+function resultRows(program) {
+  const { pkg, lanes, fixedInput } = program;
   return {
-    Tests: testsRow(pkg),
-    "Against Node": comparison(pkg),
+    [`Tests, ${WASMGC}`]: testsRow(pkg),
+    ...testsInOtherBuilds(program),
+    [`Against Node, ${WASMGC}`]: comparison(pkg),
     "Sample calls": pkg.tests?.packageApiWorkload && sampleCalls(pkg.tests),
     "First difference": firstDifference(pkg),
-    "Failed test": firstFailedTest(pkg),
+    [`Failed test, ${WASMGC}`]: firstFailedTest(pkg),
     "Package entry": entryRow(pkg),
     "Measured call": pkg.perf?.sampleOp,
     Times: pkg.perf && element("span", "lines", ...lanes.map((lane) => element("span", "", times(lane)))),

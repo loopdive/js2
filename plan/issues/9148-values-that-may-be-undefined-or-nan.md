@@ -2,7 +2,7 @@
 id: 9148
 title: "IR: an index that may be undefined or NaN makes its typed array a general object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 completed: 2026-12-25

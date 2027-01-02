@@ -4,7 +4,7 @@ title: "IR: bare call through a dynamic value (`func()`) in planned member closu
 status: done
 completed: 2026-10-25
 pr: 6832
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-10-25
 priority: high

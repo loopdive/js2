@@ -2,7 +2,7 @@
 id: 7118
 title: "IR: ambient intrinsics (`TypeError`, `Object`, `String`, …) as VALUES via the realm global object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-24
 completed: 2026-10-22

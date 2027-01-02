@@ -3,7 +3,7 @@ id: 5313
 title: "Two unconditional whole-file `with`-statement walks in object-shape-widening.ts cost 7,838 traversals (40 % of the harness compile-budget drift) on sources containing no `with`"
 status: done
 completed: 2026-09-04
-sprint: current
+sprint: 79
 created: 2026-09-04
 updated: 2026-09-04
 priority: medium

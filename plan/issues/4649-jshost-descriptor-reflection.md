@@ -8,7 +8,7 @@ loc-budget-allow:
   - src/codegen/typeof-delete.ts
   - src/codegen/dyn-read.ts
   - src/codegen/object-runtime.ts
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-12-25
 priority: high

@@ -3,7 +3,7 @@ id: 10244
 title: Add the weekly npm download leaders to the compatibility report
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 priority: high
 horizon: s

@@ -2,7 +2,7 @@
 id: 3641
 title: "Investigate a dual-emit compile entry point: gc + standalone from one parse/type-check/IR-build pass"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-25
 priority: high
 feasibility: hard

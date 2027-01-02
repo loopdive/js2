@@ -4,7 +4,7 @@ title: Builtin-derived methods with arguments, rest params, and getters never br
 status: done
 assignee: ttraenkler/opus-dev-5203
 completed: 2026-08-29
-sprint: current
+sprint: 79
 # (#5204, 2026-08-29) The externref-backed class bridge gained three shapes —
 # f64 parameter coercion, a class-qualified vararg bridge, and a
 # class-qualified getter bridge — plus the accessor receiver-type fix that made

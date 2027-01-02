@@ -2,7 +2,7 @@
 id: 6413
 title: "hono's `jsx/dom` subpaths emit an invalid module — closure falls through with `externref` where `i32` is expected"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-12
 completed: 2026-09-12

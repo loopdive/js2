@@ -2,7 +2,7 @@
 id: 3892
 title: "Landing-page edition buckets frozen since 2026-07-25 — baseline-summary-sync has no test262 submodule, so generate-editions dies and the failure is swallowed"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-31
 updated: 2026-07-31
 priority: high

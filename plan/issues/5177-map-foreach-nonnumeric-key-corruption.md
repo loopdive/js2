@@ -3,7 +3,7 @@ id: 5177
 title: "Map.prototype.forEach silently corrupts non-numeric keys to NaN when the entries literal infers Map<number, number>"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-29
 updated: 2026-12-25
 priority: medium

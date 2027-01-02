@@ -13,7 +13,7 @@ area: ir
 language_feature: module-namespace
 es_edition: ES2020
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8162, 9082]
 ---
 

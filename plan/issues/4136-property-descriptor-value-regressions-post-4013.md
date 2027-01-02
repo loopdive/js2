@@ -3,7 +3,7 @@ id: 4136
 title: "REGRESSION (#4013): defineProperty/defineProperties write null values and wrong writable attrs — 41 standalone + 5 host files that were passing"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-03
 updated: 2026-12-25
 priority: high

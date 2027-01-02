@@ -2,7 +2,7 @@
 id: 5291
 title: "A module-scope template tag is never invoked — `` tag`abc` `` silently evaluates to `undefined`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

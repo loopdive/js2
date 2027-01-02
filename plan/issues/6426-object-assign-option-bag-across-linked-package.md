@@ -2,7 +2,7 @@
 id: 6426
 title: "`Object.assign(this, options)` in a base class drops the value when the class lives in a separately-linked package"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-13

@@ -2,7 +2,7 @@
 id: 7520
 title: "Native core: an arrow function crossing to JS is constructible (`Reflect.construct` does not throw)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

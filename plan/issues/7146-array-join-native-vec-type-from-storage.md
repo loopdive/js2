@@ -3,7 +3,7 @@ id: 7146
 title: "Native-first: compileArrayJoinNative uses the checker's vec type instead of the storage vec type (invalid wasm on for…in keys)"
 status: done
 completed: 2026-10-25
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-25
 priority: high

@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: this-binding
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7372, 7526, 7737, 8143]
 ---

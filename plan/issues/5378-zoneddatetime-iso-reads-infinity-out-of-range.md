@@ -3,7 +3,7 @@ id: 5378
 title: "Every linked-Temporal `ZonedDateTime` field read (`year`, `month`, `day`, `daysInMonth`, `toPlainDate()`) throws `RangeError: infinity is out of range` — even ISO calendar, UTC — while `epochMilliseconds` reads correctly (the epoch→ISO-parts path hands `BalanceISODate` a non-finite)"
 status: done
 completed: 2026-09-07
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

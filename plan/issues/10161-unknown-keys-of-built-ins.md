@@ -2,7 +2,7 @@
 id: 10161
 title: "A key that the file does not spell gives what the built-in object has"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

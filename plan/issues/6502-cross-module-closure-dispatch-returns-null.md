@@ -2,7 +2,7 @@
 id: 6502
 title: "A compiled closure called across the linked seam returns null — `__closure_arity` knows it, the `__call_fn_N` ladder does not"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-17
 updated: 2026-09-17
 priority: high

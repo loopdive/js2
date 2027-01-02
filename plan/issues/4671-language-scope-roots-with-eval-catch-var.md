@@ -3,7 +3,7 @@ id: 4671
 title: "ES5 standalone: the language/ bucket's four scope roots — `with`-statement scope (4 rows), direct-eval scope interaction (6), catch-binding leak (3), `var` hoisting (2, two distinct mechanisms)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-24
 updated: 2026-12-25
 priority: high

@@ -3,7 +3,7 @@ id: 10818
 title: Keep outlined slow paths separate in native LLVM builds
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 assignee: ttraenkler/codex

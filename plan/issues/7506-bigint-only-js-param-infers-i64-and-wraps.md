@@ -3,7 +3,7 @@ id: 7506
 title: "BigInt-only JS function gets an i64 parameter from call-site inference and wraps at the call"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-12-25
 priority: medium

@@ -3,7 +3,7 @@ id: 7554
 title: "Prepared path: Annex B block function declarations, hoisted nested vars, prefix blocks (#7354 L0c part 2)"
 status: done
 completed: 2026-11-27
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 priority: high

@@ -3,7 +3,7 @@ id: 3712
 title: "Two generator instances created from the same closure-returning factory corrupt each other's captured state"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 blocked_on: 1687
 created: 2026-07-27
 updated: 2026-12-25

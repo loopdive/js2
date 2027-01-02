@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: cross-realm
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7354
 related: [4274, 6657, 8551, 8710, 8718, 8732]
 loc-budget-allow:

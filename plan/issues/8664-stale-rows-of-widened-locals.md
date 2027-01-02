@@ -11,7 +11,7 @@ feasibility: easy
 task_type: test
 area: tests
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7687, 7692, 7769, 8523, 8544]
 ---
 

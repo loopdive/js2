@@ -2,7 +2,7 @@
 id: 9582
 title: "Methods that return each other's results give them in one typed form"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 completed: 2026-12-25
 priority: high

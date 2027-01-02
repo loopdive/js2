@@ -38,6 +38,9 @@ function isDeepEqual(actual, expected, strict) {
   if (actual instanceof RegExp || expected instanceof RegExp) {
     return actual instanceof RegExp && expected instanceof RegExp && String(actual) === String(expected);
   }
+  if (actual instanceof Error || expected instanceof Error) {
+    if (actual.name !== expected.name || actual.message !== expected.message) return false;
+  }
   if (Array.isArray(actual) !== Array.isArray(expected)) return false;
   if (actual instanceof Map || expected instanceof Map) {
     if (!(actual instanceof Map && expected instanceof Map) || actual.size !== expected.size) return false;
@@ -63,15 +66,16 @@ function isDeepEqual(actual, expected, strict) {
 
 function matchesExpected(error, expected) {
   if (expected === undefined) return true;
-  if (expected instanceof RegExp)
-    return expected.test(String(error && error.message !== undefined ? error.message : error));
+  if (expected instanceof RegExp) return expected.test(String(error));
   if (typeof expected === "function") {
     if (expected.prototype !== undefined && error instanceof expected) return true;
     if (Error.isPrototypeOf(expected) || expected === Error) return false;
     return expected(error) === true;
   }
   if (expected !== null && typeof expected === "object") {
-    for (const key of Object.keys(expected)) {
+    const keys = Object.keys(expected);
+    if (expected instanceof Error) keys.push("name", "message");
+    for (const key of keys) {
       const want = expected[key];
       const got = error == null ? undefined : error[key];
       if (want instanceof RegExp ? !want.test(String(got)) : !isDeepEqual(got, want, true)) return false;
@@ -110,6 +114,15 @@ assert.deepStrictEqual = function (actual, expected, message) {
 assert.notDeepStrictEqual = function (actual, expected, message) {
   if (isDeepEqual(actual, expected, true)) fail(message ?? "Expected values not to be strictly deep-equal");
 };
+assert.notDeepEqual = function (actual, expected, message) {
+  if (isDeepEqual(actual, expected, false)) fail(message ?? "Expected values not to be loosely deep-equal");
+};
+assert.ifError = function (value) {
+  if (value !== null && value !== undefined) throw value;
+};
+assert.doesNotMatch = function (actual, pattern, message) {
+  if (typeof actual !== "string" || pattern.test(actual)) fail(message ?? `The input matched ${String(pattern)}`);
+};
 assert.match = function (actual, pattern, message) {
   if (typeof actual !== "string" || !pattern.test(actual))
     fail(message ?? `The input did not match ${String(pattern)}`);
@@ -147,7 +160,18 @@ assert.rejects = async function (promiseOrFn, expected, message) {
   if (!threw) fail(message ?? "Missing expected rejection.");
   if (!matchesExpected(thrown, expected)) throw thrown;
 };
-assert.strict = assert;
+assert.doesNotReject = async function (promiseOrFn) {
+  await (typeof promiseOrFn === "function" ? promiseOrFn() : promiseOrFn);
+};
+// Strict mode: the loose comparisons compare strictly.
+export const strict = (value, message) => assert(value, message);
+Object.assign(strict, assert, {
+  equal: assert.strictEqual,
+  notEqual: assert.notStrictEqual,
+  deepEqual: assert.deepStrictEqual,
+  notDeepEqual: assert.notDeepStrictEqual,
+});
+strict.strict = assert.strict = strict;
 
 export default assert;
 export const ok = assert.ok;
@@ -158,9 +182,12 @@ export const notStrictEqual = assert.notStrictEqual;
 export const deepEqual = assert.deepEqual;
 export const deepStrictEqual = assert.deepStrictEqual;
 export const notDeepStrictEqual = assert.notDeepStrictEqual;
+export const notDeepEqual = assert.notDeepEqual;
+export const ifError = assert.ifError;
 export const match = assert.match;
+export const doesNotMatch = assert.doesNotMatch;
 export const throws = assert.throws;
 export const doesNotThrow = assert.doesNotThrow;
 export const rejects = assert.rejects;
-export const strict = assert;
+export const doesNotReject = assert.doesNotReject;
 export { AssertionError, fail };

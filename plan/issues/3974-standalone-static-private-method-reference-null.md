@@ -5,7 +5,7 @@ status: ready
 created: 2026-08-01
 updated: 2026-08-01
 goal: standalone-gap
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 feasibility: hard

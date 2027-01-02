@@ -2,7 +2,7 @@
 id: 2957
 title: "Async activation for arrows / methods / function expressions (both CPS + drive hooks are declaration-only)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-02
 updated: 2026-07-04
 priority: medium

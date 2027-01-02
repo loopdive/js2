@@ -3,7 +3,7 @@ id: 3608
 title: "default target: undeclared property write on a class-typed receiver is silently dropped (expando lost, only a TS2339 warning)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-25
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 7122
 title: "IR: infer empty-literal string[] from pushes; push / join / indexOf / includes on it (select:array-method-unsupported)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 completed: 2026-10-22

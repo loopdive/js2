@@ -2,7 +2,7 @@
 id: 5155
 title: "String.prototype.indexOf() with no argument answers -1 in the gc lane where the spec requires searching the string \"undefined\""
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 completed: 2026-08-28

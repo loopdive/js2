@@ -2,7 +2,7 @@
 id: 10327
 title: "Limit JavaScript host imports to explicit page capabilities"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

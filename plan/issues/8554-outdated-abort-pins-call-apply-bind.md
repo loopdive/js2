@@ -14,7 +14,7 @@ task_type: test
 area: ir
 language_feature: functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7557, 7560, 8455, 8414]
 ---
 

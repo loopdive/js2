@@ -2,7 +2,7 @@
 id: 9206
 title: "parseInt and parseFloat called through a value stop the program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 completed: 2026-12-25
 priority: medium

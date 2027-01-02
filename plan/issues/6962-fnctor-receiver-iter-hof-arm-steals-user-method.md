@@ -3,7 +3,7 @@ id: 6962
 title: "standalone: dynamic `.find()/.map()` on an untyped fnctor-instance receiver is routed to the Iterator-helper arm instead of the user's prototype method (Octane splay wrong size)"
 status: done
 completed: 2026-10-10
-sprint: current
+sprint: 79
 goal: standalone-gap
 area: compiler
 priority: high

@@ -2,7 +2,7 @@
 id: 8903
 title: "IR: the built-in methods the realm knows by name but cannot call get their algorithm"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

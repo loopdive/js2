@@ -4,7 +4,7 @@ title: "standalone async: the legacy synchronous pass-through lane silently misc
 status: done
 completed: 2026-10-18
 pr: 6700
-sprint: current
+sprint: 79
 created: 2026-10-15
 updated: 2026-10-18
 priority: high

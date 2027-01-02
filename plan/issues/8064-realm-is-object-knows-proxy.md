@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8039, 8398, 8541, 8596]
 # 2026-12-22: +1 line, the proxy carrier in the operand list of the Object statics' bodies; the list has no smaller unit.
 loc-budget-allow:

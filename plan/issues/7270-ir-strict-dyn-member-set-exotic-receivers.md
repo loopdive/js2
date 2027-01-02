@@ -3,7 +3,7 @@ id: 7270
 title: "IR strict `__dyn_member_set` throws TypeError for exotic receivers where legacy stores"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-12-25
 priority: high

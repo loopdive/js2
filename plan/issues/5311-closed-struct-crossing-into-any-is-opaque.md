@@ -12,7 +12,7 @@ task_type: bug
 area: codegen
 language_feature: object-representation, for-in, Object.keys, property-access
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: l
 related: [1243, 1271, 2584, 2837, 2992, 5310]
 ---

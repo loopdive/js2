@@ -2,7 +2,7 @@
 id: 8757
 title: "Prepared path: one Wasm local per IR value, V8 refuses a function above 50,000"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

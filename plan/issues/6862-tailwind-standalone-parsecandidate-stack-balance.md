@@ -2,7 +2,7 @@
 id: 6862
 title: "tailwindcss standalone-dynamic: stack-balance CE — `__anon_87_parseCandidate` entry references a local the function does not declare (boxed-capture prologue)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: high

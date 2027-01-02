@@ -2,7 +2,7 @@
 id: 7394
 title: "An assignment to a wrapped target (`(x) += 1`, `(x!) = 5`, `(x!)++`) compiles to nothing"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

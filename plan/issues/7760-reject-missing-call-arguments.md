@@ -3,7 +3,7 @@ id: 7760
 title: "Reject missing arguments in calls and constructor calls"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-25
 priority: medium

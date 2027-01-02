@@ -2,7 +2,7 @@
 id: 4051
 title: "`pre-dispatch-gate.mjs` cries wolf — it raises a BLOCKER on any cross-reference without checking whether the referencing claim is still live"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

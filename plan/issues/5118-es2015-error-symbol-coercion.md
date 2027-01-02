@@ -2,7 +2,7 @@
 id: 5118
 title: "ES2015 standalone Error ToString(Symbol) must throw TypeError"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-28
 updated: 2026-08-28
 completed: 2026-08-28

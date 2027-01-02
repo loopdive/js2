@@ -2,7 +2,8 @@
 /**
  * (#8482) The hash of a keyed collection's key: equal for two keys that are SameValue. A string has the
  * hash of `string-sample-hash.ts`, a symbol its id. An object has a number of its own, which it gets the first time
- * it is hashed and keeps in the optional field of `object-layouts.ts`; WasmGC offers no address.
+ * it is hashed and keeps in the optional field of `object-layouts.ts`, or (#10890) a struct in that of its header
+ * (`ir/classes/sealed-shapes.ts`); WasmGC offers no address.
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -10,6 +11,12 @@ import { i32Const, i32Local, ifEmpty, localGet, localSet, localTee } from "./emi
 import { foldWide } from "./hash-mixing.js";
 import { holderOfObject, type ObjectHolderOperands } from "./object-holder-bodies.js";
 import { sampleString, sampleStringLocals, type StringSampleOperands } from "./string-sample-hash.js";
+
+/** (#10890) The header of the program's structs, and the index of its field for the identity. */
+export interface IdentifiedStructs {
+  readonly typeIdx: number;
+  readonly identityField: number;
+}
 
 export interface KeyHashOperands extends ObjectHolderOperands, StringSampleOperands {
   readonly symbolTypeIdx: number;
@@ -21,6 +28,8 @@ export interface KeyHashOperands extends ObjectHolderOperands, StringSampleOpera
   readonly identityField: number;
   /** The global i32 that counts the objects hashed. */
   readonly identities: number;
+  /** Where a struct can be a key. */
+  readonly structs?: IdentifiedStructs;
 }
 
 const [KEY, WHOLE, VALUE, NUMBER, HOLDER, HASH, SAMPLE] = [0, 1, 2, 3, 4, 5, 6] as const;
@@ -53,25 +62,30 @@ const returnMixed: NeutralInstr[] = [
  */
 export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const isA = (typeIdx: number): NeutralInstr[] => [localGet(VALUE), { op: "object.is", type: typeIdx }];
-  const identity: NeutralInstr[] = [
-    localGet(HOLDER),
-    { op: "record.get", type: d.objectTypeIdx, field: d.identityField },
+  /** Returns the identity that `object` keeps in its `field`: null until it is asked for. */
+  const returnIdentity = (object: readonly NeutralInstr[], type: number, field: number): NeutralInstr[] => [
+    ...object,
+    { op: "record.get", type, field },
     { op: "object.is_null" },
     ifEmpty([
       { op: "global.get", index: d.identities },
       i32Const(1),
       { op: "i32.add" },
       { op: "global.set", index: d.identities },
-      localGet(HOLDER),
+      ...object,
       { op: "global.get", index: d.identities },
       { op: "integer.box" },
-      { op: "record.set", type: d.objectTypeIdx, field: d.identityField },
+      { op: "record.set", type, field },
     ]),
-    localGet(HOLDER),
-    { op: "record.get", type: d.objectTypeIdx, field: d.identityField },
+    ...object,
+    { op: "record.get", type, field },
     { op: "object.as", type: SMALL_INTEGER },
     { op: "integer.unbox" },
     RETURN,
+  ];
+  const identityOfStruct = ({ typeIdx, identityField }: IdentifiedStructs): NeutralInstr[] => [
+    ...isA(typeIdx),
+    ifEmpty(returnIdentity([localGet(VALUE), { op: "object.as", type: typeIdx }], typeIdx, identityField)),
   ];
   return {
     locals: [
@@ -87,11 +101,12 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
       localTee(VALUE),
       { op: "object.is", type: SMALL_INTEGER },
       ifEmpty([localGet(VALUE), { op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }, ...returnMixed]),
+      ...(d.structs ? identityOfStruct(d.structs) : []),
       ...holderOfObject(d, [localGet(KEY)], VALUE),
       localTee(HOLDER),
       { op: "object.is_null" },
       { op: "i32.eqz" },
-      ifEmpty(identity),
+      ifEmpty(returnIdentity([localGet(HOLDER)], d.objectTypeIdx, d.identityField)),
       ...isA(d.anyStrTypeIdx),
       ifEmpty([
         localGet(VALUE),

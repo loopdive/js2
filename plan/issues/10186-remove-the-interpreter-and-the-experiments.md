@@ -2,7 +2,7 @@
 id: 10186
 title: "Remove the bytecode interpreter and the Porffor and bytecode experiments"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

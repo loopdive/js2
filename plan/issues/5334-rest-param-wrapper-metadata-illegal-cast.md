@@ -2,7 +2,7 @@
 id: 5334
 title: "Rest-param function value reached through a fixed-arity callable param casts arg0 to the rest vec (illegal cast)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

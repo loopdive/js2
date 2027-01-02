@@ -14,7 +14,7 @@ task_type: bugfix
 area: codegen
 language_feature: error-semantics
 goal: standalone-mode
-sprint: current
+sprint: 79
 es_edition: es5
 related: [3468, 3877, 3887, 3885]
 ---

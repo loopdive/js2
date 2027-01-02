@@ -10,7 +10,7 @@ feasibility: easy
 task_type: bugfix
 area: website, tests
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9257, 9261]
 ---
 

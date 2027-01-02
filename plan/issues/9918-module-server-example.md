@@ -2,7 +2,7 @@
 id: 9918
 title: "Example: load TypeScript and JavaScript files by URL, compiled as one program on the first request"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 completed: 2026-12-27
 priority: medium

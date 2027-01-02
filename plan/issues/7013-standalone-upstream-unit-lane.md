@@ -2,7 +2,7 @@
 id: 7013
 title: "dogfood: standalone lane for the npm upstream unit suites — `JS2WASM_UPSTREAM_TARGET=standalone` compiles every upstream suite's test modules with `--target standalone`, instantiates them with an EMPTY import object, runs the harness compiled in, and reports passed/total per suite beside (never over) the JS-host numbers"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-16
 updated: 2026-10-17
 completed: 2026-10-17

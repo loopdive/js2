@@ -12,7 +12,7 @@ task_type: bugfix
 area: module-resolution
 language_feature: commonjs-module-resolution
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 required_by: [1400, 2691]
 es_edition: n/a
 related: [81, 1044, 1279, 1400, 1559, 1560, 1575, 1791, 2691, 2700, 3653, 3655]

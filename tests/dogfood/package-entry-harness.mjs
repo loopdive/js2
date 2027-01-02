@@ -76,11 +76,15 @@ export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
   performanceReport: false,
 });
 
-/** Use the same isolated storage for entry, workload and performance probes. */
-export function packageEntryCompileOptions(name, privateFs = true) {
+/**
+ * Use the same isolated storage for entry, workload and performance probes. `prefer` is the catalog entry's: a package
+ * that is too large for the optimizers in the time of a CI job asks for a `quick-build` (#10926).
+ */
+export function packageEntryCompileOptions(name, privateFs = true, prefer = undefined) {
+  const options = prefer ? { ...PACKAGE_ENTRY_COMPILE_OPTIONS, prefer } : PACKAGE_ENTRY_COMPILE_OPTIONS;
   return NPM_COMPAT_PERF_SPECS[name]?.privateFs === true
-    ? { ...PACKAGE_ENTRY_COMPILE_OPTIONS, privateFs, platform: NPM_COMPAT_PERF_SPECS[name].platform }
-    : PACKAGE_ENTRY_COMPILE_OPTIONS;
+    ? { ...options, privateFs, platform: NPM_COMPAT_PERF_SPECS[name].platform }
+    : options;
 }
 
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
@@ -98,15 +102,17 @@ export const PACKAGE_ENTRY_LIMITS = Object.freeze({
  * the compile takes about a sixth longer.
  */
 const TIGHT_HEAP = "--heap-growing-percent=15";
+/** (#10926) What lies outside that heap goes back to the system at once: for jsdom 13 GB in all instead of more. */
+const TIGHT_MALLOC = { MALLOC_ARENA_MAX: "2", MALLOC_MMAP_THRESHOLD_: "131072", MALLOC_TRIM_THRESHOLD_: "131072" };
 
 /** The limits of a package, whose catalog entry may ask for more time or for a tight heap. */
 export function packageEntryLimits({ timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs, tightHeap = false } = {}) {
   const { nodeArgs } = PACKAGE_ENTRY_LIMITS;
-  return { timeoutMs, nodeArgs: tightHeap ? [...nodeArgs, TIGHT_HEAP] : nodeArgs };
+  return tightHeap ? { timeoutMs, nodeArgs: [...nodeArgs, TIGHT_HEAP], env: TIGHT_MALLOC } : { timeoutMs, nodeArgs };
 }
 
-export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS }) {
-  const { timeoutMs, nodeArgs } = limits;
+export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS, prefer }) {
+  const { timeoutMs, nodeArgs, env } = limits;
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
     const { entryModulePath, entryExists = true, version, pin, privateFs } = setup();
@@ -122,10 +128,11 @@ export function createPackageEntryHarness({ name, setup, issue = null, limits = 
             "tsx",
             COMPILE_PROJECT_PROBE,
             entryModulePath,
-            JSON.stringify(packageEntryCompileOptions(name, privateFs)),
+            JSON.stringify(packageEntryCompileOptions(name, privateFs, prefer)),
           ],
           {
             cwd: join(HERE, "../.."),
+            env: { ...process.env, ...env },
             encoding: "utf-8",
             maxBuffer: 64 * 1024 * 1024,
             timeout: timeoutMs,

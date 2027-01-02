@@ -9,7 +9,7 @@ priority: high
 feasibility: easy
 reasoning_effort: low
 horizon: s
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 7739
 depends_on: [7807]

@@ -8,7 +8,7 @@ priority: high
 feasibility: medium
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 related: [7806, 7824, 7285]
 ---

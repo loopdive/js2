@@ -2,7 +2,7 @@
 id: 5240
 title: "Object.getOwnPropertyNames(C.prototype) omits 'constructor' on compiled classes — both single-module and linked lanes"
 status: ready
-sprint: current
+sprint: Backlog
 priority: low
 horizon: s
 goal: core-semantics

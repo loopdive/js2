@@ -2,7 +2,7 @@
 id: 5366
 title: "A class instance field assigned from a constructor-option object reads back null (hono `new Hono({ router })`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-06
 updated: 2026-09-12
 completed: 2026-09-12

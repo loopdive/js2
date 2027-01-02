@@ -4,7 +4,7 @@ title: "Temporal.Duration.from({days: 1}) answers 'PT0S' — object-form Duratio
 status: done
 completed: 2026-08-31
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 goal: core-semantics

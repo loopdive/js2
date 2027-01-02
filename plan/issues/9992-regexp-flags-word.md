@@ -12,7 +12,7 @@ task_type: performance
 area: runtime
 language_feature: regexp
 goal: npm-library-support
-sprint: current
+sprint: 79
 ---
 
 # #9992 — Read the flags of an unchanged RegExp from its flags word

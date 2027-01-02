@@ -2,7 +2,7 @@
 id: 4366
 title: "standalone: array host-helper leak (`__js_array_new`/`__js_array_push`/`__array_concat_any`) — 542 tests, 195 already pass in the host lane"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-11
 updated: 2026-08-11
 priority: high

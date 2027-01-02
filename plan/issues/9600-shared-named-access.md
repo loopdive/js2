@@ -11,7 +11,7 @@ reasoning_effort: high
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8538, 8585, 8863]
 ---
 

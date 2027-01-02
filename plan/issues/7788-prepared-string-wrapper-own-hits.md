@@ -2,7 +2,7 @@
 id: 7788
 title: "Read a verified own data descriptor on a String wrapper"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-08
 completed: 2026-12-08

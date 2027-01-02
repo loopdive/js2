@@ -2,7 +2,7 @@
 id: 9324
 title: "guardKeys: a method name that every call of a function spells is spelled"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

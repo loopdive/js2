@@ -2,7 +2,7 @@
 id: 6774
 title: "ES2015 standalone expressions residue: new.target as a value, super() in arrows / value / fnctor override, computed symbol & numeric keys, tagged-template freeze/this/new/dynamic tag, eval-in-parameter var scope + rest-element params, destructuring member targets, with-routed calls, method-slot delete, loose-eq @@toPrimitive, instanceof chain for native carriers, dynamic-call tail calls"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-30
 updated: 2026-12-25
 priority: high

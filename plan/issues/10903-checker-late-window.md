@@ -2,7 +2,7 @@
 id: 10903
 title: Report late TypeScript checker performance beside the eight-call score
 status: done
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 completed: 2027-01-01

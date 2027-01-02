@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1058, 7704, 8538, 9296]
 assignee: "ttraenkler/typescript-compile"
 ---

@@ -2,7 +2,7 @@
 id: 2660
 title: "Whole-program escape/dynamic-use gate for reconstructing `new F()` instances as `$Object` (value-rep infra)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-06-25
 updated: 2026-12-25
 priority: medium

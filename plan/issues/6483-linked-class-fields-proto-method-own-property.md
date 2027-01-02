@@ -2,7 +2,7 @@
 id: 6483
 title: "Linked test262 harness: verifyProperty(C.prototype, m) reports 'not an own property' when the class also declares instance fields"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-15
 updated: 2026-09-15
 priority: medium

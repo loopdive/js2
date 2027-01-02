@@ -2,7 +2,7 @@
 id: 7357
 title: "Two pin tests red on main: effect-table text pins and the retired host-assisted string_constants lane"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-17
 updated: 2026-11-17
 completed: 2026-11-17

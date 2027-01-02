@@ -3,7 +3,7 @@ id: 10324
 title: "Link the original llhttp reactor into the Node WASI server and measure workerd parallelism"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: medium

@@ -2,7 +2,7 @@
 id: 8611
 title: "IR path: a literal eval holding a character no token can hold throws its SyntaxError"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

@@ -1,0 +1,305 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addComputedImports, useNamesOfNode } from "./dogfood/own-tests/computed-imports.mjs";
+import { addMockedModules } from "./dogfood/own-tests/mocks.mjs";
+import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
+import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
+import { popularNames } from "./dogfood/popular/setup.mjs";
+
+const pins = JSON.parse(readFileSync(join(import.meta.dirname, "dogfood/own-tests/packages.json"), "utf8"));
+const root = mkdtempSync(join(tmpdir(), "own-tests-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+addFrameworks(root);
+
+/** Runs test files written for a framework as one program in Node: what each test says, "" for a pass. */
+async function outcomes(framework: string, ...sources: string[]): Promise<Record<string, string>[]> {
+  const usesMocha = framework === "mocha";
+  const files = sources.map((source, index) => {
+    const file = `${framework.replace(":", "-")}-${index}.test.mjs`;
+    const options = { toFrameworks: "./.own-tests", usesMocha, announcement: announcementOf(file) };
+    writeFileSync(join(root, file), rewriteTest(source, options));
+    return file;
+  });
+  for (const file of files) await addMockedModules(root, file);
+  const name = `program-${framework.replace(":", "-")}`;
+  const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
+  const result = await runInNode(entry);
+  return files.map((file) => {
+    const { names, statuses, errors } = resultOfFile(result, file);
+    return Object.fromEntries(
+      names.map((test: string, index: number) => [test, statuses[index] === true ? "" : errors[index] || "failed"]),
+    );
+  });
+}
+
+describe("the npm packages' own tests", () => {
+  it("pins each package's repository at one commit", () => {
+    for (const [name, pin] of Object.entries<any>(pins)) {
+      expect(popularNames).toContain(name);
+      expect(pin.repo).toMatch(/^https:\/\/github\.com\//);
+      expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(() => new RegExp(pin.tests)).not.toThrow();
+    }
+  });
+
+  it("gives test files the frameworks that js2 compiles", () => {
+    const options = { toFrameworks: "../.own-tests", usesMocha: false };
+    expect(rewriteTest('import test from "ava";', options)).toBe('import test from "../.own-tests/ava.js";');
+    expect(rewriteTest('const t = require("tap")', options)).toBe('const t = require("../.own-tests/tap.js").default');
+    expect(rewriteTest('import x from "./tap";', options)).toBe('import x from "./tap";');
+    expect(rewriteTest('"use strict";\nit("a", f);', { ...options, usesMocha: true })).toBe(
+      '"use strict";var { it } = require("../.own-tests/mocha.js");\nit("a", f);',
+    );
+  });
+
+  it.each([
+    ["ava", 'import test from "ava"; test("good", (t) => t.is(1, 1)); test("bad", (t) => t.is(1, 2));'],
+    [
+      "tap",
+      'import t from "tap"; t.test("good", (t) => { t.plan(1); setTimeout(() => t.equal(1, 1), 5); }); t.test("bad", (t) => { t.equal(1, 2); t.end(); });',
+    ],
+    [
+      "node:test",
+      'import test from "node:test"; import assert from "node:assert"; test("good", () => assert.throws(() => { throw new TypeError("x"); }, /^TypeError: x$/)); test("bad", () => assert.equal(1, 2));',
+    ],
+    [
+      "mocha",
+      'import assert from "assert"; it("good", (done) => setTimeout(done, 5)); it("bad", () => assert.equal(1, 2));',
+    ],
+    [
+      "ubqtest",
+      'import { assert, fakeClock, test } from "ubqtest"; test("good", async () => { const clock = fakeClock(); let ran = 0; setTimeout(() => ran++, 1000); await clock.tick(999); assert.equal(ran, 0); await clock.tick(1); assert.equal(ran, 1); }); test("bad", () => assert.equal(1, 2));',
+    ],
+  ])("tells a passing test from a failing one in %s", async (framework, source) => {
+    const [result] = await outcomes(framework, source);
+    expect(Object.keys(result)).toEqual(["good", "bad"]);
+    expect(result.good).toBe("");
+    expect(result.bad).not.toBe("");
+  });
+
+  it("fails a test whose assertions did not hold, or did not run", async () => {
+    const [tap] = await outcomes(
+      "tap",
+      `import t from "tap";
+       t.test("by the outer t", () => { t.equal(1, 2); });
+       t.test("planned", (t) => { t.plan(2); t.equal(1, 1); return Promise.resolve(); });
+       t.test("dates", (t) => { t.match(new Date(0), new Date(1)); t.end(); });
+       t.test("within", (t) => { t.test("in", async (t) => { await null; t.equal(1, 2); }); t.end(); });
+       t.equal(1, 2);`,
+    );
+    const [ava] = await outcomes(
+      "ava",
+      `import test from "ava";
+       test("empty", () => {});
+       test("planned", (t) => { t.plan(2); t.is(1, 1); });
+       test("errors", (t) => t.deepEqual(new Error("a"), new Error("b")));
+       test("caught", (t) => { try { t.is(1, 2); } catch {} });
+       test("not awaited", (t) => { t.throwsAsync(async () => {}); });`,
+    );
+    const [node] = await outcomes(
+      "node:test",
+      `import test from "node:test"; import assert, { strict } from "node:assert";
+       test("within", (t) => { t.test("in", async () => { await null; assert.ok(false); }); });
+       test("strict", () => strict.equal(1, "1"));
+       test("another error", () => assert.throws(() => { throw new Error("a"); }, new Error("b")));`,
+    );
+    for (const results of [tap, ava, node])
+      for (const [name, outcome] of Object.entries(results)) expect(outcome, name).not.toBe("");
+    expect([tap, ava, node].map((results) => Object.keys(results).length)).toEqual([5, 5, 3]);
+  });
+
+  it("keeps the files of a program apart, and cleans up after a failure", async () => {
+    const [first, second] = await outcomes(
+      "node:test",
+      `import test, { beforeEach } from "node:test";
+       await new Promise((resolve) => setTimeout(resolve, 5));
+       beforeEach(() => { throw new Error("the hook of the first file"); });
+       test("a", () => {});`,
+      `import test from "node:test"; import assert from "node:assert";
+       const now = Date.now;
+       test("b", (t) => { t.mock.method(Date, "now", () => 1); throw new Error("no"); });
+       test("c", () => assert.equal(Date.now, now));`,
+    );
+    expect(Object.keys(first)).toEqual(["a"]);
+    expect(first.a).toContain("the hook of the first file");
+    expect(second).toEqual({ b: expect.stringContaining("no"), c: "" });
+  });
+
+  it("compares with the snapshots that the repository has (#11029)", async () => {
+    const stored = [
+      "exports[`values > a b 1`] = `\n{\n  'b-c': Kind {\n    d: undefined\n  },\n  a: [\n    1,\n    \\`'\"\\\\n\\`\n  ]\n}\n`\n",
+      "exports[`values 1`] = `\nas it is\n`\n",
+      "exports[`other 1`] = `\n1\n`\n",
+    ];
+    mkdirSync(join(root, "ubq-snapshots"));
+    writeFileSync(join(root, "ubq-snapshots/ubqtest-0.test.mjs.snap"), stored.join("\n"));
+    const [result] = await outcomes(
+      "ubqtest",
+      `import { assert, test } from "ubqtest"; class Kind { d = undefined; }
+       test("values", () => {
+         assert.snapshot({ "b-c": new Kind(), a: [1, "'\\"\\n"] }, " a  b");
+         assert.snapshot("as it is");
+       });
+       test("other", () => assert.snapshot(2));
+       test("new", () => assert.snapshot(1));`,
+    );
+    rmSync(join(root, "ubq-snapshots"), { recursive: true });
+    expect(result).toEqual({
+      values: "",
+      other: expect.stringContaining("expected"),
+      new: "no stored snapshot new 1",
+    });
+  });
+
+  it("loads modules with mocks as new instances (#11029)", async () => {
+    writeFileSync(
+      join(root, "place.mjs"),
+      'import { sep } from "node:path"; export const place = () => sep; export const state = {};',
+    );
+    writeFileSync(
+      join(root, "user.mjs"),
+      'import { place, state } from "./place.mjs"; export const use = () => "at " + place(); export { state };',
+    );
+    writeFileSync(
+      join(root, "user.cjs"),
+      'const path = require("path"); module.exports = () => path.join("a", "b"); module.exports.state = {};',
+    );
+    writeFileSync(join(root, "default.cjs"), 'module.exports = require("./user.cjs")();');
+    writeFileSync(join(root, "default.mjs"), 'import path from "path"; export default path.sep + path.join("/");');
+    writeFileSync(join(root, "all.mjs"), 'export * from "./user.mjs"; export * from "./place.mjs";');
+    const [ubqtest] = await outcomes(
+      "ubqtest",
+      `import { assert, mockImport, test } from "ubqtest"; import * as real from "./user.mjs";
+       test("a module", async () => {
+         const { state, use } = await mockImport(() => import("./user.mjs"), [[() => import("./place.mjs"), { place: () => "home" }]]);
+         assert.equal(use(), "at home");
+         assert.notEqual(state, real.state);
+         assert.equal(real.use(), "at /");
+       });
+       test("a module of Node", async () => {
+         const load = () => mockImport(() => import("./user.mjs"), [[() => import("path"), { sep: "|" }]]);
+         assert.equal((await load()).use(), "at |");
+         assert.notEqual((await load()).state, (await load()).state);
+       });`,
+    );
+    const [tap] = await outcomes(
+      "tap",
+      `import t from "tap"; import real from "./user.cjs";
+       t.test("CommonJS", async (t) => {
+         const mocks = {};
+         const copy = t.mock("./user.cjs", mocks);
+         t.equal(copy(), real()); t.not(copy.state, real.state);
+         mocks.path = { join: () => "mocked" };
+         t.equal(t.mock("./user.cjs", mocks)(), "mocked");
+         const { use } = await t.mockImport("./user.mjs", { path: { sep: "|" } });
+         t.equal(use(), "at |");
+         t.equal(t.mock("./default.cjs", { "./user.cjs": () => "a function" }), "a function");
+         t.equal((await t.mockImport("./default.mjs", { path: { sep: "|" } })).default, "|/");
+       });
+       const load = (t, given) => t.mock("./user.cjs", given);
+       t.test("unseen", (t) => { load(t, { path: {} }); t.end(); });
+       t.test("computed", (t) => { const late = {}; late["pa" + "th"] = {}; t.mock("./user.cjs", late); t.end(); });
+       t.test("missing", (t) => { t.mock("./none.cjs", {}); t.end(); });`,
+    );
+    const [vitest] = await outcomes(
+      "vitest",
+      `import { expect, it, vi } from "vitest"; import * as real from "./user.mjs";
+       it("resets", async () => {
+         expect((await import("./user.mjs")).state === real.state).toBe(true);
+         vi.resetModules();
+         const copy = await import("./user.mjs");
+         expect(copy.state === real.state).toBe(false);
+         expect((await import("./place.mjs")).state === copy.state).toBe(true);
+         expect((await import("./all.mjs")).state === copy.state).toBe(true);
+       });`,
+    );
+    expect([ubqtest, tap, vitest]).toEqual([
+      { "a module": "", "a module of Node": "" },
+      {
+        CommonJS: "",
+        unseen: expect.stringContaining("not a function"),
+        computed: expect.stringContaining("did not see the mock of path"),
+        missing: expect.stringContaining("not a function"),
+      },
+      { resets: "" },
+    ]);
+  });
+
+  it("loads what import() names while the test runs, with the names that Node saw (#11050)", async () => {
+    writeFileSync(join(root, "counter.mjs"), "export let count = 0; export const add = () => ++count;");
+    const sources = [
+      `import { it } from "mocha"; import { add } from "./counter.mjs";
+       const load = (name, query = "") => import("./" + name + ".mjs" + query);
+       it("once", async () => {
+         const before = (await load("counter")).count;
+         if (add() !== before + 1 || (await load("counter")).count !== before + 1) throw new Error("another module");
+       });
+       it("anew for each query", async () => {
+         const [one, same, two] = [await load("counter", "?1"), await load("counter", "?1"), await load("counter", "?2")];
+         await load("gone", "?1").then(() => { throw new Error("found") }, () => {});
+         if (one !== same || one === two || one.add() !== 1 || two.count !== 0) throw new Error("not its own module");
+       });`,
+      `"use strict"; const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
+       it("CommonJS", async () => {
+         (await load("node:path")).join("a");
+         const { count } = await load(pathToFileURL(__dirname + "/counter.mjs"));
+         if (count !== 1 || (function () { return this; })()) throw new Error("another module, or not strict");
+       });`,
+    ];
+    const files = ["computed.test.mjs", "computed.test.cjs"];
+    for (const [index, file] of files.entries()) {
+      const options = { toFrameworks: "./.own-tests", usesMocha: index === 1, announcement: announcementOf(file) };
+      writeFileSync(join(root, file), rewriteTest(sources[index]!, options));
+      expect(addComputedImports(root, file)).toBe(true);
+    }
+    const entry = writeProgram(root, files, {
+      name: "computed",
+      framework: "mocha",
+      registry: REGISTRY_IN_NODE_SOURCE,
+    });
+    const inNode = await runInNode(entry);
+    for (const file of files) await useNamesOfNode(root, file);
+    for (const result of [inNode, await runInNode(entry)])
+      expect(files.map((file) => resultOfFile(result, file).statuses)).toEqual([[true, true], [true]]);
+  });
+
+  it.each([
+    ["tap", 'import t from "tap"; const { test, testdir } = t; const link = t.fixture("symlink", "file");'],
+    [
+      "ubqtest",
+      'import { test as run, testdir } from "ubqtest"; const link = ""; const test = (name, body) => run(name, () => body());',
+    ],
+  ])("makes the directories that tests of %s describe", async (framework, imports) => {
+    const [result] = await outcomes(
+      framework,
+      `import { existsSync, readFileSync } from "node:fs";
+       ${imports}
+       const shared = testdir({ "file": "of all", "deep": { "er": "" }, link });
+       let own;
+       process.chdir(shared + "/deep");
+       const check = (holds) => { if (!holds) throw new Error("no"); };
+       test("first", async () => {
+         own = testdir({ a: "1" });
+         check(readFileSync(own + "/a", "utf8") === "1" && own !== shared);
+       });
+       test("second", async () => {
+         check(!existsSync(own) && existsSync(shared + "/deep/er"));
+         check(readFileSync(shared + "/link", "utf8") === (link === "" ? "" : "of all"));
+       });`,
+    );
+    expect(result).toEqual({ first: "", second: "" });
+  });
+
+  it("cleans up after a file where no test follows the hook", async () => {
+    const [, second] = await outcomes(
+      "tap",
+      'import t from "tap"; t.test("a", (t) => t.end()); t.teardown(() => void (globalThis.isOver = true));',
+      'import t from "tap"; t.test("b", (t) => { t.equal(globalThis.isOver, true); t.end(); });',
+    );
+    expect(second).toEqual({ b: "" });
+  });
+});

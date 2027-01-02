@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: keyed-collections
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 7838
 depends_on: [8482]
 related: [7933, 8481]

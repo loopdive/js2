@@ -2,7 +2,7 @@
 id: 5271
 title: "ES2015 standalone: statements + language semantics — r2 residual pass (68 rows)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-02
 updated: 2026-12-25
 priority: high

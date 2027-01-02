@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: function-prototype-tostring
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 7777, 8327]
 ---
 

@@ -3,7 +3,7 @@ id: 6911
 title: "Linear IR charCodeAt provider: reusable emission body and exact preservation"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-07
 updated: 2026-12-25
 priority: high

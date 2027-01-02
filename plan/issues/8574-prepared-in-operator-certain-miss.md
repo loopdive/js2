@@ -2,7 +2,7 @@
 id: 8574
 title: "IR path: `in` and Reflect.has answer a miss by the same proof as a member read"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

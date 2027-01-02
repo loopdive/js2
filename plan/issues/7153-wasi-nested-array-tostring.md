@@ -2,7 +2,7 @@
 id: 7153
 title: "WASI: nested arrays still stringify as [object Object] — the WASI __to_primitive vec arm never reserves the array ToString driver"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-27
 completed: 2026-10-27

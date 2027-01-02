@@ -3,7 +3,7 @@ id: 4777
 title: "ES2015 standalone Map/Set iterator prototype Symbol.toStringTag"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-12-25
 assignee: codex/es6-next-bounded-fix-2

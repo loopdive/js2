@@ -2,7 +2,7 @@
 id: 4677
 title: "ES6 standalone: String.prototype.trimLeft/trimRight aliases"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-25
 updated: 2026-08-25
 completed: 2026-08-25

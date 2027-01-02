@@ -9,7 +9,7 @@ feasibility: easy
 task_type: feature
 area: website
 goal: test-infrastructure
-sprint: current
+sprint: 79
 depends_on: [9212]
 ---
 

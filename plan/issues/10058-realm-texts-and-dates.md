@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: realms
 goal: spec-completeness
-sprint: current
+sprint: 79
 related: [8781, 9218, 8297, 8903, 9738]
 ---
 
