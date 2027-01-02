@@ -47,7 +47,7 @@ class LeadingCodeReader {
     private readonly isLinked: (specifier: string) => boolean,
   ) {
     for (const statement of source.statements) {
-      if (!ts.isFunctionDeclaration(statement) || !statement.name) continue;
+      if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body) continue;
       this.held.set(statement.name.text, statement.asteriskToken || statement.modifiers ? "value" : "function");
       if (wrapsAsDefault(statement)) this.interops.add(statement.name.text);
     }

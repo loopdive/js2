@@ -45,7 +45,7 @@ Found in the own tests of color-convert (issue 11027), a script that the test se
 
 Done as planned.
 
-Not in this issue, each as before:
+Not in this issue, each as before (#11038 adds the first two and the early errors):
 
 - `import()` in a CommonJS file, also in the entry. There one specifier can name two modules, that of `require` and that
   of `import()`. PR 10672 works on CommonJS files that import.
