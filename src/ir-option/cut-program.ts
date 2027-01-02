@@ -6,7 +6,7 @@
 // several modules for this, its pieces.
 
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { evaluationOrder } from "../ir/modules/module-evaluation-order.js";
+import { evaluationOrder } from "../shared/evaluation-order.js";
 import { spelledPropertyNames } from "../shared/contracts/regexp-unicode-ranges.js";
 import { packageDirectory } from "../shared/package-directory.js";
 import { ts } from "../ts-api.js";

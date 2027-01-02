@@ -2,13 +2,7 @@
 //
 // (#10129) What the modules of a program ask of each other, read from their syntax.
 
-import {
-  buildBareSpecifierLookup,
-  buildProjectModuleResolutionLookup,
-  normalizeMultiFileName,
-  type ProjectModuleResolutions,
-  multiFileResolver,
-} from "../checker/multi-file-paths.js";
+import { type ProjectModuleResolutions, programResolver } from "../checker/multi-file-paths.js";
 import { writtenLater } from "../ir/analysis/later-writes.js";
 import { suspendsAtAwait } from "../ir/async/generator-selection.js";
 import { isResolvedBinding } from "../ir/modules/export-resolution.js";
@@ -123,13 +117,6 @@ function perModule<T>(answer: (module: ts.SourceFile) => T): (module: ts.SourceF
 
 /** A module whose requests are found after it. */
 type ParsedModule = Omit<ProgramModule, "requests"> & { requests: readonly ModuleRequest[] };
-
-/** How the files of a program, by their normalized names, find each other. */
-export function programResolver({ files, resolutions }: Omit<ProgramFiles, "entry">) {
-  const names = new Map(Object.keys(files).map((file) => [normalizeMultiFileName(file), file]));
-  const resolved = buildProjectModuleResolutionLookup(resolutions);
-  return { names, resolved, resolveImport: multiFileResolver(names, buildBareSpecifierLookup(names), resolved) };
-}
 
 /** The modules that the entry of a program reaches. */
 export function moduleGraph(program: ProgramFiles): ModuleGraph {

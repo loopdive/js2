@@ -31,7 +31,8 @@ import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { type AsyncModuleGraph, asyncModuleGraph, evaluatedRequests, type GraphRequest } from "./async-module-graph.js";
-import { evaluationOrder, isMadeAtLoad } from "./module-evaluation-order.js";
+import { evaluationOrder } from "../../shared/evaluation-order.js";
+import { isMadeAtLoad } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 

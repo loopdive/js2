@@ -8,7 +8,10 @@ import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
-import { typeFiles } from "./type-files.js";
+import { typeFiles } from "../checker/type-files.js";
+import { computedModules } from "../ir/modules/dynamic-imports.js";
+import { importExpressions } from "../shared/import-calls.js";
+import { moduleRequests } from "../shared/module-requests.js";
 import { withSourceEdits } from "./source-edit-texts.js";
 import { type EditedText, editText, type FileOrigin, type FileOrigins, type TextEdit } from "./edited-text.js";
 
@@ -134,7 +137,13 @@ export function javaScriptProgram(
   const origins = new Map<string, FileOrigin>();
   const output: Record<string, string> = {};
   const names = new Map(keys.map((name) => [normalizeMultiFileName(name), outputOf(name)]));
-  const onlyTypes = typeFiles(ast, { files, entry, resolutions });
+  const code = {
+    sourceFiles: ast.sourceFiles,
+    requests: moduleRequests(ast.checker),
+    computedModules: (source: ts.SourceFile) =>
+      computedModules(ast.checker, source, importExpressions(source), ast.sourceFiles),
+  };
+  const onlyTypes = typeFiles(code, { files, entry, resolutions });
   const isLoaded = (name: string): boolean => !onlyTypes.has(normalizeMultiFileName(name));
   for (const [name, text] of Object.entries(files)) {
     if (!isLoaded(name)) continue;

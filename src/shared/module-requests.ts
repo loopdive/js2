@@ -9,6 +9,7 @@ import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
 import { identifierValueSymbol } from "./binding-writes.js";
 import { isValueReference } from "./intrinsic-prototype-writes.js";
+import { nodesOf } from "./syntax-nodes.js";
 
 export type RequestsModule = (statement: ts.Statement) => boolean;
 
@@ -21,25 +22,67 @@ export function moduleRequests(checker: ts.TypeChecker): RequestsModule {
   return requests;
 }
 
-/** Walks a TypeScript file once, when the first import of names in it is asked about. */
+/**
+ * (#11108) {@link moduleRequests} for a program without a checker. It may answer true where that one knows better: for a
+ * name that a local one hides, for a type that is used like a value, and for a re-export that does not say it is a type.
+ */
+export function moduleRequestsBySyntax(): RequestsModule {
+  const usedIn = oncePerFile(namesUsedAsValues);
+  return requestsWith(
+    (binding) => !ts.isTypeOnlyImportOrExportDeclaration(binding) && usedIn(binding).has(binding.name!.text),
+    (specifier) => !specifier.isTypeOnly,
+  );
+}
+
 function createModuleRequests(checker: ts.TypeChecker): RequestsModule {
-  const usedBySource = new Map<ts.SourceFile, ReadonlySet<ts.Symbol>>();
-  const used = (binding: ts.ImportClause | ts.NamespaceImport | ts.ImportSpecifier): boolean => {
-    const source = binding.getSourceFile();
-    let symbols = usedBySource.get(source);
-    if (!symbols) usedBySource.set(source, (symbols = importsUsedAsValues(checker, source)));
-    return symbols.has(checker.getSymbolAtLocation(binding.name!)!);
+  const usedIn = oncePerFile((source) => importsUsedAsValues(checker, source));
+  return requestsWith(
+    (binding) => usedIn(binding).has(checker.getSymbolAtLocation(binding.name!)!),
+    ({ name }) => namesValue(checker, checker.getSymbolAtLocation(name)),
+  );
+}
+
+type ImportBinding = ts.ImportClause | ts.NamespaceImport | ts.ImportSpecifier;
+
+/** Walks a TypeScript file once, when the first import of names in it is asked about. */
+function oncePerFile<T>(answer: (source: ts.SourceFile) => T): (node: ts.Node) => T {
+  const answers = new Map<ts.SourceFile, T>();
+  return (node) => {
+    const source = node.getSourceFile();
+    if (!answers.has(source)) answers.set(source, answer(source));
+    return answers.get(source)!;
   };
-  return (statement) => {
+}
+
+const requestsWith =
+  (isUsed: (binding: ImportBinding) => boolean, isValue: (specifier: ts.ExportSpecifier) => boolean): RequestsModule =>
+  (statement) => {
     if (statement.flags & ts.NodeFlags.JavaScriptFile) return true;
     if (ts.isImportDeclaration(statement))
-      return !statement.importClause || importedBindings(statement.importClause).some(used);
+      return !statement.importClause || importedBindings(statement.importClause).some(isUsed);
     if (!ts.isExportDeclaration(statement) || !statement.moduleSpecifier) return true;
     if (statement.isTypeOnly) return false;
     const { exportClause } = statement;
     if (!exportClause || ts.isNamespaceExport(exportClause)) return true;
-    return exportClause.elements.some(({ name }) => namesValue(checker, checker.getSymbolAtLocation(name)));
+    return exportClause.elements.some(isValue);
   };
+
+/** The names whose import `source` may keep for a value: what {@link importsUsedAsValues} asks the checker about. */
+function namesUsedAsValues(source: ts.SourceFile): ReadonlySet<string> {
+  const mayKeep = (node: ts.Node): node is ts.Identifier =>
+    ts.isIdentifier(node) &&
+    (isValueReference(node) || namesMember(node) || startsAlias(node) || ts.isExportSpecifier(node.parent));
+  const namesOther = (node: ts.Node): boolean =>
+    ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined);
+  const names = new Set(nodesOf(source, mayKeep, namesOther).map(({ text }) => text));
+  return nodesOf(source, isJsx).length > 0 ? names.add("React") : names;
+}
+
+/** Whether `name` is the `N` of `import Q = N.q`. */
+function startsAlias(name: ts.Node): boolean {
+  let whole = name;
+  while (ts.isQualifiedName(whole.parent) && whole.parent.left === whole) whole = whole.parent;
+  return ts.isImportEqualsDeclaration(whole.parent);
 }
 
 /**
@@ -73,7 +116,7 @@ const exportedBy = (checker: ts.TypeChecker, name: ts.Identifier): ts.Symbol | u
   checker.resolveName(name.text, name, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, false) ??
   checker.getSymbolAtLocation(name);
 
-function importedBindings(clause: ts.ImportClause): (ts.ImportClause | ts.NamespaceImport | ts.ImportSpecifier)[] {
+function importedBindings(clause: ts.ImportClause): ImportBinding[] {
   const { namedBindings } = clause;
   const named = !namedBindings ? [] : ts.isNamespaceImport(namedBindings) ? [namedBindings] : namedBindings.elements;
   return clause.name ? [clause, ...named] : [...named];
