@@ -35,6 +35,15 @@ describe("cold runs", () => {
       { startup: 2, init: 9, cold: 1 },
     ];
     expect(medianRun(runs)).toEqual({ us: 11, steps: runs[0] });
+    const slow = { startup: 3, init: 2, cold: 16 };
+    expect(medianRun([slow, runs[0]])).toEqual({
+      us: 16,
+      steps: {
+        startup: (runs[0].startup + 3) / 2,
+        init: (runs[0].init + 2) / 2,
+        cold: (runs[0].cold + 16) / 2,
+      },
+    });
   });
 });
 

@@ -18,6 +18,8 @@ import {
   requiredPreparedEmission,
   requiredPreparedFailure,
 } from "../../src/test262/test262-prepared-entry.ts";
+import { withRunTimeCode } from "../../src/test262/runtime-eval.ts";
+import { ts } from "../../src/ts-api.ts";
 import { LINEAR_COMPILE, optimizeBenchmark } from "../../src/benchmarks/prepared-compile.ts";
 import {
   calibrateReps,
@@ -30,7 +32,7 @@ import {
   parseWorkerArgs,
   stackTop,
 } from "./common.mjs";
-import { buildDriver, COMMON_OPTIONS, PREPARED_OPTIONS } from "./driver.mjs";
+import { buildDriver, buildOptions } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const LANES = { ir: { target: "standalone" }, "ir-linear": LINEAR_COMPILE };
@@ -39,10 +41,11 @@ const args = parseWorkerArgs();
 const meta = MANIFEST.benchmarks[args.bench];
 const now = () => performance.now();
 const row = { bench: args.bench, lane: args.lane, engine: `js2 (${args.lane}) on node ${process.version}` };
-const options = LANES[args.lane];
-if (!options) {
+const lane = LANES[args.lane];
+if (!lane) {
   emitRow({ ...row, status: "skipped", reason: `unknown js2 lane ${args.lane}` });
 }
+const { runsTexts, options } = buildOptions(args.bench);
 
 const src = buildDriver(args.bench, { tamper: args.tamper, typed: true });
 const outDir = join(REPO_ROOT, ".tmp", "octane");
@@ -55,12 +58,9 @@ row.driver = driverPath;
 let result;
 const t0 = now();
 try {
-  result = await compile(src, {
-    fileName: "octane.ts",
-    ...COMMON_OPTIONS,
-    ...PREPARED_OPTIONS,
-    target: options.target,
-  });
+  const request = { fileName: "octane.ts", ...options, target: lane.target };
+  const parsed = () => ts.createSourceFile(request.fileName, src, ts.ScriptTarget.Latest, true);
+  result = await compile(src, runsTexts ? await withRunTimeCode(parsed(), request) : request);
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `compiler threw: ${describeThrown(e)}`, stack: stackTop(e) });
 }
@@ -90,7 +90,9 @@ writeFileSync(row.emitted, result.binary);
 let binary;
 const optimizeStarted = now();
 try {
-  ({ binary } = await optimizeBenchmark(result.binary, { ...options, optimizeLevel: 3 }));
+  // LLVM takes no module with QuickJS, which has a memory of its own.
+  if (!runsTexts) row.optimizer = lane.optimizer;
+  ({ binary } = await optimizeBenchmark(result.binary, { ...lane, optimizer: row.optimizer, optimizeLevel: 3 }));
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `optimizer: ${describeThrown(e)}`, stack: stackTop(e) });
 }

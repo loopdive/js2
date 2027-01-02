@@ -12,7 +12,9 @@ import { pageModule, programScript } from "./script.mjs";
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
 const CHILD = join(import.meta.dirname, "child.mjs");
-const TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 180_000;
+/** No round starts after this time, so programs that take half a minute get fewer. */
+const ROUNDS_MS = 60_000;
 export const COLD_ROUNDS = 9;
 
 /**
@@ -27,12 +29,17 @@ export const COLD_ROUNDS = 9;
 
 /**
  * (#11078) The run with the median time, as a whole: its steps add up to its time, which medians of each step would not.
+ * Of an even number of runs it is the mean of the two in the middle.
  * @param {ColdSteps[]} runs
  * @returns {ColdTime}
  */
 export function medianRun(runs) {
-  const times = runs.map((steps) => ({ us: steps.startup + steps.init + steps.cold, steps }));
-  return times.sort((left, right) => left.us - right.us)[times.length >> 1];
+  const sum = ({ startup, init, cold }) => startup + init + cold;
+  const sorted = [...runs].sort((left, right) => sum(left) - sum(right));
+  const [lower, upper] = [sorted[(sorted.length - 1) >> 1], sorted[sorted.length >> 1]];
+  const mean = (step) => (lower[step] + upper[step]) / 2;
+  const steps = { startup: mean("startup"), init: mean("init"), cold: mean("cold") };
+  return { us: sum(steps), steps };
 }
 
 /**
@@ -45,7 +52,8 @@ export function medianRun(runs) {
 export async function measureColdFiles(lanes, { entry, args = [], input, page }, rounds = COLD_ROUNDS) {
   const samples = lanes.map(() => []);
   let expected;
-  for (let round = 0; round < rounds; round++) {
+  const started = performance.now();
+  for (let round = 0; round < rounds && (round === 0 || performance.now() - started < ROUNDS_MS); round++) {
     for (const [index, lane] of lanes.entries()) {
       const command =
         lane.kind === "native"

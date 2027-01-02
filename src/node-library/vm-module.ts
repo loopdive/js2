@@ -18,6 +18,7 @@ import { elementMember, namedElements, wholeNames } from "./module-statements.js
 
 const VM_METHODS: ReadonlySet<string> = new Set(["runInNewContext", "isContext", "createContext", "runInContext"]);
 
+const NO_CONTEXT = "vm without a matching context creation";
 type Unsupported = { what: string; at: ts.Node };
 
 type Methods = Map<string, string>;
@@ -181,18 +182,19 @@ function scriptsText(imports: readonly NodeImport[], besideNodes: boolean): stri
   return "what" in plan ? plan : vmSource(VM_FILE, plan.count, plan, besideNodes);
 }
 
-/** Whether a CommonJS file requires `vm`, which may be for a call that it never makes. */
+/** Whether a CommonJS file requires `vm`. */
 const isRequired = ({ names }: NodeImport): boolean => names.includes(LOADER_EXPORT);
 
 /**
  * `imports`, of which those of `vm` whose scripts are known here take the module `text` with a realm for each context.
- * A required CommonJS file with another script gets Node's own `vm` (#10762), which says so when the script shall run. For
- * an ES module, which the first file of a program becomes too, that is an error here.
+ * A file with another script gets Node's own `vm` (#10762), which says so when the script shall run. `lacks` has it, unless
+ * it is a CommonJS file, whose `require` may be for a call that it never makes.
  */
 export function withScriptsVm<Import extends NodeImport>(
   imports: readonly Import[],
-): { readonly imports: readonly Import[]; readonly text?: string } | Unsupported {
+): { readonly imports: readonly Import[]; readonly text?: string; readonly lacks: readonly Unsupported[] } {
   const all = imports.filter(({ id, typeOnly }) => id === "vm" && !typeOnly);
+  const lacks: Unsupported[] = [];
   let known = all;
   while (known.length > 0) {
     const text = scriptsText(known, known.length < all.length);
@@ -201,14 +203,16 @@ export function withScriptsVm<Import extends NodeImport>(
       return {
         imports: imports.map((taking) => (withScripts.has(taking) ? { ...taking, id: SCRIPTS_VM } : taking)),
         text,
+        lacks,
       };
     }
     const file = text.at.getSourceFile();
-    const others = known.filter((taking) => taking.source !== file || !isRequired(taking));
-    if (others.length === known.length) return text;
-    known = others;
+    // A file taken out before may be the one that creates the context.
+    const isMissing = text.what !== NO_CONTEXT || known.length === all.length;
+    if (isMissing && known.some((taking) => taking.source === file && !isRequired(taking))) lacks.push(text);
+    known = known.filter(({ source }) => source !== file);
   }
-  return { imports };
+  return { imports, lacks };
 }
 
 /** A test graph keeps its original require calls rather than importing a loader. */
@@ -253,6 +257,6 @@ function planVm(files: ReadonlyMap<ts.SourceFile, VmFile>, requireName: string):
   }
   const [reader] = uses.readers;
   if (reader ? !uses.methods.has("createContext") : !uses.count && !uses.methods.has("isContext"))
-    return { what: "vm without a matching context creation", at: reader ?? [...files.keys()][0]! };
+    return { what: NO_CONTEXT, at: reader ?? [...files.keys()][0]! };
   return uses;
 }

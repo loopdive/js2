@@ -5,7 +5,7 @@
 // (#10633) A program with more LLVM text than a JavaScript string holds takes the same units.
 import { constants } from "node:buffer";
 import { NativeBuildError } from "./clang.js";
-import { commandSources } from "./command-sources.js";
+import { commandSources, type Division } from "./command-sources.js";
 import {
   type LlvmFunction,
   canImportBody,
@@ -14,6 +14,7 @@ import {
   defineFunction,
   defineVariable,
   SYMBOLS,
+  symbolOf,
 } from "./llvm-definitions.js";
 import { type TranslatedModule, wholeModule } from "./module-to-llvm.js";
 import { type NativeCallWeight, trainedImports } from "./trained-imports.js";
@@ -26,7 +27,7 @@ function imports({ functions, variables }: TranslatedModule, maxBody: number) {
   const declarations = new Map<string, string>();
   const small = new Map<string, LlvmFunction>();
   const names = functions.map((fn) => {
-    const name = fn.head.slice(fn.head.indexOf("@"), fn.head.indexOf("("));
+    const name = symbolOf(fn);
     declarations.set(name, declareFunction(fn));
     if (canImportBody(fn, Math.min(2048, maxBody))) small.set(name, fn);
     return name;
@@ -50,7 +51,8 @@ function programUnits(
   maxBody: number,
   weights: readonly NativeCallWeight[] | undefined,
   mostText: number,
-): Record<string, string> {
+  incremental: boolean,
+) {
   const { functions, variables, start, frame } = program;
   const unit = Math.min(UNIT, mostText);
   const { names, external, small, declarations } = imports(program, maxBody);
@@ -96,6 +98,8 @@ function programUnits(
     if (quick) flush(true);
   });
   flush();
+  // Stop counting before the separate globals and entry points.
+  const split = incremental && index > 1;
   trained = undefined;
   // An LLVM alias must share its unit with the definition it names.
   // Keep the exception record with the C entry points, including @js2_thrown.
@@ -109,7 +113,7 @@ function programUnits(
     references(entry);
   }
   flush();
-  return units;
+  return { files: units, split };
 }
 
 function renderPart(frame: TranslatedModule["frame"], lines: readonly string[], proposal?: readonly string[]): string {
@@ -132,12 +136,16 @@ const textOf = ({ start, variables, functions }: TranslatedModule): number =>
 /** The LLVM files of `module`. More than `mostText` does not go into one: the frame and its helpers need room too. */
 export function programFiles(
   module: TranslatedModule,
-  layout: "whole" | "incremental",
+  layout: "whole" | "incremental" | Division,
   maxBody = Infinity,
   weights?: readonly NativeCallWeight[],
   mostText = constants.MAX_STRING_LENGTH / 2,
-): Record<string, string> {
-  if (module.functions.some((fn) => fn.body.length > maxBody) || textOf(module) > mostText)
-    return programUnits(module, maxBody, weights, mostText);
-  return layout === "whole" ? { "program.ll": wholeModule(module) } : commandSources(module);
+): { files: Record<string, string>; split: boolean } {
+  if (typeof layout === "string") {
+    if (module.functions.some((fn) => fn.body.length > maxBody) || textOf(module) > mostText)
+      return programUnits(module, maxBody, weights, mostText, layout === "incremental");
+    if (layout === "whole") return { files: { "program.ll": wholeModule(module) }, split: false };
+  }
+  const files = commandSources(module, layout === "incremental" ? undefined : layout);
+  return { files, split: Object.hasOwn(files, "code-1.ll") };
 }

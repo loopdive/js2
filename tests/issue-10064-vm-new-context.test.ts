@@ -134,18 +134,13 @@ describe("#10064 standalone vm", () => {
     "vm.runInNewContext('({[f()]:1})')",
     "vm.Script",
     "vm.runInNewContext",
-  ])("rejects %s before it can become a catchable missing binding", async (expression) => {
-    const result = await compile(
-      `import vm from "vm";export function run():number{try{${expression};}catch(e){return 1;}return 0;}`,
-      options,
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors[0]?.message).toContain("vm");
+  ])("knows that it cannot run %s", async (expression) => {
+    const source = `import vm from "vm";export function run():number{try{${expression};}catch(e){return 1;}return 0;}`;
+    await expect(withNodeModules({ files: { "a.ts": source } })).rejects.toThrow("vm");
   });
-  it("rejects a reservation larger than the backend table", async () => {
+  it("knows a reservation larger than the backend table", async () => {
     const calls = 'vm.runInNewContext("({})");'.repeat(FUNCTION_REALM_MASK + 1);
-    const result = await compile(`import vm from "vm";export function run():number{${calls}return 0;}`, options);
-    expect(result.success).toBe(false);
-    expect(result.errors[0]?.message).toContain("realm table");
+    const source = `import vm from "vm";export function run():number{${calls}return 0;}`;
+    await expect(withNodeModules({ files: { "a.ts": source } })).rejects.toThrow("realm table");
   });
 });

@@ -44,12 +44,20 @@ export async function withRuntimeEval(
     return options;
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   if (!needsEngine(file)) return options;
+  return withRunTimeCode(file, options);
+}
+
+/** `options` with the engine for the texts that only run time knows, where `file` may run one. */
+export async function withRunTimeCode<Options extends Test262CompileOptions>(
+  file: ts.SourceFile,
+  options: Options,
+): Promise<Options> {
   const runtime = await runTimeCode([file], true);
   const engine = runtime?.engine;
   if (!runtime || !engine) return options;
   return {
     ...options,
-    realmLibraries: [...libraries, runtime.library],
+    realmLibraries: [...(options.realmLibraries ?? []), runtime.library],
     completeModule: (module) => (asksForEngine(module) ? { module: withEngine(module, engine) } : undefined),
   };
 }
