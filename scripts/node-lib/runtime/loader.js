@@ -85,6 +85,7 @@ function loadBuiltin(library, id) {
 
 module.exports = function createLoader(library, builtinIds) {
   library.loadedBindings = { __proto__: null };
+  // The directory `library.cwd` and this mask are the program's, whatever it puts in place of `process.cwd`.
   library.fileMask = 0o22;
   library.builtinIds = builtinIds;
   library.modules = { __proto__: null };
@@ -92,7 +93,7 @@ module.exports = function createLoader(library, builtinIds) {
   library.hasBinding = (name) => name in library.bindings;
   library.require = (id) => loadBuiltin(library, id);
   library.require.library = library;
-  library.process = runPart(library, "process", library.process, { exports: {} }, library.require, library.cwd);
+  library.process = runPart(library, "process", library.process, { exports: {} }, library.require);
   library.modules["internal/bootstrap/realm"] = {
     exports: {
       internalBinding: library.internalBinding,
