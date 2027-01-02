@@ -165,15 +165,29 @@ export function entryArgumentsObject(
   return { count, vector: argv };
 }
 
-/** The entry's count and its arguments as a vector: the extras are taken before the count consumes them. */
-function entryArguments(
-  incoming: readonly IrValueId[],
-  builder: IrFunctionBuilder,
-): { count: IrValueId; vector: IrValueId } {
+const argumentOffset = (builder: IrFunctionBuilder, value: number) =>
+  builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
+
+/** Save the extras before taking the full count. Only the private vector drops the skipped formals. */
+function entryArguments(incoming: readonly IrValueId[], builder: IrFunctionBuilder, first = 0) {
   requireDynamicIncoming(incoming, builder);
-  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
+  const ref = irVal({ kind: "externref" });
+  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], ref)!;
   const count = builder.emitDynArgumentsLength(incoming.length);
-  return { count, vector: incoming.length ? entryVector(incoming, count, extras, builder) : extras };
+  if (!incoming.length) return { count, vector: extras };
+  // The vector constructor clamps the requested length to the supplied slots, including zero on underflow.
+  const length = first
+    ? builder.emitBinary("f64.sub", count, argumentOffset(builder, first), irVal({ kind: "f64" }))
+    : count;
+  const values = incoming.slice(first).map((value) => builder.emitCoerceToExternref(value));
+  const head = builder.emitCall(irClosureVectorReference(values.length), [length, ...values], ref)!;
+  const vector = builder.emitIfElseValue(
+    builder.emitRefIsNull(extras),
+    () => head,
+    () => builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS), [head, argumentOffset(builder, 0), extras], ref)!,
+    ref,
+  );
+  return { count, vector };
 }
 
 /**
@@ -190,10 +204,11 @@ export function takeEntry(
   builder: IrFunctionBuilder,
 ): readonly PendingParameterBinding[] {
   const rest = pending.find((binding) => binding.parameter.dotDotDotToken !== undefined);
-  const entry = rest && frame?.vector === undefined ? entryArguments(incoming, builder) : undefined;
+  const first = incoming.length - 1;
+  const entry = rest && frame?.vector === undefined ? entryArguments(incoming, builder, first) : undefined;
   if (frame) frame.count ??= entry?.count ?? builder.emitDynArgumentsLength(incoming.length);
   if (!rest) return pending;
-  const start = builder.emitConst({ kind: "f64", value: incoming.length - 1 }, irVal({ kind: "f64" }));
+  const start = argumentOffset(builder, entry ? 0 : first);
   const vector = frame?.vector ?? entry!.vector;
   const rawValue = builder.emitCall(irRuntimeFuncRef(ARGUMENT_ARRAY_HELPER), [vector, start], irDynamic())!;
   return pending.map((binding) => (binding === rest ? { ...binding, rawValue } : binding));
@@ -207,22 +222,6 @@ export function writeParameter(cell: IrValueId, value: IrValueId, builder: IrFun
   builder.emitCall(irIntrinsicFuncRef("js.object.write-parameter"), [cell, value], null);
 }
 
-/** The invocation's arguments: the first `count` of its formals' incoming values, followed by `extras`. */
-function entryVector(
-  incoming: readonly IrValueId[],
-  count: IrValueId,
-  extras: IrValueId,
-  builder: IrFunctionBuilder,
-): IrValueId {
-  const externref = irVal({ kind: "externref" });
-  const formals = builder.emitCall(
-    irClosureVectorReference(incoming.length),
-    [count, ...incoming.map((value) => builder.emitCoerceToExternref(value))],
-    externref,
-  )!;
-  const start = builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }));
-  return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS), [formals, start, extras], externref)!;
-}
 export const ENTRY_REQUIRED = "indexed argument requires a dynamic parameter and its entry count";
 
 /** A frame that reads the incoming values back as arguments needs them as passed: a specialised formal may not be. */
