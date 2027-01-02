@@ -69,11 +69,17 @@
         warm speed over time, with the change since its first run.
       </p>
       <p class="lead">
+        <strong>Size</strong>
+        is what a program brings along: the WebAssembly module, the executable, or for V8 the minified script. The grey
+        part is the engine that it needs to run, V8 (inside Node.js) or Wasmtime. A native executable needs none. The
+        buttons above leave the engine out.
+      </p>
+      <p class="lead">
         <strong>Runtime</strong>
         in the menu turns every bar on this website into times, one step after another: startup loads the program, init
         runs its top-level code, cold is its first call, and warm is one call after many. The whole bar is the whole
-        time, and the thin bar below it is V8's. Starting Node.js or Wasmtime itself is not counted, and neither is
-        loading a native program.
+        time, and the two lines are V8's first run and its whole time. Starting Node.js or Wasmtime itself is not
+        counted, and neither is loading a native program.
       </p>
       <p class="lead">
         js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
@@ -109,7 +115,7 @@
         Where a trained build is shown, js2 uses profiles from parsing esbuild and Axios to guide a second compilation.
         Native builds also use LLVM profiles from those two packages. The measured self-parse stays out of training.
       </p>
-      <benchmark-table section="acorn" columns="speed"></benchmark-table>
+      <benchmark-table section="acorn" columns="speed size"></benchmark-table>
     </section>
 
     <section id="octane">
@@ -158,15 +164,15 @@
       <h2>In Wasmtime, without a JavaScript engine</h2>
       <p>
         What one request costs on an edge server. WasmGC and Linear memory are the program compiled by js2, Interpreter
-        a small module that uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside.
-        The bars compare with JavaScript in V8. Interpreter and Engine are only measured again when their own setup
-        changes, so their figures can be older than the line below the table says.
+        a small module that uses an interpreter loaded before (not in its size), Engine a module with a whole JavaScript
+        engine inside. The bars compare with JavaScript in V8. Interpreter and Engine are only measured again when their
+        own setup changes, so their figures can be older than the line below the table says.
       </p>
       <benchmark-table
         section="wasmtime"
         columns="speed size"
         speed="fresh instance per request, and after many calls"
-        size=".wasm file"
+        size=".wasm file, V8: minified script"
       ></benchmark-table>
     </section>
 
@@ -201,7 +207,7 @@
         columns="speed compile size"
         compile="at run time, per text"
         speed="first eval without compiling, then again on every call"
-        size="modules or program"
+        size="without js2 itself, which the side module's host needs"
       ></benchmark-table>
     </section>
 

@@ -1,4 +1,4 @@
-// <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="speed trend">
+// <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="speed size trend">
 //
 // The one form of every section on the benchmark page: a program per row, its first run and its speed after many in
 // one bar, the trend beside it. A program with a source or a trend opens to show both. `speed`,
@@ -7,6 +7,7 @@
 // The visitor chooses which lanes it shows (benchmark-engine.js).
 import { element } from "./benchmark-bar.js";
 import { groupsFor, loadSection, medianLanes, RESULTS } from "./benchmark-programs.js";
+import { engineNote } from "./benchmark-size-bar.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
 import { benchmarkSetup } from "./benchmark-setup.js";
 import { missingFrom } from "./benchmark-speed-data.js";
@@ -70,18 +71,19 @@ class BenchmarkTable extends HTMLElement {
         ...shown.map((group) => this._table(group, choice)),
         ...(missing ? [element("p", "message", missing)] : []),
         ...(await benchmarkSetup(section, RESULTS)),
+        ...engineNote(lanes, choice.engines),
       ];
     } catch (error) {
       return [element("p", "message", `The results failed to load: ${error.message}`)];
     }
   }
 
-  _table(group, { bars }) {
-    const columns = (this.getAttribute("columns") ?? "speed trend").split(" ");
+  _table(group, { bars, engines }) {
+    const columns = (this.getAttribute("columns") ?? "speed size trend").split(" ");
     const notes = Object.fromEntries(columns.map((name) => [name, this.getAttribute(name) ?? ""]));
     // The trends of a section begin together, those of the overview do not.
     if (this.getAttribute("section") !== "overview") notes.trend = trendStart(group.programs);
-    return speedTable(group, { columns, notes, bars, states: this.getAttribute("states")?.split(" ") });
+    return speedTable(group, { columns, notes, bars, engines, states: this.getAttribute("states")?.split(" ") });
   }
 }
 

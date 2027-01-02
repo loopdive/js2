@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { addFrameworks, linkRepository, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addFrameworks, copyDependencies, linkRepository, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
 import { addComputedImports, useNamesOfNode } from "./dogfood/own-tests/computed-imports.mjs";
 import { addOwnModules } from "./dogfood/own-tests/replaced-modules.mjs";
 import { withFirstLine } from "./dogfood/own-tests/mocks.mjs";
@@ -562,6 +562,37 @@ describe("the npm packages' own tests", () => {
       "the repository",
       "another copy",
     ]);
+  });
+
+  it("gives the repository copies of its dependencies, which find it by the package's name (#11098)", () => {
+    const write = (path: string, text: string) => {
+      mkdirSync(join(root, "release", path, ".."), { recursive: true });
+      writeFileSync(join(root, "release", path), text);
+    };
+    const packages = {
+      a: { b: "1", c: "1", shared: "1" },
+      b: { a: "1", shared: "1", deep: "1" },
+      c: { shared: "2", deep: "1" },
+      "c/node_modules/shared": {},
+      deep: { shared: "1" },
+      shared: {},
+    };
+    for (const [name, dependencies] of Object.entries(packages)) {
+      const loads = Object.keys(dependencies).map((needed) => `${needed}: require("${needed}")`);
+      write(`node_modules/${name}/package.json`, JSON.stringify({ dependencies }));
+      write(`node_modules/${name}/index.js`, `module.exports = { is: "${name}", ${loads.join()} };`);
+    }
+    write("node_modules/a/index.js", 'module.exports = "the published package";');
+    write("repository/index.js", 'module.exports = "the repository";');
+    write("package-lock.json", JSON.stringify({ packages: {} }));
+    const repository = join(root, "release/repository");
+    linkRepository("a", join(root, "release"), repository);
+    copyDependencies(join(root, "release/node_modules/a"), repository);
+    const load = createRequire(join(repository, "index.js"));
+    expect(load("b")).toMatchObject({ a: "the repository", deep: { shared: { is: "shared" } } });
+    expect(load("b").shared).toBe(load("shared"));
+    // Each finds the version that it was installed with.
+    expect(load("c").shared.is).toBe("c/node_modules/shared");
   });
 
   it("does not count a test that skips itself", async () => {

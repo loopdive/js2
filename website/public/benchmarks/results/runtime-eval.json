@@ -13,6 +13,7 @@
       "source": "export function run(n: number): number {\n  return eval(\"let h = 0; for (let i = 0; i < n; i++) h = (h * 31 + i) | 0; h\");\n}\n",
       "coldJsUs": 1422.241999999997,
       "jsUs": 57.753279999960796,
+      "jsBytes": 110,
       "lanes": [
         {
           "target": "standalone",
@@ -39,6 +40,7 @@
       "source": "export function run(n: number): number {\n  return eval(\"let h = 0; for (let i = 0; i < \" + n + \"; i++) h = (h * 31 + i) | 0; h\");\n}\n",
       "coldJsUs": 1334.1289999999972,
       "jsUs": 55.17194000072777,
+      "jsBytes": 114,
       "lanes": [
         {
           "target": "standalone",
@@ -65,6 +67,7 @@
       "source": "export function run(n: number): number {\n  return Number(prompt(\"let h = 0; for (let i = 0; i < \" + n + \"; i++) h = (h * 31 + i) | 0; h\"));\n}\n",
       "coldJsUs": 1334.1289999999972,
       "jsUs": 55.17194000072777,
+      "jsBytes": 114,
       "lanes": [
         {
           "target": "standalone",

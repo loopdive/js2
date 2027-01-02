@@ -17,7 +17,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACORN_BENCHMARK_FILE, lanesIn, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 import { MODULE_SIZE_LANES } from "./lib/landing-benchmark-corpus.mjs";
-import { measurementEnvironment } from "./lib/measurement-environment.mjs";
+import { engineBytes, measurementEnvironment } from "./lib/measurement-environment.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 3;
 
@@ -497,7 +497,7 @@ function validateWasmtimeModuleSizeRows(rows) {
     (row) => (row.name && row.path ? `${row.path}:${row.name}` : null),
     (row, rowLabel) => {
       if (!Object.hasOwn(MODULE_SIZE_LANES, row.name)) {
-        throw new Error(`${rowLabel}.name is not a displayed module-size lane`);
+        throw new Error(`${rowLabel}.name is not a module-size lane`);
       }
       if (!Number.isSafeInteger(row.value) || row.value <= 0) {
         throw new Error(`${rowLabel}.value must be a positive byte count`);
@@ -514,7 +514,7 @@ function validateWasmtimeModuleSizeRows(rows) {
   );
   for (const [program, lanes] of lanesByProgram) {
     if (lanes.length !== Object.keys(MODULE_SIZE_LANES).length) {
-      throw new Error(`Wasmtime module-size benchmark ${program} must contain all displayed lanes`);
+      throw new Error(`Wasmtime module-size benchmark ${program} must contain all lanes`);
     }
     if (new Set(lanes.map((row) => row.jsUs)).size !== 1) {
       throw new Error(`Wasmtime module-size benchmark ${program} has inconsistent JavaScript byte baselines`);
@@ -967,6 +967,7 @@ export function packageSnapshot({ root, output, sourceSha, generatedAt, toolVers
     sourceSha,
     toolVersions: toolVersions || collectToolVersions(absoluteRoot),
     environment: measurementEnvironment(),
+    engineBytes: engineBytes(),
     provenance: BENCHMARK_PROVENANCE,
     artifacts,
   };
