@@ -40,10 +40,9 @@ describe("#9303 blog post", () => {
       [WASMGC]: report("standalone", 80, "2026-12-25T04:00:00Z"),
       [LINEAR]: report("linear", 60, "2026-12-24T12:00:00Z"),
     });
-    const donut = (backend: string) => cell(backend).querySelector("t262-donut")!;
-    expect(donut("wasmgc").getAttribute("pass")).toBe("80");
-    expect(donut("linear").getAttribute("pass")).toBe("60");
-    expect(donut("linear").getAttribute("ce")).toBe("10");
+    const donut = cell("linear").querySelector("t262-donut")!;
+    expect([donut.getAttribute("pass"), donut.getAttribute("ce")]).toEqual(["60", "10"]);
+    expect(document.querySelector(".other-targets")!.textContent).toBe("WasmGC 80.0%, 80 of 100 · Native not measured");
     expect(document.querySelector("#numbers-date time")!.textContent).toBe("24 December 2026");
     expect(requests.every((path) => path === WASMGC || path.startsWith("ir/"))).toBe(true);
   });

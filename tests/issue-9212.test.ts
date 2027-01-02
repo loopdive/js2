@@ -73,12 +73,10 @@ describe("#9212 — the targets on the landing page", () => {
       "ir/linear/test262-standalone-ir-report.json": report("linear", 93),
       "ir/linear/feature-examples-standalone.json": measured("linear", { features: [linear] }),
     });
-    const donuts = [...page.document.querySelectorAll("#conformance-donut-slot t262-donut")];
-    expect(donuts.map((node) => [node.getAttribute("pass"), node.getAttribute("caption-sub")])).toEqual([
-      ["95", "WasmGC"],
-      ["93", "Linear memory"],
-    ]);
-    expect(page.document.querySelector("[data-backend=native]")!.textContent).toContain("Not measured yet");
+    expect(donut()).toEqual(["93", "Linear memory"]);
+    expect(page.document.querySelector(".other-targets")!.textContent).toBe(
+      "WasmGC 95.0%, 95 of 100 · Native not measured",
+    );
     expect(evalRow().querySelector(".feat-row-counts")!.textContent).toBe(
       "WasmGC 90 / 100 · Linear memory 80 / 100 · Native not measured",
     );
@@ -88,7 +86,7 @@ describe("#9212 — the targets on the landing page", () => {
   it("requests nothing of an older lane for a link to it", async () => {
     for (const query of ["?ir=0", "?mode=host"]) {
       page = await bootLandingPage(FILES, query);
-      expect(donut()).toEqual(["95", "WasmGC"]);
+      expect(page.document.querySelector(".other-targets")!.textContent).toMatch(/^WasmGC 95\.0%/);
       expect(requested().filter((path) => !/^ir\/|-ir-/.test(path))).toEqual([]);
     }
   });
