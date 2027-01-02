@@ -7,7 +7,6 @@ import { ts } from "../../ts-api.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { isClassValueDeclaration } from "../functions/function-declaration-values.js";
-import { programModuleOf } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers } from "../modules/module-declares.js";
 import { localExportTargets } from "../modules/module-init-plan.js";
 import { nodeLocation } from "../planning-identity.js";
@@ -23,7 +22,8 @@ import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js"
 /**
  * (#7446) The inventory's own select-stage refusals (`directFailure`).
  * (#7500) A local `export { x }` whose `x` has no planned target (`buildIrModuleInitPlan` would record it as an
- * `unresolved-export-target` gap), which crashed after selection.
+ * `unresolved-export-target` gap), which crashed after selection. (#11063) The name of an import is
+ * another module's: where the program lacks that module, the code that uses the name has its own refusal.
  * (#7840) Then each class whose value the path does not make yet (`prepared-class-refusals.ts`).
  * A class refusal is located at the class's constructor unit, which may be a root support unit; an export refusal at
  * its specifier, since such a file may have no unit at all.
@@ -41,7 +41,6 @@ export function preparedSelectRefusal(
   for (const unit of inventory.terminalUnits)
     if (unit.directFailure) return locatedFailure({ inventory, derivedUnits: [] }, unit.id, unit.directFailure);
   const sources = [...identity.sourceFileBySourceId.values()];
-  const moduleOf = programModuleOf(program.checker, sources);
   for (const [sourceId, file] of identity.sourceFileBySourceId) {
     // (#7499) GlobalDeclarationInstantiation precedes every evaluation of the Script, so this refusal comes first among
     // the per-source rules; the inventory's `directFailure` refusals above are reported before it.
@@ -65,10 +64,8 @@ export function preparedSelectRefusal(
     // (#8825) A class's target is its home, which `classValueRefusal` answers for.
     const classes = new Set(file.statements.filter(isClassValueDeclaration).map(({ name }) => name?.text));
     for (const statement of file.statements) {
-      const unresolved = localExportSpecifiers(statement)?.find(({ localName, indirect }) =>
-        indirect
-          ? moduleOf(indirect.moduleSpecifier) === undefined
-          : !targets.has(localName) && !classes.has(localName),
+      const unresolved = localExportSpecifiers(statement)?.find(
+        ({ localName, indirect }) => !indirect && !targets.has(localName) && !classes.has(localName),
       );
       if (unresolved)
         return failureAt(
