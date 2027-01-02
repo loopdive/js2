@@ -16,6 +16,9 @@ export interface VmUses {
   loaded: boolean;
 }
 
+/** What the module takes of Node's own `vm` with `besideNodes`. */
+export const USED_BESIDE: ReadonlySet<string> = new Set(["createContext", "isContext"]);
+
 /** With `besideNodes` other files of the program have Node's own `vm`: each of the two knows the contexts of both. */
 const check = (besideNodes: boolean) => `
 ${besideNodes ? `import { load } from ${JSON.stringify(LIBRARY_FILE)};\nconst nodes = load("vm");` : ""}
