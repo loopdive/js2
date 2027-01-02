@@ -30,6 +30,8 @@ export const IR_DYN_ASYNC_OUTCOME = "__ir_dyn_async_outcome";
 /**
  * (#9209) `IR_DYN_PROMISE_FULFILL(promise, value)` and `IR_DYN_PROMISE_REJECT(promise, error)` settle a pending promise
  * the program's own machinery made: FulfillPromise and RejectPromise (§27.2.1.4, §27.2.1.7).
+ * (#11120) `IR_DYN_PROMISE_REJECT_HANDLED` does the latter to a promise whose [[PromiseIsHandled]] is true.
  */
 export const IR_DYN_PROMISE_FULFILL = "__ir_dyn_promise_fulfill";
 export const IR_DYN_PROMISE_REJECT = "__ir_dyn_promise_reject";
+export const IR_DYN_PROMISE_REJECT_HANDLED = "__ir_dyn_promise_reject_handled";

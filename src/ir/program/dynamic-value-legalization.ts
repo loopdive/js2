@@ -293,6 +293,7 @@ import {
   IR_DYN_ASYNC_OUTCOME,
   IR_DYN_PROMISE_FULFILL,
   IR_DYN_PROMISE_REJECT,
+  IR_DYN_PROMISE_REJECT_HANDLED,
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
 import {
@@ -478,6 +479,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_OUTCOME, asyncOutcome],
   [IR_DYN_PROMISE_FULFILL, settledPromise(PROMISE_STATE.fulfilled)],
   [IR_DYN_PROMISE_REJECT, settledPromise(PROMISE_STATE.rejected)],
+  [IR_DYN_PROMISE_REJECT_HANDLED, settledPromise(PROMISE_STATE.rejected, true)],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],

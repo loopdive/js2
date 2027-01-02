@@ -137,7 +137,8 @@ export function enqueueThenableJob(
 
 /**
  * FulfillPromise / RejectPromise (§27.2.1.4, §27.2.1.7) of the pending `promise` into `state` with `value`, then
- * TriggerPromiseReactions: one reaction job per reaction it held, in order.
+ * TriggerPromiseReactions: one reaction job per reaction it held, in order. Nobody hears of the rejection of one that
+ * `isHandled` although it held none.
  */
 export function settlePromise(
   b: ObjectStaticBuilders,
@@ -145,7 +146,9 @@ export function settlePromise(
   promise: IrValueId,
   state: typeof PROMISE_STATE.fulfilled | typeof PROMISE_STATE.rejected,
   value: IrValueId,
+  isHandled?: true,
 ): IrInstr[] {
+  const isReported = state === PROMISE_STATE.rejected && !isHandled;
   const [settled, reactions, zero, count] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   return [
     ...promiseHook(b, instr, "settled", promise),
@@ -153,8 +156,7 @@ export function settlePromise(
     realmCall("js.object.promise-settle", [promise, settled, value], reactions),
     numberConst(0, zero),
     argumentCount(reactions, count),
-    ...(state === PROMISE_STATE.rejected ? reportUnhandled(b, instr, promise, count) : []),
-    ...(state === PROMISE_STATE.rejected ? noteRejection(b, instr, promise, count) : []),
+    ...(isReported ? [...reportUnhandled(b, instr, promise, count), ...noteRejection(b, instr, promise, count)] : []),
     ...forEachArgument(b, "promise reaction index", reactions, zero, count, (reaction) =>
       enqueueReactionJob(b, instr, settled, reaction, value),
     ),
@@ -206,12 +208,8 @@ export function completionRecord(b: ObjectStaticBuilders, name: string, marks: C
  */
 function settlement(b: ObjectStaticBuilders, instr: IrInstr, resolve: IrValueId, reject: IrValueId) {
   const slot = b.slot("promise settler", { kind: "externref" });
-  const record = completionRecord(b, "promise settled value", {
-    slot,
-    type: CARRIER,
-    returned: resolve,
-    threw: reject,
-  });
+  const marks = { slot, type: CARRIER, returned: resolve, threw: reject };
+  const record = completionRecord(b, "promise settled value", marks);
   return { ...record, call: [...record.read, ...callWith(b, instr, record.mark, record.value)] };
 }
 
