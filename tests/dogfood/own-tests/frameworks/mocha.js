@@ -4,7 +4,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, group, register, tableTests
 
 /** What `this` is in a test. */
 const context = () => ({ timeout() {}, slow() {}, retries() {}, skip() {} });
-const nothing = () => undefined;
+/** A test or suite that the package itself leaves out. */
+const skipped = () => undefined;
+skipped.each = skipped.for = skipped.runIf = skipped.skipIf = () => skipped;
 const atOnce = (add) => add;
 
 /** A function with a parameter calls it when it is done. */
@@ -18,15 +20,18 @@ const bodyOf = (args) => args.find((value) => typeof value === "function");
 /** `add` with what the frameworks have on it. `when` makes of a function one that adds what it is given at its time. */
 function withModifiers(base, when) {
   const add = when(base);
-  add.skip = add.todo = nothing;
+  add.skip = add.todo = skipped;
   // The tests run one after another, whatever they allow.
   add.only = add.concurrent = add.sequential = add;
   add.each = (cases, ...values) => when(tableTests(base, cases, ...values));
-  add.for = (rows) => (name, body) => {
-    for (const row of rows) add(name, (context) => body(row, context));
-  };
-  add.runIf = (condition) => (condition ? add : nothing);
-  add.skipIf = (condition) => (condition ? nothing : add);
+  add.for =
+    (rows) =>
+    (name, ...rest) => {
+      const body = bodyOf(rest);
+      for (const row of rows) add(name, (context) => body(row, context));
+    };
+  add.runIf = (condition) => (condition ? add : skipped);
+  add.skipIf = (condition) => (condition ? skipped : add);
   return add;
 }
 

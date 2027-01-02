@@ -52,7 +52,7 @@ const HOOKS = ["afterAll", "afterEach", "beforeAll", "beforeEach"];
 export const GLOBALS = {
   mocha: ["after", "afterEach", "before", "beforeEach", "context", "describe", "it", "specify"],
   jest: [...HOOKS, "describe", "expect", "it", "jest", "test"],
-  vitest: [...HOOKS, "assert", "describe", "expect", "expectTypeOf", "it", "test", "vi"],
+  vitest: [...HOOKS, "assert", "describe", "expect", "expectTypeOf", "it", "onTestFinished", "test", "vi"],
 };
 const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\2/g;
 const SPECIFIER_AND_END = new RegExp(`${SPECIFIER.source}(\\s*\\))?`, "g");

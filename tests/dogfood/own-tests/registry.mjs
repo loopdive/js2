@@ -63,7 +63,8 @@ export function group(name: any, body: any): void {
 /** One test or suite for each row, as Jest and Vitest make them. */
 export function tableTests(add: any, cases: any, ...values: any[]): any {
   const rows = cases.raw ? __upstreamTableRows(cases, values) : cases;
-  return (name: string, body: any) => {
+  return (name: string, ...rest: any[]) => {
+    const body = rest.find((value) => typeof value === "function");
     for (const row of rows) {
       const args = Array.isArray(row) ? row : [row];
       let next = 0;

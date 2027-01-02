@@ -185,6 +185,17 @@ describe("the npm packages' own tests", () => {
     expect(isHeld).toEqual([true, true, false, false, false]);
   });
 
+  it("takes tables with options, skipped ones too, and cleans up when a test is finished (#11039)", async () => {
+    const [result] = await outcomes(
+      "vitest",
+      `let open = 0;
+      test.each([1, 2])("number %i", { timeout: 50 }, (value) => { open++; onTestFinished(() => void open--); expect(open).toBe(1); });
+      test.skipIf(true).each([1])("left out %i", () => { throw new Error(); });
+      test("closed", () => expect(open).toBe(0));`,
+    );
+    expect(result).toEqual({ "number 1": "", "number 2": "", closed: "" });
+  });
+
   it("calls a function once for its promise, and knows its mocks after a restore (#11039)", async () => {
     const [result] = await outcomes(
       "jest",
