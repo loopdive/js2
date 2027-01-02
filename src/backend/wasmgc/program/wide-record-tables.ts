@@ -28,12 +28,12 @@ import {
   PLAIN_MARKS,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { liveField, propertyCollision } from "./literal-field-tests.js";
-import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
+import { PLACE, type WideLayout } from "./wide-record-layout.js";
 
 const and = { op: "i32.and" } as const;
-const [OBJECT, KEY] = [0, 1];
+const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
 
 export const tableLocals = (d: WideLayout) => ({
   owner: { name: "tableOwner", type: nullableRef(d.object) },
@@ -61,18 +61,15 @@ export const loadTable = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
   { op: "i32.sub" },
   set(at.mask),
 ];
+
+const literalKey = [get(KEY), objectAs(COMPARABLE_OBJECT)];
 export const searchTable = (
   d: WideLayout,
   at: TableLocals,
   hit: NeutralInstr[],
   other?: NeutralInstr[],
-): NeutralInstr =>
-  searchByIdentity(
-    { ...at, entryType: d.propEntry, mapType: d.propMap },
-    [get(KEY), objectAs(d.hashedString)],
-    hit,
-    other,
-  );
+): NeutralInstr => searchByIdentity({ ...at, entryType: d.propEntry, mapType: d.propMap }, literalKey, hit, other);
+
 /** Leaves unless the entry's `asked` flags are the `wanted` ones. */
 export const flagsAre = (
   d: WideLayout,
@@ -106,7 +103,11 @@ function inheritedData(d: WideLayout, at: TableLocals) {
   };
 }
 
-const firstSlot = (at: TableLocals, hash: NeutralInstr[]): NeutralInstr[] => [...hash, get(at.mask), and];
+const hintedSlot = (d: WideLayout, at: TableLocals, skip = 0): NeutralInstr[] => {
+  const hash: NeutralInstr[] = [get(KEY_PLACE), recordGet(d.place, PLACE.hash)];
+  if (skip) hash.push(n(skip), { op: "i32.add" });
+  return [...hash, get(at.mask), and];
+};
 
 const dataRead = (d: WideLayout, at: TableLocals, leave = GENERAL): NeutralInstr[] => [
   ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, leave),
@@ -209,10 +210,10 @@ export type TableRead = "get" | "probe" | "collection";
 
 /** A wide record publishes its table only after retiring its shape. A miss can
  * still be a live record, a collision or an accessor, so leave all inputs alone. */
-export function firstTableRead(d: WideLayout, place: number, kind: TableRead) {
+export function firstTableRead(d: WideLayout, kind: TableRead) {
   const root = kind === "get" ? d.records?.closure?.root : undefined;
   const { at, locals, select } = tableReceiver(d, 3, root);
-  const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
+  const index = hintedSlot(d, at);
   const cell = { map: at.map, cell: at.entry };
   const decline = { op: "br_if", depth: 1 } as const;
   const direct: NeutralInstr[] = [
@@ -233,7 +234,8 @@ export function firstTableRead(d: WideLayout, place: number, kind: TableRead) {
   return { locals, body: block([...select, ...probe]) };
 }
 
-/** The two alternatives in the literal reader share the same scratch locals. */
+/** Continue after the two direct probes. A different receiver or a bad hint can skip
+ * an entry, so only a live identity match can bypass the general operation. */
 export function tableKeyRead(d: WideLayout, first: number) {
   const { at, locals, select } = tableReceiver(d, first, d.records?.closure?.root);
   return {
@@ -242,7 +244,7 @@ export function tableKeyRead(d: WideLayout, first: number) {
     body: block([
       ...select,
       ...loadTable(d, at),
-      ...firstSlot(at, [get(KEY), objectAs(d.hashedString), hashOf(d)]),
+      ...hintedSlot(d, at, 2),
       set(at.slot),
       searchTable(d, at, dataRead(d, at)),
     ]),

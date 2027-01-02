@@ -416,6 +416,8 @@ export interface IdentitySearch {
 }
 
 /**
+ * Mask the initial slot by map.length - 1 and keep the map and mask unchanged.
+ * The property map has power-of-two capacity and at least one free slot.
  * Goes through the entries from `slot` on up to a free slot. Runs `hit`, which returns or leaves (depth 3 is the block
  * around the search), with the entry that holds the very key that `key` pushes, and `other` with each one before it.
  */
@@ -428,7 +430,7 @@ export function searchByIdentity(
   return blockLoop<NeutralInstr>([
     { op: "local.get", index: map },
     { op: "local.get", index: slot },
-    { op: "sequence.get", type: mapType },
+    { op: "sequence.get", type: mapType, maskedIndex: true },
     { op: "local.tee", index: entry },
     { op: "object.is_null" },
     { op: "br_if", depth: 1 },
