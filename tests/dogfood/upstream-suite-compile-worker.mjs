@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 
 import { compileProject } from "../../src/index.ts";
@@ -12,6 +13,8 @@ import {
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
 const generatedPath = process.argv[2];
+/** Both run through the same boundary: a module for linear memory has the same exports and imports. */
+const target = process.env.DOGFOOD_TARGET ?? "standalone";
 
 const emit = emitWorkerResult;
 
@@ -52,7 +55,7 @@ async function runStandaloneLane(result, durationMs) {
     durationMs,
     binaryBytes: result.binary.length,
     errors: [],
-    target: "standalone",
+    target,
   };
   let program;
   try {
@@ -113,6 +116,7 @@ async function main() {
       // (#7013, #8057) The standalone lane is the only lane: same module, an
       // empty import object, and the numeric test boundary.
       ...STANDALONE_COMPILE_OVERRIDES,
+      target,
     };
     result = await compileProject(generatedPath, projectOptions);
   } catch (error) {
@@ -165,6 +169,7 @@ async function main() {
     return;
   }
 
+  if (process.env.DOGFOOD_BINARY) writeFileSync(process.env.DOGFOOD_BINARY, result.binary);
   await runStandaloneLane(result, durationMs);
 }
 
