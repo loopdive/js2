@@ -109,8 +109,8 @@ export class UpstreamEmbedder {
   async runUntil(settled, limitMs) {
     if (this.#document) return this.#runOnDocument(settled);
     const end = this.#now() + limitMs;
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      if (!this.drain()) return "busy";
+    // Only time ends this: a test that reads thousands of files one after the other needs a round for each.
+    while (this.drain()) {
       if (settled()) return "settled";
       for (let turn = 0; this.#hasPage && turn < PAGE_TURNS; turn++) {
         await nextTurn();

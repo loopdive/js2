@@ -20,6 +20,7 @@
 
 import { isWrapperName, wrapperNames } from "./cjs-wrapper-names.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "./shared/binding-writes.js";
+import { constantStringValue } from "./shared/literal-string-value.js";
 import { nodesOf } from "./shared/syntax-nodes.js";
 import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
@@ -122,6 +123,8 @@ const requiredFrom =
  * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (not `const`)       | `require\s*\(`   |
  * | `module.exports = <expr>` (single assignment)  | `tryRewriteSingleModuleExportsAssignment` | `module\s*\.\s*exports` |
  * | `module.exports = require("Y")`                | same, re-exported default                 | `require\s*\(`   |
+ * | `import X = require("Y")`                      | `tryRewriteImportEquals`                  | `require\s*\(`   |
+ * | `export = <expr>`                              | `tryRewriteSingleModuleExportsAssignment` | `export\s*=`     |
  * | `module.exports` / `exports.foo` wrapping      | `shouldWrapModuleExports` + its visitor   | `module\s*\.\s*exports`, `exports\s*\.` |
  *
  * Every one of those requires the literal token `require`, `module.exports` or
@@ -129,7 +132,7 @@ const requiredFrom =
  * against those exact names. This is strictly wider than the `includes("require(")`
  * check it replaces (whitespace before `(` is now allowed) on the require side.
  */
-const CJS_SURFACE_RE = /\brequire\s*\(|\bmodule\s*\.\s*exports\b|\bexports\s*\./;
+const CJS_SURFACE_RE = /\brequire\s*\(|\bmodule\s*\.\s*exports\b|\bexports\s*\.|\bexport\s*=/;
 
 /**
  * #1928 — like {@link rewriteCjsRequire} but also returns a `PositionMap` from
@@ -252,42 +255,38 @@ const isExportReference = (node: ts.Node, sf: ts.SourceFile): boolean =>
   isWrapperName(node, "module", sf) || isWrapperName(node, "exports", sf);
 
 /**
- * Rewrite a source whose entire CommonJS surface is one top-level
- * `module.exports = expression` assignment to an ESM default export.
+ * The value of `module.exports = value`, or (#11062) of `export = value`, which TypeScript compiles to it. It is the
+ * whole CommonJS surface of the file, where that is one such statement at the top.
  */
-function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile, importOf: RequireImport): RequireRewrite | null {
-  let candidate: { statement: ts.ExpressionStatement; assignment: ts.BinaryExpression } | undefined;
-  let exportReferences = 0;
-
-  const visit = (node: ts.Node): void => {
-    if (isExportReference(node, sf)) exportReferences++;
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  if (exportReferences !== 1) return null;
-
+function onlyExportedValue(sf: ts.SourceFile): { statement: ts.Statement; value: ts.Expression } | undefined {
+  for (const statement of sf.statements) {
+    if (ts.isExportAssignment(statement) && statement.isExportEquals) return { statement, value: statement.expression };
+  }
+  if (nodesOf(sf, (node): node is ts.Identifier => isExportReference(node, sf)).length !== 1) return undefined;
   for (const statement of sf.statements) {
     if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
-    const assignment = statement.expression;
-    if (assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
-    if (!isModuleExports(assignment.left, sf)) continue;
-    candidate = { statement, assignment };
-    break;
+    const { left, operatorToken, right } = statement.expression;
+    if (operatorToken.kind === ts.SyntaxKind.EqualsToken && isModuleExports(left, sf))
+      return { statement, value: right };
   }
-  if (!candidate) return null;
-  const required = importOf(candidate.assignment.right);
-  if (required !== null) {
-    const importName = `__cjs_default_export_value_${candidate.assignment.pos}`.replace(/[^A-Za-z0-9_$]/g, "_");
-    return {
-      start: candidate.statement.getStart(sf),
-      end: candidate.statement.end,
-      text: `${defaultImport(importName, required.whole)}\nexport default ${importName};`,
-    };
+  return undefined;
+}
+
+/** Rewrite the assignment of {@link onlyExportedValue} to an ESM default export. */
+function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile, importOf: RequireImport): RequireRewrite | null {
+  const exported = onlyExportedValue(sf);
+  if (!exported) return null;
+  const { statement, value } = exported;
+  const start = statement.getStart(sf);
+  const required = importOf(value);
+  if (required === null) {
+    return { start, end: statement.end, text: `export default ${value.getText(sf)};${namedExportsOf(sf, value)}` };
   }
+  const importName = `__cjs_default_export_value_${value.parent.pos}`;
   return {
-    start: candidate.statement.getStart(sf),
-    end: candidate.statement.end,
-    text: `export default ${candidate.assignment.right.getText(sf)};${namedExportsOf(sf, candidate.assignment.right)}`,
+    start,
+    end: statement.end,
+    text: `${defaultImport(importName, required.whole)}\nexport default ${importName};`,
   };
 }
 
@@ -618,13 +617,11 @@ function collectInBranchRequireHoists(sf: ts.SourceFile, rewrites: RequireRewrit
 }
 
 /**
- * If `expr` is `require('literal')`, return the literal string. Otherwise null.
+ * The name in `require("name")`, where the text spells it, or null.
  */
 export function extractRequireSpecifier(expr: ts.Node): string | null {
   if (!ts.isCallExpression(expr)) return null;
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "require") return null;
   if (expr.arguments.length !== 1) return null;
-  const arg = expr.arguments[0];
-  if (!ts.isStringLiteral(arg) && !ts.isNoSubstitutionTemplateLiteral(arg)) return null;
-  return arg.text;
+  return constantStringValue(expr.arguments[0]!) ?? null;
 }

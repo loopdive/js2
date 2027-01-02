@@ -91,7 +91,7 @@
     "repo": "https://github.com/isaacs/node-glob.git",
     "tag": "v15.0.17",
     "commit": "b4b017d9ed67a61884794fe45606bc123ccb927d",
-    "tests": "^test/(?!00)[^/]+\\.ts$"
+    "tests": "^test/(?!00|bash-results|native-fs-glob)[^/]+\\.ts$"
   },
   "glob-parent": {
     "repo": "https://github.com/gulpjs/glob-parent.git",

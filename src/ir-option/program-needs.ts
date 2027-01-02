@@ -12,6 +12,7 @@ import {
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { bindingNames, packageOfFile } from "../resolve/module-specifiers.js";
+import { writtenSpecifier } from "../shared/contracts/required-specifier.js";
 import { unsupportedUse } from "../shared/contracts/unsupported-call.js";
 import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
@@ -125,7 +126,8 @@ function missingModule(specifier: ts.Expression, checker: ts.TypeChecker): Progr
   const inProgram = module?.declarations?.some((declaration) => ts.isSourceFile(declaration));
   if (inProgram) return [];
   const text = specifier.getText();
-  return [{ what: unsupportedUse(text.slice(1, -1)) ?? `the module ${text}`, at: specifier }];
+  const { name, part } = writtenSpecifier(text.slice(1, -1));
+  return [{ what: unsupportedUse(name) ?? `the module ${part ? `"${name}"` : text}`, at: specifier }];
 }
 
 /** The modules that imports and re-exports load and neither the program nor the library of `system` has. */

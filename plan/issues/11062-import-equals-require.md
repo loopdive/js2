@@ -38,11 +38,16 @@ and the default of the whole is the namespace, made by the same code that serves
 (`addModuleOfRequired`). This replaces two rules: the set of names that only a `require` wrote, and the second edit of
 the text for names that an `import()` has too (issue 11038).
 
+A file that is an ES module here can still write its `module.exports`: a `.js` file of a package with
+`"type": "module"`, and TypeScript's `export = value`, the other half of the statement, which js2 linked nowhere before.
+The rewrite makes that value the default, and `require` then gives the default itself. An error names a module as the
+program does, without the prefix (`src/shared/contracts/required-specifier.ts` has both directions).
+
 The rewrite wrote "import the default" in five places; they share `defaultImport` now.
 
 Acceptance: of CommonJS files, ES modules and packages with a file for each, the statement gives what `require` gives;
 beside it `import … from`, `import type` and `import()` of the same module keep their own answers; a name that only
-types use loads nothing, as in TypeScript; `export import x = require("y")` exports it.
+types use loads nothing, as in TypeScript; of a file with `export = value` it gives the value; `export import x = require("y")` exports it.
 
 ## Limits
 

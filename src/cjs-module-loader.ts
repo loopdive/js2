@@ -422,19 +422,19 @@ export function esModuleInterop(moduleSpecifier: string): string {
   return `export * from ${from};\nexport { default } from ${from};\nexport const __esModule = true;\n`;
 }
 
-/** What `require` gives of an ES module, as `__cjs_exports`: its namespace, or the export it names `module.exports`. */
-function importOfRequired(moduleSpecifier: string, namesModuleExports: boolean): string {
-  const binding = namesModuleExports ? `{ "module.exports" as __cjs_exports }` : "* as __cjs_exports";
+/** What `require` gives of an ES module, as `__cjs_exports`: its namespace, or the export `whole` that stands for it. */
+function importOfRequired(moduleSpecifier: string, whole: string | undefined): string {
+  const binding = whole === undefined ? "* as __cjs_exports" : `{ ${JSON.stringify(whole)} as __cjs_exports }`;
   return `import ${binding} from ${JSON.stringify(moduleSpecifier)};\n`;
 }
 
 /** A module whose default is what `require` gives of an ES module. */
-export const requiredEsModule = (moduleSpecifier: string, namesModuleExports: boolean): string =>
-  `${importOfRequired(moduleSpecifier, namesModuleExports)}export { __cjs_exports as default };\n`;
+export const requiredEsModule = (moduleSpecifier: string, whole: string | undefined): string =>
+  `${importOfRequired(moduleSpecifier, whole)}export { __cjs_exports as default };\n`;
 
 /** The loader of an ES module. */
-export function esModuleLoader(moduleSpecifier: string, namesModuleExports: boolean): string {
-  return `${importOfRequired(moduleSpecifier, namesModuleExports)}export function __cjs_load() {
+export function esModuleLoader(moduleSpecifier: string, whole: string | undefined): string {
+  return `${importOfRequired(moduleSpecifier, whole)}export function __cjs_load() {
   return __cjs_exports;
 }
 `;
