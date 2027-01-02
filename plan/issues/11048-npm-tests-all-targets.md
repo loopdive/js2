@@ -53,6 +53,7 @@ Original tests that pass, 2027-01-02, in a cloud container with three packages a
 | Package              |     WasmGC | Linear memory |     Native |
 | -------------------- | ---------: | ------------: | ---------: |
 | ansi-regex           | 542 of 543 |    542 of 543 | 542 of 543 |
+| supports-color       |   55 of 55 |      55 of 55 |   55 of 55 |
 | mime-types           |   47 of 47 |      47 of 47 |   47 of 47 |
 | glob-parent          |   19 of 19 |      19 of 19 |   19 of 19 |
 | json-schema-traverse |   10 of 10 |      10 of 10 |   10 of 10 |
@@ -61,7 +62,7 @@ Original tests that pass, 2027-01-02, in a cloud container with three packages a
 | path-key             |     1 of 1 |        1 of 1 |     1 of 1 |
 
 After a merge of main the same day, which changed how the programs are written, path-key and escape-string-regexp were
-measured again, with the same results. The others were not.
+measured again, with the same results, and supports-color for the first time. The others were not.
 
 Compiling one of these takes js2 two to four minutes for WasmGC and as long again for linear memory. Larger packages are not
 measured on the two new targets yet; CI does that with its next run of the npm page.
