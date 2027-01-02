@@ -12,11 +12,24 @@ const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
 let endsOfFile: any[] = [];
-/** What follows belongs to this file, and the hooks of the one before do not. */
+const start = process.cwd();
+let folder = { path: start };
+function enter(path: string): void {
+  if (process.cwd() !== path) process.chdir(path);
+}
+/**
+ * What follows belongs to this file, and the hooks of the one before do not. Each file begins in the same working
+ * directory, and its tests run in the one that it leaves.
+ */
 export function beginFile(name: string): void {
   currentFile = name;
+  folder.path = process.cwd();
+  enter(start);
+  const own = { path: start };
+  folder = own;
   for (const hooks of [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll] as any[])
     hooks.length = 0;
+  beforeAll(() => enter(own.path));
   const ends: any[] = (endsOfFile = []);
   afterAll(async () => {
     while (ends.length > 0) await ends.pop()();
@@ -24,6 +37,8 @@ export function beginFile(name: string): void {
 }
 /** Runs the hook after the last test of the file, also where no test follows it. */
 export const afterFile = (hook: any): void => void endsOfFile.push(hook);
+/** What returns.js saw, by the name of the function. */
+export const returned = new Map<string, any>();
 export const fileName = (): string => currentFile;
 /** Answers the name that the test has within its file. */
 export function register(name: string, body: any): string {
