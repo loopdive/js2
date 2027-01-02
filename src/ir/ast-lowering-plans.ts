@@ -883,6 +883,8 @@ export interface IrFromAstResolver
   abortedBody?(fn: ts.FunctionLikeDeclaration): boolean;
   /** (#9021) What the refused statement, function body or function throws (`unsupported-throws.ts`). */
   refusedCode?(node: ts.Node): string | undefined;
+  /** (#11112) A call runs the code of this constant function, which the lowering of the unit may turn out not to make. */
+  callsConstant?(unitId: IrUnitId): void;
   /**
    * (#7106 Stage 4) True when this lane lowers `recv.<method>(…arity args)` on
    * a dynamic receiver through the `__ir_dyn_mcall_<m>_<n>` brand-dispatch

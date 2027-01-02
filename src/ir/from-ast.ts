@@ -501,6 +501,7 @@ import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host/host-f
 import type { IrVecLowering } from "./lower.js";
 import {
   allocateLiftedFunctionArtifact,
+  nestedUnitKind,
   recordLiftedUnitProvenance,
   type IrDerivedUnitProvenance,
   type IrFunctionIdentity,
@@ -14413,17 +14414,7 @@ function allocateLoweredLiftedFunctionArtifact(
   // compiler-created artifact, otherwise a real source arrow incorrectly
   // escapes into the derived-unit namespace.
   const originalDeclaration = ts.getOriginalNode(declaration);
-  const expectedSourceKind = ts.isFunctionDeclaration(declaration)
-    ? "nested-function"
-    : ts.isGetAccessorDeclaration(declaration)
-      ? "object-getter"
-      : ts.isSetAccessorDeclaration(declaration)
-        ? "object-setter"
-        : ts.isMethodDeclaration(declaration)
-          ? "object-method"
-          : ts.isFunctionExpression(declaration)
-            ? "function-expression"
-            : "arrow-function";
+  const expectedSourceKind = nestedUnitKind(declaration);
   let sourceUnitId =
     cx.identityContext?.unitIdByDeclaration.get(declaration) ??
     (originalDeclaration !== declaration
