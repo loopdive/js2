@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// The `process` that Node's own modules see. The build names `cwd`, where a program starts. What js2
-// lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
+// The `process` that Node's own modules see. What js2 lacks of Node 24's `process` is declared below. A CommonJS program
+// (`commonjs.js`) gets this object as its `process`.
 let nextTick;
 // Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`), and so are its outputs.
 // Here each becomes one when its first listener or event comes, so that a program without any does not load `events`.
@@ -94,12 +94,12 @@ module.exports = {
   domain: undefined,
   // `entry.js` sets it.
   _exiting: false,
-  cwd: () => cwd,
+  cwd: () => requireBuiltin.library.cwd,
   chdir(directory) {
     requireBuiltin("internal/validators").validateString(directory, "directory");
-    const { internalBinding } = requireBuiltin.library;
-    internalBinding("fs/answers").answer([], "chdir", [process.cwd(), directory], () => {
-      cwd = internalBinding("fs/files").directoryPath(directory);
+    const { library } = requireBuiltin;
+    library.internalBinding("fs/answers").answer([], "chdir", [library.cwd, directory], () => {
+      library.cwd = library.internalBinding("fs/files").directoryPath(directory);
     });
   },
   umask(mask = requireBuiltin.library.fileMask) {
