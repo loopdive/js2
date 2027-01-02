@@ -33,8 +33,11 @@ describe("#9319 how a program ends", () => {
     const ticks: (() => void)[] = [];
     const process = Object.assign(new EventEmitter(), { nextTick: (tick: () => void) => ticks.push(tick) });
     const library: any = {
-      process,
       builtins: {},
+      process: (module: object) => void Object.assign(module, { exports: process }),
+    };
+    part("loader")(library, []);
+    Object.assign(library, {
       require: () => ({
         validateInteger(value: unknown) {
           if (!Number.isInteger(value)) throw new TypeError("no whole number");
@@ -53,7 +56,7 @@ describe("#9319 how a program ends", () => {
         },
         timers: { exports: { isWaiting: () => later.length > 0 } },
       },
-    };
+    });
     vi.stubGlobal("__js2wasm_run_jobs", () => {});
     // What `process.js` has there until the program's first listener.
     Object.assign(process, { emit: () => false });
@@ -117,7 +120,7 @@ describe("#9319 how a program ends", () => {
     const log = run(({ process, log, library }) => {
       process.on("uncaughtException", (_: Error, origin: string) => log(origin));
       process.on("uncaughtExceptionMonitor", (_: Error, origin: string) => log(`monitor ${origin}`));
-      library.fail(new Error("lost"), "unhandledRejection");
+      library.takeError(new Error("lost"), "unhandledRejection");
     });
     expect(log).toEqual(["monitor unhandledRejection", "unhandledRejection", "end undefined "]);
   });
