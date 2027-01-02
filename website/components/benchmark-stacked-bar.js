@@ -1,6 +1,6 @@
 // A bar whose parts stand one after another and add up, for charts where the whole counts: times (benchmark-runtime-bar.js)
-// and sizes (benchmark-size-bar.js). It looks like the bar of a speed (benchmark-bar.js), lines for the baseline included (V8,
-// unless the page says otherwise).
+// and sizes (benchmark-size-bar.js). It has the track, the colors and the marks of a speed's bars (benchmark-bar.js); the
+// marks stand for the baseline (V8, unless the page says otherwise).
 //
 // The parts of a bar are `[name, amount]` in their order. A chart describes each name as `{ name, tint }`, and each line as
 // `{ name, kind, at }`, where `at` says which amount of the baseline's parts it stands for.

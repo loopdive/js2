@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
-import { speedBar, speedRange, SPEED_TINTS } from "../website/components/benchmark-bar.js";
+import { speedBar, speedRange, speedScale, SPEED_TINTS } from "../website/components/benchmark-bar.js";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
 const CHARTS = ["benchmark-speeds.js", "benchmark-table.js", "npm-compat-chart.js"];
@@ -70,6 +70,25 @@ describe("cold and warm bars", () => {
     const fast = { cold: 7, warm: 0.5 };
     expect(bar(fast, [usual]).ends).toEqual({ "fill cold beyond": 105, "fill warm": 25, "mark warm": 50 });
     expect(bar(fast, [fast, { cold: 8, warm: 9 }]).ends).toMatchObject({ "fill cold": 70, "mark warm": 10 });
+  });
+
+  it("names the steps of the scale, the mark, and the arrow only where a bar has one", () => {
+    const headingOf = (...lanes: Lane[]) => {
+      vi.stubGlobal("document", new JSDOM().window.document);
+      const heading = speedScale(speedRange(lanes, { baseline: "CPython" }));
+      vi.unstubAllGlobals();
+      return ["scale", "key"].map((part) =>
+        [...heading.querySelectorAll(`.${part} > span`)].map(({ textContent }) => textContent),
+      );
+    };
+    expect(headingOf({ cold: 0.5, warm: 2 })).toEqual([
+      ["0×", "0.5×", "1×", "1.5×", "2×"],
+      ["CPython (1×)", "higher is better"],
+    ]);
+    expect(headingOf({ cold: 300, warm: 200 })).toEqual([
+      ["0×", "25×", "50×", "75×", "100×"],
+      ["CPython (1×)", "beyond the scale", "higher is better"],
+    ]);
   });
 
   it.each(CHARTS)("%s draws the shared bar, and the site build copies all it needs", (chart) => {

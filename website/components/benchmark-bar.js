@@ -9,7 +9,7 @@
 const ENDS = [2, 4, 10, 20, 40, 100];
 
 /**
- * The scale for the speeds of `lanes`: the smallest that holds two thirds of them. So a few programs that are many
+ * The scale for the speeds of `lanes`: the smallest that holds two thirds of them, or the largest. So a few programs that are many
  * times as fast do not squeeze the others; their bars end in an arrow. `states` names what blue and red stand for where
  * that is not the first run and the speed after many.
  */
@@ -52,7 +52,6 @@ export const BAR_STYLE = `
   .speeds .fill { border-radius: 3px; }
   .fill.beyond { border-radius: 3px 0 0 3px; clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%); }
   .mark { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; box-shadow: 0 0 0 1px rgba(6, 10, 20, 0.7); }
-  .mark.cold { background: repeating-linear-gradient(#b9d5ff 0 4px, transparent 4px 6px); box-shadow: none; }
   .mark.warm { background: #fff; }
   .value.none { color: var(--fg-faint); }
   .scale { position: relative; height: 20px; font-size: 11px; color: var(--fg-faint); }
