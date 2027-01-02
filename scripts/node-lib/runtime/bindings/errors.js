@@ -18,7 +18,7 @@ module.exports.exitCodes = {
 };
 module.exports.triggerUncaughtException = (error, fromPromise) => {
   const { fail } = requireBuiltin.library;
-  // Only an entry of js2's own ends a program; in another the error goes on to what runs it.
+  // Only `entry.js` and `task_queue.js` have a place for it.
   if (!fail) throw error;
   fail(error, fromPromise ? "unhandledRejection" : "uncaughtException");
 };

@@ -90,13 +90,26 @@ module.exports = function createLoader(library, builtinIds) {
   };
   library.modules.process = { exports: library.process, loaded: true };
   // `entry.js` does more here for a program that Node's modules run as a whole.
-  library.runThrough = (part) => part();
+  function run(part) {
+    try {
+      part();
+      return true;
+    } catch (error) {
+      if (!library.fail) throw error;
+      library.fail(error, "uncaughtException");
+      return false;
+    }
+  }
+  /** Runs `part` again after each error that `fail` took, as an error leaves the rest of the work undone. */
+  library.runThrough = (part) => {
+    while (!run(part));
+  };
   // The hook binding distinguishes the scheduler's own promises from application resources.
   library.internalJob = (schedule) => schedule();
   library.call = library.enter = (part) => {
-    part();
-    library.loadedBindings.task_queue?.exports.endEntry();
-    return true;
+    const isWhole = run(part);
+    library.runThrough(() => library.loadedBindings.task_queue?.exports.endEntry());
+    return isWhole;
   };
   library.missing = (what) => missing(library, what);
   return library.require;
