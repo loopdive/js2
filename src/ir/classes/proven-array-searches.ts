@@ -42,7 +42,7 @@ export function searchArray(
   const isWanted =
     wantedNumber === undefined
       ? sameValue(builder, boxed(builder, wanted!), findsNaN)
-      : sameNumber(builder, wantedNumber, findsNaN);
+      : sameNumber(builder, wantedNumber, findsNaN, builder.numberContent(wanted!) !== undefined);
   const comparable = (value: IrValueId) =>
     wantedNumber === undefined ? boxed(builder, value) : knownNumber(builder, value)!;
   const place = noPlace(builder);
@@ -63,12 +63,12 @@ export function searchArray(
  * Whether a number, with a hole for undefined, is `wanted`. `array-methods/vec-search-join.ts` looks for numbers in vectors
  * that no hole can be looked for in.
  */
-function sameNumber(builder: IrFunctionBuilder, wanted: IrValueId, findsNaN: boolean): Test {
+function sameNumber(builder: IrFunctionBuilder, wanted: IrValueId, findsNaN: boolean, mayBeHole: boolean): Test {
   const isEqual = (value: IrValueId) => builder.emitBinary("f64.eq", value, wanted, I32);
-  if (!findsNaN) return isEqual;
+  if (!findsNaN && !mayBeHole) return isEqual;
   const isNotANumber = (value: IrValueId) => builder.emitBinary("f64.ne", value, value, I32);
-  const isWantedNaN = isNotANumber(wanted);
   const isWantedHole = emitF64IsHole(builder, wanted);
+  const isWantedNaN = findsNaN ? isNotANumber(wanted) : isWantedHole;
   return (value) => {
     const isSameHole = builder.emitBinary("i32.eq", emitF64IsHole(builder, value), isWantedHole, I32);
     const areBothNaN = builder.emitBinary("i32.and", isNotANumber(value), isWantedNaN, I32);

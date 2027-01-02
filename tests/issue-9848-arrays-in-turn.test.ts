@@ -150,7 +150,11 @@ const MAPPED: readonly Program[] = [
     [],
   ],
   ["holes", "let n = 0; const b = [5, , 7].map(() => n++); return n + '' + b.length;", []],
-  ["undefined", "let n = 0; const b = [5, undefined, 7].map(() => n++); return n + '' + b.length;", []],
+  [
+    "undefined",
+    "let n = 0; const b = [5, undefined, 7].map(() => n++); return n + '' + b.length;",
+    ["[5, undefined, 7]", "[5, undefined, 7].map(() => n++)"],
+  ],
   ["holes that a store leaves", "let n = 0; const a = [5]; a[3] = 1; a.map(() => n++); return n;", []],
   ["a built-in function", "return ['1', '2'].map(Number).join();", []],
   ["`this` for the function", "return [1, 2].map(function (x) { return this.k * x; }, { k: 3 }).join();", []],
