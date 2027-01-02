@@ -7,6 +7,8 @@
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
 import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/modules/cjs-closed-module-alias.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
+import { constantStringValue } from "./shared/literal-string-value.js";
+import { nodesOf } from "./shared/syntax-nodes.js";
 import { ts } from "./ts-api.js";
 
 type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
@@ -78,9 +80,17 @@ export function isWrapperName(node: ts.Node, name: WrapperName, source: ts.Sourc
   return name === "arguments" ? argumentsObjectOwner(node) === undefined : !bindsBelow(node, source);
 }
 
+/** Whether the file uses `require`, `module` or `exports` without declaring them, which only CommonJS has. */
+export const usesCommonJs = (source: ts.SourceFile): boolean =>
+  nodesOf(source, ts.isIdentifier).some(
+    (name) =>
+      (["require", "module", "exports"] as const).some((its) => isWrapperName(name, its, source)) &&
+      !resolvesToSourceBinding(name),
+  );
+
 const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
   const first = call.arguments?.[0];
-  return first && ts.isStringLiteralLike(first) ? first.text : undefined;
+  return first && constantStringValue(first);
 };
 
 /**
