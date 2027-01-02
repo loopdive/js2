@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { expect, it, vi } from "vitest";
 
 vi.stubGlobal("localStorage", new JSDOM("", { url: "https://js2.test/" }).window.localStorage);
-const { chartOf } = await import("../website/components/benchmark-chart.js" as string);
+const { chartsOf } = await import("../website/components/benchmark-chart.js" as string);
 const { duration } = await import("../website/components/benchmark-runtime-bar.js" as string);
 const { comparable, medians, SERIES, stepsOf, totalOf } = await import(
   "../website/components/benchmark-speed-data.js" as string
@@ -15,9 +15,9 @@ const steps = { startup: 10, init: 20, cold: 30 };
 const program = { name: "Richards", target: "linear", wasmUs: 2, jsUs: 1, coldWasmUs: 6, coldJsUs: 3 };
 const measured = { firstRuns: 10, coldWasmSteps: steps, coldJsSteps: { startup: 5, init: 5, cold: 20 } };
 const rowsOf = (...programs: object[]) => SERIES.octane.rows({ programs });
-const draw = (rows: any[], lane = rows[0]): HTMLElement => chartOf("runtime", rows).barsOf(rows)(lane);
+const draw = (rows: any[], lane = rows[0]): HTMLElement => chartsOf(rows, { bars: "runtime" }).speed.barsOf(rows)(lane);
 const widths = (bar: HTMLElement, which: string) =>
-  [...bar.querySelectorAll<HTMLElement>(`.step.${which}`)].map(({ className, style }) => [
+  [...bar.querySelectorAll<HTMLElement>(`.part.${which}`)].map(({ className, style }) => [
     className.split(" ").at(-1),
     Math.round(Number.parseFloat(style.width)),
   ]);
@@ -42,7 +42,7 @@ it("draws the four steps one after another, and V8's below them on the same scal
 it("says so where the first run was not measured in steps, or not at all", () => {
   const unsplit = rowsOf(program);
   expect(widths(draw(unsplit), "own").map(([step]) => step)).toEqual(["first", "warm"]);
-  expect(chartOf("runtime", unsplit).heading().textContent).toContain("steps not split");
+  expect(chartsOf(unsplit, { bars: "runtime" }).speed.heading().textContent).toContain("steps not split");
   const [warmOnly] = rowsOf({ ...program, coldWasmUs: undefined });
   expect(stepsOf(warmOnly.times.own)).toBeNull();
   expect(draw([warmOnly]).querySelector(".value")!.textContent).toBe("–");
@@ -64,8 +64,8 @@ it("gives the median program as shares of V8's whole time", () => {
 
 it("keeps speeds where the two runs are no steps of one", () => {
   const rows = rowsOf(program);
-  expect(chartOf("runtime", rows, { states: ["off", "on"] }).title).toBe("Speed");
-  expect(chartOf("runtime", rows).title).toBe("Runtime");
+  expect(chartsOf(rows, { bars: "runtime", states: ["off", "on"] }).speed.title).toBe("Speed");
+  expect(chartsOf(rows, { bars: "runtime" }).speed.title).toBe("Runtime");
 });
 
 it("writes every time in at most seven characters", () => {

@@ -1,0 +1,54 @@
+// (#11082) The bar of a program's size: the program itself, extended by the engine that it needs to run. JavaScript needs V8,
+// WebAssembly needs V8 or Wasmtime, and a native executable needs neither. The visitor can leave the engines out.
+import { element } from "./benchmark-bar.js";
+import { engineOf, inBytes, sumOf } from "./benchmark-speed-data.js";
+import { barWith, figure, inWords, partKey, partStyle, stackedTrack } from "./benchmark-stacked-bar.js";
+
+const PARTS = {
+  code: { name: "program", fill: "#3fb9a3" },
+  engine: { name: "engine", fill: "#5b6680" },
+};
+
+export const SIZE_STYLE = `
+  .bar.sizes { grid-template-columns: 7ch 7ch 1fr; gap: 4px 8px; font-size: 12px; }
+  .sizes .value.code { color: #6fd6c3; }
+  /* A program of some kB is not seen beside an engine. */
+  .track .part.code { z-index: 1; min-width: 2px; }
+  ${partStyle(PARTS)}
+`;
+
+export const hasSize = ({ bytes }) => bytes?.own > 0;
+
+/** Which `engines` the sizes of `lanes` count, as a line for below their charts, or nothing. */
+export function engineNote(lanes, engines) {
+  const counted = Object.values(engines).map(({ tool, bytes }) => `${tool}, ${inBytes(bytes)}`);
+  if (counted.length === 0 || !lanes.some(hasSize)) return [];
+  return [element("p", "setup", `An engine counts with its whole executable: ${counted.join("; ")}.`)];
+}
+
+/** The chart of the sizes of `lanes`. `engines` are those to count (`loadEngines`). */
+export function sizeChart(lanes, { baseline: baselineName = "V8", engines = {} }) {
+  const sized = (bytes, engine) => {
+    if (!(bytes > 0)) return null;
+    return [["code", bytes], ...(engines[engine] ? [["engine", engines[engine].bytes]] : [])];
+  };
+  const barsOf = (lane) => [sized(lane.bytes?.own, engineOf(lane)), sized(lane.bytes?.baseline, "v8")];
+  const words = (name, parts) => (parts ? inWords(name, parts, PARTS, inBytes) : `${name} not measured`);
+  return {
+    title: "Size",
+    heading: () => partKey(PARTS, lanes.flatMap(barsOf), baselineName),
+    barsOf(builds) {
+      const longest = Math.max(...builds.flatMap(barsOf).map((parts) => sumOf(parts ?? [])));
+      return (lane) => {
+        const [own, baseline] = barsOf(lane);
+        return barWith(
+          "sizes",
+          `${words("Size", own)}; ${words(baselineName, baseline)}`,
+          figure("code", own?.slice(0, 1), inBytes),
+          own?.length > 1 ? figure("total", own, inBytes) : element("span"),
+          stackedTrack(own, baseline, longest),
+        );
+      };
+    },
+  };
+}

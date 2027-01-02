@@ -62,7 +62,7 @@ describe("rows of the website", () => {
   });
 
   it("takes medians per build over the programs that ran", () => {
-    expect(medians(rows)).toEqual([
+    expect(medians(rows)).toMatchObject([
       { program: "Median of 3 programs", build: "WasmGC", warm: 0.4, cold: 0.2, first: 0.02, baselineCold: 0.1 },
       { program: "One program", build: "Linear memory", warm: 0.5, cold: null, first: null, baselineCold: null },
     ]);

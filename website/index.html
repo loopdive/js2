@@ -260,6 +260,12 @@
         width: fit-content;
         margin: 40px auto 0;
       }
+      @media (max-width: 640px) {
+        /* Two rows of buttons would cover too much of a phone. */
+        benchmark-engine {
+          position: static;
+        }
+      }
       /* Donut and edition bar styles are now in <t262-donut> / <t262-edition-bars> shadow DOM */
       .edition-chart {
         grid-column: span 1;
@@ -3225,6 +3231,11 @@ match (value) {
             <strong>Runtime</strong>
             chosen in the menu, the bars are times, one step after another: startup loads the program, init runs its
             top-level code, cold is then only the first call, and warm is a call after many. The thin bar below is V8's.
+          </p>
+          <p>
+            <strong>Size</strong>
+            is the module, the executable, or for V8 the minified script, extended by the engine that it needs to run. A
+            native executable needs none.
           </p>
           <p>
             js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear

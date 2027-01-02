@@ -165,6 +165,34 @@ export async function programScript(program) {
   return `(() => {\n${outputFiles[0].text}\n})();`;
 }
 
+/**
+ * (#11082) The size of a program as JavaScript, as a website would ship it: one minified module. The script of a cold run is
+ * larger, by what esbuild adds to reach its exports.
+ * @param {Parameters<typeof programScript>[0]} program
+ * @param {"esm" | "cjs"} format "cjs" for code that only runs in sloppy mode
+ */
+export async function scriptBytes(program, format = "esm") {
+  const errorName = errorBinding(program);
+  const { outputFiles } = await build({
+    entryPoints: [program.entry],
+    bundle: true,
+    write: false,
+    // Not `minifySyntax`: it saves some percent, and takes minutes for the largest program of Octane.
+    minifyWhitespace: true,
+    minifyIdentifiers: true,
+    format,
+    legalComments: "none",
+    logLevel: "silent",
+    inject: errorName ? [errorName] : [],
+    plugins: [inMemoryProgram(program, new Map(), errorName)],
+  });
+  return outputFiles[0].contents.length;
+}
+
+/** {@link scriptBytes} of a program in one file. */
+export const sourceBytes = (source, format) =>
+  scriptBytes({ files: { "program.js": source }, entry: "program.js" }, format);
+
 /** `benchmarks/page.ts` as one module that a fresh process can import. */
 export async function pageModule() {
   const page = join(import.meta.dirname, "..", "page.ts");

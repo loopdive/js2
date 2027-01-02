@@ -88,8 +88,8 @@ describe("#1764 — edge-serverless benchmark methodology", () => {
     const programs = readRepo("website/components/benchmark-programs.js");
 
     expect(readRepo("website/components/benchmark-speed-data.js")).toContain('fetch(url, { cache: "no-store" })');
-    expect(programs).toContain('["Interpreter", "javy", "Interpreter"]');
-    expect(programs).toContain('["Engine", "starlingMonkey", "Engine"]');
+    expect(programs).toContain('["Interpreter", "javy"]');
+    expect(programs).toContain('["Engine", "starlingMonkey"]');
   });
 
   it("keeps benchmark framing company-agnostic", () => {

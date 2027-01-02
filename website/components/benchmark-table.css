@@ -22,17 +22,20 @@ th:first-child {
   padding-left: 0;
 }
 .program {
-  width: 21%;
+  width: 18%;
 }
 .build {
   width: 116px;
   padding-left: 0;
 }
 .trend {
-  width: 216px;
+  width: 172px;
+}
+.cost {
+  width: 100px;
 }
 .size {
-  width: 100px;
+  width: 120px;
 }
 tbody {
   border-top: 1px solid var(--line);
@@ -109,7 +112,7 @@ tbody tr:first-child td.tests.of-build {
   line-height: 1.45;
   color: var(--fg-faint);
 }
-.head.size,
+.head.cost,
 .head.trend {
   padding-bottom: 6px;
 }
@@ -155,7 +158,7 @@ td.build,
   color: var(--fg-faint);
 }
 
-td.size {
+td.cost {
   font-family: var(--mono);
   font-size: 13px;
 }
@@ -163,7 +166,7 @@ td.size {
 /* Trends */
 .history {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: 96px 1fr;
   gap: 12px;
   align-items: center;
 }
@@ -305,6 +308,17 @@ pre {
   color: var(--fg-faint);
 }
 
+@media (min-width: 861px) {
+  /* Under its figures, so that the speeds keep their width. */
+  .bar.sizes {
+    grid-template-columns: 1fr 1fr;
+  }
+  .bar.sizes .track {
+    grid-column: 1 / -1;
+    height: 12px;
+  }
+}
+
 @media (max-width: 860px) {
   table,
   thead,
@@ -330,6 +344,7 @@ pre {
   tbody td.tests,
   td.build,
   .speed,
+  .size,
   .problem,
   .detail {
     width: auto;
@@ -394,10 +409,10 @@ pre {
   .change {
     text-align: left;
   }
-  .head.size {
+  .head.cost {
     padding-bottom: 4px;
   }
-  td.size {
+  td.cost {
     font-size: 12px;
   }
   .parts {

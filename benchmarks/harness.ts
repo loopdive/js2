@@ -29,6 +29,7 @@ import {
 } from "../src/benchmarks/prepared-compile.js";
 import { ts } from "../src/ts-api.js";
 import type { ColdSteps } from "./cold/measure.mjs";
+import { scriptBytes } from "./cold/script.mjs";
 import { addColdTimes } from "./cold-times.js";
 import { mockDocument, startOnPage } from "./page.js";
 import { BENCHMARK_SAMPLE_TARGET_MS, calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "./timing.js";
@@ -265,17 +266,19 @@ function compileDef({ source, usesPage }: BenchmarkDef, strategy: CompiledStrate
   return build;
 }
 
-/** Cold times of the lanes that ran warm: a failed lane has none. */
+/** Cold times of the lanes that ran warm: a failed lane has none. (#11082) JavaScript gets its size here, which needs a bundler. */
 async function measureColdRows(def: BenchmarkDef, results: BenchmarkResult[]): Promise<void> {
   const measured = results.filter(isMeasured);
   const js = measured.find((row) => row.strategy === "js");
+  const program = defProgram(def.source);
+  if (js) js.binarySize = await scriptBytes(program);
   const wasm = measured.flatMap((row) => (row.strategy === "js" ? [] : [{ row, strategy: row.strategy }]));
   const builds = wasm.map(async ({ row, strategy }) => {
     if (strategy === "native") return { row, build: { native: nativeProgram(def) } };
     const build = await compileDef(def, strategy);
     return { row, build: build.ok ? build.binary : undefined };
   });
-  await addColdTimes(defProgram(def.source), def.usesPage, js, await Promise.all(builds));
+  await addColdTimes(program, def.usesPage, js, await Promise.all(builds));
 }
 
 /** Per source, the verdict of {@link nonNumericSourceResult}: the JS workload runs once, not once per Wasm lane. */

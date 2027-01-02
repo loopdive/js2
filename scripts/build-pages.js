@@ -567,7 +567,6 @@ for (const fileName of [
   "loadtime-benchmarks.json",
   "size-benchmarks.json",
   "wasm-host-wasmtime-hot-runtime.json",
-  "wasm-host-wasmtime-module-size-per-test.json",
 ]) {
   const source = resolvePreferredFileOrNull(join(BENCHMARKS_RESULTS_DIR, fileName), join(PUBLIC_BENCH, fileName));
   if (source) {
@@ -614,6 +613,8 @@ for (const file of [
   "benchmark-bar.js",
   "benchmark-chart.js",
   "benchmark-runtime-bar.js",
+  "benchmark-size-bar.js",
+  "benchmark-stacked-bar.js",
   "benchmark-page.css",
   "benchmark-problem.js",
   "benchmark-programs.js",

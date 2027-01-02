@@ -487,7 +487,7 @@ describe("benchmark artifact lifecycle", () => {
     mutateJson(resolve(incomplete, "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json"), (document) =>
       document.splice(2, 1),
     );
-    expect(() => packageFixture(incomplete)).toThrow(/all displayed lanes/);
+    expect(() => packageFixture(incomplete)).toThrow(/all lanes/);
   });
 
   it.each([
