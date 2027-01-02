@@ -23,18 +23,22 @@ const DATA: Record<string, string> = {
   "/data/marked/package.json": '\uFEFF{ "main": "./main.json" }',
   "/data/marked/main.json": "4",
   "/data/broken/package.json": "null",
+  "/data/list/package.json": "[]",
+  "/data/lost/package.json": '{ "main": "nowhere" }',
   "/data/folder/index.json": '"index of a folder"',
   "/data/known.json.json": '"longer name"',
 };
 const CODE: Record<string, string> = {
   "/package.json": "{}",
+  "/index.js": "module.exports = 'root';",
+  "/reader.js": "module.exports = (name) => require('./data/' + name);",
   "/known.json": '{ "isKnown": true }',
   "/code.js": "module.exports = 'code';",
-  "/lib/package.json": '{ "main": "start.js" }',
+  "/lib/package.json": '\uFEFF{ "main": "start.js" }',
   "/lib/start.js": "module.exports = 'start';",
   "/lib/index.js": "module.exports = 'index';",
   "/names.js": `
-    require("./lib"), require("./lib/index");
+    require("./index"), require("./lib"), require("./lib/index");
     try { require("./nowhere"); } catch {}
     const known = require("./known.json"), code = require("./code");
     exports.answers = (answer) => [
@@ -42,20 +46,23 @@ const CODE: Record<string, string> = {
       answer((name) => require.resolve(name), "./code"),
       answer((name) => require.resolve(name), "./none"),
       answer((name) => require.resolve(name), "./lib"),
+      answer((name) => require.resolve(name), "./"),
       code,
     ];`,
   "/main.mjs": `
     import { createRequire } from "node:module";
     import { answers } from "./names.js";
+    import read from "./reader.js";
     const require = createRequire(import.meta.url);
     const answer = (run, name) => {
       try { return JSON.stringify(run(name)); } catch (error) { return [error.code, error.message.split("\\n")[0]].join(); }
     };
-    const NAMES = ["one", "one.json", "mark", "pack", "pack/", "marked", "broken", "folder", "folder/.", "known.json", "none", "./none/"];
+    const NAMES = ["one", "one.json", "mark", "pack", "pack/", "marked", "broken", "list", "lost", "folder", "folder/.", "known.json", "none", "./none/"];
     export const result = () => [
       ...NAMES.flatMap((name) => [answer((id) => require(id), "./data/" + name), answer((id) => require.resolve(id), "./data/" + name)]),
       answer((id) => require(id) === require(id + ".json"), "./data/one"),
       answer((id) => { try { require(id); } catch (error) { return error.name; } }, "./data/bad"),
+      answer(read, "folder"),
       ...answers(answer),
     ].join("\\n");`,
 };

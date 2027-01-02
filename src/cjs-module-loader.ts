@@ -31,7 +31,7 @@ import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contrac
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { hasUseStrictPrologue } from "./shared/is-strict-function.js";
 import { jsonInitializer } from "./shared/json-initializer.js";
-import { COMPUTED_NAME, COMPUTED_RESOLVE, lookupFunction, RUN_TIME_LOOKUPS } from "./cjs-run-time-files.js";
+import { COMPUTED_NAME, COMPUTED_RESOLVE, lookupFunction, RUN_TIME_LOOKUPS } from "./resolve/cjs-run-time-files.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
@@ -57,8 +57,8 @@ export interface CommonJsLinks {
   readonly main?: MainModule;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
-  /** Whether the program has files when it runs, so that it can look for a name that it computes. */
-  readonly hasFiles?: boolean;
+  /** Called where the file looks for a name that it computes. Undefined for a program without files when it runs. */
+  readonly findsFiles?: () => void;
   /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
   readonly paths?: {
     readonly filename: string;
@@ -86,14 +86,15 @@ export class Aborts {
   /** `links`: where the program may have files when it runs, whether it has, and the name of this one. */
   constructor(
     private readonly source: ts.SourceFile,
-    private readonly links: Pick<CommonJsLinks, "hasFiles" | "paths"> = {},
+    private readonly links: Pick<CommonJsLinks, "findsFiles" | "paths"> = {},
   ) {}
 
   /** The name of the function for `what`. */
   name(what: string): string {
     const name = freshName(this.source, `__cjs_unsupported_${what.replace(/\W+/g, "_")}`);
     const abort = `return ${unsupportedCall(what)};`;
-    const lookup = this.links.hasFiles ? RUN_TIME_LOOKUPS.get(what) : undefined;
+    const lookup = this.links.findsFiles ? RUN_TIME_LOOKUPS.get(what) : undefined;
+    if (lookup !== undefined) this.links.findsFiles!();
     this.functions.set(
       name,
       lookup === undefined

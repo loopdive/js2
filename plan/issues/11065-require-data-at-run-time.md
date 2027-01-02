@@ -29,19 +29,19 @@ A data file needs no compiler, and a program with files can read it. `@babel/hel
 
 ## Implementation Plan
 
-- New `src/cjs-run-time-files.ts`: the text of a module that looks for a name in the files of the program as Node does
+- New `src/resolve/cjs-run-time-files.ts`: the text of a module that looks for a name in the files of the program as Node does
   (extensions, folders, `main` of a package.json, links) and loads a JSON file, once for each path. It also knows the modules
   that the program contains, which are no files when it runs.
 - A file that asks for a computed name imports it. The uses that it answers are a table, `RUN_TIME_LOOKUPS`; `Aborts` gives
-  them a function that looks first, and ends the program by name as before where there is no answer: for code, for a
-  package, and for a relative name that leads out of the program's root.
+  them a function that looks first, and ends the program by name as before where there is no answer: for a file of code,
+  for a package, and for a relative name that leads out of the program's root.
 - Only a program with files gets the module: a WASI command, or one with private files.
-- `CommonJsLinks` gets `hasFiles`; `CreatedRequire.link` takes the links as `loadedCommonJs` does, in place of two of them.
+- `CommonJsLinks` gets `findsFiles`, which also says which file needs the module; `CreatedRequire.link` takes the links as `loadedCommonJs` does, in place of two of them.
 - `isCalled` replaces two copies of the same test in `src/cjs-wrapper-names.ts`.
 
 ### Acceptance criteria
 
-- The values, paths, codes and messages of Node in the test, for `createRequire` in an ES module and `require` in CommonJS.
+- The values, paths, codes and messages of Node in the test (without the "Require stack"), for `createRequire` in an ES module and `require` in CommonJS.
 - No change for programs without files, and for those without computed names.
 - One lookup for `require` and `require.resolve`.
 
@@ -49,5 +49,12 @@ A data file needs no compiler, and a program with files can read it. `@babel/hel
 
 Test: `tests/issue-11065-require-data-at-run-time.test.ts`.
 
-Left: a CommonJS file that starts the program and requires only computed names still has no `require` at all, as before.
-Packages by a computed name, and code that no import names, need a compiler at run time.
+Left:
+
+- With private files, the program's own files are there only if it contains them. A computed name of another one, or of a
+  folder with nothing but a package.json that names a `main` elsewhere, gives `MODULE_NOT_FOUND`, which a program can
+  catch. Before, the program ended by name.
+- `require.resolve` of a computed name still ends the program where the file also hands `require` on as a value, because
+  other code may then replace `resolve`.
+- A CommonJS file that starts the program and requires only computed names still has no `require` at all, as before.
+- Packages by a computed name, and code that no import names, need a compiler at run time.

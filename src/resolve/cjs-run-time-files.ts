@@ -3,7 +3,7 @@
 // (#11065) A `require` of a name that the program computes. A program that has files when it runs looks for the name as
 // Node does, and loads a JSON file, which needs no compiler. Any other answer would need one: the program ends by name.
 
-import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 
 /** What `require` does with a name that no linked module has. */
 export const COMPUTED_NAME = "require of a computed name";
@@ -74,19 +74,23 @@ function withExtension(path) {
 function mainOnDisk(path) {
   const file = resolve(path, "package.json");
   if (!isOnDisk(file)) return undefined;
+  let manifest;
   try {
-    return parsed(file).main;
-  } catch {
-    throw failure("Invalid package config " + file + ".", "ERR_INVALID_PACKAGE_CONFIG");
-  }
+    manifest = parsed(file);
+  } catch {}
+  if (Object(manifest) === manifest && !Array.isArray(manifest)) return manifest.main;
+  throw failure("Invalid package config " + file + ".", "ERR_INVALID_PACKAGE_CONFIG");
 }
 
 function inFolder(path) {
   const main = mains.get(path) ?? mainOnDisk(path);
-  const index = path + "/index";
+  const index = resolve(path, "index");
   if (typeof main !== "string" || main === "") return withExtension(index);
   const named = resolve(path, main);
-  return isFile(named) ? named : (withExtension(named) ?? withExtension(named + "/index") ?? withExtension(index));
+  const found = isFile(named) ? named : (withExtension(named) ?? withExtension(named + "/index") ?? withExtension(index));
+  if (found !== undefined) return found;
+  const advice = '. Please verify that the package.json has a valid "main" entry';
+  throw failure("Cannot find module '" + named + "'" + advice, "MODULE_NOT_FOUND");
 }
 
 /** The file that \`id\` names in the file \`from\`. Undefined for a package, and for a relative name that leads out of the program's root. */
