@@ -284,9 +284,10 @@ out += selected(a) + ":" + calls;`;
 );
 
 it.each(["linear", "wasmgc"] as const)(
-  "#10880 wraps a literal table probe to zero and falls back past two colliding keys (%s)",
+  "#11091 wraps a literal table probe and reads past two collisions without restarting (%s)",
   async (backend) => {
-    for (const key of ["key3039", "key10570", "key19177"]) expect(nativeStringLiteralHash(key) & 0xfff).toBe(0xfff);
+    for (const key of ["key3039", "key10570", "key19177", "key22034"])
+      expect(nativeStringLiteralHash(key) & 0xfff).toBe(0xfff);
     const body =
       setup +
       `
@@ -295,8 +296,16 @@ function lookup(o) { return o.key10570; }
 function show(o) { out += String(lookup(o)) + ";"; }
 var second = {key3039: 11}, third = {key3039: 23, key19177: 29};
 Object.defineProperty(second, "key10570", {configurable: true, value: 13});
+var fourth = {key3039: 37, key19177: 41, key22034: 43};
+show(third);
 Object.defineProperty(third, "key10570", {value: 31});
-for (var j = 0; j < 12; ++j) show(j % 3 === 0 ? a : j % 3 === 1 ? second : third);
+Object.defineProperty(fourth, "key10570", {value: 47});
+show(a);
+for (var j = 0; j < ${reads}; ++j) {
+  show(second);
+  show(third);
+  show(fourth);
+}
 Object.defineProperty(second, "key10570", {
   configurable: true, get() {
     calls++;
@@ -305,9 +314,28 @@ Object.defineProperty(second, "key10570", {
   }
 });
 show(second); show(second); show(third); show(new Proxy(third, {}));
+delete third.key19177; show(third);
 out += calls;`;
-    const { count } = await measuredReads(body, { literal: /__read_wide_key$/ }, backend);
-    expect(count("literal")).toBeGreaterThanOrEqual(12);
+    const { count, mod } = await measuredReads(
+      body,
+      { literal: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      backend,
+    );
+    expect(count("literal")).toBeGreaterThanOrEqual(3 * reads);
+    expect(count("slow")).toBeGreaterThanOrEqual(2 * reads);
+    const step = counter(mod, "steps");
+    for (const fn of mod.functions) {
+      if (fn.name !== "__module_cold_chunk_wide_key") continue;
+      walkInstructions(fn.body, (op) => {
+        if (op.op === "loop") op.body.unshift(...step);
+      });
+    }
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+    (exports.__module_init as () => void)();
+    const steps = (exports.steps as WebAssembly.Global).value;
+    // One step to the third slot and two to the fourth. Starting too late also fails this check.
+    expect(steps).toBeGreaterThanOrEqual(3 * reads);
+    expect(steps).toBeLessThan(4 * reads);
   },
   180_000,
 );
@@ -502,6 +530,8 @@ it("#10644 preserves collection receivers and own indices in linear memory", asy
 const sizeReads =
   setup +
   `
+// Keep an unknown write on the receiver shared with the size reads.
+a[key(0)] = plus;
 function showSize(o) { out += String(o.size) + ";"; }
 var map = new Map(), set = new Set();
 for (var j = 0; j < ${reads}; j++) {
@@ -701,9 +731,11 @@ out += scan(a,4);
 write(a,{toString(){out+="key";return "next";}},7);
 try { write(a,"blocked",11); } catch (e) {out+=e instanceof TypeError;}
 out += scan(a,4) + ":" + scan(b,4);
-out += Object.prototype.hasOwnProperty.call(a,"next");`;
-    const { names } = await measuredReads(source, {}, backend, ["x", "y"]);
-    expect(names).toContain("__write_moved_field");
+out += Object.prototype.hasOwnProperty.call(a,"next");
+// Exercise the same writer on a trained field after both misses.
+write(b,"y","fallback"); out += scan(b,2);`;
+    const { count } = await measuredReads(source, { moved: /^__write_moved_field$/ }, backend, ["x", "y"]);
+    expect(count("moved")).toBe(1);
   },
   180_000,
 );
