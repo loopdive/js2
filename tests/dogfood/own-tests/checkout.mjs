@@ -61,9 +61,12 @@ function testDependencies() {
   return installOnce(HERE, join(cacheRoot(), `own-tests-${hash}`));
 }
 
-/** The repository at the commit of the pin, as it was there: an earlier run changed its tests. */
+/** The repository at the commit of the pin, as it was there: an earlier run changed its tests and left files. */
 function clone(root, { repo, tag, commit }) {
-  if (existsSync(root)) return git(root, "checkout", "-q", "-f", commit);
+  if (existsSync(root)) {
+    git(root, "checkout", "-q", "-f", commit);
+    return git(root, "clean", "-q", "-ffdx");
+  }
   mkdirSync(dirname(root), { recursive: true });
   const fresh = mkdtempSync(join(dirname(root), "clone-"));
   try {
@@ -194,6 +197,8 @@ export async function setupOwnTests(name, pin) {
   const computing = testCode.filter((file) => addComputedImports(root, file));
   const privateFiles = join(frameworks, "files.json");
   const { texts, links } = filesIn(root, pin.directory ?? "");
+  // A test can look for the repository itself.
+  texts["/.git/HEAD"] = readFileSync(join(root, ".git/HEAD"), "utf8");
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
   return { root, version: release.version, testFiles, deferred, computing, privateFiles };

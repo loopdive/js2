@@ -250,9 +250,10 @@ jobs:
         with:
           path: dist/pages
 
-      # The upload can finish before the run lists its artifact. Only retry the read, never the deployment.
+      # The upload can finish before every GitHub server lists its artifact, and the deployment asks once (#11054).
+      # So wait for five answers in a row. Only retry the read, never the deployment.
       - name: Verify the Pages upload is listed
-        timeout-minutes: 1
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
@@ -260,10 +261,14 @@ jobs:
           set -eu
           : "${ARTIFACT_ID:?missing Pages upload ID}"
           path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages"
-          for delay in 1 2 4 8; do
-            sleep "$delay"
+          seen=0
+          for _ in $(seq 20); do
+            sleep 2
             if listed=$(gh api "$path" --jq '.artifacts[] | select(.expired == false) | .id') && [ "$listed" = "$ARTIFACT_ID" ]; then
-              exit 0
+              seen=$((seen + 1))
+              [ "$seen" -lt 5 ] || exit 0
+            else
+              seen=0
             fi
           done
           echo "::error::Could not confirm Pages artifact $ARTIFACT_ID for run $GITHUB_RUN_ID."
