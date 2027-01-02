@@ -55,6 +55,8 @@ function getFs(): typeof import("node:fs") | null {
 export class ModuleResolver {
   private readonly projectFiles = new ProjectFiles();
   private compilerOptions: ts.CompilerOptions;
+  /** (#11116) Those options with the `paths` of the project alone, without the root directory as a place to look in. */
+  private pathOptions: ts.CompilerOptions | undefined;
   private host: ts.ModuleResolutionHost;
   private externals: Set<string>;
   private extensions: string[];
@@ -135,6 +137,7 @@ export class ModuleResolver {
 
     // Build compiler options for TS resolver
     const moduleDirs = options?.resolve?.modules ?? ["node_modules"];
+    const mapping = this.loadTsconfigPaths();
     this.compilerOptions = {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,
@@ -146,11 +149,12 @@ export class ModuleResolver {
       // Allow TS to find types in the specified module directories
       typeRoots: moduleDirs.map((d) => (path.isAbsolute(d) ? d : path.resolve(rootDir, d))),
       // Try to load tsconfig.json paths if available
-      ...this.loadTsconfigPaths(),
+      ...mapping,
     };
+    if (mapping.paths) this.pathOptions = { ...this.compilerOptions, baseUrl: mapping.baseUrl };
   }
 
-  /** The `paths` and `baseUrl` that the `tsconfig.json` of the root directory states or inherits. */
+  /** The `paths`, the folder they start from and the `baseUrl` that the `tsconfig.json` of the root directory states or inherits. */
   private loadTsconfigPaths(): Partial<ts.CompilerOptions> {
     const tsconfigPath = path.join(this.rootDir, "tsconfig.json");
     if (!this.host.fileExists(tsconfigPath)) return {};
@@ -159,8 +163,8 @@ export class ModuleResolver {
 
     // The files of the project are of no interest, so nothing looks for them on the disk.
     const host = { ...this.host, useCaseSensitiveFileNames: true, readDirectory: () => [] };
-    const { paths, baseUrl } = ts.parseJsonConfigFileContent(config, host, this.rootDir).options;
-    return { ...(paths && { paths }), ...(baseUrl && { baseUrl }) };
+    const { paths, baseUrl, pathsBasePath } = ts.parseJsonConfigFileContent(config, host, this.rootDir).options;
+    return { ...(paths && { paths, pathsBasePath }), ...(baseUrl && { baseUrl }) };
   }
 
   /**
@@ -194,26 +198,18 @@ export class ModuleResolver {
       return this.resolveCache.get(cacheKey)!;
     }
 
-    if (esmExports) {
-      const viaExports = this.resolvePackageExports(pkgName, specifier, resolutionContainingFile);
-      if (viaExports !== null) {
-        this.resolveCache.set(cacheKey, viaExports);
-        this.recordResolvedImport(resolutionContainingFile, specifier, viaExports);
-        return viaExports;
-      }
-    }
-
     // Package `imports` ("#" subpath imports) are invisible to the Node10
     // resolver this class pins, so `#universal/assert` resolved to null and the
-    // graph walker silently dropped the whole edge. Resolve them here; on a miss
-    // fall through so a tsconfig `paths` entry spelled `#*` still wins.
-    if (specifier.startsWith("#") && !specifier.startsWith("#/") && specifier !== "#") {
-      const resolvedSubpath = this.resolveSubpathImport(specifier, resolutionContainingFile);
-      if (resolvedSubpath !== null) {
-        this.resolveCache.set(cacheKey, resolvedSubpath);
-        this.recordResolvedImport(resolutionContainingFile, specifier, resolvedSubpath);
-        return resolvedSubpath;
-      }
+    // graph walker silently dropped the whole edge.
+    const isSubpathImport = specifier.startsWith("#") && !specifier.startsWith("#/") && specifier !== "#";
+    const stated =
+      this.resolveMappedPath(specifier, resolutionContainingFile) ??
+      (esmExports ? this.resolvePackageExports(pkgName, specifier, resolutionContainingFile) : null) ??
+      (isSubpathImport ? this.resolveSubpathImport(specifier, resolutionContainingFile) : null);
+    if (stated !== null) {
+      this.resolveCache.set(cacheKey, stated);
+      this.recordResolvedImport(resolutionContainingFile, specifier, stated);
+      return stated;
     }
 
     // Static relative JSON requires are compile-time modules, not filesystem
@@ -275,6 +271,19 @@ export class ModuleResolver {
     return resolved;
   }
 
+  /**
+   * (#11116) The file of the project that `paths` of its `tsconfig.json` name for the specifier. As in tsc, they come
+   * before what a package says of itself, which the project can be, too. What a dependency imports asks its packages first.
+   */
+  private resolveMappedPath(specifier: string, containingFile: string): string | null {
+    if (!this.pathOptions || /^\.{0,2}\//.test(specifier) || /[/\\]node_modules[/\\]/.test(containingFile)) return null;
+    const { resolvedModule } = ts.resolveModuleName(specifier, containingFile, this.pathOptions, this.host);
+    if (!resolvedModule || resolvedModule.isExternalLibraryImport) return null;
+    return /\.d\.[cm]?ts$/.test(resolvedModule.resolvedFileName)
+      ? null
+      : this.canonicalize(resolvedModule.resolvedFileName);
+  }
+
   /** The file Node's own `require(specifier)` loads in `containingFile`; null for a built-in, an addon, an external or a miss. */
   resolveRequire(specifier: string, containingFile: string): string | null {
     const requireFrom = getDefaultEnvironment().module?.createRequire;
@@ -289,7 +298,10 @@ export class ModuleResolver {
 
   /** What a `require` in an ES module or a TypeScript file loads; only for a package do conditions tell it from an import. */
   resolveRequireInModule(specifier: string, containingFile: string): string | null {
-    const inPackage = getBarePackageName(specifier) && this.resolveRequire(specifier, containingFile);
+    const inPackage =
+      getBarePackageName(specifier) &&
+      !this.resolveMappedPath(specifier, containingFile) &&
+      this.resolveRequire(specifier, containingFile);
     return inPackage || this.resolve(specifier, containingFile);
   }
 
