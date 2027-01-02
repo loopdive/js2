@@ -34,4 +34,9 @@ string of V8 ends at 512 million characters.
 - Tests: `tests/issue-10170-llvm-optimizer.test.ts` (one piece per function) and `tests/llvm-build-cache.test.ts` (the
   cache finds an object wherever its text was cut).
 - The text of crypto, earley-boyer, navier-stokes, zlib and code-load is the same as before (same hash).
-- Mandreel's text, 645 MB, reaches clang. How long LLVM needs for it is measured apart.
+- Mandreel's text, 645 MB, reaches clang, which did not finish it in 29 minutes. Measured on one function (9.7 MB of
+  text, 10,122 blocks): 77 s, of them 54 in "WebAssembly Fix Irreducible Control Flow", a pass of LLVM 18 whose time
+  grows with the square of the blocks. LLVM can skip the pass, but nobody checks then that the loops are as it needs
+  them, so js2 does not.
+- So the Octane lane leaves LLVM out for a module over 20 MB, and the row does not name it. Mandreel without LLVM and
+  without Binaryen runs on linear memory: 1.8 to 2.7 s per run, warm, in Node 22 beside other builds (2 January 2027).
