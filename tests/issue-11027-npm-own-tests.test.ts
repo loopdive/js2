@@ -161,6 +161,52 @@ describe("the npm packages' own tests", () => {
     expect(second).toEqual({ b: "" });
   });
 
+  it.each(["mocha", "jest", "vitest"])(
+    "lets a suite of %s that throws cost only its own file (#11039)",
+    async (name) => {
+      const files = [
+        `describe("suite", () => { it("a", () => {}); throw new Error("the suite"); });`,
+        `describe("waits", async () => { it("early", () => {}); });`,
+        `it("b", () => {});`,
+      ];
+      expect(await outcomes(name, ...files)).toEqual([{}, {}, { b: "" }]);
+    },
+  );
+
+  it("holds errors to the whole text that Jest and Vitest store (#11039)", async () => {
+    const [result] = await outcomes(
+      "jest",
+      `const fails = () => { throw new TypeError("abc def"); };
+      for (const text of ['"abc def"', "[TypeError: abc def]", "abc", "[Error: abc def]"])
+        it(text, () => expect(fails).toThrowErrorMatchingInlineSnapshot(text));
+      it("none", () => expect(() => {}).toThrowErrorMatchingInlineSnapshot('"abc"'));`,
+    );
+    const isHeld = Object.values(result!).map((error) => error === "");
+    expect(isHeld).toEqual([true, true, false, false, false]);
+  });
+
+  it("calls a function once for its promise, and knows its mocks after a restore (#11039)", async () => {
+    const [result] = await outcomes(
+      "jest",
+      `const f = jest.fn(async () => { throw new Error("x"); });
+      beforeEach((done) => { jest.clearAllMocks(); setTimeout(done, 1); });
+      it("once", async () => { await expect(f).rejects.toThrow("x"); expect(f).toHaveBeenCalledTimes(1); jest.restoreAllMocks(); });
+      it("cleared", () => expect(f).not.toHaveBeenCalled());
+      it("clock", async () => {
+        jest.useFakeTimers();
+        jest.setSystemTime("2020-01-01T00:00:00Z");
+        const at = [];
+        setTimeout(() => setTimeout(() => at.push(Date.now()), 5), 5);
+        await jest.advanceTimersByTimeAsync(10);
+        setInterval(() => at.push("tick"), 2);
+        jest.advanceTimersByTime(4);
+        jest.useRealTimers();
+        expect(at).toEqual([Date.UTC(2020, 0, 1) + 10, "tick", "tick"]);
+      });`,
+    );
+    expect(result).toEqual({ once: "", cleared: "", clock: "" });
+  });
+
   it("compares with the snapshots that the repository has (#11029)", async () => {
     const stored = [
       "exports[`values > a b 1`] = `\n{\n  'b-c': Kind {\n    d: undefined\n  },\n  a: [\n    1,\n    \\`'\"\\\\n\\`\n  ]\n}\n`\n",

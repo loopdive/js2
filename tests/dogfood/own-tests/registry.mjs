@@ -27,9 +27,6 @@ export function atEndOfFile(work: any): void {
 }
 /** What follows belongs to this file, and the hooks of the one before do not. */
 export function beginFile(name: string): void {
-  const due = atEnd;
-  atEnd = [];
-  for (const work of due) work();
   currentFile = name;
   allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
 }
@@ -37,10 +34,12 @@ export const fileName = (): string => currentFile;
 /** Runs a file, which registers its tests. What it throws costs only its own, as in a runner with a process for each. */
 export async function loadFile(name: string, load: any): Promise<any> {
   beginFile(name);
+  atEnd = [];
   try {
-    return await load();
+    const exported = await load();
+    for (const work of atEnd) work();
+    return exported;
   } catch (error) {
-    atEnd = [];
     register(${JSON.stringify(NOT_LOADED)}, () => {
       throw error;
     });
@@ -55,8 +54,11 @@ export function register(name: string, body: any): string {
 /** Runs the body of a suite, whose tests and hooks belong to it. */
 export function group(name: any, body: any): void {
   currentGroups.push(typeof name === "function" ? name.name : String(name));
-  describe("", body);
-  currentGroups.pop();
+  try {
+    describe("", body);
+  } finally {
+    currentGroups.pop();
+  }
 }
 /** One test or suite for each row, as Jest and Vitest make them. */
 export function tableTests(add: any, cases: any, ...values: any[]): any {

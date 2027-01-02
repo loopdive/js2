@@ -102,10 +102,13 @@ function asFunction(source, moreImports, mocked) {
     else body.push(text);
   }
   return `${moreImports.join("")}${imports.join("")}
-const known = ${JSON.stringify(mocked.map(({ key }) => String(key)))};
+function __checkMocks(mocks) {
+  const known = ${JSON.stringify(mocked.map(({ key }) => String(key)))};
+  const unknown = Object.keys(mocks).find((key) => !known.includes(key));
+  if (unknown !== undefined) throw new Error("the test setup did not see the mock of " + unknown);
+}
 export function instance(__mocks) {
-const unknown = Object.keys(__mocks).find((key) => !known.includes(key));
-if (unknown !== undefined) throw new Error("the test setup did not see the mock of " + unknown);
+__checkMocks(__mocks);
 ${body.join("")}
 return ${answer};
 }

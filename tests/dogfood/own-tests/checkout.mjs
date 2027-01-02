@@ -48,7 +48,7 @@ const FRAMEWORKS = {
 /** CommonJS gets these as the function that they are. */
 const CALLABLE = new Set(["assert", "assert-strict", "ava", "node-test", "tap"]);
 const HOOKS = ["afterAll", "afterEach", "beforeAll", "beforeEach"];
-/** What these frameworks put into the global scope of a test file. Each file gets an import of what it uses. */
+/** What these frameworks put into the global scope of a test file. `globals.js` of a program puts them there. */
 export const GLOBALS = {
   mocha: ["after", "afterEach", "before", "beforeEach", "context", "describe", "it", "specify"],
   jest: [...HOOKS, "describe", "expect", "it", "jest", "test"],
@@ -80,6 +80,15 @@ function releaseOf(name, dependencies) {
   const root = join(dependencies, "node_modules", name);
   return { root, version: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version };
 }
+
+/** Tells a checkout of some parts of a repository from one of others. */
+const partsHash = ({ folders, submodules }) =>
+  folders || submodules
+    ? `-${createHash("sha256")
+        .update(JSON.stringify([folders, submodules]))
+        .digest("hex")
+        .slice(0, 8)}`
+    : "";
 
 /** The repository at the commit of the pin, as it was there: an earlier run changed its tests. */
 function clone(root, { repo, commit, folders, submodules }) {
@@ -180,7 +189,7 @@ const REPLACES_MODULES = /^(?:vi|jest)\.mock\(/m;
 const usesGlobal = (source, name) =>
   new RegExp(`(?<![.\\w$])${name}\\b`).test(source) && !new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(source);
 
-export function rewriteTest(source, { toFrameworks, givesPlaces, environment = "" }) {
+export function rewriteTest(source, { toFrameworks, givesPlaces }) {
   const rewritten = source.replace(SPECIFIER_AND_END, (match, head, quote, name, end = "") => {
     if (!Object.hasOwn(FRAMEWORKS, name)) return match;
     const framework = FRAMEWORKS[name];
@@ -189,7 +198,7 @@ export function rewriteTest(source, { toFrameworks, givesPlaces, environment = "
   });
   const isModule = IS_MODULE.test(source);
   const places = isModule && givesPlaces ? Object.keys(PLACES).filter((name) => usesGlobal(source, name)) : [];
-  const line = places.map((name) => PLACES[name]).join("") + environment;
+  const line = places.map((name) => PLACES[name]).join("");
   if (line === "") return rewritten;
   const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(rewritten)?.[0] ?? "";
   return `${directive}${line}${rewritten.slice(directive.length)}`;
@@ -213,7 +222,7 @@ export function addFrameworks(root) {
 export async function setupOwnTests(name, pin) {
   const dependencies = testDependencies();
   const release = releaseOf(name, dependencies);
-  const root = join(dependencies, "packages", `${name}-${pin.commit.slice(0, 12)}`);
+  const root = join(dependencies, "packages", `${name}-${pin.commit.slice(0, 12)}${partsHash(pin)}`);
   clone(root, pin);
   const files = git(root, "ls-files", ...(pin.folders ?? []))
     .split("\n")
@@ -252,7 +261,6 @@ export async function setupOwnTests(name, pin) {
       : rewriteTest(pin.compilerOptions ? transpiled(text, file, pin.compilerOptions) : text, {
           ...options,
           givesPlaces: isJestLike,
-          environment: pin.environment,
         });
     if (rewritten !== text) writeFileSync(path, rewritten);
   }

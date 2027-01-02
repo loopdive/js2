@@ -134,7 +134,7 @@ function splitFiles(files, named = []) {
 }
 
 /**
- * Runs the files as one program in the lane \`run\`. Where that gives no result, each part runs on its own, so a file
+ * Runs the files as one program in the lane `run`. Where that gives no result, each part runs on its own, so a file
  * that stops a whole program costs only itself.
  */
 async function runInParts(files, run) {

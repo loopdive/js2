@@ -269,7 +269,6 @@
     "framework": "jest",
     "directory": "packages/react-is",
     "folders": ["packages/react-is"],
-    "environment": "const gate = () => false;",
     "compilerOptions": {
       "jsx": "react"
     }

@@ -23,8 +23,9 @@ const contextOf = (run) => ({
     if (condition !== false) throw new Error("skipped");
   },
 });
-const { it, describe } = collected(
-  testFunctions((body) => () => runTest(new TestRun(body.name), (run) => body(contextOf(run)))),
+const { it, describe } = testFunctions(
+  (body) => () => runTest(new TestRun(body.name), (run) => body(contextOf(run))),
+  collected,
 );
 export { describe, it, it as test };
 
