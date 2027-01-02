@@ -2,8 +2,8 @@
 /** Whether a function can start again while it runs (#9055): from a call that leads back to it, or from code out of sight. */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { strongComponents } from "../../shared/contracts/strong-components.js";
-import { forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachBodyInstruction, someInstr, suspendsFunction } from "../core/node-questions.js";
+import { type IrFunction, type IrInstr } from "../core/nodes.js";
 import { rowOf, runsCode } from "../core/instruction-fields.js";
 import { rememberedByFunction } from "./function-answers.js";
 import { closedOperation } from "./runtime-operations.js";
@@ -78,11 +78,7 @@ export function reentryAmong(calls: CallGraph): (fn: IrFunction) => (instr: IrIn
       });
       return reaches(target);
     };
-    return (instr) => {
-      let found = false;
-      forEachInstrDeep(instr, (nested) => (found ||= mayCall(nested, startsAgain)));
-      return found;
-    };
+    return (instr) => someInstr(instr, (nested) => mayCall(nested, startsAgain));
   };
 }
 
