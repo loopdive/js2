@@ -26,6 +26,7 @@ import {
   type KnownFunctions,
   type PlaceKey,
 } from "./number-places.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /** Their result is a zero of the same or of the other sign where the operand is a zero, as `-x` is. */
 const PASSES_ZERO: ReadonlySet<number> = new Set([
@@ -140,9 +141,7 @@ class FunctionZeros {
   }
 
   private addWrite(place: PlaceKey, value: IrValueId): void {
-    const values = this.writes.get(place);
-    if (values) values.push(value);
-    else this.writes.set(place, [value]);
+    listUnder(this.writes, place, value);
   }
 
   private addOperands(instr: number): void {
@@ -320,9 +319,7 @@ export class ProgramZeros {
       this.functions.set(fn, zeros.query());
       accesses?.push({ fn, reads: zeros.reads, writes: zeros.writes });
       for (const place of zeros.writes.keys()) {
-        const others = writers.get(place);
-        if (others) others.push(zeros);
-        else writers.set(place, [zeros]);
+        listUnder(writers, place, zeros);
       }
     }
     ofHost.forEach(tellPlace);

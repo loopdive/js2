@@ -91,6 +91,7 @@ import { phase1PropertyName } from "../shared/property-key-fold.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./functions/function-body-shape.js";
 import { everyReturn, statementsThroughReturn } from "../shared/function-returns.js";
 import { parameterIsWritten } from "./numeric/lattice-param-facts.js";
+import { listUnder } from "../shared/contracts/list-under.js";
 
 // ---------------------------------------------------------------------------
 // Public shapes
@@ -1307,9 +1308,7 @@ function makeCallTargetResolver(
   if (!checker) {
     const byDisplayName = new Map<string, IrUnitId[]>();
     for (const info of functions) {
-      const matches = byDisplayName.get(info.displayName);
-      if (matches) matches.push(info.unitId);
-      else byDisplayName.set(info.displayName, [info.unitId]);
+      listUnder(byDisplayName, info.displayName, info.unitId);
     }
     return (identifier) => {
       const matches = byDisplayName.get(identifier.text);

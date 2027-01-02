@@ -17,6 +17,7 @@ import type { IrModuleInitPlan } from "../program/startup.js";
 import { createModuleExports, symbolAt, type ModuleExports } from "../modules/module-export-resolution.js";
 import { resolveNamespaceMemberFunctionTarget } from "../modules/imported-functions.js";
 import { ownFunctionDeclarations, ownValueDeclaration } from "../../shared/binding-writes.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
 
 /** One direct fixed-target call admitted by the whole-program graph. */
@@ -638,9 +639,7 @@ function resolveCallableAliasDrafts(
   const draftsBySourceAndKind = new Map<string, AliasDraft[]>();
   for (const draft of aliasDrafts) {
     const key = draft.sourceId + "\u0000" + draft.kind;
-    const entries = draftsBySourceAndKind.get(key) ?? [];
-    entries.push(draft);
-    draftsBySourceAndKind.set(key, entries);
+    listUnder(draftsBySourceAndKind, key, draft);
   }
   for (const drafts of draftsBySourceAndKind.values()) {
     drafts.sort((a, b) => {
@@ -700,9 +699,7 @@ function buildCallableAliasIndex(
   for (const resolved of resolvedAliases) {
     if (resolved.draft.kind !== "export-alias") continue;
     const byName = finalModuleExportsBySourceId.get(resolved.draft.sourceId) ?? new Map<string, ResolvedAlias[]>();
-    const candidates = byName.get(resolved.draft.localName) ?? [];
-    candidates.push(resolved);
-    byName.set(resolved.draft.localName, candidates);
+    listUnder(byName, resolved.draft.localName, resolved);
     finalModuleExportsBySourceId.set(resolved.draft.sourceId, byName);
   }
   const finalChooseExportAlias = (

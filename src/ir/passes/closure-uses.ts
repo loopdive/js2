@@ -99,9 +99,7 @@ function bodyUses(fn: IrFunction, creation: IrInstrClosureNew | undefined | null
       break;
     }
     const parent = creation.captures[i.index]!;
-    const values = captures.get(parent) ?? [];
-    values.push(i.result!);
-    captures.set(parent, values);
+    listUnder(captures, parent, i.result!);
   }
   return { readers, isPassedOn, captures, closed };
 }

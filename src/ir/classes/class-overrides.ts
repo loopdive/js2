@@ -24,6 +24,7 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 type ClassLike = ts.ClassDeclaration | ts.ClassExpression;
 
@@ -60,9 +61,7 @@ function subclassIndex(sourceFile: ts.SourceFile): SubclassIndex {
       const extendsClause = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
       const parent = extendsClause?.types[0]?.expression;
       if (parent && ts.isIdentifier(parent)) {
-        const children = byParent.get(parent.text) ?? [];
-        children.push(node);
-        byParent.set(parent.text, children);
+        listUnder(byParent, parent.text, node);
       } else if (parent) {
         unknownParent.push(node);
       }
