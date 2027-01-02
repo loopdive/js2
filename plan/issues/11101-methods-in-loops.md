@@ -26,6 +26,8 @@ All in `inline-small.ts`; no new pass:
 
 - In a loop, a callee may have up to 30 operations if its usual arms call nothing: its tests can be made once in front of
   the loop, or once for several copies. As before, nothing larger than 10 goes beside a loop that runs more often.
+- Such copies add at most 1,000 operations to a program, because most loops of a large one do not matter. And none goes
+  into a recursive function, whose frame it would make larger.
 - Operations in rare arms do not count, however many there are (the limit of 48 made them count in full), and an arm that
   throws is rare, which `analysis/usual-arms.ts` already says for the loops.
 - A small caller may grow by 200 operations instead of 32, and 400 of the rare arms are free instead of 192: five accesses
@@ -45,10 +47,17 @@ Machine time in ms, smallest of 4 × about 20 runs, 2027-01-02:
 
 | Program | V8 | WasmGC before | after | linear before | after |
 | --- | --- | --- | --- | --- | --- |
-| game board with `get` and `put` | 1.0 | 3.2 | 0.75 | 3.4 | 0.63 |
+| game board with `get` and `put` | 1.0 | 3.8 | 0.69 | 3.4 | 0.63 |
 | matrix in a flat array, `get` and `set` | 3.4 | 12.9 | 2.9 | 10.5 | 2.9 |
 | grid with `at` | 1.1 | 3.5 | 1.8 | 3.4 | 1.3 |
 | `get` that asks for the edges | 1.1 | 3.5 | 2.1 | 3.0 | 2.4 |
 
 - 48 other programs: 46 compile to the same bytes. The task scheduler grows by 0.5 % and keeps its time.
-- The four above grow by 1.5 to 4 %.
+- The four above grow by 1.5 to 4 %. A program of 150 such loops grows by 2 % and compiles in 5.3 s instead of 5.1, one
+  of 40 loops by 5 % (1.8 s instead of 1.6). Without the limit for the program they doubled.
+- Recursion is as deep as before: 7,504 calls of a search with such a method in its loop.
+- 200 and 400 are what the game board needs, which has five accesses in its loop. The other three are as fast with the old
+  32 and 192. One more access in such a loop may lose the copies again.
+- `inlineBody` counts arms that throw as rare for its other users too (`spare-objects`, `unfold-recursion`,
+  `inline-callbacks`, `element-functions`).
+- Not helped: a method of an object literal or a static method, and closures over the table. Their reads stay general.
