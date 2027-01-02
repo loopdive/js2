@@ -25,12 +25,12 @@ afterEach(() => {
 
 it("keeps ordinary LLVM commands byte-identical", async () => {
   const module = translateModule(await input(), { names: ["_start"] });
-  expect(programFiles(module, "whole")).toEqual({ "program.ll": wholeModule(module) });
+  expect(programFiles(module, "whole").files).toEqual({ "program.ll": wholeModule(module) });
 });
 
 it("keeps the C exception alias with its definition and assigns each function once", async () => {
   const module = translateModule(await input(), { names: ["_start"], thrown: "error" });
-  const files = Object.values(splitProgram(module));
+  const files = Object.values(splitProgram(module).files);
   expect(files.length).toBeGreaterThan(1);
   const aliases = files.filter((text) => text.includes("@js2_thrown = alias"));
   expect(aliases).toHaveLength(1);
@@ -47,7 +47,7 @@ it.each([false, true])(
     const calls = splitNativeBuilds();
     const program = nativeProgram(await input(), { optimize });
     try {
-      expect(Object.keys(calls.mock.results[0]!.value).length).toBeGreaterThan(3);
+      expect(Object.keys(calls.mock.results[0]!.value.files).length).toBeGreaterThan(3);
       expect(program.run()).toMatchObject({ status: 0, stderr: "" });
     } finally {
       program.remove();

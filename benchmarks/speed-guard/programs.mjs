@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { acornPreparedOptions, parseSelfExport } from "../../tests/dogfood/acorn-prepared-options.mjs";
 import { loadRuntimeInput, runtimeInputDriver } from "../../tests/dogfood/acorn-runtime-input.mjs";
 import { setupAcorn } from "../../tests/dogfood/setup-acorn.mjs";
-import { buildDriver, COMMON_OPTIONS, PREPARED_OPTIONS } from "../octane/driver.mjs";
+import { buildDriver, buildOptions } from "../octane/driver.mjs";
 import { MANIFEST } from "../octane/fetch.mjs";
 
 /** The rest of Octane is left out for its compile time, or because it does not run on this path yet. */
@@ -18,8 +18,7 @@ const octaneProgram = (bench) => ({
   compile: (compiler) =>
     compiler.compile(buildDriver(bench, { typed: true }), {
       fileName: "octane.ts",
-      ...COMMON_OPTIONS,
-      ...PREPARED_OPTIONS,
+      ...buildOptions(bench).options,
     }),
   // Octane checks its own results and throws on a wrong one.
   prepare: (exports) => (runs) => void exports.octane_run(runs),
