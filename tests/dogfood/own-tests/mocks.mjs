@@ -191,7 +191,7 @@ export async function instanceSource(root, { directory, output, subjects, kind, 
 }
 
 /** The module that `() => import("name")` names, or the name itself where a framework takes that. */
-function importedName(node) {
+export function importedName(node) {
   if (ts.isStringLiteralLike(node)) return node.text;
   const call = ts.isArrowFunction(node) ? node.body : node;
   return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword
@@ -264,6 +264,16 @@ function findInstances(source, path) {
   return instances;
 }
 
+/** `source` with the text of each edit in the place of the node that it is `at`. */
+export function withEdits(source, edits) {
+  let [text, end] = ["", 0];
+  for (const { at, text: inserted } of edits.sort((a, b) => a.at.getStart() - b.at.getStart())) {
+    text += source.slice(end, at.getStart()) + inserted;
+    end = at.getEnd();
+  }
+  return text + source.slice(end);
+}
+
 /**
  * Writes the instances that a test file needs beside the frameworks, and lets the file use them. A call for a module
  * that can't be made stays as it is, and fails.
@@ -287,10 +297,5 @@ export async function addMockedModules(root, file) {
     imports += isModule ? `import * as __mocked${index} from ${name};` : `const __mocked${index} = require(${name});`;
     edits.push(...instance.edits.map(({ at, textWith }) => ({ at, text: textWith(`__mocked${index}`) })));
   }
-  let [text, end] = ["", 0];
-  for (const { at, text: inserted } of edits.sort((a, b) => a.at.getStart() - b.at.getStart())) {
-    text += source.slice(end, at.getStart()) + inserted;
-    end = at.getEnd();
-  }
-  writeFileSync(path, imports + text + source.slice(end));
+  writeFileSync(path, imports + withEdits(source, edits));
 }
