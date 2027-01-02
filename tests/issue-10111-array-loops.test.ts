@@ -82,7 +82,6 @@ const LOOPS: Readonly<Record<string, Case>> = {
   "an arm that stores": {
     loop: "for (var k = 0; k < n; k++) { if (a[i] > 1) b[j] = a[i]; i++; j++; }",
     calls: EVERYWHERE,
-    hasNoCopy: true,
   },
   "an array that ends the loop": {
     loop: "for (; a[i] < 5; i++) b[j++] = a[i];",
