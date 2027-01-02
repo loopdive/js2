@@ -15,16 +15,29 @@
  *
  * `analysis/usual-turns.ts` finds the loops. A test that fails leaves the copy with the slots that the turn began with, as
  * the copy writes them at the end of a turn only. So the loop behind it makes that turn, whatever it is, and all that
- * follow. It makes the last test of the condition too, unless the copy `finishes` and goes past it.
+ * follow. It makes the last test of the condition too, unless the copy `finishes` and goes past it. (#11117) A `return` or
+ * `break` is part of the copy, if no store of the turn still waits behind it.
  *
  * The pass runs in front of `narrowIntegers`, which finds the ranges that the tests leave.
  */
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { effectsOf } from "../analysis/effects.js";
-import { addSlotLike, CopyBudget, LabelRanges, LoopCopy, OwnSlots, type CopyLabels } from "../analysis/loop-copies.js";
+import {
+  addSlotLike,
+  CopyBudget,
+  LabelRanges,
+  labelsSetIn,
+  LoopCopy,
+  OwnSlots,
+  SecondCopy,
+  type CopyLabels,
+} from "../analysis/loop-copies.js";
+import { instructionsOf } from "../analysis/loop-constants.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { hasRareArm, usualArm, type IrBranch } from "../analysis/usual-arms.js";
+import { hasRareArm, rareArm, usualArm, type IrBranch } from "../analysis/usual-arms.js";
 import { usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
 import {
+  asLabelId,
   forEachNestedBuffer,
   type IrFunction,
   type IrInstr,
@@ -34,6 +47,7 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { labelOf } from "../core/labels.js";
 import { NOTHING, labeledBlock, leave, readSlot, statementIf, writeSlot } from "../core/statements.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { addAround, changeFunction, rewriteInstructions } from "../packed/edits.js";
@@ -41,7 +55,7 @@ import type { PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
 import { type NewValues, PackedNewValues } from "./new-values.js";
 
-export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunction {
+export function separateUsualTurns(fn: IrFunction, dividesLoops = false, allocations?: AllocSiteRegistry): IrFunction {
   const turnsOf = usualTurnsIn(fn, dividesLoops);
   if (!turnsOf) return fn;
   const slots = [...(fn.slots ?? [])];
@@ -53,7 +67,7 @@ export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunc
     const isCopied = (loop: IrLoop): boolean => {
       const turns = turnsOf(loop);
       if (!turns || !budget.take(turns.size)) return false;
-      copies.set(loop, new TurnCopy(turns, added, slots, labels.next()));
+      copies.set(loop, new TurnCopy(turns, added, slots, labels.next(), allocations));
       return true;
     };
     /** Outer loops first: what is inside of one that has a copy stays as it is. */
@@ -90,6 +104,10 @@ class TurnCopy extends LoopCopy {
   private readonly inFront: Place = { instrs: [], wayOut: this.labels.skip };
   /** What the turn does behind its last test. */
   private readonly behindTests: Place = { instrs: [], wayOut: this.labels.exit };
+  /** The labels that the loop sets. A way out has them moved up by `labels.offset`, and every other label as it is. */
+  private readonly ownLabels: ReadonlySet<IrLabelId>;
+  /** What is behind the loop: the loop's own label as a way out has it, so that its `break` goes there. */
+  private readonly past: IrLabelId;
   /** Where the instruction stands whose parts are being copied. */
   private outer = this.inFront;
 
@@ -98,8 +116,12 @@ class TurnCopy extends LoopCopy {
     private readonly added: NewValues,
     private readonly slots: IrSlotDef[],
     labels: CopyLabels,
+    private readonly allocations: AllocSiteRegistry | undefined,
   ) {
     super(labels, () => added.next());
+    this.ownLabels = labelsSetIn(instructionsOf(turns.loop));
+    const own = labelOf(turns.loop);
+    this.past = own === undefined ? labels.done : asLabelId(own + labels.offset);
     this.own = new OwnSlots(slots, "turn", this.fresh, turns.loop);
   }
 
@@ -109,7 +131,7 @@ class TurnCopy extends LoopCopy {
     const both = this.turns.finishes ? new BufferWriter(packed) : out;
     both.push(this.block());
     both.add(row);
-    if (both !== out) out.add(addAround(packed, { ...labeledBlock(this.labels.done, []), site }, both.first));
+    if (both !== out) out.add(addAround(packed, { ...labeledBlock(this.past, []), site }, both.first));
   }
 
   /** The copy behind the tests in front of it. Behind one that fails nothing has changed, so nothing is written back. */
@@ -137,7 +159,7 @@ class TurnCopy extends LoopCopy {
     if (!turns.finishes) return { ...labeledBlock(labels.skip, [...before, untilExit, ...own.handedBack()]), site };
     const givenUp = [untilExit, ...own.handedBack(), { ...leave(labels.skip), site }];
     const untilEnd = { ...labeledBlock(labels.end, givenUp), site };
-    const past = { ...leave(labels.done), site };
+    const past = { ...leave(this.past), site };
     return { ...labeledBlock(labels.skip, [...before, untilEnd, ...own.handedBack(), past]), site };
   }
 
@@ -283,7 +305,8 @@ class TurnCopy extends LoopCopy {
     copyArm: (instrs: readonly IrInstr[]) => void,
   ): void {
     const { holds, instrs, value } = usualArm(branch);
-    this.leaveUnless(this.valueOf(branch.cond), holds, branch, testPlace);
+    const wayOut = testPlace.wayOut === this.labels.exit ? this.wayOutOf(rareArm(branch)) : undefined;
+    this.leaveUnless(this.valueOf(branch.cond), holds, branch, testPlace, wayOut);
     copyArm(instrs);
     if (value === undefined) return;
     const answer = this.valueOf(value);
@@ -298,8 +321,22 @@ class TurnCopy extends LoopCopy {
     return integer;
   }
 
-  private leaveUnless(cond: IrValueId, holds: boolean, { site }: IrInstr, { instrs, wayOut }: Place): void {
-    const exit = [{ ...leave(wayOut), site }];
+  /** The `arm` by which the turn leaves the loop, where it can. It reads the slots of the loop, as does the code it goes to. */
+  private wayOutOf(arm: readonly IrInstr[]): IrInstr[] | undefined {
+    const { labels, turns } = this;
+    if (!turns.exits.has(arm)) return undefined;
+    const copy = new SecondCopy(labels, this.fresh, this.ownLabels, this.allocations, this.values);
+    const written = [...this.held].map(([slot, value]) => ({ ...writeSlot(slot, value), site: turns.loop.site }));
+    return [...this.own.handedBack(), ...written, ...arm.flatMap((instr) => copy.of(instr))];
+  }
+
+  private leaveUnless(
+    cond: IrValueId,
+    holds: boolean,
+    { site }: IrInstr,
+    { instrs, wayOut }: Place,
+    exit: IrInstr[] = [{ ...leave(wayOut), site }],
+  ): void {
     instrs.push({ ...(holds ? statementIf(cond, [], exit) : statementIf(cond, exit)), site });
   }
 }

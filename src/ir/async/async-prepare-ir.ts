@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { irValueTypes } from "../analysis/value-types.js";
 import { ASYNC_RUNTIME_FEATURES } from "../core/async-intents.js";
 import { IR_ASYNC_CLOCK_SNAPSHOT_FN } from "../async-semantic-runtime.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../analysis/async-plan.js";
@@ -810,19 +811,6 @@ export function prepareSuspendingIrFunction(
   );
 }
 
-function valueTypesOf(fn: IrFunction): Map<IrValueId, IrType> {
-  const types = new Map(fn.params.map((param) => [param.value, param.type] as const));
-  for (const block of fn.blocks) {
-    for (let index = 0; index < block.blockArgs.length; index++) {
-      types.set(block.blockArgs[index]!, block.blockArgTypes[index]!);
-    }
-    for (const instr of block.instrs) {
-      if (instr.result !== null && instr.resultType !== null) types.set(instr.result, instr.resultType);
-    }
-  }
-  return types;
-}
-
 function usedSlotIndices(instrs: readonly IrInstr[]): ReadonlySet<number> {
   const used = new Set<number>();
   for (const instr of instrs) {
@@ -887,7 +875,7 @@ export function prepareSingleAwaitIrFunction(
   ) {
     return null;
   }
-  const valueTypes = valueTypesOf(fn);
+  const valueTypes = irValueTypes(fn);
   const operandType = valueTypes.get(awaited.operand);
   if (
     !operandType ||

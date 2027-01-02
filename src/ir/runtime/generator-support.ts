@@ -1,26 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { irValueTypes } from "../analysis/value-types.js";
 import { forEachInstrDeep, type IrValueId } from "../core/nodes.js";
 import { asVal, type IrType } from "../core/types.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
-
-function valueTypesOf(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
-  const result = new Map<IrValueId, IrType>();
-  for (const param of fn.params) result.set(param.value, param.type);
-  for (const value of fn.asyncPlan?.values ?? []) result.set(value.value, value.type);
-  for (const block of fn.blocks) {
-    for (let index = 0; index < block.blockArgs.length; index++) {
-      const type = block.blockArgTypes[index];
-      if (type) result.set(block.blockArgs[index]!, type);
-    }
-    for (const root of block.instrs) {
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null && instr.resultType) result.set(instr.result, instr.resultType);
-      });
-    }
-  }
-  return result;
-}
 
 /** True when a `gen.setReturn` value needs `__box_number` before the call. */
 export function irGeneratorSetReturnNeedsBoxing(valueType: IrType | undefined): boolean {
@@ -33,7 +16,7 @@ export function irGeneratorSetReturnNeedsBoxing(valueType: IrType | undefined): 
  * attachment pass and lowering will both see.
  *
  * This is the SHARED input enumeration behind the freeze-time demand scan and
- * the attachment pass: same `funcKind` gate, same `valueTypesOf` map, same
+ * the attachment pass: same `funcKind` gate, same `irValueTypes` map, same
  * deep instruction walk, same {@link irGeneratorSetReturnNeedsBoxing}
  * predicate. The two classify one population by construction rather than by
  * agreeing separately — which is what makes a manifest row that was frozen
@@ -41,7 +24,7 @@ export function irGeneratorSetReturnNeedsBoxing(valueType: IrType | undefined): 
  */
 export function forEachIrGeneratorSetReturn(fn: IrFunction, visit: (valueType: IrType | undefined) => void): void {
   if (fn.funcKind !== "generator") return;
-  const valueTypes = valueTypesOf(fn);
+  const valueTypes = irValueTypes(fn);
   for (const block of fn.blocks) {
     for (const root of block.instrs) {
       forEachInstrDeep(root, (instr) => {

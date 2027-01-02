@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { irValueTypes } from "../analysis/value-types.js";
 import type { PreparedIrRuntimeManifest } from "./contracts/prepared.js";
 export type { PreparedIrRuntimeManifest } from "./contracts/prepared.js";
 
@@ -99,24 +100,6 @@ function projectStandaloneAsyncStateInstr(instr: IrInstr): IrInstr {
     resultType: nested.resultType,
     ...(Object.hasOwn(nested, "site") ? { site: nested.site } : {}),
   };
-}
-
-function valueTypesOf(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
-  const result = new Map<IrValueId, IrType>();
-  for (const param of fn.params) result.set(param.value, param.type);
-  for (const value of fn.asyncPlan?.values ?? []) result.set(value.value, value.type);
-  for (const block of fn.blocks) {
-    for (let index = 0; index < block.blockArgs.length; index++) {
-      const type = block.blockArgTypes[index];
-      if (type) result.set(block.blockArgs[index]!, type);
-    }
-    for (const root of block.instrs) {
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null && instr.resultType) result.set(instr.result, instr.resultType);
-      });
-    }
-  }
-  return result;
 }
 
 type AttachmentOf = (id: IrInstrIntrinsic["id"]) => IrIntrinsicProvider;
@@ -465,7 +448,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
           runtimeCallFeatures.add(declaration.feature);
       }
       const intrinsics = contents.ofKind("intrinsic");
-      const valueTypes = intrinsics.length > 0 ? valueTypesOf(fn) : undefined;
+      const valueTypes = intrinsics.length > 0 ? irValueTypes(fn) : undefined;
       hasIntrinsics ||= intrinsics.length > 0;
       for (const instr of intrinsics) {
         const argumentTypes = instr.args.map((arg) => {

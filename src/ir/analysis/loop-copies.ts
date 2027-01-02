@@ -159,12 +159,11 @@ export class LabelRanges {
 
 /** A loop once more, with values and labels of its own. What the copy does in another way, its pass says. */
 export abstract class LoopCopy {
-  /** What each value of the loop is called in the copy. A value from outside of the loop keeps its name. */
-  protected readonly values = new Map<IrValueId, IrValueId>();
-
   protected constructor(
     protected readonly labels: CopyLabels,
     protected readonly fresh: () => IrValueId,
+    /** What each value of the loop is called in the copy. A value from outside of the loop keeps its name. */
+    protected readonly values = new Map<IrValueId, IrValueId>(),
   ) {}
 
   /** What stands in the copy for an instruction that is part of another one. */
@@ -203,8 +202,9 @@ export class SecondCopy extends LoopCopy {
     fresh: () => IrValueId,
     private readonly own: ReadonlySet<IrLabelId>,
     private readonly allocations: AllocSiteRegistry | undefined,
+    values?: Map<IrValueId, IrValueId>,
   ) {
-    super(labels, fresh);
+    super(labels, fresh, values);
   }
 
   of(instr: IrInstr): IrInstr[] {

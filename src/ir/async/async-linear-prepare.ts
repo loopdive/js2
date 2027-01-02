@@ -13,6 +13,7 @@
  * constants and calls.
  */
 
+import { irValueTypes } from "../analysis/value-types.js";
 import { ASYNC_RUNTIME_FEATURES } from "../async-runtime-providers.js";
 import { asAsyncHandlerId, asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../analysis/async-plan.js";
 import { asyncPlanLiveIn, handlerLiveValues, suspendLiveValues } from "../analysis/async-plan-graph.js";
@@ -241,20 +242,6 @@ function freeUses(instr: IrInstr): IrValueId[] {
 const isPlanData = (value: IrConst): boolean =>
   !("value" in value) || typeof value.value !== "number" || Number.isFinite(value.value);
 
-function valueTypesOf(fn: IrFunction): Map<IrValueId, IrType> {
-  const types = new Map(fn.params.map((param) => [param.value, param.type] as const));
-  for (const block of fn.blocks) {
-    for (let index = 0; index < block.blockArgs.length; index++) {
-      types.set(block.blockArgs[index]!, block.blockArgTypes[index]!);
-    }
-    for (const instr of block.instrs)
-      forEachInstrDeep(instr, (nested) => {
-        if (nested.result !== null && nested.resultType !== null) types.set(nested.result, nested.resultType);
-      });
-  }
-  return types;
-}
-
 /** A resumed (fulfilled or sent) value, or a completion value. */
 function isResumeCarrier(type: IrType): boolean {
   return irTypeEquals(type, F64) || (type.kind === "dynamic" && type.tag === undefined);
@@ -435,7 +422,7 @@ export function prepareLinearSuspendingIrFunction(
   }
   if (fn.resultTypes.length === 1 && !profile.resumeCarrier(fn.resultTypes[0]!)) return null;
 
-  const valueTypes = valueTypesOf(fn);
+  const valueTypes = new Map(irValueTypes(fn));
   const slotDefs = new Map<number, IrSlotDef>();
   for (const slot of fn.slots ?? []) {
     if (slotDefs.has(slot.index) || slot.index < 0 || !Number.isSafeInteger(slot.index)) return null;
