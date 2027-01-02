@@ -3,6 +3,7 @@
 // (#9024, #9059) What both backends need to run a module's start function while compiling: a limit on what it may cost,
 // and a module that no longer has the code only the start needed.
 
+import { listUnder } from "../../shared/list-under.js";
 import type { FuncHandle, Instr } from "../model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../model/module-records.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
@@ -212,7 +213,7 @@ export class LiveCode {
     this.#types = module.elements.length ? canonicalTypes(module.types, new Map(), { id: 0 }) : [];
     for (const handle of module.elements.flatMap(({ funcIndices }) => funcIndices)) {
       const type = this.#types[module.functions[physicalFunctionIndex(module, handle)]!.typeIdx]!;
-      this.#tables.set(type, [...(this.#tables.get(type) ?? []), handle]);
+      listUnder(this.#tables, type, handle);
     }
   }
 

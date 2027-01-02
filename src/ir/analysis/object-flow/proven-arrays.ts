@@ -6,6 +6,7 @@
 // length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
 // elements are numbers, or any values whose types are known. (#10028) A typed array is one of these if it is only memory of
 // numbers (`number-memory-uses.ts`).
+import { listUnder } from "../../../shared/list-under.js";
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";
@@ -100,7 +101,7 @@ export function provenArrays(
   for (const object of flow.objects()) {
     const at = makerOf(object);
     if (!at || !isOnly(known.expression(at), object)) continue;
-    madeAt.set(at, [...(madeAt.get(at) ?? []), object]);
+    listUnder(madeAt, at, object);
     const kind = kindAtFirst(object, at);
     if (kind) accepted.set(object, kind);
   }

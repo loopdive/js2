@@ -21,7 +21,7 @@ import {
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { virtualFilename } from "../shared/contracts/virtual-filename.js";
-import { type AnalyzeOptions, analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
+import { type AnalyzeOptions, analyzeMultiSource, type MultiTypedAST, withDiagnostics } from "../checker/index.js";
 import {
   multiFileScriptKind,
   normalizeMultiFileName,
@@ -1016,7 +1016,7 @@ interface PresentRequest {
 function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
   if (![...ast.diagnostics, ...ast.syntacticDiagnostics].some(refusesValidCode)) return ast;
   const kept = <T extends ts.Diagnostic>(diagnostics: readonly T[]): T[] => diagnostics.filter((d) => !refusesValidCode(d));
-  return { ...ast, diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) };
+  return withDiagnostics(ast, { diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) });
 }
 /**
  * (#9032) TS18030, "An optional chain cannot contain private identifiers": valid since ES2022 (§13.3). The direct

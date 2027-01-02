@@ -3,6 +3,7 @@
 // (#9184) The places of a program that decide at run time what the compiler could not prove, and why it could not. They
 // are read off the final IR, so what an optimization removed is not listed.
 
+import { listUnder } from "../../shared/list-under.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { isLoop } from "../core/node-questions.js";
@@ -126,7 +127,7 @@ function callPlaces(functions: readonly FunctionSites[], units: SourceUnits): Ma
   for (const { fn, unit } of functions) {
     if (!unit || unit.kind === "module-init") continue;
     const name = units.nameOf(unit).split(".").at(-1)!;
-    byName.set(name, [...(byName.get(name) ?? []), fn.unitId]);
+    listUnder(byName, name, fn.unitId);
   }
   return new Map(
     functions.map(({ fn, calls, reads }) => {

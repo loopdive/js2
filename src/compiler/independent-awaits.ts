@@ -2,6 +2,7 @@
 //
 // (#9864) `const a = await f(); const b = await g();`, where `g()` could start before `f()` is done as far as the names
 // tell. Whether a call relies on something another one changed is not asked, so this is a hint for the author.
+import { listUnder } from "../shared/list-under.js";
 import { isStoreTarget, skipOuterExpressions } from "../shared/binding-writes.js";
 import { anyNode } from "../shared/identifier-positions.js";
 import { isResourceDeclarationList } from "../shared/var-declaration-lists.js";
@@ -42,7 +43,7 @@ function namesByFunction(source: ts.SourceFile): ReadonlyMap<string, readonly Na
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
       const holder = node.name ?? ts.getNameOfDeclaration(node.parent as ts.Declaration);
-      if (holder && "text" in holder) found.set(holder.text, [...(found.get(holder.text) ?? []), namesIn(node)]);
+      if (holder && "text" in holder) listUnder(found, holder.text, namesIn(node));
     }
     forEachChild(node, visit);
   };

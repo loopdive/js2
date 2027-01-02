@@ -7,6 +7,7 @@
  * (`shared-bindings.ts`). The head of a `for` statement is such a list for its own initializers (§14.7.4.2 step 5):
  * `for (let f = () => f; ; )`.
  */
+import { listUnder } from "../../shared/list-under.js";
 import { knownClosureOf } from "../../shared/known-closures.js";
 import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
@@ -171,7 +172,7 @@ function earliestCalls(list: LexicalList, checker: ts.TypeChecker): ReadonlyMap<
   const body = enclosingFunctionBody(list) ?? list.getSourceFile();
   const named = new Map<string, ts.FunctionDeclaration[]>();
   const collect = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name) append(named, node.name.text, node);
+    if (ts.isFunctionDeclaration(node) && node.name) listUnder(named, node.name.text, node);
     ts.forEachChild(node, collect);
   };
   collect(body);
@@ -181,7 +182,7 @@ function earliestCalls(list: LexicalList, checker: ts.TypeChecker): ReadonlyMap<
     if (isNonPropertyIdentifier(node) && !isDeclaredName(node))
       for (const fn of named.get(node.text) ?? []) {
         if (!mayName(node, fn, checker)) continue;
-        if (caller !== undefined) append(fromFunction, caller, fn);
+        if (caller !== undefined) listUnder(fromFunction, caller, fn);
         else fromCode.push({ fn, at: node.pos >= list.end ? -1 : evaluatedAt(node, list) });
       }
     ts.forEachChild(node, (part) => visit(part, ts.isFunctionDeclaration(node) ? node : caller));
@@ -195,12 +196,6 @@ function earliestCalls(list: LexicalList, checker: ts.TypeChecker): ReadonlyMap<
   };
   for (const { fn, at } of fromCode.sort((a, b) => a.at - b.at)) reach(fn, at);
   return earliest;
-}
-
-function append<K, V>(map: Map<K, V[]>, key: K, value: V): void {
-  const values = map.get(key);
-  if (values === undefined) map.set(key, [value]);
-  else values.push(value);
 }
 
 /** Whether `name` may mean `fn`: by its symbol, or outside `fn`'s block by the text, which an Annex B `var` shares. */
