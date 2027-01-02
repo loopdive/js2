@@ -41,6 +41,7 @@ import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
 import { addsVar, annexBBlockFunctions } from "../shared/annexb-block-functions.js";
+import { importExpressions } from "../shared/import-calls.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { type ProgramKind as CommandKind, supplies } from "./cjs-command.js";
@@ -77,6 +78,14 @@ const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
 const namesImportedFrom = (source: ts.SourceFile, specifier: string): string[] =>
   source.statements.flatMap((statement) => (importSpecifier(statement) === specifier ? importedNames(statement) : []));
 
+/** (#11046) What the `import()` calls of an ES module name by a literal: modules that may run later, or never. */
+const laterSpecifiers = (source: ts.SourceFile): Set<string> =>
+  new Set(
+    importExpressions(source).flatMap(({ arguments: [specifier] }) =>
+      specifier && ts.isStringLiteralLike(specifier) ? specifier.text : [],
+    ),
+  );
+
 /** Only imports added by the require rewrite need CommonJS resolution. */
 function rewrittenRequires(source: ts.SourceFile, written: ts.SourceFile): ReadonlySet<string> {
   if (source === written) return new Set<string>();
@@ -90,7 +99,9 @@ const bindsBlockFunction = (source: ts.SourceFile): boolean => annexBBlockFuncti
 
 interface ModuleImports {
   readonly text: string;
+  /** What the file's `import` and `export` statements name. */
   readonly specifiers: ReadonlySet<string>;
+  readonly laterSpecifiers: ReadonlySet<string>;
   readonly readsProcess: boolean;
 }
 export type PreviousImports = Map<string, ModuleImports>;
@@ -371,8 +382,8 @@ class CjsLoaderGraph {
   }
 
   private linkImports(filePath: string, file: LoadedFile): void {
-    const { specifiers, imports, loads, requires } = file;
-    for (const specifier of specifiers) {
+    const { specifiers, laterSpecifiers, imports, loads, requires } = file;
+    for (const specifier of new Set([...specifiers, ...laterSpecifiers])) {
       // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
       // A web project resolves its packages and browser replacements first.
       if (!this.resolver.browserFiles && supplies(specifier, this.kind)) continue;
@@ -381,12 +392,13 @@ class CjsLoaderGraph {
           ? this.resolver.resolveRequireInModule(from, filePath)
           : this.resolver.resolve(from, filePath, "esm-import"),
       );
-      if (target === null) continue;
+      // An `import()` of JSON asks for its type, which a module made of the file does not have.
+      if (target === null || (isJson(target) && !specifiers.has(specifier))) continue;
       const module = this.importTarget(target, specifier);
       if (module === undefined) continue;
       this.readMembers(filePath, file, specifier, target);
       imports.set(specifier, module);
-      if (this.visited.has(target)) loads.push({ target, leading: true });
+      if (this.visited.has(target)) loads.push({ target, leading: specifiers.has(specifier) });
     }
   }
 
@@ -503,6 +515,7 @@ class CjsLoaderGraph {
       : rewritten;
     const written = text === source.text ? source : parseModule(filePath, text);
     const specifiers = isCommonJs ? new Set<string>() : importedSpecifiers(written);
+    const later = commonJs ? new Set<string>() : laterSpecifiers(written);
     const readsProcess = !isCommonJs && !!packageOfFile(filePath) && wrapperNames(written).readsProcess;
     // The syntax itself must establish an ES module even after the package type changes.
     if (
@@ -513,10 +526,11 @@ class CjsLoaderGraph {
       ts.isExternalModule(source) &&
       !/\.(cjs|json)$/.test(filePath)
     )
-      this.kind.current.set(filePath, { text, specifiers, readsProcess });
+      this.kind.current.set(filePath, { text, specifiers, laterSpecifiers: later, readsProcess });
     return {
       text,
       specifiers,
+      laterSpecifiers: later,
       readsProcess,
       source: written,
       isCommonJs,
