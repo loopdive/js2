@@ -33,8 +33,6 @@ there, so they do not count:
   file goes back to the directory that the file left. No framework needs to know.
 - `checks.js`: `looksLike` gets tap's two rules under the flag that it already has for tap.
 - `ubqtest.js`: `skip` ends the test. It fails in Node too, so it does not count.
-- `directories.js`: the place of test directories is fixed when the program starts. Before, a test that had changed the
-  working directory to its fixtures found the directories of other tests in them.
 - `packages.json`: the pattern of glob leaves out the two files that hold no tests.
 
 ### Acceptance criteria

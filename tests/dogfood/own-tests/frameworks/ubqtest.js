@@ -16,7 +16,7 @@ import {
   thrownBy,
 } from "./checks.js";
 import { makeDirectory } from "./directories.js";
-import { afterAll, fileName, group, register } from "./registry.ts";
+import { afterFile, fileName, group, register } from "./registry.ts";
 import { Snapshots } from "./snapshots.js";
 export { afterAll, afterEach, beforeAll, beforeEach } from "./registry.ts";
 
@@ -126,7 +126,7 @@ export function fakeClock(options = {}) {
 /** With mocks, `mocks.mjs` put a function that takes them in the place of the import. */
 export const mockImport = async (subject, mocks) => subject(mocks.map(([, exports]) => exports));
 /** One outside of any test lasts as long as its file. */
-export const testdir = (entries) => makeDirectory(runningTest() ?? { cleanup: afterAll }, entries);
+export const testdir = (entries) => makeDirectory(runningTest() ?? { cleanup: afterFile }, entries);
 
 export const any = {
   number: matcher((value) => typeof value === "number"),
