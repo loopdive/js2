@@ -11,7 +11,7 @@ import { returnsCallOf } from "../../shared/function-returns.js";
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isA } from "../core/node-questions.js";
-import { hasIdentity } from "../core/sealed-header.js";
+import { hasIdentity, IDENTITY } from "../core/sealed-header.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -310,7 +310,7 @@ export function newStruct(
   contents: readonly IrValueId[],
   isTemporary?: boolean,
 ): IrValueId {
-  const identity = hasIdentity(shape) ? [nullOf(builder, CARRIER)] : [];
+  const identity = hasIdentity(shape) ? [nullOf(builder, IDENTITY.type)] : [];
   return builder.emitClassNew(shape, [prototype, ...identity, ...contents], isTemporary);
 }
 

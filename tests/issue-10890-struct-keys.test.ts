@@ -57,8 +57,13 @@ function test() {
   ].join(" ");
 }`;
 
-it.each(["standalone", "linear"])("keys of every kind answer as in the JS engine on %s", async (target) => {
-  const { answer, sealed } = await run(ANSWERS, "real", { target });
+it.each([
+  { target: "standalone" },
+  // (#11110) No pass over the finished module corrects there what the hash function gets wrong.
+  { target: "standalone", prefer: "quick-build" },
+  { target: "linear" },
+])("keys of every kind answer as in the JS engine with %o", async (options) => {
+  const { answer, sealed } = await run(ANSWERS, "real", options);
   expect(answer).toBe(engineAnswerOf(ANSWERS));
   expect(sealed).toEqual(["Derived", "Made", "Point"]);
 });

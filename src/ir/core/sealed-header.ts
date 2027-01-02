@@ -20,8 +20,8 @@ export const SEALED_HEADER: IrClassShape = {
   constructorParams: [dynamic],
 };
 
-/** The number of an instance that `key-hash-body.ts` gives out, null until it has one. */
-export const IDENTITY_SLOT = "[[Identity]]";
+/** The slot for the number that `key-hash-body.ts` gives an instance, null until then. Any other object has it in the same type. */
+export const IDENTITY = { name: "[[Identity]]", type: irVal({ kind: "eqref" }) };
 export const IDENTITY_FIELD = SEALED_HEADER.fields.length;
 
 /** (#10890) The class between the header and the instances, where one of them can be a key of a Map, Set, WeakMap or WeakSet. */
@@ -30,11 +30,11 @@ export const IDENTIFIED_HEADER: IrClassShape = {
   classId: "ir-class:v1:runtime:sealed-identity" as IrClassId,
   className: "IdentifiedInstance",
   parent: SEALED_HEADER,
-  fields: [...SEALED_HEADER.fields, { name: IDENTITY_SLOT, type: dynamic }],
-  constructorParams: [dynamic, dynamic],
+  fields: [...SEALED_HEADER.fields, IDENTITY],
+  constructorParams: [dynamic, IDENTITY.type],
 };
 
-export const hasIdentity = ({ fields }: IrClassShape): boolean => fields[IDENTITY_FIELD]?.name === IDENTITY_SLOT;
+export const hasIdentity = ({ fields }: IrClassShape): boolean => fields[IDENTITY_FIELD]?.name === IDENTITY.name;
 
 /** A reference to an instance of the class or of one under it, or null. */
 export const sealedReference = (of: IrClassId): IrType =>
