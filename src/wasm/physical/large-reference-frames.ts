@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10402) In a large, call-heavy function the native code of even a small branch can be expensive
-// with thousands of reference slots. Reuse local slots first. Then give rarely accessed references
+// with thousands of reference slots. Behind `shareLocals`, which reuses them, this gives rarely accessed references
 // of one nullable type a private sequence per activation. Its default null is the local's own default.
 import { atPosition, type LocalDef, type ValType } from "../model/instructions.js";
 import type { ArrayTypeDef } from "../model/module-records.js";
@@ -14,7 +14,7 @@ import {
   withChangedLists,
 } from "./packed-code.js";
 import { accessedLocal } from "./packed-lists.js";
-import { shareFunctionLocals, slotKind } from "./shared-locals.js";
+import { slotKind } from "./shared-locals.js";
 import { indexPhysicalTypes, physicalFunctionSignatures } from "./type-layout.js";
 
 // The startup replay in #10402 measured the trade-off between extra accesses and a smaller frame.
@@ -146,7 +146,7 @@ function reducedFrame(
 }
 
 /** For the closed WasmGC program, before counting stack depth and trying its start. */
-export function compactReferenceFrames<M extends PackedStorage>(module: M, reuseLargeSlots = false): M {
+export function compactReferenceFrames<M extends PackedStorage>(module: M): M {
   const large = (fn: PackedFunction) => fn.locals.length >= LARGE_FRAME;
   if (!module.functions.some(large)) return module;
   const { entries } = indexPhysicalTypes(module.types);
@@ -166,9 +166,7 @@ export function compactReferenceFrames<M extends PackedStorage>(module: M, reuse
   const functions = module.functions.map((fn) => {
     if (!large(fn)) return fn;
     const parameters = signature(fn.typeIdx).params.length;
-    // Quick builds skip the module-wide slot pass. Sharing just this frame can already make it small enough.
-    const shared = reuseLargeSlots ? shareFunctionLocals(module.code, fn, parameters) : fn;
-    const result = large(shared) ? reducedFrame(module.code, shared, parameters, arrayOf) : shared;
+    const result = reducedFrame(module.code, fn, parameters, arrayOf);
     changed ||= result !== fn;
     return result;
   });
