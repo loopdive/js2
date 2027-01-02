@@ -90,7 +90,11 @@ export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[
 /** Load the same library text as the build and keep any missing operations visible to the caller. */
 export function loadForInspection(library: LibraryFiles, id: string, gaps: string[] = []): object {
   const program = runInNewContext(`(${libraryText(library, wholeModules([id]), () => true)})`, { ...OWN_FUNCTIONS });
-  return (program as (gaps: string[], cwd: string) => (id: string) => object)(gaps, "/")(id);
+  type Load = ((id: string) => object) & { library: { unnamed: object } };
+  const load = (program as (gaps: string[], cwd: string) => Load)(gaps, "/");
+  // What is still left out is what js2 lacks, and reading that has to fail here.
+  load.library.unnamed = {};
+  return load(id);
 }
 
 /** The members of the module `id` that can be read, from loading it here; undefined where it does not load. */
