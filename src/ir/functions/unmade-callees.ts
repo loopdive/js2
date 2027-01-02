@@ -4,10 +4,9 @@
  * such a function was refused or is never reached, which only the lowering of the whole unit shows. Its name then stays
  * uninitialized, and reading it throws before the call. The call itself goes through the closure, as any other does.
  */
-import type { IrFunction, IrInstrCall, IrInstrClosureCall } from "../core/nodes.js";
+import type { IrFunction, IrInstrClosureCall } from "../core/nodes.js";
 import type { IrUnitId } from "../identity.js";
-import { changeInstruction } from "../packed/edits.js";
-import { onPacked } from "../packed/reading.js";
+import { replaceCalls } from "../program/retarget-calls.js";
 
 interface LoweredUnit {
   readonly main: IrFunction;
@@ -19,25 +18,10 @@ export function throughClosures<T extends LoweredUnit>(lowered: T, called: Reado
   const unmade = new Set(called);
   for (const { unitId } of lowered.lifted) unmade.delete(unitId);
   if (unmade.size === 0) return lowered;
-  const isUnmade = ({ target: { binding } }: IrInstrCall): boolean =>
-    binding.kind === "unit" && unmade.has(binding.unitId);
   const change = (fn: IrFunction): IrFunction =>
-    onPacked(fn, (packed) => {
-      let isChanged = false;
-      for (const instr of packed.inOrder()) {
-        const call = packed.sources[instr]!;
-        if (call.kind !== "call" || !isUnmade(call)) continue;
-        const { target: _, args, ...rest } = call;
-        const [callee, ...given] = args;
-        changeInstruction(packed, instr, {
-          ...rest,
-          kind: "closure.call",
-          callee: callee!,
-          args: given,
-        } satisfies IrInstrClosureCall);
-        isChanged = true;
-      }
-      return isChanged;
+    replaceCalls(fn, ({ target, args: [callee, ...args], ...rest }): IrInstrClosureCall | undefined => {
+      const isUnmade = target.binding.kind === "unit" && unmade.has(target.binding.unitId);
+      return isUnmade ? { ...rest, kind: "closure.call", callee: callee!, args } : undefined;
     });
   return { ...lowered, main: change(lowered.main), lifted: lowered.lifted.map(change) };
 }
