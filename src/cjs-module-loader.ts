@@ -228,7 +228,11 @@ function pathRead(
   return path === undefined ? undefined : replacement(call, JSON.stringify(path));
 }
 
-export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+export function wrapperEdits(
+  names: Pick<WrapperNames, "passesRequire" | "unsupported">,
+  paths: CommonJsLinks["paths"],
+  aborts?: Aborts,
+): TextEdit[] {
   // A non-call use may replace or delete the wrapper's resolve property.
   const stableResolver =
     !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);

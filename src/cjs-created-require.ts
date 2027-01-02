@@ -16,6 +16,8 @@ import {
   linkRequireCalls,
   replacement,
   requireFunction,
+  wrapperEdits,
+  type CommonJsLinks,
   type RequireUses,
 } from "./cjs-module-loader.js";
 import {
@@ -133,21 +135,25 @@ export class CreatedRequire implements RequireUses {
     if (call) this.requires.push(call);
     // `require.main` is undefined, as in a program whose entry is an ES module.
     else if (member === "main") return;
-    else if (member !== undefined && ts.isIdentifier(use)) this.unsupported.push(memberUse(use, `require.${member}`));
+    else if (member !== undefined) this.unsupported.push(memberUse(use, `require.${member}`));
     else this.passesRequire = true;
   }
 
   /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
-  link(linked: ReadonlyMap<string, string>): string {
-    const { source, requires } = this;
+  link(linked: ReadonlyMap<string, string>, paths: CommonJsLinks["paths"]): string {
+    const { source, requires, unsupported } = this;
     const aborts = new Aborts(source);
     const require = freshName(source, "__cjs_require");
     const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
-    const called = new Set<ts.Expression>(requires.map(({ call }) => call.expression));
+    // The other edits replace these as a whole.
+    const replaced = new Set<ts.Node>([
+      ...requires.map(({ call }) => call.expression),
+      ...unsupported.flatMap(({ node }) => [node, ...(ts.isPropertyAccessExpression(node) ? [node.expression] : [])]),
+    ]);
     const text = applyEdits(source.text, [
       ...edits,
-      ...[...this.creations].filter((made) => !called.has(made)).map((made) => replacement(made, require)),
-      ...this.unsupported.map((use) => aborts.edit(use)),
+      ...[...this.creations].filter((made) => !replaced.has(made)).map((made) => replacement(made, require)),
+      ...wrapperEdits(this, paths, aborts),
     ]);
     const requireText = requireFunction(require, this, loaders, aborts);
     const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
