@@ -36,12 +36,16 @@ the files to CommonJS.
 
 - `isCommonJs` in `src/resolve/cjs-loader-graph.ts` is the one rule for which files are CommonJS. TypeScript files no
   longer have a line of their own there, with two exceptions. A file with `import` or `export` stays an ES module
-  whatever its name, because TypeScript writes those in CommonJS packages too. A file that uses none of `require`,
-  `module` and `exports` stays a script, because its types belong to the whole program.
-- `usesCommonJs` in `src/cjs-wrapper-names.ts` answers the last question with the scopes that the other wrapper names
+  whatever its name, because TypeScript writes those in CommonJS packages too. A file that uses none of the names of
+  Node's wrapper (`require`, `module`, `__dirname`, …) stays a script, because its types belong to the whole program.
+- `needsWrapper` in `src/cjs-wrapper-names.ts` answers the last question with the scopes that the other wrapper names
   use.
+- What only tells TypeScript of a name is no use and no binding of it. `isWrapperName` leaves out type positions (and the
+  keys of patterns), and `withoutWrapperDeclarations` blanks `declare const module: …` and its like in a CommonJS file.
+  The signature of an overload is no function of the file.
 - `require("" + "..")`, in `ajv`'s tests, is the call of a known module: the argument goes through `constantStringValue`,
-  which `import()` and `eval` already use.
+  which `import()` and `eval` already use. The rewrite of an entry's requires
+  takes it too, or the modules would run in another order.
 
 ### Acceptance criteria
 
