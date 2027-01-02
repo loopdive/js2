@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addComputedImports, useNamesOfNode } from "./dogfood/own-tests/computed-imports.mjs";
 import { addMockedModules } from "./dogfood/own-tests/mocks.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
@@ -226,6 +227,44 @@ describe("the npm packages' own tests", () => {
       },
       { resets: "" },
     ]);
+  });
+
+  it("loads what import() names while the test runs, with the names that Node saw (#11050)", async () => {
+    writeFileSync(join(root, "counter.mjs"), "export let count = 0; export const add = () => ++count;");
+    const sources = [
+      `import { it } from "mocha"; import { add } from "./counter.mjs";
+       const load = (name, query = "") => import("./" + name + ".mjs" + query);
+       it("once", async () => {
+         const before = (await load("counter")).count;
+         if (add() !== before + 1 || (await load("counter")).count !== before + 1) throw new Error("another module");
+       });
+       it("anew for each query", async () => {
+         const [one, same, two] = [await load("counter", "?1"), await load("counter", "?1"), await load("counter", "?2")];
+         await load("gone", "?1").then(() => { throw new Error("found") }, () => {});
+         if (one !== same || one === two || one.add() !== 1 || two.count !== 0) throw new Error("not its own module");
+       });`,
+      `"use strict"; const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
+       it("CommonJS", async () => {
+         (await load("node:path")).join("a");
+         const { count } = await load(pathToFileURL(__dirname + "/counter.mjs"));
+         if (count !== 1 || (function () { return this; })()) throw new Error("another module, or not strict");
+       });`,
+    ];
+    const files = ["computed.test.mjs", "computed.test.cjs"];
+    for (const [index, file] of files.entries()) {
+      const options = { toFrameworks: "./.own-tests", usesMocha: index === 1, announcement: announcementOf(file) };
+      writeFileSync(join(root, file), rewriteTest(sources[index]!, options));
+      expect(addComputedImports(root, file)).toBe(true);
+    }
+    const entry = writeProgram(root, files, {
+      name: "computed",
+      framework: "mocha",
+      registry: REGISTRY_IN_NODE_SOURCE,
+    });
+    const inNode = await runInNode(entry);
+    for (const file of files) await useNamesOfNode(root, file);
+    for (const result of [inNode, await runInNode(entry)])
+      expect(files.map((file) => resultOfFile(result, file).statuses)).toEqual([[true, true], [true]]);
   });
 
   it.each([

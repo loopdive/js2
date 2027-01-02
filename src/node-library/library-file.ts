@@ -211,6 +211,8 @@ function SideEffectFreeRegExpPrototypeSymbolReplace(pattern, text, replacement) 
 /** By module, an expression with a `require` and what that is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["console", CONSOLE_OUTPUTS],
+  // js2's own targets, those of the global classes, answer to it too (`src/stdlib/web/events.ts`).
+  ["internal/event_target", ["Symbol('kEvents')", "SymbolFor('kEvents')"]],
   ["internal/webstreams/readablestream", STREAM_STACK],
   ["internal/webstreams/writablestream", STREAM_STACK],
   // No other process started it.

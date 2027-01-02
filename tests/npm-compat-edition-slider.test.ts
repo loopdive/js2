@@ -42,7 +42,7 @@ it("shows the packages up to an edition, and counts only them", async () => {
   page.set(1);
   expect(page.slider.getAttribute("aria-valuetext")).toBe("ES5");
   expect(page.names()).toEqual(["pkg-0", "pkg-1"]);
-  expect(page.totals()[0]).toBe("1 of 2packages compile to valid WebAssembly");
+  expect(page.totals()[0]).toBe("1 of 2packages compile to valid WebAssembly (WasmGC)");
   page.set(13);
   expect(page.names()).toHaveLength(5);
   page.set(14);

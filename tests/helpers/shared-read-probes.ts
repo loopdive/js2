@@ -7,7 +7,12 @@ import { withForcedMisses } from "../../src/shared/contracts/forced-misses.js";
 import { type Backend, buildNumberProgram } from "./number-programs.js";
 import { expectedTexts, textProgram } from "./text-programs.js";
 
-export function sharedReadProbeUses(ir: ReturnType<typeof finalIr>["ir"], name: string, feature: string) {
+export function sharedReadProbeUses(
+  ir: ReturnType<typeof finalIr>["ir"],
+  name: string,
+  feature: string,
+  maxChecks = 1,
+) {
   return ir.functions
     .filter((fn) => fn.name.startsWith(name))
     .flatMap((fn) => {
@@ -15,7 +20,7 @@ export function sharedReadProbeUses(ir: ReturnType<typeof finalIr>["ir"], name: 
       const checks = ops
         .ofKind("call")
         .filter((c) => irOrdinaryObjectCallableDeclaration(c.target)?.feature === feature);
-      expect(checks.length).toBeLessThanOrEqual(1);
+      expect(checks.length).toBeLessThanOrEqual(maxChecks);
       return checks.map((c) => {
         const miss =
           feature === "js.object.dense-element"
