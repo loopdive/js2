@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Function metadata is separate from the attributes delegated by a bound method. */
 import { annotationProvider, annotationsOf } from "./deferred.js";
+import { createModule } from "./module-attributes.js";
 import { typingConstructor } from "./type-parameters.js";
 import { expressionsIn } from "../names.js";
 import { refuse } from "../diagnostics.js";
@@ -18,6 +19,7 @@ import {
   type Method,
   NONE,
   tuple,
+  docstring,
   str,
   type Value,
 } from "./values.js";
@@ -32,6 +34,8 @@ export function intrinsicType(run: Evaluator, name: string): Builtin {
         return typingConstructor(run, name, { values, keywords }, at);
       if (name === "range_iterator" || name === "longrange_iterator")
         return raise("TypeError", `cannot create '${name}' instances`, at);
+      if (name === "function" && !values.length && !keywords.has("code"))
+        return raise("TypeError", "function() missing required argument 'code' (pos 1)", at);
       if (name === "cell") {
         if (keywords.size || values.length > 1) return raise("TypeError", "cell expected at most 1 argument", at);
         const bindings = new Cells();
@@ -49,6 +53,7 @@ export function intrinsicType(run: Evaluator, name: string): Builtin {
         if (self.kind === "none") return raise("TypeError", "instance must not be None", at);
         return { kind: "method", callee, self };
       }
+      if (name === "module") return createModule(run, { values, keywords }, at);
       return refuse(`${name} construction is not supported`, at);
     },
   };
@@ -81,13 +86,8 @@ export function ofFunction(run: Evaluator, fn: FunctionObject, name: string, at:
       return fn.properties.get(name) ?? str(fn.name);
     case "__qualname__":
       return fn.properties.get(name) ?? str(fn.qualifiedName);
-    case "__doc__": {
-      const first = fn.body[0];
-      return (
-        fn.properties.get(name) ??
-        (first?.kind === "expression" && first.value.kind === "str" ? str(first.value.value) : NONE)
-      );
-    }
+    case "__doc__":
+      return fn.properties.get(name) ?? docstring(fn.body[0]) ?? NONE;
     default:
       return undefined;
   }
@@ -100,6 +100,30 @@ export function changeSpecial(
   value: Value | undefined,
   at: Node,
 ): boolean {
+  if (name === "__annotate__" && (object.kind === "module" || object.kind === "function")) {
+    const cells = object.kind === "module" ? object.cells : object.properties;
+    if (!value)
+      return raise(
+        "TypeError",
+        object.kind === "module" ? "cannot delete __annotate__ attribute" : "__annotate__ cannot be deleted",
+        at,
+      );
+    if (value.kind !== "none") {
+      const callable = run.call(run.builtins.get("callable")!, { values: [value], keywords: new Map() }, at);
+      if (callable.kind !== "bool" || !callable.value)
+        return raise("TypeError", "__annotate__ must be callable or None", at);
+      if (cells.has("__annotations__")) run.heap.delete(cells, "__annotations__");
+    }
+    run.heap.set(cells, name, value);
+    return true;
+  }
+  if (object.kind === "module" && name === "__annotations__") {
+    if (!value && !object.cells.has(name)) return raise("AttributeError", name, at);
+    run.heap.delete(object.cells, "__annotate__");
+    if (value) run.heap.set(object.cells, name, value);
+    else run.heap.delete(object.cells, name);
+    return true;
+  }
   if (name.startsWith("f_") && object.kind === "instance" && object.type === suspensionType(run, "frame")) {
     if (name === "f_lineno") return refuse("jumping to another line in a trace callback is not supported", at);
     if (name === "f_trace_lines" || name === "f_trace_opcodes") {
@@ -130,15 +154,6 @@ export function changeSpecial(
   }
   if (object.kind !== "function") return false;
   switch (name) {
-    case "__annotate__":
-      if (value?.kind !== "none") {
-        if (!value) return raise("TypeError", "__annotate__ cannot be deleted", at);
-        const callable = run.call(run.builtins.get("callable")!, { values: [value], keywords: new Map() }, at);
-        if (callable.kind !== "bool" || !callable.value)
-          return raise("TypeError", "__annotate__ must be callable or None", at);
-        if (object.properties.has("__annotations__")) run.heap.delete(object.properties, "__annotations__");
-      }
-      break;
     case "__type_params__":
       if (value?.kind !== "tuple") return raise("TypeError", "__type_params__ must be set to a tuple", at);
       break;

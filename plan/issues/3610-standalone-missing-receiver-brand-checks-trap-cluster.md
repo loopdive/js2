@@ -4,7 +4,7 @@ title: "Standalone builtins are missing receiver brand checks — 65-test trap c
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/opus-3610
-sprint: current
+sprint: Backlog
 priority: high
 horizon: l
 feasibility: hard

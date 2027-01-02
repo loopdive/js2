@@ -10,7 +10,7 @@ feasibility: hard
 task_type: feature
 area: ir
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 10121
 depends_on: [10122]
 ---

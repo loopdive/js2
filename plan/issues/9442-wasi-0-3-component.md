@@ -12,7 +12,7 @@ task_type: feature
 area: host-interop
 language_feature: wasi
 goal: wasi-async-runtime
-sprint: current
+sprint: 79
 es_edition: n/a
 related: [2643, 2658, 2776, 8920, 9038, 9287]
 origin: "Thomas, 2026-12-25: port the WASI proof of concept to the newest WASI and benchmark it; Node's own modules stay as they are, WASI only below them."

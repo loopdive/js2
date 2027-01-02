@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: compiler-internals
 goal: npm-library-support
-sprint: current
+sprint: 79
 layer-budget-allow-middle:
   count: 145
   reason: "2027-01-01: the lists that hold numbers instead of objects are new (frozen-list.ts, CensusBuffers); three copies of the walk over roots are folded into one here, and no other code of these modules is unused"

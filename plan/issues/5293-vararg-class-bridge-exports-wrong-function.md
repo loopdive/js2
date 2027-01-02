@@ -2,7 +2,7 @@
 id: 5293
 title: "`__class_call_<m>_vararg` exports the wrong function — a stale index publishes a vec helper under the bridge's name"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

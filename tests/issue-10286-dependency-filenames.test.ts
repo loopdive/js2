@@ -136,13 +136,21 @@ it("ignores package lookups by the re-export lexer when require is shadowed", ()
   }
 });
 
-it("does not grant path lookups into the store or enable ordinary graphs", () => {
+it("names a file beside the code without loading it, and grants no lookups into other packages or ordinary graphs", () => {
   const { dep, entry, add } = fixture();
-  const secret = add("store/snapshot/node_modules/@scope/lib/not-imported.js", "throw 42");
-  writeFileSync(dep, 'module.exports=()=>[__filename,require.resolve("./not-imported.js")];');
-  const graph = resolveProject(entry, options);
-  expect(graph.fileKeys.has(secret)).toBe(false);
-  expect(graph.program.files[graph.fileKeys.get(dep)!]).toContain("__cjs_unsupported_require_resolve");
+  const beside = add("store/snapshot/node_modules/@scope/lib/not-imported.js", "throw 42");
+  add("store/snapshot/node_modules/near/index.js", "throw 43");
+  const resolving = (specifier: string) => {
+    writeFileSync(dep, `module.exports=()=>[__filename,require.resolve("${specifier}")];`);
+    const graph = resolveProject(entry, options);
+    expect(JSON.stringify(graph.program)).not.toMatch(/throw 4/);
+    return { graph, text: graph.program.files[graph.fileKeys.get(dep)!] };
+  };
+  const { graph, text } = resolving("./not-imported.js");
+  expect(graph.fileKeys.has(beside)).toBe(false);
+  expect(text).toContain('"/.dependencies_/0/node_modules/@scope/lib/not-imported.js"');
+  for (const other of ["near", "../../near/index.js"])
+    expect(resolving(other).text).toContain("__cjs_unsupported_require_resolve");
   const ordinary = resolveProject(entry, { ...options, privateFs: false });
   expect(ordinary.program.files[ordinary.fileKeys.get(dep)!]).toContain("__cjs_unsupported___filename");
 });

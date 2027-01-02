@@ -2,7 +2,7 @@
 id: 4040
 title: "UMBRELLA: close the standalone↔host lane gap on ES5+untagged — 902 files pass in host and fail in standalone (6.31 pp)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

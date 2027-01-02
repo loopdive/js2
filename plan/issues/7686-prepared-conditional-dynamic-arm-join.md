@@ -3,7 +3,7 @@ id: 7686
 title: "Prepared IR path: a conditional whose arm lowers dynamic joins on the carrier"
 status: done
 completed: 2026-12-02
-sprint: current
+sprint: 79
 created: 2026-12-02
 updated: 2026-12-02
 priority: high

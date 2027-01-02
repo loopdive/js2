@@ -2,7 +2,7 @@
 id: 5254
 title: "Test262 Iterator shim: provision the original harness and admit native helper dispatch"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-09-01
 priority: high

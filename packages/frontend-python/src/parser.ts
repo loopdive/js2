@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements. */
-import { checkDirectives } from "./declarations.js";
+import { checkDirectives, LATE_FUTURE } from "./declarations.js";
 import { FEATURES } from "./future.js";
 import { typedInstance } from "./member-names.js";
 import { expressionsIn } from "./names.js";
-import { KEYWORDS, type AstPositions } from "./expressions.js";
-import { invalid, invalidDeclaration, refuse } from "./diagnostics.js";
+import { KEYWORDS, type AstPositions, endOf } from "./expressions.js";
+import { invalid, invalidDeclaration, PythonIndentationError, refuse } from "./diagnostics.js";
 import { checkAssignments } from "./named-expressions.js";
 import { PatternParser } from "./patterns.js";
 import type {
@@ -34,7 +34,6 @@ class StatementParser extends PatternParser {
   private inLoop = false;
   private inStar = false;
   private suiteDepth = 0;
-  private readonly declarationEnds = new Map<Node, Node["position"]>();
   private futureAllowed = true;
   private returnWithValue?: Node;
 
@@ -100,11 +99,11 @@ class StatementParser extends PatternParser {
       if (statements.at(-1)?.kind !== "future" && !(statements.length === 1 && isDocstring(statements[0])))
         this.futureAllowed = false;
     }
-    if (this.hasDirectives && !this.ends) checkDirectives(statements, this.declarationEnds);
+    if (this.needsScopeCheck && !this.ends) checkDirectives(statements);
     return statements;
   }
 
-  private hasDirectives = false;
+  private needsScopeCheck = false;
   private statement(): Statement {
     const { token } = this;
     if (
@@ -123,12 +122,7 @@ class StatementParser extends PatternParser {
       if (statement) return statement;
     }
     const read = token.kind === "name" && Object.hasOwn(this.keywords, token.text) && this.keywords[token.text];
-    if (!read) {
-      const stmt = this.assignment();
-      if ("annotation" in stmt && stmt.annotation)
-        this.declarationEnds.set(stmt, behind(this.last.position, this.last.text));
-      return this.simple(stmt);
-    }
+    if (!read) return this.simple(this.assignment());
     if (this.inStar && (token.text === "return" || (!this.inLoop && ["break", "continue"].includes(token.text))))
       invalid("'break', 'continue' and 'return' cannot appear in an except* block", token);
     if (!this.inLoop && token.text === "break") refuse("'break' outside loop", token);
@@ -140,10 +134,8 @@ class StatementParser extends PatternParser {
   private outerNames(kind: "global" | "nonlocal", at: Node): Statement {
     const names = [this.name()];
     while (this.accept(",")) names.push(this.name());
-    const node = { kind, names, ...at };
-    this.hasDirectives = true;
-    this.declarationEnds.set(node, behind(this.last.position, this.last.text));
-    return this.simple(node);
+    this.needsScopeCheck = true;
+    return this.simple({ kind, names, ...at });
   }
 
   private decorated(): Statement {
@@ -205,22 +197,31 @@ class StatementParser extends PatternParser {
       if (["None", "False", "True"].includes(token.text)) invalid("cannot assign to " + token.text, token);
       invalid("invalid syntax", token);
     }
-    let { position } = token;
+    const { position } = token;
     if (this.accept("import")) {
+      const group = this.ends ? ([] as ReturnType<typeof this.importAlias>[]) : undefined;
+      let start = position;
       for (;;) {
-        const module = this.dottedName();
-        const first = module.split(".")[0]!;
-        const root = this.mangle(first);
-        const binding = this.accept("as")
-          ? { local: this.name() }
-          : root === first
-            ? {}
-            : { local: root, bindRoot: true };
-        items.push({ kind: "import", module, ...binding, position });
+        const alias = this.importAlias(true);
+        if (group) group.push(alias);
+        else {
+          const first = alias.name.split(".")[0]!;
+          const root = this.mangle(first);
+          const binding = alias.asname
+            ? { local: alias.asname }
+            : root === first
+              ? {}
+              : { local: root, bindRoot: true };
+          items.push({ kind: "import", module: alias.name, ...binding, position: start });
+        }
         if (!this.accept(",")) break;
-        position = this.token.position;
+        start = this.token.position;
       }
-      this.simple(undefined);
+      if (group) {
+        const statement = this.simple({ kind: "import" as const, module: group[0]!.name, position });
+        this.ends!.imports.set(statement, group);
+        items.push(statement);
+      } else this.simple(undefined);
     } else if (className && this.accept("def")) items.push(this.definition({ position }, className));
     else items.push(this.statement());
   }
@@ -231,44 +232,47 @@ class StatementParser extends PatternParser {
     return this.mangle(names.join("."));
   }
 
+  private importAlias(dotted = false, future = false) {
+    const { position } = this.token;
+    const name = dotted ? this.dottedName() : this.name();
+    const asname = this.accept("as") ? this.name() : undefined;
+    const entry = { name, local: asname ?? name, position, asname };
+    if (future || this.ends) this.recordEnd(entry);
+    return entry;
+  }
+
   private importedNames(at: Node): Statement {
     let dots = "";
     while (this.at(".") || this.at("...")) dots += this.take().text;
     const module = dots && this.at("import") ? dots : dots + this.dottedName();
     this.expect("import");
+    const future = module === "__future__";
+    const prefix = future && !this.suiteDepth && this.futureAllowed;
+    let names;
     if (this.accept("*")) {
-      if (module === "__future__")
-        invalidDeclaration("future feature * is not defined", this.last, behind(this.last.position, "*"));
-      return { kind: "from", module, names: [{ name: "*", local: "*", ...at }], ...at };
+      const star = { name: "*", local: "*", position: this.last.position };
+      this.recordEnd(star);
+      if (prefix) invalidDeclaration("future feature * is not defined", star, endOf(star)!);
+      if (future || this.suiteDepth) this.needsScopeCheck = true;
+      names = [star];
+    } else {
+      const imported = () => this.importAlias(false, future);
+      const enclosed = this.accept("(");
+      names = enclosed ? this.listUntil(")", imported) : [imported()];
+      while (!enclosed && this.accept(",")) names.push(imported());
     }
-    const imported = () => {
-      const { position } = this.token;
-      const name = this.name();
-      const local = this.accept("as") ? this.name() : name;
-      return {
-        name,
-        local,
-        position,
-        ...(module === "__future__" && { end: behind(this.last.position, this.last.text) }),
-      };
-    };
-    const isEnclosed = this.accept("(");
-    const names = isEnclosed ? this.listUntil(")", imported) : [imported()];
-    while (!isEnclosed && this.accept(",")) names.push(imported());
-    if (module !== "__future__") return { kind: "from", module, names, ...at };
-    if (this.suiteDepth || !this.futureAllowed)
-      invalidDeclaration(
-        "from __future__ imports must occur at the beginning of the file",
-        at,
-        behind(this.last.position, this.last.text),
-      );
-    for (const entry of names) {
-      if (entry.name === "braces") invalidDeclaration("not a chance", entry, entry.end!);
-      const flag = FEATURES.get(entry.name);
-      if (flag === undefined) invalidDeclaration(`future feature ${entry.name} is not defined`, entry, entry.end!);
-      this.futureFlags |= flag;
+    if (future && names[0]?.name !== "*" && (!this.ends || prefix)) {
+      if (!prefix) invalidDeclaration(LATE_FUTURE, at, behind(this.last.position, this.last.text));
+      for (const entry of names) {
+        if (entry.name === "braces") invalidDeclaration("not a chance", entry, endOf(entry)!);
+        const flag = FEATURES.get(entry.name);
+        if (flag === undefined) invalidDeclaration(`future feature ${entry.name} is not defined`, entry, endOf(entry)!);
+        if (!this.ends) this.futureFlags |= flag;
+      }
     }
-    return { kind: "future", names, ...at };
+    const statement: Statement = prefix ? { kind: "future", names, ...at } : { kind: "from", module, names, ...at };
+    this.ends?.imports.set(statement, names);
+    return statement;
   }
 
   private endsLine(): boolean {
@@ -282,8 +286,10 @@ class StatementParser extends PatternParser {
     if (this.accept(";")) {
       if (this.atA("newline")) this.take();
     } else if (token.kind === "newline") this.take();
-    else if (this.at(":=")) invalid("invalid syntax", token);
-    else refuse(`'${token.text}' is not supported here`, token);
+    else {
+      this.rejectTrailingClause();
+      refuse(`'${token.text}' is not supported here`, token);
+    }
     return statement;
   }
 
@@ -346,7 +352,7 @@ class StatementParser extends PatternParser {
     } else {
       this.take();
       const start = this.take();
-      if (start.kind !== "indent") refuse("expected an indented block", start);
+      if (start.kind !== "indent") throw new PythonIndentationError("expected an indented block", start.position);
       while (!this.atA("dedent")) this.appendStatement(items, className);
       this.take();
     }
@@ -392,7 +398,7 @@ class StatementParser extends PatternParser {
     if (unnamed) refuse("default 'except:' must be last", unnamed);
     const otherwise = handlers.length ? this.otherwise() : [];
     const last = this.accept("finally") ? this.statements() : [];
-    if (!handlers.length && !last.length) refuse("expected 'except' or 'finally' block", this.token);
+    if (!handlers.length && !last.length) invalid("expected 'except' or 'finally' block", this.token);
     return { kind: "try", body, handlers, otherwise, last, ...at };
   }
 
@@ -503,11 +509,15 @@ class StatementParser extends PatternParser {
     };
   }
 
-  protected override annotation(): Annotation {
+  protected override annotation(variadic = false): Annotation {
     const { position } = this.token;
-    if (this.ends) {
+    if (this.at("*") && !variadic) invalid("invalid syntax", this.token);
+    if (this.ends || this.at("*")) {
       const node: Annotation = { kind: "other", detail: "unevaluated annotation", position };
-      this.ends.annotations.set(node, this.expression());
+      const expr = variadic ? this.element() : this.expression();
+      if (expr.kind === "starred" && this.at("=")) invalid("invalid syntax", this.token);
+      if (this.ends) this.ends.annotations.set(node, expr);
+      else deferred.set(node, () => expr);
       return node;
     }
     let load = this.deferredExpression();
@@ -644,7 +654,8 @@ const isDocstring = (statement: Statement | undefined): boolean =>
   statement?.kind === "expression" && statement.value.kind === "str";
 
 export function parsePython(source: string, ends?: AstPositions, flags = 0): readonly Statement[] {
-  const body = new StatementParser(tokenize(source), undefined, false, ends, flags).program();
+  const parser = new StatementParser(tokenize(source), undefined, false, ends, flags);
+  const body = parser.finishScopes(parser.program());
   if (source.includes(":=")) checkAssignments(body);
   return body;
 }

@@ -2,7 +2,7 @@
 id: 9681
 title: "A JSON file that contains the letters ses stops the compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

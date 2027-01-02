@@ -14,7 +14,7 @@ task_type: refactor
 area: compiler, cli, ci, docs
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6706, 6707]
 related: [679, 682, 1535, 4396, 4397, 4401, 6191]

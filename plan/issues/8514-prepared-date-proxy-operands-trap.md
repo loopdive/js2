@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: bugfix
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [7208, 7777, 8154, 8474]
 ---
 

@@ -51,8 +51,8 @@ line and the reason. Known differences:
 - Two tuples or lists with the same `nan` object are equal in Python, which looks at the object first. Here a `nan` equals
   nothing, also in a tuple.
 - A `key` of `heapq.merge` that raises `StopIteration` ends the result; in Python it ends the source of that value.
-- `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
-  which for an empty heap says "index out of range" instead of "pop from empty list".
+- `heapq` uses its Python implementation. For an empty heap, the CPython C accelerator
+  says "index out of range" instead of "pop from empty list".
 - A division by zero always says "division by zero", as CPython 3.14 does; 3.13 has three texts.
 - The code has to be valid Python; not every syntax error is reported.
 
@@ -696,6 +696,12 @@ Where it differs from CPython:
 - In `x.name(…)` the arguments are evaluated before the method is looked up, which shows where `x` has no such method.
 
 ## Python's library
+
+The evaluator imports the C extension `_bisect` for searches and insertions it
+can perform during compilation. Blocking that import keeps the functions in
+CPython's `Lib/bisect.py`. For runtime scalar sequences the compiler specializes
+the same library source after converting the extension's bounds, including
+its `hi=-1` sentinel. Runtime keys must be representable by the typed frontend.
 
 `import heapq`, `from bisect import insort`: a module of `third_party/cpython/Lib/`, CPython's own file without a change
 ([#9621](../../plan/issues/9621-python-library-from-its-source.md)). Its functions have no types, so `generic.ts` makes one function of the

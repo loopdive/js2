@@ -2,7 +2,7 @@
 id: 6699
 title: "standalone: axios `__native_globalThis_ensure` stack underflow — a void call's result is dropped (#2090)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-09-27
 completed: 2026-09-27

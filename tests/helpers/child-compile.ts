@@ -21,7 +21,8 @@ function outputOf(helper: string, input: string, ...args: string[]): Promise<Buf
 }
 
 /** (#9351) What `answer()` of the compiled program says once its `start()` is through (`web-program.mjs`). */
-export const answerOf = async (source: string): Promise<string> => `${await outputOf("./web-program.mjs", source)}`;
+export const answerOf = async (source: string, platform?: "node"): Promise<string> =>
+  `${await outputOf("./web-program.mjs", source, ...(platform ? [platform] : []))}`;
 
 /** (#9387) The result of `compile`, without `importObject`, whose functions cannot leave a process. */
 export const compileApart = async (source: string, options: CompileOptions): Promise<CompileResult> =>
@@ -38,3 +39,7 @@ export const compileFilesApart = async (
   options: CompileOptions,
 ): Promise<CompileResult> =>
   deserialize(await outputOf("./compile-apart.mjs", JSON.stringify(files), JSON.stringify(options), entry));
+
+/** (#11065) {@link compileApart} of the program on disk that starts with the file `entry` (`compileProject`). */
+export const compileProjectApart = async (entry: string, options: CompileOptions): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", "", JSON.stringify(options), entry));

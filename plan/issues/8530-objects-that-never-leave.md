@@ -2,7 +2,7 @@
 id: 8530
 title: "Do not create objects that never leave their function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

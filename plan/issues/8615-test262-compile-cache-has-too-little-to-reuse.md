@@ -2,7 +2,7 @@
 id: 8615
 title: "Test262: reusing compiled harness parts saves at most 8 % of the compile"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

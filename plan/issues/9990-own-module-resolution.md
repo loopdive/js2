@@ -2,7 +2,7 @@
 id: 9990
 title: "Frontend: js2 finds imported files and reads tsconfig.json without the typescript package"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

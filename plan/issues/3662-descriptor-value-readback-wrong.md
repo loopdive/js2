@@ -2,7 +2,7 @@
 id: 3662
 title: "Descriptor `value` reads back wrong from getOwnPropertyDescriptor (153 tests)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

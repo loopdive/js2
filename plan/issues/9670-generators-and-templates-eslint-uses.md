@@ -2,7 +2,7 @@
 id: 9670
 title: "Generators read by a built-in, and tagged templates in modules that import() loads"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

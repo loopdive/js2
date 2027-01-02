@@ -2,7 +2,7 @@
 id: 10024
 title: "The object flow does not try again what it gave up on in the same compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

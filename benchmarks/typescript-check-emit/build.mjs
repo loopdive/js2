@@ -95,8 +95,36 @@ export function controlInputs(names) {
     .map((n) => (n.startsWith("quick-") ? n + ".o" : n));
 }
 
+// The immutable callback supplies link order directly. Keep only the hashes, even for large units.
+export function nativeInputs(bounded) {
+  const hashes = new Map();
+  function record(name, data) {
+    assert(!hashes.has(name), "duplicate LLVM input " + name);
+    hashes.set(name, digest(data));
+  }
+  return {
+    onImmutableInput: bounded ? record : undefined,
+    finish(folder) {
+      const files = readdirSync(folder);
+      if (bounded) {
+        assert(hashes.size > 1, "missing LLVM inputs from compiler");
+        assert(!files.some((name) => name.endsWith(".ll")), "temporary LLVM sources still present");
+        const sources = files
+          .filter((name) => name.endsWith(".ll.o") || name === "runtime.c.o")
+          .map((name) => name.slice(0, -2));
+        assert.deepEqual([...hashes.keys()], controlInputs(sources), "LLVM inputs differ from compiled link order");
+      } else {
+        for (const name of controlInputs(files)) record(name, readFileSync(join(folder, name)));
+      }
+      return Object.fromEntries(hashes);
+    },
+  };
+}
+
 // The original synchronous driver remains available when comparing older compilers.
-export function requestedJobs(value, directory) {
+export function requestedJobs(value, directory, bounded) {
+  if (bounded !== undefined)
+    assert(bounded === "1" && value !== undefined, "JS2_LLVM_BOUNDED_INPUTS requires 1 and JS2_LLVM_JOBS");
   if (directory !== undefined)
     assert(value !== undefined && directory.trim(), "JS2_LLVM_OBJECTS needs a directory and JS2_LLVM_JOBS");
   if (value === undefined) return;
@@ -126,6 +154,7 @@ async function nativePair(bytes, dir, tool, length, parallel) {
   const metrics = { system, tool, maxTrainingBodyBytes: 32 * 1024 * 1024 };
   const main = { text: readFileSync(join(here, "native.c"), "utf8"), entries: { names: [entry] } };
   const output = join(dir, "trained");
+  const { onImmutableInput, finish } = nativeInputs(parallel?.bounded);
   const options = { compiler: tool.compiler, maxTrainingBodyBytes: metrics.maxTrainingBodyBytes, train };
 
   function train(exe, folder) {
@@ -139,9 +168,9 @@ async function nativePair(bytes, dir, tool, length, parallel) {
     assert.equal(row.times.length, 12);
     metrics.trainingMs = performance.now() - t;
     metrics.profile = digest(readFileSync(profile));
-    const units = controlInputs(readdirSync(folder));
-    metrics.inputs = Object.fromEntries(units.map((n) => [n, digest(readFileSync(join(folder, n)))]));
+    metrics.inputs = finish(folder);
     if (!parallel) {
+      const units = Object.keys(metrics.inputs);
       const begin = performance.now();
       runClang(tool.compiler, [nativeLevel, ...units.map((n) => join(folder, n)), "-o", control, ...linkFlags(system)]);
       metrics.controlMs = performance.now() - begin;
@@ -151,12 +180,17 @@ async function nativePair(bytes, dir, tool, length, parallel) {
 
   if (parallel) {
     const { jobs, build, directory } = parallel;
+    if (onImmutableInput) {
+      options.onImmutableInput = onImmutableInput;
+      metrics.boundedInputs = true;
+    }
     if (directory) {
       const { openContentStore } = await import("../../src/cli-cache-directory.ts");
       const store = openContentStore(resolve(directory));
       metrics.objects = {};
       options.trainingObjects = countedStore(store, metrics.objects, "training");
       options.controlObjects = countedStore(store, metrics.objects, "control");
+      options.profileObjects = countedStore(store, metrics.objects, "profileUse");
     }
     const pair = await build(bytes, output, { ...options, jobs, control }, main);
     metrics.requestedJobs = jobs;
@@ -191,12 +225,13 @@ async function compileLinear(program, settings, graphMs) {
 export async function compileModule(dir, expected, fixture, fieldOrderProfile, checkpoint) {
   const ranking = fieldOrderProfile?.wideFields === "instrument";
   const directory = process.env.JS2_LLVM_OBJECTS;
-  const jobs = ranking ? undefined : requestedJobs(process.env.JS2_LLVM_JOBS, directory);
+  const bounded = process.env.JS2_LLVM_BOUNDED_INPUTS;
+  const jobs = ranking ? undefined : requestedJobs(process.env.JS2_LLVM_JOBS, directory, bounded);
   let parallel;
   if (jobs) {
     const { buildTrainedExecutable: build } = await import("../../src/native/build-executable.ts");
     assert.equal(typeof build, "function", "this compiler lacks concurrent training");
-    parallel = { jobs, build, directory };
+    parallel = { jobs, build, directory, bounded: bounded === "1" };
   }
   const tool = ranking ? undefined : selectClang(process.env.CC);
   const options = { ...NATIVE_COMPILE, unsupportedCode: "throw" };
@@ -209,15 +244,23 @@ export async function compileModule(dir, expected, fixture, fieldOrderProfile, c
   const graph = fieldOrderProfile ? workerInput(program, options) : inputs.worker;
   const training = checkpoint?.training;
   if (training) assert.deepEqual(training.graph, graph, "field training graph or compiler options changed");
+  const summary = { options, graph, graphFiles: Object.keys(program.files).length };
   const from = checkpoint?.resume;
-  const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
+  const { binary, ...timings } = from
+    ? readCheckpoint(from, inputs, checkpoint.rebuild ? summary : undefined)
+    : await compileLinear(program, settings, graphMs);
   const profile = await checkWasm(binary, expected, ranking, fixture ? expected : checkpoint.verification);
   writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
-  const metrics = { options, graph, ...timings, graphFiles: Object.keys(program.files).length };
+  const metrics = { ...summary, ...timings };
   if (ranking) return { ...metrics, profile };
   checkpoint.assertCurrent();
   const raw = saveCheckpoint(dir, inputs, binary, timings);
-  if (from) metrics.resume = { from, validationMs: performance.now() - start };
+  if (from)
+    metrics.resume = {
+      from,
+      ...(checkpoint.rebuild ? { completed: true } : {}),
+      validationMs: performance.now() - start,
+    };
   const native = await nativePair(binary, dir, tool, expected.length, parallel);
   return { ...metrics, raw, native };
 }

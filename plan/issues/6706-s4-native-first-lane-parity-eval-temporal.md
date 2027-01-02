@@ -13,7 +13,7 @@ task_type: ci
 area: ci, testing
 language_feature: test262-runner
 goal: architecture
-sprint: current
+sprint: 79
 assignee: ttraenkler/opus-6706
 parent: 5385
 depends_on: [6685]

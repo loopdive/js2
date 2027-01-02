@@ -8,7 +8,7 @@ completed: 2026-12-05
 priority: medium
 feasibility: medium
 horizon: s
-sprint: current
+sprint: 79
 task_type: test
 area: ir
 goal: ir-full-coverage

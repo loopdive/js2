@@ -3,7 +3,7 @@ id: 6700
 title: "standalone: Object.defineProperty(date, \"valueOf\", {value: Number.prototype.valueOf}); date.valueOf() no longer throws TypeError (#4482 F2 row regressed on main)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-26
 updated: 2026-12-25
 priority: medium

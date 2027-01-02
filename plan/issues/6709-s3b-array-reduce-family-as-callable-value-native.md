@@ -14,7 +14,7 @@ task_type: feature
 area: codegen
 language_feature: array-methods
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 depends_on: [6685]
 related: [3170, 4394, 6651, 6689]

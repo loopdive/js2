@@ -2,7 +2,7 @@
 id: 8892
 title: "IR: how far a variable grows in a loop, and what a branch says about it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

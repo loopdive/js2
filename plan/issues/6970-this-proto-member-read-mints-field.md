@@ -4,7 +4,7 @@ title: "standalone: a `this.<m>` VALUE read inside a fnctor constructor (`this.i
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/claude-session-d
-sprint: current
+sprint: Backlog
 created: 2026-10-11
 priority: high
 horizon: m

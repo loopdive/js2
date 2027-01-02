@@ -2,6 +2,7 @@
 /** The parts of a function that has a version for guessed kinds of its parameters (#9569): see `guess-parameters.ts`. */
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { blockUses } from "../analysis/function-uses.js";
 import type { GuessedKind, ParameterGuesses } from "../analysis/parameter-guesses.js";
 import { preparedEntryReceiver } from "../analysis/prepared-field-regions.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -10,8 +11,6 @@ import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import {
   asBlockId,
-  collectTerminatorUses,
-  collectUses,
   mapTerminatorUses,
   type IrBlock,
   type IrFunction,
@@ -40,9 +39,12 @@ export interface VersionedFunctions {
   readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
 
+/** Whether the body of `fn` can know a parameter by another value. */
+export const canRedefineParameters = (fn: IrFunction): boolean =>
+  !fn.asyncRuntime && fn.realmOfParameter === undefined && !suspendsFunction(fn) && !hasCountedStringAppend(fn);
+
 export function canHaveVersions(fn: IrFunction): boolean {
-  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
-  if (hasCountedStringAppend(fn)) return false;
+  if (!canRedefineParameters(fn)) return false;
   const packed = readingOf(fn);
   const instructions = packed.inOrder();
   if (instructions.length > MAX_INSTRUCTIONS) return false;
@@ -103,7 +105,7 @@ export function versionOf(fn: IrFunction, guesses: ParameterGuesses, forwarded =
   const blocks = [{ ...entry!, instrs: entry!.instrs.filter(({ kind }) => kind !== "closure.cap") }, ...others];
   // Once an immutable recursive capture is gone, both versions can take
   // the existing environment as a normal typed argument.
-  const argumentStart = blocks.some((block) => usesValue(block, self)) ? 0 : 1;
+  const argumentStart = blocks.some((block) => blockUses(block, (id) => id === self)) ? 0 : 1;
   if (!argumentStart && !forwarded) return undefined;
   const captured = captures.map(
     ({ result, resultType, index }): IrParam => ({ value: result!, type: resultType!, name: `capture${index}` }),
@@ -119,10 +121,6 @@ export function versionOf(fn: IrFunction, guesses: ParameterGuesses, forwarded =
   };
 }
 
-const usesValue = (block: IrBlock, value: IrValueId): boolean =>
-  collectTerminatorUses(block).includes(value) ||
-  block.instrs.some((instr) => collectUses(instr, { deep: true }).includes(value));
-
 export const refTo = ({ name }: IrFunction, { id }: IrDerivedUnitProvenance, version: VersionName) =>
   irUnitFuncRef({ unitId: id, name: `${name}$${version}` });
 
@@ -133,10 +131,11 @@ export const guessedBody = ({ body, guesses, guessed }: Version, registry?: Allo
     guesses,
     (kind, { value: result }, value, site) => ({
       type: KINDS[kind].type,
-      made:
+      made: [
         kind === "number"
           ? intrinsicOf("js.number.box", value, result, { site })
           : { kind: "coerce.to_externref", value, result, resultType: CARRIER, site },
+      ],
     }),
   );
 
@@ -147,24 +146,33 @@ export const guessedBody = ({ body, guesses, guessed }: Version, registry?: Allo
 export function redefiningParameters<T>(
   fn: IrFunction,
   replaced: ReadonlyMap<number, T>,
-  define: (by: T, param: IrParam, value: IrValueId, site: IrInstr["site"]) => { type: IrType; made: IrInstr },
+  define: (
+    by: T,
+    param: IrParam,
+    value: IrValueId,
+    site: IrInstr["site"],
+    fresh: NewValues,
+  ) => { type: IrType; made: readonly IrInstr[] },
 ): IrFunction {
-  const [entry, ...others] = fn.blocks;
-  const first = entry!.instrs[0];
+  const first = fn.blocks[0]!.instrs[0];
   const fresh = new NewValues(fn.valueCount);
   const defined: IrInstr[] = [];
   const params = fn.params.map((param, position): IrParam => {
     if (!replaced.has(position)) return param;
     const value = fresh.next();
-    const { type, made } = define(replaced.get(position)!, param, value, first?.site);
-    defined.push(made);
+    const { type, made } = define(replaced.get(position)!, param, value, first?.site, fresh);
+    defined.push(...made);
     return { ...param, value, type };
   });
-  // Field regions and guarded exits need the installed receiver at entry.
-  // Its read takes no arguments, so no parameter needs defining before it.
-  const instrs = entry!.instrs.slice();
-  instrs.splice(preparedEntryReceiver(first) ? 1 : 0, 0, ...defined);
-  return { ...fn, params, blocks: [{ ...entry!, instrs }, ...others], valueCount: fresh.valueCount };
+  return { ...fn, params, blocks: withAtEntry(fn.blocks, defined), valueCount: fresh.valueCount };
+}
+
+/** `blocks` of a function with `instrs` in front of all that reads a parameter. */
+export function withAtEntry([entry, ...others]: readonly IrBlock[], instrs: readonly IrInstr[]): readonly IrBlock[] {
+  // Field regions and guarded exits need the installed receiver at entry. Its read takes no arguments.
+  const all = entry!.instrs.slice();
+  all.splice(preparedEntryReceiver(all[0]) ? 1 : 0, 0, ...instrs);
+  return [{ ...entry!, instrs: all }, ...others];
 }
 
 /** The version for all other values. */

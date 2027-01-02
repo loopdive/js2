@@ -2,7 +2,7 @@
 id: 3624
 title: "Optional chaining does not short-circuit for element access or call chains — `a?.[++x]` evaluates `++x` when `a` is nullish"
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: m
 feasibility: hard

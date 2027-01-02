@@ -2,7 +2,7 @@
 id: 4504
 title: "Standalone: inherited [[Set]] nearest-descriptor walk across objects and native companions"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-15
 updated: 2026-08-20
 assignee: ttraenkler/codex

@@ -2,7 +2,7 @@
 id: 5314
 title: "Per-edition test262 conformance ratchet — a completed ES edition may never regress"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-04
 updated: 2026-09-04
 completed: 2026-09-04

@@ -2,7 +2,7 @@
 id: 6886
 title: "f(...arr, x) / f(...shortArr) into a fixed-arity compiled function slot the arguments by PARAMETER count, not by the spread's runtime length"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-07
 updated: 2026-10-07
 priority: medium

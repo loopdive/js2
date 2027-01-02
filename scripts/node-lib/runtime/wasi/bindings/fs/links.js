@@ -151,7 +151,7 @@ function realpath(path) {
   const real = follow(text);
   // `a/` and `a/.` are directories only.
   if (/\/\.?$/.test(text)) stat(`${real}/`);
-  return real.startsWith("/") ? real : `/${namesIn(`${requireBuiltin.library.process.cwd()}/${real}`).join("/")}`;
+  return real.startsWith("/") ? real : `/${namesIn(`${requireBuiltin.library.cwd}/${real}`).join("/")}`;
 }
 
 function unlink(path) {

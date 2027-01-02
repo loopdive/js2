@@ -2,7 +2,7 @@
 id: 9008
 title: "Prepared path: records for every constructor, smaller code at record sites, and a limit on failed fills"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -2,7 +2,7 @@
 id: 5336
 title: "Pre-merge floor on compile.validated — invalid Wasm must fail the PR that emits it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

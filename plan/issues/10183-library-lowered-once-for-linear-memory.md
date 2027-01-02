@@ -11,7 +11,7 @@ feasibility: hard
 task_type: performance
 area: backend, testing
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 8538
 related: [8635, 9840, 10145, 10157, 10160]
 ---

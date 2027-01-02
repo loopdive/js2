@@ -2,7 +2,7 @@
 id: 8592
 title: "Temporal library: Temporal.PlainMonthDay"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

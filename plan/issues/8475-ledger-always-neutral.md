@@ -2,7 +2,7 @@
 id: 8475
 title: "The ledger of a Prepared program keeps neutral operations only"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: low

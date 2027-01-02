@@ -81,7 +81,21 @@ function groupedDigits(digits: string, separator: string, step: number, width: n
 }
 
 /** Keep all integer digits, including when a prefix or sign precedes the padding. */
-export function integerText(n: bigint, spec: string, at: Node): string | undefined {
+export function decimalDigits(n: bigint, limit: number, at: Node): string {
+  const size = n < 0n ? -n : n;
+  // Avoid allocating an unbounded decimal representation just to reject it.
+  if (limit && size >> BigInt(Math.floor(limit * Math.log2(10))) !== 0n && size >= 10n ** BigInt(limit))
+    return raise(
+      "ValueError",
+      "Exceeds the limit (" +
+        limit +
+        " digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit",
+      at,
+    );
+  return n.toString();
+}
+
+export function integerText(n: bigint, spec: string, at: Node, limit: number): string | undefined {
   const match = /^(?:(.)?([<>^=]))?([+ -])?(#)?(0)?(\d+)?([,_])?([bdoxX])?$/.exec(spec);
   if (!match) return undefined;
   const [, fill, align, sign, alternate, zero, width, sep = "", type = "d"] = match;
@@ -94,7 +108,8 @@ export function integerText(n: bigint, spec: string, at: Node): string | undefin
   const pad = fill ?? (zero ? "0" : " ");
   const side = align ?? (zero ? "=" : ">");
   const widthAfterPrefix = Math.max(0, size - prefix.length);
-  const digits = (n < 0n ? -n : n).toString(base);
+  const sizeAbs = n < 0n ? -n : n;
+  const digits = base === 10 ? decimalDigits(sizeAbs, limit, at) : sizeAbs.toString(base);
   const grouped = groupedDigits(
     type === "X" ? digits.toUpperCase() : digits,
     sep,

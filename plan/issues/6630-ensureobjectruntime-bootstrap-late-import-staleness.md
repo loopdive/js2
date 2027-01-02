@@ -2,7 +2,7 @@
 id: 6630
 title: "ensureObjectRuntime's fctx=null bootstrap bakes stale funcIdx values when a native is registered after it"
 status: done
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 feasibility: hard

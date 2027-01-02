@@ -8,7 +8,15 @@ import type { DictObject, Value } from "./values.js";
 type Entry = { value: Value; hash: number };
 type Table = (Entry | undefined)[];
 type Layout = { size: number; slots: Entry[]; deleted?: boolean };
-const layouts = new WeakMap<DictObject, Layout & { original: readonly Value[] }>();
+type Snapshot = { original: readonly Value[]; read: () => Layout };
+const layouts = new WeakMap<DictObject, Snapshot>();
+
+/** Size and membership queries need no table. Keep the original values so a
+ * later mutation cannot change the layout observed by a copy. */
+function remember(set: DictObject, original: readonly Value[], make: () => Layout): void {
+  let saved: Layout | undefined;
+  layouts.set(set, { original, read: () => (saved ??= make()) });
+}
 
 function insert(table: Table, entry: Entry) {
   const mask = table.length - 1;
@@ -72,8 +80,42 @@ export function literalOrder(run: Evaluator, set: DictObject, elements: readonly
   if (elements.length < 2 || !elements.every(constant)) return;
   const original = set.inOrder();
   const entries = original.map((value) => ({ value, hash: pythonHash(run, value, at) }));
-  const built = build(entries);
-  layouts.set(set, { original, ...(elements.length > 2 && elements.length <= 30 ? copied(built) : built) });
+  const folded = elements.length > 2 && elements.length <= 30;
+  remember(set, original, () => {
+    const built = build(entries);
+    return folded ? copied(built) : built;
+  });
+}
+
+const ORDERED_KEYS = new Set(["int", "bool", "wide", "none", "str", "bytes", "function", "class"]);
+
+/** Unlike a constant display, set(iterable) inserts one item at a time.
+ * Preserve the layout only for inputs whose hashes require no Python calls. */
+export function iterableOrder(run: Evaluator, set: DictObject, at: Node): void {
+  if (set.cells.size < 2) return;
+  const original = set.inOrder();
+  if (original.every((v) => v.kind === "str" || v.kind === "bytes")) return;
+  if (
+    !original.every(
+      (v) =>
+        (v.kind === "float" && Number.isFinite(v.value)) ||
+        (v.kind === "instance" &&
+          !v.type.find("__eq__") &&
+          !v.type.find("__hash__") &&
+          !v.container &&
+          !v.tupleValue &&
+          !v.scalarValue) ||
+        ORDERED_KEYS.has(v.kind),
+    )
+  )
+    return;
+  const make = () => build(original.map((value) => ({ value, hash: pythonHash(run, value, at) })));
+  // Object identity hashes are allocated in evaluation order.
+  if (original.every((value) => value.kind === "int")) remember(set, original, make);
+  else {
+    const built = make();
+    remember(set, original, () => built);
+  }
 }
 
 function layout(set: DictObject, items: readonly Value[]) {
@@ -88,8 +130,19 @@ function layout(set: DictObject, items: readonly Value[]) {
   return undefined;
 }
 
+export function copyOrder(source: DictObject, result: DictObject): void {
+  if (!layouts.has(source)) return;
+  const from = layout(source, source.inOrder());
+  if (!from) return;
+  // Resolve the source now to avoid chains of deferred copies.
+  const table = from.read();
+  remember(result, from.original, () => copied(table));
+}
+
 export function knownOrder(set: DictObject, items: readonly Value[]): Value[] | undefined {
-  return layout(set, items)?.slots.map((entry) => entry.value);
+  return layout(set, items)
+    ?.read()
+    .slots.map((entry) => entry.value);
 }
 
 /** For a much smaller right operand CPython copies the table first and then removes keys. */
@@ -98,10 +151,13 @@ export function differenceOrder(left: DictObject, right: DictObject, result: Dic
   const entries = layout(left, left.inOrder());
   if (!entries) return;
   const original = result.inOrder();
-  const kept = new Set(original);
-  const retain = (entry: Entry) => kept.has(entry.value);
-  if (entries.slots.length >> 2 > right.cells.size) {
-    const { size, slots } = copied(entries);
-    layouts.set(result, { original, size, slots: slots.filter(retain), deleted: original.length < slots.length });
-  } else layouts.set(result, { original, ...build(entries.slots.filter(retain)) });
+  const table = entries.read();
+  const copyFirst = table.slots.length >> 2 > right.cells.size;
+  remember(result, original, () => {
+    const kept = new Set(original);
+    const retain = (entry: Entry) => kept.has(entry.value);
+    if (!copyFirst) return build(table.slots.filter(retain));
+    const { size, slots } = copied(table);
+    return { size, slots: slots.filter(retain), deleted: original.length < slots.length };
+  });
 }

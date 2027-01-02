@@ -3,7 +3,7 @@ id: 8575
 title: "Prepared path: Array.from and TypedArray.from once per program instead of at every `x.from(…)`"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

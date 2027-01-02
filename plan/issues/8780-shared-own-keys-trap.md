@@ -2,7 +2,7 @@
 id: 8780
 title: "IR path: one shared function for a proxy's own keys, instead of a copy at every call site"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium

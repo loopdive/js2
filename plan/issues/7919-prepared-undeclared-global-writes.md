@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir, runtime
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [7372]
 related: [7372, 7609, 7707, 7949]
 # 2026-12-08: src/ir/program-source.ts +2, the startup plan's input (`createdProperties`) and the source-map

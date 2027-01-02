@@ -11,7 +11,7 @@ task_type: bugfix
 area: codegen-standalone
 goal: standalone-mode
 es_edition: 5
-sprint: current
+sprint: 79
 horizon: m
 related: [3254, 2908, 1781, 3647]
 ---

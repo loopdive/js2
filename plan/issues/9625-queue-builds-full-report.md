@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: infrastructure
 area: testing
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9509, 9521, 9620]
 ---
 

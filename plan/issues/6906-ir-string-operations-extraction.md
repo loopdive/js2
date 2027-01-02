@@ -3,7 +3,7 @@ id: 6906
 title: "Extract generic string operations from the IR lowering dispatcher"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-07
 updated: 2026-12-25
 assignee: ttraenkler/codex-ir-string-independent-architecture-20261007

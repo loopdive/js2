@@ -2,7 +2,7 @@
 id: 7986
 title: "Tracked benchmark: paired Acorn timing, call census and a micro-tokenizer, in CI"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-15
 updated: 2026-12-15
 priority: high

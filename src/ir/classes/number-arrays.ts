@@ -4,6 +4,7 @@ import type { NumberArrays } from "../arrays/number-arrays.js";
 import { irVec } from "../core/types.js";
 import { VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import { CARRIER, ELEMENTS_SLOT, F64, I32, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
+import { newStruct } from "./sealed-values.js";
 
 export function numberArraysOf(shapes: SealedShapes): NumberArrays {
   const { shape } = shapes.arrayOf({ form: "growing", elements: "number" });
@@ -19,10 +20,9 @@ export function numberArraysOf(shapes: SealedShapes): NumberArrays {
     },
     arrayOf: (builder, vector, other) => {
       const made = () => {
-        // Nothing reads the prototype. A null one is the mark of an instance that stands for undefined.
         const prototype = builder.emitIntrinsic("js.value.undefined", []);
-        const fields = [prototype, vector, builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER)];
-        return builder.emitCoerceToExternref(builder.emitClassNew(shape, fields));
+        const others = builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER);
+        return builder.emitCoerceToExternref(newStruct(builder, shape, prototype, [vector, others]));
       };
       const fits = builder.emitBinary("i32.le_u", builder.emitVecLenI32(vector), word(builder, VECTOR_LIMIT), I32);
       return builder.emitIfElseValue(fits, made, other, CARRIER);

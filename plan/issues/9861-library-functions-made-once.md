@@ -11,7 +11,7 @@ feasibility: easy
 task_type: performance
 area: ir, backend
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8635
 related: [8635, 8710, 9234, 9482]
 ---

@@ -2,7 +2,7 @@
 id: 10428
 title: "Enforce passing regressions still marked as expected failures in the root suite"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-29
 updated: 2026-12-29
 priority: high

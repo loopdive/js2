@@ -3,7 +3,7 @@ id: 4465
 title: "ES5 standalone: String.prototype generic-method family — non-string receivers and argument-coercion order (34-row bucket)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 assignee: ttraenkler/dev-4465
 created: 2026-08-15
 updated: 2026-12-25

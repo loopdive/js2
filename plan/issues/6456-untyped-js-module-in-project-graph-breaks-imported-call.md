@@ -2,7 +2,7 @@
 id: 6456
 title: "An untyped `.js` module in a `compileProject` graph breaks every call into it — traps on wasi/standalone, silently returns 0 on gc"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: high

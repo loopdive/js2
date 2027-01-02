@@ -2,7 +2,7 @@
 id: 5384
 title: "standalone: a throwing module does NOT export `__exn_render_prepare` / `__exn_render_char`, so every host-free WasmGC throw renders as \"non-stringifiable payload\" — the #2962 renderer is unreachable outside the test262 lane"
 status: done
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 goal: standalone

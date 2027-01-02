@@ -3,7 +3,7 @@ id: 3024
 title: "codegen: invalid Wasm binary emission residual — default (JS-host) lane (~131 fails, externref/f64 type-mismatch emitter bugs)"
 status: wont-fix
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-03
 updated: 2026-12-25
 priority: high

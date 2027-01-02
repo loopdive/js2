@@ -3,7 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import { handleGroups } from "./exception-groups.js";
 import type { Handler, Expression, Node, Statement, StatementOf } from "../syntax.js";
-import { isInstanceOf } from "./attributes.js";
+import { setAttribute } from "./attributes.js";
 import { type Completion, resumed } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
@@ -14,18 +14,39 @@ import { runStatements } from "./statements.js";
 import { textOf } from "./text.js";
 import { bool, type ClassObject, Instance, str, tuple, type Value, NONE, typeName } from "./values.js";
 
-export const isException = (type: ClassObject): boolean => type.order.some(({ name }) => name === "BaseException");
+export function isException(run: Evaluator, type: ClassObject): boolean {
+  const root = run.builtins.get("BaseException");
+  return root?.kind === "class" && type.order.includes(root);
+}
+
+/** Python validates the complete tuple before testing a match. Handler
+ * matching uses actual inheritance, without invoking __instancecheck__. */
+export function handlerTypes(run: Evaluator, value: Value, at: Node): readonly ClassObject[] {
+  const types = value.kind === "tuple" ? value.items : [value];
+  if (!types.every((type): type is ClassObject => type.kind === "class" && isException(run, type)))
+    return raiseInstance(
+      run,
+      "TypeError",
+      "catching classes that do not inherit from BaseException is not allowed",
+      at,
+    );
+  return types;
+}
+
+export function catches(run: Evaluator, error: Instance, value: Value, at: Node): boolean {
+  return handlerTypes(run, value, at).some((type) => error.type.order.includes(type));
+}
 
 function normalized(run: Evaluator, given: Value, at: Node, cause = false): Instance {
-  if (given.kind === "instance" && isException(given.type)) return given;
-  if (given.kind !== "class" || !isException(given))
+  if (given.kind === "instance" && isException(run, given.type)) return given;
+  if (given.kind !== "class" || !isException(run, given))
     return raise(
       "TypeError",
       cause ? "exception causes must derive from BaseException" : "exceptions must derive from BaseException",
       at,
     );
   const made = run.call(given, { values: [], keywords: new Map() }, at);
-  if (made.kind === "instance" && isException(made.type)) return made;
+  if (made.kind === "instance" && isException(run, made.type)) return made;
   return raise(
     "TypeError",
     "calling <class '" +
@@ -100,11 +121,13 @@ function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">, bodyStep
     return;
   }
   const value = exceptionOf(run, raised);
-  const handler = at.handlers.find((clause) => {
-    const { type } = clause;
-    run.trace?.(scope, type ?? clause, "line");
-    return !type || isInstanceOf(run, value, evaluate(run, scope, type), type);
-  });
+  const handler = whileHandling(run, raised, () =>
+    at.handlers.find((clause) => {
+      const { type } = clause;
+      run.trace?.(scope, type ?? clause, "line");
+      return !type || catches(run, value, evaluate(run, scope, type), type);
+    }),
+  );
   if (!handler) throw raised;
   return handle(run, scope, handler, raised, value);
 }
@@ -126,8 +149,21 @@ function isCaught(run: Evaluator, scope: Scope, { handlers }: StatementOf<"try">
   return handlers.some((handler) => {
     const caught = handler.type && evaluate(run, scope, handler.type);
     const types = caught?.kind === "tuple" ? caught.items : [caught];
-    return types.some((each) => each?.kind !== "class" || type?.kind !== "class" || type.order.includes(each));
+    return types.some(
+      (each) =>
+        each?.kind !== "class" || !isException(run, each) || type?.kind !== "class" || type.order.includes(each),
+    );
   });
+}
+
+/** Like PyDict_Next, read the backing dictionary directly. Keep each key
+ * and value alive while setattr can call back into Python and clear it. */
+export function restoreException(run: Evaluator, self: Value, state: Value, at: Node): Value {
+  if (state === NONE) return NONE;
+  const dict = state.kind === "instance" ? state.container : state;
+  if (dict?.kind !== "dict") return raiseInstance(run, "TypeError", "state is not a dictionary", at);
+  for (const [name, value] of dict.cells) setAttribute(run, self, dict.keyOf(name), value, at);
+  return NONE;
 }
 
 /** A Python exception that may cross a library frame back into user code. */
@@ -235,7 +271,8 @@ function mayRaise(run: Evaluator, code: unknown, reaches: (exception: string) =>
       callee.name === "int" &&
       node.args.length === 1 &&
       run.residual.isFiniteClock(node.args[0]);
-    if (!("name" in callee) || (!safeInt && !HARMLESS_CALLS.test(callee.name))) return true;
+    if (!("name" in callee) || (!safeInt && !run.residual.checkedCalls.has(node) && !HARMLESS_CALLS.test(callee.name)))
+      return true;
     // Of a list, which can be empty.
     if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;
   }

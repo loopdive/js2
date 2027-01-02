@@ -3,7 +3,7 @@ id: 9005
 title: "Dividing a BigInt by zero and reading a member of a missing value stop the program instead of throwing"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 priority: medium

@@ -2,7 +2,7 @@
 id: 4405
 title: "receiver-type specialisation: prove `this` per prototype-method family, emit guard-free typed variants"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-14
 priority: high
 horizon: xl

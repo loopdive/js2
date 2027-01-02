@@ -2,7 +2,7 @@
 id: 6617
 title: "`Object.getPrototypeOf(<instance of a compiled class>)` answered null through every dynamic path, and had no hop across the standalone link"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 feasibility: hard

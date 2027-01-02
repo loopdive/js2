@@ -5,7 +5,7 @@
  */
 import { DECORATORS, DOM, ECMASCRIPT, LEGACY_DECORATORS } from "../frontend/typescript-syntax/library.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
-import { lazily } from "../shared/lazily.js";
+import { lazily } from "../shared/contracts/lazily.js";
 import type { ts } from "../ts-api.js";
 import { nodePartOf } from "./node-library.js";
 

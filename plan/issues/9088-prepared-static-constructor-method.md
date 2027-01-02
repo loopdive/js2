@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 language_feature: class, async-functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7840, 7961, 8336, 8364, 8812, 5195, 9130, 9131]
 ---
 

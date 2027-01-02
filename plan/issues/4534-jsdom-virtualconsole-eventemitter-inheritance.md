@@ -2,7 +2,7 @@
 id: 4534
 title: "jsdom: VirtualConsole loses inherited EventEmitter methods — 'on is not a function', 5 of 6 upstream tests fail"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-16
 updated: 2026-12-25
 priority: medium

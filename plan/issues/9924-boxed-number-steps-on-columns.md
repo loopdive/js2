@@ -2,7 +2,7 @@
 id: 9924
 title: "The steps on boxed numbers and type tests work on the columns of a function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -24,7 +24,7 @@ task_type: perf
 area: codegen
 language_feature: compiler-internals
 goal: performance
-sprint: current
+sprint: Backlog
 related: [3683, 3673, 1947, 1946, 1584, 1852, 2660]
 loc-budget-allow:
   # S3 adds the proven-receiver admission + the guarded trampoline fill to the

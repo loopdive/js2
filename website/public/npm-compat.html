@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="./js2logo.svg" type="image/svg+xml" />
-    <title>js2wasm — npm package compatibility</title>
+    <title>JS² — npm packages</title>
     <meta
       name="description"
       content="Which pinned npm packages compile with js2wasm, how many tests pass, and how native executables, WasmGC and linear-memory WebAssembly compare with Node."
@@ -13,108 +13,37 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <link href="./components/benchmark-page.css" rel="stylesheet" />
     <style>
-      :root {
-        --bg: #060a14;
-        --surface: rgba(255, 255, 255, 0.05);
-        --surface-2: rgba(255, 255, 255, 0.08);
-        --border: rgba(255, 255, 255, 0.12);
-        --text: #ffffff;
-        --text-muted: rgba(255, 255, 255, 0.46);
-        --text-faint: rgba(255, 255, 255, 0.35);
-        --accent: #6c8aff;
-        --green: #4ade80;
-        --red: #f87171;
-        --yellow: #fbbf24;
-        --radius: 0;
-        --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --mono: "JetBrains Mono", "SF Mono", SFMono-Regular, Consolas, monospace;
-        /* nav component variables */
-        --fg: #ffffff;
-        --fg-soft: rgba(255, 255, 255, 0.68);
-        --fg-faint: rgba(255, 255, 255, 0.46);
-        --line: rgba(255, 255, 255, 0.12);
-        --line-strong: rgba(255, 255, 255, 0.22);
-        --surface-hover: rgba(255, 255, 255, 0.08);
-        --nav: rgba(6, 10, 20, 0.45);
-      }
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-      }
-      body {
-        --page-pad-x: clamp(24px, 4vw, 48px);
-        font-family: var(--font);
-        background: var(--bg);
-        color: var(--text);
-        line-height: 1.45;
-        padding: 82px var(--page-pad-x) 18px;
-        min-height: 100vh;
-      }
-      header {
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
-        padding-bottom: 14px;
-        border-bottom: 1px solid var(--border);
-      }
-      header h1 {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        font-size: 20px;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-      }
-      .package-sets {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px 24px;
-        padding-top: 14px;
-        font-size: 13px;
-      }
-      .package-sets a {
-        color: var(--accent);
-      }
-      .package-set {
-        padding-top: 32px;
-        scroll-margin-top: 64px;
-      }
-      .package-set h2 {
-        font-size: 18px;
-        letter-spacing: -0.02em;
-      }
-      .package-set > p {
-        max-width: 80ch;
-        margin-top: 6px;
-        color: var(--fg-soft);
-        font-size: 13px;
-      }
       #benchmark-sources ul {
-        max-width: 760px;
-        margin-top: 16px;
-        font-size: 13px;
+        max-width: 860px;
+        margin: 28px 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 15px;
+        color: var(--fg-soft);
       }
       #benchmark-sources li {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) 64px 222px 110px;
+        grid-template-columns: minmax(0, 1fr) 64px 222px 130px;
         gap: 6px 18px;
-        padding: 10px 0;
+        padding: 13px 0;
         border-top: 1px solid var(--line);
       }
       #benchmark-sources code {
+        color: var(--fg);
         font-family: var(--mono);
+        font-size: 13px;
       }
       #benchmark-sources a {
-        color: var(--accent);
+        color: inherit;
+        text-decoration-color: var(--fg-faint);
+        text-underline-offset: 3px;
       }
-      @media (max-width: 800px) {
+      @media (max-width: 860px) {
         #benchmark-sources li {
           display: flex;
           flex-wrap: wrap;
@@ -123,149 +52,92 @@
           flex-basis: 100%;
         }
       }
-      header h1 img {
-        width: 76px;
-        height: auto;
-        display: block;
-      }
-      header .meta {
-        font-size: 12px;
-        color: var(--text-muted);
-      }
-      header .meta a {
-        color: var(--text-muted);
-      }
-      footer {
-        margin-top: 40px;
-        padding-top: 18px;
-        border-top: 1px solid var(--border);
-        font-size: 12px;
-        color: var(--text-muted);
-        line-height: 1.6;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 18px 32px;
-      }
-      footer h2 {
-        font-size: 10px;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: var(--text-faint);
-        margin-bottom: 6px;
-        font-weight: 600;
-      }
-      footer a {
-        color: var(--fg-soft);
-      }
-      footer code {
-        font-family: var(--mono);
-        font-size: 0.92em;
-        color: var(--fg-soft);
-      }
     </style>
   </head>
   <body>
-    <site-nav
-      base="./"
-      links='[{"label":"Home","href":"./"},{"label":"Get Started","href":"./getting-started/"},{"label":"Conformance","href":"./benchmarks/report.html"},{"label":"npm Packages","href":"./npm-compat.html"},{"label":"Blog","href":"./blog/"}]'
-    ></site-nav>
+    <site-nav base="./"></site-nav>
 
-    <header>
-      <h1>
-        <img src="./npm-logo-white.svg" alt="npm" />
-        package compatibility
-      </h1>
-      <div class="meta">
-        Compiled from pinned, published npm tarballs ·
-        <a href="https://github.com/loopdive/js2/tree/main/tests/dogfood" target="_blank" rel="noopener">
-          tests/dogfood
-        </a>
-        · measured
-        <span id="npm-compat-measured">…</span>
-      </div>
-    </header>
-
-    <nav class="package-sets" aria-label="Tested packages">
-      <a href="#own-tests">Package tests and benchmarks</a>
-      <a href="#sample-calls">Tested with sample calls</a>
-      <a href="#benchmark-sources">Benchmark sources</a>
-      <a href="./packages/">Run or download some as WebAssembly</a>
-    </nav>
-
-    <section class="package-set" id="own-tests">
-      <h2>Package tests and benchmarks</h2>
+    <section id="own-tests">
+      <h1>npm packages, tested and timed.</h1>
+      <p class="lead">
+        js2 compiles each package unchanged, as published on npm, and runs the package's own tests or a few sample
+        inputs. The same package in Node.js supplies the expected results, so every difference is a bug in js2.
+      </p>
+      <p class="lead">
+        For each package, js2 builds WebAssembly with linear memory, WebAssembly with garbage collection (WasmGC) and a
+        native program. The bars compare the speed of one typical call with the same call in V8, the engine of Node.js.
+        <strong class="cold">Cold</strong>
+        (blue) is the first call in a new process,
+        <strong class="warm">warm</strong>
+        (red) the speed after many calls. With
+        <strong>Runtime</strong>
+        chosen in the menu, the bars are times: startup loads the package, init runs its top-level code, cold is then
+        only the first call, and warm is a call after many, with V8's below. Open a package to see all results, and its
+        speed over time.
+      </p>
       <p>
-        Each card identifies the checks we ran. We use upstream tests or compare selected API calls with Node. For
-        packages that only publish types, we check a TypeScript consumer. Speed is measured separately.
+        Measured
+        <span id="npm-compat-measured">…</span>
+        ·
+        <a href="./packages/">Run or download some as WebAssembly</a>
       </p>
       <npm-compat-chart
         src="./benchmarks/results/npm-compat.json"
         history-src="./benchmarks/results/npm-compat-history.json"
+        parents-src="./npm-package-parents.json"
       ></npm-compat-chart>
     </section>
 
-    <section class="package-set" id="sample-calls">
-      <h2>Tested with sample calls</h2>
+    <section id="sample-calls">
+      <h2>More packages, with sample calls</h2>
       <p>
-        More popular packages, with one to seven typical calls each. Every result is compared with the same package in
-        Node. This is a quick check: a package can match on every call and still fail some of its own tests.
+        One to seven typical calls for each package, compared with the same package in Node.js. This is a quick check: a
+        package can match on every call and still fail some of its own tests.
       </p>
-      <npm-sample-calls src="./benchmarks/results/npm-sample-calls.json"></npm-sample-calls>
+      <npm-sample-calls
+        src="./benchmarks/results/npm-sample-calls.json"
+        parents-src="./npm-package-parents.json"
+      ></npm-sample-calls>
     </section>
 
-    <section class="package-set" id="benchmark-sources">
+    <section id="method">
+      <h2>How we measure</h2>
+      <p>
+        <strong>Tests.</strong>
+        “Own tests” are the tests of the package's project, run against the compiled package. “Sample inputs” are a few
+        typical calls that we wrote. The two are counted apart. All packages are tested on the WasmGC build; where the
+        other builds are tested too, each has a score of its own. Speed is measured for all three.
+      </p>
+      <p>
+        <strong>Speed.</strong>
+        The input arrives after the compilation. The speed is the median of nine rounds after a warm-up, each compared
+        with Node.js in the same run. An input that the compiler already knows is listed apart in a package's details,
+        because the compiler may compute part of the answer.
+      </p>
+      <p>
+        <strong>Bugs.</strong>
+        Known differences have an issue, linked in the details. The
+        <a href="https://github.com/loopdive/js2/tree/main/tests/dogfood">test setup of every listed package</a>
+        is in the repository.
+      </p>
+      <p>
+        <strong>Order.</strong>
+        By popularity, packages are sorted by weekly downloads, and those that other packages bring along follow the
+        ones installed for themselves. By speed, the faster of the two WebAssembly builds decides, then the native
+        program. The sample calls are grouped by their result.
+      </p>
+    </section>
+
+    <section id="benchmark-sources">
       <h2>Benchmark sources</h2>
       <p>
-        Explore the source, TypeScript declarations and a test or fixture for each benchmark package and its helpers.
-        The results above list the checks we ran. The links here point to the projects’ own test suites.
+        The source, the TypeScript declarations and a test or fixture of each benchmark package and its helpers, in the
+        projects' own repositories.
       </p>
       <ul>
         <li><a href="./npm-package-links.json">View package references as JSON</a></li>
       </ul>
     </section>
-
-    <footer>
-      <div>
-        <h2>What is measured</h2>
-        Each package is compiled from the exact, pinned, published npm tarball — not a reimplementation or a hand-picked
-        snippet. The same tarball is also the native oracle, so any divergence is a compiler bug, never version skew.
-      </div>
-      <div>
-        <h2>Tests</h2>
-        <strong>Own test suite</strong>
-        means the package's real tests run against the compiled output.
-        <strong>Differential ops</strong>
-        means a smaller, harness-authored set of representative calls is compared against native instead — a real
-        signal, but not the same thing. The two are never conflated.
-      </div>
-      <div>
-        <h2>Performance</h2>
-        The speed columns compare a native executable, WasmGC and linear-memory WebAssembly with the same package in
-        Node. Dynamic inputs arrive after compilation. A speed above
-        <strong>Node 1×</strong>
-        means the compiled program ran faster. The charts show how that comparison changed over time. Turn on
-        precompilation to see separate WasmGC results for inputs known at compile time, which the compiler may optimize
-        away. Speed values are medians of nine warmed-up rounds.
-      </div>
-      <div>
-        <h2>Divergences</h2>
-        Every divergence is a compiler bug, filed as its own issue and linked on the card — never worked around or
-        hidden to make the numbers look better. Packages without a committed, reproducible harness are deliberately not
-        listed.
-      </div>
-      <div>
-        <h2>Community</h2>
-        <a href="https://github.com/loopdive/js2wasm">GitHub</a>
-        ·
-        <a href="https://discord.gg/fZWxnBjzSj">Discord</a>
-        ·
-        <a href="https://x.com/js2compiler">X</a>
-        ·
-        <a href="https://bsky.app/profile/js2compiler.bsky.social">Bluesky</a>
-        ·
-        <a href="https://mastodon.social/@js2wasm">Mastodon</a>
-      </div>
-    </footer>
 
     <script type="module" src="./components/site-nav.js"></script>
     <script type="module" src="./components/npm-package-links.js"></script>

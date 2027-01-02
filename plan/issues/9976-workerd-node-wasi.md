@@ -2,7 +2,7 @@
 id: 9976
 title: "Run a Node HTTP server on Cloudflare workerd through WASI sockets"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

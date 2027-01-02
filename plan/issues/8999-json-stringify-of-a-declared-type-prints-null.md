@@ -3,7 +3,7 @@ id: 8999
 title: "JSON.stringify of an object with a declared type prints null"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-25
 priority: high

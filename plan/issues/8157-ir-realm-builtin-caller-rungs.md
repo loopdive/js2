@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: feature
 area: compiler
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 parent: 7557
 # 2026-12-18 (#8157): one realm-callable row in the table every `js.object.*` contract is bound in; it cannot live

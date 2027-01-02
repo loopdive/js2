@@ -11,7 +11,7 @@ horizon: s
 task_type: bug
 area: testing
 goal: architecture
-sprint: current
+sprint: 79
 parent: 5385
 related: [3520, 5385, 6686]
 ---

@@ -2,7 +2,7 @@
 id: 8953
 title: "IR: a parameter of a fixed-width number type costs nothing, and the stores its first version missed"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

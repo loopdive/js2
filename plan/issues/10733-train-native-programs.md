@@ -2,7 +2,7 @@
 id: 10733
 title: "`--native --train`: optimize a native program by a run of it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

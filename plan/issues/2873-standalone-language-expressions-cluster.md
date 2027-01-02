@@ -8,7 +8,7 @@ priority: high
 task_type: bug
 area: codegen
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: m
 related: [2860, 2870, 2862]
 umbrella: 2860

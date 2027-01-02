@@ -3,7 +3,7 @@ id: 7253
 title: "IR: admit ambient parseInt / parseFloat / escape / unescape / isNaN calls (module-init `external-call`)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-06
 priority: high

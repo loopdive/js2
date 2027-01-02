@@ -5,7 +5,7 @@ title: "main regressed tests/issue-6602 + issue-6603 (standalone): `filter` over
 # planned dynamic numeric-string capture-read residual; the prior receipts stay
 # below as completed historical scope, not pending work.
 status: ready
-sprint: current
+sprint: Backlog
 priority: high
 horizon: s
 goal: standalone

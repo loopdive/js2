@@ -3,7 +3,7 @@ id: 4776
 title: "ES2015 standalone Symbol.prototype.valueOf borrowed calls"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-12-25
 priority: high

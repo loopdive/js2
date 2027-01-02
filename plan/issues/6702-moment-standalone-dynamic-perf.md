@@ -2,7 +2,7 @@
 id: 6702
 title: "moment standalone-dynamic lane is measured but ~2400x slower than Node (12.9 ms vs 5.3 µs per format)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-27
 updated: 2026-09-27
 priority: medium

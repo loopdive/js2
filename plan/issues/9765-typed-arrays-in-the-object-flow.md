@@ -2,7 +2,7 @@
 id: 9765
 title: "IR: js2's own flow knows what typed arrays hold"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

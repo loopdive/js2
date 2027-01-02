@@ -2,7 +2,7 @@
 id: 3675
 title: "Standalone compiled Acorn traps parsing its full source at parseFloat/reset dispatch"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-26
 updated: 2026-07-26
 priority: high

@@ -282,7 +282,7 @@ class FunctionTranslation {
     // For a void block we only need to know whether any branch targets its end.
     if (target.carried.length || !target.incoming.length) target.incoming.push({ from, values });
   }
-  #branch(target: Label, values: readonly string[]): void {
+  #branch(target: Label, values: readonly string[] = this.#popMany(target.carried.length)): void {
     this.#arrive(target, values);
     this.#emit(`br label %${target.name}`);
   }
@@ -355,7 +355,7 @@ class FunctionTranslation {
       if (label.kind === "function") this.#return();
       return;
     }
-    if (reached) this.#branch(label, this.#popMany(label.results.length));
+    if (reached) this.#branch(label);
     this.#start(label.name, true);
     this.#stack.length = label.height;
     label.results.forEach((type, i) =>
@@ -399,7 +399,7 @@ class FunctionTranslation {
   }
   #otherwise(reached: boolean): void {
     const label = this.#labels.at(-1)!;
-    if (reached) this.#branch(label, this.#popMany(label.results.length));
+    if (reached) this.#branch(label);
     const { line, condition, usually } = label.fork!;
     this.#lines[line] = this.#fork(condition, `T${label.name}`, `E${label.name}`, usually);
     label.fork = undefined;
@@ -546,10 +546,8 @@ class FunctionTranslation {
       case OP.nop:
         return;
       case OP.block:
-        this.#enter("block", blockType(this.#code, module.types));
-        return;
       case OP.loop:
-        this.#enter("loop", blockType(this.#code, module.types));
+        this.#enter(op === OP.loop ? "loop" : "block", blockType(this.#code, module.types));
         return;
       case OP.if: {
         const usually = this.#hint();
@@ -587,12 +585,11 @@ class FunctionTranslation {
       case OP.end:
         this.#leave(true);
         return;
-      case OP.br: {
-        const target = this.#label(this.#code.u32());
-        this.#branch(target, this.#popMany(target.carried.length));
+      case OP.br:
+      case OP.return:
+        this.#branch(op === OP.return ? this.#labels[0]! : this.#label(this.#code.u32()));
         this.#unreachable();
         return;
-      }
       case OP.br_if: {
         const usually = this.#hint();
         const target = this.#label(this.#code.u32());
@@ -620,10 +617,6 @@ class FunctionTranslation {
         this.#unreachable();
         return;
       }
-      case OP.return:
-        this.#branch(this.#labels[0]!, this.#popMany(this.#signature.results.length));
-        this.#unreachable();
-        return;
       case OP.call:
       case OP.return_call:
         this.#direct(op === OP.return_call);
@@ -640,10 +633,8 @@ class FunctionTranslation {
         this.#operand();
         return;
       case 0x1c: // select with a type
-        this.#code.repeat(() => valueType(this.#code));
-        this.#select();
-        return;
       case OP.select:
+        if (op !== OP.select) this.#code.repeat(() => valueType(this.#code));
         this.#select();
         return;
       case OP.try_table:
@@ -785,10 +776,13 @@ class FunctionTranslation {
   #address({ memory, offset }: Place, address: string): string {
     return this.#machine.address(this.#writer, memory, offset, address);
   }
+  #isShared({ memory }: Place): boolean | undefined {
+    return this.#names.module.memories[memory]!.shared;
+  }
   /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
    * even when it is unaligned and the Wasm instruction does not request atomic ordering. */
   #memoryOperand(place: Place, address: string, value: string): string {
-    const qualifier = this.#names.module.memories[place.memory]!.shared ? "volatile " : "";
+    const qualifier = this.#isShared(place) ? "volatile " : "";
     const at = this.#address(place, address);
     return `${qualifier}${value}, ptr ${at}, align 1${this.#names.aliases(place.memory)}`;
   }
@@ -801,6 +795,12 @@ class FunctionTranslation {
   #access({ type, stored, extend, store }: MemoryOperation): void {
     const place = this.#place();
     const whole = LLVM_TYPES[type];
+    if (!store && this.#code.peek() === OP.drop && !this.#isShared(place)) {
+      // Nobody asks for the value, so the load is there to have it at hand later (`compactor.ts`).
+      this.#code.byte();
+      this.#emit(`call void @llvm.prefetch.p0(ptr ${this.#address(place, this.#pop())}, i32 0, i32 3, i32 1)`);
+      return;
+    }
     if (!store) {
       const value = this.#load(stored ?? whole, place, this.#pop());
       stored ? this.#pushNew(type, `${extend} ${stored} ${value} to ${whole}`) : this.#push(type, value);
@@ -888,14 +888,10 @@ class FunctionTranslation {
   }
 
   #vector(op: number): void {
-    const operation = this.#machine.vectors.get(op) ?? VECTOR_OPERATIONS.get(op);
+    const ordinary = this.#machine.vectors.get(op) ?? VECTOR_OPERATIONS.get(op);
+    const operation = ordinary ?? LANE_OPERATIONS.get(op)?.(this.#code.byte());
     if (operation) {
       this.#operate(operation);
-      return;
-    }
-    const lane = LANE_OPERATIONS.get(op);
-    if (lane) {
-      this.#operate(lane(this.#code.byte()));
       return;
     }
     if (op === SIMD.v128_const) {

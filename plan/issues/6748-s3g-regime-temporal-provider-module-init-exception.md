@@ -18,7 +18,7 @@ task_type: bug
 area: codegen, linking, testing
 language_feature: temporal
 goal: architecture
-sprint: current
+sprint: Backlog
 parent: 5385
 depends_on: [6707]
 related: [4628, 5353, 5383, 6706]

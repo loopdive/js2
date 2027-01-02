@@ -2,7 +2,7 @@
 id: 6743
 title: "prettier standalone-dynamic lane: `__closure_336` emits invalid Wasm — `extern.convert_any[0] expected type anyref, found local.get of type f64`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-29
 updated: 2026-09-29
 priority: high

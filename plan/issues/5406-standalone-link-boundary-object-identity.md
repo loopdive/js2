@@ -3,7 +3,7 @@ id: 5406
 title: "standalone: a value that crosses a `link:` boundary is not an ordinary object in the consumer — `Object.prototype.toString` refuses it (FIXED, S6). The issue's second half (a provider-thrown error's `constructor` is not the consumer's) was NOT reproducible: re-measured in S6, error identity already crosses; and the 352-row error text is the module-init failure now filed as #6432"
 status: done
 completed: 2026-09-12
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: standalone

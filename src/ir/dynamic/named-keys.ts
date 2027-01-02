@@ -32,22 +32,23 @@ export function readNamed(
   );
 }
 
-/** Runs `store` for the one of `names` that `key` is. */
+/** Runs `store` for the one of `names` that `key` is, and `otherwise` for another key. */
 export function storeNamed(
   builder: IrFunctionBuilder,
   key: IrValueId,
   [name, ...others]: readonly string[],
   store: (name: string) => void,
+  otherwise: () => void,
 ): void {
-  if (others.length === 0) {
-    store(name!);
+  if (name === undefined) {
+    otherwise();
     return;
   }
-  const cond = isNamed(builder, key, name!);
-  const then = builder.collectBodyInstrs(() => store(name!));
+  const cond = isNamed(builder, key, name);
+  const then = builder.collectBodyInstrs(() => store(name));
   builder.emitIfStmt({
     cond,
     then,
-    else: builder.collectBodyInstrs(() => storeNamed(builder, key, others, store)),
+    else: builder.collectBodyInstrs(() => storeNamed(builder, key, others, store, otherwise)),
   });
 }

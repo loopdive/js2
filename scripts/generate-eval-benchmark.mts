@@ -7,18 +7,18 @@
  * `compile()`.
  */
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { cpus } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 
 import { build } from "esbuild";
 
-import { measureCold, measureColdFiles } from "../benchmarks/cold/measure.mjs";
+import { type ColdTime, measureCold, measureColdFiles, medianRun } from "../benchmarks/cold/measure.mjs";
 import { programScript, SCRIPT_GLOBAL } from "../benchmarks/cold/script.mjs";
 import { sideModuleSource, startWithSideModules } from "../benchmarks/side-module.js";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compile, type CompileOptions } from "../src/index.js";
 import { EMBEDDER_CLOCK } from "../src/shared/contracts/host-time.js";
+import { measurementEnvironment } from "./lib/measurement-environment.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const OUTPUT = join(ROOT, "website/public/benchmarks/results/runtime-eval.json");
@@ -77,6 +77,8 @@ function runOfModule(binary: Uint8Array): Run {
 const runOfScript = (script: string): Run =>
   vm.runInThisContext(`${script}\n${SCRIPT_GLOBAL}`, { filename: "eval.js" }).run;
 
+const coldFields = ({ us, steps }: ColdTime) => ({ coldUs: us, coldSteps: steps });
+
 /** As `js2 --native` compiles, but with the C `main` that times every native benchmark. */
 async function nativeLane(source: string, program: string, answer: number) {
   buildNativeBenchmark(await moduleOf(source, NATIVE), program, { entry: "run", takesNumber: true });
@@ -88,7 +90,7 @@ async function nativeLane(source: string, program: string, answer: number) {
   };
   return {
     target: "native",
-    coldUs: median(Array.from({ length: COLD_ROUNDS }, () => once({}).us)),
+    ...coldFields(medianRun(Array.from({ length: COLD_ROUNDS }, () => once({}).steps))),
     warmUs: median([...once({ warmup: WARM.calls, samples: WARM.samples, sampleUs: SAMPLE_US }).samplesUs]),
     bytes: statSync(program).size,
   };
@@ -122,13 +124,13 @@ async function sideModuleLane(target: (typeof SIDE_MODULE_TARGETS)[number], text
   writeFileSync(file, program);
   writeFileSync(sideFile, sideModule);
   const call = { entry: "run", args: [TURNS], page: await hostFile(sideFile) };
-  const [coldUs] = await measureColdFiles([{ kind: "wasm", file }], call, COLD_ROUNDS);
+  const [cold] = await measureColdFiles([{ kind: "wasm", file }], call, COLD_ROUNDS);
   const { exports } = startWithSideModules(
     new WebAssembly.Module(program as BufferSource),
     () => new WebAssembly.Module(sideModule as BufferSource),
   );
   const warmUs = warmTime(exports.run as Run, Number(new Function(`return eval(${JSON.stringify(text)})`)()));
-  return { target, compileMs: median(times), coldUs, warmUs, bytes: program.length + sideModule.length };
+  return { target, compileMs: median(times), ...coldFields(cold), warmUs, bytes: program.length + sideModule.length };
 }
 
 function warmTime(call: Run, answer: number): number {
@@ -142,15 +144,22 @@ async function measure({ id, source, linear }: (typeof PROGRAMS)[number], direct
   const javascript = runOfScript(await programScript(program));
   const answer = javascript(TURNS);
   const modules = [await moduleOf(source, { target: "standalone" }), await moduleOf(source, linear)];
-  const { jsUs, wasmUs } = await measureCold(program, modules, { entry: "run", args: [TURNS] }, COLD_ROUNDS);
+  const { js, builds } = await measureCold(program, modules, { entry: "run", args: [TURNS] }, COLD_ROUNDS);
   const lanes = modules.map((module, index) => ({
     target: ["standalone", "linear"][index],
-    coldUs: wasmUs[index],
+    ...coldFields(builds[index]),
     warmUs: warmTime(runOfModule(module), answer),
     bytes: module.length,
   }));
   const native = await nativeLane(source, join(directory, id), answer);
-  return { id, source, coldJsUs: jsUs, jsUs: warmTime(javascript, answer), lanes: [...lanes, native] };
+  return {
+    id,
+    source,
+    coldJsUs: js.us,
+    coldJsSteps: js.steps,
+    jsUs: warmTime(javascript, answer),
+    lanes: [...lanes, native],
+  };
 }
 
 mkdirSync(join(ROOT, ".tmp"), { recursive: true });
@@ -162,10 +171,13 @@ try {
   const sideModules = [];
   for (const target of SIDE_MODULE_TARGETS) sideModules.push(await sideModuleLane(target, text, directory));
   // The same JavaScript as for QuickJS: V8 runs the text by `eval` in both.
-  const { coldJsUs, jsUs } = programs.at(-1)!;
-  programs.push({ id: "side-module", source: SIDE_MODULE_SOURCE, coldJsUs, jsUs, lanes: sideModules });
-  const environment = { node: process.version, v8: process.versions.v8, cpu: cpus()[0]?.model, cpus: cpus().length };
-  const document = { generatedAt: new Date().toISOString(), environment, turns: TURNS, programs };
+  programs.push({ ...programs.at(-1)!, id: "side-module", source: SIDE_MODULE_SOURCE, lanes: sideModules });
+  const document = {
+    generatedAt: new Date().toISOString(),
+    environment: measurementEnvironment(),
+    turns: TURNS,
+    programs,
+  };
   writeFileSync(OUTPUT, `${JSON.stringify(document, null, 2)}\n`);
   for (const { id, coldJsUs, jsUs, lanes } of programs) console.log(id, { coldJsUs, jsUs }, lanes);
 } finally {

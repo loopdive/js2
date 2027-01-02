@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
+  MAPPING_POP,
   CHECK_METHODS,
   USER_DICT,
   USER_LIST,
   MAPPING_EQUAL,
-  MAPPING_UPDATE,
+  MAPPING_GET,
+  MUTABLE_MAPPING_METHODS,
 } from "../../generated/python-collections.js";
 import { ASYNC_ABC } from "../../generated/python-async-abc.js";
 import { DEQUE } from "./deque.js";
@@ -104,13 +106,15 @@ class Mapping(metaclass=_Question):
     def values(self):
         return [self[key] for key in self]
 
+${MAPPING_GET}
 ${MAPPING_EQUAL}
 
 class MutableMapping(Mapping):
+${MAPPING_POP}
     @staticmethod
     def _holds(value):
         return isinstance(value, dict)
-${MAPPING_UPDATE}
+${MUTABLE_MAPPING_METHODS}
 
 
 class Sequence(metaclass=_Question):

@@ -13,7 +13,7 @@ import { effectsConflict, effectsOf, isSideEffecting } from "../src/ir/analysis/
 import { fn, num, whileLoop } from "./helpers/slot-ir.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 
-const PROPERTIES = ["object state", "vector elements", "vector length"];
+const PROPERTIES = ["object state", "vector length", "vector numbers", "vector references"];
 const FRAME_AND_PROPERTIES = ["call frame", ...PROPERTIES];
 const instr = (kind: string, more: object = {}) =>
   ({ kind, result: null, resultType: null, ...more }) as unknown as IrInstr;

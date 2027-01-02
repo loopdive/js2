@@ -3,7 +3,7 @@ id: 10414
 title: Reuse the properties considered by reads of an unknown key
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 assignee: ttraenkler/codex

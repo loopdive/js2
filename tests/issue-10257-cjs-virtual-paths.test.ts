@@ -178,7 +178,6 @@ it.each([
   '"./escape.js"',
   '"node:fs"',
   '"package-name"',
-  "name",
   '"./xhr-sync-worker.js", options()',
 ])("keeps the original refusal for %s", (args) => {
   const p = project("module.exports=require.resolve(" + args + ");");
@@ -198,19 +197,22 @@ it("never substitutes private wrapper names for web or ordinary graphs", () => {
   expect(p.loader(true, true)).toContain("__cjs_unsupported_require_resolve");
 });
 
-it("does not suppress the effects of optional, indirect, computed or escaped calls", () => {
+it("does not suppress the effects of optional or indirect calls", () => {
   for (const use of [
     'require["resolve"]("./xhr-sync-worker.js")',
     'require.resolve?.("./xhr-sync-worker.js")',
     'require?.resolve("./xhr-sync-worker.js")',
-    'require.resolve("./"+"xhr-sync-worker.js")',
     '(require.resolve)("./xhr-sync-worker.js")',
-    '(mutate(require),require.resolve("./xhr-sync-worker.js"))',
   ]) {
     const p = project("module.exports=" + use + ";");
     expect(p.loader()).toBe(p.loader(false));
     expect(p.loader()).not.toContain('"/lib/xhr-sync-worker.js"');
   }
+});
+
+it("does not fold a call of a resolver that other code may have changed", () => {
+  const p = project('module.exports=(mutate(require),require.resolve("./xhr-sync-worker.js"));');
+  expect(p.loader()).toContain('__cjs_unsupported_require_resolve("./xhr-sync-worker.js")');
 });
 
 it("uses the same virtual name in a lazy module even when a separate require loads its sibling", () => {

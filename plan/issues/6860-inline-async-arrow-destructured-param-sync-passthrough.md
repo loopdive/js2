@@ -2,7 +2,7 @@
 id: 6860
 title: "hono `concurrent.test.ts` 0/6: an INLINE async arrow with a destructured parameter, passed to `test.each`, runs on the synchronous pass-through — `await Promise.all(…)` answers immediately"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: medium

@@ -2,7 +2,7 @@
 id: 8896
 title: "Remove the ordinary pipeline: the direct AST-to-Wasm codegen goes once the Prepared IR path is the default"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-26
 completed: 2026-12-26

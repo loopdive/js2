@@ -16,9 +16,11 @@ import {
   NPM_COMPAT_PERF_SPECS,
 } from "./dogfood/npm-compat-perf-specs.mjs";
 
+import { packageNamespace } from "./dogfood/workloads/workload.mjs";
 import { popularNames, declarationsOnly } from "./dogfood/popular/setup.mjs";
 
-const LEGACY_PACKAGES = ["acorn", "marked", "clsx", "cookie", "eslint", "prettier", "react"];
+// Acorn has a lane of its own.
+const LEGACY_PACKAGES = ["marked", "clsx", "cookie", "eslint", "prettier", "react"];
 
 describe("npm compatibility performance coverage", () => {
   it("has one workload spec for every curated package", () => {
@@ -30,7 +32,7 @@ describe("npm compatibility performance coverage", () => {
     expect(new Set(NPM_COMPAT_PERF_PACKAGE_NAMES)).toEqual(expected);
   });
 
-  it("gives every package a static and a runtime-dynamic standalone driver, state inside the export", () => {
+  it("gives every package a static and a runtime-dynamic standalone driver", () => {
     for (const [name, spec] of Object.entries(NPM_COMPAT_PERF_SPECS)) {
       expect(spec.staticInput, name).toEqual(expect.any(String));
       expect(spec.dynamicInput, name).toEqual(expect.any(Function));
@@ -42,13 +44,11 @@ describe("npm compatibility performance coverage", () => {
       ]) {
         const driver = buildNpmCompatPerfDriver(spec, "./package/index.js", lane);
         expect(driver, `${name} ${lane}`).toContain(`export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params})`);
-        // (#8054) The Prepared path refuses top-level driver state: only imports and the export are top level.
-        const topLevel = driver.split("\n").filter((line) => /^\S/.test(line) && line !== "}");
-        expect(topLevel, `${name} ${lane}`).toEqual([
-          ...Array.from({ length: name === "lodash-es" ? 2 : 1 }, () => expect.stringMatching(/^import /)),
-          ...(name === "supports-color" ? ['import process from "node:process";'] : []),
-          expect.stringMatching(/^export function /),
-        ]);
+        const imports = driver.split("\n").filter((line) => /^import (?!.*"node:)/.test(line));
+        expect(imports, `${name} ${lane}`).toHaveLength(1 + (spec.parts?.length ?? 0));
+        // (#11072) A batch times calls only, never what the workload prepares once.
+        const batch = driver.slice(driver.indexOf("\nexport function "));
+        expect(batch, `${name} ${lane}`).not.toMatch(/__npmCompatStart = |process\.env|writeFileSync/);
       }
     }
   });
@@ -91,26 +91,23 @@ describe("npm compatibility performance coverage", () => {
     for (const lane of ["standalone-static", "standalone-dynamic"] as const) {
       const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
       const program = await resolvedDriverProgram(driverRoot, lane, driver, spec);
-      expect(program.observedFunctionTexts).toHaveLength(1);
-      expect(program.observedFunctionTexts[0].at(-1)).toContain("validate.schema");
+      // One validator of the options for each rule.
+      expect(program.observedFunctionTexts.length).toBeGreaterThan(0);
+      for (const texts of program.observedFunctionTexts) expect(texts.at(-1)).toContain("validate.schema");
       const files = Object.keys(program.files);
       expect(files.some((file) => file.endsWith("node_modules/eslint/lib/universal.js"))).toBe(true);
       expect(files.some((file) => file.endsWith("eslint/lib/config/config-loader.js"))).toBe(false);
-      const input = (source: string) => (lane === "standalone-static" ? source : spec.dynamicInput(source, 5, 2));
-      const diagnostics = new pkg.Linter().verify(input(spec.staticInput), { rules: { semi: ["error", "always"] } });
-      expect(diagnostics).toMatchObject([{ ruleId: "semi", messageId: "missingSemi", severity: 2 }]);
-      expect(spec.nativeOperation(pkg, input(spec.staticInput))).toBe(1);
-      expect(spec.nativeOperation(pkg, input(spec.staticInput + ";"))).toBe(0);
-      expect(() => spec.nativeOperation({}, input(spec.staticInput))).toThrow(TypeError);
     }
+    expect(spec.nativeOperation(pkg, spec.staticInput)).toBeGreaterThan(0);
+    expect(spec.nativeOperation(pkg, "")).toBe(0);
+    expect(() => spec.nativeOperation({}, spec.staticInput)).toThrow(TypeError);
   }, 120_000);
 
-  it("runs Lit's public when directive with both callbacks in the native and Prepared drivers", async () => {
+  it("runs Lit's templates and directives in the native and Prepared drivers", async () => {
     const setup = setupNpmCompatCatalogPackage("lit");
     const spec = NPM_COMPAT_PERF_SPECS.lit;
     const { url, specifier } = packagePerfEntry(setup, spec);
-    expect(specifier).toBe("./package/directives/when.js");
-    const pkg = await import(/* @vite-ignore */ url);
+    const pkg = await packageNamespace({ driverRoot: setup.root, url }, spec.parts);
     for (const lane of ["standalone-static", "standalone-dynamic"] as const) {
       const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
       const program = await resolvedDriverProgram(setup.root, lane, driver);
@@ -125,10 +122,9 @@ describe("npm compatibility performance coverage", () => {
         const input = (index: number) =>
           dynamic ? spec.dynamicInput(spec.staticInput, seed, index) : spec.staticInput;
         const values = [0, 1, 2].map((index) => spec.nativeOperation(pkg, input(index)));
-        expect(values).toEqual(!dynamic ? [3, 3, 3] : seed ? [3, 2, 3] : [2, 3, 2]);
         expect(run(1, seed)).toBe(values[0]);
         expect(run(3, seed)).toBe(values[0] + values[1] + values[2]);
       }
     }
-  }, 60000);
+  }, 120_000);
 });

@@ -3,7 +3,7 @@ id: 7264
 title: "IR: a script's own `escape` / `unescape` (and shadowed parse/isNaN) bound to the native provider (#7253 regression)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

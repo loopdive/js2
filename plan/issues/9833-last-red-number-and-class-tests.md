@@ -2,7 +2,7 @@
 id: 9833
 title: "IR: elements that functions answer are numbers again, and a derived constructor without `super` throws"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-27
 completed: 2026-12-27

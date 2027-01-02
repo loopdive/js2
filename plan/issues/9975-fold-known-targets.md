@@ -14,7 +14,7 @@ area: ir
 goal: npm-library-support
 language_feature: arithmetic
 horizon: s
-sprint: current
+sprint: 79
 related: [9585, 9931, 9971]
 ---
 

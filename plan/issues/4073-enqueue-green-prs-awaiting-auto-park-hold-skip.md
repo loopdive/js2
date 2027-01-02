@@ -2,7 +2,7 @@
 id: 4073
 title: "`enqueue-green-prs` skips a PR with \"awaiting auto-park hold\" when a merge_group ejection produces no hold label (premise corrected: the cron recovers it)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

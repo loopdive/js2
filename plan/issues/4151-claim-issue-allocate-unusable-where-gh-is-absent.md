@@ -2,7 +2,7 @@
 id: 4151
 title: "claim-issue.mjs --allocate is unusable in containers without the `gh` CLI — the open-PR scan ENOENTs, refuses (exit 6), and tells you to `Fix gh auth`, leaving --allow-unscanned as the only path"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-04
 updated: 2026-08-04
 priority: medium

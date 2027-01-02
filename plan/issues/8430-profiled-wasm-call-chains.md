@@ -3,7 +3,7 @@ id: 8430
 title: "Expand hot direct call chains in profiled standalone WasmGC"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

@@ -4,7 +4,7 @@ title: "standalone: calling an `any`-typed local that holds a function value wit
 status: done
 completed: 2026-10-11
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-10-11
 priority: high
 horizon: s

@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 language_feature: lexical-bindings
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7354, 8486]
 ---
 

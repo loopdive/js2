@@ -6,7 +6,7 @@ completed: 2026-12-25
 updated: 2026-12-25
 assignee: ttraenkler/session-d
 created: 2026-10-22
-sprint: current
+sprint: 79
 priority: high
 horizon: s
 feasibility: medium

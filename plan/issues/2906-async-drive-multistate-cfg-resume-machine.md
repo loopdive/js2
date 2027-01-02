@@ -11,7 +11,7 @@ model: fable
 task_type: feature
 area: codegen
 goal: standalone
-sprint: current
+sprint: Backlog
 horizon: xl
 related: [2895, 2867, 2864, 2865, 2367]
 umbrella: 2860

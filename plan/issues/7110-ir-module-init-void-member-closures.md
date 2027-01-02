@@ -3,7 +3,7 @@ id: 7110
 title: "IR: void-result function-object member closures in `<module-init>` (assert.js's `assert.sameValue = function …`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-21
 updated: 2026-12-25
 priority: high

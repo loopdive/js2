@@ -6,6 +6,7 @@
 // length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
 // elements are numbers, or any values whose types are known. (#10028) A typed array is one of these if it is only memory of
 // numbers (`number-memory-uses.ts`).
+import { listUnder } from "../../../shared/contracts/list-under.js";
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";
@@ -38,8 +39,8 @@ export interface ProvenArrays {
   readonly haveReferences: boolean;
   /** Whether `value` is a proven typed array of which the program asks for nothing but its memory; undefined where none is. */
   readonly isOnlyMemory?: (value: Known) => boolean;
-  /** Fixed arrays have their own carriers instead of the common struct header. */
-  fixedElements(): ReadonlySet<ElementKind>;
+  /** The kinds of the arrays, as often as an array has one. */
+  kinds(): Iterable<ArrayKind>;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
   kindOf(value: Known): ArrayKind | undefined;
   /** What a read under some index can give. */
@@ -100,7 +101,7 @@ export function provenArrays(
   for (const object of flow.objects()) {
     const at = makerOf(object);
     if (!at || !isOnly(known.expression(at), object)) continue;
-    madeAt.set(at, [...(madeAt.get(at) ?? []), object]);
+    listUnder(madeAt, at, object);
     const kind = kindAtFirst(object, at);
     if (kind) accepted.set(object, kind);
   }
@@ -182,11 +183,7 @@ export function provenArrays(
   };
   return {
     exist: accepted.size > 0,
-    fixedElements() {
-      const fixed = new Set<ElementKind>();
-      for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
-      return fixed;
-    },
+    kinds: () => accepted.values(),
     haveReferences: [...accepted.values()].some((kind) => holdsInstances(kind.elements)),
     isOnlyMemory: onlyMemory(),
     kindOf,

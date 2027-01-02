@@ -2,7 +2,7 @@
 id: 3971
 title: "Standalone: a class-expression binding-element default in a generator param pattern compiles host-free and then dereferences a null pointer"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

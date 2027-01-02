@@ -14,7 +14,7 @@ task_type: performance
 area: ir
 language_feature: loops, arrays
 goal: performance
-sprint: current
+sprint: 79
 related: [9313, 9479, 9412, 10748]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:

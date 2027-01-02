@@ -3,7 +3,7 @@ id: 6942
 title: "fnctor constructor twin hoists nested function declarations before `var` locals exist — a ctor local captured by a nested function reads as null/0 (Octane regexp)"
 status: ready
 assignee: ttraenkler/claude-session-c-octane-fnctor-twin-hoist-20261010
-sprint: current
+sprint: Backlog
 created: 2026-10-10
 updated: 2026-12-25
 priority: high

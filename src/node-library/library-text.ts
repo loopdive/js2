@@ -6,8 +6,8 @@
  */
 import { type CutLibrary, cutFiles, type OwnPart } from "./cut-files.js";
 import type { LazyExports, LibraryFile, LibraryFiles, Mentions } from "./library-file.js";
-import { GET_BUILTIN, PROCESS } from "./module-names.js";
-import type { ModuleUses } from "./outline.js";
+import { GET_BUILTIN, PROCESS, RUNS_TEXT } from "./module-names.js";
+import { type ModuleUses, outlineOf } from "./outline.js";
 import { primordialsText } from "./primordials.js";
 
 /** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */
@@ -41,7 +41,6 @@ export const bindingSource = (library: LibraryFiles, name: string): string | und
 
 /** The parameters of the function around each part of js2's own: a binding, or a file that stands for one of `lib/`. */
 export const PART_PARAMETERS = "module, absent, absentValues, requireBuiltin";
-const PROCESS_PARAMETERS = `${PART_PARAMETERS}, cwd`;
 
 /** By this module a program asks for any binding by its name. */
 const BINDINGS_MODULE = "internal/test/binding";
@@ -69,6 +68,8 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/encoding", ["string_decoder"]],
   ["internal/abort_controller", ["internal/per_context/domexception"]],
   ["internal/perf/usertiming", ["internal/per_context/domexception"]],
+  // The binding that runs texts as modules does.
+  ["internal/modules/cjs/loader", ["path", "internal/validators"]],
   // `process` becomes an emitter when it loads.
   ["internal/process/promises", WARNINGS],
   ["internal/streams/end-of-stream", ["async_hooks"]],
@@ -371,6 +372,7 @@ const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["messaging/clone", ["internal/perf/usertiming"]],
   ["modules/get-builtin", [GET_BUILTIN]],
   ["modules/builtin-names", [GET_BUILTIN, "internal/modules/cjs/loader"]],
+  ["modules/texts", [RUNS_TEXT]],
   ["fs/requests", ["internal/async_hooks"]],
   ["async_wrap/hooks", ["internal/promise_hooks"]],
 ]);
@@ -410,6 +412,23 @@ export const shippedFiles = (
 };
 
 /**
+ * By the file: the names that it exports, for those that are not `held` and that a module which the program takes whole
+ * loads later. A copy of all its members reads what the program does not mention.
+ */
+function unnamedFiles(library: LibraryFiles, taken: ModuleUses, held: ReadonlySet<string>): [string, string[]][] {
+  const whole = [...taken].flatMap(([id, members]) => (members === "all" ? [library.file(id)] : []));
+  const later = whole.flatMap((file) => [
+    ...(file?.requires.filter(({ lazy }) => lazy) ?? []),
+    ...(file?.lazyExports ?? []),
+  ]);
+  const names = new Set(later.map(({ name }) => name).filter((name) => !held.has(name)));
+  return [...names].map((name) => {
+    const file = library.file(name);
+    return [name, file ? [...outlineOf(name, file.text).exports.keys()] : []];
+  });
+}
+
+/**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program
  * asks for beyond the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`. An export such as
  * `util.parseArgs`, which loads a module of its own, is there where the program `mentions` it. `parts` names what else of
@@ -426,6 +445,7 @@ export function libraryText(
   const primordials = primordialsText(library.primordialsSource(), names);
   if (primordials.unknown.length > 0)
     throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
+  const unnamed = unnamedFiles(library, taken, new Set(files.map(({ id }) => id)));
   const [standIns, modules] = [true, false].map((standIn) => files.filter((file) => file.standIn === standIn));
   return `function (gaps, cwd) {
 const primordials = { __proto__: null };
@@ -434,8 +454,9 @@ return ${own(library, "loader")}({
 gaps,
 primordials,
 cwd,
-process: ${wrap(PROCESS_PARAMETERS, library.runtime("process")!)},
+process: ${wrap(PART_PARAMETERS, library.runtime("process")!)},
 bindings: ${table(bindings.map(({ name, text }) => [name, wrap(PART_PARAMETERS, text)]))},
+unnamed: ${table(unnamed.map(([id, names]) => [id, JSON.stringify(names)]))},
 standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
 builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text, id)]))},
 }, ${JSON.stringify(library.ids())});

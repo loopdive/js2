@@ -203,10 +203,10 @@ describe("#8802 Node's modules behind js2's loader", () => {
   });
 
   it.each([
-    ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
+    ["the use of a module outside the program", "() => require('internal/lazy')()", "the module 'internal/lazy'"],
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
     ["a function of a binding", "internalBinding('util').sleep", "internalBinding('util').sleep"],
-    ["a value of a binding", "() => internalBinding('constants').trace", "internalBinding('constants').trace"],
+    ["a value of a binding", "() => internalBinding('options').types", "internalBinding('options').types"],
     ["a value of process", "() => process.title", "process.title"],
     ["an assignment to process", "() => { process.title = 1; }", "process.title"],
     ["a version of process", "() => process.versions.uv", "process.versions.uv"],
@@ -217,6 +217,24 @@ describe("#8802 Node's modules behind js2's loader", () => {
     expect(gaps).toEqual([]);
     expect(() => ask()).toThrow(`js2 does not provide ${name}`);
     expect(gaps).toEqual([name]);
+  });
+
+  it("throws at once for a module outside a program that names the members it takes (#11058)", () => {
+    const text = libraryText(
+      library({ a: "exports.b = () => require('internal/lazy');" }),
+      new Map([["a", new Set(["b"])]]),
+    );
+    const gaps: string[] = [];
+    const { b } = vm.runInThisContext(`(${text})`)(gaps, "/w")("a");
+    expect(() => b()).toThrow("js2 does not provide the module 'internal/lazy'");
+    expect(gaps).toEqual(["the module 'internal/lazy'"]);
+  });
+
+  it("has no versions of ICU, as a Node that was built without it", () => {
+    const names = "['cldr', 'icu', 'tz', 'unicode']";
+    const { require, gaps } = load({ a: `module.exports = ${names}.map((name) => process.versions[name]);` }, "a");
+    expect(require("a")).toEqual([undefined, undefined, undefined, undefined]);
+    expect(gaps).toEqual([]);
   });
 
   it("puts js2's own file in the place of one that needs more than there is", () => {

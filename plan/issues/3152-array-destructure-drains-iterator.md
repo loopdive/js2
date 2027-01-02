@@ -3,7 +3,7 @@ id: 3152
 title: "array-pattern destructuring DRAINS the source iterator (materialize-then-index) instead of per-element IteratorStep — observable side-effect over-stepping"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-11
 updated: 2026-12-25
 priority: medium

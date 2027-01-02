@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: bug
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8668]
 related: [8049, 8391, 8492, 8508, 8668]
 ---

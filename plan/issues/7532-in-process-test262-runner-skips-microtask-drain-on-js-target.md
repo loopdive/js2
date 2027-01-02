@@ -2,7 +2,7 @@
 id: 7532
 title: "In-process test262 runner drains the in-module microtask ring only on standalone; JS-target async root tests never complete"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

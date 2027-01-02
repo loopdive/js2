@@ -34,6 +34,7 @@ import {
 } from "../core/instruction-fields.js";
 import { forEachNestedBuffer, type IrInstr, type IrInstrCall } from "../core/nodes.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
+import type { IrMemoryKind } from "../core/call-effects.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { MemoryRule } from "../core/operations/operation.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
@@ -147,9 +148,14 @@ function memoryReader(rule: MemoryRule = []): MemoryReader {
   if (rule === "addressed") return (instr) => addressedMemory("access" in instr ? instr : undefined);
   if (rule === "copied")
     return (instr) => ("operation" in instr && instr.operation === "copy" ? addressedMemory() : NO_MEMORY);
+  if ("named" in rule) return (instr) => memoryOf(fieldOf<IrMemoryKind>(instr, rule.named));
   if ("buffer" in rule) return (instr) => memoryOf(bufferMemory(fieldOf<IrNumberBuffer>(instr, rule.buffer)));
   if ("global" in rule) return (instr) => memoryOf(globalMemory(fieldOf<IrGlobalRef>(instr, rule.global)));
-  if ("field" in rule) return (instr) => memoryOf(fieldMemory(fieldOf<string>(instr, rule.field)));
+  if ("field" in rule) {
+    const { field, unless } = rule;
+    return (instr) =>
+      unless && fieldOf<boolean>(instr, unless) ? NO_MEMORY : memoryOf(fieldMemory(fieldOf<string>(instr, field)));
+  }
   const named = memoryOf(...rule);
   return () => named;
 }

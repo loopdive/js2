@@ -28,5 +28,5 @@ export const withPerformanceAsNeeded = <Import extends NodeImport>(
     PERF_HOOKS,
     (globals, isImported) =>
       globals.some((taking) => needsClass(taking, CLASSES)) ||
-      needsObject("performance", FURTHER, globals, isImported, () => texts.some((text) => FURTHER_CALL.test(text))),
+      needsObject("performance", FURTHER, globals, isImported, texts, FURTHER_CALL),
   );

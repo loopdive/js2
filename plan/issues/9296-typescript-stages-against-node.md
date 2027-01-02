@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: infrastructure
 area: testing
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1058, 8538, 9223, 9232, 9255, 9260, 9267]
 assignee: "ttraenkler/typescript-compile"
 ---

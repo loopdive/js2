@@ -2,7 +2,7 @@
 id: 9718
 title: "Prepared path: unchanged array lengths, unshift and loops over arrays in one step"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

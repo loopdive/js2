@@ -119,7 +119,7 @@ class CopyPlan {
         return false;
       const { row } = this.#calls.get(original)!;
       if (this.copies.has(row) || copies.has(row)) continue;
-      growth += body.operations;
+      growth += body.operations + body.rareSize;
       copies.set(row, { original, body, args: original.args, site: original.site, fold: undefined });
     }
     if (growth > MAX_GROWTH) return false;

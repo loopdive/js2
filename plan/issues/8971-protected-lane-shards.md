@@ -2,7 +2,7 @@
 id: 8971
 title: "The protected test262 lane needs shards for the Temporal tests"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

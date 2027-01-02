@@ -7,7 +7,7 @@ priority: medium
 task_type: bug
 area: test262-conformance
 goal: test262-conformance
-sprint: current
+sprint: Backlog
 horizon: m
 related: [3441, 3189, 3202, 3335]
 loc-budget-allow:

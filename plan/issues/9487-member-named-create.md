@@ -2,7 +2,7 @@
 id: 9487
 title: "Prepared path: writing a member named `create` makes no program hold proxies"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

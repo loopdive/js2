@@ -2,7 +2,7 @@
 id: 6444
 title: "Audit the remaining static-builtin arms that unroll `expr.arguments` one slot per AST node (`Object.assign`, `Math.hypot`, …)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-13
 updated: 2026-09-13
 priority: medium

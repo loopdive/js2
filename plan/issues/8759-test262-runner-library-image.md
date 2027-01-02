@@ -12,7 +12,7 @@ task_type: infrastructure
 area: test262
 language_feature: temporal
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [3451, 5353, 6723, 7551, 8373, 8374, 8635, 8710, 8718]
 ---
 

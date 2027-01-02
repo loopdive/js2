@@ -2,7 +2,7 @@
 id: 6623
 title: "standalone: a locally-declared field-less subclass of an unresolved heritage value can be WRONGLY answered as a linked provider instance's prototype (cross-module `__tag` collision, S36)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

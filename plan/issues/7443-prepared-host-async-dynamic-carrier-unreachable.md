@@ -2,7 +2,7 @@
 id: 7443
 title: "Prepared path: the host-async dynamic carrier lane looks unreachable — prove it dead or give it a program"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-20
 updated: 2026-11-20
 priority: low

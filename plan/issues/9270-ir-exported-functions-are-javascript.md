@@ -2,7 +2,7 @@
 id: 9270
 title: "IR: exported functions with string, object, optional or default parameters are compiled as their JavaScript"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

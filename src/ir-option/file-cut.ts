@@ -4,6 +4,7 @@
 // order. A function declaration can be called before its place in the text, so it goes to the first piece whose code
 // that runs at once names it, directly or through other functions: no piece names a function of a later one.
 
+import { listUnder } from "../shared/contracts/list-under.js";
 import { bindingScope } from "../ir/analysis/ast-scope.js";
 import { writtenLater } from "../ir/analysis/later-writes.js";
 import {
@@ -116,8 +117,7 @@ function namesOf(module: ts.SourceFile): Map<string, ModuleName> | undefined {
 /** Of `functions`, the statement of `starts` that is the first to name each, directly or through others. */
 function broughtBy(starts: readonly number[], functions: readonly ModuleName[]): ReadonlyMap<number, number> {
   const named = new Map<number, number[]>();
-  for (const { declared, uses } of functions)
-    for (const { statement } of uses) named.set(statement, [...(named.get(statement) ?? []), declared]);
+  for (const { declared, uses } of functions) for (const { statement } of uses) listUnder(named, statement, declared);
   const found = new Map<number, number>();
   for (const start of starts) {
     const waiting = [start];

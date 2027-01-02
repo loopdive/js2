@@ -25,7 +25,7 @@ task_type: feature
 area: codegen, promise, async, capability-bridge
 language_feature: promise, async, proxy
 goal: async-model
-sprint: current
+sprint: Backlog
 parent: 1528
 architect_spec: authored
 # (#3102 LOC ratchet) P-7a/P-7b grow four over-threshold files intentionally:

@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: performance
 area: ir
 goal: performance
-sprint: current
+sprint: Backlog
 parent: 7682
 related: [7983, 7981, 8017, 8658]
 ---

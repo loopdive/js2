@@ -3,7 +3,7 @@ id: 6607
 title: "standalone: `new (registryLookup(key))(…)` evaluates to null and never evaluates its arguments — a CALL-expression callee matches no dynamic-`new` arm"
 status: done
 completed: 2026-09-14
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

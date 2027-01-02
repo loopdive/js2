@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: compiler-internals
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 related: [7380, 8730]
 ---

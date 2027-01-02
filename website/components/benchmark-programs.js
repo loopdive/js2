@@ -7,11 +7,14 @@ import {
   comparable,
   groupBy,
   lanesFor,
+  loadResults,
   median,
   medians,
   relative,
+  scenarioTimes,
   SERIES,
   SMALL_PROGRAM_BUILDS,
+  speedsFrom,
 } from "./benchmark-speed-data.js";
 
 async function fetchText(url) {
@@ -132,9 +135,11 @@ const KERNELS = {
 export function kernels([cold, warm]) {
   const lane = (build, key, id) => {
     const rowOf = (rows) => rows.find(({ path }) => path.endsWith(`/${id}.ts`));
-    const speed = (row) => relative(row?.jsUs, row?.[`${key}Us`]);
-    const row = rowOf(warm);
-    return { build, cold: speed(rowOf(cold)), warm: speed(row), problem: row?.[`${key}Problem`] };
+    const [first, later] = [rowOf(cold), rowOf(warm)];
+    const times = (time) => ({ cold: first?.[time], warm: later?.[time] });
+    // With the optimizer off and on are two runs: their times are no steps of one.
+    const speeds = { ...speedsFrom(times(`${key}Us`), times("jsUs")), times: undefined };
+    return { build, ...speeds, problem: later?.[`${key}Problem`] };
   };
   const programs = Object.entries(KERNELS).map(([id, [name, note]]) => ({
     name,
@@ -152,22 +157,22 @@ const WASMTIME = {
   "string-hash": ["String build and hash", "Append, then read each character"],
 };
 const RUNTIMES = [
-  ["WasmGC", "wasmUs", "AOT compiled"],
-  ["Linear memory", "linearUs", "Linear memory"],
-  ["Interpreter", "javyUs", "Interpreter"],
-  ["Engine", "starlingMonkeyUs", "Engine"],
+  ["WasmGC", "wasm", "AOT compiled"],
+  ["Linear memory", "linear", "Linear memory"],
+  ["Interpreter", "javy", "Interpreter"],
+  ["Engine", "starlingMonkey", "Engine"],
 ];
 
 function wasmtime([rows, sizes]) {
-  const time = (id, scenario) => rows.find((row) => row.name === id && row.scenario === scenario) ?? {};
+  const rowOf = (id, scenario) => rows.find((row) => row.name === id && row.scenario === scenario);
+  const times = (id, lane) => scenarioTimes(rowOf(id, "cold"), rowOf(id, "warm"), lane);
   const programs = Object.entries(WASMTIME).map(([id, [name, note]]) => ({
     name,
     note,
-    lanes: RUNTIMES.map(([build, key, sizeName]) => ({
+    lanes: RUNTIMES.map(([build, lane, sizeName]) => ({
       build,
       anyEngine: true,
-      cold: relative(time(id, "cold").jsUs, time(id, "cold")[key]),
-      warm: relative(time(id, "warm").jsUs, time(id, "warm")[key]),
+      ...speedsFrom(times(id, lane), times(id, "js")),
       size: sizes.find(({ path, name: runtime }) => path === id && runtime === sizeName)?.label,
     })),
     source: () => measuredCode(`./competitive/programs/${id}.js`),
@@ -197,7 +202,7 @@ function evalTexts([data]) {
   return [{ programs }];
 }
 
-const RESULTS = "./results/";
+export const RESULTS = "./results/";
 
 /** Every section: the files CI publishes, and how they become groups of programs. */
 const SECTIONS = {
@@ -225,11 +230,8 @@ export function loadSection(name) {
 }
 
 async function load({ files, groups }) {
-  const responses = await Promise.all(files.map((file) => fetch(RESULTS + file, { cache: "no-store" })));
-  if (responses.some(({ status }) => status === 404)) return null;
-  const failed = responses.find(({ ok }) => !ok);
-  if (failed) throw new Error(`HTTP ${failed.status}`);
-  return groups(await Promise.all(responses.map((response) => response.json())));
+  const results = await Promise.all(files.map((file) => loadResults(RESULTS + file)));
+  return results.includes(null) ? null : groups(results);
 }
 
 /** The groups with the lanes of one choice (`lanesFor`), without the programs and groups that have none. */
@@ -246,7 +248,10 @@ export const groupsFor = (choice, groups) =>
 /** The median program of a section, one lane per build. */
 export async function medianLanes(name, choice) {
   const groups = groupsFor(choice, (await loadSection(name)) ?? []);
-  const lanes = comparable(groups.flatMap(({ programs }) => programs.map((program) => program.lanes)));
+  const lanes = comparable(
+    groups.flatMap(({ programs }) => programs.map((program) => program.lanes)),
+    choice.bars,
+  );
   return medians(lanes).map((lane) => ({
     ...lane,
     trend: medianTrend(lanes.filter(({ build }) => build === lane.build).map(({ trend }) => trend ?? [])),

@@ -2,7 +2,7 @@
 id: 8863
 title: "Prepared path: a property access by a run-time key is one shared function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

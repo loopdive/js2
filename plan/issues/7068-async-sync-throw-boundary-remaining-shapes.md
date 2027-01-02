@@ -2,7 +2,7 @@
 id: 7068
 title: "standalone async: an async function body that throws BEFORE its first `await` throws synchronously out of the call in two more shapes — a no-await async declaration called through its function-value trampoline (`call(f)`), and the `Array.fromAsync` / `AsyncDisposableStack` built-ins; standalone `import()` rejects with a TypeError instead of resolving — 12 ES2017+ test262 rows passed only because #6995 swallowed the rejection"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-18
 updated: 2026-10-18
 priority: medium

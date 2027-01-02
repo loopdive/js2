@@ -4,7 +4,7 @@ title: "Temporal.Now.* methods are lost across the provider boundary — \"funct
 status: done
 completed: 2026-08-30
 assignee: ttraenkler/dev-5222
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

@@ -3,7 +3,7 @@ id: 3108
 title: "Decompose the ensureObjectRuntime entangled property-storage core (3,494 LOC) into cohesive sibling modules"
 status: ready
 fable_role: spec
-sprint: current
+sprint: Backlog
 model: opus
 created: 2026-07-09
 updated: 2026-07-17

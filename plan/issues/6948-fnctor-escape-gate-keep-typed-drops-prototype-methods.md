@@ -3,7 +3,7 @@ id: 6948
 title: "Standalone: a fnctor whose `new` sites classify `keep-typed` in the escape gate is not approved, so its prototype methods are never compiled — yet its instances still reach an untyped `x.method()` call (Octane richards `packet.addTo`)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-10
 updated: 2026-12-25
 priority: high

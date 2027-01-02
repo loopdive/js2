@@ -5,6 +5,7 @@ import { refuse } from "../diagnostics.js";
 import { NeedsFirstPass, raise } from "./errors.js";
 import { expressionsIn, localNames } from "../names.js";
 import type { ClassDefinition, FunctionDefinition, Node, Parameter, Statement } from "../syntax.js";
+import type { Heap } from "./heap.js";
 import type { Scope } from "./scope.js";
 
 export type ScalarType = "int" | "float" | "bool" | "str";
@@ -129,20 +130,20 @@ export class DictObject {
   constructor(
     readonly kind: "dict" | "set" | "frozenset" = "dict",
     /** Those of the instance whose `__dict__` it is. */
-    private readonly ofInstance?: DictCells,
+    ofInstance?: DictCells,
     /** Of an `OrderedDict`, which can have attributes. */
     readonly attributes?: Cells,
     /** The mutable default_factory descriptor of collections.defaultdict. */
     readonly factory?: Cells,
   ) {
     this.cells = ofInstance ?? new DictCells();
+    this.isOfInstance = ofInstance !== undefined;
   }
 
-  get isOfInstance(): boolean {
-    return this.ofInstance !== undefined;
-  }
+  /** A dictionary which has served as an object namespace can escape with aliases. */
+  isOfInstance: boolean;
 
-  private keyOf(name: string): Value {
+  keyOf(name: string): Value {
     return this.keys.get(name) ?? str(name);
   }
 
@@ -223,18 +224,46 @@ export class ClassObject {
   /** Its instances are compared and joined by their attributes, which never change. */
   isValue: boolean;
   /** The class with those it extends, in the order in which Python looks for a name. */
-  readonly order: readonly ClassObject[];
+  private readonly hierarchy = new Cells();
+  private readonly initialOrder: readonly ClassObject[];
+  private lineage(key: string, initial: readonly ClassObject[]): readonly ClassObject[] {
+    if (!this.hierarchy.size) return initial;
+    const saved = this.hierarchy.get(key);
+    return saved?.kind === "tuple" ? (saved.items as readonly ClassObject[]) : initial;
+  }
+  get order(): readonly ClassObject[] {
+    return this.lineage("order", this.initialOrder);
+  }
+  get bases(): readonly ClassObject[] {
+    return this.lineage("bases", this.initialBases);
+  }
+  /** Keep hierarchy changes in the same rollback log as ordinary class attributes. */
+  replaceBases(heap: Heap, bases: readonly ClassObject[], at: Node): void {
+    const order = this.linearize(bases, at);
+    heap.set(this.hierarchy, "bases", tuple(bases));
+    heap.set(this.hierarchy, "order", tuple(order));
+  }
+  private linearize(bases: readonly ClassObject[], at: Node | undefined) {
+    // Builtin layouts carry object explicitly. Pure Python bases normally
+    // leave it implicit. C3 must treat it as a common ancestor of both.
+    const lists = bases.map((base) => base.order);
+    if (bases.length > 1) {
+      const root = lists.map((order) => order.at(-1)!).find((last) => last.name === "object" && !last.definition);
+      if (root) for (const [i, order] of lists.entries()) if (!order.includes(root)) lists[i] = [...order, root];
+    }
+    return [this, ...merged([...lists, bases], bases, at)];
+  }
   constructor(
     readonly name: string,
-    readonly bases: readonly ClassObject[],
+    private readonly initialBases: readonly ClassObject[],
     readonly definition?: ClassDefinition,
     private readonly isLibrary = false,
     readonly qualifiedName = name,
     /** Its own class, if that is one of the program instead of `type`. */
-    readonly metaclass: ClassObject | undefined = bases.find((base) => base.metaclass)?.metaclass,
+    readonly metaclass: ClassObject | undefined = initialBases.find((base) => base.metaclass)?.metaclass,
   ) {
-    this.isValue = bases.some(({ isValue }) => isValue);
-    this.order = [this, ...merged([...bases.map(({ order }) => order), bases], bases, definition)];
+    this.isValue = initialBases.some(({ isValue }) => isValue);
+    this.initialOrder = this.linearize(initialBases, definition);
   }
 
   /** The library has less than the original, so a name that is missing here may exist there. */
@@ -278,9 +307,15 @@ function merged(
 
 export class Instance {
   readonly kind = "instance";
-  readonly cells = new DictCells();
-  /** `__dict__`, which is the attributes themselves. */
-  readonly dict = new DictObject("dict", this.cells);
+  private readonly original = new DictObject("dict", new DictCells());
+  /** Dictionary replacement must roll back with the other heap writes. */
+  namespace?: Cells;
+  get dict(): DictObject {
+    return (this.namespace?.get("__dict__") as DictObject | undefined) ?? this.original;
+  }
+  get cells(): DictCells {
+    return this.dict.cells;
+  }
   slotValues?: Cells;
   container?: ListObject | DictObject;
   iteratorValue?: IteratorObject;
@@ -497,6 +532,7 @@ export interface Builtin {
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
   readonly self?: Value;
+  readonly doc?: string;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
   readonly intrinsicType?: boolean;
@@ -514,7 +550,17 @@ export class ModuleObject {
     /** Of a module that nobody has, the first use of a name is refused. */
     readonly origin: "program" | "library" | "absent",
     readonly fileName = "unknown location",
+    /** A missing export is known to be absent in complete namespaces. */
+    readonly hasKnownExports = origin === "program",
   ) {}
+}
+
+export function extensionModule(name: string, doc: string): ModuleObject {
+  const cells = new Cells([
+    ["__name__", str(name)],
+    ["__doc__", str(doc)],
+  ]);
+  return new ModuleObject(name, cells, "library", undefined, true);
 }
 
 export interface GenericAlias {
@@ -607,6 +653,10 @@ export function byteUnit(value: number | boolean, noun: "byte" | "bytes", at: No
 
 export const bytes = (value: string): Extract<Value, { kind: "bytes" }> => ({ kind: "bytes", value });
 const EMPTY_STRING: Constant = { kind: "str", value: "" };
+export function docstring(first: Statement | undefined): Constant | undefined {
+  return first?.kind === "expression" && first.value.kind === "str" ? str(first.value.value) : undefined;
+}
+
 export const str = (value: string): Constant => (value === "" ? EMPTY_STRING : { kind: "str", value });
 
 const SCALARS: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);

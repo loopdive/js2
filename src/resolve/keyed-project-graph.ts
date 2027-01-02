@@ -20,8 +20,9 @@ export function projectGuestPaths(
 ) {
   let canonical: string | undefined;
   return (file: string, text?: string) => {
-    // Avoid a realpath and a wrapper walk for entries without path reads. Escapes need the scoped check.
-    if (text !== undefined && !/__filename|__dirname|resolve|\\u/.test(text)) return;
+    // Avoid a realpath and a wrapper walk for entries without path reads and computed names. Escapes need the scoped check.
+    if (text !== undefined && !/__filename|__dirname|resolve|[rR]equire(?!\s*\(\s*(["'])[^"']*\1\s*\))|\\u/.test(text))
+      return;
     const root = (canonical ??= resolver.canonicalize(rootDir));
     const filename = projectGuestFilename(root, file);
     if (!filename) return;
@@ -40,6 +41,8 @@ export function projectGuestPaths(
 
 /** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
 export interface KeyedProjectGraph {
+  /** Text files that the packages of the program read beside their code, for its private filesystem. */
+  readonly packageData?: Readonly<Record<string, string>>;
   /** Private names for already linked dependencies outside the project. */
   readonly dependencyFilenames?: ReadonlyMap<string, string>;
   /** Each file's source, keyed by its path from the virtual root (`./`-prefixed unless it starts with a dot). */

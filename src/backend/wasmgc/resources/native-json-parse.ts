@@ -8,7 +8,8 @@ import {
   createJsonRecordType,
   unwrapJsonMember,
 } from "../../../runtime/wasmgc/values/json-record-bodies.js";
-import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
+import { buildJsonParseBodies } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
+import { createJsonParseCursorType, JSON_CURSOR_FIELD } from "../../../runtime/wasmgc/values/json-parse-cursor.js";
 import { sourceObjectCreate } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { i32Const, i32Local, localSlotTable, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
@@ -24,11 +25,12 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { buildOrdinaryObjectNewDataEntry } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-data.js";
+import { JSON_ERROR_TEXT } from "../../../stdlib/json/parse-errors.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { StructTypeDef } from "../../../wasm/model/module-records.js";
-import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import { libraryHelper } from "./native-library-rows.js";
+import type { NativeSourceObjectDependencies, NativeSourceObjectOwnHelper } from "./native-source-objects.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
@@ -43,6 +45,7 @@ export function reserveJsonParser(
   tx: PhysicalModuleReservations,
   realmKey: string,
   deps: NativeSourceObjectDependencies,
+  reserveOwn: (helper: NativeSourceObjectOwnHelper) => FunctionReservation,
 ) {
   const key = realmKey + ":json-parse:";
   const strings = nativeBuiltinFunctionRequestDependencies(tx, deps.kernel.requests).strings.layout;
@@ -61,8 +64,7 @@ export function reserveJsonParser(
   const kept = names("kept");
   const spelled = names("spelled");
   const credit = tx.reserveGlobal(key + "name-credit", key + "name-credit", i32, true);
-  const fields: StructTypeDef["fields"] = [...shape.fields, { name: "capture", type: i32, mutable: false }];
-  const cursor = tx.reserveType(key + "cursor", { ...shape, fields });
+  const cursor = tx.reserveType(key + "cursor", shape);
   const record = tx.reserveType(key + "parse-record", createJsonRecordType());
   const f = {
     finish: fn("finish-record", [any, { kind: "ref", typeIdx: strings.nativeStrDataTypeIdx }, i32, i32], [any]),
@@ -80,11 +82,13 @@ export function reserveJsonParser(
     array: fn("array", [i32], [extern]),
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
+    refuse: fn("refuse", [any], []),
   };
   const types = [hashes, kept.type, spelled.type, cursor, record];
   // With UTF-8 storage a literal can be a string of another type.
   const findsLiterals = strings.utf8StrTypeIdx < 0;
-  return { types, hashes, kept, spelled, findsLiterals, credit, cursor, f, record };
+  const errorText = reserveOwn(libraryHelper(JSON_ERROR_TEXT));
+  return { errorText, types, hashes, kept, spelled, findsLiterals, credit, cursor, f, record };
 }
 
 export function fillJsonParser(
@@ -97,7 +101,6 @@ export function fillJsonParser(
   const { literals, layout: strings } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
   if (!arrays?.indexKey || !kernel.errorCreate)
     throw new Error("JSON.parse requires the realm's Array and SyntaxError");
-  const throwSyntaxError = realmErrorThrow("SyntaxError")(k, kernel);
   const { f } = p;
   const decimal = deps.scanner.decimal.functions;
   const bodies = buildJsonParseBodies({
@@ -106,13 +109,10 @@ export function fillJsonParser(
     strTypeIdx: strings.nativeStrTypeIdx,
     anyStrTypeIdx: strings.anyStrTypeIdx,
     boxBoolTypeIdx: values.types.boxedBoolean.typeIndex,
-    boxNumTypeIdx: values.types.boxedNumber.typeIndex,
     createObject: f.object.handle,
     defineOwnProperty: f.define.handle,
     createArray: f.array.handle,
     appendElement: f.append.handle,
-    indexedAppend: true,
-    checkSimpleEscapes: true,
     finishRecord: f.finish.handle,
     decimal: { fast: decimal.fast.handle, fromSpan: decimal.fromSpan.handle },
     flattenIdx: flatten.flatten.handle,
@@ -120,7 +120,21 @@ export function fillJsonParser(
     strParseFuncIdx: f.string.handle,
     nameFuncIdx: f.name.handle,
     boxNumber: values.functions.boxNumber.handle,
-    throwSyntaxError: (message) => [...throwSyntaxError(message), { op: "unreachable" }],
+    refuse: [call(f.refuse.handle), { op: "unreachable" }],
+  });
+  const ofCursor = (field: keyof typeof JSON_CURSOR_FIELD): NeutralInstr[] => [
+    local(0),
+    { op: "object.as", type: p.cursor.typeIndex },
+    { op: "record.get", type: p.cursor.typeIndex, field: JSON_CURSOR_FIELD[field] },
+  ];
+  tx.fillFunction(f.refuse, {
+    locals: [],
+    body: realmErrorThrow("SyntaxError")(k, kernel)([
+      ...ofCursor("data"),
+      ...ofCursor("start"),
+      ...ofCursor("end"),
+      call(p.errorText.handle),
+    ]),
   });
   for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
   const spelled = programNames(

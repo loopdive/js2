@@ -2,7 +2,7 @@
 id: 8975
 title: "Up to four queue entries share one test262 run"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

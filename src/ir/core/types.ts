@@ -2,6 +2,7 @@
 
 import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../wasm/model/instructions.js";
+import type { IrElementMemory } from "./call-effects.js";
 import type { IrFnctorShape } from "./fnctor-shapes.js";
 import type { IrFuncRef } from "./value-references.js";
 import { type TagId, tagRefinementEquals } from "./tag-refinement.js";
@@ -186,7 +187,16 @@ export interface IrClassFieldDescriptor {
   readonly type: IrType;
   /** (#10720) A vector that is not the one which the object was made with; every other field of such a type keeps that. */
   readonly isReplaced?: true;
+  /**
+   * (#10959) The object is this vector itself, and its other fields follow those of the vector. `class.new` takes the vector
+   * over, which nothing may use any longer, and no `class.set` replaces it.
+   */
+  readonly isInline?: true;
 }
+
+/** (#10959) The vector that an object with this shape is itself. */
+export const inlineFieldOf = ({ fields }: IrClassShape): IrClassFieldDescriptor | undefined =>
+  fields.find(({ isInline }) => isInline);
 
 /**
  * Descriptor for one projected callable class member. The implicit `this`
@@ -480,6 +490,12 @@ export function asVal(t: IrType): ValType | null {
 
 /** Whether a local of `type` holds a number that arithmetic takes as it is. */
 export const isNumberVal = ({ kind }: ValType): boolean => kind === "i32" || kind === "i64" || kind === "f64";
+
+const NUMBER_ELEMENTS: ReadonlySet<string | undefined> = new Set(["i8", "i16", "i32", "i64", "f32", "f64", "v128"]);
+
+/** The memory of an array's elements of this type. */
+export const elementMemory = (type: IrType): IrElementMemory =>
+  NUMBER_ELEMENTS.has(asVal(type)?.kind) ? "vector numbers" : "vector references";
 
 const dynamicTypes = new Map<TagId | undefined, IrType>();
 

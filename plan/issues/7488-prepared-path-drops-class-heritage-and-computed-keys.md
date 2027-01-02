@@ -2,7 +2,7 @@
 id: 7488
 title: "Prepared path drops an unreferenced top-level class's extends expression and computed field keys"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-26
 completed: 2026-11-26

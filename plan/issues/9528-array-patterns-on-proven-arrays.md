@@ -2,7 +2,7 @@
 id: 9528
 title: "An array pattern reads the elements of a proven array"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

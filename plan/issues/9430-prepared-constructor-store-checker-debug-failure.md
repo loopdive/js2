@@ -2,7 +2,7 @@
 id: 9430
 title: "Prepared: globalThis.Map = function () { this.size = … } crashes in TypeScript's checker (Debug Failure)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-25
 updated: 2026-12-25
 priority: medium

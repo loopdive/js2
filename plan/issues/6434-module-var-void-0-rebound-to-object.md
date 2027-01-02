@@ -2,7 +2,7 @@
 id: 6434
 title: "module `var x = void 0` later rebound to an object gets an i32 slot — the object is truncated to 0"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-12
 updated: 2026-09-13
 completed: 2026-09-13

@@ -4,7 +4,7 @@ title: "Unified dynamic-reader carrier substrate — one __dyn_member_get primit
 status: ready
 model: fable
 fable_role: spec
-sprint: current
+sprint: Backlog
 created: 2026-07-05
 updated: 2026-07-17
 priority: high

@@ -2,7 +2,7 @@
 id: 5249
 title: "Compiled Temporal polyfill traps `RuntimeError: unreachable` in HelperBase_adjustCalendarDate — largest residual family after provider wiring (123 of 838 sampled rows)"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

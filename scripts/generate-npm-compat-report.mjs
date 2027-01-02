@@ -37,12 +37,7 @@ import {
   compileSharedBenchmark,
   PREPARED_COMPILER_PATH,
 } from "../src/benchmarks/prepared-compile.ts";
-import {
-  acornDriverProgram,
-  packageDriverProgram,
-  packagePerfEntry,
-  resolvedDriverProgram,
-} from "./lib/npm-compat-driver-program.mjs";
+import { acornDriverProgram, packagePerfEntry, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
@@ -85,15 +80,12 @@ import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfo
 import { runNpmCompatCatalogHarness } from "../tests/dogfood/npm-compat-catalog-harness.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "../tests/dogfood/npm-compat-upstream-sources.mjs";
 
+import { packageNamespace } from "../tests/dogfood/workloads/workload.mjs";
+import { setupNpmCompatPackage } from "../tests/dogfood/npm-compat-setup.mjs";
 import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
 import { setupClsx } from "../tests/dogfood/setup-clsx.mjs";
 import { setupCookie } from "../tests/dogfood/setup-cookie.mjs";
-import { setupEslint } from "../tests/dogfood/setup-eslint.mjs";
-import { setupMarked } from "../tests/dogfood/setup-marked.mjs";
-import { setupPrettier } from "../tests/dogfood/setup-prettier.mjs";
-import { setupReact } from "../tests/dogfood/setup-react.mjs";
 import { CLSX_OPS } from "../tests/dogfood/clsx-ops.mjs";
-import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalog.mjs";
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
@@ -120,6 +112,7 @@ import {
 } from "./lib/npm-compat-perf.mjs";
 import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
 import { compileInOwnProcess } from "./lib/npm-compat-codegen.mjs";
+import { measurementEnvironment } from "./lib/measurement-environment.mjs";
 import { trainingSeed } from "./lib/npm-compat-training.mjs";
 import { measureNativePackage } from "./lib/npm-compat-native.mjs";
 import {
@@ -151,9 +144,11 @@ import {
   replaySampleErrors,
   sampleEvidence,
 } from "../tests/dogfood/popular/evidence.mjs";
+import { hasOwnTests, runOwnTests } from "../tests/dogfood/own-tests/run.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
+const OWN_TESTS_ISSUE = 11027;
 const PACKAGE_NAMES = [...NPM_COMPAT_ALL_PACKAGE_NAMES];
 const UPSTREAM_SUITE_RUNNERS = new Map([
   ["acorn", runAcornOfficialSuite],
@@ -368,7 +363,6 @@ function currentRevision() {
 // Prepared whole-program path (`compilePreparedBenchmark`), standalone, host-free.
 // A refusal is the lane's failed record (#3904), never a fallback compile.
 // ---------------------------------------------------------------------------
-const CLSX_PERF_OP_NAME = "op_two_strings";
 const NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL = 4;
 const GENERIC_PERF_RUNTIME_SEED = 4381;
 const SELECTED_PERF_LANES = { "standalone-static": runStandaloneLane, "standalone-dynamic": runStandaloneDynamicLane };
@@ -708,10 +702,9 @@ async function selectedPerfRecord(sampleOp, measureLane) {
 }
 
 // ---------------------------------------------------------------------------
-// Bespoke package lanes: Acorn parses its own bundle, clsx and cookie keep
-// their pinned operations. The driver's state lives inside the exported
-// function and the accumulated value is a `Number(...)` (see the generic
-// driver in tests/dogfood/npm-compat-perf-specs.mjs for why).
+// The one bespoke lane: Acorn parses its own bundle. The driver's state lives
+// inside the exported function and the accumulated value is a `Number(...)`
+// (see the generic driver in tests/dogfood/npm-compat-perf-specs.mjs for why).
 // ---------------------------------------------------------------------------
 async function perfAcorn() {
   const { entryModulePath } = setupAcorn();
@@ -752,128 +745,6 @@ async function perfAcorn() {
   );
 }
 
-async function perfClsx() {
-  const { entryModulePath } = setupClsx();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const op = CLSX_OPS.find((candidate) => candidate.name === CLSX_PERF_OP_NAME);
-  const expression = op.code.replace(/^return\s+/, "").replace(/;\s*$/, "");
-  const cjsEntryPath = entryModulePath.replace(/\/clsx\.mjs$/, "/clsx.js");
-  const { createRequire } = await import("node:module");
-  const nativeClsx = createRequire(import.meta.url)(cjsEntryPath).clsx;
-  const nodeFn = new Function("clsx", op.code);
-  const sampleOp = `${op.name}.length (driver compiled to Wasm)`;
-  const lanes = {
-    "standalone-static": () =>
-      measurePreparedLane({
-        inputMode: "compile-time-static",
-        sampleOp,
-        program: packageDriverProgram(
-          "clsx.mjs",
-          source,
-          `import { clsx } from "./clsx.mjs";
-
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    checksum += Number((${expression}).length);
-  }
-  return checksum;
-}`,
-          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 1 }],
-        ),
-        nodeOperation: () => nodeFn(nativeClsx).length,
-      }),
-    "standalone-dynamic": () =>
-      measurePreparedLane({
-        inputMode: "runtime-dynamic",
-        sampleOp: `${CLSX_PERF_OP_NAME}.length (runtime-generated arguments; driver compiled to Wasm)`,
-        program: packageDriverProgram(
-          "clsx.mjs",
-          source,
-          `import { clsx } from "./clsx.mjs";
-
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    var first = "foo-" + runtimeSeed + "-" + index;
-    checksum += Number(clsx(first, "bar").length);
-  }
-  return checksum;
-}`,
-          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
-        ),
-        runtimeArgument: 3748,
-        inputForSeed: (runtimeSeed, index) => `foo-${runtimeSeed}-${index}`,
-        nodeOperation: (runtimeSeed, index) => nativeClsx(`foo-${runtimeSeed}-${index}`, "bar").length,
-      }),
-  };
-  return selectedPerfRecord(sampleOp, (lane) => lanes[lane]());
-}
-
-async function perfCookie() {
-  const { entryModulePath } = setupCookie();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const nativeModule = await import(pathToFileURL(entryModulePath).href);
-  const header = "a=1; b=2; c=3; d=4; e=5; f=6; g=7; h=8";
-  const sampleOp = "parseCookie(8-pair header); verify a/h";
-  const lanes = {
-    "standalone-static": () =>
-      measurePreparedLane({
-        inputMode: "compile-time-static",
-        sampleOp,
-        program: packageDriverProgram(
-          "cookie.js",
-          source,
-          `import { parseCookie } from "./cookie.js";
-
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    var parsed = parseCookie(${JSON.stringify(header)});
-    checksum += parsed.a === "1" && parsed.h === "8" ? 1 : 0;
-  }
-  return checksum;
-}`,
-          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 1 }],
-        ),
-        nodeOperation: () => {
-          const parsed = nativeModule.parseCookie(header);
-          return parsed.a === "1" && parsed.h === "8" ? 1 : 0;
-        },
-      }),
-    "standalone-dynamic": () =>
-      measurePreparedLane({
-        inputMode: "runtime-dynamic",
-        sampleOp: "parseCookie(8-pair runtime-generated header); verify a/h",
-        program: packageDriverProgram(
-          "cookie.js",
-          source,
-          `import { parseCookie } from "./cookie.js";
-
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    var first = "" + (runtimeSeed + index);
-    var header = "a=" + first + "; b=2; c=3; d=4; e=5; f=6; g=7; h=8";
-    var parsed = parseCookie(header);
-    checksum += parsed.a === first && parsed.h === "8" ? 1 : 0;
-  }
-  return checksum;
-}`,
-          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
-        ),
-        runtimeArgument: 3751,
-        inputForSeed: (runtimeSeed, index) => String(runtimeSeed + index),
-        nodeOperation: (runtimeSeed, index) => {
-          const first = String(runtimeSeed + index);
-          const parsed = nativeModule.parseCookie(`a=${first}; b=2; c=3; d=4; e=5; f=6; g=7; h=8`);
-          return parsed.a === first && parsed.h === "8" ? 1 : 0;
-        },
-      }),
-  };
-  return selectedPerfRecord(sampleOp, (lane) => lanes[lane]());
-}
-
 // ---------------------------------------------------------------------------
 // Generic npm-package lanes: the generated driver is placed next to the
 // extracted package so its real dependency graph is resolved, and each lane
@@ -902,7 +773,7 @@ const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-repo
  * exhaustion / child failure.
  */
 function perfLaneInChild(name, lane) {
-  const { timeoutMs, nodeArgs } = packagePerfLimits(name);
+  const { timeoutMs, nodeArgs, env } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const dynamic = inputMode === "runtime-dynamic";
   // Allow for lowering the second module, optimizing it and building the executable.
@@ -914,6 +785,7 @@ function perfLaneInChild(name, lane) {
   const started = performance.now();
   const child = spawnSync(process.execPath, args, {
     cwd: ROOT,
+    env: { ...process.env, ...env },
     encoding: "utf-8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: budgetMs,
@@ -948,14 +820,14 @@ function perfLaneInChild(name, lane) {
   return failedLane(inputMode, "compile-error", diagnostic, extra);
 }
 
-async function perfNpmCompatPackage(name, { setupFactory } = {}) {
+async function perfNpmCompatPackage(name) {
   const spec = getNpmCompatPerfSpec(name);
 
   let entry, privateFs;
   try {
-    const setup = setupFactory();
+    const setup = setupNpmCompatPackage(name);
     privateFs = setup.privateFs ?? spec.privateFs;
-    entry = packagePerfEntry(setup, hasPopularEntry(name) ? { importPath: setup.pin.entryModule } : spec);
+    entry = packagePerfEntry(setup, spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
   }
@@ -964,7 +836,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   let nativeModule;
   let oracleFailure;
   try {
-    nativeModule = await import(entry.url);
+    nativeModule = await packageNamespace(entry, spec.parts);
   } catch (error) {
     oracleFailure = `native package import failed: ${errorText(error)}`;
   }
@@ -1150,18 +1022,19 @@ async function buildPackageEntry({
 // assembled) and is still what the promotion freshness compare comes down to.
 class MeasuredPackageList extends Array {
   push(...rows) {
-    const measuredAt = new Date().toISOString();
-    return super.push(...rows.map((row) => (row?.measuredAt ? row : { ...row, measuredAt })));
+    const measured = { measuredAt: new Date().toISOString(), environment: measurementEnvironment() };
+    return super.push(...rows.map((row) => (row?.measuredAt ? row : { ...row, ...measured })));
   }
 }
 
 const packages = new MeasuredPackageList();
 
 if (perfOnly) {
+  // (#11072) Node loads the same builds as `resolvedDriverProgram`, from the first import on.
+  process.env.NODE_ENV = "production";
   const name = [...selectedPackages][0];
   if (declarationsOnly(name)) throw new Error(name + " contains only declarations and has no runtime benchmark");
   const catalogEntry = NPM_COMPAT_CATALOG.find((entry) => entry.name === name);
-  let setupFactory;
   let perf;
   let setup;
   let entryFile;
@@ -1170,45 +1043,17 @@ if (perfOnly) {
   let issue = catalogEntry?.issue ?? null;
 
   if (name === "acorn") {
-    setupFactory = setupAcorn;
-    setup = setupFactory();
+    setup = setupAcorn();
     perf = await perfAcorn();
     issue = 1710;
     shape = "esm-direct";
-  } else if (name === "clsx") {
-    setupFactory = setupClsx;
-    setup = setupFactory();
-    perf = await perfClsx();
-    issue = 3748;
-    shape = "esm-driver-epilogue";
-  } else if (name === "cookie") {
-    setupFactory = setupCookie;
-    setup = setupFactory();
-    perf = await perfCookie();
-    issue = 3751;
-    shape = "esm-direct";
-  } else if (name === "lit") {
-    const litEntry = catalogEntry;
-    perf = await perfNpmCompatPackage("lit", { setupFactory: () => setupNpmCompatCatalogPackage("lit") });
-    version = litEntry.version;
-    entryFile = litEntry.entryModule.replace(/^package\//, "");
-    shape = litEntry.shape;
-    issue = 3977;
   } else {
-    if (name === "marked") setupFactory = setupMarked;
-    else if (name === "eslint") setupFactory = setupEslint;
-    else if (name === "prettier") setupFactory = setupPrettier;
-    else if (name === "react") setupFactory = setupReact;
-    else if (hasPopularEntry(name)) setupFactory = () => setupPopular(name);
-    else setupFactory = () => setupNpmCompatCatalogPackage(name);
-    perf = await perfNpmCompatPackage(name, {
-      setupFactory,
-    });
-    setup = setupFactory();
+    perf = await perfNpmCompatPackage(name);
+    setup = setupNpmCompatPackage(name);
     version = setup.version;
     entryFile = relative(setup.root, setup.entryModulePath).replace(/\\/g, "/");
     shape = catalogEntry?.shape ?? setup.pin.shape ?? "esm-project";
-    if (hasPopularEntry(name)) issue = 10244;
+    issue ??= { clsx: 3748, cookie: 3751, lit: 3977 }[name] ?? (hasPopularEntry(name) ? 10244 : null);
   }
 
   if (setup) {
@@ -1310,9 +1155,7 @@ if (!perfOnly && selectedPackages.has("marked")) {
           .sort()
           .map((fixture) => ({ fixture })),
       }),
-      perf: await perfNpmCompatPackage("marked", {
-        setupFactory: setupMarked,
-      }),
+      perf: await perfNpmCompatPackage("marked"),
     }),
   );
 }
@@ -1327,14 +1170,14 @@ if (!perfOnly && selectedPackages.has("clsx")) {
       issue: 3748,
       entryFile: pin.entryModule.replace(/^package\//, ""),
       shape: "esm-driver-epilogue",
-      perf: await perfClsx(),
+      perf: await perfNpmCompatPackage("clsx"),
       knownBugs: knownBugsFor("clsx"),
     });
   } else {
     console.log("[npm-compat] clsx — compile/validate/diff + complete original upstream unit suite + perf...");
     const clsxReport = await runClsx({ quiet: true });
     const clsxSuite = await runConfiguredUpstreamSuite("clsx", { quiet: true });
-    const clsxPerf = await perfClsx();
+    const clsxPerf = await perfNpmCompatPackage("clsx");
     packages.push(
       await buildPackageEntry({
         name: "clsx",
@@ -1388,14 +1231,14 @@ if (!perfOnly && selectedPackages.has("cookie")) {
       issue: 3751,
       entryFile: pin.entryModule.replace(/^package\//, ""),
       shape: "esm-direct",
-      perf: await perfCookie(),
+      perf: await perfNpmCompatPackage("cookie"),
       knownBugs: knownBugsFor("cookie"),
     });
   } else {
     console.log("[npm-compat] cookie — compile/validate/diff + complete original upstream unit suite + perf...");
     const cookieReport = await runCookie({ quiet: true });
     const cookieSuite = await runConfiguredUpstreamSuite("cookie", { quiet: true });
-    const cookiePerf = await perfCookie();
+    const cookiePerf = await perfNpmCompatPackage("cookie");
     packages.push(
       await buildPackageEntry({
         name: "cookie",
@@ -1483,9 +1326,7 @@ if (!perfOnly && selectedPackages.has("eslint")) {
       playground: buildNpmSuitePlayground(eslintSuite, {
         label: "ESLint upstream unit tests",
       }),
-      perf: await perfNpmCompatPackage("eslint", {
-        setupFactory: setupEslint,
-      }),
+      perf: await perfNpmCompatPackage("eslint"),
     }),
   );
 }
@@ -1503,9 +1344,7 @@ if (!perfOnly && selectedPackages.has("prettier")) {
       shape: "esm-project",
       report: prettierReport,
       ...upstreamSuiteEvidence(prettierSuite, "Prettier upstream unit tests", 3995),
-      perf: await perfNpmCompatPackage("prettier", {
-        setupFactory: setupPrettier,
-      }),
+      perf: await perfNpmCompatPackage("prettier"),
     }),
   );
 }
@@ -1526,9 +1365,7 @@ if (!perfOnly && selectedPackages.has("react")) {
       playground: buildNpmSuitePlayground(reactSuite, {
         label: "React upstream unit tests",
       }),
-      perf: await perfNpmCompatPackage("react", {
-        setupFactory: setupReact,
-      }),
+      perf: await perfNpmCompatPackage("react"),
     }),
   );
 }
@@ -1543,7 +1380,7 @@ if (!perfOnly && selectedPackages.has("lit")) {
       issue: 3977,
       entryFile: litEntry.entryModule.replace(/^package\//, ""),
       shape: litEntry.shape,
-      perf: await perfNpmCompatPackage("lit", { setupFactory: () => setupNpmCompatCatalogPackage("lit") }),
+      perf: await perfNpmCompatPackage("lit"),
       knownBugs: knownBugsFor("lit"),
     });
   } else {
@@ -1568,9 +1405,7 @@ if (!perfOnly && selectedPackages.has("lit")) {
         // be read as being about the same thing.
         entryIsBarrel: true,
         ...upstreamSuiteEvidence(litSuite, "Lit upstream unit tests", 3977),
-        perf: await perfNpmCompatPackage("lit", {
-          setupFactory: () => setupNpmCompatCatalogPackage("lit"),
-        }),
+        perf: await perfNpmCompatPackage("lit"),
       }),
     );
   }
@@ -1597,9 +1432,7 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
       playground: buildNpmSuitePlayground(reactDomSuite, {
         label: "React DOM upstream unit tests",
       }),
-      perf: await perfNpmCompatPackage("react-dom", {
-        setupFactory: () => setupNpmCompatCatalogPackage("react-dom"),
-      }),
+      perf: await perfNpmCompatPackage("react-dom"),
     }),
   );
 }
@@ -1618,10 +1451,19 @@ for (const name of popularNames) {
     packages.push({ ...identity, compile: { status: "declarations-only" }, validation: {}, tests, knownBugs: [] });
     continue;
   }
-  const setupFactory = () => setup;
-  const report = await createPackageEntryHarness({ name, issue: 10244, setup: setupFactory })({ quiet: true });
-  const perf = await perfNpmCompatPackage(name, { setupFactory });
-  packages.push(await buildPackageEntry({ ...identity, report, perf, tests: sampleEvidence(perf) }));
+  const report = await createPackageEntryHarness({ name, issue: 10244, setup: () => setup })({ quiet: true });
+  const perf = await perfNpmCompatPackage(name);
+  const samples = sampleEvidence(perf);
+  const own = hasOwnTests(name) ? await runOwnTests(name, { allTargets: true }).catch((error) => ({ error })) : null;
+  const evidence = own?.results?.scored > 0 ? upstreamSuiteEvidence(own, `${name}'s own tests`, OWN_TESTS_ISSUE) : null;
+  const reason = String(own?.error?.message ?? own?.summary.headline);
+  const withoutOwn = own ? { ...samples, ownTests: { status: "no-result", reason } } : samples;
+  const { kind } = evidence?.tests ?? {};
+  const targets = Object.fromEntries(
+    Object.entries(own?.targets ?? {}).map(([target, { tests: _, ...score }]) => [target, { kind, ...score }]),
+  );
+  const tests = evidence ? { ...evidence.tests, targets, packageApiWorkload: samples } : withoutOwn;
+  packages.push(await buildPackageEntry({ ...identity, report, perf, tests, playground: evidence?.playground }));
 }
 
 for (const entry of NPM_COMPAT_CATALOG) {
@@ -1705,9 +1547,7 @@ for (const entry of NPM_COMPAT_CATALOG) {
       report,
       tests,
       playground: evidence?.playground,
-      perf: await perfNpmCompatPackage(entry.name, {
-        setupFactory: () => setupNpmCompatCatalogPackage(entry.name),
-      }),
+      perf: await perfNpmCompatPackage(entry.name),
     }),
   );
 }

@@ -58,6 +58,7 @@ needed after a package is added. A link folder inside `src/` would work for name
 2. `node scripts/move-to-package.mjs src/<folder> packages/<name>` moves the tracked files with `git mv`, adds the
    link and rewrites every import that crosses the new boundary, in `src/`, the packages, the tests and the scripts.
    `'src/<folder>/<start>*'` moves only the files whose names start so, into `<folder>/` of the package.
+   Several sources before the package move together.
    It prints the modules that are not exported yet and the files that still name the old folder as text.
 3. Add to the manifests what `pnpm run check:package-imports` reports.
 4. In `scripts/compiler-boundaries.json` remove the rows of the moved folder and add the package's
@@ -70,6 +71,8 @@ needed after a package is added. A link folder inside `src/` would work for name
 
 A branch that was open during a move merges `main` and runs the same command again: it moves the files that the
 branch added to the old folder and rewrites the imports that the branch added.
+That holds, too, where git has merged the branch's changes into the moved files and their new imports still have the old
+paths.
 
 ## What follows from the layout
 

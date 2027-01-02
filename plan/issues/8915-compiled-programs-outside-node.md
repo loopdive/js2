@@ -2,7 +2,7 @@
 id: 8915
 title: "Compiled programs outside Node: what works, what is missing, and a Cloudflare Worker example"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

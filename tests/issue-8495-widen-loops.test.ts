@@ -122,7 +122,8 @@ describe("#8495 loops over Float64Arrays", () => {
   it("runs any number of iterations", async () => {
     const lengths = [0, 1, 2, 3, 4, 5];
     const loops = lengths.map((n) => over(`c[i + ${n * 6}] = a[i] * 3;`, `let i = 0; i < ${n}; i++`));
-    expect(await widened(loops.join(" "))).toBe(4);
+    // (#11009) A loop of four turns or fewer is written out.
+    expect(await widened(loops.join(" "))).toBe(2);
     const ofLength = lengths.map(
       (n) =>
         `{ const d = new Float64Array(${n}); for (let i = 0; i < d.length; i++) d[i] = 1.5; let s = ${n}; for (let i = 0; i < d.length; i++) s = s * 3 + d[i]; c[${n}] = s; }`,

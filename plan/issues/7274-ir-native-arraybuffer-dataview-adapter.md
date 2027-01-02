@@ -2,7 +2,7 @@
 id: 7274
 title: "IR: native ArrayBuffer / DataView / SharedArrayBuffer surface on standalone — adapter family over the legacy native providers"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 9680
 title: "Loops over typed arrays from outside run on plain numbers behind one test"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-31
 completed: 2026-12-31

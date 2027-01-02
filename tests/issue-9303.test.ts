@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
-import { measured } from "./helpers/landing-page.js";
+import { CONFORMANCE_SCRIPTS, conformanceScript, measured } from "./helpers/landing-page.js";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "../website", path), "utf8");
 const html = read("blog/index.html");
@@ -23,12 +23,11 @@ async function boot(files: Record<string, unknown>) {
     requests.push(path);
     return { ok: path in files, json: async () => files[path] };
   }) as never;
-  dom.window.eval(read("components/t262-view-state.js"));
+  for (const name of CONFORMANCE_SCRIPTS) dom.window.eval(conformanceScript(name));
   const { document } = dom.window;
   dom.window.eval([...document.querySelectorAll("script:not([src])")].map((node) => node.textContent).join("\n"));
   const cell = (backend: string) => document.querySelector(`[data-backend="${backend}"]`)!;
-  await vi.waitFor(() => expect(cell("linear").childNodes.length).toBeGreaterThan(0));
-  await vi.waitFor(() => expect(cell("wasmgc").childNodes.length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain("Loading…"));
   await new Promise((done) => setTimeout(done));
   return { document, cell, requests };
 }
@@ -36,22 +35,21 @@ const WASMGC = "test262-standalone-ir-report.json";
 const LINEAR = "ir/linear/test262-standalone-ir-report.json";
 
 describe("#9303 blog post", () => {
-  it("shows a figure per backend and dates the numbers by the older run", async () => {
+  it("shows linear memory with the others in a line, and dates the numbers by the older run", async () => {
     const { document, cell, requests } = await boot({
       [WASMGC]: report("standalone", 80, "2026-12-25T04:00:00Z"),
       [LINEAR]: report("linear", 60, "2026-12-24T12:00:00Z"),
     });
-    const donut = (backend: string) => cell(backend).querySelector("t262-donut")!;
-    expect(donut("wasmgc").getAttribute("pass")).toBe("80");
-    expect(donut("linear").getAttribute("pass")).toBe("60");
-    expect(donut("linear").getAttribute("ce")).toBe("10");
+    const donut = cell("linear").querySelector("t262-donut")!;
+    expect([donut.getAttribute("pass"), donut.getAttribute("ce")]).toEqual(["60", "10"]);
+    expect(document.querySelector(".other-targets")!.textContent).toBe("WasmGC 80.0%, 80 of 100 · Native not measured");
     expect(document.querySelector("#numbers-date time")!.textContent).toBe("24 December 2026");
-    expect(requests.sort()).toEqual([LINEAR, WASMGC].sort());
+    expect(requests.every((path) => path === WASMGC || path.startsWith("ir/"))).toBe(true);
   });
 
   it("says that a backend is not measured instead of showing an older lane", async () => {
     const { document, cell } = await boot({ [WASMGC]: report("standalone", 80, "2026-12-25T04:00:00Z") });
-    expect(cell("linear").textContent).toBe("Linear memory: not measured yet");
+    expect(cell("linear").textContent).toMatch(/^Not measured yetLinear memory/);
     expect(document.querySelector<HTMLElement>("#numbers-date")!.hidden).toBe(false);
   });
 

@@ -2,7 +2,7 @@
 id: 9807
 title: "Final passes skip functions that hold nothing for them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

@@ -2,7 +2,7 @@
 id: 7821
 title: "Reuse live descriptors when growing Prepared ordinary property tables"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-05
 updated: 2026-12-09
 completed: 2026-12-09

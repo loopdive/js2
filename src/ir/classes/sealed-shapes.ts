@@ -5,7 +5,8 @@
  * type every store has. It is no `$Object`, so a generic operation that meets one finds no property table to misread.
  *
  * The header is its own class, the parent of all the others: it answers "is this a sealed instance" and "what is its
- * prototype" for a receiver whose constructor is not known. (#9151) Between the two are the classes of `sealed-families.ts`.
+ * prototype" for a receiver whose constructor is not known. (#9151) Between the two are the classes of `sealed-families.ts`,
+ * (#10890) and above these `IDENTIFIED_HEADER` where an instance can be a key of a collection: WasmGC offers no address.
  */
 import { ts } from "../../ts-api.js";
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -20,7 +21,7 @@ import {
   irVal,
   irVec,
 } from "../core/types.js";
-import { ANY_INSTANCE, SEALED_HEADER, sealedReference } from "../core/sealed-header.js";
+import { ANY_INSTANCE, IDENTIFIED_HEADER, SEALED_HEADER, sealedReference } from "../core/sealed-header.js";
 import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
 import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
@@ -128,7 +129,7 @@ function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[])
   const target = type.kind === "instance" ? targetOf(type.layouts) : undefined;
   if (target) return referenceTo(target.classId, target.shape, type.nullable);
   if (type.nullable === "never") {
-    if (type.kind === "number") return { kind: "f64", type: F64 };
+    if (type.kind === "number") return NUMBER;
     if (type.kind === "int32") return { kind: "int32", type: I32 };
     if (type.kind === "boolean") return { kind: "boolean", type: BOOLEAN };
     if (type.kind === "string") return { kind: "string", type: { kind: "string" } };
@@ -153,6 +154,7 @@ export const ELEMENTS_SLOT = "elements";
 export const OTHERS_SLOT = "others";
 /** (#10720) Beside a vector of int32s: a vector with the numbers that are none, or null. */
 export const FAR_SLOT = "far";
+export const NUMBER = { kind: "f64", type: F64 } as const;
 /** An element of an array of numbers, and whatever else is a number or undefined. */
 export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undefined" } as const;
 const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;
@@ -173,20 +175,18 @@ const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => (
   slots: new Map(),
 });
 
-function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClassShape): StructShape {
+/** (#10959) The struct extends that of the vector, so it has no header above it: no general operation meets an array. */
+function growingArrayShape(classId: IrClassId, kind: ElementKind): StructShape {
   const element = ELEMENT_TYPES[kind];
   const elements = { kind: "elements", type: irVec(element), element } as const;
-  const hidden: [name: string, storage: HiddenStorage][] = [
-    [ELEMENTS_SLOT, elements],
+  const hidden: [name: string, storage: HiddenStorage, vector?: Partial<IrClassFieldDescriptor>][] = [
+    [ELEMENTS_SLOT, elements, { isInline: true }],
     [OTHERS_SLOT, OBJECT_OR_NULL],
   ];
-  const fields: IrClassFieldDescriptor[] = hidden.map(([name, { type }]) => ({ name, type }));
-  if (kind === "int32") {
-    hidden.push([FAR_SLOT, FAR_NUMBERS]);
-    fields.push({ name: FAR_SLOT, type: FAR_NUMBERS.type, isReplaced: true });
-  }
+  if (kind === "int32") hidden.push([FAR_SLOT, FAR_NUMBERS, { isReplaced: true }]);
+  const fields = hidden.map(([name, { type }, vector]): IrClassFieldDescriptor => ({ name, type, ...vector }));
   return {
-    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields], header),
+    shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields]),
     slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
   };
 }
@@ -229,7 +229,7 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
     instance: shapeOfKind("instance"),
     "instance-or-null": shapeOfKind("instance-or-null"),
   });
-  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements, header);
+  const ofVector = (elements: ElementKind) => growingArrayShape(arrayId(), elements);
   const lists = {
     growing: ofEach(ofVector),
     fixed: ofEach((elements) => fixedArrayShape(arrayId(), ELEMENT_TYPES[elements])),
@@ -248,7 +248,7 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
 
 /** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
 export function sealedShapes(
-  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
+  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies" | "areKeys">,
   places: ReadonlyMap<SealedConstructor, UnitPlace>,
   parentId: IrUnitId,
 ): SealedShapes {
@@ -272,6 +272,7 @@ export function sealedShapes(
 
   const shapes = new Map<SealedConstructor | SealedFamily, SealedShape>();
   const root: SealedShape = { shape: header, slots: new Map() };
+  const top: SealedShape = facts.areKeys ? { ...root, shape: IDENTIFIED_HEADER } : root;
   const makerOf = new Map(constructors.map((maker) => [maker.layout, maker]));
   const targetOf = (layouts: readonly SealedLayout[]): Target | undefined => {
     if (!layouts.every((layout) => makerOf.has(layout))) return undefined;
@@ -299,14 +300,17 @@ export function sealedShapes(
     fields: readonly Field[],
     family: SealedFamily | undefined,
   ): void => {
-    const parent = family ? shapes.get(family)! : root;
+    const parent = family ? shapes.get(family)! : top;
     const own = new Map(fields.map((field) => [field.name, field]));
     const slots = new Map<string, SealedSlot>();
     for (const [key, slot] of parent.slots)
       slots.set(key, { ...slot, declaredBy: slot.declaredBy ?? parent.shape, field: own.get(key) ?? slot.field });
     for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
     const descriptors = [...slots].map(([key, slot]) => ({ name: propertySlot(key), type: slot.storage.type }));
-    shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });
+    shapes.set(target, {
+      shape: shapeOf(classIds.get(target)!, name, [...top.shape.fields, ...descriptors], parent.shape),
+      slots,
+    });
   };
   for (const family of families) addShape(family, "SealedFamily", [...family.fields.values()], family.parent);
   for (const maker of constructors) addShape(maker, maker.layout.name, maker.layout.fields, familyOf([maker]));

@@ -2,7 +2,7 @@
 id: 4005
 title: "RegExp search-value refusal is a separate lever hiding inside String.prototype — one named codegen refusal across ~98 files"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-01
 updated: 2026-08-01
 priority: high

@@ -30,7 +30,7 @@ func-budget-allow:
   # 2026-10-07 (#6879 part C, prettier): the same two arms.
   - src/codegen/builtin-value-read.ts::ensureStandaloneBuiltinStaticMethodClosure
   - src/codegen/closures.ts::compileLiftedClosureBody
-sprint: current
+sprint: Backlog
 parent: 5385
 depends_on: [6686, 6707]
 related: [3988, 4398, 4401, 6708]

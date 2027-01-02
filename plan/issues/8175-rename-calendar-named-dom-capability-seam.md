@@ -9,7 +9,7 @@ horizon: s
 feasibility: easy
 task_type: refactor
 area: compiler, codegen, capabilities, dom
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 parent: 8053
 related: [8169, 3523]

@@ -216,8 +216,11 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitNull(irType: IrType, out: S): void;
   /** anyref subtype on the stack -> externref. */
   emitToExternref(out: S): void;
-  /** ref on the stack -> the same ref narrowed to `target`. */
-  emitDowncast(target: { typeIdx: number } | IrType, out: S): void;
+  /**
+   * ref on the stack -> the same ref narrowed to `target`. `proven` where the program tells that already, for a backend
+   * whose references have no types.
+   */
+  emitDowncast(target: { typeIdx: number } | IrType, out: S, proven?: true): void;
   /** externref on the stack -> a ref narrowed to `target`. */
   emitFromExternref(target: { typeIdx: number } | IrType, out: S): void;
 

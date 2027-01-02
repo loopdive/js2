@@ -12,7 +12,7 @@ task_type: infrastructure
 area: testing
 language_feature: n/a
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: s
 es_edition: n/a
 related: [8054, 8802, 8815, 8825, 8856]

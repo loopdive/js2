@@ -3,6 +3,7 @@
  * The parts of the source objects that only some programs ask for, each with types, globals and several functions of its
  * own, so that no `OwnHelper` row fits: the function it `serves` a contract with is the helper of the contract's adapter.
  */
+import type { NumberTextFunctions } from "./native-number-format.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import type {
   FunctionReservation,
@@ -14,7 +15,11 @@ import { literalKey } from "./native-builtin-function-requests.js";
 import { fillJsonParser, reserveJsonParser } from "./native-json-parse.js";
 import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import { fillSharedCharacters, reserveSharedCharacters } from "./native-shared-characters.js";
-import type { NativeSourceObjectDependencies, NativeSourceObjectFeature } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectDependencies,
+  NativeSourceObjectFeature,
+  NativeSourceObjectOwnHelper,
+} from "./native-source-objects.js";
 import { fillStatefulNumbers, reserveStatefulNumbers } from "./native-stateful-numbers.js";
 import { fillStringCase, reserveStringCase } from "./native-string-case.js";
 
@@ -25,7 +30,7 @@ interface SourceObjectPart {
   readonly types?: readonly TypeReservation[];
   readonly globals?: readonly GlobalReservation[];
   readonly serves: readonly (readonly [NativeSourceObjectFeature, FunctionReservation])[];
-  readonly fill: (numberToString: FunctionReservation | undefined) => void;
+  readonly fill: (numberTexts: NumberTextFunctions | undefined) => void;
 }
 
 export type SourceObjectParts = ReturnType<typeof reserveSourceObjectParts>;
@@ -34,9 +39,10 @@ export function reserveSourceObjectParts(
   realmKey: string,
   features: readonly OrdinaryObjectRuntimeFeature[],
   dependencies: NativeSourceObjectDependencies,
+  reserveOwn: (helper: NativeSourceObjectOwnHelper) => FunctionReservation,
 ) {
   const where = <T>(feature: NativeSourceObjectFeature, reserve: (...input: PartInput) => T): T | undefined =>
-    features.includes(feature) ? reserve(tx, realmKey, dependencies) : undefined;
+    features.includes(feature) ? reserve(tx, realmKey, dependencies, reserveOwn) : undefined;
   const json = where("js.object.json-parse", reserveJsonParser);
   const plain = where("js.object.json-plain-text", reserveJsonPlainWriter);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
@@ -57,9 +63,9 @@ export function reserveSourceObjectParts(
       types: plain.types,
       globals: Object.values(plain.globals),
       serves: [["js.object.json-plain-text", plain.functions.text]],
-      fill: (numberToString) => {
-        if (!numberToString) throw new Error("native source objects: the JSON writer requires the number formatter");
-        fillJsonPlainWriter(tx, plain, dependencies, literalKey(tx, dependencies)(TO_JSON), numberToString);
+      fill: (numberTexts) => {
+        if (!numberTexts) throw new Error("native source objects: the JSON writer requires the number formatter");
+        fillJsonPlainWriter(tx, plain, dependencies, literalKey(tx, dependencies)(TO_JSON), numberTexts.toBuffer);
       },
     },
     casing && {
@@ -85,4 +91,4 @@ export function reserveSourceObjectParts(
   ];
   return { json, plain, requested: parts.filter((part) => part !== undefined) };
 }
-type PartInput = [PhysicalModuleReservations, string, NativeSourceObjectDependencies];
+type PartInput = Parameters<typeof reserveJsonParser>;

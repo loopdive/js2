@@ -2,7 +2,7 @@
 id: 9538
 title: "Example: a watched folder feeds chained Wasm modules, with the language model outside of them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

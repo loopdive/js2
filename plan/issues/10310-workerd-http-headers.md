@@ -3,7 +3,7 @@ id: 10310
 title: "Forward Node HTTP headers through workerd and compare llhttp with native Node"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: medium

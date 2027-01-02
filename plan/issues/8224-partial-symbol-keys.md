@@ -11,7 +11,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7934, 7978, 8070]
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-builtin-functions.ts

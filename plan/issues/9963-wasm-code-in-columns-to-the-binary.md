@@ -2,7 +2,7 @@
 id: 9963
 title: "Keep Wasm code in columns from code generation to the binary"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-27
 updated: 2026-12-27
 priority: high

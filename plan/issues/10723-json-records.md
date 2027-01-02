@@ -2,7 +2,7 @@
 id: 10723
 title: "JSON.parse makes records with fixed fields"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

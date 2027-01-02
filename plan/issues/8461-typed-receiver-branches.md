@@ -3,7 +3,7 @@ id: 8461
 title: "Carry checked receiver types across profiled WasmGC branches"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

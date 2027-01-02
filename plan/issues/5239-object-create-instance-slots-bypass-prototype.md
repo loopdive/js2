@@ -2,7 +2,7 @@
 id: 5239
 title: "Member reads on an Object.create(proto)-built host object never reach the compiled prototype's accessors — module-independent, the true cause of Temporal .from() results answering undefined/[object Object]"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: l
 goal: core-semantics

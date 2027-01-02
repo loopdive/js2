@@ -2,7 +2,7 @@
 id: 2773
 title: "[EPIC][ARCH] Value-rep substrate: consistent native dispatch for reconstructed-struct field access + DCE/finalize-stable typeIdx"
 status: ready
-sprint: current
+sprint: Backlog
 model: fable
 fable_role: implement
 created: 2026-06-28

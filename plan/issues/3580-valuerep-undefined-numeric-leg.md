@@ -4,7 +4,7 @@ model: fable
 fable_role: spec
 title: "value-rep: undefined-observability numeric leg — standalone $undefined singleton (S1) + sNaN/union-collapse (S2–S4), typeof-null (carved from #2106)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-24
 updated: 2026-07-24
 priority: high

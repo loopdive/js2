@@ -2,7 +2,7 @@
 id: 5304
 title: "yield*: the TypeError rejecting a bad iterator protocol is not the %TypeError% intrinsic — v.constructor mismatch, 364 tests"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-03
 priority: high
 feasibility: medium

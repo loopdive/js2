@@ -3,7 +3,7 @@ id: 10667
 title: Reuse the final LLVM objects to collect native call weights
 status: done
 completed: 2026-12-31
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 assignee: ttraenkler/codex

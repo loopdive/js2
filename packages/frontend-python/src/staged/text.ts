@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The texts of values: `str`, `repr`, f-strings and `%`. */
+import { createdModuleRepr } from "./module-attributes.js";
 import { typeText } from "./generics.js";
 import { machineOf } from "./suspension.js";
 import { escapedCode } from "../escapes.js";
 import { refuse } from "../diagnostics.js";
-import { aligned, complexText, floatText, fixed, integerText, numericText } from "./numeric-text.js";
+import { aligned, complexText, decimalDigits, floatText, fixed, integerText, numericText } from "./numeric-text.js";
 import { FORMATS_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
@@ -81,7 +82,13 @@ function complexLater({ residual }: Evaluator, z: LaterComplex, spec: string): S
   return residual.hold("str", residual.callIn(FORMATS_MODULE, spec ? "complex_format" : "complex_repr", values));
 }
 
-export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
+const displayingSets = new WeakSet<object>();
+
+export function reprOf(run: Evaluator, value: Value, at: Node, setName?: string): Scalar {
+  if (value.kind === "module") {
+    const text = createdModuleRepr(run, value, at);
+    if (text) return text;
+  }
   if (value.kind === "instance" || value.kind === "iterator") {
     const machine = machineOf(value);
     if (machine || (value.kind === "instance" && value.type === run.object)) {
@@ -101,6 +108,18 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       str(close),
     ]);
   switch (value.kind) {
+    case "module": {
+      if (value.origin === "absent") return refuse("unknown module " + value.name, at);
+      const name = value.cells.get("__name__");
+      const file = value.cells.get("__file__");
+      const origin =
+        file?.kind === "str"
+          ? " from " + quoted(file.value)
+          : value.origin === "library" && (value.fileName === "unknown location" || value.fileName === "sys")
+            ? " (built-in)"
+            : "";
+      return str("<module " + quoted(name?.kind === "str" ? name.value : value.name) + origin + ">");
+    }
     case "generic":
     case "annotation":
       return typeText(run, value, at);
@@ -123,6 +142,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         ]),
       );
     case "wide":
+      return str(decimalDigits(value.value, run.digitLimit, at));
     case "int":
       return str(String(value.value));
     case "float":
@@ -158,6 +178,13 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         ? joined(run, [str("defaultdict("), reprOf(run, factory, at), str(", "), rendered, str(")")])
         : rendered;
     }
+    case "function": {
+      const address = run.identities.id(value, at);
+      const name = value.properties.get("__qualname__") ?? str(value.qualifiedName);
+      if (name.kind === "str" && address.kind === "int")
+        return str("<function " + name.value + " at 0x" + address.value.toString(16) + ">");
+      break;
+    }
     case "method":
       if (value.callee.kind === "function") {
         const name = value.callee.properties.get("__qualname__") ?? str(value.callee.qualifiedName);
@@ -173,9 +200,19 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "NotImplementedType":
       return str("NotImplemented");
     case "set":
-      return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
-    case "frozenset":
-      return value.cells.size ? several(elementsOf(value, at), "frozenset({", "})") : str("frozenset()");
+    case "frozenset": {
+      const name = setName ?? value.kind;
+      if (!value.cells.size) return str(name + "()");
+      if (displayingSets.has(value)) return str(name + "(...)");
+      displayingSets.add(value);
+      try {
+        return !setName && value.kind === "set"
+          ? several(elementsOf(value, at), "{", "}")
+          : several(elementsOf(value, at), name + "({", "})");
+      } finally {
+        displayingSets.delete(value);
+      }
+    }
     case "view":
       return several([new ListObject(elementsOfView(value))], `${value.name}(`, ")");
     case "slice":
@@ -195,10 +232,20 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
       if (value.kind === "instance") {
         if (value.scalarValue) return reprOf(run, value.scalarValue, at);
+        if (!value.type.isFromLibrary && !run.live) {
+          const module = value.type.cells.get("__module__");
+          const name = value.type.cells.get("__qualname__") ?? str(value.type.qualifiedName);
+          const id = run.identities.id(value, at);
+          if (module?.kind === "str" && name.kind === "str" && id.kind === "int") {
+            const prefix = module.value === "builtins" ? "" : module.value + ".";
+            return str("<" + prefix + name.value + " object at 0x" + id.value.toString(16) + ">");
+          }
+        }
         break;
       }
-      if (run.builtins.get(value.name) === value) return str("<class '" + value.name + "'>");
       const module = value.find("__module__");
+      if (run.builtins.get(value.name) === value || (module?.kind === "str" && module.value === "builtins"))
+        return str("<class '" + value.name + "'>");
       if (module?.kind === "str") return str(`<class '${module.value}.${value.name}'>`);
       if (!value.isFromLibrary) return str(`<class '__main__.${value.name}'>`);
       break;
@@ -253,7 +300,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (!spec) return textOf(run, value, at);
   if (value.kind === "instance" && value.scalarValue) value = value.scalarValue;
   if (value.kind === "wide" || value.kind === "int" || value.kind === "bool") {
-    const rendered = integerText(BigInt(value.value), spec, at);
+    const rendered = integerText(BigInt(value.value), spec, at, run.digitLimit);
     if (rendered !== undefined) return str(rendered);
   }
   if (value.kind === "later complex") return complexLater(run, value, spec);

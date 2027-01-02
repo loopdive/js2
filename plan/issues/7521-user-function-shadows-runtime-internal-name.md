@@ -2,7 +2,7 @@
 id: 7521
 title: "A user function named `__make_callback` breaks callback crossing: runtime-internal names share the user namespace"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

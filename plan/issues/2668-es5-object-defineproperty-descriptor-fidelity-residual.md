@@ -21,7 +21,7 @@ es_edition: 5
 language_feature: property-descriptors
 goal: es5
 related: [1460, 1462, 929, 3185, 3663, 4008, 4158, 4197, 4222]
-sprint: current
+sprint: 79
 horizon: l
 ---
 

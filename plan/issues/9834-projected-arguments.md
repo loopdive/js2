@@ -3,7 +3,7 @@ id: 9834
 title: "Skip unused argument vectors after dispatcher projection"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

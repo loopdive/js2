@@ -2,9 +2,23 @@
 /** Index and slice normalization shared by Python sequences and byte buffers. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { deprecate } from "./standard/warnings.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { int, type Slice, typeName, type Value } from "./values.js";
+import { int, str, type Slice, typeName, type Value } from "./values.js";
+
+type Text = Extract<Value, { kind: "str" }>;
+const indexed = new WeakMap<Text, string | readonly string[]>();
+
+/** UTF-16 indices already count Python characters unless the text contains
+ * a surrogate pair. Amortize repeated indexing over the immutable value. */
+export function lettersOf(text: Text): string | readonly string[] {
+  const prior = text.value.length >= 64 ? indexed.get(text) : undefined;
+  if (prior !== undefined) return prior;
+  const letters = /[\u{10000}-\u{10ffff}]/u.test(text.value) ? [...text.value] : text.value;
+  if (text.value.length >= 64) indexed.set(text, letters);
+  return letters;
+}
 
 /** Py_ssize_t on the 32-bit Python target. Slice endpoints are clipped separately. */
 export const MAX_SSIZE = 0x7fff_ffff;
@@ -13,22 +27,36 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 }
 
 /** What stands for an integer as an index or a bound. */
-export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
-  run.special(value, "__index__", [], at) ?? value;
+export function indexOf(run: Evaluator, value: Value, at: Node): Value {
+  if (value.kind !== "instance" && value.kind !== "class") return value;
+  // CPython reads the integer payload before consulting an overridden __index__.
+  if (value.kind === "instance" && value.scalarValue?.kind === "int") return value.scalarValue;
+  const given = run.special(value, "__index__", [], at);
+  if (!given) return value;
+  if (given.kind === "int" || given.kind === "wide" || (given.kind === "dynamic" && given.type === "int")) return given;
+  const message = "__index__ returned non-int (type " + typeName(given) + ")";
+  const payload =
+    given.kind === "bool" ? int(Number(given.value)) : given.kind === "instance" ? given.scalarValue : undefined;
+  if (payload?.kind !== "int") return raise("TypeError", message, at);
+  deprecate(
+    run,
+    message +
+      ".  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.",
+    at,
+  );
+  return payload;
+}
 
 /** operator.index, range and integer base conversion require an integer result. */
 export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {
-  const given = indexOf(run, value, at);
-  const bound = given.kind === "instance" && given.scalarValue?.kind === "int" ? given.scalarValue : given;
+  const bound = indexOf(run, value, at);
   if (bound.kind === "bool") return int(Number(bound.value));
   if (bound.kind === "int" || bound.kind === "wide" || (bound.kind === "dynamic" && bound.type === "int")) return bound;
-  if (value.kind === "instance" && value.type.find("__index__"))
-    return raise("TypeError", "__index__ returned non-int (type " + typeName(given) + ")", at);
   return raise("TypeError", error ?? "'" + typeName(value) + "' object cannot be interpreted as an integer", at);
 }
 
 /** CPython converts both C int and long to signed 32-bit values on WASI. */
-export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
+export function numericIndex(run: Evaluator, value: Value, at: Node, error?: string, what = "an index"): number {
   const x = requireIndex(run, value, at, error);
   if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
   return Number(x.value);
@@ -71,9 +99,9 @@ export function position(index: Value, length: number, what: string, at: Node): 
   }
   const wanted = Number(index.value);
   const place = wanted < 0 ? wanted + length : wanted;
-  return place >= 0 && place < length
-    ? place
-    : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
+  if (place >= 0 && place < length) return place;
+  const message = what === "byte" ? "index out of range" : what + " index out of range";
+  return raise("IndexError", message, at, [str(message)]);
 }
 
 /** slice.indices() and range slicing keep arbitrary precision and convert the step first. */

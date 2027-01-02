@@ -12,7 +12,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 8837
 related: [8977, 9115, 9151, 9313, 9412]
 assignee: "ttraenkler/claude-octane"

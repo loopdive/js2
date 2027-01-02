@@ -3,7 +3,7 @@ id: 10829
 title: "Object flow: `performance.now()` is known, as `Date.now()` is"
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

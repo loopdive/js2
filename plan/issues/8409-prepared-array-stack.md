@@ -3,7 +3,7 @@ id: 8409
 title: "Keep short array stacks dense across tail reads and mutations"
 status: wont-fix
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

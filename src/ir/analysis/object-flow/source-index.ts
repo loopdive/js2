@@ -2,6 +2,7 @@
 //
 // (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The files
 // that are indexed together count as the whole program.
+import { listUnder } from "../../../shared/contracts/list-under.js";
 import type ts from "typescript";
 import { realmCodeDeclaration } from "../../realm/realm-code.js";
 import { isHoistedVar } from "../../functions/function-hoisting.js";
@@ -21,10 +22,10 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isStoredBeforeRead } from "./first-store.js";
-import { Locals } from "./locals.js";
+import { localOf } from "./locals.js";
 import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
-import { runsInOrder, statementAtTop } from "./start-up.js";
+import { isAssignment, isDoneAtTop, runsInOrder, statementAtTop } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 import { NO_PARTS, variableParts } from "./variable-parts.js";
 
@@ -69,12 +70,6 @@ function isAmbiguous(declarations: readonly ts.Declaration[], isScript: boolean)
   );
 }
 
-const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
-};
-
 /** The parameters, `var`s and functions whose name the checker does not take for the one binding that it is. */
 export function ambiguousDeclarations(source: ts.SourceFile, isScript: boolean): ReadonlySet<ts.Declaration> {
   const declared = new Map<ts.Node, Map<string, ts.Declaration[]>>();
@@ -84,7 +79,7 @@ export function ambiguousDeclarations(source: ts.SourceFile, isScript: boolean):
     // Not its source text: a function that the compiler adds stands at the place of another (#9018).
     if (scope && name && api.isIdentifier(name)) {
       if (!declared.has(scope)) declared.set(scope, new Map());
-      push(declared.get(scope)!, name.text, node as ts.Declaration);
+      listUnder(declared.get(scope)!, name.text, node as ts.Declaration);
     }
     api.forEachChild(node, visit);
   };
@@ -121,7 +116,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
       (isApplied(node) ? applying : aliased).add(own);
     for (const write of identifierWritesOf(node)) {
       const symbol = symbolNamed(checker, write.target);
-      if (symbol) push(stores, symbol, write);
+      if (symbol) listUnder(stores, symbol, write);
       else undeclared.add(write.target.text);
     }
     if (api.isFunctionLike(node) && !api.isArrowFunction(node)) own = node;
@@ -174,6 +169,11 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   return at !== undefined && storeWhereMissing(at)?.target === variable.name;
 }
 
+/** (#10930) The first of `writes` that a start-up statement does for certain, as `x = 1;` after `var x;`. */
+export function firstAssignmentAtTop(writes: readonly IdentifierWrite[] = []): ts.Node | undefined {
+  return writes.map(({ target }) => target.parent).find((node) => isAssignment(node) && isDoneAtTop(node));
+}
+
 function indexSource(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
@@ -204,14 +204,14 @@ function indexSource(
     return hasTexts ? reason : undefined;
   };
 
-  const locals = new Locals(index.mentions, index.stores, checker);
+  const localFor = (symbol: ts.Symbol) => localOf(symbol, source, index.stores.get(symbol), checker);
   /** Whether only code that spells the name can use the variable or parameter. */
   const isPrivate = (declaration: ts.Declaration): boolean =>
     !isDynamic &&
     !index.aliased.has(declaration.parent) &&
     hiddenName(declaration as ts.NamedDeclaration) === undefined;
   const changing = [...index.stores.keys()].filter((symbol) => symbol.declarations?.every(isPrivate));
-  const parts = isAudit ? NO_PARTS : variableParts(changing.flatMap((symbol) => locals.of(symbol) ?? []));
+  const parts = isAudit ? NO_PARTS : variableParts(changing.flatMap((symbol) => localFor(symbol) ?? []));
 
   /** A `var` that code may read before its first store. */
   const startsUndefined = (declaration: ts.VariableDeclaration): boolean => {
@@ -225,7 +225,7 @@ function indexSource(
       if (!isHoistedVar(declaration, checker)) return false;
     }
     const symbol = checker.getSymbolAtLocation(declaration.name);
-    const local = symbol && locals.of(symbol);
+    const local = symbol && localFor(symbol);
     return !local || !isStoredBeforeRead(declaration, local);
   };
 

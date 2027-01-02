@@ -2,7 +2,7 @@
 id: 7019
 title: "standalone: package module initialisation traps before any test runs — axios `utils.toObjectSet([...])` derefs null (and its 12-line reduction fails codegen with `dynamic array length fill requires a pre-reserved Hole global`), hono `helper/dev` throws `Array method called on null or undefined`, stylelint utils trap `illegal cast` in `__module_init`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-16
 updated: 2026-10-18
 completed: 2026-10-18

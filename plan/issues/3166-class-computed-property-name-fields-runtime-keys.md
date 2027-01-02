@@ -3,7 +3,7 @@ id: 3166
 title: "Class fields/accessors with RUNTIME computed property names are silently dropped ([f()] = 1 → read returns 0) — ~150 cpn tests"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-12
 updated: 2026-12-25
 priority: medium

@@ -2,7 +2,7 @@
 id: 9826
 title: "js2 finds the binaryen package beside itself, not only beside the folder it is called from"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

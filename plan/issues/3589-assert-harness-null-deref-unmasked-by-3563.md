@@ -2,7 +2,7 @@
 id: 3589
 title: "latent null-deref in the compiled test262 `assert` harness, unmasked (not caused) by #3563"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-07-24
 updated: 2026-07-24
 priority: high

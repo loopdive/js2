@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: errors
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7354
 loc-budget-allow:
   # 2026-12-24: +23, the statement entries (list, tail, body) each ask the policy before they lower; the policy itself

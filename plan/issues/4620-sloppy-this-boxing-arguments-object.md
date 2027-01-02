@@ -3,7 +3,7 @@ id: 4620
 title: "ES5 standalone: sloppy-this boxing + primitive expando + arguments-object surface — function-code 10.4.3-1-* family, arguments descriptors, callee rows (~30 rows)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-16
 updated: 2026-12-25
 assignee: ttraenkler/dev-4620

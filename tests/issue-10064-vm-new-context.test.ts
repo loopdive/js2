@@ -65,6 +65,28 @@ describe("#10064 standalone vm", () => {
       }`);
     expect(run()).toBe(6);
   });
+  it("uses the context's own globals unless the sandbox supplies them", async () => {
+    const run = await build(`
+      import vm from "node:vm";
+      export function run():number {
+        const first={}, second={};
+        const proxy=vm.runInNewContext("this.Proxy = Proxy",first);
+        if (typeof proxy!=="function" || proxy===Proxy || first.Proxy!==proxy) return 1;
+        const other=vm.runInNewContext("this.Proxy = Proxy",second);
+        if (typeof other!=="function" || other===proxy || other===Proxy) return 2;
+        const supplied={Proxy};
+        if (vm.runInNewContext("this.Proxy = Proxy",supplied)!==Proxy || supplied.Proxy!==Proxy) return 3;
+        const type=vm.runInNewContext("this['type'] = Array",first);
+        if (type===Array || first.type!==type || typeof type!=="function") return 4;
+        if (vm.runInNewContext("this.Array",first)!==type || vm.runInNewContext("Array",first)!==type) return 5;
+        let reads=0, writes=0, seen;
+        const shadow={get Array(){reads++;return undefined;},set type(value){writes++;seen=value;}};
+        const assigned=vm.runInNewContext("this.type = Array",shadow);
+        if (assigned!==undefined || seen!==undefined || reads!==1 || writes!==1) return 6;
+        return 7;
+      }`);
+    expect(run()).toBe(7);
+  });
   it("counts repeated calls and stops before recycling an exhausted realm", async () => {
     const run = await build(`
       import {runInNewContext as make} from "vm";
@@ -95,7 +117,7 @@ describe("#10064 standalone vm", () => {
     "vm.runInNewContext('({})', null)",
     "vm.runInNewContext('({})', undefined)",
     "vm.runInNewContext('new Function()')",
-    "vm.isContext(3)",
+    "vm.isContext(...values)",
     "vm.runInNewContext('({})', {}, {})",
     "vm.runInNewContext('callerSecret')",
     "vm.runInNewContext('this')",
@@ -105,21 +127,20 @@ describe("#10064 standalone vm", () => {
     "vm.runInNewContext('var x = 1; x')",
     "vm.runInNewContext('x = (function(){})', {})",
     "vm.runInNewContext('globalThis = {}', {})",
+    "vm.runInNewContext('this[key] = Array', {})",
+    "vm.runInNewContext('this.copy = callerSecret', {})",
+    "vm.runInNewContext('other.copy = Array', {})",
+    "vm.runInNewContext('this.globalThis = Array', {})",
     "vm.runInNewContext('({[f()]:1})')",
     "vm.Script",
     "vm.runInNewContext",
-  ])("rejects %s before it can become a catchable missing binding", async (expression) => {
-    const result = await compile(
-      `import vm from "vm";export function run():number{try{${expression};}catch(e){return 1;}return 0;}`,
-      options,
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors[0]?.message).toContain("vm");
+  ])("knows that it cannot run %s", async (expression) => {
+    const source = `import vm from "vm";export function run():number{try{${expression};}catch(e){return 1;}return 0;}`;
+    await expect(withNodeModules({ files: { "a.ts": source } })).rejects.toThrow("vm");
   });
-  it("rejects a reservation larger than the backend table", async () => {
+  it("knows a reservation larger than the backend table", async () => {
     const calls = 'vm.runInNewContext("({})");'.repeat(FUNCTION_REALM_MASK + 1);
-    const result = await compile(`import vm from "vm";export function run():number{${calls}return 0;}`, options);
-    expect(result.success).toBe(false);
-    expect(result.errors[0]?.message).toContain("realm table");
+    const source = `import vm from "vm";export function run():number{${calls}return 0;}`;
+    await expect(withNodeModules({ files: { "a.ts": source } })).rejects.toThrow("realm table");
   });
 });

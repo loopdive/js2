@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: compiler
-sprint: current
+sprint: 79
 goal: performance
 related: [10446, 10062, 10608]
 assignee: "ttraenkler/codex-astra-static-entry"

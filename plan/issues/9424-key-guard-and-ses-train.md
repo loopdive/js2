@@ -2,7 +2,7 @@
 id: 9424
 title: "Land guardKeys, freezeBuiltIns and SES in one merge-queue entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

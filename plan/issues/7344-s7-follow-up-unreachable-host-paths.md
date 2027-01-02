@@ -2,7 +2,7 @@
 id: 7344
 title: "S7 follow-up: delete the host paths the S7 chain left unreachable"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-13
 updated: 2026-11-13
 priority: medium

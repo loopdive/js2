@@ -2,7 +2,7 @@
 id: 8931
 title: "The test262 runners of the merge queue set up only what they use"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-28
 completed: 2026-12-24

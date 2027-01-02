@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Truth, comparisons and operators between any two values. */
-import { differenceOrder } from "./set-order.js";
+import { isSetOperation, setOperation, setPayload } from "./sets.js";
 import { exactRange, rangeKey } from "./ranges.js";
-import { MAX_SSIZE } from "./indices.js";
+import { lettersOf, MAX_SSIZE } from "./indices.js";
+import { multiplySequence, repeatable } from "./repetition.js";
 import { SPECIAL } from "./special-names.js";
+import { sameObject } from "./identity.js";
 import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js";
 import { percentFormatted } from "./percent.js";
-import { binaryResult, containsByte, repeatBytes } from "./byte-methods.js";
+import { binaryResult, containsByte } from "./byte-methods.js";
 import { isBuffer, MemoryView, snapshot } from "./buffers.js";
 import { splitCalculation, splitComparison } from "./split-integers.js";
 import { asFloat, wideOperation } from "./wide-integers.js";
@@ -19,12 +21,11 @@ import { type Evaluator, isStackOverflow } from "./evaluator.js";
 import { allKeysIn, namesIn, enter, lookupName, memberName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength, iteratorOf, MAX_PASSES } from "./iteration.js";
-import { comparedLater, elementOf, isSequence, itemsOf, knownItems } from "./lists.js";
+import { comparedLater, elementOf, isSequence, knownItems } from "./lists.js";
 import { calculated, compared } from "./scalars.js";
 import {
   bool,
   DictObject,
-  NONE,
   int,
   isComplex,
   isConstant,
@@ -33,11 +34,11 @@ import {
   isScalar,
   isSet,
   isType,
-  ListObject,
   type Builtin,
   type Range,
   type Scalar,
   sliceParts,
+  str,
   tuple,
   typeName,
   type Value,
@@ -90,6 +91,12 @@ export function operated(
     typeName(right) === "bool"
   )
     if (!isConstant(left) || !isConstant(right)) return truthsCombined(run, operator, left, right, at);
+  if (isSetOperation(operator)) {
+    if (left.kind === "instance" && left.container && !left.type.find("__" + SPECIAL[operator] + "__"))
+      left = setPayload(left);
+    if (right.kind === "instance" && right.container && !right.type.find("__r" + SPECIAL[operator] + "__"))
+      right = setPayload(right);
+  }
   if (left.kind === "instance" && left.scalarValue && !left.type.find("__" + SPECIAL[operator] + "__"))
     left = left.scalarValue;
   if (right.kind === "instance" && right.scalarValue && !right.type.find("__r" + SPECIAL[operator] + "__"))
@@ -114,26 +121,14 @@ export function operated(
   if (right.kind === "wide" && left.kind === "float") right = asFloat(right.value, at);
   if ((left.kind === "wide" && right.kind === "dynamic") || (right.kind === "wide" && left.kind === "dynamic"))
     return refuse("wide integer arithmetic needs known operands", at);
+  if (operator === "*" && left.kind !== "dynamic" && right.kind !== "dynamic") {
+    if (repeatable(left)) return multiplySequence(run, left, right, at);
+    if (repeatable(right)) return multiplySequence(run, right, left, at, "reverse");
+  }
   const scalar = wideOperation(operator, left, right, at) ?? calculated(run.residual, operator, left, right, at);
   if (scalar) return scalar;
-  // `3 * "ab"` is `"ab" * 3`.
-  if (
-    operator === "*" &&
-    (left.kind === "int" || left.kind === "bool") &&
-    ["str", "tuple", "list"].includes(right.kind)
-  )
-    return operated(run, operator, right, left, at, sign);
-  if (isSet(left) && isSet(right) && (operator === "-" || operator === "&" || operator === "^")) {
-    const result = new DictObject(left.kind);
-    for (const key of left.inOrder())
-      if (right.cells.has(lookupName(run, right, key, at)) === (operator === "&")) enter(result, key, NONE, at, run);
-    if (operator === "-") differenceOrder(left, right, result);
-    if (operator === "^")
-      for (const key of right.inOrder())
-        if (!left.cells.has(lookupName(run, left, key, at))) enter(result, key, NONE, at, run);
-    return result;
-  }
-  if (operator === "|" && ((left.kind === "dict" && right.kind === "dict") || (isSet(left) && isSet(right)))) {
+  if (isSet(left) && isSet(right) && isSetOperation(operator)) return setOperation(run, left, operator, [right], at);
+  if (operator === "|" && left.kind === "dict" && right.kind === "dict") {
     const result = new DictObject(left.kind);
     for (const group of [left, right]) for (const [key, value] of group.entries()) enter(result, key, value, at, run);
     return result;
@@ -163,30 +158,29 @@ export function operated(
     run.callMethod(sum, "extend", [right], at);
     return sum;
   }
-  if (operator === "*") {
-    if (left.kind === "bytes" || left.kind === "bytearray") {
-      const custom = run.special(right, "__rmul__", [left], at);
-      if (custom && custom !== run.builtins.get("NotImplemented")) return custom;
-      return repeatBytes(run, left, right, at);
-    }
-    if (right.kind === "bytes" || right.kind === "bytearray") {
-      const custom = run.special(left, "__mul__", [right], at);
-      if (custom && custom !== run.builtins.get("NotImplemented")) return custom;
-      return repeatBytes(run, right, left, at);
-    }
-    const [sequence, times] = isSequence(left) ? [left, right] : [right, left];
-    if (isSequence(sequence) && (times.kind === "int" || times.kind === "bool")) {
-      const items = Array.from({ length: Math.max(0, Number(times.value)) }, () => itemsOf(sequence, at)).flat();
-      return sequence.kind === "tuple" ? tuple(items) : new ListObject(items);
-    }
-  }
   if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
-  const name = SPECIAL[operator];
-  return (
-    run.special(left, `__${name}__`, [right], at) ??
-    run.special(right, `__r${name}__`, [left], at) ??
-    withoutOperator(operator, sign, left, right, at)
-  );
+  const forward = "__" + SPECIAL[operator] + "__";
+  const reflected = "__r" + SPECIAL[operator] + "__";
+  const a = left.kind === "instance" ? left.type : left.kind === "class" ? left.metaclass : undefined;
+  const b = right.kind === "instance" ? right.type : right.kind === "class" ? right.metaclass : undefined;
+  const reverse = a && b && a !== b && b.order.includes(a) && b.find(reflected) !== a.find(reflected);
+  const attempt = (self: Value, slot: string, other: Value) => {
+    const value = run.special(self, slot, [other], at);
+    return value?.kind === "NotImplementedType" ? undefined : value;
+  };
+  if (reverse) {
+    const result = attempt(right, reflected, left);
+    if (result) return result;
+  }
+  const result = attempt(left, forward, right) ?? (!reverse && a !== b ? attempt(right, reflected, left) : undefined);
+  if (result) return result;
+  if ((a || b) && (a || knownOrdering(left)) && (b || knownOrdering(right)))
+    return raise(
+      "TypeError",
+      "unsupported operand type(s) for " + sign + ": '" + typeName(left) + "' and '" + typeName(right) + "'",
+      at,
+    );
+  return withoutOperator(operator, sign, left, right, at);
 }
 
 /** Python's own types whose operators are all here, but for those of two sets. */
@@ -214,19 +208,24 @@ function knownOrdering(value: Value): boolean {
   return (
     COMPLETE.has(value.kind) ||
     value.kind === "wide" ||
+    value.kind === "function" ||
+    value.kind === "iterator" ||
     (value.kind === "instance" && !value.type.isFromLibrary && !value.type.order.some((base) => base.builtin))
   );
 }
 
 function withoutOperator(operator: ArithmeticOperator, sign: string, left: Value, right: Value, at: Node): never {
   const [one, other] = [typeName(left), typeName(right)];
+  const mixedSet =
+    isSetOperation(operator) && (isSet(left) || isSet(right)) && knownOrdering(left) && knownOrdering(right);
   if (
-    !areComplete(left, right) ||
-    (left.kind !== "none" &&
-      right.kind !== "none" &&
-      !isComplex(left) &&
-      !isComplex(right) &&
-      !["+", "-", "/", "//", "**"].includes(operator))
+    !mixedSet &&
+    (!areComplete(left, right) ||
+      (left.kind !== "none" &&
+        right.kind !== "none" &&
+        !isComplex(left) &&
+        !isComplex(right) &&
+        !["+", "-", "/", "//", "**"].includes(operator)))
   )
     return refuse(`'${operator}' between ${one} and ${other} is not supported`, at);
   if (operator === "+" && ["str", "list", "tuple"].includes(one))
@@ -242,7 +241,7 @@ function scalarOperand(run: Evaluator, value: Value, method: string): Value {
 
 export function comparison(run: Evaluator, operator: ComparisonOperator, left: Value, right: Value, at: Node): Value {
   const isNegated = operator === "!=" || operator === "is not" || operator === "not in";
-  if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
+  if (operator === "is" || operator === "is not") return bool(sameObject(left, right) !== isNegated);
   if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
   if (left.kind === "slice" && right.kind === "slice")
     return comparison(run, operator, tuple(sliceParts(left)), tuple(sliceParts(right)), at);
@@ -314,6 +313,8 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
     : (trySide(left, own, right) ?? trySide(right, reflected, left));
   if (special) return special;
   if (operator !== "==" && operator !== "!=") {
+    left = setPayload(left);
+    right = setPayload(right);
     if (isSet(left) && isSet(right)) {
       const [a, b] = operator.startsWith("<") ? [left, right] : [right, left];
       return bool((operator.length === 2 || a.cells.size < b.cells.size) && allKeysIn(run, a, b, at));
@@ -602,7 +603,7 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "bytes":
       return int(value.value.length);
     case "str":
-      return int([...value.value].length);
+      return int(lettersOf(value).length);
     case "tuple":
       return int(value.items.length);
     case "list": {
@@ -631,7 +632,8 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (!own && value.kind === "instance" && value.sequenceValue) return lengthOf(run, value.sequenceValue, at);
     }
   }
-  return raise("TypeError", `object of type '${typeName(value)}' has no len()`, at);
+  const message = str(`object of type '${typeName(value)}' has no len()`);
+  return run.raiseText("TypeError", message, at, { args: [message] });
 }
 
 function rangeLength(run: Evaluator, range: Range, at: Node): Scalar {

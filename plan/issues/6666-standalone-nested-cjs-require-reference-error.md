@@ -2,7 +2,7 @@
 id: 6666
 title: "standalone: a CommonJS `require()` inside a function body is left unresolved — 'ReferenceError: require is not defined' at module init (jest, react-dom); the compiler-raised throw also renders as an opaque payload"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-28
 completed: 2026-09-28

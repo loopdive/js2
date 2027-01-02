@@ -2,7 +2,7 @@
 //
 // Give LLVM small callees across unit boundaries. Each address and all mutable
 // state remain in their original unit. A missed inline is still a normal call.
-import { type LlvmFunction, defineFunction } from "./llvm-definitions.js";
+import { type LlvmFunction, defineFunction, SYMBOLS } from "./llvm-definitions.js";
 
 /** The text one unit may take in, and what the copies of bodies with a call in them may add up to. */
 const UNIT_BYTES = 128 * 1024;
@@ -54,7 +54,7 @@ export function offerBody(
   const def = defineFunction(fn, "available_externally hidden");
   let bytes = def.length + 1;
   const extra = new Map<string, string>();
-  for (const [symbol] of fn.body.matchAll(/@[\w.$-]+/g)) {
+  for (const [symbol] of fn.body.matchAll(SYMBOLS)) {
     if (own.has(symbol) || uses.has(symbol) || output.has(symbol) || extra.has(symbol)) continue;
     const decl = declarations.get(symbol);
     if (!decl) continue;

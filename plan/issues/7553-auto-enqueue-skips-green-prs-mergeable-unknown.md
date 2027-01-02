@@ -2,7 +2,7 @@
 id: 7553
 title: "auto-enqueue skips green PRs whose `mergeable` is still UNKNOWN, sweep after sweep"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-27
 completed: 2026-11-27

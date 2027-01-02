@@ -14,7 +14,7 @@ task_type: test
 area: testing
 language_feature: node-builtins
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [10778]
 ---
 

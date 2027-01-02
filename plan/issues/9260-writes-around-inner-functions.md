@@ -12,7 +12,7 @@ task_type: performance
 area: ir
 language_feature: closures
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1058, 6992, 7014, 7354, 8489, 8490, 9223]
 assignee: "ttraenkler/typescript-compile"
 ---

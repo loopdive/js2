@@ -10,7 +10,7 @@ import type { Evaluator } from "./evaluator.js";
 import { classWith } from "./objects.js";
 import { isKnownTrue } from "./operators.js";
 import { checkArguments, takes } from "./signatures.js";
-import { bool, Cells, type ClassObject, type Descriptor, Instance, NONE, type Value } from "./values.js";
+import { bool, Cells, type ClassObject, type Descriptor, Instance, NONE, typeName, type Value } from "./values.js";
 
 /** A Python data descriptor takes precedence over the instance dictionary. */
 export function isDataDescriptor(value: Value | undefined): value is Instance {
@@ -23,12 +23,45 @@ export function changeDescriptor(
   self: Value,
   value: Value | undefined,
   at: Node,
+  attribute: string,
 ): boolean {
+  const prop = descriptorOf(found);
+  if (prop?.role === "property") {
+    const hook = found?.kind === "instance" && found.type.find(value ? "__set__" : "__delete__");
+    if (!hook || hook.kind === "builtin") {
+      writeProperty(run, prop, self, value, at, attribute);
+      return true;
+    }
+  }
   if (!isDataDescriptor(found)) return false;
   const name = value ? "__set__" : "__delete__";
   if (!run.special(found, name, value ? [self, value] : [self], at)) raise("AttributeError", name, at);
   return true;
 }
+
+function writeProperty(
+  run: Evaluator,
+  property: Value,
+  self: Value,
+  value: Value | undefined,
+  at: Node,
+  name?: string,
+): Value {
+  const prop = descriptorOf(property);
+  if (prop?.role !== "property") return raise("TypeError", "expected a property", at);
+  const fn = value ? prop.setter : prop.deleter;
+  if (!fn || fn.kind === "none") {
+    const label = name ? "property '" + name + "' of '" + typeName(self) + "' object" : "property";
+    return raise("AttributeError", label + " has no " + (value ? "setter" : "deleter"), at);
+  }
+  run.call(fn, { values: value ? [self, value] : [self], keywords: new Map() }, at);
+  return NONE;
+}
+
+const propertyChanges: Readonly<Record<string, Signature<Call>>> = {
+  __set__: takes(3, (run, [prop, obj, value], at) => writeProperty(run, prop!, obj!, value!, at)),
+  __delete__: takes(2, (run, [prop, obj], at) => writeProperty(run, prop!, obj!, undefined, at)),
+};
 
 export function descriptor(role: Descriptor["role"]): Signature<Call> {
   if (role !== "property") return takes(1, (_, values) => ({ kind: "descriptor", role, callee: values[0]! }));
@@ -73,6 +106,13 @@ export function descriptorBases(run: Evaluator): ReadonlyMap<Value, ClassObject>
       run,
       role,
       {
+        ...(role === "property" ? propertyChanges : {}),
+        __get__: takes([2, 3], (run, [descriptor, self, owner], at) => {
+          if (descriptorOf(descriptor)?.role !== role) return raise("TypeError", "expected a " + role, at);
+          const getter = findAttribute(run, descriptor!, "__get__", at);
+          if (!getter) return refuse("unbound descriptor has no getter", at);
+          return run.call(getter, { values: owner ? [self!, owner] : [self!], keywords: new Map() }, at);
+        }),
         __new__: takes(
           [1, Infinity],
           (_, [type], at) => {
@@ -131,6 +171,8 @@ export function descriptorAttribute(
       return findAttribute(run, callee, name, at);
     return undefined;
   }
+  if (name === "__set__" || name === "__delete__")
+    return { kind: "method", self: object, callee: run.builtinBases.get(run.builtins.get("property")!)!.find(name)! };
   if (name === "fget") return callee;
   if (name === "fset") return setter ?? NONE;
   if (name === "fdel") return deleter ?? NONE;

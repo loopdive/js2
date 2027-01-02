@@ -2,7 +2,7 @@
 id: 3530
 title: "Update test262 to latest + add ES2026 to the ES editions"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-21
 updated: 2026-07-21
 priority: medium

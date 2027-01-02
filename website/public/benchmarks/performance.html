@@ -12,100 +12,8 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <link href="../components/benchmark-page.css" rel="stylesheet" />
     <style>
-      /* Colours, type and spacing of the homepage (website/index.html). */
-      :root {
-        --bg: #060a14;
-        --fg: #ffffff;
-        --fg-soft: rgba(255, 255, 255, 0.68);
-        --fg-faint: rgba(255, 255, 255, 0.46);
-        --line: rgba(255, 255, 255, 0.12);
-        --mono: "JetBrains Mono", "SF Mono", SFMono-Regular, Consolas, monospace;
-        --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      }
-      *,
-      *::before,
-      *::after {
-        box-sizing: border-box;
-      }
-      html {
-        background: var(--bg);
-        color: var(--fg);
-        scroll-behavior: smooth;
-      }
-      body {
-        margin: 0;
-        font-family: var(--font);
-        overflow-x: hidden;
-      }
-      section {
-        max-width: 1400px;
-        margin: 0 auto;
-        padding: 88px 56px;
-        scroll-margin-top: 72px;
-      }
-      section + section {
-        position: relative;
-      }
-      section + section::before {
-        content: "";
-        position: absolute;
-        top: 0;
-        left: 50%;
-        width: 100vw;
-        margin-left: -50vw;
-        border-top: 1px solid var(--line);
-      }
-      section:first-of-type {
-        padding-top: 48px;
-      }
-      /* Below the navigation while the sections scroll by. */
-      benchmark-targets {
-        position: sticky;
-        top: 76px;
-        z-index: 10;
-        width: fit-content;
-        margin: 96px auto 0;
-      }
-      h1,
-      h2 {
-        margin: 0 0 20px;
-        font-weight: 700;
-        line-height: 1;
-        letter-spacing: -0.045em;
-      }
-      h1 {
-        margin-bottom: 28px;
-        font-size: clamp(38px, 5vw, 70px);
-        line-height: 0.95;
-      }
-      h2 {
-        font-size: clamp(30px, 3.4vw, 44px);
-        letter-spacing: -0.035em;
-      }
-      p {
-        max-width: 78ch;
-        margin: 0 0 14px;
-        font-size: 16px;
-        line-height: 1.65;
-        color: var(--fg-soft);
-      }
-      .lead {
-        max-width: 960px;
-        font-size: 18px;
-        line-height: 1.72;
-      }
-      .cold {
-        color: rgb(120, 180, 255);
-      }
-      .warm {
-        color: rgb(255, 150, 130);
-      }
-      p a {
-        color: inherit;
-        text-decoration-color: var(--fg-faint);
-        text-underline-offset: 3px;
-      }
       #application-results > div {
         overflow-x: auto;
         margin: 28px 0;
@@ -129,7 +37,7 @@
       #application-results td strong {
         color: #87ddc0;
       }
-      #application-results td.problem strong {
+      #application-results td.problem {
         color: #ffae91;
       }
       #application-results small {
@@ -138,42 +46,39 @@
         font-weight: 400;
         color: var(--fg-soft);
       }
-      benchmark-table {
-        margin-top: 44px;
-      }
-      @media (max-width: 860px) {
-        section {
-          padding: 64px 24px;
-        }
-        section:first-of-type {
-          padding-top: 32px;
-        }
-      }
     </style>
   </head>
   <body>
     <site-nav base="../"></site-nav>
 
-    <benchmark-targets></benchmark-targets>
+    <benchmark-engine></benchmark-engine>
 
     <section>
       <h1>Every benchmark, cold and warm.</h1>
       <p class="lead">
         Each bar compares a compiled program with the same program as JavaScript in V8, the engine of Node.js and
-        Chrome. The white line is V8. A bar half as long as that takes twice the time; beyond the line, every doubling
-        of the speed adds the same length.
+        Chrome. The two lines are V8's own first run, dashed, and its speed after many, in white. The scale counts in
+        powers of ten, so the same distance is the same factor everywhere.
       </p>
       <p class="lead">
         <strong class="cold">Cold</strong>
-        is the first run: a new process loads the program, starts it and gets the first result.
+        (blue) is the first run: a new process loads the program, starts it and gets the first result.
         <strong class="warm">Warm</strong>
-        is the speed after enough runs for V8 to optimize the program. The trend is the warm speed over time, with the
-        change since its first run.
+        (red) is the speed after enough runs for V8 to optimize the program. The figures compare each with V8 in the
+        same state. A red line inside the blue means that the later runs took longer than the first. The trend is the
+        warm speed over time, with the change since its first run.
+      </p>
+      <p class="lead">
+        <strong>Runtime</strong>
+        in the menu turns every bar on this website into times, one step after another: startup loads the program, init
+        runs its top-level code, cold is its first call, and warm is one call after many. The whole bar is the whole
+        time, and the thin bar below it is V8's. Starting Node.js or Wasmtime itself is not counted, and neither is
+        loading a native program.
       </p>
       <p class="lead">
         js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
         memory, or to a native executable. LLVM optimizes the last two. Only the programs that change a web page have a
-        linear memory build without LLVM.
+        linear memory build without LLVM. A median counts only the programs that were measured in every build shown.
       </p>
       <benchmark-table section="overview"></benchmark-table>
     </section>
@@ -204,14 +109,14 @@
         Where a trained build is shown, js2 uses profiles from parsing esbuild and Axios to guide a second compilation.
         Native builds also use LLVM profiles from those two packages. The measured self-parse stays out of training.
       </p>
-      <benchmark-table section="acorn" columns="cold warm"></benchmark-table>
+      <benchmark-table section="acorn" columns="speed"></benchmark-table>
     </section>
 
     <section id="octane">
       <h2>Octane</h2>
       <p>
         Whole programs from the suite that V8 was tuned with until 2017, unchanged. pdf.js and Gameboy are left out,
-        because they need a browser's canvas.
+        because they need a browser's canvas. Cold is one round of a program, for NavierStokes one of its first 15.
       </p>
       <benchmark-table section="octane"></benchmark-table>
     </section>
@@ -243,10 +148,9 @@
       </p>
       <benchmark-table
         section="kernels"
-        columns="cold warm"
-        no-builds
-        cold="optimizer off, for both"
-        warm="fully optimized, both"
+        columns="speed"
+        states="off on"
+        speed="V8's optimizing compilers off and on"
       ></benchmark-table>
     </section>
 
@@ -255,13 +159,13 @@
       <p>
         What one request costs on an edge server. WasmGC and Linear memory are the program compiled by js2, Interpreter
         a small module that uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside.
-        The bars compare with JavaScript in V8.
+        The bars compare with JavaScript in V8. Interpreter and Engine are only measured again when their own setup
+        changes, so their figures can be older than the line below the table says.
       </p>
       <benchmark-table
         section="wasmtime"
-        columns="cold warm size"
-        cold="fresh instance per request"
-        warm="after many calls"
+        columns="speed size"
+        speed="fresh instance per request, and after many calls"
         size=".wasm file"
       ></benchmark-table>
     </section>
@@ -289,15 +193,14 @@
       <p>
         The
         <a href="./results/runtime-eval.json">raw figures</a>
-        were measured on 28 December 2026 on a cloud machine with 4 cores, in Node.js and as native programs. The side
-        modules are built without optimizers, linear memory with QuickJS without LLVM. js2 itself is not in the size.
+        come from Node.js and from native programs. The side modules are built without optimizers, linear memory with
+        QuickJS without LLVM. js2 itself is not in the size.
       </p>
       <benchmark-table
         section="eval"
-        columns="cold warm compile size"
+        columns="speed compile size"
         compile="at run time, per text"
-        cold="first eval, without compiling"
-        warm="eval again on every call"
+        speed="first eval without compiling, then again on every call"
         size="modules or program"
       ></benchmark-table>
     </section>

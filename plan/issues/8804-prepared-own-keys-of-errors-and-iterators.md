@@ -11,7 +11,7 @@ feasibility: easy
 task_type: feature
 area: ir
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [4376, 8353, 8547, 8589, 8686, 8751, 8791]
 assignee: "ttraenkler/ownkeys2"
 ---

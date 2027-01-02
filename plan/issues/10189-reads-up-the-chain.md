@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: runtime
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [7725, 7756, 10136]
 assignee: "ttraenkler/npm-speed"
 ---

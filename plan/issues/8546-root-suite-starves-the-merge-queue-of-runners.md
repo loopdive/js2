@@ -2,7 +2,7 @@
 id: 8546
 title: "The root suite takes the runners the merge queue waits for"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

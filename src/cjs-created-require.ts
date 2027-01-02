@@ -7,18 +7,22 @@
 //     const words = require("./words.json");
 //
 // A call of it loads its module through the loaders of `cjs-module-loader.ts`, as a CommonJS file's `require` does.
-// No compiled program has `createRequire` itself: in such a file, a call of it for another place ends the program by name.
+// For a place that is not known to be the file's own the graph links nothing: `Aborts` has the `createRequire` for it.
 
 import {
   Aborts,
   applyEdits,
+  CREATE_REQUIRE,
   freshName,
   linkRequireCalls,
   replacement,
   requireFunction,
+  wrapperEdits,
+  type CommonJsLinks,
   type RequireUses,
 } from "./cjs-module-loader.js";
 import {
+  isCalled,
   memberName,
   memberUse,
   passedSpecifier,
@@ -43,7 +47,7 @@ function creatorNames(source: ts.SourceFile): { functions: ReadonlySet<string>; 
     if (ts.isNamespaceImport(namedBindings)) modules.add(namedBindings.name.text);
     else
       for (const { name, propertyName } of namedBindings.elements)
-        if ((propertyName ?? name).text === "createRequire") functions.add(name.text);
+        if ((propertyName ?? name).text === CREATE_REQUIRE) functions.add(name.text);
   }
   return { functions, modules };
 }
@@ -68,6 +72,7 @@ export class CreatedRequire implements RequireUses {
   readonly requires: RequireCall[] = [];
   /** Such a function has another use, so it can be called with any name and asked for its members. */
   passesRequire = false;
+  holdsRequire = false;
   readonly passedSpecifiers = new Set<string>();
   readonly unsupported: UnsupportedUse[] = [];
   private readonly creators: ReturnType<typeof creatorNames>;
@@ -76,14 +81,19 @@ export class CreatedRequire implements RequireUses {
     this.creators = creatorNames(source);
     this.readCreations();
     for (const creation of this.creations) if (!isPrivateConst(creation.parent)) this.readUse(creation);
-    if (this.creations.size > 0) this.readNames(source);
+    this.readNames(source);
   }
 
-  /** What `source`, an ES module, does with a `require` it creates; undefined if it creates none. */
+  /** Whether the file makes the `require` of its own place: then it has no other, as in Node. */
+  get isOwn(): boolean {
+    return this.creations.size > 0;
+  }
+
+  /** What `source`, an ES module, does with `createRequire`; undefined if that is nothing. */
   static of(source: ts.SourceFile): CreatedRequire | undefined {
-    if (!source.text.includes("createRequire")) return undefined;
+    if (!source.text.includes(CREATE_REQUIRE)) return undefined;
     const created = new CreatedRequire(source);
-    return created.creations.size > 0 ? created : undefined;
+    return created.isOwn || created.unsupported.length > 0 ? created : undefined;
   }
 
   private readCreations(): void {
@@ -98,7 +108,7 @@ export class CreatedRequire implements RequireUses {
   /** Whether `node` is Node's `createRequire`. */
   private isCreator(node: ts.Expression): boolean {
     const { functions, modules } = this.creators;
-    const isMember = ts.isPropertyAccessExpression(node) && node.name.text === "createRequire";
+    const isMember = ts.isPropertyAccessExpression(node) && node.name.text === CREATE_REQUIRE;
     const name = isMember ? node.expression : node;
     if (!ts.isIdentifier(name) || !(isMember ? modules : functions).has(name.text)) return false;
     return !nameBoundBelow(name, name.text, this.source);
@@ -112,9 +122,8 @@ export class CreatedRequire implements RequireUses {
     }
     const isName = ts.isIdentifier(node) && !isNonReferenceName(node) && !isTypePosition(node);
     if ((isName || ts.isPropertyAccessExpression(node)) && this.isCreator(node)) {
-      // Code may ask for the function itself (`createRequire ? … : …`), but not call it.
       if (!this.creations.has(node.parent as ts.Expression))
-        this.unsupported.push({ node, isCallee: true, what: "createRequire" });
+        this.unsupported.push({ node, isCallee: true, what: CREATE_REQUIRE });
       return;
     }
     if (isName) {
@@ -130,26 +139,30 @@ export class CreatedRequire implements RequireUses {
   private readUse(use: ts.Expression): void {
     const call = requireCall(use);
     const member = memberName(use.parent);
+    const ofMember = member === undefined ? undefined : memberUse(use, `require.${member}`);
     if (call) this.requires.push(call);
     // `require.main` is undefined, as in a program whose entry is an ES module.
     else if (member === "main") return;
-    else if (member !== undefined && ts.isIdentifier(use)) this.unsupported.push(memberUse(use, `require.${member}`));
-    else this.passesRequire = true;
+    // `const { resolve } = createRequire(…)` and `createRequire(…).resolve` end no program that only holds the function.
+    else if (ofMember && (ofMember.isCallee || ts.isIdentifier(use))) this.unsupported.push(ofMember);
+    else {
+      this.passesRequire = true;
+      this.holdsRequire ||= !isCalled(use);
+    }
   }
 
-  /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
-  link(linked: ReadonlyMap<string, string>): string {
+  /** The file's text with its calls linked. */
+  link(links: CommonJsLinks): string {
     const { source, requires } = this;
-    const aborts = new Aborts(source);
+    const { linked, paths } = links;
+    const aborts = new Aborts(source, links);
     const require = freshName(source, "__cjs_require");
     const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
-    const called = new Set<ts.Expression>(requires.map(({ call }) => call.expression));
-    const text = applyEdits(source.text, [
-      ...edits,
-      ...[...this.creations].filter((made) => !called.has(made)).map((made) => replacement(made, require)),
-      ...this.unsupported.map((use) => aborts.edit(use)),
-    ]);
-    const requireText = requireFunction(require, this, loaders, aborts);
+    const uses = [...edits, ...wrapperEdits(this, paths, aborts)];
+    const made = [...this.creations].map((creation) => replacement(creation, require));
+    const isLeft = ({ start, end }: (typeof made)[number]) => !uses.some((use) => use.start <= start && end <= use.end);
+    const text = applyEdits(source.text, [...uses, ...made.filter(isLeft)]);
+    const requireText = this.isOwn ? requireFunction(require, this, loaders, aborts) : "";
     const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
     // The loaders last: ES modules are evaluated in the order of their imports, and the file's own come first.
     return `${[...aborts.functions.values()].join("")}${requireText}${members}${text}\n${imports.join("")}`;

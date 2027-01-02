@@ -3,7 +3,7 @@ id: 4779
 title: "ES2015 standalone BigInt.prototype.toString rejects Symbol radix"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-12-25
 priority: high

@@ -4,7 +4,7 @@ title: "standalone: `Math.random = fn` (any `Math.<modelled method> = …` write
 status: done
 completed: 2026-10-10
 assignee: ttraenkler/senior-dev
-sprint: current
+sprint: 79
 created: 2026-10-10
 priority: high
 horizon: m

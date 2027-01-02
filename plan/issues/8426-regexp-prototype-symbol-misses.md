@@ -2,7 +2,7 @@
 id: 8426
 title: "A Symbol key that RegExp.prototype does not own"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-24
 completed: 2026-12-24

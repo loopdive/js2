@@ -11,7 +11,7 @@ task_type: performance
 area: codegen
 language_feature: regexp
 goal: standalone-mode
-sprint: current
+sprint: 79
 related: [7369, 8584, 8969]
 ---
 

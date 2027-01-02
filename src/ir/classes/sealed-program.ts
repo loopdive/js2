@@ -253,7 +253,9 @@ export function prepareSealedProgram(
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   // The realm's own console ends at an object, and the program is then compiled again with the library.
   const showsStructs = libraryBringsConsole(identity.moduleInitUnitIdBySourceFile.keys());
-  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, showsStructs);
+  const { onlyHoldsNumbers } = numberVectors;
+  const sitesOf = (view: SealedView): SealedSites =>
+    sealedSites(view, shapes, sealedHomes, bodies, showsStructs, onlyHoldsNumbers);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {
@@ -360,9 +362,10 @@ function homesOfOneRun(
   storage: SealedProgramStorage,
 ): ReadonlyMap<ts.Node, ReadonlyMap<string, FunctionValueGlobal>> {
   const homes = new Map<ts.Node, Map<string, FunctionValueGlobal>>();
-  for (const { name, scope, declarations } of names) {
+  for (const { name, scope, declarations, holdsNumber } of names) {
     const spec = { name, role: `one-run:${name}`, ordinal: scope.pos, span: declarations[0]! };
-    const home = addGlobal(unitAround(scope.parent, identity), spec, identity, storage);
+    const type = holdsNumber ? F64 : irDynamic();
+    const home = addGlobal(unitAround(scope.parent, identity), spec, identity, storage, type);
     if (!home) continue;
     homes.set(scope, (homes.get(scope) ?? new Map()).set(name, home));
     for (const declaration of declarations) storage.globalByDeclaration.set(declaration, home);

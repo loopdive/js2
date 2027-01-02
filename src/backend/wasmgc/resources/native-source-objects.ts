@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { NumberTextFunctions } from "./native-number-format.js";
 import { STRING_TOO_LONG } from "../../../shared/contracts/longest-string.js";
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
 import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
@@ -25,7 +26,7 @@ import {
   regExpStartBody,
   regExpTestBody,
 } from "./native-regexp-own-protocol.js";
-import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
+import { libraryRow, libraryTables, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { RAISED_ERROR_ROW } from "./native-raised-error-row.js";
 import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
@@ -43,7 +44,6 @@ import {
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../../shared/contracts/ascii-word-entry.js";
 import { throwTypeError } from "../../../runtime/contracts/realm-catalog-rows.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
 import { buildRawJsonDefinition } from "../../../runtime/wasmgc/values/raw-json-body.js";
 import {
@@ -174,6 +174,7 @@ import {
 } from "./native-realm-arrays.js";
 import { FLAT_TEXT_ROWS } from "./native-flat-text-rows.js";
 import { literalKey, stringLayout } from "./native-builtin-function-requests.js";
+import { JSON_ERROR_TEXT } from "../../../stdlib/json/parse-errors.js";
 import { EXACT_DECIMAL } from "../../../stdlib/number/exact-decimal.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
@@ -856,7 +857,7 @@ const ROWS = {
   ),
   "js.object.json-parse": {
     ...packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }, [{ op: "value.from_object" }]),
-    literals: Object.values(JSON_PARSE_ERRORS),
+    literals: libraryTables(JSON_ERROR_TEXT),
   },
   "js.object.json-record": packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }),
   "js.object.json-quote": textRow({ params: [EXTERNREF], results: [EXTERNREF] }, buildJsonQuoteDefinition),
@@ -1300,7 +1301,7 @@ export function reserveNativeSourceObjectResources(
       return [[feature, reserved] as const];
     }),
   );
-  const parts = reserveSourceObjectParts(tx, realmKey, features, dependencies);
+  const parts = reserveSourceObjectParts(tx, realmKey, features, dependencies, reserveOwn);
   for (const { serves } of parts.requested) for (const [feature, entry] of serves) own.set(feature, [entry]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
@@ -1366,7 +1367,7 @@ export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
   lowerLibrary: LowerLibraryFunction,
-  numberToString: FunctionReservation | undefined,
+  numberTexts: NumberTextFunctions | undefined,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1381,7 +1382,7 @@ export function fillNativeSourceObjectResources(
         realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
-  for (const { fill } of owner.parts.requested) fill(numberToString);
+  for (const { fill } of owner.parts.requested) fill(numberTexts);
   for (const [helper, token] of owner.helpers) {
     if (helper.isLibraryText && tx.fillsFromLibrary(token)) continue;
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);

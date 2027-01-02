@@ -2,7 +2,7 @@
 id: 9125
 title: "Prepared path: classes with fields define them directly and get compact records"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

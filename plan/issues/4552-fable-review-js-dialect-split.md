@@ -2,7 +2,7 @@
 id: 4552
 title: "Fable-lane architect review: the #3954 phase 2 dialect split was implemented by the Opus lane and has not been reviewed by its owning lane"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-17
 updated: 2026-08-21
 completed: 2026-08-21

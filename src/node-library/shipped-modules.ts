@@ -8,7 +8,7 @@ import { PERFORMANCE_CLASSES } from "../shared/contracts/performance-names.js";
 import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
-const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+export const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 /** Modules that need the command process even without an explicit process import. */
 export const COMMAND_PROCESS_USERS = ["child_process", "cluster", "domain", "test"] as const;
 /** Deprecated names of the parts of others, which older packages still load (#10768). */
@@ -145,7 +145,7 @@ const LACKING_CLASSES = [...WEB_STREAM_CLASSES.lacking, ...PERFORMANCE_CLASSES];
 const beyondOwn = (name: string, own: Iterable<string>): string => `${name}(?!\\s*\\.\\s*(?:${[...own].join("|")})\\b)`;
 /** A global that only Node has in full. */
 const GLOBAL_OF_NODE = new RegExp(
-  `\\b(?:Buffer|process|global|URLPattern|${LACKING_CLASSES.join("|")}|${beyondOwn("console", CONSOLE_OBJECT.identityOnly)}|${beyondOwn("performance", OWN_PERFORMANCE)})\\b`,
+  `\\b(?:Buffer|process|global|URLPattern|[nN]avigator|${LACKING_CLASSES.join("|")}|${beyondOwn("console", CONSOLE_OBJECT.identityOnly)}|${beyondOwn("performance", OWN_PERFORMANCE)})\\b`,
 );
 
 /** Whether a text of `files` may read a global that only Node has. */

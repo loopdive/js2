@@ -13,7 +13,7 @@ es_edition: multi
 language_feature: array-methods
 goal: standalone
 umbrella: 2860
-sprint: current
+sprint: Backlog
 horizon: l
 related: [3169, 2860, 3170, 2670]
 origin: "#3169 measured residual (2026-07-12 local 7-family batch vs baselines)"

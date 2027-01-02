@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import type { NumberTextFunctions } from "../resources/native-number-format.js";
 import { objectModes } from "./realm-object-modes.js";
 import { heldFamilies, type HeldFamilies } from "./native-realm-held-families.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
@@ -43,6 +44,7 @@ import { reserveNativeRealmPromises } from "../resources/native-realm-promises.j
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveRealmRegExps } from "./native-realm-regexps.js";
 import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import type { IdentifiedStructs } from "../../../runtime/wasmgc/values/key-hash-body.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -1049,7 +1051,8 @@ export function fillNativeRealmResources(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
   lowerLibrary: LowerLibraryFunction,
-  numberToString?: FunctionReservation,
+  numberTexts?: NumberTextFunctions,
+  structs?: IdentifiedStructs,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = current(tx, pack),
     k = owner.kernel;
@@ -1088,7 +1091,7 @@ export function fillNativeRealmResources(
         storage: k.storage,
         values: pack.strings.number!.values,
         equality: k.equality,
-        numberToString,
+        numberToString: numberTexts?.toString,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
@@ -1103,6 +1106,7 @@ export function fillNativeRealmResources(
     });
     const kernelOperands = nativeBuiltinFunctionOperands(tx, k.kernel);
     k.collections?.fill(kernelOperands, {
+      structs,
       objectTypeIdx: kernelOperands.objectTypeIdx,
       closureRootTypeIdx: kernelOperands.rootTypeIdx,
       ...proxyOperand(tx, k),
@@ -1125,7 +1129,7 @@ export function fillNativeRealmResources(
     k.sumPrecise?.fill();
     k.joinStack?.fill();
     k.arrayIteration?.fill();
-    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary, numberToString);
+    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary, numberTexts);
     owner.phase = "complete";
     return realmValues;
   } catch (error) {

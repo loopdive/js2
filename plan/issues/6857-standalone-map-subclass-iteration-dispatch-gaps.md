@@ -2,7 +2,7 @@
 id: 6857
 title: "standalone Map subclass residuals: for-of destructuring CE, forEach/spread on the subclass, any-typed override dispatch"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-05
 updated: 2026-10-05
 priority: medium

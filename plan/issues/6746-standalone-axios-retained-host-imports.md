@@ -2,7 +2,7 @@
 id: 6746
 title: "standalone axios: the optimized standalone-dynamic module still imports 23 host functions (node builtins, async generators, AbortController, FormData, runtime-eval)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-29
 updated: 2026-09-29
 priority: medium

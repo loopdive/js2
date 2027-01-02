@@ -2,7 +2,7 @@
 id: 4601
 title: "IR layering S3: contain the ir/integration.ts IR→codegen bridge (42 of 92 inverted import lines)"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-08-21
 priority: medium
 horizon: l

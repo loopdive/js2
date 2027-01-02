@@ -3,7 +3,7 @@ id: 7169
 title: "Native lanes: sort() after delete a[i] moves values but not the deleted-index record, losing data"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-26
 updated: 2026-12-25
 priority: medium

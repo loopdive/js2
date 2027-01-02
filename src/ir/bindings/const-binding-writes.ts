@@ -12,6 +12,7 @@
  * from-ast lowers the write through `immutableReference`
  * (`lowering/immutable-binding.ts`).
  */
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
@@ -203,21 +204,15 @@ function scopeWrites(scope: ts.Node): ScopeWrites {
   return (tablesOf(scope).writes ??= collectScopeWrites(scope));
 }
 
-function append<T>(lists: Map<string, T[]>, name: string, item: T): void {
-  const list = lists.get(name);
-  if (list) list.push(item);
-  else lists.set(name, [item]);
-}
-
 function collectScopeWrites(scope: ts.Node): ScopeWrites {
   const targets = new Map<string, ts.Identifier[]>();
   const declarations = new Map<string, VariableUse[]>();
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) append(targets, node.text, node);
+    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) listUnder(targets, node.text, node);
     if (ts.isVariableDeclaration(node)) {
       const written = new Set(varDeclaratorWrittenNames(node).map((id) => id.text));
       for (const name of new Set(collectPatternBindingNames(node.name)))
-        append(declarations, name, { declaration: node, writes: written.has(name) });
+        listUnder(declarations, name, { declaration: node, writes: written.has(name) });
     }
     forEachChild(node, visit);
   };

@@ -13,7 +13,7 @@ task_type: feature
 area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [9626, 10762]
 loc-budget-allow:
   - src/node-library/generated/node-files.ts

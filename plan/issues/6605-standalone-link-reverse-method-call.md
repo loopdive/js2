@@ -2,7 +2,7 @@
 id: 6605
 title: "standalone link: a PROVIDER calling a method on a CONSUMER-owned receiver throws TypeError"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

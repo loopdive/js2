@@ -2,7 +2,7 @@
 id: 6840
 title: "standalone: a node:fs readFileSync/writeFileSync call inside a dependency (node_modules) refuses the whole compile — throw at the call site instead (jest)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-05
 completed: 2026-10-05

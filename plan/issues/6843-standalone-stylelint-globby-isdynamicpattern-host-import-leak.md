@@ -2,7 +2,7 @@
 id: 6843
 title: "standalone: stylelint's `import { isDynamicPattern } from 'globby'` leaks as host import env.isDynamicPattern"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-10-16
 completed: 2026-10-16

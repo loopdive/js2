@@ -3,7 +3,7 @@ id: 6861
 title: "standalone: a function constructor that calls its own prototype method (`function Hash() { this.clear(); }`) throws when its only `new` sites are object-literal values"
 status: done
 completed: 2026-10-05
-sprint: current
+sprint: 79
 created: 2026-10-05
 priority: high
 horizon: s

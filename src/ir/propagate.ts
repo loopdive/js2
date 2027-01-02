@@ -244,7 +244,7 @@ export function irFnctorInputStringAtom(): LatticeAtom {
 }
 
 const UNKNOWN: LatticeType = { kind: "unknown" };
-const F64: LatticeType = { kind: "f64" };
+const F64: LatticeAtom = { kind: "f64" };
 const I32: LatticeType = { kind: "i32" };
 const U32: LatticeType = { kind: "u32" };
 const BOOL: LatticeType = { kind: "bool" };
@@ -1044,8 +1044,10 @@ function f64Compatible(t: LatticeType): boolean {
   // distinct so Stage 3's emitter can pick the narrowed-i32 path
   // when both operands stay narrow. `unknown` stays compatible so
   // unresolved-but-not-yet-widened values propagate through fixpoint.
-  return t.kind === "f64" || t.kind === "i32" || t.kind === "u32" || t.kind === "unknown";
+  return isNumeric(t) || t.kind === "unknown";
 }
+
+const isNumeric = ({ kind }: LatticeType): boolean => kind === "f64" || kind === "i32" || kind === "u32";
 
 function boolCompatible(t: LatticeType): boolean {
   return t.kind === "bool" || t.kind === "unknown";
@@ -1077,14 +1079,8 @@ function join(a: LatticeType, b: LatticeType): LatticeType {
   //     both), so widening preserves every fact a downstream consumer
   //     could care about.
   //
-  // Same-kind atom join (i32 ⊔ i32, u32 ⊔ u32) collapses normally via
-  // the atomsEqual fast path below.
-  if (isAtomLattice(a) && isAtomLattice(b)) {
-    const aNumeric = a.kind === "f64" || a.kind === "i32" || a.kind === "u32";
-    const bNumeric = b.kind === "f64" || b.kind === "i32" || b.kind === "u32";
-    if (aNumeric && bNumeric && a.kind !== b.kind) return F64;
-  }
-
+  // `makeUnion` does that (`collapseNumericAtoms`).
+  //
   // Atom ⊔ Atom: same kind collapses; different kinds form a union.
   if (isAtomLattice(a) && isAtomLattice(b)) {
     if (atomsEqual(a, b)) return a;
@@ -1156,24 +1152,8 @@ function atomsEqual(a: LatticeAtom, b: LatticeAtom): boolean {
  * (the common case for non-numeric unions like `{string, bool}`).
  */
 function collapseNumericAtoms(members: readonly LatticeAtom[]): readonly LatticeAtom[] {
-  const distinctNumericKinds = new Set<string>();
-  for (const m of members) {
-    if (m.kind === "f64" || m.kind === "i32" || m.kind === "u32") distinctNumericKinds.add(m.kind);
-  }
-  if (distinctNumericKinds.size <= 1) return members;
-  const out: LatticeAtom[] = [];
-  let f64Added = false;
-  for (const m of members) {
-    if (m.kind === "f64" || m.kind === "i32" || m.kind === "u32") {
-      if (!f64Added) {
-        out.push({ kind: "f64" });
-        f64Added = true;
-      }
-      continue;
-    }
-    out.push(m);
-  }
-  return out;
+  const kinds = new Set(members.filter(isNumeric).map(({ kind }) => kind));
+  return kinds.size > 1 ? members.map((member) => (isNumeric(member) ? F64 : member)) : members;
 }
 
 /** Build a canonical union from a list of atoms (dedupe + sort). */
@@ -1190,9 +1170,6 @@ function makeUnion(members: readonly LatticeAtom[]): LatticeType {
 }
 
 function extendUnion(members: readonly LatticeAtom[], atom: LatticeAtom): LatticeType {
-  if (members.some((m) => atomsEqual(m, atom))) {
-    return makeUnion(members);
-  }
   return makeUnion([...members, atom]);
 }
 

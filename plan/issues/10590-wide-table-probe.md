@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: performance
 area: compiler
-sprint: current
+sprint: 79
 goal: performance
 related: [9496, 9683, 10353]
 assignee: "ttraenkler/codex-astra-wide-table"

@@ -2,7 +2,7 @@
 id: 7371
 title: "`b === 1n` with `b: number | bigint` folds to `false`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8040, 7933, 8039, 7560, 7557, 7354]
 loc-budget-allow:
   # 2026-12-16 (#8071): the two hidden resolving-function rows (`promiseRows`, in `proxyRows`' shape) and the

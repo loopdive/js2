@@ -13,7 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
-import type { IrCallEffects } from "./call-effects.js";
+import type { IrCallEffects, IrElementMemory } from "./call-effects.js";
 import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
@@ -812,10 +812,8 @@ export interface IrInstrClosureNew extends IrInstrBase {
 }
 
 /**
- * Read a capture field from the implicit `__self` closure struct. Only
- * valid inside a lifted closure body whose IrFunction carries
- * `closureSubtype` metadata. `index` is the 0-based capture position
- * (post-funcref).
+ * Read a capture field from a closure struct. `index` is the 0-based
+ * capture position (post-funcref).
  *
  * Lowering emits:
  *   <self>
@@ -824,14 +822,15 @@ export interface IrInstrClosureNew extends IrInstrBase {
  */
 export interface IrInstrClosureCap extends IrInstrBase {
   readonly kind: "closure.cap";
-  /** SSA value of the closure-typed __self param (the lifted func's param 0). */
+  /** SSA value of the closure-typed __self param (the lifted func's param 0), or a closure of `environment`. */
   readonly self: IrValueId;
   readonly index: number;
+  /** (#10920) The layout of `self` if that is the environment of an outer function. */
+  readonly environment?: Pick<NonNullable<IrFunction["closureSubtype"]>, "signature" | "captureFieldTypes">;
 }
 
 /**
- * Invoke a compiler-owned closure or a boundary callable. `args` must match
- * the callee signature's params arity and types.
+ * Invoke a compiler-owned closure or a boundary callable. The `args` are those of its signature.
  *
  * Lowering emits:
  *   <emit/unpack callee>   ;; pushes canonical-root self
@@ -845,13 +844,14 @@ export interface IrInstrClosureCap extends IrInstrBase {
  * canonical wrapper root. The typed funcref cast performs the exact signature
  * check; `call_ref` receives that field-0 funcref, never the wrapper itself.
  *
- * Result type: `signature.returnType`, or null for a void call in statement
- * position.
+ * Result type: `signature.returnType`, or null for a void call in a statement.
  */
 export interface IrInstrClosureCall extends IrInstrBase {
   readonly kind: "closure.call";
   readonly callee: IrValueId;
   readonly args: readonly IrValueId[];
+  /** (#10847) The code that it runs whenever it runs. The program lacks it where the source of the closure was refused. */
+  readonly only?: IrFuncRef;
 }
 
 /**
@@ -927,20 +927,20 @@ export interface IrInstrClassNew extends IrInstrBase {
 }
 
 /**
- * Read a named field from a class instance. `value` must be `IrType.class`
- * with a shape containing `fieldName`. Lowering emits:
+ * Read a named field from a class instance. `value` must be `IrType.class` with a shape containing `fieldName`.
+ * Lowering emits:
  *   <emit value>
  *   struct.get $<className> <wasmFieldIdx>
  *
  * The wasm field index accounts for the legacy `__tag` prefix at field 0
- * — see `IrLowerResolver.resolveClass`.
- *
- * Result type: the field's IrType (also placed in `resultType`).
+ * — see `IrLowerResolver.resolveClass`. The result has the field's IrType.
  */
 export interface IrInstrClassGet extends IrInstrBase {
   readonly kind: "class.get";
   readonly value: IrValueId;
   readonly fieldName: string;
+  /** (#10899) Nothing writes the field once the instance is there (`passes/steady-fields.ts`). */
+  readonly isSteady?: true;
 }
 
 /**
@@ -1155,18 +1155,15 @@ export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
  */
 export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";
+  readonly memory: IrElementMemory;
   readonly vec: IrValueId;
   readonly index: IrValueId;
 }
 
-/**
- * Mutate one already-allocated dense-vector element. The index is i32 and the
- * value must match the vector element type. Bounds/growth policy stays
- * explicit in surrounding IR; this terminal instruction performs one planned
- * store.
- */
+/** Mutate one already-allocated dense-vector element. The index is i32, and the value has the type of the elements. */
 export interface IrInstrVecSet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.set";
+  readonly memory: IrElementMemory;
   readonly vec: IrValueId;
   readonly index: IrValueId;
   readonly newValue: IrValueId;

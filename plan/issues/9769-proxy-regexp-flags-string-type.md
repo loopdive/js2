@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: regexp
 goal: spec-completeness
-sprint: current
+sprint: 79
 related: [9738, 8635]
 ---
 

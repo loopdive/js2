@@ -2,7 +2,7 @@
 id: 7609
 title: "Prepared IR path: the global object as a value (`this` at script level and in a sloppy function called without a receiver)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-27
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 8831
 title: "Prepared IR path: `new E()` where a local `var E = function () {}` is never written again"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 completed: 2026-12-23

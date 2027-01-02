@@ -2,7 +2,7 @@
 id: 4296
 title: "codegen: reuse saved optional-call receivers for dynamic property chains"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-09
 priority: high

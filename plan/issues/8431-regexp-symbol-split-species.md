@@ -2,7 +2,7 @@
 id: 8431
 title: "RegExp.prototype[Symbol.split] over a custom species, a changed RegExp and any object, on the Prepared path"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

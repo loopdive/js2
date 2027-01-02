@@ -2,7 +2,7 @@
 id: 4183
 title: "`$AnyValue === nativeString` answers FALSE inline but TRUE through a local — `(a + b) === \"12\"` disagrees with `const g = a + b; g === \"12\"`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-06
 updated: 2026-08-06
 priority: high

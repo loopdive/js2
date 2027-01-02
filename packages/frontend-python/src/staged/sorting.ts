@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `sorted`, `list.sort` and `key=`. */
 import { refuse } from "../diagnostics.js";
-import type { Node } from "../syntax.js";
+import type { Expression, Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { commonType, elementOf, knownItems, madeLater, readExpression, type Sequence } from "./lists.js";
@@ -38,37 +38,88 @@ function sortedItems(
 export const hasKeyFunction = (keywords: Arguments["keywords"]): boolean =>
   (keywords.get("key") ?? NONE).kind !== "none";
 
-/** Whether only the run knows the order of `sequence`. */
-function hasLaterOrder(sequence: Sequence, keywords: Arguments["keywords"], at: Node): boolean {
-  const items = knownItems(sequence);
-  const hasKey = hasKeyFunction(keywords);
-  if (items) return !hasKey && commonType(items) !== undefined && items.some(({ kind }) => kind === "dynamic");
-  return hasKey ? refuse("a key for items known only at run time is not supported", at) : true;
+/** Only move self-contained unary expressions into the typed sorting loop.
+ * Calling the key on a sample value would run user code early or more than once. */
+function closedKey(expr: Expression, parameter: string): boolean {
+  switch (expr.kind) {
+    case "name":
+      return expr.name === parameter;
+    case "int":
+    case "float":
+    case "bool":
+    case "str":
+      return true;
+    case "negate":
+    case "plus":
+    case "not":
+      return closedKey(expr.operand, parameter);
+    case "arithmetic":
+      return closedKey(expr.left, parameter) && closedKey(expr.right, parameter);
+    case "comparison":
+      return expr.operands.every((x) => closedKey(x, parameter));
+    default:
+      return false;
+  }
 }
 
-function reverseLater({ residual }: Evaluator, keywords: Arguments["keywords"], at: Node) {
-  const isReversed = keywords.get("reverse") ?? bool(false);
-  if (!isScalar(isReversed)) return refuse(`'reverse' as a ${typeName(isReversed)} is not supported`, at);
-  return [{ name: "reverse", value: residual.of(isReversed) }];
+export function keyExpression(run: Evaluator, key: Value, sequence: Sequence, at: Node): Expression | undefined {
+  const { residual } = run;
+  const unary = (name: string, body: Expression) =>
+    residual.make({
+      kind: "lambda",
+      parameters: [{ name, position: at.position, annotation: undefined, standard: undefined }],
+      body,
+    });
+  if (key.kind === "function" && !key.isAsync && key.parameters.length === 1 && key.body.length === 1) {
+    const p = key.parameters[0]!;
+    const ret = key.body[0]!;
+    if (!p.rest && p.only !== "keyword" && ret.kind === "return" && ret.value && closedKey(ret.value, p.name))
+      return unary(p.name, ret.value);
+  }
+  if (key.kind !== "builtin" || run.builtins.get(key.name) !== key) return;
+  const type = elementOf(sequence);
+  if ((key.name === "abs" && (type === "int" || type === "float")) || (key.name === "len" && type === "str"))
+    return unary("item", residual.call(key.name, [residual.name("item")]));
+}
+
+/** Return the keywords for a residual sort, or leave a known order to the evaluator. */
+function laterKeywords(run: Evaluator, sequence: Sequence, keywords: Arguments["keywords"], at: Node) {
+  const items = knownItems(sequence);
+  if (items && (!items.some(({ kind }) => kind === "dynamic") || commonType(items) === undefined)) return;
+  const key = keywords.get("key") ?? NONE;
+  const args = [];
+  if (key.kind !== "none") {
+    const value = keyExpression(run, key, sequence, at);
+    if (!value) {
+      if (items) return;
+      return refuse("a key for items known only at run time is not supported", at);
+    }
+    args.push({ name: "key", value });
+  }
+  const reverse = keywords.get("reverse") ?? bool(false);
+  if (!isScalar(reverse)) return refuse(`'reverse' as a ${typeName(reverse)} is not supported`, at);
+  args.push({ name: "reverse", value: run.residual.of(reverse) });
+  return args;
 }
 
 /** A new list with the items of `sequence` in their order. */
 export function sorted(run: Evaluator, sequence: Sequence, keywords: Arguments["keywords"], at: Node): ListObject {
-  if (!hasLaterOrder(sequence, keywords, at))
-    return new ListObject(sortedItems(run, knownItems(sequence)!, keywords, at));
+  const later = laterKeywords(run, sequence, keywords, at);
+  if (!later) return new ListObject(sortedItems(run, knownItems(sequence)!, keywords, at));
   const { residual } = run;
   const args = [readExpression(run, sequence, at)];
   const callee = residual.name("sorted");
-  const call = residual.make({ kind: "call", callee, args, keywords: reverseLater(run, keywords, at) });
+  const call = residual.make({ kind: "call", callee, args, keywords: later });
   return new ListObject(residual.holdList(elementOf(sequence)!, call));
 }
 
 /** The order changes in `list` itself, which a loop can go over. */
 export function sort(run: Evaluator, list: ListObject, keywords: Arguments["keywords"], at: Node): Value {
-  if (hasLaterOrder(list, keywords, at)) {
+  const later = laterKeywords(run, list, keywords, at);
+  if (later) {
     const { residual } = run;
     const object = residual.of(madeLater(run, list, at));
-    const call = residual.callMethod(object, "sort", [], reverseLater(run, keywords, at));
+    const call = residual.callMethod(object, "sort", [], later);
     residual.emit({ kind: "expression", value: call });
   } else {
     const before = [...list.known!];

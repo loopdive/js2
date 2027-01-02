@@ -2,7 +2,7 @@
 id: 7374
 title: "`g()?.toFixed()`, `c.a?.toFixed()` and `b?.toString()` on `boolean | undefined` return `undefined` for a defined receiver"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

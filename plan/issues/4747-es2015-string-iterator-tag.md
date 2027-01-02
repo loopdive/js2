@@ -2,7 +2,7 @@
 id: 4747
 title: "ES2015 StringIteratorPrototype Symbol.toStringTag"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-26
 updated: 2026-08-26
 completed: 2026-08-26

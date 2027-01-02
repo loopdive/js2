@@ -2,7 +2,7 @@
 id: 7541
 title: "An embedder that binds with `setExports` gets an uncaught TypeError when an IR timer callback fires"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-26
 updated: 2026-11-26
 priority: medium

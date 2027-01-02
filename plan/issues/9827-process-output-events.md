@@ -11,7 +11,7 @@ reasoning_effort: low
 task_type: bugfix
 area: ir
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9468, 9816, 7013]
 # 2026-12-26: generated from Node's own files, one line for each; it has 2064 lines on main already and gains none here.
 loc-budget-allow:
@@ -45,4 +45,4 @@ jest's prompt passes 4 of 4. A program that only asks `isTTY` has 0.51 MB.
 
 ## Left open
 
-These outputs still write nothing: `write`, `getColorDepth` and `hasColors` throw and say so.
+These outputs still write nothing: `write` throws and says so. #11053 took `getColorDepth` and `hasColors` away.

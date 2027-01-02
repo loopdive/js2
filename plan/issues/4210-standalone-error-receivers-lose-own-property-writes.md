@@ -4,7 +4,7 @@ title: "standalone: Error receivers lose ALL own-property writes — the last re
 status: done
 completed: 2026-12-25
 updated: 2026-12-25
-sprint: current
+sprint: 79
 priority: medium
 horizon: m
 feasibility: medium

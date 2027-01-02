@@ -4,7 +4,7 @@ title: "A declared-but-never-initialised class field (`m!: T`) holds a null ref,
 status: done
 completed: 2026-09-04
 assignee: ttraenkler/opus-5312
-sprint: current
+sprint: 79
 created: 2026-09-04
 updated: 2026-09-04
 priority: medium

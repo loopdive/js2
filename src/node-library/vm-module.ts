@@ -12,12 +12,13 @@ import { ModuleNames, takenMember } from "./module-names.js";
 import { importsVm } from "./shipped-modules.js";
 import { SCRIPTS_VM, VM_FILE } from "../shared/contracts/node-library-files.js";
 import { vmSource, type VmUses } from "./vm-context.js";
-import { execution } from "./vm-script.js";
+import { contextExecution, execution } from "./vm-script.js";
 import { moduleUsesOf } from "./outline.js";
 import { elementMember, namedElements, wholeNames } from "./module-statements.js";
 
 const VM_METHODS: ReadonlySet<string> = new Set(["runInNewContext", "isContext", "createContext", "runInContext"]);
 
+const NO_CONTEXT = "vm without a matching context creation";
 type Unsupported = { what: string; at: ts.Node };
 
 type Methods = Map<string, string>;
@@ -63,10 +64,6 @@ function isCreationToken(node: ts.Node): boolean {
   );
 }
 
-function contextCheck(arg: ts.Expression): boolean {
-  return sandboxArgument(arg) || ts.isElementAccessExpression(arg) || ts.isPropertyAccessExpression(arg);
-}
-
 function supportedOptions(arg: ts.Expression): boolean {
   return (
     ts.isObjectLiteralExpression(arg) &&
@@ -80,13 +77,14 @@ function supportedOptions(arg: ts.Expression): boolean {
 
 function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<ts.Node>): Unsupported | undefined {
   const [arg, sandbox, options] = call.arguments;
-  if (name === "isContext" && arg && contextCheck(arg) && call.arguments.length === 1) {
+  if (name === "isContext" || name === "createContext") {
+    if (call.arguments.length > 1 || (arg && ts.isSpreadElement(arg)))
+      return { what: "unsupported vm arguments", at: call };
     uses.methods.add(name);
-    return;
-  }
-  if (name === "createContext" && arg && directGlobal(arg) && call.arguments.length === 1) {
-    sites.add(call);
-    uses.methods.add(name).add("constants");
+    if (name === "createContext") {
+      sites.add(call);
+      if (arg && directGlobal(arg)) uses.methods.add("constants");
+    }
     return;
   }
   if (
@@ -94,13 +92,14 @@ function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<t
     arg &&
     (ts.isIdentifier(arg) || ts.isStringLiteralLike(arg)) &&
     sandbox &&
-    contextCheck(sandbox) &&
+    !ts.isSpreadElement(sandbox) &&
     call.arguments.length <= 3 &&
     (!options || supportedOptions(options))
   ) {
     uses.methods.add(name);
     uses.readers.push(call);
-    return;
+    if (ts.isIdentifier(arg) || arg.text === "this") return;
+    return addScript(uses, arg, sandbox, true);
   }
   if (
     name !== "runInNewContext" ||
@@ -110,16 +109,26 @@ function collect(name: string, call: ts.CallExpression, uses: Plan, sites: Set<t
     (sandbox && !sandboxArgument(sandbox))
   )
     return { what: "an unsupported vm call", at: call };
+  uses.methods.add(name);
+  sites.add(call);
+  return addScript(uses, arg, sandbox, false);
+}
+
+function addScript(
+  uses: Plan,
+  arg: ts.StringLiteralLike,
+  sandbox: ts.Expression | undefined,
+  reuse: boolean,
+): Unsupported | undefined {
   const script = sloppyScriptOrError(arg.text);
   if (!script || script === "error") return { what: "an invalid vm Script", at: arg };
-  const body = execution(script, sandbox);
+  const body = reuse ? contextExecution(script) : execution(script, sandbox);
+  // A direct global can also answer intrinsic names at runtime.
+  if (!body && reuse && /^[A-Za-z_$][\w$]*$/.test(arg.text)) return;
   if (!body) return { what: "an unsupported vm Script or sandbox binding", at: arg };
-  uses.methods.add(name);
   uses.scripts.push(script);
-  uses.bodies.add(
-    `if (arguments.length === ${call.arguments.length} && code === ${JSON.stringify(arg.text)}) { ${body} }`,
-  );
-  sites.add(call);
+  const arity = reuse ? "" : `arguments.length === ${sandbox ? 2 : 1} && `;
+  (reuse ? uses.reused : uses.bodies).add(`if (${arity}code === ${JSON.stringify(arg.text)}) { ${body} }`);
 }
 
 function callsIn(source: ts.SourceFile, imports: Methods, uses: Plan, requireName: string): number | Unsupported {
@@ -173,18 +182,19 @@ function scriptsText(imports: readonly NodeImport[], besideNodes: boolean): stri
   return "what" in plan ? plan : vmSource(VM_FILE, plan.count, plan, besideNodes);
 }
 
-/** Whether a CommonJS file requires `vm`, which may be for a call that it never makes. */
+/** Whether a CommonJS file requires `vm`. */
 const isRequired = ({ names }: NodeImport): boolean => names.includes(LOADER_EXPORT);
 
 /**
  * `imports`, of which those of `vm` whose scripts are known here take the module `text` with a realm for each context.
- * A required CommonJS file with another script gets Node's own `vm` (#10762), which says so when the script shall run. For
- * an ES module, which the first file of a program becomes too, that is an error here.
+ * A file with another script gets Node's own `vm` (#10762), which says so when the script shall run. `lacks` has it, unless
+ * it is a CommonJS file, whose `require` may be for a call that it never makes.
  */
 export function withScriptsVm<Import extends NodeImport>(
   imports: readonly Import[],
-): { readonly imports: readonly Import[]; readonly text?: string } | Unsupported {
+): { readonly imports: readonly Import[]; readonly text?: string; readonly lacks: readonly Unsupported[] } {
   const all = imports.filter(({ id, typeOnly }) => id === "vm" && !typeOnly);
+  const lacks: Unsupported[] = [];
   let known = all;
   while (known.length > 0) {
     const text = scriptsText(known, known.length < all.length);
@@ -193,14 +203,16 @@ export function withScriptsVm<Import extends NodeImport>(
       return {
         imports: imports.map((taking) => (withScripts.has(taking) ? { ...taking, id: SCRIPTS_VM } : taking)),
         text,
+        lacks,
       };
     }
     const file = text.at.getSourceFile();
-    const others = known.filter((taking) => taking.source !== file || !isRequired(taking));
-    if (others.length === known.length) return text;
-    known = others;
+    // A file taken out before may be the one that creates the context.
+    const isMissing = text.what !== NO_CONTEXT || known.length === all.length;
+    if (isMissing && known.some((taking) => taking.source === file && !isRequired(taking))) lacks.push(text);
+    known = known.filter(({ source }) => source !== file);
   }
-  return { imports };
+  return { imports, lacks };
 }
 
 /** A test graph keeps its original require calls rather than importing a loader. */
@@ -221,7 +233,15 @@ export function vmForRequires(sources: readonly ts.SourceFile[]) {
 }
 
 function planVm(files: ReadonlyMap<ts.SourceFile, VmFile>, requireName: string): Plan | Unsupported {
-  const uses: Plan = { count: 0, scripts: [], bodies: new Set(), methods: new Set(), readers: [], loaded: false };
+  const uses: Plan = {
+    count: 0,
+    scripts: [],
+    bodies: new Set(),
+    reused: new Set(),
+    methods: new Set(),
+    readers: [],
+    loaded: false,
+  };
   for (const [source, { names, members }] of files) {
     uses.loaded ||= [...names.values()].includes(LOADER_EXPORT);
     const methods = new Set<string>();
@@ -237,6 +257,6 @@ function planVm(files: ReadonlyMap<ts.SourceFile, VmFile>, requireName: string):
   }
   const [reader] = uses.readers;
   if (reader ? !uses.methods.has("createContext") : !uses.count && !uses.methods.has("isContext"))
-    return { what: "vm without a matching context creation", at: reader ?? [...files.keys()][0]! };
+    return { what: NO_CONTEXT, at: reader ?? [...files.keys()][0]! };
   return uses;
 }

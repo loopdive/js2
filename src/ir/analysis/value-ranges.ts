@@ -45,6 +45,7 @@ import { comparedNumbers, testedConversion } from "./index-variables.js";
 import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { OrderedDistances, rangeBetweenEnds } from "./ordered-distance.js";
 import { numberChoiceOf } from "./number-choices.js";
 import { isQuotient, roundedQuotientOf, signedRemainderOf } from "./integer-divisions.js";
 import { computeSlotSsa, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
@@ -110,8 +111,10 @@ export interface ProgramPlaces {
 export class IntegerRanges {
   readonly defs: Definitions;
   private readonly parameters: ReadonlyMap<IrValueId, number>;
-  private readonly reaching: SlotSsa["reaching"];
+  /** Behind the tests in front of each read. */
+  readonly reaching: SlotSsa["reaching"];
   private readonly checked: CheckedMagnitudes;
+  private readonly distances: OrderedDistances;
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values: (Found | undefined)[];
   private readonly places = new Map<SlotPlace, RangeJoin>();
@@ -139,6 +142,7 @@ export class IntegerRanges {
       if (RESTS_ON_OTHERS[kind]) this.steps.push(value);
       else this.values[value] = this.rangeByItself(value, kind);
     }
+    this.distances = new OrderedDistances(this.defs, this.reaching);
     this.checked = new CheckedMagnitudes(fn, this.defs, this.reaching, (value) => this.rangeOf(value));
     // The list grows while it is walked.
     for (const place of this.placeList) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
@@ -334,14 +338,21 @@ export class IntegerRanges {
     if (zerosAreAlike && signedRemainderOf(value, defs) !== undefined) return left;
     const cutQuotient = this.rangeOfCutQuotient(value);
     if (cutQuotient) return cutQuotient;
-    return (
-      binaryRange(
-        defs.get(value) as IrInstrBinary,
-        left ?? this.addendOf(value, 0),
-        right ?? this.addendOf(value, 1),
-        zerosAreAlike,
-      ) ?? null
+    const betweenEnds = this.rangeOfMidpoint(value);
+    if (betweenEnds) return betweenEnds;
+    const range = binaryRange(
+      defs.get(value) as IrInstrBinary,
+      left ?? this.addendOf(value, 0),
+      right ?? this.addendOf(value, 1),
+      zerosAreAlike,
     );
+    if (!range || range.min >= 0 || range.max < 0 || !this.distances.has(value)) return range ?? null;
+    return { min: 0, max: range.max };
+  }
+
+  private rangeOfMidpoint(value: IrValueId): IntegerRange | undefined {
+    const [low, high] = this.distances.endsAround(value)?.map((end) => this.rangeOf(end)) ?? [];
+    return low && high && rangeBetweenEnds(low, high);
   }
 
   /**

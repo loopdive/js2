@@ -3,7 +3,7 @@ id: 10360
 title: "Run the native sandbox example with browser permissions and show the OS checks"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 priority: medium

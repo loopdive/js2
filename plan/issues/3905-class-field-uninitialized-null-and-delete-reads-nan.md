@@ -3,7 +3,7 @@ id: 3905
 title: "class instance fields: an uninitialized field reads null instead of undefined, and a deleted field still reads (as NaN) — both lanes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-31
 updated: 2026-12-25
 priority: high

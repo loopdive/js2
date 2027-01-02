@@ -3,7 +3,7 @@ id: 8603
 title: "Train standalone branch and call profiles with linear memory and SIMD"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 priority: high
 horizon: m

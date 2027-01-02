@@ -13,7 +13,7 @@ task_type: feature
 area: runtime
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: [10709, 10718]
 # 2026-12-31: a generated list of files; certificates are 8 new ones.
 loc-budget-allow:

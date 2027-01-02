@@ -2,7 +2,7 @@
 id: 9872
 title: "Lists of numbers cross the border between TypeScript and Python without a copy where nobody can tell"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

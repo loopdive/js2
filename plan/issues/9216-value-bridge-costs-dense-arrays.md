@@ -2,7 +2,7 @@
 id: 9216
 title: "One export that takes any value makes array loops elsewhere in the program slow"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

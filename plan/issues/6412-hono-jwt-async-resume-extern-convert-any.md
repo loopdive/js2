@@ -2,7 +2,7 @@
 id: 6412
 title: "hono's JWT subpaths emit an invalid module — `extern.convert_any[0] expected type anyref, found call of type externref` in `__async_resume_fimportPublicKey`"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-09-12
 updated: 2026-09-12
 priority: high

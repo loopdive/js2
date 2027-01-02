@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: typeof, conditional expression
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [1058, 5092, 7104, 7354, 9232]
 assignee: "ttraenkler/typescript-compile"
 ---

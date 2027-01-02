@@ -20,7 +20,7 @@ export interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
 
 /** Node modules available without resolving a file on disk. */
 export const supplies = (specifier: string, { hasSystem, privateFs, hasProcess }: ProgramKind): boolean =>
-  (hasSystem === true && isWorkerThreadsModule(specifier)) ||
+  ((hasSystem || hasProcess) === true && isWorkerThreadsModule(specifier)) ||
   shippedModule(specifier, hasSystem === true, privateFs, hasProcess) !== undefined;
 
 /** A lone Node command has no file graph. Direct worker imports were linked by threadedProgram. */
@@ -31,7 +31,7 @@ export function commandSource(entry: string, text: string): string {
   const names = wrapperNames(source);
   if (names.declared.has("require") || (!names.requires.length && !names.keepsRequire)) return text;
   const kind = { hasSystem: true, hasProcess: true };
-  const linked = new Set([...requiredSpecifiers(names)].filter((id) => supplies(id, kind)));
+  const linked = new Map([...requiredSpecifiers(names)].filter((id) => supplies(id, kind)).map((id) => [id, id]));
   const filename = virtualFilename(entry) ?? virtualFilename(entry.split(/[\\/]/).pop()!);
   const paths = filename ? { filename, resolve: () => undefined } : undefined;
   const links = { linked, entryIsEsModule: false, freshModule: true, paths };

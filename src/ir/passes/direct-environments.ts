@@ -7,6 +7,7 @@
  */
 import { orderEnvironments } from "./environment-order.js";
 import { groupsOf } from "./environment-groups.js";
+import { EnvironmentFields } from "./environment-fields.js";
 import type { IrUnitId } from "../identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 
@@ -19,10 +20,17 @@ import {
   type IrType,
   type IrValueId,
 } from "../nodes.js";
-import { preparedIrTypeKey } from "../program/abi-signatures.js";
-import { ClosureUses, declarationsAtEntry, type LocalFunction, type Capture, type CellEdge } from "./closure-uses.js";
+import {
+  ClosureUses,
+  declarationsAtEntry,
+  type LocalFunction,
+  type Capture,
+  type CellEdge,
+  type OriginOf,
+} from "./closure-uses.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { deadCode } from "./dead-code.js";
+import { withParentEnvironments, type SharedEnvironments } from "./parent-environments.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 interface Layout {
@@ -104,6 +112,12 @@ class Environments {
     return scheduled;
   }
 
+  /** The bodies that run on one environment, where there are several. */
+  get shared(): SharedEnvironments {
+    const groups = this.#batches.filter(({ group }) => group.length > 1);
+    return new Map(groups.map(({ group, last }) => [last.body.unitId, group.map(({ body }) => body.unitId)]));
+  }
+
   finish(layouts: Map<IrFunction, Layout>): void {
     for (const { owner, group, last } of this.#batches) {
       if (group.length > 1 || this.#values.has(last.make)) this.#combine(owner, group, last, layouts);
@@ -113,9 +127,7 @@ class Environments {
   }
 
   #combine(owner: IrFunction, group: Capture[], last: Capture, layouts: Map<IrFunction, Layout>): void {
-    const fields: IrType[] = [];
-    const captures: IrValueId[] = [];
-    const positions = new Map<IrValueId, number>();
+    const fields = new EnvironmentFields();
     for (const member of group) {
       const { make, body } = member;
       const values = this.#values.get(make);
@@ -123,19 +135,11 @@ class Environments {
         const forwarded = values?.get(value);
         if (forwarded?.id === "self") return "self" as const;
         const id = forwarded?.id ?? this.#aliases.get(owner)?.get(value) ?? value;
-        const type = forwarded?.type ?? make.captureFieldTypes[index]!;
-        let at = positions.get(id);
-        if (at === undefined || preparedIrTypeKey(fields[at]!) !== preparedIrTypeKey(type)) {
-          at = fields.length;
-          positions.set(id, at);
-          captures.push(id);
-          fields.push(type);
-        }
-        return at;
+        return fields.indexOf(id, forwarded?.type ?? make.captureFieldTypes[index]!);
       });
-      layouts.set(body, { fields, indices });
+      layouts.set(body, { fields: fields.types, indices });
     }
-    this.#shared.set(last.make, { ...last.make, captures, captureFieldTypes: fields });
+    this.#shared.set(last.make, { ...last.make, captures: fields.captures, captureFieldTypes: fields.types });
   }
 
   update(fn: IrFunction, i: IrInstr): IrInstr | undefined {
@@ -196,15 +200,39 @@ function withEnvironments(
   return deadCode(result, registry);
 }
 
-export function shareDirectEnvironments(
+/** The bodies that are about to get versions, and where to note what became of them. */
+export interface BeforeSplit {
+  readonly candidates: ReadonlySet<IrUnitId>;
+  readonly updates: Map<IrFunction, { body: IrFunction; forwarded: boolean }>;
+}
+
+/** What the functions of a program share, before they get versions. */
+export const shareDirectEnvironments = (
   functions: readonly IrFunction[],
   registry: AllocSiteRegistry,
   validate: (fn: IrFunction) => IrFunction,
-  beforeSplit?: {
-    candidates: ReadonlySet<IrUnitId>;
-    updates: Map<IrFunction, { body: IrFunction; forwarded: boolean }>;
-  },
+  originOf: OriginOf,
+  beforeSplit: BeforeSplit,
+): readonly IrFunction[] => sharing(functions, registry, validate, originOf, beforeSplit).functions;
+
+/** The final environments of all functions: no version will need one as it is. */
+export function settleEnvironments(
+  functions: readonly IrFunction[],
+  registry: AllocSiteRegistry,
+  validate: (fn: IrFunction) => IrFunction,
+  originOf: OriginOf,
 ): readonly IrFunction[] {
+  const direct = sharing(functions, registry, validate, originOf);
+  return withParentEnvironments(direct.functions, direct.shared, registry, validate, originOf);
+}
+
+function sharing(
+  functions: readonly IrFunction[],
+  registry: AllocSiteRegistry,
+  validate: (fn: IrFunction) => IrFunction,
+  originOf: OriginOf,
+  beforeSplit?: BeforeSplit,
+): { readonly functions: readonly IrFunction[]; readonly shared: SharedEnvironments } {
   const owners = new Map<IrFunction, IrFunction>();
   const edits = new Environments();
   const layouts = new Map<IrFunction, Layout>();
@@ -224,7 +252,7 @@ export function shareDirectEnvironments(
         if (ref.kind !== "unit" || !beforeSplit.candidates.has(ref.unitId) || !decl.make.captures.includes(decl.cell))
           continue;
       }
-      uses ??= new ClosureUses(functions);
+      uses ??= new ClosureUses(functions, originOf);
       const local = uses.inspect(fn, decl);
       if (!local) continue;
       // Keep all cross-function layout choices until signatures are final.
@@ -235,12 +263,12 @@ export function shareDirectEnvironments(
     owners.set(fn, edits.plan(fn, locals));
   }
   edits.finish(layouts);
-  if (!owners.size) return functions;
-  return mapArray(functions, (fn) => {
+  const own = mapArray(functions, (fn) => {
     const layout = layouts.get(fn);
     if (!layout && !owners.has(fn)) return fn;
     const body = validate(withEnvironments(fn, edits, layout, registry, owners.get(fn) ?? fn));
     beforeSplit?.updates.set(fn, { body, forwarded: layout?.indices.includes("self") === true });
     return body;
   });
+  return { functions: own, shared: edits.shared };
 }

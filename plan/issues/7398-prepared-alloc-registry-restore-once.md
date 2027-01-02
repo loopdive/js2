@@ -2,7 +2,7 @@
 id: 7398
 title: "Prepared: the allocation registry is copied and re-validated at every restore from the same snapshot"
 status: wont-fix
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 priority: high

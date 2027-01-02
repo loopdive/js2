@@ -157,39 +157,12 @@
         color: var(--fg);
       }
 
-      /* ── Conformance charts (landing donut + timeline components) ──
-         No surrounding box. The chart block breaks out wider than the text
-         column so both donuts get their full ~380px orbit without clipping. */
+      /* ── Conformance charts ── without a surrounding box. */
       .figure {
         margin: 34px 0;
         padding: 0;
         background: none;
         border: none;
-        width: min(860px, calc(100vw - 32px));
-        margin-left: 50%;
-        transform: translateX(-50%);
-      }
-
-      .donut-pair {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 20px;
-        align-items: center;
-      }
-
-      .donut-cell {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        min-width: 0;
-        min-height: 120px;
-        color: var(--fg-faint);
-        font-size: 14px;
-      }
-
-      .donut-cell t262-donut {
-        width: 100%;
-        max-width: 400px;
       }
 
       .trend-wrap {
@@ -214,13 +187,6 @@
         color: var(--fg-faint);
         margin: 18px auto 0;
         max-width: 720px;
-      }
-
-      @media (max-width: 640px) {
-        .donut-pair {
-          grid-template-columns: 1fr;
-          gap: 8px;
-        }
       }
 
       /* ── Comparison table ── */
@@ -424,15 +390,12 @@
         <h2>Where it actually stands</h2>
         <p>
           Progress is measured against the full Test262 suite, the same conformance corpus the browser engines certify
-          against, with nothing cherry-picked. There are two numbers, one for each kind of WebAssembly the compiler can
-          produce:
+          against, with nothing cherry-picked. js² has three targets, each with its own number: WebAssembly with linear
+          memory, WebAssembly with garbage collection (WasmGC), and native programs.
         </p>
 
         <div class="figure">
-          <div class="donut-pair">
-            <div class="donut-cell" data-backend="wasmgc"></div>
-            <div class="donut-cell" data-backend="linear"></div>
-          </div>
+          <div id="conformance-donut"></div>
           <div class="trend-wrap">
             <div class="trend-title">ECMAScript conformance over time</div>
             <t262-conformance-trend runs-base="../benchmarks/results/runs" height="240"></t262-conformance-trend>
@@ -632,38 +595,15 @@
     <script type="module" src="../components/t262-charts.js"></script>
     <script src="../components/trend-chart.js"></script>
     <script src="../components/t262-view-state.js"></script>
+    <script src="../components/t262-target-donut.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
     <script>
-      // One donut per backend from its published measurement; a backend without one says so.
+      window.t262ViewState.targets.onChange(() => location.reload());
       (async () => {
-        const { BACKENDS, fetchData } = window.t262ViewState;
-        const measuredOn = await Promise.all(
-          [...document.querySelectorAll("[data-backend]")].map(async (cell) => {
-            const backend = cell.dataset.backend;
-            const { label, note } = BACKENDS[backend];
-            try {
-              const report = await fetchData(
-                "../benchmarks/results/test262-standalone-report.json",
-                undefined,
-                backend,
-              );
-              const { pass, fail, skip, total, compile_error, compile_timeout } = report.summary;
-              const donut = document.createElement("t262-donut");
-              const attributes = { pass, fail, ce: compile_error + compile_timeout, skip, total };
-              for (const [name, value] of Object.entries(attributes)) donut.setAttribute(name, value);
-              donut.setAttribute("caption-main", label);
-              donut.setAttribute("caption-sub", note);
-              donut.style.setProperty("--t262-bg", "var(--bg)");
-              cell.replaceChildren(donut);
-              return new Date(report.timestamp);
-            } catch {
-              cell.textContent = `${label}: not measured yet`;
-              return null;
-            }
-          }),
-        );
-        // The backends are measured by separate runs: name the older date, so that no figure looks newer than it is.
-        const oldest = measuredOn.filter(Boolean).sort((a, b) => a - b)[0];
+        const donut = window.t262TargetDonut(document.getElementById("conformance-donut"), "../benchmarks/results/");
+        const measuredOn = (await donut.loaded).map(({ report }) => new Date(report.timestamp));
+        // The targets are measured by separate runs: name the older date, so that no figure looks newer than it is.
+        const oldest = measuredOn.sort((a, b) => a - b)[0];
         if (!oldest) return;
         const node = document.getElementById("numbers-date");
         const time = node.querySelector("time");

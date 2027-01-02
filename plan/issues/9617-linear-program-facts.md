@@ -2,7 +2,7 @@
 id: 9617
 title: "Linear memory: tests that the whole program shows to be needless"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-31
 completed: 2026-12-31

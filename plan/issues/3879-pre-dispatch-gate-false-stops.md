@@ -9,7 +9,7 @@ horizon: s
 task_type: bugfix
 area: ci
 goal: ci-hardening
-sprint: current
+sprint: Backlog
 related: [2531, 3800]
 ---
 

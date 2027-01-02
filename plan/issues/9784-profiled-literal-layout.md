@@ -2,7 +2,7 @@
 id: 9784
 title: "Use the final descriptor layout for profiled literal tables"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

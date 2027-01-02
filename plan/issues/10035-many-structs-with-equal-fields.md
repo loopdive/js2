@@ -2,7 +2,7 @@
 id: 10035
 title: "A program can have any number of struct literals with equal fields"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

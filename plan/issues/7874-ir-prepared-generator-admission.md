@@ -2,7 +2,7 @@
 id: 7874
 title: "Admit native generators into the standalone Prepared program"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-13
 completed: 2026-12-12

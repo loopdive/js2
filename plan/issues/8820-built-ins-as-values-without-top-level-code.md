@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 language_feature: builtin-constructors
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7557
 related: [8142, 8663, 8749]
 ---

@@ -2,7 +2,7 @@
 id: 7342
 title: "IR: the test262 `propertyHelper.js` harness compiles with zero legacy units"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-13
 updated: 2026-11-13
 priority: high

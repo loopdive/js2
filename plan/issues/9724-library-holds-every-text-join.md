@@ -3,7 +3,7 @@ id: 9724
 title: "A compiled library holds the helper for every number of texts that a program joins"
 status: done
 completed: 2026-12-26
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

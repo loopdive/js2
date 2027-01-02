@@ -2,7 +2,7 @@
 id: 3514
 title: "POC: use Porffor's JavaScript parser as a frontend to JS2 IR"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-21
 updated: 2026-07-21
 priority: high

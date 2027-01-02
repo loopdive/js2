@@ -2,7 +2,7 @@
 id: 9930
 title: "The steps from source to IR work on the shared columns, and reading a function into them costs a fifth less"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

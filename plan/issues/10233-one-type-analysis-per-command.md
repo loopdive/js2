@@ -2,7 +2,7 @@
 id: 10233
 title: "The js2 command analyzes the types of a program once instead of three times"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-28
 updated: 2026-12-28
 completed: 2026-12-28

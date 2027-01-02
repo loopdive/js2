@@ -2,7 +2,7 @@
 id: 9773
 title: "Texts put together at run time for another realm's eval and Function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

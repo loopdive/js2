@@ -3,7 +3,7 @@ id: 7135
 title: "IR: native dynamic in operator and async harness property probes"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-12-25
 priority: high

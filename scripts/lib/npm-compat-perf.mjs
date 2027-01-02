@@ -342,6 +342,7 @@ export function npmPerfRows(packages) {
         jsStdUs: lane.nodeStdUs,
         ratioStd: lane.ratioStd ?? 0,
         ...(lane.coldWasmUs ? { coldWasmUs: lane.coldWasmUs, coldJsUs: lane.coldNodeUs } : {}),
+        ...(lane.coldWasmSteps ? { coldWasmSteps: lane.coldWasmSteps, coldJsSteps: lane.coldNodeSteps } : {}),
         wasmOptimized: optimizationVerified,
         wasmOptimizeLevel: optimizationVerified ? lane.optimizationLevel : null,
         wasmOmittedPasses: optimizationVerified ? (lane.optimizationOmittedPasses ?? []) : [],
@@ -352,6 +353,8 @@ export function npmPerfRows(packages) {
         harnessPlacement: lane.placement,
         inputMode: lane.inputMode,
         ...(lane.compilerPath ? { compilerPath: lane.compilerPath } : {}),
+        measuredAt: pkg.measuredAt,
+        environment: pkg.environment,
       });
     }
   }

@@ -8,6 +8,7 @@ import type { ComparisonOperator, Expression, Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { position } from "./items.js";
+import { requireIndex, ssize } from "./indices.js";
 import { collectionIterator, valuesOf } from "./iteration.js";
 import { isItem, isKnownTrue } from "./operators.js";
 import type { Residual } from "./residual.js";
@@ -20,7 +21,6 @@ import {
   type Dynamic,
   int,
   isConstant,
-  isNumber,
   isScalar,
   type LaterList,
   ListObject,
@@ -113,7 +113,7 @@ interface ListMethod {
   /** The argument that is an item of the list. */
   readonly item?: number;
   /** An argument, or an item, that only the run knows decides about the places of the others. */
-  readonly depends?: "arguments" | "items";
+  readonly depends?: "index" | "items";
   readonly gives?: "item" | "int" | "list";
   /** What it does and gives if the items are known. */
   readonly now: (run: Evaluator, self: ListObject, args: readonly Value[], at: Node) => Value;
@@ -125,17 +125,33 @@ const method = (
   { item, depends, gives, now }: ListMethod,
 ): Signature<MethodOf<ListObject>> =>
   takes(count, (run, self, args, at) => {
+    // __index__ can mutate the receiver. Read its shape after coercion.
+    if (depends === "index" && args[0]) {
+      const index = args[0].kind === "int" ? args[0] : requireIndex(run, args[0], at);
+      if (index.kind !== "dynamic") ssize(Number(index.value), at);
+      if (index !== args[0] || index.kind === "wide") {
+        const normalized = index.kind === "wide" ? int(Number(index.value)) : index;
+        args = [normalized, ...args.slice(1)];
+      }
+    }
     const { known } = self;
     const isLater = (value: Value): boolean => value.kind === "dynamic";
-    const needsRun = depends && (args.some(isLater) || (depends === "items" && known?.some(isLater)));
+    // An inserted value can be dynamic even when its position is fixed.
+    const needsRun =
+      depends === "index"
+        ? args[0]?.kind === "dynamic"
+        : depends === "items" && (args.some(isLater) || known?.some(isLater));
     if (known && !needsRun) return now(run, self, args, at);
     const { residual } = run;
-    const list = madeLater(run, self, at);
+    const element = item === 1 && known?.length === 0 ? commonType([args[item]!]) : undefined;
+    const list = madeLater(run, self, at, element);
     const given = args.map((arg, index) => {
       if (index === item) return asItem(run, list, arg, at);
       return isScalar(arg) ? residual.of(arg) : refuse(`${name}() with a ${typeName(arg)} is not supported`, at);
     });
     const call = residual.callMethod(residual.of(list), name, given);
+    // Insertion clamps a validated static index for every possible list length.
+    if (name === "insert" && args[0]?.kind === "int") residual.checkedCalls.add(call);
     if (gives === "list") return new ListObject(residual.holdList(list.element, call));
     if (gives) return residual.hold(gives === "item" ? list.element : "int", call);
     residual.emit({ kind: "expression", value: call });
@@ -216,7 +232,7 @@ export const LIST_METHODS: Readonly<Record<string, Signature<MethodOf<ListObject
   }),
   insert: method(2, "insert", {
     item: 1,
-    depends: "arguments",
+    depends: "index",
     now: (run, self, [index, value], at) => {
       const place =
         index!.kind === "int" ? index!.value : refuse(`insert() at a ${typeName(index!)} is not supported`, at);
@@ -225,13 +241,11 @@ export const LIST_METHODS: Readonly<Record<string, Signature<MethodOf<ListObject
     },
   }),
   pop: method([0, 1], "pop", {
-    depends: "arguments",
+    depends: "index",
     gives: "item",
     now: (run, self, [index = int(-1)], at) => {
       const { length } = self.known!;
       if (!length) raise("IndexError", "pop from empty list", at);
-      if (!isNumber(index) || typeName(index) === "float")
-        raise("TypeError", `'${typeName(index)}' object cannot be interpreted as an integer`, at);
       const place = position(index, length, "pop", at);
       const found = self.known![place]!;
       run.heap.change(self, (items) => items.splice(place, 1));

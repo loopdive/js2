@@ -96,7 +96,7 @@ import {
   nativeNumberFormatReservationInventory,
   fillNativeNumberFormatResources,
   requireCompletedNativeNumberFormat,
-  numberToStringFunction,
+  numberTextFunctions,
   type NativeNumberFormatResourceRow,
 } from "../../backend/wasmgc/resources/native-number-format.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
@@ -1393,8 +1393,9 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers, classes });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const toText = numberToStringFunction(reservations, formatterPack);
-  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction, toText);
+  const toText = numberTextFunctions(reservations, formatterPack);
+  const structs = link === undefined ? classes.identified : undefined;
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction, toText, structs);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
@@ -1407,8 +1408,7 @@ function materializePhysicalProgram(
       exceptionTag,
       realmInventory,
     );
-    const box = nativePack?.number?.booleanBoxes;
-    const check = nativePack?.number?.dynamicValues?.toBoolean;
+    const { booleanBoxes: box, dynamicValues: { toBoolean: check } = {} } = nativePack?.number ?? {};
     if (box?.mode === "interned" && check)
       module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }

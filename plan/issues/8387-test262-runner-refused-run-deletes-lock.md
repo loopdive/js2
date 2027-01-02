@@ -3,7 +3,7 @@ id: 8387
 title: "test262 runner: a refused run deletes the active run's lock where flock is missing"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

@@ -13,7 +13,7 @@ task_type: refactor
 area: compiler, cli, tests, docs
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: 79
 parent: 8057
 related: [8066, 8077, 8082, 8101]
 ---

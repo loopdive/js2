@@ -2,7 +2,7 @@
 id: 9183
 title: "Linear memory: a loop whose passes build something stops looking for memory to give back"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

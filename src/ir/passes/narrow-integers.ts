@@ -5,7 +5,9 @@
  * widened from it. The f64 forms nobody uses die in the following hygiene round.
  */
 import { I32_MAX } from "../analysis/counter-bounds.js";
-import { int32Range, uint32Range } from "../analysis/integer-range.js";
+import { indexConversionsOf, indexTestOf } from "../analysis/index-conversions.js";
+import { testedConversion } from "../analysis/index-variables.js";
+import { int32Range, isWordRange, uint32Range } from "../analysis/integer-range.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WordCalls } from "../analysis/word-calls.js";
@@ -43,7 +45,8 @@ export function narrowIntegers(functions: readonly IrFunction[], program: Progra
     if (fn.asyncPlan) return fn;
     const ranges = program.rangesOf(fn);
     const values = new WordValues(fn, ranges, calls);
-    return onPacked(fn, (packed) => new IntegerNarrowing(packed, ranges, values, calls).run());
+    const isIndex = indexConversionsOf(fn, ranges.defs);
+    return onPacked(fn, (packed) => new IntegerNarrowing(packed, ranges, values, calls, isIndex).run());
   });
 }
 
@@ -60,6 +63,8 @@ class IntegerNarrowing {
     private readonly ranges: IntegerRanges,
     private readonly values: WordValues,
     private readonly calls: WordCalls,
+    /** 1 for each conversion that only makes an index. A word past int32 is below no length, as what it saturates to. */
+    private readonly isIndex: Uint8Array,
   ) {
     this.added = new PackedNewValues(packed);
   }
@@ -103,9 +108,14 @@ class IntegerNarrowing {
     const terminator = packed.terminators[block]!;
     const isWord = terminator.kind === "return" && this.values.signature.result;
     const changed = mapUses(packed, packed.blockUses[block]!, packed.blockUseCount[block]!, (value) =>
-      isWord ? this.wordOf(value, terminator, out) : (this.rename.get(value) ?? value),
+      isWord ? this.wordOf(value, terminator, out) : this.renamed(value),
     );
     if (changed) this.changed = true;
+  }
+
+  /** The i32 that took the place of `value`, or `value` itself. */
+  private renamed(value: IrValueId): IrValueId {
+    return this.rename.get(value) ?? value;
   }
 
   private mapOperands(instr: number, map: (value: IrValueId, index: number) => IrValueId): void {
@@ -143,6 +153,12 @@ class IntegerNarrowing {
       this.defineWord(row, instr, instr.result, out);
     } else if (instr.kind === "binary" && this.passesWord(instr, out)) {
       this.drop(row);
+    } else if (instr.kind === "binary" && instr.op === "i32.and" && this.isTestOfWordIndex(instr.result!)) {
+      rename.set(instr.result!, this.renamed(instr.rhs));
+      this.drop(row);
+    } else if (instr.kind === "binary" && this.numberOfSignTest(instr.result!) !== undefined) {
+      const lhs = toWord(this.numberOfSignTest(instr.result!)!);
+      this.replace(row, { ...instr, op: "i32.ge_s", lhs, rhs: this.added.constantWord(0, instr, out) }, out);
     } else if (instr.kind === "unary" && values.isWordConversion(instr.result!)) {
       this.convertWord(row, instr, toWord(instr.rand), out);
     } else if (
@@ -157,16 +173,28 @@ class IntegerNarrowing {
     } else {
       if (instr.kind === "call" || (instr.kind === "binary" && values.wordOperatorOf(instr.result!)))
         this.takeWords(row, instr, out);
-      else this.mapOperands(row, (value) => rename.get(value) ?? value);
+      else this.mapOperands(row, (value) => this.renamed(value));
       out.add(row);
     }
   };
 
+  /** `exact(x) & i32(x) < length` for an `x` with a word, which the second test answers alone. */
+  private isTestOfWordIndex(value: IrValueId): boolean {
+    const test = indexTestOf(value, this.ranges.defs);
+    return test !== undefined && isWordRange(this.ranges.rangeOf(test.number));
+  }
+
+  /** The `x` of `f64(i32(x)) == x`, where its word may be past int32. So the test asks whether that has no high bit. */
+  private numberOfSignTest(value: IrValueId): IrValueId | undefined {
+    const conversion = testedConversion(value, this.ranges.defs);
+    if (conversion === undefined || !this.values.isWordConversion(conversion)) return undefined;
+    return this.values.canSaturate(conversion) ? this.ranges.defs.operandOf(conversion, 0) : undefined;
+  }
+
   /** `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. */
   private convertWord(row: number, instr: IrInstrUnary, word: IrValueId, out: BufferWriter): void {
-    const { ranges, values } = this;
-    const { rand, result, site } = instr;
-    if (int32Range(ranges.rangeOf(rand)) || values.divisorOf(rand) !== undefined) {
+    const { result, site } = instr;
+    if (!this.values.canSaturate(result!) || this.isIndex[result!]) {
       this.rename.set(result!, word);
       this.drop(row);
       return;
@@ -195,7 +223,7 @@ class IntegerNarrowing {
   private defineWord(row: number, instr: IrInstr, number: IrValueId, out: BufferWriter): void {
     if (instr.kind === "unary") {
       // The front end widened a word itself.
-      const word = this.rename.get(instr.rand) ?? instr.rand;
+      const word = this.renamed(instr.rand);
       this.mapOperands(row, () => word);
       this.words.set(number, word);
       out.add(row);
@@ -227,10 +255,12 @@ class IntegerNarrowing {
   private takeWords(row: number, instr: IrInstr, out: BufferWriter): void {
     const toWord = (value: IrValueId, buffer = out): IrValueId => this.wordOf(value, instr, buffer);
     let taking = instr;
-    if (instr.kind === "if") mapArmValues(this.packed, row, toWord);
-    else if (instr.kind === "call") {
+    if (instr.kind === "if") {
+      this.mapOperands(row, (value, index) => (index === 0 ? this.renamed(value) : value));
+      mapArmValues(this.packed, row, toWord);
+    } else if (instr.kind === "call") {
       const { parameters } = this.calls.calledBy(instr);
-      this.mapOperands(row, (arg, index) => (parameters[index] ? toWord(arg) : (this.rename.get(arg) ?? arg)));
+      this.mapOperands(row, (arg, index) => (parameters[index] ? toWord(arg) : this.renamed(arg)));
     } else {
       this.mapOperands(row, (value) => toWord(value));
       const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr.result!) : undefined;
@@ -244,7 +274,7 @@ class IntegerNarrowing {
    * widened from a truth value, whose word is no number: only an operator takes it as it is.
    */
   private wordOf(value: IrValueId, user: IrInstr | IrTerminatorReturn, out: BufferWriter): IrValueId {
-    if (!this.values.isF64(value)) return this.rename.get(value) ?? value;
+    if (!this.values.isF64(value)) return this.renamed(value);
     const word = this.words.get(value);
     if (word !== undefined && (user.kind === "binary" || !this.values.isBoolean(word))) return word;
     const def = this.ranges.defs.get(value);

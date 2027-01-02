@@ -100,6 +100,38 @@ async function measuredReads(
   return { mod, instance, count, names: mod.functions.map((fn) => fn.name) };
 }
 
+it.each(["linear", "wasmgc"] as const)(
+  "#10923 reads the current constructor prototype from its own table (%s)",
+  async (backend) => {
+    const body =
+      setup +
+      `
+function Entry(n) { this.f0 = n; if (n < 0) return { f0: 42 }; }
+var total = 0;
+for (var j = 0; j < ${reads}; j++) {
+  total += make(j % 2 ? Entry : Row, j).f0;
+}
+var input = { get n() { calls++; Entry.prototype = {updated: 73}; return 7; } };
+out += total + ":" + make(Entry, input.n).updated + ":" + calls;
+Entry.prototype = 42;
+out += ":" + make(Entry, 9).f0 + ":" + make(Entry, -1).f0;
+Object.defineProperty(Entry, "active", { get() { calls++; return this === Entry; } });
+var proxied = new Proxy(Entry, {
+  get(target, key, receiver) { calls++; return receiver === proxied ? key : "wrong"; }
+});
+out += ":" + Entry.active + ":" + proxied.prototype + ":" + calls;`;
+    const { mod, count } = await measuredReads(
+      body,
+      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/, construct: /^__construct/ },
+      backend,
+    );
+    expect(count("construct")).toBeGreaterThanOrEqual(reads);
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
+    if (backend === "wasmgc") checkHintMiss(mod, "prototype", count("slow") + reads);
+  },
+  180_000,
+);
+
 it("reads live inherited data and keeps the receiver on misses", async () => {
   const { count } = await measuredReads(program, { literal: /__read_wide_key$/, general: /:js\.object\.get$/ });
   expect(count("literal")).toBeGreaterThanOrEqual(reads);
@@ -252,9 +284,10 @@ out += selected(a) + ":" + calls;`;
 );
 
 it.each(["linear", "wasmgc"] as const)(
-  "#10880 wraps a literal table probe to zero and falls back past two colliding keys (%s)",
+  "#11091 wraps a literal table probe and reads past two collisions without restarting (%s)",
   async (backend) => {
-    for (const key of ["key3039", "key10570", "key19177"]) expect(nativeStringLiteralHash(key) & 0xfff).toBe(0xfff);
+    for (const key of ["key3039", "key10570", "key19177", "key22034"])
+      expect(nativeStringLiteralHash(key) & 0xfff).toBe(0xfff);
     const body =
       setup +
       `
@@ -263,8 +296,16 @@ function lookup(o) { return o.key10570; }
 function show(o) { out += String(lookup(o)) + ";"; }
 var second = {key3039: 11}, third = {key3039: 23, key19177: 29};
 Object.defineProperty(second, "key10570", {configurable: true, value: 13});
+var fourth = {key3039: 37, key19177: 41, key22034: 43};
+show(third);
 Object.defineProperty(third, "key10570", {value: 31});
-for (var j = 0; j < 12; ++j) show(j % 3 === 0 ? a : j % 3 === 1 ? second : third);
+Object.defineProperty(fourth, "key10570", {value: 47});
+show(a);
+for (var j = 0; j < ${reads}; ++j) {
+  show(second);
+  show(third);
+  show(fourth);
+}
 Object.defineProperty(second, "key10570", {
   configurable: true, get() {
     calls++;
@@ -273,9 +314,28 @@ Object.defineProperty(second, "key10570", {
   }
 });
 show(second); show(second); show(third); show(new Proxy(third, {}));
+delete third.key19177; show(third);
 out += calls;`;
-    const { count } = await measuredReads(body, { literal: /__read_wide_key$/ }, backend);
-    expect(count("literal")).toBeGreaterThanOrEqual(12);
+    const { count, mod } = await measuredReads(
+      body,
+      { literal: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      backend,
+    );
+    expect(count("literal")).toBeGreaterThanOrEqual(3 * reads);
+    expect(count("slow")).toBeGreaterThanOrEqual(2 * reads);
+    const step = counter(mod, "steps");
+    for (const fn of mod.functions) {
+      if (fn.name !== "__module_cold_chunk_wide_key") continue;
+      walkInstructions(fn.body, (op) => {
+        if (op.op === "loop") op.body.unshift(...step);
+      });
+    }
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+    (exports.__module_init as () => void)();
+    const steps = (exports.steps as WebAssembly.Global).value;
+    // One step to the third slot and two to the fourth. Starting too late also fails this check.
+    expect(steps).toBeGreaterThanOrEqual(3 * reads);
+    expect(steps).toBeLessThan(4 * reads);
   },
   180_000,
 );
@@ -470,6 +530,8 @@ it("#10644 preserves collection receivers and own indices in linear memory", asy
 const sizeReads =
   setup +
   `
+// Keep an unknown write on the receiver shared with the size reads.
+a[key(0)] = plus;
 function showSize(o) { out += String(o.size) + ";"; }
 var map = new Map(), set = new Set();
 for (var j = 0; j < ${reads}; j++) {
@@ -669,9 +731,11 @@ out += scan(a,4);
 write(a,{toString(){out+="key";return "next";}},7);
 try { write(a,"blocked",11); } catch (e) {out+=e instanceof TypeError;}
 out += scan(a,4) + ":" + scan(b,4);
-out += Object.prototype.hasOwnProperty.call(a,"next");`;
-    const { names } = await measuredReads(source, {}, backend, ["x", "y"]);
-    expect(names).toContain("__write_moved_field");
+out += Object.prototype.hasOwnProperty.call(a,"next");
+// Exercise the same writer on a trained field after both misses.
+write(b,"y","fallback"); out += scan(b,2);`;
+    const { count } = await measuredReads(source, { moved: /^__write_moved_field$/ }, backend, ["x", "y"]);
+    expect(count("moved")).toBe(1);
   },
   180_000,
 );

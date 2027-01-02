@@ -2,7 +2,7 @@
 id: 7279
 title: "IR: default-initialised parameters (`function f(a, b = \"\")`) refused as `param-shape-rejected` — measured: no sole-blocker population"
 status: blocked
-sprint: current
+sprint: Backlog
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

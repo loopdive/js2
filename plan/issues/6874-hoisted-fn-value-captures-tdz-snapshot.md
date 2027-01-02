@@ -3,7 +3,7 @@ id: 6874
 title: "A hoisted function declaration taken as a VALUE before a later `const` it closes over is initialized reads that const as `null` forever — axios `toFormData` `indexes`/`dots`"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-05
 updated: 2026-12-25
 priority: medium

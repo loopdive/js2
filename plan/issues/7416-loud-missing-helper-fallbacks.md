@@ -2,7 +2,7 @@
 id: 7416
 title: "Make the silent missing-helper fallbacks loud: 18 sites that emitted nothing (or null/0) when a helper was absent now fail the compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-19
 completed: 2026-11-19

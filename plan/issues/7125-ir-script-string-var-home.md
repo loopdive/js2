@@ -2,7 +2,7 @@
 id: 7125
 title: "IR <module-init>: a string-typed SCRIPT var in its native-string slot binds as a `string` module binding"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 completed: 2026-10-22

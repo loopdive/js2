@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 const source = readFileSync(resolve(import.meta.dirname, "../website/components/t262-view-state.js"), "utf8");
-function page(query = "", hash = "") {
+function page(query = "", { hash = "", stored, navigation = "navigate" } = {}) {
   let url = new URL(`https://website.test/project/${query}${hash}`);
   const requests = [];
   let reloads = 0;
@@ -34,8 +34,15 @@ function page(query = "", hash = "") {
       reloads++;
     },
   };
+  const storage = new Map(stored ? [["js2-target", stored]] : []);
+  const listeners = {};
   const window = {
     location,
+    localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    performance: { getEntriesByType: () => [{ type: navigation }] },
+    Event,
+    addEventListener: (type, listener) => (listeners[type] ??= []).push(listener),
+    dispatchEvent: ({ type }) => listeners[type]?.forEach((listener) => listener()),
     document: { baseURI: "https://website.test/project/" },
     history: {
       state: { preserved: true },
@@ -49,11 +56,51 @@ function page(query = "", hash = "") {
     },
   };
   vm.runInNewContext(source, { window, URL, URLSearchParams });
-  return { state: window.t262ViewState, window, requests, href: () => url.href, reloads: () => reloads };
+  return { state: window.t262ViewState, window, requests, storage, href: () => url.href, reloads: () => reloads };
 }
 
+describe("the target of the whole website (#11021)", () => {
+  const shown = (view) => [...view.state.read().shown];
+
+  it("is every target until the visitor or a link chooses one", () => {
+    assert.deepEqual(shown(page()), ["wasmgc", "linear", "native"]);
+    assert.deepEqual(shown(page("?target=unknown")), ["wasmgc", "linear", "native"]);
+    assert.deepEqual(shown(page("?target=native")), ["native"]);
+    assert.equal(page("?target=native").state.read().backend, "native");
+  });
+
+  it("is remembered for the other pages, and their address names it", () => {
+    const view = page("?keep=yes", { hash: "#part" });
+    let changes = 0;
+    view.state.targets.onChange(() => changes++);
+    view.state.targets.choose("linear");
+    view.state.targets.choose("linear");
+    assert.equal(changes, 1);
+    assert.equal(new URL(view.href()).search + new URL(view.href()).hash, "?keep=yes&target=linear#part");
+    const next = page("", { stored: view.storage.get("js2-target") });
+    assert.deepEqual(shown(next), ["linear"]);
+    assert.equal(new URL(next.href()).search, "?target=linear");
+    next.state.targets.choose("all");
+    assert.equal(new URL(next.href()).search, "");
+  });
+
+  it("follows an opened link, but not the old address of a page one returns to", () => {
+    assert.deepEqual(shown(page("?target=native", { stored: "linear" })), ["native"]);
+    for (const navigation of ["reload", "back_forward"])
+      assert.deepEqual(shown(page("?target=native", { stored: "linear", navigation })), ["linear"]);
+  });
+
+  it("names the targets only where their counts differ", () => {
+    const { lowestOf } = page().state;
+    const [a, b] = [{ label: "A", pass: 2, total: 2 }, { label: "B", pass: 1, total: 2 }]; // prettier-ignore
+    assert.equal(lowestOf([a, { ...a, label: "C" }], ["A", "C"]).countText, "2 / 2");
+    assert.equal(lowestOf([a, b], ["A", "B"]).countText, "A 2 / 2 · B 1 / 2");
+    assert.equal(lowestOf([a, b], ["A", "B"]).pass, 1);
+  });
+});
+
 describe("website conformance data selection", () => {
-  it("opens on WasmGC and offers linear memory and native programs", () => {
+  it("shows the details of WasmGC unless the address names another target", () => {
     for (const query of ["", "?backend=", "?backend=wasmgc", "?backend=unknown", "?edition=ES2015"])
       assert.equal(page(query).state.read().backend, "wasmgc", query);
     for (const backend of ["linear", "native"]) assert.equal(page(`?backend=${backend}`).state.read().backend, backend);
@@ -62,14 +109,14 @@ describe("website conformance data selection", () => {
   it("has no view of the older compiler path or the JS host (#9212)", () => {
     for (const query of ["?ir=0", "?ir=", "?mode=host", "?mode=standalone&ir=0"]) {
       const view = page(query);
-      assert.deepEqual({ ...view.state.read() }, { backend: "wasmgc", edition: null });
+      assert.deepEqual([view.state.read().backend, view.state.read().edition], ["wasmgc", null]);
       view.state.write({ edition: "ES5" });
       assert.equal(new URL(view.href()).search, "?edition=ES5");
     }
   });
 
   it("keeps backend, unrelated query and hash when the edition changes", () => {
-    const view = page("?backend=linear&edition=ES2015&keep=yes", "#language");
+    const view = page("?backend=linear&edition=ES2015&keep=yes", { hash: "#language" });
     view.state.write({ edition: "ES5" });
     const url = new URL(view.href());
     assert.equal(url.searchParams.get("backend"), "linear");
@@ -105,7 +152,11 @@ describe("website conformance data selection", () => {
     });
     view.window.document.createElement = element;
     let links;
-    view.state.renderBackendSwitch({ replaceChildren: (...nodes) => (links = nodes) }, "#goals");
+    view.state.renderBackendSwitch({ replaceChildren: (...nodes) => (links = nodes) }, "#goals", [
+      "wasmgc",
+      "linear",
+      "native",
+    ]);
     assert.deepEqual(
       links.map((link) => link.children[0]),
       ["WasmGC", "Linear memory", "Native"],

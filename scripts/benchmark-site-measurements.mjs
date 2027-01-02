@@ -3,11 +3,11 @@
 // (#9171) The merge queue can defer committing a successful refresh for hours. Every Pages build,
 // including an unrelated push, needs the newer measurements until the committed snapshot catches up.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { publishedAt, validateSnapshot } from "./benchmark-lifecycle.mjs";
+import { BENCHMARK_MANIFEST_VERSION, publishedAt, validateSnapshot } from "./benchmark-lifecycle.mjs";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 
 const REPO = "loopdive/js2";
@@ -50,6 +50,11 @@ export function useMeasuredBenchmarks({ root = process.cwd(), gh = ghWithRetry, 
       return;
     }
     const snapshot = join(dir, "candidate-snapshot");
+    const { schemaVersion } = JSON.parse(readFileSync(join(snapshot, RESULTS, "benchmark-manifest.json"), "utf8"));
+    if (schemaVersion < BENCHMARK_MANIFEST_VERSION) {
+      console.warn(`::warning::Using committed benchmarks because ${name} is from before the set of files changed.`);
+      return;
+    }
     // A queued refresh resolves main at startup. Its source may be newer than the triggering push.
     const { sourceSha, generatedAt } = validateSnapshot(snapshot);
     if (!main.has(sourceSha)) throw new Error(`Benchmark source ${sourceSha} is outside the deployed main history`);

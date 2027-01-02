@@ -2,7 +2,7 @@
 id: 7420
 title: "An unsupported compound-assignment target compiles to a silent no-op (`compileCompoundAssignment`'s error is discarded)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-19
 updated: 2026-11-19
 priority: medium

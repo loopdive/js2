@@ -13,7 +13,7 @@ task_type: bug
 area: codegen
 language_feature: top-level-await
 goal: node-compatibility
-sprint: current
+sprint: 79
 related: []
 ---
 

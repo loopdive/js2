@@ -11,7 +11,7 @@ feasibility: easy
 reasoning_effort: low
 task_type: bugfix
 area: compiler
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [8894, 8972, 9014]
 ---

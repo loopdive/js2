@@ -2,7 +2,7 @@
 id: 3593
 title: "codegen: an array literal whose object-literal elements have DIFFERENT member counts null-derefs in __module_init — uncatchable trap (NOT an Iterator.zip defect)"
 status: ready
-sprint: current
+sprint: Backlog
 assignee: ttraenkler/L-regexp
 created: 2026-07-25
 updated: 2026-12-25

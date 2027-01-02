@@ -3,7 +3,7 @@ id: 10659
 title: Share empty array storage for reads with a known receiver
 status: done
 completed: 2026-12-30
-sprint: current
+sprint: 79
 assignee: ttraenkler/codex
 created: 2026-12-30
 updated: 2026-12-30

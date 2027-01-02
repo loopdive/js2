@@ -11,9 +11,6 @@ const FURTHER_NAMES =
 const FURTHER: ReadonlySet<string> = new Set(FURTHER_NAMES.split(" "));
 /** Calls on any object that say enough where the program hands its console on. Maps have `clear`, loggers `trace`. */
 const FURTHER_CALL = /\.\s*(?:countReset|dirxml|group|groupCollapsed|groupEnd|table|timeEnd|timeLog)\s*\(/;
-/** The same for reads of a property named `console`, as of `{ console }`. */
-const FURTHER_OF_PROPERTY = new RegExp(String.raw`\.\s*console\s*\??\.\s*(?:${FURTHER_NAMES.replaceAll(" ", "|")})\b`);
-const namesFurther = (text: string): boolean => FURTHER_CALL.test(text) || FURTHER_OF_PROPERTY.test(text);
 
 /**
  * `imports` without the global `console` where js2's own is enough for all files. One indents what every file prints
@@ -24,5 +21,5 @@ export const withConsoleAsNeeded = <Import extends NodeImport>(
   texts: readonly string[],
 ): readonly Import[] =>
   globalsAsNeeded(imports, CONSOLE, (globals, isImported) =>
-    needsObject(CONSOLE, FURTHER, globals, isImported, () => texts.some(namesFurther)),
+    needsObject(CONSOLE, FURTHER, globals, isImported, texts, FURTHER_CALL),
   );

@@ -2,7 +2,7 @@
 id: 9534
 title: "`let [a, b] = [1, 2]; [a, b] = [b, a]` in a function throws"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

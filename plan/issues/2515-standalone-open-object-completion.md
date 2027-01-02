@@ -4,7 +4,7 @@ title: "host-independence: complete the standalone Wasm-native open-object/prope
 status: ready
 updated: 2026-12-25
 assignee: ttraenkler/sd-6
-sprint: 64
+sprint: Backlog
 created: 2026-06-19
 priority: high
 feasibility: hard

@@ -202,6 +202,26 @@ share the same program order and the same prebuilt objects for large bodies.
 Their compilation and timing are separate. More jobs can increase peak
 memory. Keep the measurement machine idle for the comparison.
 
+### Limit temporary LLVM source files
+
+Set `JS2_LLVM_BOUNDED_INPUTS=1` with an explicit `JS2_LLVM_JOBS` to keep
+each temporary `.ll` file only while clang compiles it. Leave the variable
+unset for the default behavior. To compare both modes on the same module, run
+
+```sh
+JS2_LLVM_JOBS=2 node --import tsx "$driver" fixture .tmp/ts-files
+JS2_LLVM_JOBS=2 JS2_LLVM_BOUNDED_INPUTS=1 node --import tsx "$driver" fixture-rebuild .tmp/ts-bounded .tmp/ts-files
+```
+
+In `build.json`, check that the second build reports `native.boundedInputs`
+as true and that `native.inputs` matches in name, order and SHA-256 digest.
+Both modes hash the precompiled object for each large unit. Compare
+`native.pairMs` for the overall cost. Only bounded mode hashes the inputs
+before training, so its `native.instrumentedMs` includes that work.
+The driver rejects an older compiler that ignores the input callback. The job limit
+applies to temporary LLVM sources. Object files, profiles, executables
+and in-memory source text still need space.
+
 ### Reuse unchanged LLVM units between builds
 
 With `JS2_LLVM_JOBS`, optionally set `JS2_LLVM_OBJECTS` to a trusted local
@@ -212,14 +232,18 @@ JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fix
 JS2_LLVM_JOBS=2 JS2_LLVM_OBJECTS=.tmp/ts-objects node --import tsx "$driver" fixture .tmp/ts-next
 ```
 
-In `build.json`, `native.objects.training` and `native.objects.control`
-count eligible LLVM units (`lookups`) and successful compilations
-(`compiled`) separately. Their difference counts reused units.
+In `build.json`, `native.objects` reports `training`, `control` and
+`profileUse` separately. For each stage, subtract successful compilations
+(`compiled`) from eligible LLVM units (`lookups`) to count reused units.
 Zero lookups means no units were eligible or the store was inactive,
 for example when clang could not be identified. Writes are best effort.
 Start with an empty directory for a cold build and report repeat builds
-separately. Each build links fresh executables, compiles the C driver,
-runs training, merges its own counters and applies that new profile.
+separately.
+
+Every build compiles the C driver, runs training, merges fresh counters
+and links new executables. Reusing a profile-optimized object requires
+the same compiler, flags and LLVM unit, plus byte-identical merged profile
+data (`.profdata`).
 
 ## Retry after an interrupted native build
 
@@ -252,3 +276,25 @@ covers resolving the graph through saving the rechecked module. It excludes
 the reference run and field replay. Use the finished directory with
 `compare` as usual. A lone module, ranking, incomplete checkpoint or
 successful build cannot be resumed.
+
+## Repeat only the native build
+
+Use `rebuild` with a completed build to compare LLVM job counts or
+object-store settings on the same Linear module. For example, after a
+successful static build, run the following in the same checkout.
+
+```sh
+JS2_LLVM_JOBS=2 node --max-old-space-size=12288 --import tsx "$driver" rebuild .tmp/native-two .tmp/ts-static
+```
+
+Use a new destination. Pass the original field ranking directory and
+pin, if any, as for `resume`. Use `fixture-rebuild` for the small fixture.
+The driver checks the finished build record and all three artifacts,
+revalidates the checkpoint and reruns the Wasm answer checks. Both native
+programs are built and verified again, including fresh LLVM training.
+The source directory stays unchanged.
+
+In the new `build.json`, `resume.completed` is true. The Linear timings
+describe the original build. Report `resume.validationMs` and
+`native.pairMs` separately. Use a fresh `build` to measure a full compile
+or to compare compiler revisions.

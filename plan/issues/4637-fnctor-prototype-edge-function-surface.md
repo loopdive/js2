@@ -8,7 +8,7 @@ completed: 2026-08-23
 # S13.2.2_A17_T3, which the agent measured to be a `with`-statement scoping
 # row (deferred feature), not a construct-return crash — mis-attributed in
 # the plan, owner recorded in ## Residuals.
-sprint: current
+sprint: 79
 created: 2026-08-23
 updated: 2026-08-23
 priority: high

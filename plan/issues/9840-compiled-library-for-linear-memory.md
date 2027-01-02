@@ -11,7 +11,7 @@ feasibility: medium
 task_type: infrastructure
 area: ir
 goal: test262-conformance
-sprint: current
+sprint: 79
 parent: 8635
 related: [8635, 8759, 9390, 9668, 9595, 9821]
 # 2026-12-26: two lines ask the library for its bodies; the code is in library-bodies.ts and program-library.ts.

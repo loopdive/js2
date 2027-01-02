@@ -2,7 +2,7 @@
 id: 8545
 title: "auto-park puts hold on PRs that only stood behind a red queue entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

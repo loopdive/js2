@@ -10,7 +10,7 @@ reasoning_effort: high
 task_type: bug
 area: codegen, npm-compat, dogfood
 goal: correctness
-sprint: current
+sprint: Backlog
 depends_on: [4577, 4578]
 assignee: ttraenkler/codex
 horizon: s

@@ -3,7 +3,7 @@ id: 6754
 title: "tailwindcss standalone-dynamic lane: `class extends Map` with a field breaks the struct hierarchy (`U` / `__anonClass_70` no longer an exact mutable-field prefix of `Map`)"
 status: done
 completed: 2026-10-05
-sprint: current
+sprint: 79
 created: 2026-09-29
 updated: 2026-10-05
 priority: high

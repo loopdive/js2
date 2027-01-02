@@ -4,7 +4,7 @@ title: "standalone: the vec-overlay companion table is append-only and every slo
 status: done
 completed: 2026-10-11
 assignee: ttraenkler/claude-session-d
-sprint: current
+sprint: 79
 goal: standalone-gap
 area: compiler
 priority: high

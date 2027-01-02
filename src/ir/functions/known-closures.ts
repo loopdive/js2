@@ -21,12 +21,13 @@ type Closure = ts.ArrowFunction | ts.FunctionExpression | FunctionLocalDeclarati
 
 export interface KnownClosureGroup {
   readonly closures: ReadonlySet<Closure>;
-  readonly calls: ReadonlySet<ts.CallExpression>;
+  /** Each call with the closures that it can run. */
+  readonly calls: ReadonlyMap<ts.CallExpression, readonly Closure[]>;
   readonly form: KnownClosure;
 }
 
-export function knownClosures(source: ts.SourceFile, types: KnownTypes): readonly KnownClosureGroup[] {
-  const plain = plainClosures(source);
+export function knownClosures(files: ReadonlySet<ts.SourceFile>, types: KnownTypes): readonly KnownClosureGroup[] {
+  const plain = plainClosures(files);
   const seen = new Set<Closure>();
   const groups: KnownClosureGroup[] = [];
   for (const first of plain) {
@@ -41,7 +42,7 @@ export function knownClosures(source: ts.SourceFile, types: KnownTypes): readonl
 /** `first`, the closures its calls can reach as well, and so on; `isKnown` if those calls reach nothing else. */
 function reachedWith(first: Closure, plain: ReadonlySet<ts.Node | string>, types: KnownTypes) {
   const closures = new Set([first]);
-  const calls = new Set<ts.CallExpression>();
+  const calls = new Map<ts.CallExpression, readonly Closure[]>();
   let isKnown = true;
   for (const closure of closures) {
     const callers = types.flow.functions.callersOf(closure);
@@ -53,9 +54,9 @@ function reachedWith(first: Closure, plain: ReadonlySet<ts.Node | string>, types
       }
       if (at.arguments.length !== closure.parameters.length) isKnown = false;
       if (calls.has(at)) continue;
-      calls.add(at);
       const callee = types.expression(at.expression);
       const callees = objectsOf(callee).flatMap(({ origin }) => (plain.has(origin.at) ? [origin.at as Closure] : []));
+      calls.set(at, callees);
       if (callee.open || callees.length !== callee.types.size) isKnown = false;
       callees.forEach((each) => closures.add(each));
     }
@@ -82,13 +83,13 @@ const isPlainCall = (at: ts.Node): at is ts.CallExpression =>
   !at.arguments.some(ts.isSpreadElement);
 
 /** The closures that take their parameters as they come, run to their end, and do not look at how they were called. */
-function plainClosures(source: ts.SourceFile): ReadonlySet<Closure> {
+function plainClosures(files: ReadonlySet<ts.SourceFile>): ReadonlySet<Closure> {
   const found = new Set<Closure>();
   const visit = (node: ts.Node): void => {
     if (isClosure(node) && isPlain(node)) found.add(node);
     forEachChild(node, visit);
   };
-  visit(source);
+  files.forEach(visit);
   return found;
 }
 

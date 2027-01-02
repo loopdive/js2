@@ -304,14 +304,9 @@ export const stringBenchmarks: BenchmarkDef[] = [
     name: "string/concat-short",
     iterations: 50,
     opsPerCall: 10000,
-    // No per-benchmark floor: measured 2026-08-01 at 3.79 ns/op (js) and
-    // 5.93 (gc-native). `minNsPerOp` is documented as "roughly a quarter of the
-    // honest cost", which here is ~0.95 ns — i.e. below the universal 1 ns
-    // bound, so the universal bound is already the right and only floor. The
-    // earlier `minNsPerOp: 2` sat only 1.9x under the honest js cost, tight
-    // enough that a machine faster than this container would trip it and fail
-    // the run on a benchmark that was never hoisted in the first place (a rope
-    // concat of a growing string is inherently not loop-invariant).
+    // Native code takes 1.6 ns/op on CI's fastest machines (#11026). A rope concat
+    // of a growing string is inherently not loop-invariant.
+    minNsPerOp: 0.4,
     source: `
 export function run(): number {
   let s = "";
@@ -326,10 +321,8 @@ export function run(): number {
     name: "string/concat-long",
     iterations: 50,
     opsPerCall: 1000,
-    // Same reasoning as concat-short, and tighter still: measured 4.19 ns/op
-    // (js), so the previous `minNsPerOp: 3` had only a 1.4x margin — it was far
-    // more likely to fire on a fast machine than on a collapsed loop, which is
-    // 20x+ too fast, not 1.4x. The universal 1 ns bound covers it.
+    // As in concat-short, native code takes 1 ns/op.
+    minNsPerOp: 0.25,
     source: `
 export function run(): number {
   const chunk = "x".repeat(1024);
@@ -345,7 +338,7 @@ export function run(): number {
     name: "string/indexOf",
     iterations: 50,
     opsPerCall: 1000,
-    minNsPerOp: 5,
+    minNsPerOp: 2,
     source: `
 export function run(): number {
   const haystack = "abcdefghij".repeat(1000);
@@ -361,7 +354,7 @@ export function run(): number {
     name: "string/includes",
     iterations: 50,
     opsPerCall: 1000,
-    minNsPerOp: 5,
+    minNsPerOp: 2,
     source: `
 export function run(): number {
   const haystack = "abcdefghij".repeat(1000);
@@ -465,7 +458,7 @@ export function run(): number {
     name: "string/trim",
     iterations: 100,
     opsPerCall: 10000,
-    minNsPerOp: 5,
+    minNsPerOp: 2,
     source: `
 export function run(): number {
 ${variantTable(TRIM_VARIANTS)}
@@ -481,7 +474,7 @@ ${variantTable(TRIM_VARIANTS)}
     name: "string/startsWith-endsWith",
     iterations: 100,
     opsPerCall: 20000,
-    minNsPerOp: 2,
+    minNsPerOp: 0.5,
     source: `
 export function run(): number {
 ${variantTable(STARTS_ENDS_VARIANTS)}

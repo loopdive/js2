@@ -11,7 +11,7 @@ feasibility: easy
 task_type: implementation
 area: ir
 goal: performance
-sprint: current
+sprint: 79
 related: [8032, 8102, 7682]
 assignee: "ttraenkler/codex"
 ---

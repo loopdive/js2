@@ -2,7 +2,7 @@
 id: 10173
 title: "Rare arms, shared throws and Number regions on Wasm code in columns"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

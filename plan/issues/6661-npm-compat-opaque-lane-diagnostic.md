@@ -2,7 +2,7 @@
 id: 6661
 title: "npm-compat standalone-dynamic lane: 10 packages showed an opaque or wrong reason ('package entry did not produce a runnable Wasm module', 'Cannot find module jest-config', 'Signature declarations can only be used in TypeScript files')"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-23
 completed: 2026-09-23

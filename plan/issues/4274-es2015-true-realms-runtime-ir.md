@@ -2,7 +2,7 @@
 id: 4274
 title: "ES2015 true realms: replace `$262.createRealm` pseudo-realm with IR/runtime realm identity (128 files)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-09-20
 priority: high

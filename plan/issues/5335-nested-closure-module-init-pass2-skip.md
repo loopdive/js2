@@ -2,7 +2,7 @@
 id: 5335
 title: "REGRESSION on main: module-init pass-2 skip silently miscompiles nested closures (outer()()() → 0)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

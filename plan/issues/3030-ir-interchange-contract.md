@@ -2,7 +2,7 @@
 id: 3030
 title: "Stable serializable IR contract (interchange v1): versioned canonical JSON + schema, verified types, external-consumer ready"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-04
 updated: 2026-07-04
 priority: high

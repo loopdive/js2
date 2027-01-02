@@ -12,7 +12,7 @@ task_type: bug
 area: compiler, ir
 language_feature: modules, dom
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [9168, 9434, 9760, 9836]
 ---
 

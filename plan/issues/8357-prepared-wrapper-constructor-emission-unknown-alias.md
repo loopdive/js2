@@ -2,7 +2,7 @@
 id: 8357
 title: "Prepared path: a wrapper constructor through a variable fails emission with 'unknown intrinsic alias'"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-21
 updated: 2026-12-21
 priority: medium

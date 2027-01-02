@@ -12,7 +12,7 @@ task_type: bugfix
 area: test262-runner
 es_edition: ES2022
 goal: test262-conformance
-sprint: current
+sprint: 79
 files:
   - scripts/test262-module-goal.mjs
 related: [3489, 3504, 6491, 9209]

@@ -2,7 +2,7 @@
 id: 9134
 title: "A program with a large realm fails to compile when its start leaves too few steps for reading its objects"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

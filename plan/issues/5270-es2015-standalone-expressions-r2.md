@@ -2,7 +2,7 @@
 id: 5270
 title: "ES2015 standalone: expressions — r2 residual pass (89 rows)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-02
 updated: 2026-09-03
 completed: 2026-09-03

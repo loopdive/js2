@@ -8,6 +8,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { compareCompletion, loadIssues } from "../website/dashboard/load-issues.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
+// A git hook names the real repository in the environment, and `loadIssues` asks git.
+for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
 const project = mkdtempSync(join(tmpdir(), "issue-9301-"));
 afterAll(() => rmSync(project, { recursive: true, force: true }));
 
@@ -35,10 +37,11 @@ describe("#9301 issue board", () => {
     expect(done.map(({ id }) => id)).toEqual(["31", "20", "30", "10", "40"]);
   });
 
-  it("reads its score from a published result of the IR path only", () => {
+  it("reads its score from the results of the shown targets only", () => {
     const page = readFileSync(join(ROOT, "website/dashboard/index.html"), "utf8");
     const results = [...page.matchAll(/["'`]([^"'`]*benchmarks\/results\/[^"'`]*|https:\/\/raw\.[^"'`]*)["'`]/g)];
-    expect(results.map(([, url]) => url)).toEqual(["../benchmarks/results/test262-standalone-ir-report.json"]);
+    expect(results.map(([, url]) => url)).toEqual(["../benchmarks/results/test262-standalone-report.json"]);
+    expect(page).toContain("fetchShown(MEASUREMENT_URL)");
     expect(readFileSync(join(ROOT, "scripts/build-pages.js"), "utf8")).toContain('"test262-standalone-ir-report.json"');
   });
 });

@@ -2,7 +2,7 @@
 id: 9048
 title: "Prepared path: a number goes through a chain of operations without a box"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

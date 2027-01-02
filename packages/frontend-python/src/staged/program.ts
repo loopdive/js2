@@ -18,11 +18,13 @@ import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
 import { Evaluator, type Live, type LoopMemory, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
-import { packageOf, parentOf } from "./imports.js";
+import { moduleLocation, packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
 import { marshalModule } from "./standard/marshal.js";
+import { bisectModule } from "./standard/bisect.js";
+import { statModule } from "./standard/stat.js";
 import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
 import { structOps } from "./standard/struct-ops.js";
@@ -35,11 +37,23 @@ import { type Accelerator, kernelModule, stagedModule, typedModule } from "./sup
 import { recordBuiltins } from "./python-names.js";
 import { clearTypeDescriptors } from "./slots.js";
 import { FileScope } from "./scope.js";
-import { OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
+import { defaultSource, OPTIONAL_MODULES, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
+import { FrozenImports, rememberLoader } from "./standard/frozen.js";
 import { installSys } from "./standard/sys.js";
-import { Cells, type Dynamic, type Instance, ModuleObject, moduleCode, str, tuple, type Value } from "./values.js";
+import {
+  Cells,
+  docstring,
+  NONE,
+  type Dynamic,
+  type Instance,
+  ModuleObject,
+  moduleCode,
+  str,
+  tuple,
+  type Value,
+} from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -80,6 +94,7 @@ interface Setting {
   readonly find: FindModule;
   readonly accelerator?: Accelerator;
   readonly findForeign?: FindForeign;
+  readonly textFiles?: ReadonlyMap<string, string>;
   /** The code runs for good while it is evaluated, and leaves no program. */
   readonly live?: Live;
   readonly hasLaterLists?: boolean;
@@ -88,7 +103,16 @@ interface Setting {
   readonly parse?: (text: string) => readonly Statement[];
 }
 
+const intrinsicModules = new Map<string, (run: Evaluator) => ModuleObject>([
+  ["gc", gcModule],
+  ["unicodedata", () => unicodeModule()],
+  ["marshal", marshalModule],
+  ["_bisect", bisectModule],
+  ["_stat", statModule],
+]);
+
 export function evaluation({
+  textFiles,
   find,
   accelerator,
   findForeign,
@@ -99,7 +123,10 @@ export function evaluation({
 }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
+  const imports = new FrozenImports();
   const sources = new Map<string, string>();
+
+  for (const [path, text] of textFiles ?? []) sources.set(path.replace(/^\//, ""), text);
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const packageName = packageOf(name === "__main__" ? "" : name, fileName);
@@ -109,9 +136,7 @@ export function evaluation({
     ]);
     if (!isLibrary && run.builtinNamespace)
       cells.set("__builtins__", name === "__main__" ? run.builtinNamespace : run.builtinNamespace.dict);
-    // Supplied files live under the virtual root. Their paths survive chdir.
-    if (!isLibrary && fileName && !fileName.startsWith("<"))
-      cells.set("__file__", str(fileName.startsWith("/") ? fileName : "/" + fileName));
+    if (!isLibrary) moduleLocation(cells, fileName, name === packageName);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", fileName);
     return { module, scope: new FileScope(cells, fileName, isLibrary, packageName, module) };
   };
@@ -121,6 +146,8 @@ export function evaluation({
     const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
     sources.set(file.name, text);
     const original = file === ORIGINALS.get(name);
+    // A project file shadowing a bundled library keeps its own location.
+    if (original || !ORIGINALS.has(name)) rememberLoader(module, imports.enabled(name));
     if (original) {
       installWarnings(run, module, sources);
       if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
@@ -136,6 +163,7 @@ export function evaluation({
           if (!(error instanceof PythonSyntaxError) || isLibrary || name === "__main__") throw error;
           sourceError(run, error, text, file.name, "exec", at);
         }
+        module.cells.set("__doc__", docstring(body[0]) ?? NONE);
         scope.futureFlags = importedFlags(body);
         scope.code = moduleCode(file.name, scope.futureFlags, "exec", body, text);
         runStatements(run, scope, body);
@@ -145,7 +173,9 @@ export function evaluation({
       run.heap.delete(run.modules, name);
       throw error;
     }
-    return module;
+    // A module may replace itself during execution, e.g. decimal imports _pydecimal.
+    const published = run.modules.get(name);
+    return published?.kind === "module" ? published : module;
   };
 
   const findModule = (name: string, at: Node): ModuleObject | undefined => {
@@ -167,18 +197,11 @@ export function evaluation({
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
-    const file = library ? { name, text: library.modules.get(name)! } : find(name);
+    const file = library ? { name, text: library.modules.get(name)! } : imports.resolve(name, find);
     const definitionOf = file ? undefined : findForeign?.(name);
-    const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
+    const own = file ?? (definitionOf ? undefined : defaultSource(name));
     if (!own && !definitionOf) {
-      const intrinsic =
-        name === "gc"
-          ? gcModule(run)
-          : name === "unicodedata"
-            ? unicodeModule()
-            : name === "marshal"
-              ? marshalModule(run)
-              : undefined;
+      const intrinsic = intrinsicModules.get(name)?.(run);
       if (intrinsic) {
         run.heap.set(run.modules, name, intrinsic);
         return intrinsic;
@@ -195,6 +218,7 @@ export function evaluation({
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(run.modules, name, module);
+    if (name === "_imp" && own === ORIGINALS.get(name)) imports.install(run, module.cells);
     if (name === "types" && library) {
       run.heap.set(module.cells, "CellType", run.intrinsicType("cell"));
       run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));
@@ -270,8 +294,9 @@ export function residualProgram(
   find: FindModule,
   accelerator?: Accelerator,
   findForeign?: FindForeign,
+  textFiles?: ReadonlyMap<string, string>,
 ): ResidualProgram {
-  const setting = { find, accelerator, findForeign };
+  const setting = { find, accelerator, findForeign, textFiles };
   try {
     return evaluatedWith(main, { ...setting, hasLaterLists: true });
   } catch (error) {

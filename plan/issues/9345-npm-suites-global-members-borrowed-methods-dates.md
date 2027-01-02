@@ -12,7 +12,7 @@ task_type: bug
 area: ir
 language_feature: global-object, array-methods, date-parse
 goal: npm-library-support
-sprint: current
+sprint: 79
 parent: 7354
 related: [8754, 8679, 7694, 8552, 9132]
 ---

@@ -2,7 +2,7 @@
 id: 6865
 title: "IR source maps: complete unmapped interval recording and safe VLQ rendering"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-06
 updated: 2026-12-25
 assignee: ttraenkler/codex-ir-source-map-unmapped-emission-20261006

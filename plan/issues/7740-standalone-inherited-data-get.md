@@ -2,7 +2,7 @@
 id: 7740
 title: "Read a live inherited data property after proving its receiver has no own entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-08
 completed: 2026-12-08

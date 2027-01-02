@@ -229,6 +229,7 @@
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/unproven-bounds.ts",
+        "src/ir/analysis/ordered-distance.ts",
         "src/ir/analysis/counter-conversions.ts",
         "src/ir/analysis/string-fill.ts",
         "src/ir/analysis/cyclic-index.ts",
@@ -600,6 +601,7 @@
       "roots": [
         "src/runtime/wasmgc",
         "src/stdlib/date",
+        "src/stdlib/json",
         "src/stdlib/library-function.ts",
         "src/stdlib/number",
         "src/stdlib/text.ts",
@@ -616,7 +618,7 @@
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
-        "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/json-parse-cursor.ts",
         "src/runtime/wasmgc/values/raw-json-body.ts",
         "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
@@ -2481,7 +2483,8 @@
     {
       "path": "src/ir/lowering/buffer-walks.ts",
       "issue": 9921
-    }
+    },
+    { "path": "src/runtime/wasmgc/values/json-parse-errors.ts", "issue": 11089 }
   ],
   "moves": [
     {
@@ -2888,6 +2891,11 @@
     },
     {
       "path": "src/stdlib/date",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/json",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -4501,14 +4509,6 @@
       "nextBoundary": "Pure source-entry planner; becomes clean once src/ts-api.ts leaves migration debt."
     },
     {
-      "path": "src/shared/lazily.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "10065",
-      "nextBoundary": "It imports nothing; it moves with the checker, its only user."
-    },
-    {
       "path": "src/shared/js-source-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4637,6 +4637,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/first-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4690,6 +4698,14 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "10028",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/single-runs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -5941,6 +5957,14 @@
       "nextBoundary": "The pass uses inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that one to the core node module first."
     },
     {
+      "path": "src/ir/passes/unroll-short-loops.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "11009",
+      "nextBoundary": "The pass uses iteration-groups.ts, which reads the mixed src/ir/nodes.ts aliases. Move that one to the core node module first."
+    },
+    {
       "path": "src/ir/passes/unroll-and-jam.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5987,6 +6011,14 @@
       "destination": "ir-passes",
       "owner": "9055",
       "nextBoundary": "The pass takes its new values from new-values.ts. It becomes an ir-passes root together with that module."
+    },
+    {
+      "path": "src/ir/passes/steady-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9055",
+      "nextBoundary": "It reads the core node module, value-types.ts and function-contents.ts. It becomes an ir-passes root together with instance-uses.ts and rewriting.ts."
     },
     {
       "path": "src/ir/passes/scalar-records.ts",

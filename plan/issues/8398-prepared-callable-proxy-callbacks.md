@@ -10,7 +10,7 @@ feasibility: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 related: [8039, 8358]
 ---
 

@@ -2,7 +2,7 @@
 id: 7364
 title: "Prepared path: RegExp literals and unadmitted Object.defineProperty refuse by name instead of crashing the compile"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 completed: 2026-11-19

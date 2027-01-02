@@ -29,10 +29,48 @@ export function bitResult(op: BitOperator, a: bigint, b: bigint, at: Node): bigi
 }
 
 function floorDiv(a: bigint, b: bigint, mod: boolean, at: Node): bigint {
-  if (!b) return raise("ZeroDivisionError", mod ? "integer modulo by zero" : "integer division or modulo by zero", at);
+  if (!b) return raise("ZeroDivisionError", "division by zero", at);
   const rest = a % b;
   const adjust = rest !== 0n && rest < 0n !== b < 0n;
   return mod ? (adjust ? rest + b : rest) : a / b - (adjust ? 1n : 0n);
+}
+
+/** The three-argument form of pow reduces every intermediate product. */
+export function modularPower(base: Value, exponent: Value, modulus: Value, at: Node): Value {
+  const part = (v: Value): bigint => {
+    if (v.kind === "int" || v.kind === "bool" || v.kind === "wide") return BigInt(v.value);
+    if (v.kind === "dynamic" || v.kind === "split integer" || v.kind === "instance")
+      return refuse("modular exponentiation needs known integer operands", at);
+    return raise("TypeError", "pow() 3rd argument not allowed unless all arguments are integers", at);
+  };
+  let x = part(base),
+    n = part(exponent);
+  const m = part(modulus);
+  if (!m) return raise("ValueError", "pow() 3rd argument cannot be 0", at);
+  const size = m < 0n ? -m : m;
+  if (size === 1n) return int(0);
+  x = floorDiv(x, size, true, at);
+  if (n < 0n) {
+    // Track the coefficient of x in Euclid's algorithm.
+    let a = size,
+      b = x,
+      u = 0n,
+      v = 1n;
+    while (b) {
+      const q = a / b;
+      [a, b] = [b, a % b];
+      [u, v] = [v, u - q * v];
+    }
+    if (a !== 1n) return raise("ValueError", "base is not invertible for the given modulus", at);
+    x = u;
+    n = -n;
+  }
+  let result = 1n;
+  for (; n; n >>= 1n) {
+    if (n & 1n) result = (result * x) % size;
+    x = (x * x) % size;
+  }
+  return integer(floorDiv(result, m, true, at));
 }
 
 export function asFloat(n: bigint, at: Node) {

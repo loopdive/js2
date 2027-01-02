@@ -2,7 +2,7 @@
 id: 7675
 title: "Native core helpers sit on the positional fallback instead of an owned registry (1,543 helpers)"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-11-29
 updated: 2026-11-29
 priority: low

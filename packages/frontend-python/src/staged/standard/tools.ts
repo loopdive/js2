@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Small modules of Python's library, each with the part that libraries ask for. */
 import { COPY_MODULE } from "../../generated/python-collections.js";
+import { GROUPBY_API } from "./groupby.js";
 import { WEAKREF } from "./weakref.js";
 import { SINGLE_DISPATCH } from "../../generated/python-dispatch.js";
 import { CLASS_HELPERS } from "../../generated/python-platform.js";
 import { INSPECT } from "./introspection.js";
-import { CACHED_PROPERTY, ORDERING, WRAPPERS } from "../../generated/python-functools.js";
+import { CACHED_PROPERTY, ORDERING, PARTIAL, WRAPPERS } from "../../generated/python-functools.js";
 const FUNCTOOLS = `
 from types import GenericAlias
 ${CACHED_PROPERTY}
@@ -38,9 +39,9 @@ def lru_cache(maxsize=128, typed=False):
 def cache(fn):
     return lru_cache(None)(fn)
 
-def partial(func, *given, **named):
-    return lambda *args, **keywords: func(*given, *args, **{**named, **keywords})
-
+from reprlib import recursive_repr
+from types import MethodType
+${PARTIAL}
 
 def reduce(function, iterable, *initial):
     values = iter(iterable)
@@ -56,6 +57,7 @@ ${SINGLE_DISPATCH}
 
 const ITERTOOLS = `
 from _staged import islice, zip_longest
+${GROUPBY_API}
 
 def count(start=0, step=1):
     while True:
@@ -113,6 +115,22 @@ def takewhile(predicate, iterable, /):
 
 
 def batched(iterable, n, *, strict=False):
+    """Batch data into tuples of length n. The last batch may be shorter than n.
+
+Loops over the input iterable and accumulates data into tuples
+up to size n.  The input is consumed lazily, just enough to
+fill a batch.  The result is yielded as soon as a batch is full
+or when the input iterable is exhausted.
+
+    >>> for batch in batched('ABCDEFG', 3):
+    ...     print(batch)
+    ...
+    ('A', 'B', 'C')
+    ('D', 'E', 'F')
+    ('G',)
+
+If "strict" is True, raises a ValueError if the final batch is shorter
+than n."""
     from operator import index
     n = index(n)
     if n < 1:
@@ -185,16 +203,9 @@ def accumulate(iterable):
 def repeat(value, times):
     return iter([value] * times)
 
-
-def product(*iterables, repeat=1):
-    found = [()]
-    for values in [tuple(values) for values in iterables] * repeat:
-        found = [(*one, value) for one in found for value in values]
-    return iter(found)
-
 `;
 
-const NUMBERS = `
+export const NUMBERS = `
 class _Question(type):
     def __instancecheck__(self, value):
         return isinstance(value, self._types)
@@ -241,6 +252,8 @@ class _Sample:
     def method(self):
         pass
 MethodType = type(_Sample().method)
+MethodWrapperType = type(_Sample().__getattribute__)
+BuiltinMethodType = BuiltinFunctionType
 MemberDescriptorType = type(_Sample.member)
 class _Storage: pass
 GetSetDescriptorType = type(_Storage.__dict__["__dict__"])
@@ -249,6 +262,8 @@ del _Sample
 
 class MappingProxyType:
     def __init__(self, names, /):
+        if isinstance(names, (list, tuple)) or not (isinstance(names, (dict, str, bytes, bytearray, range, memoryview)) or hasattr(type(names), "__getitem__")):
+            raise TypeError("mappingproxy() argument must be a mapping, not " + type(names).__name__)
         self._mapping = names
 
     def __getitem__(self, key):
@@ -294,6 +309,5 @@ class SimpleNamespace:
   ["inspect", INSPECT],
   ["copy", COPY_MODULE],
   ["itertools", ITERTOOLS],
-  ["numbers", NUMBERS],
   ["weakref", WEAKREF],
 ];

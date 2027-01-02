@@ -2,7 +2,7 @@
 id: 8932
 title: "runtime: exported functions of a standalone module take and return strings, arrays and objects"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

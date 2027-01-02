@@ -3,7 +3,7 @@ id: 8375
 title: "Temporal library: the shared modules and Temporal.PlainTime"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

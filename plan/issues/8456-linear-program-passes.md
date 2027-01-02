@@ -3,7 +3,7 @@ id: 8456
 title: "Linear memory runs the program passes"
 status: done
 completed: 2026-12-22
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 priority: high

@@ -13,7 +13,7 @@ task_type: refactor
 area: ir
 language_feature: python
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 # The interface between JavaScript's arrays and Python (src/ir/arrays/number-arrays.ts) is new; the rest of it is offset.
 layer-budget-allow-middle:
   count: 1

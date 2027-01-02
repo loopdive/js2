@@ -3,7 +3,7 @@ id: 6971
 title: "standalone: instances of an ON-DEMAND fnctor (escape-gate-unapproved constructor) have no `$bag` slot, so every one that grows a property is prepended to the never-pruned `$ClosurePropEntry` registry and every bag lookup walks it (Octane deltablue ~35 % in `__closure_bag_lookup`)"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 created: 2026-10-11
 priority: high
 horizon: s

@@ -14,7 +14,7 @@ reasoning_effort: medium
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 depends_on: [8377]
 loc-budget-allow:
   # 2026-12-23: +8, all rows of the realm's own table: the statics' names, their members row, their selectors, and the

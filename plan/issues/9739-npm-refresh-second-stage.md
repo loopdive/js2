@@ -2,7 +2,7 @@
 id: 9739
 title: "The second stage of an npm refresh can land"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-26
 updated: 2026-12-26
 completed: 2026-12-26

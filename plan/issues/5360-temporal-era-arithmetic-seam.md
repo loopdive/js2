@@ -3,7 +3,7 @@ id: 5360
 title: "A `= undefined` parameter default discards the argument (slot + typeof/String folds) — surfaced as `eraName must be string or undefined` on 5 of the 123 Temporal calendar rows; the `Unsupported era name` / `not matched by any era` buckets are a polyfill version gap, not a compiler defect"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

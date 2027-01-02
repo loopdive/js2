@@ -6,20 +6,20 @@ import { i32LiteralValue } from "../analysis/i32-slots.js";
 import { type CountedArray, countedArray } from "../analysis/object-flow/array-makers.js";
 import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
+import { irVecNewFilledSymbol } from "../core/vector-runtime.js";
 import { tableOf } from "../dynamic/number-memory-allocations.js";
 import { ARRAY_APPEND_HELPER, ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
-import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
-import { when } from "./proven-array-forms.js";
+import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import { growingArray } from "./proven-array-views.js";
 import { asLength, lengthInVector, numberKey, VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { MadeArray, SealedArray } from "./sealed-facts.js";
 import { CARRIER, F64, FAR_NUMBERS, I32, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, emptyContent, numberOf } from "./sealed-values.js";
+import { boxed, emptyContent, newArrayStruct, numberOf } from "./sealed-values.js";
 
 /** What the lowering of the code around it supplies. */
 export interface ArraySource extends Pick<SealedCallSource, "value" | "callFunction"> {
@@ -68,20 +68,17 @@ export const growingVector = (
   contents: readonly IrValueId[],
 ): IrValueId => vectorOf(builder, elements, contents, irVec(elements.type));
 
-/** The struct of an array that can change; `others` makes its second array. */
+/** The struct of an array that can change; `others` is its second array. */
 export function growingStruct(
   builder: IrFunctionBuilder,
   array: SealedArray,
   shapes: SealedShapes,
   vector: IrValueId,
-  others: (vector: IrValueId) => IrValueId = () => noOthers(builder),
+  others: IrValueId = noOthers(builder),
 ): IrValueId {
-  // No null prototype: that is the mark of an instance that stands for undefined.
-  const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
-  const { shape } = shapes.arrayOf(array);
-  const parts = [prototype, vector, others(vector)];
+  const parts = [vector, others];
   if (array.elements === "int32") parts.push(emptyContent(builder, FAR_NUMBERS));
-  return builder.emitBox(builder.emitClassNew(shape, parts), irDynamic());
+  return newArrayStruct(builder, shapes.arrayOf(array).shape, parts);
 }
 
 /** (#10720) Whether a vector of int32s shows what the element is, without the far one. */
@@ -114,8 +111,8 @@ export function makeProvenArray(
 ): IrValueId {
   const elements = arrayElements(builder, array, shapes);
   const { hole, into } = elements;
-  const make = (contents: readonly IrValueId[], others?: (made: IrValueId) => IrValueId): IrValueId =>
-    growingStruct(builder, array, shapes, growingVector(builder, elements, contents), others);
+  const make = (contents: readonly IrValueId[]): IrValueId =>
+    growingStruct(builder, array, shapes, growingVector(builder, elements, contents));
   const contentsOf = (nodes: readonly ts.Expression[]): IrValueId[] =>
     nodes.map((each) => (ts.isOmittedExpression(each) ? hole() : into(source.value(each))));
   const makeOf = (nodes: readonly ts.Expression[]): IrValueId => {
@@ -144,14 +141,11 @@ export function makeProvenArray(
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true), longest);
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
   // Not `arrayToFill`: undefined is an element here, and the ordinary code tells it from a length.
-  return make([], (made) => {
-    const fill = () => {
-      const last = builder.emitBinary("i32.sub", index, word(builder, 1), I32);
-      when(builder, index, () => setElement(builder, elements, made, last, hole()));
-      return noOthers(builder);
-    };
-    return builder.emitIfElseValue(isBelow, fill, ordinary, CARRIER);
-  });
+  const count = builder.emitSelect(isBelow, index, word(builder, 0), I32);
+  const filled = irIntrinsicFuncRef(irVecNewFilledSymbol(elements.type));
+  const holes = builder.emitCall(filled, [elements.stored(hole()), count], irVec(elements.type))!;
+  const others = builder.emitIfElseValue(isBelow, () => noOthers(builder), ordinary, CARRIER);
+  return growingStruct(builder, array, shapes, holes, others);
 }
 
 /** (#9848) `Array.from({ length }, element)`, which calls `element` with undefined and each index. */

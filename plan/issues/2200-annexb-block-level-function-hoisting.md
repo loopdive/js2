@@ -3,7 +3,7 @@ id: 2200
 title: "Annex B B.3.3 block-level function declaration hoisting — outer binding created/initialized incorrectly (~186 test262 fails)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-06-19
 updated: 2026-12-25
 phase1: done

@@ -12,7 +12,7 @@ task_type: feature
 area: resolver
 language_feature: commonjs
 goal: npm-library-support
-sprint: current
+sprint: 79
 horizon: m
 es_edition: n/a
 related: [1279, 6663, 6725, 8054, 8162, 8549]

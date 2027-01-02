@@ -2,7 +2,7 @@
 id: 2723
 title: "standalone RegExp: linear (non-backtracking) matching path — retire the step-limit band-aid + ReDoS (arXiv:2311.17620)"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: l
 updated: 2026-12-25

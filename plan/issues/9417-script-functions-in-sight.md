@@ -3,7 +3,7 @@ id: 9417
 title: "A number stays a number in the functions of a plain script"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: high
 horizon: s

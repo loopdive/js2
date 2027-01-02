@@ -4,8 +4,10 @@ import type ts from "typescript";
 import type { IdentifierWrite } from "../../../shared/binding-writes.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isNonPropertyIdentifier } from "../../../shared/identifier-positions.js";
+import { perChecker } from "../../../shared/per-checker.js";
 import { catchParameterIsRedeclared } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { remembered } from "../../dynamic/remembered-answers.js";
 import { symbolNamed } from "./name-symbols.js";
 
 export interface Local {
@@ -16,45 +18,32 @@ export interface Local {
   readonly stores: ReadonlySet<ts.Identifier>;
 }
 
-/** `mentions`: the identifiers of each name in the file. `stores`: what stores in each of its variables. */
-export class Locals {
-  readonly #uses = new Map<string, ReadonlyMap<ts.Symbol, ReadonlySet<ts.Identifier>>>();
-
-  constructor(
-    private readonly mentions: ReadonlyMap<string, readonly ts.Identifier[]>,
-    private readonly stores: ReadonlyMap<ts.Symbol, readonly IdentifierWrite[]>,
-    private readonly checker: ts.TypeChecker,
-  ) {}
-
-  /** None where a `var r` in `catch (r)` seems to store in the variable, but stores in the parameter. */
-  of(symbol: ts.Symbol): Local | undefined {
-    if (symbol.declarations?.some(isOfCatchParameter)) return undefined;
-    const uses = this.#usesOf(symbol.name).get(symbol);
-    return uses && { symbol, uses, stores: new Set(this.stores.get(symbol)?.map(({ target }) => target)) };
-  }
-
-  #usesOf(name: string): ReadonlyMap<ts.Symbol, ReadonlySet<ts.Identifier>> {
-    const known = this.#uses.get(name);
-    if (known) return known;
+/** Which identifiers of a file mean each variable of a name, found once per name: a name can have a use in every line. */
+const usesByName = perChecker((checker, file: ts.SourceFile) => {
+  const mentions = identifierIndex(file);
+  return remembered((name: string): ReadonlyMap<ts.Symbol, ReadonlySet<ts.Identifier>> => {
     const uses = new Map<ts.Symbol, Set<ts.Identifier>>();
-    for (const node of this.mentions.get(name) ?? []) {
-      const symbol = isNonPropertyIdentifier(node) ? symbolNamed(this.checker, node) : undefined;
+    for (const node of mentions.get(name) ?? []) {
+      const symbol = isNonPropertyIdentifier(node) ? symbolNamed(checker, node) : undefined;
       if (symbol) uses.set(symbol, (uses.get(symbol) ?? new Set()).add(node));
     }
-    this.#uses.set(name, uses);
     return uses;
-  }
-}
+  });
+});
 
-/** The variable that `declaration` declares, which nothing but `stores` stores in. */
+/**
+ * The places in `file` that mean `symbol`, which nothing but `stores` stores in. None where a `var r` in `catch (r)`
+ * seems to store in the variable, but stores in the parameter.
+ */
 export function localOf(
-  declaration: ts.VariableDeclaration,
-  stores: readonly IdentifierWrite[],
+  symbol: ts.Symbol,
+  file: ts.SourceFile,
+  stores: readonly IdentifierWrite[] | undefined,
   checker: ts.TypeChecker,
 ): Local | undefined {
-  const symbol = checker.getSymbolAtLocation(declaration.name);
-  const mentions = identifierIndex(declaration.getSourceFile());
-  return symbol && new Locals(mentions, new Map([[symbol, stores]]), checker).of(symbol);
+  if (symbol.declarations?.some(isOfCatchParameter)) return undefined;
+  const uses = usesByName(checker, file)(symbol.name).get(symbol);
+  return uses && { symbol, uses, stores: new Set(stores?.map(({ target }) => target)) };
 }
 
 const isOfCatchParameter = (declaration: ts.Declaration): boolean =>

@@ -1,3 +1,4 @@
+import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 import { median } from "./benchmark-speed-data.js";
 
 const programs = {
@@ -28,9 +29,12 @@ function result(row, count, verify) {
   const cell = element("td", "");
   if (!row || !Object.hasOwn(states, row.status)) throw new Error("Missing result");
   if (row.status !== "verified") {
+    const detail = { timeout: "15 min limit", divergent: "Input " + row.input }[row.status];
     cell.append(
-      element("strong", states[row.status]),
-      element("small", row.phase || row.error || (row.status === "timeout" ? "15 min limit" : "Input " + row.input)),
+      problemNote({
+        problem: [states[row.status], detail].filter(Boolean).join(" · "),
+        error: [row.phase, row.error].filter(Boolean).join(": "),
+      }),
     );
     cell.className = "problem";
   } else if (verify) {
@@ -93,7 +97,7 @@ export function renderApplications(data) {
     [
       data.verify
         ? "Output checks only"
-        : "Warm time per operation, median and interquartile range across five processes",
+        : "Warm time per operation, lower is better, median and interquartile range across five processes",
       "Node.js " + data.node,
       data.at.slice(0, 10) + " UTC",
     ].join(" · "),
@@ -102,7 +106,7 @@ export function renderApplications(data) {
   revision.href = "https://github.com/loopdive/js2/tree/" + data.sourceSha + "/benchmarks/applications";
   note.append(" · ", revision);
   const wrap = element("div", "");
-  wrap.append(table);
+  wrap.append(element("style", PROBLEM_STYLE), table);
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "region");
   wrap.setAttribute("aria-label", "Application results");

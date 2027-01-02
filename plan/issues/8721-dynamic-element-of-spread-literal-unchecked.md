@@ -8,7 +8,7 @@ priority: high
 feasibility: easy
 reasoning_effort: medium
 horizon: s
-sprint: Current
+sprint: Backlog
 task_type: bugfix
 area: ir
 language_feature: spread

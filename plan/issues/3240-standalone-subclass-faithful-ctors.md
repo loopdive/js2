@@ -2,7 +2,7 @@
 id: 3240
 title: "Standalone: faithful native constructors for the remaining subclass-builtins (Array/Function/Date/RegExp/ArrayBuffer/DataView/Promise)"
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: l
 feasibility: hard

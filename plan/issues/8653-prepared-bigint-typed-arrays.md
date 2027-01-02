@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: feature
 area: ir
 language_feature: bigint-typed-arrays
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [7354, 7732, 7978, 8070, 8098, 8168]
 assignee: "ttraenkler/bigarr"

@@ -2,7 +2,7 @@
 id: 9569
 title: "Guess the kinds of parameters from the body of a function, and test them once at its entry"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -17,7 +17,7 @@ import { Fact } from "./facts.js";
 import { From, join, type Known, NONE, objectsOf, open, UNDEFINED, Reason } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
+import { type indexSources, firstAssignmentAtTop, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { codeAround, runsApart } from "./start-up.js";
 import { PriorTests, type Tested, testsOn } from "./tested-names.js";
 
@@ -31,9 +31,9 @@ const isTopLevelLexical = (node: ts.Declaration): boolean =>
 /** A symbol of the checker, or a global name that has none. */
 type Name = Pick<ts.Symbol, "name" | "valueDeclaration">;
 
-/** `unset`: what the name holds before the first store. `before`: the same, once code reads it by then. */
+/** `store`: one that start-up code does for certain. `unset`: what the name holds before it. `before`: the same, once code reads it by then. */
 interface TopVariable {
-  readonly declaration: ts.VariableDeclaration;
+  readonly store: ts.Node;
   readonly unset: Known;
   readonly before: Cell;
 }
@@ -48,7 +48,7 @@ export class Names {
   readonly #globalWrites = new Set<string>();
   /** Names whose value code can take without spelling them, and since when. */
   readonly #hidden = new Map<Name, number>();
-  /** The first `var` at the top of the file that stores in the name. */
+  /** What start-up code stores first in the names that it gives a value for certain. */
   readonly #vars = new Map<ts.Symbol, TopVariable>();
   /** The `let`, `const` and classes at the top of the file. */
   readonly #lexical = new Map<ts.Symbol, ts.Declaration>();
@@ -106,9 +106,11 @@ export class Names {
       if (isTopLevelLexical(variable)) this.#lexical.set(symbol, variable);
       if (!api.isVariableDeclaration(variable)) continue;
       const unset = this.#unset(symbol, declaration);
-      if (index.startsUndefined(variable)) this.#start(symbol, unset);
-      else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
-        this.#vars.set(symbol, { declaration: variable, unset, before: flow.cell() });
+      const startsUndefined = index.startsUndefined(variable);
+      if (!startsUndefined && !(isStoredByTopStatement(variable) && isVar(variable))) continue;
+      const store = startsUndefined ? firstAssignmentAtTop(index.stores.get(symbol)) : variable;
+      if (!store) this.#start(symbol, unset);
+      else if (!this.#vars.has(symbol)) this.#vars.set(symbol, { store, unset, before: flow.cell() });
     }
     if (!isCompiled || index.isDynamic || CHANGE_GLOBALS.some((name) => index.isMentioned(name))) return;
     const isThere = (name: string): boolean => suppliedGlobals.has(name) || flow.builtIns.global(name) !== undefined;
@@ -164,7 +166,7 @@ export class Names {
     // The checker takes a name that holds what `require` gives for an import.
     if (!symbol || !declaration) return join(symbol ? this.#cell(symbol) : NONE, open(Reason.name, at, From.host));
     const first = this.#vars.get(symbol);
-    const isBefore = first !== undefined && this.flow.clock.isBefore(first.declaration, at);
+    const isBefore = first !== undefined && this.flow.clock.isBefore(first.store, at);
     const lexical = this.#lexical.get(symbol);
     if (isBefore) first.before.add(first.unset);
     if (lexical) this.#lexicalReads.set(at, this.#lexicalReads.get(at) || this.flow.clock.isBefore(lexical, at));
@@ -248,6 +250,14 @@ export class Names {
     }
     const isStored = (this.index.stores.get(symbol!) ?? []).some(({ target }) => target !== declaration.name);
     return isStored ? undefined : declaration;
+  }
+
+  /** (#10771) What stores in the parameter besides the calls; undefined where code can that does not spell its name. */
+  storesInParameter(symbol: ts.Symbol): readonly ts.Identifier[] | undefined {
+    const [declaration, ...others] = symbol.declarations ?? [];
+    if (!declaration || others.length > 0 || !api.isParameter(declaration) || declaration.initializer) return undefined;
+    if (!api.isIdentifier(declaration.name) || !this.index.isPrivate(declaration)) return undefined;
+    return (this.index.stores.get(symbol) ?? []).map(({ target }) => target);
   }
 
   /** (#9165) Every read of the name that does not throw finds one value. */

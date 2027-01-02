@@ -105,7 +105,8 @@
           <h2>Faster than regular Python.</h2>
           <p>
             The same Python files, without type annotations: in CPython, the regular Python, and compiled by js2 to
-            WebAssembly and to a native program. The bars show how long one run takes, so shorter is better.
+            WebAssembly and to a native program. The large figure is the speed of the WebAssembly module: higher is
+            better. The bars show how long one run takes: shorter is better.
           </p>
         </div>
         <div id="speed-cards"></div>
@@ -238,7 +239,7 @@
                 </td>
               </tr>
               <tr>
-                <th scope="row">Size, compressed</th>
+                <th scope="row">Size, compressed (lower is better)</th>
                 <td data-label="Compiled by js2">From about 1 kB</td>
                 <td data-label="In CPython’s interpreter">About 7 MB, more with packages</td>
               </tr>
@@ -294,7 +295,10 @@
             (blue) is the first run: start the program and get the first result. For CPython and the native programs
             that includes starting the process.
             <strong>Warm</strong>
-            (red) is the speed once the program has run often enough to be optimized.
+            (red) is the speed once the program has run often enough to be optimized. The two lines are CPython's own
+            cold (dashed) and warm speed. With
+            <strong>Runtime</strong>
+            chosen in the menu, the bars are times, the first run and one later run, with CPython's below.
           </p>
         </div>
         <div class="speed-groups">
@@ -306,7 +310,6 @@
               native program.
             </p>
             <benchmark-speeds series="python" results="../benchmarks/results/"></benchmark-speeds>
-            <p class="facts" id="benchmark-source"></p>
             <a href="https://github.com/loopdive/js2/tree/main/scripts/python-benchmarks/programs">The programs →</a>
           </article>
           <article>

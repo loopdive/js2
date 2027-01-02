@@ -10,7 +10,7 @@ feasibility: hard
 model: fable
 reasoning_effort: max
 goal: async-model
-sprint: 64
+sprint: Backlog
 test262_fail: 6993
 ---
 # #820 -- Nullish TypeError / null-pointer / illegal-cast umbrella (6,993 FAIL)

@@ -12,7 +12,7 @@ task_type: feature
 area: codegen, runtime
 language_feature: array-object-identity, destructuring-iterator-protocol
 goal: standalone-mode
-sprint: current
+sprint: 79
 followups: [1750]
 es_edition: 2015
 test262_fail: 71

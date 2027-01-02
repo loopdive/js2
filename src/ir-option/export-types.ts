@@ -23,7 +23,7 @@ import { ownSources, runsWithLibrary } from "../ir/realm-library/program-parts.j
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { lazily } from "../shared/lazily.js";
+import { lazily } from "../shared/contracts/lazily.js";
 import { ts } from "../ts-api.js";
 import {
   checkedExportTypes,

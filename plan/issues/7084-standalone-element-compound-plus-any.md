@@ -2,7 +2,7 @@
 id: 7084
 title: "standalone: `o[k] += str` on an `any` receiver is numeric — `buffer[0] += str` stores NaN (hono `escapeToBuffer`)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

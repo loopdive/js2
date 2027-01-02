@@ -3,7 +3,7 @@ id: 9037
 title: "Remove declarations of the old codegen that nothing uses"
 status: done
 completed: 2026-12-24
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 priority: medium

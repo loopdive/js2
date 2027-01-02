@@ -2,7 +2,7 @@
 id: 9464
 title: "The optimizer takes minutes over one giant function"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

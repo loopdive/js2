@@ -70,6 +70,9 @@ function __upstreamSame(a, b, keysOf = Object.keys) {
   if (typeof a !== "object") return false;
   if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && +a === +b;
   if (a instanceof RegExp || b instanceof RegExp) return a instanceof RegExp && b instanceof RegExp && String(a) === String(b);
+  if (a instanceof Error || b instanceof Error) {
+    if (!(a instanceof Error && b instanceof Error) || a.name !== b.name || a.message !== b.message) return false;
+  }
   const aIsArray = Array.isArray(a);
   const bIsArray = Array.isArray(b);
   if (aIsArray || bIsArray) {
@@ -146,6 +149,7 @@ function __upstreamThrownMatches(error, expected) {
   if (expected instanceof RegExp) return expected.test(message);
   if (typeof expected === "string") return message.includes(expected);
   if (typeof expected === "function") return error instanceof expected || error.name === expected.name;
+  if (expected instanceof Error) return message === expected.message;
   return true;
 }
 function __upstreamNormalizeAnsi(value) {
@@ -181,33 +185,33 @@ function __upstreamSnapshotMatches(actual) {
   if (candidates.length > 0) __upstreamFail("snapshot mismatch: " + serialized + " != " + candidates.join(" || "));
   return false;
 }
-function __upstreamAsyncReject(actual, expected, label) {
-  return Promise.resolve(typeof actual === "function" ? actual() : actual).then(
-    function() { __upstreamFail(label + " expected a rejected promise"); },
-    function(error) {
-      if (!__upstreamThrownMatches(error, expected)) {
-        __upstreamFail(label + " received an unexpected error: " + (error && error.message !== undefined ? error.message : String(error)));
-      }
-    },
+/** How a promise, or the one that a function returns, ends. */
+function __upstreamSettled(actual) {
+  // Attach the handlers now: a promise that the test awaits later must not count as an unhandled rejection.
+  return Promise.resolve(typeof actual === "function" ? __upstreamCall(actual) : actual).then(
+    function(value) { return { value, isRejected: false }; },
+    function(value) { return { value, isRejected: true }; },
   );
 }
-/** Every matcher for the value of a promise, or of the promise that a function returns. */
-function __upstreamResolves(actual, names, isNot) {
+/** Every matcher for what a settled promise resolved to or was rejected with. */
+function __upstreamSettledMatchers(settled, names, isRejected, isNot) {
   const matchers = {};
+  const label = (isRejected ? "rejects." : "resolves.") + (isNot ? "not." : "");
   for (const name of names)
     matchers[name] = async function(...expected) {
-      let value;
-      try {
-        value = await (typeof actual === "function" ? actual() : actual);
-      } catch (error) {
-        __upstreamFail("resolves." + name + " received an unexpected rejection: " + (error && error.message !== undefined ? error.message : String(error)));
-      }
-      // Jest asks what a promise resolved to whether it throws.
-      const received = name.startsWith("toThrow") && typeof value !== "function" ? function() { return value; } : value;
-      const assertion = __upstreamExpect(received);
+      const outcome = await settled;
+      const value = outcome.value;
+      if (outcome.isRejected !== isRejected)
+        __upstreamFail(label + name + (isRejected ? " expected a rejected promise" : " received an unexpected rejection: " + (value && value.message !== undefined ? value.message : String(value))));
+      // Jest asks what a promise resolved to whether it throws, and takes what it was rejected with as thrown.
+      const isThrow = name.startsWith("toThrow") && (isRejected || typeof value !== "function");
+      const assertion = __upstreamExpect(isThrow ? function() { if (isRejected) throw value; return value; } : value);
       return (isNot ? assertion.not : assertion)[name](...expected);
     };
   return matchers;
+}
+function __upstreamCall(body) {
+  try { return body(); } catch (error) { return Promise.reject(error); }
 }
 function __upstreamNormalizeInlineSnapshot(value) {
   return String(value)
@@ -227,12 +231,25 @@ function __upstreamInlineSnapshotValue(value) {
     return String(value);
   }
 }
+/** What a framework has to say about a value and its inline snapshot, where it compares them itself. */
+let __upstreamInlineMismatch;
+function __upstreamInline(value, args, isError) {
+  const problem = __upstreamInlineMismatch(value, args, isError);
+  if (problem !== undefined) __upstreamFail("assertion " + __upstreamAssertion + " " + problem);
+}
+/** What Jest and Vitest write for an error: its message in quotes, and the error in brackets. */
+function __upstreamErrorSnapshots(error) {
+  if (error === null) return [];
+  const message = error && error.message !== undefined ? String(error.message) : String(error);
+  return ['"' + message + '"', "[" + ((error && error.name) || "Error") + (message && ": " + message) + "]"].map(__upstreamNormalizeInlineSnapshot);
+}
 /** Each matcher the other way round. */
 function __upstreamNot(actual, positive, names) {
   const negative = {};
   for (const name of names)
     negative[name] = function(...expected) {
       if (name.startsWith("toThrow") && typeof actual !== "function") __upstreamFail("not." + name + ": not callable");
+      if (__upstreamInlineMismatch && name.endsWith("InlineSnapshot")) __upstreamFail("not." + name + ": not allowed");
       let isMet = true;
       try { positive[name](...expected); } catch { isMet = false; }
       if (isMet) __upstreamFail("assertion " + __upstreamAssertion + " unexpectedly met: not." + name);
@@ -251,16 +268,20 @@ function __upstreamExpect(actual) {
     toBeFalsy() { const n = ++__upstreamAssertion; if (actual) __upstreamFail("assertion " + n + " expected falsey value"); },
     toHaveLength(expected) { const n = ++__upstreamAssertion; if (actual == null || actual.length !== expected) __upstreamFail("assertion " + n + " length mismatch"); },
     toContain(expected) { const n = ++__upstreamAssertion; if (actual == null || typeof actual.includes !== "function" || !actual.includes(expected)) __upstreamFail("assertion " + n + " expected contained value"); },
-    toHaveProperty(expected) { const n = ++__upstreamAssertion; if (actual == null || !(expected in Object(actual))) __upstreamFail("assertion " + n + " missing property " + String(expected)); },
+    toHaveProperty(expected, ...value) { const n = ++__upstreamAssertion; if (actual == null || !(expected in Object(actual))) __upstreamFail("assertion " + n + " missing property " + String(expected)); if (value.length > 0 && !__upstreamSame(actual[expected], value[0])) __upstreamFail("assertion " + n + " another value of property " + String(expected)); },
     toMatchObject(expected) { const n = ++__upstreamAssertion; if (!__upstreamSubset(actual, expected)) __upstreamFail("assertion " + n + " object subset mismatch"); },
     toMatch(expected) { const n = ++__upstreamAssertion; const value = String(actual); if (expected instanceof RegExp ? !expected.test(value) : !value.includes(String(expected))) __upstreamFail("assertion " + n + " pattern mismatch"); },
-    toMatchInlineSnapshot(expected) { const n = ++__upstreamAssertion; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value !== snapshot) __upstreamFail("assertion " + n + " inline snapshot mismatch: " + value + " != " + snapshot); },
+    toMatchInlineSnapshot(...args) { const n = ++__upstreamAssertion; if (__upstreamInlineMismatch) return __upstreamInline(actual, args, false); const [expected] = args; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value !== snapshot) __upstreamFail("assertion " + n + " inline snapshot mismatch: " + value + " != " + snapshot); },
     toBeGreaterThan(expected) { const n = ++__upstreamAssertion; if (!(actual > expected)) __upstreamFail("assertion " + n + " expected greater value"); },
     toHaveBeenCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length === 0) __upstreamFail("assertion " + n + " expected spy to be called"); },
     toHaveBeenCalledWith(...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !Array.from(calls).some((call) => __upstreamSame(call, expected))) __upstreamFail("assertion " + n + " expected matching spy call"); },
     toHaveBeenLastCalledWith(...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !__upstreamSame(calls[calls.length - 1], expected)) __upstreamFail("assertion " + n + " expected matching last spy call"); },
     toHaveBeenNthCalledWith(index, ...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !__upstreamSame(calls[index - 1], expected)) __upstreamFail("assertion " + n + " expected matching spy call"); },
     toHaveBeenCalledTimes(expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length !== expected) __upstreamFail("assertion " + n + " spy call count mismatch: " + (calls ? calls.length : "no spy") + " != " + expected + ""); },
+    toBeGreaterThanOrEqual(expected) { const n = ++__upstreamAssertion; if (!(actual >= expected)) __upstreamFail("assertion " + n + " expected a value of at least " + __upstreamValue(expected)); },
+    toBeLessThan(expected) { const n = ++__upstreamAssertion; if (!(actual < expected)) __upstreamFail("assertion " + n + " expected a smaller value"); },
+    toBeLessThanOrEqual(expected) { const n = ++__upstreamAssertion; if (!(actual <= expected)) __upstreamFail("assertion " + n + " expected a value of at most " + __upstreamValue(expected)); },
+    toHaveBeenCalledExactlyOnceWith(...expected) { positive.toHaveBeenCalledTimes(1); positive.toHaveBeenCalledWith(...expected); },
     toHaveBeenCalledOnce() { positive.toHaveBeenCalledTimes(1); },
     toBeCalled() { positive.toHaveBeenCalled(); },
     toBeCalledWith(...expected) { positive.toHaveBeenCalledWith(...expected); },
@@ -280,21 +301,23 @@ function __upstreamExpect(actual) {
       if (!matched) __upstreamFail("snapshot mismatch at assertion " + n);
     },
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
-    toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toThrowErrorMatchingInlineSnapshot(...args) { const n = ++__upstreamAssertion; const error = typeof actual === "function" ? __upstreamThrown(actual) : null; if (__upstreamInlineMismatch) { if (error === null) __upstreamFail("assertion " + n + " expected an error"); return __upstreamInline(error, args, true); } const [expected] = args; const texts = __upstreamErrorSnapshots(error); if (!texts.includes(__upstreamNormalizeInlineSnapshot(expected))) __upstreamFail("assertion " + n + " error snapshot mismatch: " + texts.join(" or ") + " != " + expected); },
+    toBeTypeOf(expected) { const n = ++__upstreamAssertion; if (typeof actual !== expected) __upstreamFail("assertion " + n + " toBeTypeOf: " + typeof actual + " != " + expected); },
+    toSatisfy(expected) { const n = ++__upstreamAssertion; if (!expected(actual)) __upstreamFail("assertion " + n + " expected another value than " + __upstreamValue(actual)); },
+    toThrowError(expected) { positive.toThrow(expected); },
   };
   const names = Object.keys(positive);
   Object.defineProperty(positive, "not", { get: () => __upstreamNot(actual, positive, names) });
-  // Vitest/Jest promise assertions are part of the upstream test contract,
-  // not optional syntax. Attach rejection handlers immediately so a rejected
-  // Request/Response promise cannot become an unhandled host error before the
-  // lifted async test awaits it.
-  positive.rejects = {
-    toThrow(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrow"); },
-    toThrowError(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrowError"); },
-    toThrowErrorMatchingInlineSnapshot(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrowErrorMatchingInlineSnapshot"); },
-  };
-  positive.resolves = __upstreamResolves(actual, names, false);
-  positive.resolves.not = __upstreamResolves(actual, names, true);
+  const endings = { resolves: false, rejects: true };
+  for (const key of Object.keys(endings))
+    Object.defineProperty(positive, key, {
+      get() {
+        const settled = __upstreamSettled(actual);
+        const matchers = __upstreamSettledMatchers(settled, names, endings[key], false);
+        matchers.not = __upstreamSettledMatchers(settled, names, endings[key], true);
+        return matchers;
+      },
+    });
   return positive;
 }
 const expect = __upstreamExpect;
@@ -307,6 +330,10 @@ expect.arrayContaining = (expected) => __upstreamMatcher((value) =>
   Array.isArray(value) && expected.every((entry) => value.some((of) => __upstreamSame(of, entry))));
 expect.stringContaining = (expected) => __upstreamMatcher((value) => typeof value === "string" && value.includes(expected));
 expect.stringMatching = (expected) => __upstreamMatcher((value) => typeof value === "string" && new RegExp(expected).test(value));
+expect.unreachable = (message) => __upstreamFail(message || "reached what it must not reach");
+expect.not = {};
+for (const name of ["objectContaining", "arrayContaining", "stringContaining", "stringMatching"])
+  expect.not[name] = (expected) => { const wanted = expect[name](expected); return __upstreamMatcher((value) => !wanted.matches(value)); };
 const __upstreamGlobalStubs = [];
 const __upstreamEnvStubs = [];
 const __upstreamSpies = [];
@@ -331,20 +358,35 @@ function __upstreamRecordTimerSpy(key, args) {
 const vi = {
   fn(implementation) {
     let once = [];
-    const mock = { calls: [] };
+    const mock = { calls: [], results: [] };
     function spy(...args) {
       mock.calls.push(args);
       const next = once.length > 0 ? once.shift() : implementation;
-      return typeof next === "function" ? next.apply(this, args) : undefined;
+      const result = { type: "incomplete", value: undefined };
+      mock.results.push(result);
+      try {
+        result.value = typeof next === "function" ? next.apply(this, args) : undefined;
+        result.type = "return";
+      } catch (error) {
+        result.type = "throw";
+        result.value = error;
+        throw error;
+      }
+      return result.value;
     }
     return Object.assign(spy, {
       mock,
-      mockClear() { mock.calls = []; return spy; },
+      mockClear() { mock.calls = []; mock.results = []; return spy; },
       mockReset() { once = []; implementation = undefined; return spy.mockClear(); },
+      getMockImplementation() { return implementation; },
       mockImplementation(next) { implementation = next; return spy; },
       mockImplementationOnce(next) { once.push(next); return spy; },
       mockReturnValue(value) { return spy.mockImplementation(() => value); },
       mockReturnValueOnce(value) { return spy.mockImplementationOnce(() => value); },
+      mockResolvedValue(value) { return spy.mockImplementation(() => Promise.resolve(value)); },
+      mockResolvedValueOnce(value) { return spy.mockImplementationOnce(() => Promise.resolve(value)); },
+      mockRejectedValue(value) { return spy.mockImplementation(() => Promise.reject(value)); },
+      mockRejectedValueOnce(value) { return spy.mockImplementationOnce(() => Promise.reject(value)); },
       mockRestore() {},
     });
   },
@@ -759,22 +801,14 @@ describe.each = __upstreamDescribeEach;
 // Vitest's expectTypeOf is erased by TypeScript and only performs compile-time
 // checks. Keep the original calls executable without turning type assertions
 // into fake runtime coverage in either the Node or Wasm lane.
-function __upstreamTypeExpectation() {
-  const chain = {
-    toEqualTypeOf() { return chain; },
-    toMatchTypeOf() { return chain; },
-    toBeString() { return chain; },
-    toBeNumber() { return chain; },
-    toBeBoolean() { return chain; },
-    toBeArray() { return chain; },
-    toBeObject() { return chain; },
-    toBeFunction() { return chain; },
-    toBeUndefined() { return chain; },
-    toBeDefined() { return chain; },
-  };
-  return chain;
-}
-function expectTypeOf() { return __upstreamTypeExpectation(); }
+const __upstreamTypeExpectation = () => __upstreamTypeExpectation;
+for (const name of ["toEqualTypeOf", "toMatchTypeOf", "toMatchObjectType", "toExtend", "toBeString", "toBeNumber",
+  "toBeBoolean", "toBeBigInt", "toBeSymbol", "toBeArray", "toBeObject", "toBeFunction", "toBeUndefined", "toBeDefined",
+  "toBeNull", "toBeNullable", "toBeVoid", "toBeAny", "toBeUnknown", "toBeNever", "toBeCallableWith", "toBeConstructibleWith",
+  "toHaveProperty", "not", "returns", "parameter", "parameters", "constructorParameters", "instance", "items", "resolves",
+  "guards", "asserts", "thisParameter", "branded", "extract", "exclude", "pick", "omit"])
+  __upstreamTypeExpectation[name] = __upstreamTypeExpectation;
+const expectTypeOf = __upstreamTypeExpectation;
 const __qunitAssert = {
   expect(_count) {},
   ok(value, message) { const n = ++__upstreamAssertion; if (!value) __upstreamFail("assertion " + n + ": " + (message || "expected truthy value") + "; got " + __upstreamValue(value)); },
@@ -1072,13 +1106,13 @@ export async function runNative(generatedPath, source) {
  * gives the suite a real hard deadline and prevents one package from wedging
  * the npm-compat workflow.
  */
-/** The parent's own limit, a test runner's above all, is too small for a package and its tests in one program. */
-const WORKER_HEAP = "--max-old-space-size=6144";
+/** The parent's own limits, a test runner's above all, are too small for a package and its tests in one program. */
+const WORKER_LIMITS = ["--max-old-space-size=6144", "--stack-size=4000"];
 
 function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
   return new Promise((resolve) => {
     const workerPath = new URL("./upstream-suite-compile-worker.mjs", import.meta.url);
-    const args = [...process.execArgv, WORKER_HEAP, fileURLToPath(workerPath), generatedPath];
+    const args = [...process.execArgv, ...WORKER_LIMITS, fileURLToPath(workerPath), generatedPath];
     const child = spawn(process.execPath, args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, ...workerEnv },
@@ -1096,25 +1130,22 @@ function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
       clearTimeout(timer);
       resolve(value);
     };
+    /** Without a result of the worker: why, and how far it came. */
+    const fail = (message, reason = {}) => {
+      const workerDurationMs = Math.round(performance.now() - started);
+      const durationMs = compileDurationMs ?? workerDurationMs;
+      const errors = [{ message: `${message} (${stage})` }];
+      finish({
+        compile: { success: false, validates: false, durationMs, workerDurationMs, binaryBytes: 0, ...reason, errors },
+        wasm: null,
+      });
+    };
     const armTimeout = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         child.kill("SIGTERM");
         const detail = stripWorkerProtocol(stderr);
-        const timeoutLabel = stage === "compile" ? "compile" : "worker execution";
-        finish({
-          compile: {
-            success: false,
-            validates: false,
-            durationMs: stage === "execution" && compileDurationMs !== null ? compileDurationMs : timeoutMs,
-            workerDurationMs: Math.round(performance.now() - started),
-            binaryBytes: 0,
-            timedOut: true,
-            timeoutStage: stage,
-            errors: [{ message: `${timeoutLabel} timeout after ${timeoutMs}ms${detail ? `; worker: ${detail}` : ""}` }],
-          },
-          wasm: null,
-        });
+        fail(`timeout after ${timeoutMs}ms${detail && `; worker: ${detail}`}`, { timedOut: true, timeoutStage: stage });
       }, timeoutMs);
       timer.unref?.();
     };
@@ -1134,35 +1165,14 @@ function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
         }
       }
     });
-    child.on("error", (error) => {
-      finish({
-        compile: {
-          success: false,
-          validates: false,
-          durationMs: Math.round(performance.now() - started),
-          binaryBytes: 0,
-          errors: [{ message: errorText(error) }],
-        },
-        wasm: null,
-      });
-    });
+    child.on("error", (error) => fail(errorText(error)));
     child.on("exit", (code, signal) => {
       if (settled) return;
       try {
-        const result = JSON.parse(stdout.trim());
-        finish(result);
+        finish(JSON.parse(stdout.trim()));
       } catch {
-        const detail = stderr.trim() || stdout.trim() || `worker exited with ${signal ?? `code ${code}`}`;
-        finish({
-          compile: {
-            success: false,
-            validates: false,
-            durationMs: Math.round(performance.now() - started),
-            binaryBytes: 0,
-            errors: [{ message: detail }],
-          },
-          wasm: null,
-        });
+        const detail = stripWorkerProtocol(stderr) || stdout.trim();
+        fail(`worker exited with ${signal ?? `code ${code}`}${detail && `: ${detail}`}`);
       }
     });
     armTimeout();

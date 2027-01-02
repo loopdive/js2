@@ -2,7 +2,7 @@
 id: 9036
 title: "Prepared path: a realm TypedArray's element is reached by its index, not by the index's text"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

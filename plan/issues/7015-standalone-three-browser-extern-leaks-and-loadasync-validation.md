@@ -2,7 +2,7 @@
 id: 7015
 title: "standalone: three's standalone-dynamic lane: 57 browser host-import leaks, an ObjectLoader_loadAsync validation error, and `typeof self.scheduler` throwing"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-16
 updated: 2026-10-16
 priority: medium

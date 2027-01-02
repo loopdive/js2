@@ -3,7 +3,7 @@ id: 10806
 title: "A program on a compiled library keeps what is proven of its objects"
 status: done
 completed: 2027-01-01
-sprint: current
+sprint: 79
 created: 2027-01-01
 updated: 2027-01-01
 priority: high

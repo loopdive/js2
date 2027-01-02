@@ -2,7 +2,7 @@
 id: 5200
 title: "test262 runner: in-process strict rerun breaks on non-configurable keys added to shared host builtins"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-29
 updated: 2026-08-29
 priority: medium

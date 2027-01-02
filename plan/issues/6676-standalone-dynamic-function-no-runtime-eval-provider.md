@@ -2,7 +2,7 @@
 id: 6676
 title: "standalone: Function('return this')() and dynamic Function(src) imported js2wasm:runtime-eval into zero-import binaries (lodash-es _root/template)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-24
 updated: 2026-09-24
 completed: 2026-09-24

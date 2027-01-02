@@ -2,7 +2,7 @@
 id: 10511
 title: Reproduce loss of type proofs in the ordinary Octane CLI build
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-29
 updated: 2026-12-30
 completed: 2026-12-30

@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen, tests
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [2867, 2961, 4110, 5197, 6979, 7853]
 # 2026-12-06 (#7854): the refusal is a 4-line guard at the point where compileNamespaceStaticCall picks the host
 # fall-through; the alternatives (a helper in the also-capped promise-combinators.ts, +17, or a one-function module

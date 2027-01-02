@@ -15,11 +15,9 @@
  * The last scope (all of test262, #9306) has a line of its own: it starts at
  * the first run that measured staging and Intl, so no line mixes two totals.
  *
- * The main series is the backend the page shows (WasmGC, linear memory
- * or native, see t262-view-state.js): the thick white line with the gradient fill, the point
- * dots and the peak label. The other lanes are drawn behind it, without a link,
- * because no view shows them in detail (#9212):
- *   - the two other backends, dashed lines;
+ * The lines are the targets the visitor looks at (t262-view-state.js): the first is the thick white line with the
+ * gradient fill, the point dots and the peak label, the others are dashed. Behind them, without a link, because no view
+ * shows them in detail (#9212):
  *   - direct codegen, the older compiler path;
  *   - the JS host, retired on 2026-10-12 (#6979 S7-e). It ends there.
  * A lane is never substituted for another — a host curve under another label is
@@ -44,6 +42,13 @@ const RUNS_FILE = {
   overall: { host: "index.json", standalone: "standalone-index.json" },
   edition: { host: "editions-index.json", standalone: "standalone-editions-index.json" },
 };
+
+/** The lines of the shown targets, in their order. */
+const BACKEND_LINES = [
+  { fill: true },
+  { lineWidth: 2, lineOpacity: 0.75, dasharray: "8 4" },
+  { lineWidth: 1.5, lineOpacity: 0.6, dasharray: "12 3 2 3" },
+];
 
 const BACKGROUND_LABEL = {
   direct: "Direct codegen (older compiler path)",
@@ -344,6 +349,15 @@ class T262ConformanceTrend extends HTMLElement {
     return this.getAttribute("scope") || "overall";
   }
 
+  get _backends() {
+    return globalThis.t262ViewState.read().shown;
+  }
+
+  /** Every line, those in the background last. */
+  get _lanes() {
+    return [...this._backends, "direct", "host"];
+  }
+
   _build() {
     if (this._built) return;
     this._built = true;
@@ -372,11 +386,11 @@ class T262ConformanceTrend extends HTMLElement {
           border-top-style: dashed;
           border-top-color: rgba(255, 255, 255, 0.5);
         }
-        .item[data-lane="otherBackend"] .swatch {
+        .item[data-target]:nth-child(2) .swatch {
           border-top-style: dashed;
           border-top-color: rgba(255, 255, 255, 0.75);
         }
-        .item[data-lane="thirdBackend"] .swatch {
+        .item[data-target]:nth-child(3) .swatch {
           border-top-width: 1.5px;
           border-top-style: dashed;
           border-top-color: rgba(255, 255, 255, 0.6);
@@ -386,7 +400,7 @@ class T262ConformanceTrend extends HTMLElement {
           border-top-style: dotted;
           border-top-color: rgba(255, 255, 255, 0.65);
         }
-        .item[data-lane="selected"] { color: var(--t262-trend-text, #fff); }
+        .item:first-child { color: var(--t262-trend-text, #fff); }
         .item[data-available="false"] { opacity: 0.4; }
         .note { font-size: 0.9em; letter-spacing: 0.02em; }
         .empty {
@@ -399,10 +413,10 @@ class T262ConformanceTrend extends HTMLElement {
       <trend-chart class="chart" mode="step" x-key="time"></trend-chart>
       <div class="empty" hidden>No measurement is available yet.</div>
       <div class="legend">
-        ${["selected", "otherBackend", "thirdBackend", "direct", "host"]
+        ${this._lanes
           .map(
             (lane) =>
-              `<span class="item" data-lane="${lane}"><span class="swatch"></span><span class="label"></span><span class="note"></span></span>`,
+              `<span class="item" data-lane="${lane}"${this._backends.includes(lane) ? " data-target" : ""}><span class="swatch"></span><span class="label"></span><span class="note"></span></span>`,
           )
           .join("")}
       </div>
@@ -426,10 +440,7 @@ class T262ConformanceTrend extends HTMLElement {
     const isOverallScope = !scope || scope === "overall" || isAllScope;
     const files = isOverallScope ? RUNS_FILE.overall : RUNS_FILE.edition;
 
-    // One document shows one backend: the switch loads a new page.
-    const { BACKENDS, DIRECT, read } = globalThis.t262ViewState;
-    const selected = read().backend;
-    const [second, third] = Object.keys(BACKENDS).filter((backend) => backend !== selected);
+    const { BACKENDS, DIRECT } = globalThis.t262ViewState;
     const extractFor = (runs) =>
       isAllScope
         ? t262AllTestsExtract
@@ -450,10 +461,8 @@ class T262ConformanceTrend extends HTMLElement {
       loadLane(files.standalone, backend, BACKENDS[backend].label, (runs, extract) =>
         t262BackendHistory(runs, extract, scope, backend),
       );
-    const [selectedLane, otherBackend, thirdBackend, direct, host] = await Promise.all([
-      loadBackend(selected),
-      loadBackend(second),
-      loadBackend(third),
+    const loaded = await Promise.all([
+      ...this._backends.map(loadBackend),
       loadLane(files.standalone, DIRECT, BACKGROUND_LABEL.direct, (runs, extract) =>
         t262BuildHistoryPoints(runs, extract, FROM_FIRST_RUN),
       ),
@@ -463,7 +472,7 @@ class T262ConformanceTrend extends HTMLElement {
     ]);
     if (token !== this._renderToken) return;
 
-    const lanes = { selected: selectedLane, otherBackend, thirdBackend, direct, host };
+    const lanes = Object.fromEntries(this._lanes.map((lane, index) => [lane, loaded[index]]));
     const points = t262MergeConformanceLanes(
       Object.fromEntries(Object.entries(lanes).map(([lane, { points }]) => [lane, points])),
       { endsAt: { host: T262_HOST_LANE_RETIRED_AT } },
@@ -493,12 +502,9 @@ class T262ConformanceTrend extends HTMLElement {
     this._empty.hidden = true;
     this._chart.hidden = false;
 
-    // The selected backend is listed FIRST: <trend-chart> attaches its point
-    // dots and peak label to seriesDef[0].
+    // <trend-chart> attaches its point dots and peak label to the first series.
     const series = [
-      { key: "selected", color: "#ffffff", fill: true },
-      { key: "otherBackend", color: "#ffffff", lineWidth: 2, lineOpacity: 0.75, dasharray: "8 4" },
-      { key: "thirdBackend", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.6, dasharray: "12 3 2 3" },
+      ...this._backends.map((key, index) => ({ key, color: "#ffffff", ...BACKEND_LINES[index] })),
       { key: "direct", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.65, dasharray: "2 3" },
       { key: "host", color: "#ffffff", lineWidth: 1, lineOpacity: 0.5, dasharray: "3 3", background: true },
     ];

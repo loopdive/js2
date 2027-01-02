@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir, codegen
 language_feature: object-destructuring
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 required_by: [1400, 2691]
 es_edition: ES2015
 related: [1169c, 1400, 2691, 3518, 3654]

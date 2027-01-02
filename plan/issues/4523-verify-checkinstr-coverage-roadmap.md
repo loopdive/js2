@@ -2,7 +2,7 @@
 id: 4523
 title: "checkInstr type rules cover 16/78 IR kinds by construction — decide the opt-in→opt-out question and own the roadmap"
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-16
 completed: 2026-08-21
 # The TYPE_RULE_STATUS map (78 classified kinds + reasons) and the default-arm

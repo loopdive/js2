@@ -87,16 +87,20 @@ describe("#1764 — edge-serverless benchmark methodology", () => {
   it("the benchmark page fetches fresh payloads and shows the auxiliary lanes", () => {
     const programs = readRepo("website/components/benchmark-programs.js");
 
-    expect(programs).toContain('fetch(RESULTS + file, { cache: "no-store" })');
-    expect(programs).toContain('["Interpreter", "javyUs", "Interpreter"]');
-    expect(programs).toContain('["Engine", "starlingMonkeyUs", "Engine"]');
+    expect(readRepo("website/components/benchmark-speed-data.js")).toContain('fetch(url, { cache: "no-store" })');
+    expect(programs).toContain('["Interpreter", "javy", "Interpreter"]');
+    expect(programs).toContain('["Engine", "starlingMonkey", "Engine"]');
   });
 
   it("keeps benchmark framing company-agnostic", () => {
+    // The Node.js section of the homepage names the host that its demo runs on.
+    const [benchmarkSection] = /<section [^>]*id="benchmarks">[\s\S]*?<\/section>/.exec(
+      readRepo("website/index.html"),
+    )!;
     const framing = [
       readRepo("scripts/generate-wasmtime-hot-runtime.mjs"),
       readRepo("scripts/wasmtime-bench-child-js.mjs"),
-      readRepo("website/index.html"),
+      benchmarkSection,
       readRepo("benchmarks/results/wasm-host-wasmtime-hot-runtime.json"),
       readRepo("benchmarks/wasmtime-cold-host/src/main.rs"),
     ].join("\n");

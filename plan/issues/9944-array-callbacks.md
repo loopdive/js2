@@ -2,7 +2,7 @@
 id: 9944
 title: "Proven arrays: `forEach`, `filter`, `reduce`, `some`, `every`, `find` and `findIndex`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

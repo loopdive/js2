@@ -3,7 +3,7 @@ id: 7719
 title: "acorn on the Prepared path: a self-parse acceptance check by AST digest"
 status: done
 completed: 2026-12-03
-sprint: current
+sprint: 79
 created: 2026-12-03
 updated: 2026-12-03
 priority: high

@@ -997,9 +997,8 @@ is linked again.
 ### Profile-guided native builds
 
 Use a representative input to tell LLVM which functions and branches run often.
-Use the same clang, source and build settings for both builds. You need clang's
-profiling runtime and a matching `llvm-profdata`. The following example uses a program
-that reads from standard input on macOS or Linux.
+Use the same source, settings and clang with its profiling runtime and a matching
+`llvm-profdata`. This example reads from standard input on macOS or Linux.
 
 ```bash
 js2wasm app.js --native --native-profile-generate
@@ -1009,21 +1008,20 @@ js2wasm app.js --native --native-profile-use app.profdata
 ./app < test.txt
 ```
 
-`--train` does all of this in one step. Only running the first executable collects counters. SIGTERM and SIGINT end it with
-status 0 after it has written them. The second build replaces
-it. Recreate the profile when the program or toolchain changes. Compare the
-result on a separate input against the ordinary optimized build. LLVM can
-discard counters when the control flow changes. The CLI forwards clang's
-warnings during profile use even if the build succeeds. Code size
-and build time can increase. Both modes skip the native object cache and
-require optimization. Leave off `-O0` and `--prefer quick-build`.
+`--train` automates these steps. Only the first executable collects counters. SIGTERM and SIGINT flush
+them and exit with status 0. The second build replaces it. Rebuild the profile after source or toolchain
+changes. LLVM may discard stale counts. The CLI forwards clang warnings even on success.
+Both modes bypass the native object cache and require optimization. Omit `-O0` and `--prefer quick-build`.
+Build time and code size can increase.
 
-For a command split into regular LLVM code files (`code-1.ll` and peers),
-`--native-profile-use` lets Apple clang and its linker optimize frequent calls
-between those files with ThinLTO. This can increase the executable size.
-It requires the plain Apple driver on an Apple target. Oversized modules
-with separate compilation units, process workers, counter collection and
-automatic training with `--train` keep their usual link settings.
+Compare against the ordinary optimized build on a separate input. For benchmarks with embedded text,
+use [separate training fixtures](../benchmarks/package-training/README.md).
+
+For commands split across LLVM code files, `--native-profile-use` lets the plain
+Apple clang driver on Apple targets optimize frequent calls between files with
+ThinLTO. This includes oversized commands whose function bodies span multiple
+units. Executables can grow. Process workers, counter collection and automatic
+training with `--train` keep their usual link settings.
 
 ### `--train <file>`
 
@@ -1158,7 +1156,7 @@ A WASI command that needs more of Node than js2's own small `node:fs` and
 `node:process` is linked to a fifth library, with the modules that reach the
 system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
 imports 33 functions of `wasi_snapshot_preview1`, also those that the program
-never calls. Other commands get no library, nor do those that import `node:vm`.
+never calls. Other commands get no library, nor do those that run scripts with `node:vm`.
 
 `--emit-wat` compiles without a library. A program that needs more than a
 library holds is compiled as without the cache, and so is, with a warning, one

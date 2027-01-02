@@ -2,7 +2,7 @@
 id: 9978
 title: "IR: fill with a range and set make a typed array a general object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

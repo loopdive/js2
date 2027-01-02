@@ -3,7 +3,7 @@ id: 10281
 title: Separate missing npm measurements from compiler failures
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-28
 priority: high
 horizon: s

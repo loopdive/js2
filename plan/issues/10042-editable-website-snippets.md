@@ -3,7 +3,7 @@ id: 10042
 title: "Website: edit and run the code snippets in place, and open them in the playground"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: medium

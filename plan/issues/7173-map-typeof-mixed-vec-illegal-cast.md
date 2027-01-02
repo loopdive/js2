@@ -3,7 +3,7 @@ id: 7173
 title: "Native lanes: .map(v => typeof v) on a vec filled with mixed push values traps with an illegal cast"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-26
 updated: 2026-12-25
 priority: medium

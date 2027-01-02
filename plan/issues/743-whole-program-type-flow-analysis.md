@@ -13,7 +13,7 @@ model: fable
 fable_role: spec
 reasoning_effort: max
 goal: performance
-sprint: current
+sprint: Backlog
 required_by: [744, 904, 905]
 related: [4157, 773, 745, 2773, 1046, 1124, 1131]
 files:

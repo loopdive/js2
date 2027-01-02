@@ -3,7 +3,7 @@ id: 10228
 title: "Linear memory: a module holds only the static objects its code can reach"
 status: done
 completed: 2026-12-28
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-28
 priority: high

@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: implementation
 area: ir
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8158, 8039, 8171, 8172]
 loc-budget-allow:
   # 2026-12-19 (#8166): the `js.object.descriptor-fields` row of the source objects' table (+12 over main

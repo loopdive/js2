@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: refactor
 area: checker
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9270, 9818, 9854, 9870]
 ---
 

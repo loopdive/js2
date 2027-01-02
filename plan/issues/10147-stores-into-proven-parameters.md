@@ -2,7 +2,7 @@
 id: 10147
 title: "IR: a parameter proven to hold numbers takes every number stored into it"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -2,7 +2,7 @@
 id: 4087
 title: "#4039's gate-base fix was INCOMPLETE — at least 5 more scripts still hardcode `origin/main`, including `pre-dispatch-gate.mjs`, which therefore reads merged-ness from the FORK's stale main"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: high

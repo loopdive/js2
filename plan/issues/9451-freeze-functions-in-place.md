@@ -2,7 +2,7 @@
 id: 9451
 title: "Prepared path: the optimized functions are frozen in place, not copied"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

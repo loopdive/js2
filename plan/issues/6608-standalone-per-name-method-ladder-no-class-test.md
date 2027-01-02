@@ -3,7 +3,7 @@ id: 6608
 title: "standalone: a method call by name on a statically-unknown receiver runs the WRONG class's body — every per-name dispatch ladder tests `ref.test`, which is structural"
 status: done
 completed: 2026-09-14
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

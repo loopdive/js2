@@ -1,6 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** How often the values of a function are used, and by which instructions. */
-import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import {
+  collectTerminatorUses,
+  collectUses,
+  type IrBlock,
+  directUses,
+  forEachInstrDeep,
+  type IrFunction,
+  type IrInstr,
+  type IrValueId,
+} from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
@@ -33,3 +42,8 @@ export function instructionsUsing(fn: IrFunction): (value: IrValueId) => readonl
   const { users } = usersIn(fn);
   return (value) => Array.from(users.of(value), (user) => sources[user]!);
 }
+
+/** A return or a deeply nested operand can be the only use of a captured binding. */
+export const blockUses = (block: IrBlock, matches: (value: IrValueId) => boolean): boolean =>
+  collectTerminatorUses(block).some(matches) ||
+  block.instrs.some((instr) => collectUses(instr, { deep: true }).some(matches));

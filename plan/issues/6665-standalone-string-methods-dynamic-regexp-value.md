@@ -2,7 +2,7 @@
 id: 6665
 title: "standalone: String.prototype.replace/split/match/search refuse a RegExp that arrives as a VALUE (parameter, Map entry) — first blocker for lodash, lodash-es and prettier in the npm-compat standalone lane"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-23
 updated: 2026-09-24
 completed: 2026-09-24

@@ -20,6 +20,7 @@ import { MEMORY_IO, QUOPRI, STRUCT, OPERATOR } from "../../generated/python-stre
 import { pythonFiles, pythonLibrary } from "../../generated/python-library.js";
 import type { SourceFile } from "../program.js";
 import type { StagedLibrary } from "../libraries.js";
+import { IMP } from "./imp.js";
 import { ARRAY, ENUM } from "./pattern-types.js";
 import { COLLECTIONS, PUBLIC_ABC } from "./collections.js";
 import { IMPORTLIB, SYSCONFIG, WASI_BUILD } from "../../generated/python-platform.js";
@@ -40,6 +41,7 @@ import { SIGNAL } from "./signal.js";
 import { SIGNAL_PY, KEYWORD, REPRLIB } from "../../generated/python-introspection.js";
 import { OPCODE_METADATA, OPCODE_PY } from "../../generated/python-opcode-tables.js";
 import { DIS } from "../../generated/python-dis.js";
+import { NT_PATH } from "../../generated/python-ntpath.js";
 import { POSIX_PATH, GENERIC_PATH, STAT } from "../../generated/python-paths.js";
 import { ERRNO } from "./errno.js";
 import { IPADDRESS } from "../../generated/python-ipaddress.js";
@@ -52,7 +54,7 @@ import { LINECACHE, WARNINGS } from "./warnings.js";
 import { CONTEXT_MANAGERS } from "../../generated/python-contextlib.js";
 import { FUTURE_FEATURES } from "../../generated/python-collections.js";
 import { BINASCII } from "./binascii.js";
-import { TOOLS } from "./tools.js";
+import { NUMBERS, TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
 
 /** These extensions may be absent from the guest. Explicit sources and native bindings take precedence. */
@@ -60,8 +62,11 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_testinternalcapi",
   "_abc",
   "msvcrt",
+  "nt",
+  "pwd",
   "_winapi",
   "fcntl",
+  "readline",
   "_posixsubprocess",
   "_asyncio",
   "_bisect",
@@ -69,23 +74,36 @@ export const OPTIONAL_MODULES: ReadonlySet<string> = new Set([
   "_pickle",
   "_testcapi",
   "_stat",
-  "posix._path_normpath",
-  "posix._path_splitroot_ex",
 ]);
 
 /** Constants used by the bundled codecs and streams on our 32-bit WASI target. */
 const SYS = `
-class _Output:
+class _Stream:
     encoding = "utf-8"
+    def isatty(self):
+        return False
+
+class _Input(_Stream):
+    name = "<stdin>"
+    mode = "r"
+    def fileno(self):
+        return 0
+    def readable(self):
+        return True
+    def writable(self):
+        return False
+
+class _Output(_Stream):
+    def fileno(self):
+        return 1
     def write(self, text, /):
         if not isinstance(text, str):
             raise TypeError("write() argument must be str")
-        print(text, end="")
+        print(text, end="", file=self)
         return len(text)
-    def isatty(self):
-        return False
     def flush(self):
         pass
+stdin = __stdin__ = _Input()
 stdout = __stdout__ = _Output()
 def displayhook(value, /):
     if value is not None:
@@ -124,6 +142,8 @@ version = "3.14.6 (js2, wasm32-wasi)"
 hexversion = 51250928
 api_version = 1013
 class _Implementation:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
     name = "js2"
     _multiarch = "wasm32-wasi"
     version = version_info
@@ -225,6 +245,10 @@ int_info = int_info()
 export const STANDARD: StagedLibrary = {
   modules: new Map([
     ["builtins", EXCEPTIONS],
+    [
+      "_statistics",
+      '"""Accelerators for the statistics module."""\nfrom _staged import statistics_normal as _bind\n_normal_dist_inv_cdf = _bind()\ndel _bind\n',
+    ],
     ["sys", SYS],
     ["select", SELECT],
     ["_weakrefset", WEAK_SET],
@@ -245,6 +269,12 @@ export const STANDARD: StagedLibrary = {
   ]),
   kernels: [CLOCKS],
 };
+
+/** Let a supplied numbers.py provide the full ABC hierarchy. Standalone programs
+ * without a standard library still have the built-in numeric predicates. */
+const numericPredicates = { name: "numbers.py", text: NUMBERS };
+export const defaultSource = (name: string): SourceFile | undefined =>
+  name === "numbers" ? numericPredicates : ORIGINALS.get(name);
 
 /** The remaining bundled sources run as user Python so their exceptions reach their callers. */
 export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, SourceFile>([
@@ -268,26 +298,7 @@ export const ORIGINALS: ReadonlyMap<string, SourceFile> = new Map<string, Source
   ["ast", { name: "ast.py", text: AST }],
   ["sysconfig", { name: "sysconfig/__init__.py", text: SYSCONFIG }],
   ["_sysconfigdata__wasi_wasm32-wasi", { name: "_sysconfigdata__wasi_wasm32-wasi.py", text: WASI_BUILD }],
-  [
-    "_imp",
-    {
-      name: "_imp.py",
-      text: `
-pyc_magic_number_token = 168627755
-check_hash_based_pycs = "default"
-def extension_suffixes(): return [".cpython-314-wasm32-wasi.so",".abi3.so",".so"]
-_lock_count = 0
-def lock_held(): return _lock_count > 0
-def acquire_lock():
-    global _lock_count
-    _lock_count += 1
-def release_lock():
-    global _lock_count
-    if not _lock_count: raise RuntimeError("not holding the import lock")
-    _lock_count -= 1
-`,
-    },
-  ],
+  ["_imp", { name: "_imp.py", text: IMP }],
   ["importlib.machinery", { name: "importlib/machinery.py", text: MACHINERY }],
   ["importlib.util", { name: "importlib/util.py", text: IMPORT_UTIL }],
   ["importlib._abc", { name: "importlib/_abc.py", text: IMPORT_ABC }],
@@ -328,6 +339,7 @@ def release_lock():
   ["reprlib", { name: "reprlib.py", text: REPRLIB }],
   ["genericpath", { name: "genericpath.py", text: GENERIC_PATH }],
   ["posixpath", { name: "posixpath.py", text: POSIX_PATH }],
+  ["ntpath", { name: "ntpath.py", text: NT_PATH }],
   ["stat", { name: "stat.py", text: STAT }],
   ["annotationlib", { name: "annotationlib.py", text: ANNOTATIONLIB }],
   ["linecache", { name: "linecache.py", text: LINECACHE }],
@@ -348,7 +360,7 @@ def release_lock():
     "io",
     {
       name: "io.py",
-      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, StringIO, UnsupportedOperation\nfrom builtins import open\n",
+      text: "from _pyio import DEFAULT_BUFFER_SIZE, SEEK_SET, SEEK_CUR, SEEK_END, IOBase, RawIOBase, BufferedIOBase, FileIO, BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair, BytesIO, TextIOBase, TextIOWrapper, IncrementalNewlineDecoder, StringIO, UnsupportedOperation\nfrom builtins import open\n",
     },
   ],
   ["_struct", { name: "_struct.py", text: STRUCT_TYPES }],

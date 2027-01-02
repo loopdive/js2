@@ -2,7 +2,7 @@
 id: 5330
 title: "Namespace import of a bare Node builtin binds an empty object"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

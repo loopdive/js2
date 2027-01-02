@@ -3,7 +3,7 @@ id: 9415
 title: "An analysis keeps the symbols of an earlier program in an incremental compile"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-12-25
 priority: critical
 horizon: s

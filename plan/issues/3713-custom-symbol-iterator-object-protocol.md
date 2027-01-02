@@ -3,7 +3,7 @@ id: 3713
 title: "Nested object-literal-method closure over an enclosing method's local reads the default value, not the captured one (surfaced via custom Symbol.iterator)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-07-27
 updated: 2026-12-25
 priority: high

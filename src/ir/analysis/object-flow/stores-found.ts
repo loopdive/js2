@@ -3,14 +3,17 @@
  * (#10049) Which stores of a local each read of it can find. The walk follows the order of evaluation and the jumps, one
  * local at a time. `catch` and `finally` can start after any store of the `try`.
  *
- * A function in the code runs at some later time: a read there is said to find what is there when the function is made.
+ * A function in the code runs at some later time: a read there is said to find what is there when the function is made,
+ * or (#10771) when the first one of the code can run.
  */
 import type ts from "typescript";
 import { isAssignmentOperator, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isStaticElement } from "../../../shared/class-syntax.js";
 import { SHORT_CIRCUIT } from "../../../shared/short-circuit-operators.js";
 import { ts as api } from "../../../ts-api.js";
 import { isAssignmentPattern, isAssignmentPatternPart, isPlainAssignment } from "../../bindings/assignment-patterns.js";
 import { isInside } from "../loop-shape.js";
+import { type Phases, phasesOf } from "./first-calls.js";
 import type { Local } from "./locals.js";
 import { runsApart } from "./start-up.js";
 
@@ -31,7 +34,7 @@ export function storesFound(
   local: Pick<Local, "uses" | "stores">,
 ): ReadonlyMap<ts.Identifier, Stores> {
   const walk = new Walk(local);
-  walk.function(code, AT_FIRST);
+  walk.code(code);
   return walk.found;
 }
 
@@ -82,6 +85,8 @@ class Walk {
   /** The uses, the jumps and the code around each. The walk leaves out the rest, so that many locals cost little. */
   readonly #holds = new Set<ts.Node>();
   readonly #targets: Target[] = [];
+  /** (#10771) The code that nothing can call yet, while there is such code. */
+  #kept: Run[] | undefined;
   /** What the next turn of a loop has been found to start with. */
   readonly #turns = new Map<Loop, Stores>();
 
@@ -104,7 +109,7 @@ class Walk {
   #after(node: ts.Node | undefined, before: Stores): Stores {
     if (!node || !this.#holds.has(node)) return before;
     if (this.#isUse(node)) return this.#read(node, before);
-    if (api.isFunctionLike(node)) return union(before, this.#later(node as ts.FunctionLikeDeclaration, before));
+    if (runsLater(node)) return this.#later(node, before);
     if (mayNotRun(node)) return union(before, this.#inOrder(node, before));
     if (api.isVariableDeclaration(node)) return this.#declared(node, before);
     if (api.isBindingElement(node)) return this.#element(node, before);
@@ -135,19 +140,48 @@ class Walk {
     return now;
   }
 
-  /** A function declaration can be called before the statements above it. */
-  #later(node: ts.FunctionLikeDeclaration, before: Stores): Stores {
-    return this.function(node, api.isFunctionDeclaration(node) ? union(before, AT_FIRST) : before);
+  #each(nodes: readonly ts.Node[], before: Stores): Stores {
+    return nodes.reduce((now, node) => this.#after(node, now), before);
   }
 
-  /** The parameters get their values one after the other, and defaults read those before. */
-  function({ name: key, parameters, body }: ts.FunctionLikeDeclaration, before: Stores): Stores {
-    let now = this.#after(key, before);
+  /** What the function does that has the local. */
+  code({ parameters, body }: ts.FunctionLikeDeclaration): void {
+    const start = this.#parameters(parameters, AT_FIRST);
+    if (!body || !api.isBlock(body)) this.#after(body, start);
+    else this.#statements(phasesOf(body), start);
+  }
+
+  #statements({ functions, quiet, others }: Phases, start: Stores): void {
+    const kept: Run[] = [];
+    this.#kept = kept;
+    this.#each(functions, AT_FIRST);
+    const now = this.#each(quiet, start);
+    this.#kept = undefined;
+    this.#each(others, union(now, ...kept.map((run) => run(now))));
+  }
+
+  /** The code that `node` creates, where it stands. A function declaration can be called before the statements above it. */
+  #later(node: LaterCode, before: Stores): Stores {
+    const now = this.#after(node.name, before);
+    const run = this.#runOf(node);
+    if (!this.#kept) return union(now, run(api.isFunctionDeclaration(node) ? union(now, AT_FIRST) : now));
+    this.#kept.push(run);
+    return now;
+  }
+
+  #runOf(node: LaterCode): Run {
+    if (api.isPropertyDeclaration(node)) return (before) => this.#after(node.initializer, before);
+    return (before) => this.#after(node.body, this.#parameters(node.parameters, before));
+  }
+
+  /** They get their values one after the other, and defaults read those before. */
+  #parameters(parameters: readonly ts.ParameterDeclaration[], before: Stores): Stores {
+    let now = before;
     for (const { name, initializer } of parameters) {
       now = union(now, this.#after(initializer, now));
       now = this.#isUse(name) ? this.#read(name, AT_FIRST) : this.#after(name, now);
     }
-    return this.#after(body, now);
+    return now;
   }
 
   #declared({ name, initializer, parent }: ts.VariableDeclaration, before: Stores): Stores {
@@ -294,9 +328,16 @@ class Walk {
   }
 }
 
+/** Code that a function or a class creates, which runs at some later time. */
+type LaterCode = ts.FunctionLikeDeclaration | ts.PropertyDeclaration;
+type Run = (before: Stores) => Stores;
+
+const runsLater = (node: ts.Node): node is LaterCode =>
+  api.isFunctionLike(node) || (api.isPropertyDeclaration(node) && !isStaticElement(node));
+
 const isForEach = (node: Loop): node is ForEach => api.isForInStatement(node) || api.isForOfStatement(node);
 
-/** What runs in part or at another time: the rest of an optional chain, the fields of a class. */
+/** What runs in part or at another time: the rest of an optional chain, the static blocks and fields of a class. */
 const mayNotRun = (node: ts.Node): boolean => runsApart(node) || api.isOptionalChain(node);
 
 /** The labels of `statement` itself: those of a loop stand right around it. */

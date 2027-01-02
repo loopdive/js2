@@ -3,7 +3,7 @@ id: 7115
 title: "IR: function-object member reads and string/`this` member closures (harness rows 1 and 3)"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-12-25
 priority: high

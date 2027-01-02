@@ -5,8 +5,12 @@ import { JSDOM, VirtualConsole } from "jsdom";
 
 const WEBSITE = resolve(import.meta.dirname, "..", "..", "website");
 
+/** The plain scripts of the conformance pages, in their order. */
+export const CONFORMANCE_SCRIPTS = ["t262-view-state.js", "t262-target-donut.js"];
+export const conformanceScript = (name: string) => readFileSync(resolve(WEBSITE, "components", name), "utf8");
+
 /** A measured IR envelope of 100 cases, as the site's publisher writes it, with `fields` added. */
-export const measured = (target: "standalone" | "linear", fields: object = {}) => ({
+export const measured = (target: "standalone" | "linear" | "native", fields: object = {}) => ({
   compilerPath: "ir",
   requestedCompilerPath: "ir",
   measurementState: "measured",
@@ -40,8 +44,8 @@ export async function bootLandingPage(files: Record<string, unknown>, query = ""
         unobserve() {}
         disconnect() {}
       };
-      // jsdom does not load <script src>; the inline scripts need this one from their first line.
-      window.eval(readFileSync(resolve(WEBSITE, "components", "t262-view-state.js"), "utf8"));
+      // jsdom does not load <script src>; the inline scripts need these from their first line.
+      for (const name of CONFORMANCE_SCRIPTS) window.eval(conformanceScript(name));
       window.fetch = async (url: unknown) => {
         const path = String(url).replace(/^.*\/benchmarks\/results\//, "");
         requests.push(path);

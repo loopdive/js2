@@ -25,15 +25,18 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
-import { CONSOLE, GET_BUILTIN, isNamedBuiltin, PROCESS } from "./module-names.js";
+import { CONSOLE, GET_BUILTIN, isNamedBuiltin, NAVIGATOR, PROCESS } from "./module-names.js";
 import { withConsoleAsNeeded } from "./node-console.js";
+import { withNavigatorAsNeeded } from "./node-navigator.js";
 import { withPerformanceAsNeeded } from "./node-performance.js";
 import { withStreamsAsNeeded } from "./node-web-streams.js";
+import { URL_CLASSES, URL_MODULE, withUrlsAsNeeded } from "./node-url.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
+import { USED_BESIDE } from "./vm-context.js";
 import { withScriptsVm } from "./vm-module.js";
 import { PERF_HOOKS, PERFORMANCE_CLASSES } from "../shared/contracts/performance-names.js";
 import { WEB_STREAM_CLASSES, WEB_STREAMS } from "../shared/contracts/web-stream-names.js";
@@ -66,7 +69,8 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   ...[PROCESS, CONSOLE].map((name) => ({ name, id: name, statement: `import ${name} from` })),
   ...[
     ["Buffer", BUFFER],
-    ["URLPattern", "url"],
+    ...["URLPattern", ...URL_CLASSES].map((name) => [name, URL_MODULE]),
+    ...["navigator", "Navigator"].map((name) => [name, NAVIGATOR]),
     ...[...WEB_STREAM_CLASSES.own, ...WEB_STREAM_CLASSES.lacking].map((name) => [name, WEB_STREAMS]),
     ...["performance", ...PERFORMANCE_CLASSES].map((name) => [name, PERF_HOOKS]),
   ].map(([name, id]) => ({ name: name!, id: id!, member: name, statement: `import { ${name} } from` })),
@@ -118,7 +122,7 @@ function isTypeOnly(statement: ModuleStatement): boolean {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly);
 }
 
-/** `cjs-created-require.ts` has answered the calls of `createRequire` that it can, and the others end the program by name. */
+/** `cjs-created-require.ts` has answered every use of `createRequire`. */
 const onlyCreatesRequire = (members: NodeImport["members"], names: NodeImport["names"]): boolean =>
   members !== "all" && !names.includes(LOADER_EXPORT) && [...members].every((name) => name === "createRequire");
 
@@ -297,12 +301,17 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const all = Object.keys(program.files).flatMap((file) =>
     nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
   );
-  const asNeeded = [withConsoleAsNeeded, withPerformanceAsNeeded, withStreamsAsNeeded] as const;
+  const asNeeded = [
+    withConsoleAsNeeded,
+    withNavigatorAsNeeded,
+    withPerformanceAsNeeded,
+    withStreamsAsNeeded,
+    withUrlsAsNeeded,
+  ] as const;
   const vm = withScriptsVm(asNeeded.reduce<typeof all>((rest, choose) => [...choose(rest, texts)], all));
-  if ("what" in vm) {
-    if (!options.unsupported) throw new Error(vm.what);
-    options.unsupported(vm.what, vm.at);
-    return program;
+  for (const { what, at } of vm.lacks) {
+    if (!options.unsupported) throw new Error(what);
+    options.unsupported(what, at);
   }
   const { imports } = vm;
   const take = (id: string, { members, names, whole, typeOnly, ofGlobalObject }: Taking): void => {
@@ -354,7 +363,10 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
     standalone(HTTP, leanHttpModule([...http, ...taken.get(HTTP)!.names]));
   }
-  if (vm.text !== undefined) standalone(SCRIPTS_VM, vm.text);
+  if (vm.text !== undefined) {
+    standalone(SCRIPTS_VM, vm.text);
+    if (uses.has("vm")) addUse(uses, "vm", USED_BESIDE);
+  }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   let onCompiledLibrary: ProgramFiles["onCompiledLibrary"];
   if (uses.size > 0) {

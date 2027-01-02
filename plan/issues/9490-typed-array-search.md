@@ -2,7 +2,7 @@
 id: 9490
 title: "Prepared path: indexOf, lastIndexOf and includes of a typed array look for a number among its bytes"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

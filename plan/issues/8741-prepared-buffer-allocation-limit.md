@@ -3,7 +3,7 @@ id: 8741
 title: "Prepared: a buffer just below 2^30 bytes traps in the engine instead of the RangeError"
 status: done
 completed: 2026-12-23
-sprint: current
+sprint: 79
 created: 2026-12-23
 updated: 2026-12-23
 priority: low

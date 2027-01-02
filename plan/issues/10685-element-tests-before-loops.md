@@ -2,7 +2,7 @@
 id: 10685
 title: "One check in front of a loop answers the tests of its array elements, on linear memory"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-31
 updated: 2026-12-31
 completed: 2026-12-31

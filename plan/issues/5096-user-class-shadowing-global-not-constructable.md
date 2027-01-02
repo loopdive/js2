@@ -2,7 +2,7 @@
 id: 5096
 title: "A user class whose name shadows an ambient global is never constructed — `new X()` throws \"X is not a constructor\""
 status: done
-sprint: current
+sprint: 79
 created: 2026-08-27
 updated: 2026-08-28
 completed: 2026-08-28

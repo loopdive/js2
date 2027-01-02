@@ -2,7 +2,7 @@
 id: 7778
 title: "Skip builtin identity scans for ordinary values and source closures"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-04
 updated: 2026-12-04
 completed: 2026-12-04

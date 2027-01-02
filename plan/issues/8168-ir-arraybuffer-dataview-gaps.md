@@ -10,7 +10,7 @@ horizon: s
 feasibility: medium
 task_type: feature
 area: ir
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 related: [7932, 7978, 8070, 8098, 8120, 8157]
 # 2026-12-19 (#8168): +9 lines: ArrayBuffer.isView's catalog row (its Method, its native-member entry, the appended

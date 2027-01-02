@@ -12,7 +12,7 @@ area: codegen, ir, classes
 language_feature: lexical-bindings
 es_edition: 2015
 goal: ir-full-coverage
-sprint: current
+sprint: Backlog
 parent: 4260
 depends_on: []
 related: [723, 800, 1177, 1597, 3521, 3522, 3523, 3518, 4259, 4260]

@@ -15,7 +15,7 @@ task_type: bugfix
 area: ir
 language_feature: functions
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7687, 8049, 8402, 8633, 8668, 8696]
 ---
 

@@ -22,31 +22,32 @@ export function cacheRoot(repoRoot = resolve(here, "../../..")) {
     .digest("hex");
   return join(repoRoot, ".tmp/npm-popular", hash);
 }
-function installedRoot() {
-  const root = cacheRoot(),
-    parent = resolve(root, "..");
-  if (!existsSync(root)) {
-    mkdirSync(parent, { recursive: true });
-    const temp = mkdtempSync(join(parent, "install-"));
+/** Installs the locked packages of `from` at `root`, unless another process did. */
+export function installOnce(from, root) {
+  if (existsSync(root)) return root;
+  const parent = resolve(root, "..");
+  mkdirSync(parent, { recursive: true });
+  const temp = mkdtempSync(join(parent, "install-"));
+  try {
+    for (const file of ["package.json", "package-lock.json"]) copyFileSync(join(from, file), join(temp, file));
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: temp, timeout: 180000 });
+    // Another focused worker can finish the same immutable install first.
     try {
-      for (const file of ["package.json", "package-lock.json"]) copyFileSync(join(here, file), join(temp, file));
-      execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: temp, timeout: 180000 });
-      // Another focused worker can finish the same immutable install first.
-      try {
-        renameSync(temp, root);
-      } catch (error) {
-        if (!["EEXIST", "ENOTEMPTY"].includes(error.code) || !existsSync(root)) throw error;
-      }
-    } finally {
-      rmSync(temp, { recursive: true, force: true });
+      renameSync(temp, root);
+    } catch (error) {
+      if (!["EEXIST", "ENOTEMPTY"].includes(error.code) || !existsSync(root)) throw error;
     }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
   return root;
 }
 
+export const installPopular = () => installOnce(here, cacheRoot());
+
 export function setupPopular(name) {
   if (!hasPopularEntry(name)) throw new Error("Unpinned package " + name);
-  const root = installedRoot();
+  const root = installPopular();
   const dir = join(root, "node_modules", name);
   const manifest = readFileSync(join(dir, "package.json"), "utf8");
   const meta = JSON.parse(manifest);

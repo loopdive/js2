@@ -3,7 +3,7 @@ id: 7265
 title: "IR move-only scan: local boolean call result into a dynamic var; dynamic computed element key (#7250 rule b)"
 status: done
 completed: 2026-11-06
-sprint: current
+sprint: 79
 created: 2026-11-06
 updated: 2026-11-06
 priority: high

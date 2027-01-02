@@ -2,7 +2,7 @@
 id: 7081
 title: "standalone: `shift()` / `unshift()` on an `any` array are silent no-ops (hono `splitPath` keeps the leading empty segment)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-18
 updated: 2026-10-18
 completed: 2026-10-18

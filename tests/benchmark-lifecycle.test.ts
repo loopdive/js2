@@ -106,6 +106,10 @@ function fixtureRoot(): string {
       { bench: "zlib", name: "zlib", target: "native", error: "RuntimeError: unreachable" },
     ],
   });
+  cpSync(
+    resolve(import.meta.dirname, "../benchmarks/results/applications.json"),
+    resolve(results, "applications.json"),
+  );
   writeJson(resolve(results, "playground-benchmark-sidebar.json"), [
     { path: "examples/bench.ts", mode: "warm", compilerPath: "prepared-ir", wasmUs: 100, jsUs: 200 },
   ]);
@@ -172,10 +176,10 @@ function fixtureRoot(): string {
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
 
-  const times = { start: 1, first: 50, warm: 10 };
+  const lane = { times: { start: 1, first: 50, warm: 10 } };
   writeJson(resolve(results, "acorn-benchmark.json"), {
     benchmarks: [JAVASCRIPT_LANE, ...COMPILED_LANES.map(({ name }) => name)].flatMap((name) =>
-      laneRows(name, { times }, times),
+      laneRows(name, lane, lane),
     ),
   });
 
@@ -244,6 +248,16 @@ describe("benchmark snapshots on Pages", () => {
     expect(existsSync(resolve(root, "benchmarks/results/loadtime/obsolete.wasm"))).toBe(false);
     expect(readFileSync(resolve(root, "benchmarks/results/npm-compat.json"), "utf8")).toBe("npm");
     expect(useMeasuredBenchmarks({ root, main, gh })).toBeUndefined();
+  });
+
+  it("keeps the committed files while the newest run has an older set of files", () => {
+    const root = fixtureRoot();
+    const snapshot = packageFixture(root);
+    mutateJson(resolve(snapshot, manifest), (document) => (document.schemaVersion -= 1));
+    writeJson(resolve(root, manifest), { generatedAt: "2026-07-28T00:00:00Z" });
+    write(resolve(root, acorn), "committed");
+    expect(useMeasuredBenchmarks({ root, main, gh: download(snapshot) })).toBeUndefined();
+    expect(readFileSync(resolve(root, acorn), "utf8")).toBe("committed");
   });
 
   it("keeps a newer committed snapshot even if the workflow finished later", () => {
@@ -318,7 +332,7 @@ describe("benchmark artifact lifecycle", () => {
     const manifest = validateSnapshot(snapshot, SOURCE_SHA);
 
     expect(manifest.sourceSha).toBe(SOURCE_SHA);
-    expect(manifest.schemaVersion).toBe(2);
+    expect(manifest.schemaVersion).toBe(3);
     expect(manifest.generatedAt).toBe("2026-07-29T12:00:00.000Z");
     expect(manifest.toolVersions).toEqual(TOOL_VERSIONS);
     expect(manifest.provenance).toEqual(BENCHMARK_PROVENANCE);
@@ -425,6 +439,15 @@ describe("benchmark artifact lifecycle", () => {
     expect(packageWith([run(28), run(27)])).toThrow(/history\[1\] is out of timestamp order/);
     expect(packageWith([run(30)])).toThrow(/history\[0\] is out of timestamp order/);
     expect(packageWith([run(28, 0)])).toThrow(/history\[0\]\.programs\[0\]\.wasmUs/);
+  });
+
+  it("accepts an application report from before the list of programs changed, and no row without an answer", () => {
+    const root = fixtureRoot();
+    const report = resolve(root, "benchmarks/results/applications.json");
+    mutateJson(report, (document) => document.rows.push({ name: "gone", target: "node", status: "failed" }));
+    expect(() => packageFixture(root)).not.toThrow();
+    mutateJson(report, (document) => document.rows.push({ name: "gone", target: "linear" }));
+    expect(() => packageFixture(root)).toThrow(/status must be a string/);
   });
 
   it("gives a published set no age while a file is missing, so that a new series is published at once", () => {

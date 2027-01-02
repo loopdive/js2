@@ -2,7 +2,7 @@
 id: 9322
 title: "The merge queue stops a PR that makes Octane or Acorn much slower"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

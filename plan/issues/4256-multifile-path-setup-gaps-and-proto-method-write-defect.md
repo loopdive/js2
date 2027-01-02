@@ -2,7 +2,7 @@
 id: 4256
 title: "The specialized fnctor dispatch arm is a CORRECTNESS dependency only the single-file path reaches — multi drops prototype-method this-writes; plus 10 more single-path-only setup steps"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-09
 priority: high

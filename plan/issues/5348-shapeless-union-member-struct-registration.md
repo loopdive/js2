@@ -2,7 +2,7 @@
 id: 5348
 title: "Eager `T | nullish` struct registration poisoned the empty object type, breaking redux object identity"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-05
 completed: 2026-09-05

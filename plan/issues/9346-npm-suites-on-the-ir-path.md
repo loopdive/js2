@@ -12,7 +12,7 @@ task_type: bug
 area: tooling, value-bridge
 language_feature: n/a
 goal: npm-library-support
-sprint: current
+sprint: 79
 related: [7013, 8932, 8980, 9177, 9345]
 ---
 

@@ -3,7 +3,7 @@ id: 7872
 title: "Split the prepared async frame engine by concern (byte-identical)"
 status: done
 completed: 2026-12-06
-sprint: current
+sprint: 79
 created: 2026-12-06
 updated: 2026-12-06
 priority: high

@@ -3,7 +3,7 @@ id: 10219
 title: "Website: an opened feature row on the homepage fits a phone's screen"
 status: done
 completed: 2026-12-27
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 priority: medium

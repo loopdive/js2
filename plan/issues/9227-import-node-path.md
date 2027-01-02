@@ -14,7 +14,7 @@ task_type: feature
 area: ir
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 9038
 depends_on: [9098, 9206]
 related: [8802, 8635, 9188, 9177]

@@ -49,6 +49,27 @@ export function constantTarget(
   return signature && unitId ? { signature, target: irUnitFuncRef({ unitId, name: expression.text }) } : undefined;
 }
 
+/**
+ * (#10847) The code that `call` runs, where the flow of the program's closures shows it. Unlike a constant target, it can
+ * lie in a function that is refused. An inner function of one with several bodies has other code in each of them, whose
+ * captured variables can have other types.
+ */
+export function onlyCodeOf(
+  call: ts.CallExpression,
+  {
+    resolver,
+    identityContext,
+  }: {
+    readonly resolver?: Pick<IrFromAstResolver, "onlyClosureOf" | "sealedBodiesOf">;
+    readonly identityContext?: { readonly unitIdByDeclaration: ReadonlyMap<ts.Node, IrUnitId> };
+  },
+): IrFuncRef | undefined {
+  const closure = resolver?.onlyClosureOf?.(call);
+  const unitId = closure && identityContext?.unitIdByDeclaration.get(closure);
+  if (!unitId || ts.findAncestor(closure, (node) => !!resolver?.sealedBodiesOf?.(node)?.apart.length)) return undefined;
+  return irUnitFuncRef({ unitId, name: "closure" });
+}
+
 /** The function that the binding `name` names holds for as long as it can be read. */
 function constantFunction(name: ts.Identifier, checker: ts.TypeChecker): ConstantFunction | undefined {
   const declarations = identifierValueSymbol(checker, name)?.declarations;
@@ -86,9 +107,12 @@ function heldFunction(declaration: ts.Declaration, body: ts.Node): ConstantFunct
   return isFunction && isConstant && unwrittenBindingOf(name) === declaration ? value : undefined;
 }
 
-/** It runs to its end in the call, and reads neither its receiver nor how many arguments it got. */
+/**
+ * It runs to its end in the call, and reads neither its receiver nor how many arguments it got. (#10942) `this` and
+ * `arguments` in an arrow function are those of the code around it.
+ */
 export const ignoresItsCall = (fn: ConstantFunction): boolean =>
   !fn.asteriskToken &&
   !fn.modifiers?.length &&
   !fn.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&
-  !readsOwnCall([...fn.parameters, fn.body!]);
+  (ts.isArrowFunction(fn) || !readsOwnCall([...fn.parameters, fn.body!]));

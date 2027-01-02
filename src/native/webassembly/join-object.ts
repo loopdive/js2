@@ -125,7 +125,7 @@ function withOtherSections(
   const original = new Map([...module.names].map(([index, name]) => [names.functionName(index), name]));
   // A function that LLVM split or copied keeps the name of the one it comes from in front.
   const named = [...places].flatMap(([text, index]) => {
-    const name = original.get(/^@fn_\w*\.\d+/.exec(text)?.[0] ?? "");
+    const name = original.get(/^@fn_\w*(?:\.general)?\.\d+/.exec(text)?.[0] ?? "");
     return name === undefined ? [] : [[index, name] as const];
   });
   const enc = new WasmEncoder();

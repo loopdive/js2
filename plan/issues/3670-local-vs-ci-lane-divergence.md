@@ -2,7 +2,7 @@
 id: 3670
 title: Baseline-`pass` tests failing on the local harness lane — local/CI divergence sighting
 status: ready
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: s
 area: testing

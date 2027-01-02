@@ -6,11 +6,21 @@
 
 import type { NativeModule } from "./decode-module.js";
 
+/**
+ * (#10912) Ends the name of the version for all that a guess does not fit, in the program and here. No other name has such
+ * a `.` here, and none a `$`: that is an operand in the assembler texts of WebAssembly (#11077).
+ */
+const GENERAL = { given: "$general", kept: ".general" };
+
 /** The name of each function, and for a repeated one how many before it have the same. */
 export function stableFunctionNames({ functionTypes, names }: NativeModule): string[] {
   const counts = new Map<string, number>();
   return functionTypes.map((_, index) => {
-    const name = (names.get(index) ?? "").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60);
+    const given = names.get(index) ?? "";
+    const isGeneral = given.endsWith(GENERAL.given);
+    const name =
+      (isGeneral ? given.slice(0, -GENERAL.given.length) : given).replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60) +
+      (isGeneral ? GENERAL.kept : "");
     const count = counts.get(name) ?? 0;
     counts.set(name, count + 1);
     return `@fn_${name}.${count}`;

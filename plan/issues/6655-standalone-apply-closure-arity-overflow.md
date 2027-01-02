@@ -2,7 +2,7 @@
 id: 6655
 title: "standalone: a dynamic call to a 9+-formal function traps `unreachable` in `__apply_closure` — the caller's dispatcher ladder stopped at arity 8 (FIXED); the three Temporal rows stay red on a SECOND ceiling in the linked provider's own ladder, briefed for the next slice"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 feasibility: hard

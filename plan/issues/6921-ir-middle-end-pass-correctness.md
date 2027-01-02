@@ -2,7 +2,7 @@
 id: 6921
 title: "IR middle-end pass correctness: inliner splices callee slots unremapped (miscompile / CE); DCE and GVN treat dyn.to_number and loose dyn.eq as pure (drops valueOf / throws)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-10-08
 updated: 2026-10-08
 completed: 2026-10-08

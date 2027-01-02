@@ -2,7 +2,7 @@
 id: 10567
 title: "Website: a page about the Python compiler at /python/, in the style of the homepage"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-30
 updated: 2026-12-30
 completed: 2026-12-30

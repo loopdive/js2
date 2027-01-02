@@ -13,7 +13,7 @@ task_type: bug
 area: codegen, emit
 language_feature: multi-module-compilation
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 required_by: [1282, 1400, 2693]
 es_edition: n/a
 related: [1282, 2043, 4030, 4133]

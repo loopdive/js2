@@ -13,7 +13,7 @@ task_type: feature
 area: ir
 language_feature: arguments-object
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 parent: 7350
 related: [7562, 7717, 7926, 7963, 8038]
 ---

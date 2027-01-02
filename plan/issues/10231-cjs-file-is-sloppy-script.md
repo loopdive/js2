@@ -3,7 +3,7 @@ id: 10231
 title: "A `.cjs` file is compiled as strict module code"
 status: ready
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2027-01-01
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -11,7 +11,7 @@ task_type: bug
 area: compiler
 language_feature: commonjs
 goal: npm-library-support
-sprint: current
+sprint: Backlog
 ---
 
 # #10231 — `.cjs` files and sloppy mode
@@ -43,3 +43,11 @@ Module code from a Script.
 - Both programs print the same as in Node, as `.cjs` and as `.js`, on WasmGC and linear memory.
 - `"use strict"` at the top of a `.cjs` file still keeps the function in its block.
 - The CommonJS tests pass as before, and `.js` and `.mjs` programs give the same bytes.
+
+## State 2027-01-01
+
+Issue 11028 made the code of CommonJS files sloppy, by a directive that the makers of the module write. So the second
+program answers as in Node, and the first one does where the file is imported. Left: the first program as the entry
+file, `{ function h() { return 7 } } console.log(h())`. Its call stops with an error that names it. The entry becomes a
+module, whose top can't bind the function of a block outside of it; the form with a function around the code
+(`loadedCommonJs`) can, and the entry would have to take it.

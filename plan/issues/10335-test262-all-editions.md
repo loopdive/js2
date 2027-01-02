@@ -2,7 +2,7 @@
 id: 10335
 title: "Gate every Test262 edition in the merge queue"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

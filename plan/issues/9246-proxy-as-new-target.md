@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 es_edition: ES2021
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [7979, 8039, 8593, 8602]
 ---
 

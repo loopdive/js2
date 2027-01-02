@@ -4,7 +4,7 @@ title: "standalone: a spread into a member callee mis-binds formals — the `era
 status: done
 completed: 2026-09-20
 assignee: ttraenkler/sendev-s68
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: standalone

@@ -74,7 +74,7 @@ describe("#9154 — the trend graph's default view", () => {
   const note = (lane: string) => root.querySelector(`[data-lane="${lane}"] .note`)!.textContent;
 
   it("draws all three lanes", () => {
-    for (const lane of ["selected", "direct", "host"])
+    for (const lane of ["wasmgc", "direct", "host"])
       expect(
         points.some((point) => (point[lane] ?? 0) > 0),
         lane,
@@ -82,18 +82,18 @@ describe("#9154 — the trend graph's default view", () => {
   });
 
   it("starts the main line at its first measured run instead of at zero", () => {
-    expect(points[0]!.selected).toBeNull();
-    expect(points.map((point) => point.selected)).not.toContain(0);
+    expect(points[0]!.wasmgc).toBeNull();
+    expect(points.map((point) => point.wasmgc)).not.toContain(0);
   });
 
   it("names each lane's newest figure, commit and date", () => {
-    expect(note("selected")).toBe("95.0% · commit ffffffff · 2026-12-24");
+    expect(note("wasmgc")).toBe("95.0% · commit ffffffff · 2026-12-24");
     expect(note("direct")).toBe("88.0% · commit dddddddd · 2026-12-24");
     expect(note("host")).toBe("81.0% · commit bbbbbbbb · 2026-10-11");
   });
 
   it("marks linear memory and native programs as not measured, and links no lane (#9212, #9904)", () => {
-    for (const lane of ["otherBackend", "thirdBackend"]) {
+    for (const lane of ["linear", "native"]) {
       expect(note(lane)).toBe("not measured yet");
       expect(points.every((point) => point[lane] === null)).toBe(true);
     }

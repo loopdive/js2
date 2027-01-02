@@ -2,7 +2,7 @@
 id: 9512
 title: "Reading a getter of a class is a direct call, which the compiler puts into the caller"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

@@ -1,0 +1,50 @@
+{
+  "compiler": "f66db30f0b007ca023124e1da1238cac14fdf5c5",
+  "tools": "f6da0b1637856bbffde3361d46bec7a246b92b40",
+  "driver": "js-runtimes/js-runtimes.github.io@c86d02f7b149a59b4618f996a0275da447a83cbc",
+  "react": "19.3.1",
+  "products": 500,
+  "rendersPerPhase": 150,
+  "bundleSha256": "796d3284fb5fd5987282b87159f6a5b366ad11e24af62d153cd1f166dd7331a7",
+  "wasmSha256": "b47692893890b9d948fe5685f55ae9afdd0c79613cf292b40a2a1a4105630b08",
+  "platform": "macOS 27.3 arm64, Apple M5 Max, Node 25.9.0 --stack-size=3000",
+  "warmMs": {
+    "firstInPair": ["js", "wasm", "js", "wasm", "js", "wasm", "js"],
+    "js": [115, 148, 144, 138, 138, 133, 123],
+    "wasm": [1048, 1162, 1454, 1365, 1381, 1167, 964]
+  },
+  "resultBothPhases": [74296, 941156711],
+  "wasmProfile": {
+    "samples": [2163, 2110, 2441],
+    "excludedInitialPostUs": [20780, 20244, 23678],
+    "retainedUs": 3117091,
+    "selfPercentByGroup": { "closures": 41.92, "property": 26.11 },
+    "selfPercentByHelper": {
+      "__read_wide_key": 8.1,
+      "__str_concat": 7.33,
+      "__module_cold_chunk_wide_key": 4.83,
+      "__module_cold_chunk_wide_write": 3.77,
+      "__ordinary_object_findOwn": 3.24
+    }
+  },
+  "warmPhaseCounters": {
+    "readWideKey": 29352451,
+    "readFallback": 3606750,
+    "writeWideKey": 7322250,
+    "writeWideRecordReceiver": 6450,
+    "writeTablePresent": 7315800,
+    "writeFallback": 7315950,
+    "findOwnFromWriteFallback": 7315800,
+    "ordinaryEntryValueStoreInWriteFallback": 6990000,
+    "isProxy": 77421150,
+    "isProxyTrue": 0
+  },
+  "guardedProbePerWarmPhase": {
+    "runs": 2,
+    "fallback": 7315950,
+    "tablePresent": 7315800,
+    "ordinaryProbeAccepted": 6990000,
+    "ordinaryEntryValueStore": 6990000,
+    "acceptedAndStored": 6990000
+  }
+}

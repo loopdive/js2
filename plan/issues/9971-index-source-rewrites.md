@@ -14,7 +14,7 @@ area: ir
 goal: npm-library-support
 language_feature: modules
 horizon: s
-sprint: current
+sprint: 79
 related: [3518, 7354, 9733, 9970]
 ---
 

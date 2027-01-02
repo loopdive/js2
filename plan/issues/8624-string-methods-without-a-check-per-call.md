@@ -2,7 +2,7 @@
 id: 8624
 title: "String methods without a check per call when nobody changes String.prototype"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-23
 completed: 2026-12-23

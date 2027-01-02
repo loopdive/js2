@@ -14,7 +14,7 @@ task_type: bugfix
 area: ir
 language_feature: function-to-string
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [8327, 8631, 8853, 8167, 8908]
 ---
 

@@ -17,14 +17,16 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACORN_BENCHMARK_FILE, lanesIn, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 import { MODULE_SIZE_LANES } from "./lib/landing-benchmark-corpus.mjs";
+import { measurementEnvironment } from "./lib/measurement-environment.mjs";
 
-export const BENCHMARK_MANIFEST_VERSION = 2;
+export const BENCHMARK_MANIFEST_VERSION = 3;
 
 export const BENCHMARK_ARTIFACT_FILES = Object.freeze([
   "benchmarks/results/latest.json",
   "benchmarks/results/latest.md",
   "benchmarks/results/history.json",
   "benchmarks/results/octane.json",
+  "benchmarks/results/applications.json",
   "benchmarks/results/playground-benchmark-sidebar.json",
   "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
   "benchmarks/results/size-benchmarks.json",
@@ -73,6 +75,12 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
         "current-run measurements; when the Octane sources cannot be downloaded, the last accepted file with its own generatedAt and js2Commit",
     },
     {
+      id: "applications",
+      generator: "benchmarks/applications/run.mjs",
+      artifacts: ["benchmarks/results/applications.json"],
+      freshness: "current-run measurements; when their job fails, the last accepted file with its own at and sourceSha",
+    },
+    {
       id: "playground-warm",
       generator: "scripts/generate-playground-benchmark-sidebar.mjs",
       artifacts: ["benchmarks/results/playground-benchmark-sidebar.json"],
@@ -117,6 +125,7 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
   ],
   carriedForwardMeasurements: [
     "Octane, when its sources cannot be downloaded",
+    "the applications, when their job fails",
     "Javy and StarlingMonkey runtime and module-size controls when their corpus, setup, dependencies, and pinned versions are unchanged",
   ],
   unsupportedArtifacts: [
@@ -335,6 +344,22 @@ function validateOctaneHistory({ history = [], generatedAt }, label) {
     previous = run.generatedAt;
     validateRuntimeRows(run.programs, `${runLabel}.programs`, octaneBuild);
   }
+}
+
+/**
+ * (#11079) Every program of the report has an answer for each build. Which programs and inputs there are is checked where
+ * the report is made: one that is carried forward can be from before the list changed.
+ */
+function validateApplications(document) {
+  const label = "benchmarks/results/applications.json";
+  if (!isIsoTimestamp(document?.at)) throw new Error(`${label}.at must be an ISO 8601 UTC timestamp`);
+  validateSourceSha(document.sourceSha);
+  const build = ({ name, target }) => name && target && `${name} (${target})`;
+  validateUniqueRows(document.rows, `${label}.rows`, build, ({ status, digest }, rowLabel) => {
+    if (typeof status !== "string") throw new Error(`${rowLabel}.status must be a string`);
+    if (status === "verified" && !/^[a-f0-9]{64}$/.test(digest))
+      throw new Error(`${rowLabel}.digest must be a SHA-256`);
+  });
 }
 
 /** (#8054) The compile path every switched benchmark lane measures: the Prepared whole-program path. */
@@ -781,6 +806,7 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
   validateInternalHistory(readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json"));
 
   validateOctane(readJson(resultPath(absoluteRoot, "octane.json"), "benchmarks/results/octane.json"));
+  validateApplications(readJson(resultPath(absoluteRoot, "applications.json"), "benchmarks/results/applications.json"));
 
   const playgroundWarmPaths = validatePlaygroundRows(
     readJson(
@@ -872,6 +898,7 @@ function artifactSetId(path) {
     return "internal-suite";
   }
   if (path === "benchmarks/results/octane.json") return "octane";
+  if (path === "benchmarks/results/applications.json") return "applications";
   if (path === "benchmarks/results/playground-benchmark-sidebar.json") return "playground-warm";
   if (path === "benchmarks/results/playground-benchmark-sidebar-no-jit.json") return "playground-no-jit";
   if (path === "benchmarks/results/wasm-host-wasmtime-hot-runtime.json") return "wasmtime-hot-runtime";
@@ -939,6 +966,7 @@ export function packageSnapshot({ root, output, sourceSha, generatedAt, toolVers
     generatedAt: generatedAt || process.env.BENCHMARK_GENERATED_AT || new Date().toISOString(),
     sourceSha,
     toolVersions: toolVersions || collectToolVersions(absoluteRoot),
+    environment: measurementEnvironment(),
     provenance: BENCHMARK_PROVENANCE,
     artifacts,
   };

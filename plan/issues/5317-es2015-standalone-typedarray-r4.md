@@ -2,7 +2,7 @@
 id: 5317
 title: "ES2015 standalone TypedArray inherited constructor lookup"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-04
 updated: 2026-09-12
 completed: 2026-09-12

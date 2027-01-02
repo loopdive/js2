@@ -3,7 +3,7 @@ id: 4219
 title: "standalone `for…in` over a STRUCT-TYPED receiver enumerates nothing, and host `Object.keys` under-reports — the two cells #3920 left"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-08-08
 updated: 2026-12-25
 priority: high

@@ -2,7 +2,7 @@
 id: 4069
 title: "Self-host a type-restricted / pure / fixed-ABI stdlib unit through our own IR driver — immediate net-negative LOC"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-08-02
 updated: 2026-08-02
 priority: medium

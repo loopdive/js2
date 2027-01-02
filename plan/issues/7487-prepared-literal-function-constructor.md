@@ -2,7 +2,7 @@
 id: 7487
 title: "Prepared path: `Function(...)` / `new Function(...)` with all-literal arguments, on the literal dynamic-code source seam"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-26
 updated: 2026-11-27
 completed: 2026-11-27

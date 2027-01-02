@@ -2,7 +2,7 @@
 id: 7016
 title: "standalone: npm upstream unit modules keep host imports — Node builtins (`env.__node_*`), Web platform constructors (Request/Response/Blob/FormData/File/ReadableStream/AbortController), atob/btoa/fetch/crypto.subtle, `__js_array_new/push` and resolved-as-extern package functions survive `--target standalone`, so the zero-import lane cannot even instantiate those files"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-10-16
 updated: 2026-10-16
 priority: high

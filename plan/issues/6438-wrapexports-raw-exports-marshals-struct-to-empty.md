@@ -3,7 +3,7 @@ id: 6438
 title: "wrapExports(instance.exports) silently marshals a returned struct to `{}` — only the Instance overload can decode"
 status: done
 completed: 2026-09-13
-sprint: current
+sprint: 79
 created: 2026-09-13
 updated: 2026-09-13
 assignee: ttraenkler/sendev-6438

@@ -2,7 +2,7 @@
 id: 10336
 title: "Preserve RegExp cursors, typed array views and own keys across Wasm exports"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-28
 updated: 2026-12-28
 priority: high

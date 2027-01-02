@@ -6,8 +6,7 @@ import { ByteArray, isBuffer, snapshot } from "./buffers.js";
 import { locate, occurrences } from "./byte-search.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { MAX_SSIZE, ssize, cInteger, numericIndex } from "./indices.js";
-import { repeated } from "./scalars.js";
+import { cInteger, numericIndex } from "./indices.js";
 import { type MethodOf, type Signature, takes } from "./signatures.js";
 import { bool, bytes, byteUnit, int, typeName, type Value } from "./values.js";
 
@@ -77,19 +76,6 @@ export function byteIndex(run: Evaluator, value: Value, at: Node, error: string)
 
 export function byteWidth(run: Evaluator, value: Value, at: Node, cInt = false) {
   return cInteger(run, value, at, cInt ? "int" : "ssize_t", "a byte index");
-}
-
-export function repeatBytes(run: Evaluator, self: Binary, times: Value, at: Node): Binary {
-  const n = ssize(
-    byteIndex(run, times, at, "can't multiply sequence by non-int of type '" + typeName(times) + "'"),
-    at,
-    "cannot fit 'int' into an index-sized integer",
-  );
-  if (n * self.value.length > MAX_SSIZE)
-    return self.kind === "bytes"
-      ? raise("OverflowError", "repeated bytes are too long", at)
-      : raise("MemoryError", "", at);
-  return binaryResult(self, repeated(self.value, n, at), n === 1 || !self.value);
 }
 
 function isBinary(value: Value) {

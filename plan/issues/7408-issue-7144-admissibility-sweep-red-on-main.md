@@ -2,7 +2,7 @@
 id: 7408
 title: "tests/issue-7144-operand-admissibility.test.ts has 4 tests red on main since 2026-11-06/07"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-19
 updated: 2026-11-26
 completed: 2026-11-26

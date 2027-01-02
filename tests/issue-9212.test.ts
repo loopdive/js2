@@ -1,10 +1,10 @@
-// #9212 — the landing page shows the selected backend, WasmGC or linear memory,
+// #9212, #11021 — the landing page shows every target or the chosen one,
 // and nothing of the older lanes: their figures are never requested.
 import { afterEach, describe, expect, it } from "vitest";
 import { bootLandingPage, measured } from "./helpers/landing-page.js";
 
 const counts = (pass: number) => ({ pass, fail: 100 - pass, compile_error: 0, skip: 0, total: 100 });
-const report = (target: "standalone" | "linear", pass: number) =>
+const report = (target: "standalone" | "linear" | "native", pass: number) =>
   measured(target, {
     timestamp: "2026-12-25T00:00:00Z",
     baseline_sha: "abcdef0123456789",
@@ -32,9 +32,9 @@ const evalRow = () =>
   )!;
 const requested = () => page.requests.filter((path) => /test262|feature/.test(path) && !path.includes("es-edition"));
 
-describe("#9212 — the backend switch on the landing page", () => {
+describe("#9212 — the targets on the landing page", () => {
   it("shows WasmGC, with its strict figure, date and commit", async () => {
-    page = await bootLandingPage(FILES);
+    page = await bootLandingPage(FILES, "?target=wasmgc");
     expect(donut()).toEqual(["95", "WasmGC"]);
     expect(page.document.getElementById("conformance-provenance")!.textContent).toBe(
       "Measured 2026-12-25 at commit abcdef012.",
@@ -46,13 +46,13 @@ describe("#9212 — the backend switch on the landing page", () => {
   });
 
   it("scores a feature row from the selected backend's own counts", async () => {
-    page = await bootLandingPage(FILES);
+    page = await bootLandingPage(FILES, "?target=wasmgc");
     expect(evalRow().querySelector(".feat-row-counts")!.textContent).toBe("90 / 100");
     expect(evalRow().querySelector(".feat-badge-pct")!.textContent).toBe("90%");
   });
 
   it("says that linear memory is not measured, and borrows no other figure", async () => {
-    page = await bootLandingPage(FILES, "?backend=linear");
+    page = await bootLandingPage(FILES, "?target=linear");
     expect(donut()).toBeNull();
     expect(page.document.getElementById("conformance-donut-slot")!.textContent).toContain("Not measured yet");
     expect(evalRow().querySelector(".feat-badge")!.textContent).toBe("–");
@@ -62,14 +62,32 @@ describe("#9212 — the backend switch on the landing page", () => {
 
   it("shows linear memory once it is measured", async () => {
     const linear = { "ir/linear/test262-standalone-ir-report.json": report("linear", 93) };
-    page = await bootLandingPage({ ...FILES, ...linear }, "?backend=linear");
+    page = await bootLandingPage({ ...FILES, ...linear }, "?target=linear");
     expect(donut()).toEqual(["93", "Linear memory"]);
+    expect(page.document.querySelector(".other-targets")!.textContent).toBe("");
   });
 
-  it("opens WasmGC for a link to an older lane and requests nothing of that lane", async () => {
+  it("shows every target unless one is chosen, and names the targets where their counts differ", async () => {
+    const linear = { ...feature, passCount: 80 };
+    page = await bootLandingPage({
+      ...FILES,
+      "ir/linear/test262-standalone-ir-report.json": report("linear", 93),
+      "ir/linear/feature-examples-standalone.json": measured("linear", { features: [linear] }),
+    });
+    expect(donut()).toEqual(["93", "Linear memory"]);
+    expect(page.document.querySelector(".other-targets")!.textContent).toBe(
+      "WasmGC 95.0%, 95 of 100 · Native not measured",
+    );
+    expect(evalRow().querySelector(".feat-row-counts")!.textContent).toBe(
+      "WasmGC 90 / 100 · Linear memory 80 / 100 · Native not measured",
+    );
+    expect(evalRow().querySelector(".feat-badge-pct")!.textContent).toBe("80%");
+  });
+
+  it("requests nothing of an older lane for a link to it", async () => {
     for (const query of ["?ir=0", "?mode=host"]) {
       page = await bootLandingPage(FILES, query);
-      expect(donut()).toEqual(["95", "WasmGC"]);
+      expect(page.document.querySelector(".other-targets")!.textContent).toMatch(/^WasmGC 95\.0%/);
       expect(requested().filter((path) => !/^ir\/|-ir-/.test(path))).toEqual([]);
     }
   });

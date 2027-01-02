@@ -11,7 +11,7 @@ feasibility: easy
 reasoning_effort: medium
 task_type: bugfix
 area: ir
-sprint: current
+sprint: 79
 goal: ir-full-coverage
 assignee: ttraenkler/review-thread
 related: [2134, 8369, 8382, 8394, 8537]

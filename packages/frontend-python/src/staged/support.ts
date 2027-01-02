@@ -1,22 +1,31 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { groupby } from "./standard/groupby.js";
 import { islice, zipLongest } from "./standard/iterator-adapters.js";
+import { pathOperation } from "./standard/fileutils.js";
 import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
+import { normalQuantile } from "./math.js";
 import { resolveAddress } from "./standard/resolver.js";
 import { SRE_CALLS } from "./standard/sre.js";
+import { sreMatch, sreParts } from "./standard/sre-parts.js";
 import { opcodeTest, opcodeEffect, opcodeExecutor } from "./standard/opcode.js";
 import { suspensionType, machineOf } from "./suspension.js";
 import { dereference, refsTo, weakReference } from "./weak-references.js";
+import { statFields, statTuple } from "./standard/stat-result.js";
 import { requireIndex } from "./indices.js";
+import { instanceCall } from "./attributes.js";
 import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { raise } from "./errors.js";
+import { restoreException } from "./exceptions.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { libraryCode } from "../library.js";
+import { checkTwisterCall } from "./standard/random.js";
+import { libraryCode, RANDOM_MODULE } from "../library.js";
 import { elementOf, readExpression } from "./lists.js";
+import { supportsMethod } from "./standard/typing.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
@@ -111,6 +120,7 @@ export function typedModule(name: string, run: () => Evaluator): ModuleObject {
         return isScalar(value) ? residual.of(value) : refuse(`this takes no ${typeName(value)}`, at);
       });
       const result = residual.callIn(name, own, args);
+      if (name === RANDOM_MODULE) checkTwisterCall(residual, own, args, result);
       if (returns?.kind === "list" && returns.element.kind === "name")
         return new ListObject(residual.holdList(returns.element.name as ScalarType, result));
       if (returns?.kind === "name") return residual.hold(returns.name as ScalarType, result);
@@ -136,11 +146,16 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 
 export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
+    statistics_normal: () => normalQuantile(run()),
     resolve_address: resolveAddress,
     ...SRE_CALLS,
+    sre_match: sreMatch,
+    sre_parts: (args, at) => sreParts(run(), args, at),
     opcode_test: (args, at) => opcodeTest(run(), args, at),
     opcode_effect: (args, at) => opcodeEffect(run(), args, at),
     opcode_executor: (args, at) => opcodeExecutor(run(), args, at),
+    stat_fields: statFields,
+    stat_tuple: statTuple,
     binascii: (args, at) => binascii(run(), args, at),
     monitoring: (_, at) => monitoringModule(run(), at),
     index: ({ values: [value] }, at) => requireIndex(run(), value!, at),
@@ -156,9 +171,13 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
             !!machine.fn?.properties.has("iterable_coroutine")),
       );
     },
+    _path_normpath: (args, at) => pathOperation(run(), args, at, false),
+    _path_splitroot_ex: (args, at) => pathOperation(run(), args, at, true),
     islice: (args, at) => islice(run(), args, at),
     zip_longest: (args, at) => zipLongest(run(), args, at),
+    groupby: (args, at) => groupby(run(), args, at),
     suspension_type: ({ values: [name] }, at) => suspensionType(run(), nameIn(name, at)),
+    instance_call: ({ values: [obj] }, at) => instanceCall(run(), obj!, at) ?? NONE,
     is_async: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && !fn.facts.isGenerator),
     is_async_gen: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && fn.facts.isGenerator),
     iterable_coroutine: ({ values: [fn] }, at) => {
@@ -173,6 +192,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    restore_exception: ({ values: [self, state] }, at) => restoreException(run(), self!, state!, at),
     defaultdict: ({ values, keywords }, at) => {
       const [factory = NONE, items] = values;
       if (values.length > 2)
@@ -205,6 +225,7 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
       if (value?.kind !== "int") return refuse("integer enum requires an integer value", at);
       return new Instance(type, undefined, undefined, value);
     },
+    supports_method: ({ values: [type, name, obj] }, at) => bool(supportsMethod(type!, nameIn(name, at), obj)),
     typing_type: ({ values: [name] }, at) => run().intrinsicType(nameIn(name, at)),
     type_origin: ({ values: [tp] }, at) =>
       tp?.kind === "generic"

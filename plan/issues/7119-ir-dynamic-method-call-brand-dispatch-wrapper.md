@@ -4,7 +4,7 @@ title: "IR: brand-dispatch wrapper for method calls on dynamic receivers (host-f
 status: done
 completed: 2026-10-29
 pr: 6970
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-29
 priority: high

@@ -12,7 +12,7 @@ task_type: performance
 area: runtime
 language_feature: string-methods
 goal: performance
-sprint: current
+sprint: 79
 related: [8493, 8513, 9320, 9152]
 ---
 

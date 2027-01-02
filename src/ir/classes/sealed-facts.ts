@@ -11,7 +11,15 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { Activation } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
-import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
+import {
+  isNullish,
+  type Known,
+  mayBeNullish,
+  objectsOf,
+  only,
+  ownObjects,
+  type Type,
+} from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
 import type { ArrayTest } from "./proven-array-tests.js";
@@ -28,9 +36,11 @@ import {
 } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
+import { absentKey } from "./absent-reads.js";
 import { type KeptProperty, keptReads } from "./kept-properties.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { type KnownCallees, knownCallees } from "./known-callees.js";
+import { calleesOf, instanceMadeWith, makerOf, runsDirectly } from "./constructed-instances.js";
 import { generalConstruction } from "./general-constructions.js";
 import { generalUses, mayCallBuiltIn, namesOf, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
@@ -49,7 +59,7 @@ import {
   sealedCallables,
   type SealedFunction,
 } from "./sealed-callables.js";
-import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
@@ -68,6 +78,8 @@ export interface SealedAccess {
   /** Whether a value that is no instance of `receivers`, null and undefined aside, can reach it too. */
   readonly hasOtherReceivers: boolean;
   readonly mayBeNullish: boolean;
+  /** (#10886) It gives the property its first value, which a read-only one takes too. */
+  readonly isFirstStore?: boolean;
   /** (#9512) The getters that the read runs, by the receivers that have one. */
   readonly getters: Running;
   /** The setters that the store runs, by the receivers that have one. */
@@ -77,8 +89,10 @@ export interface SealedAccess {
 /** A `new` that makes an instance of a sealed constructor. */
 export interface SealedConstruction {
   readonly maker: SealedConstructor;
-  /** The constructor's code, where it has a body for direct calls and the callee is never undefined or null. */
+  /** The constructor's code, where it has a body for direct calls. */
   readonly callable: SealedCallable | undefined;
+  /** (#10771) Whether the callee can be undefined or null. */
+  readonly mayBeNullish: boolean;
   /** With `callable`: whether the callee needs no evaluation, since it is there for good. */
   readonly isSteady: boolean;
   /** Whether the constructor can return another instance of its own. */
@@ -166,6 +180,7 @@ export interface SealedView {
    * hold each of them twice, and it spells the name: elsewhere `general-uses.ts` makes the instances ordinary objects.
    */
   readonly mixedCalls: ReadonlySet<ts.CallExpression>;
+  /** By the callee, or (#10835) by each of the two that it chooses from. */
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
   /** (#9698) The code that a `new` runs directly on a general object. */
   readonly generalConstructions: ReadonlyMap<ts.Node, SealedCallable>;
@@ -183,6 +198,8 @@ export interface SealedView {
   typeOf(expression: ts.Expression): FieldType;
   /** (#9690) The reads that a global answers. */
   readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
+  /** (#10835) The reads that find nothing, and the name that they ask for. */
+  readonly absentReads: ReadonlyMap<ts.Node, string>;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name or the property gives, where it is a constant of the program. */
@@ -192,6 +209,8 @@ export interface SealedView {
   readonly callees: KnownCallees;
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
+  /** (#10771) Whether `name` is one of `oneRun` that only ever holds numbers. */
+  holdsOnlyNumbers(name: ts.Identifier): boolean;
 }
 
 /** The accessors that run at the accesses. */
@@ -203,7 +222,7 @@ const accessorsIn = ({ accesses, choices, indexed }: SealedView): readonly Seale
   ].flatMap(({ getters, setters }) => [...getters.values(), ...setters.values()]);
 
 export interface SealedFacts extends SealedView {
-  readonly fixedElements: ProvenArrays["fixedElements"];
+  readonly arrayKinds: ProvenArrays["kinds"];
   readonly constructors: readonly SealedConstructor[];
   /** The code that a direct call, `new`, the read of a getter or the store of a setter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
@@ -225,6 +244,8 @@ export interface SealedFacts extends SealedView {
   hasIdleObject(fn: ts.Node): boolean;
   /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
   readonly tableMemory?: SealedArrays["memoryOf"];
+  /** (#10890) Whether an instance with a struct can be a key of a Map, Set, WeakMap or WeakSet. */
+  readonly areKeys: boolean;
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
   readonly convertsStructs: boolean;
   /**
@@ -287,22 +308,12 @@ function factsWith(
   const { flow } = known;
   const { contexts, functions } = flow;
 
-  /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
-  const runsDirectly = (node: ts.NewExpression): boolean =>
-    !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
+  const inNumberGlobals = new Set<ts.Node | undefined>(
+    oneRun.filter(({ holdsNumber }) => holdsNumber).flatMap(({ declarations }) => declarations),
+  );
+  const holdsOnlyNumbers = (name: ts.Identifier): boolean => inNumberGlobals.has(known.declarationOf(name));
 
-  /** The function that makes the instance; the object of a literal has none. */
-  const makerOf = (object: AbstractObject): AbstractObject | undefined => flow.madeWith(object, "function");
-  /**
-   * What `node` makes, where it is always an instance of the one function that it calls. (#9150) A class runs in no
-   * other way than a direct call: its function object throws where `new` does not call it itself.
-   */
-  const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
-    const made = known.expression(node);
-    const [instance] = objectsOf(made);
-    if (!isOnly(made, instance) || !isOnly(known.expression(node.expression), makerOf(instance!))) return undefined;
-    return hasGenericCall(instance!) || runsDirectly(node) ? instance : undefined;
-  };
+  const instanceAt = (callee: ts.Expression) => instanceMadeWith(callee, known);
   /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
   const literalAt = (node: ts.ObjectLiteralExpression): AbstractObject | undefined => {
     const made = known.expression(node);
@@ -310,7 +321,10 @@ function factsWith(
     return isOnly(made, object) ? object : undefined;
   };
   const madeOtherwise = new Set([
-    ...places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
+    ...places.constructions.flatMap((node) => {
+      const made = calleesOf(node).map(instanceAt);
+      return objectsOf(known.expression(node)).filter((object) => !made.includes(object));
+    }),
     ...places.literals.flatMap((node) => (literalAt(node) ? [] : objectsOf(known.expression(node)))),
   ]);
   const uses = generalUses(known, privateNames);
@@ -370,7 +384,7 @@ function factsWith(
       getters: isRead ? running("get") : NONE_RUNS,
       setters: isStored ? running("set") : NONE_RUNS,
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
-      mayBeNullish: open !== undefined || [...types].some(isNullish),
+      mayBeNullish: open !== undefined || mayBeNullish({ types }),
     };
   };
   const accessUnder = (node: Access, key: string | undefined) => {
@@ -402,6 +416,7 @@ function factsWith(
     setters: NONE_RUNS,
     hasOtherReceivers: false,
     mayBeNullish: false,
+    isFirstStore: true,
   });
   /** (#9530) */
   const fieldAt = (node: ts.PropertyDeclaration): SealedAccess | undefined => {
@@ -431,27 +446,28 @@ function factsWith(
     hasDirectText(instance, known, layouts, code),
   );
 
-  const constructionAt = (node: ts.NewExpression): SealedConstruction | undefined => {
-    const instance = instanceAt(node);
+  const constructionAt = (callee: ts.Expression): SealedConstruction | undefined => {
+    const instance = instanceAt(callee);
     const maker = instance && constructors.of(instance);
     if (!maker) return undefined;
-    const fn = makerOf(instance)!;
+    const fn = makerOf(instance, known)!;
     const { context, at } = fn.origin;
-    const callable = runsDirectly(node) ? callables.of(fn) : undefined;
+    const callable = runsDirectly(callee) ? callables.of(fn) : undefined;
     const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedFunction));
     return {
       maker,
       callable,
-      isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
+      mayBeNullish: mayBeNullish(known.expression(callee)),
+      isSteady: callable !== undefined && steadyObject(callee, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
       isTemporary: temporary.has(instance),
     };
   };
 
   const generalConstructionAt = (node: ts.NewExpression): SealedCallable | undefined => {
-    const instance = runsDirectly(node) ? instanceAt(node) : undefined;
+    const instance = runsDirectly(node.expression) ? instanceAt(node.expression) : undefined;
     if (!instance || constructors.of(instance)) return undefined;
-    return generalConstruction(node, instance, makerOf(instance)!, known, callables);
+    return generalConstruction(node, instance, makerOf(instance, known)!, known, callables);
   };
 
   const makerAt = (node: ts.ObjectLiteralExpression): SealedConstructor | undefined => {
@@ -497,7 +513,7 @@ function factsWith(
         here((call) => sealedPrintAt(call, known, constructors, arrays)),
       ),
       isFixed: privateNames.isFixed,
-      constructions: found(constructions, here(constructionAt)),
+      constructions: found(constructions.flatMap(calleesOf), here(constructionAt)),
       generalConstructions: found(constructions, here(generalConstructionAt)),
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
@@ -505,10 +521,15 @@ function factsWith(
       instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: sealedArraysAt({ known, arrays, layouts }, places, here),
       keptReads: found(accesses, here(keptRead)),
+      absentReads: found(
+        accesses,
+        here((node) => absentKey(node, known)),
+      ),
       typeOf,
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
+      holdsOnlyNumbers,
       callees: knownCallees(known, here),
     };
   };
@@ -550,7 +571,7 @@ function factsWith(
   const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
-    fixedElements: arrays.fixedElements,
+    arrayKinds: arrays.kinds,
     constructors: constructors.all,
     bodies,
     oneRun,
@@ -565,6 +586,7 @@ function factsWith(
       !uses.areAll && !areWorthStructs && isOnlyMemory
         ? (array) => (isOnlyMemory(known.expression(array)) ? all.arrays.memoryOf(array) : undefined)
         : undefined,
+    areKeys: objectsOf(flow.collectionKeys).some((key) => constructors.of(key)),
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

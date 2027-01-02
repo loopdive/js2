@@ -4,6 +4,9 @@
  * instruction, whose fields are the key of value numbering and of a stored function.
  */
 
+/** An array keeps its numbers and its references in memory of different types, in every backend. */
+export type IrElementMemory = "vector numbers" | "vector references";
+
 /**
  * The kinds of memory an IR instruction reads and writes. Two locations of different kinds never overlap, so a write to
  * one leaves what was read from the other valid. Which object a location belongs to is not part of its kind: `a.x` and
@@ -16,7 +19,7 @@ export type IrMemoryKind =
   | "cell"
   | "capture"
   | "vector length"
-  | "vector elements"
+  | IrElementMemory
   | `buffer ${string}`
   /** What a program addresses itself with accesses of one store instruction. */
   | `addressed ${string}`

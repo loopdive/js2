@@ -2,7 +2,7 @@
 id: 9060
 title: "New IR test262 scores reach the site sooner, and unchanged code is not measured again"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

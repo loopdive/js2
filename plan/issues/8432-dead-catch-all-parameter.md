@@ -2,7 +2,7 @@
 id: 8432
 title: "buildTargetTaggedTry drops its catchAll argument"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-12-22
 updated: 2026-12-22
 priority: low

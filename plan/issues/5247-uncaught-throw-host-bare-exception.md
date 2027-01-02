@@ -3,7 +3,7 @@ id: 5247
 title: "An uncaught compiled throw escapes to the HOST as a bare WebAssembly.Exception with no name/message — export-boundary gap, both lanes"
 status: done
 completed: 2026-09-06
-sprint: current
+sprint: 79
 priority: medium
 horizon: s
 goal: error-model

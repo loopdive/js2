@@ -122,7 +122,7 @@ describe("a session with a short stack", () => {
     expect(compiled).toHaveLength(1);
     for (let time = 0; time < 4; time++) {
       expect(enter("deep(1100)")).toBe("!RecursionError: maximum recursion depth exceeded");
-      expect(enter("deep(60, 0)")).toBe("!ZeroDivisionError: integer division or modulo by zero");
+      expect(enter("deep(60, 0)")).toBe("!ZeroDivisionError: division by zero");
     }
     expect(enter("deep(900)")).toBe("901\n");
   });

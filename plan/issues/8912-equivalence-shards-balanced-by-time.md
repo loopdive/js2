@@ -2,7 +2,7 @@
 id: 8912
 title: "The equivalence shards take equally long, and no test file outlasts them"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-24
 updated: 2026-12-24
 completed: 2026-12-24

@@ -14,7 +14,7 @@ task_type: feature
 area: tooling
 language_feature: node-builtins
 goal: node-compatibility
-sprint: current
+sprint: 79
 parent: 9038
 related: [8802, 8918, 9079, 9084]
 ---

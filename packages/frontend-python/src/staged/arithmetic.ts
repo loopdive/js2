@@ -43,7 +43,7 @@ export function calculatedNow(
     case "@":
       return raise("TypeError", `unsupported operand type(s) for @: '${one.kind}' and '${two.kind}'`, at);
   }
-  if (right === 0) return raise("ZeroDivisionError", BY_ZERO[operator][isFloat ? 0 : 1], at);
+  if (right === 0) return raise("ZeroDivisionError", "division by zero", at);
   if (operator === "/") return float(left / right);
   const remainder = left % right;
   const isOther = remainder !== 0 && remainder < 0 !== right < 0;
@@ -68,13 +68,6 @@ function combined(operator: BitOperator, one: NumberConstant, two: NumberConstan
   return value === MOST ? int(Number(MOST)) : exact(Number(value), at);
 }
 
-/** As the prelude raises them: for floats, and for integers. */
-const BY_ZERO = {
-  "/": ["float division by zero", "division by zero"],
-  "//": ["float floor division by zero", "integer division or modulo by zero"],
-  "%": ["float modulo by zero", "integer modulo by zero"],
-} as const;
-
 /** A zero takes the sign of `like`. */
 const withSign = (value: number, like: number): number =>
   value !== 0 ? value : like < 0 || Object.is(like, -0) ? -0 : 0;
@@ -94,11 +87,35 @@ function power(base: number, exponent: number, at: Node): number {
   if (base === 0 || !Number.isFinite(base) || !Number.isFinite(exponent)) return base ** exponent;
   if (base < 0 && !Number.isInteger(exponent)) return refuse("a complex number is not supported", at);
   if (exponent === 0.5) return Math.sqrt(base);
-  if (!Number.isInteger(exponent) || Math.abs(exponent) > MAX_EXPONENT)
+  if (!Number.isInteger(2 * exponent) || Math.abs(exponent) > MAX_EXPONENT)
     return refuse("a power with this exponent is not supported", at);
-  const result = wholePower(base, exponent);
+  const result = Number.isInteger(exponent) ? wholePower(base, exponent) : halfPower(base, 2 * exponent);
   if (!Number.isFinite(result)) return raise("OverflowError", "(34, 'Numerical result out of range')", at);
   return Math.abs(result) < 2 ** -1022 ? refuse("a power so close to zero is not supported", at) : result;
+}
+
+/** Newton iteration from above stops at the largest integer whose square is at most n. */
+export function integerRoot(n: bigint): bigint {
+  if (n < 2n) return n;
+  let x = 1n << BigInt(Math.ceil(n.toString(2).length / 2));
+  for (;;) {
+    const next = (x + n / x) >> 1n;
+    if (next >= x) return x;
+    x = next;
+  }
+}
+
+/** Keep extra bits through the square root to avoid rounding the integer power first. */
+function halfPower(base: number, twice: number): number {
+  const [digits, shift] = binary64(base);
+  const size = digits ** BigInt(Math.abs(twice));
+  const exponent = shift * twice;
+  // Make the remaining power of two even and keep at least 64 root bits.
+  const pad = 128 + (twice < 0 ? 2 * Math.ceil(size.toString(2).length / 2) : 0) + Math.abs(exponent % 2);
+  const numerator = (twice < 0 ? 1n : size) << BigInt(pad);
+  const denominator = twice < 0 ? size : 1n;
+  const root = integerRoot(numerator / denominator);
+  return scaled(root * root * denominator === numerator ? root : root | 1n, (exponent - pad) / 2);
 }
 
 function wholePower(base: number, exponent: number): number {

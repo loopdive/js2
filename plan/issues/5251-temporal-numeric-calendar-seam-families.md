@@ -3,7 +3,7 @@ id: 5251
 title: "Temporal residual numeric/calendar seam families: 'invalid number value' (43), HebrewHelper illegal cast (29), JSBI toNumber seam (11), year/eraYear-required (10) — sampled census"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 priority: medium
 horizon: m
 goal: core-semantics

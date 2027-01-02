@@ -2,7 +2,7 @@
 id: 9325
 title: "Nested loops with array elements in their conditions compile again"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

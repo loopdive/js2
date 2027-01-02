@@ -11,7 +11,7 @@ reasoning_effort: medium
 task_type: refactor
 area: frontend, packaging
 goal: ir-full-coverage
-sprint: current
+sprint: 79
 related: [9862, 9863, 9870, 9988, 10009]
 ---
 

@@ -3,7 +3,7 @@ id: 6497
 title: "`[7, undefined]` element read-back answers `typeof \"number\"` — an explicit `undefined` in an f64 vec loses its identity on INDEX read"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-17
 updated: 2026-12-25
 priority: medium

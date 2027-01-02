@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-import { compileProject } from "../../src/index.ts";
 import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-worker-protocol.mjs";
 import {
   STANDALONE_COMPILE_OVERRIDES,
@@ -11,7 +12,9 @@ import {
 } from "./upstream-standalone-lane.mjs";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
-const generatedPath = process.argv[2];
+const [, , generatedPath, binaryPath, compileDuration] = process.argv;
+/** Both run through the same boundary: a module for linear memory has the same exports and imports. */
+const target = process.env.DOGFOOD_TARGET ?? "standalone";
 
 const emit = emitWorkerResult;
 
@@ -45,18 +48,18 @@ async function suitePage() {
  * through the numeric boundary. A retained host import is a compile-tier
  * finding (`hostImports`), never papered over with stub imports.
  */
-async function runStandaloneLane(result, durationMs) {
+async function runStandaloneLane(binary, durationMs) {
   const compile = {
     success: true,
     validates: true,
     durationMs,
-    binaryBytes: result.binary.length,
+    binaryBytes: binary.length,
     errors: [],
-    target: "standalone",
+    target,
   };
   let program;
   try {
-    program = await instantiateStandaloneResult(result, await suitePage());
+    program = await instantiateStandaloneResult({ binary }, await suitePage());
   } catch (error) {
     if (error instanceof StandaloneHostImportError) {
       emit({
@@ -89,7 +92,28 @@ async function runStandaloneLane(result, durationMs) {
   emit({ compile, wasm: { ...run, unhandledRejections } });
 }
 
-async function main() {
+/** An empty filesystem of the program's own (`1`), or one with the texts that a JSON file holds by their paths. */
+const privateFiles = (value) => value === "1" || JSON.parse(readFileSync(value, "utf8"));
+
+/**
+ * Goes on as a new program that runs the binary. The compiler's memory, several gigabytes for a large package, is free
+ * then; the parent keeps the process and its pipes.
+ */
+function runInNewProgram(binary, durationMs) {
+  const file = process.env.DOGFOOD_BINARY ?? `${generatedPath}.wasm`;
+  writeFileSync(file, binary);
+  const worker = [fileURLToPath(import.meta.url), generatedPath, file, String(durationMs)];
+  process.execve(process.execPath, [process.execPath, ...process.execArgv, ...worker], process.env);
+}
+
+function takeBinary() {
+  const binary = readFileSync(binaryPath);
+  if (!process.env.DOGFOOD_BINARY) rmSync(binaryPath);
+  return binary;
+}
+
+async function compileAndValidate() {
+  const { compileProject } = await import("../../src/index.ts");
   const started = performance.now();
   const platform = process.env.DOGFOOD_PLATFORM ?? "web";
   let result;
@@ -98,7 +122,8 @@ async function main() {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform,
-      ...(process.env.DOGFOOD_PRIVATE_FS === "1" && { privateFs: true }),
+      ...(process.env.DOGFOOD_PREFER && { prefer: process.env.DOGFOOD_PREFER }),
+      ...(process.env.DOGFOOD_PRIVATE_FS && { privateFs: privateFiles(process.env.DOGFOOD_PRIVATE_FS) }),
       // The upstream compatibility lane only needs the binary. WAT is a
       // diagnostic artifact and can become quadratic for large generated
       // closed-dispatch functions, turning a valid compile into a watchdog
@@ -110,9 +135,10 @@ async function main() {
       // instead of inside WebAssembly.start, so a throw there is reported as a
       // module-init failure rather than an instantiation failure.
       deferTopLevelInit: true,
-      // (#7013, #8057) The standalone lane is the only lane: same module, an
-      // empty import object, and the numeric test boundary.
+      // (#7013, #8057) No JavaScript host: an empty import object and the
+      // numeric test boundary, on either memory.
       ...STANDALONE_COMPILE_OVERRIDES,
+      target,
     };
     result = await compileProject(generatedPath, projectOptions);
   } catch (error) {
@@ -165,10 +191,11 @@ async function main() {
     return;
   }
 
-  await runStandaloneLane(result, durationMs);
+  runInNewProgram(result.binary, durationMs);
 }
 
-main().catch((error) => {
+const main = binaryPath ? runStandaloneLane(takeBinary(), Number(compileDuration)) : compileAndValidate();
+main.catch((error) => {
   emit(
     {
       compile: {

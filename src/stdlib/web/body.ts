@@ -39,8 +39,9 @@ function extract(value: unknown): readonly [Content, type: string | null] {
     const boundary = boundaryOf();
     return [writeMultipart(value, boundary), `multipart/form-data; boundary=${boundary}`];
   }
-  if (value instanceof URLSearchParams)
-    return [utf8Bytes(value.toString()), "application/x-www-form-urlencoded;charset=UTF-8"];
+  // The fields of a form: an instance of this library's class or of the one in Node's `url`.
+  if (Object.prototype.toString.call(value) === "[object URLSearchParams]")
+    return [utf8Bytes(text(value)), "application/x-www-form-urlencoded;charset=UTF-8"];
   if (isStreamed(value)) return [ReadableStream.from(partsOf(value)), null];
   const bytes = bytesOf(value);
   return bytes ? [bytes.slice(), null] : [utf8Bytes(text(value)), "text/plain;charset=UTF-8"];

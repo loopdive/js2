@@ -2,7 +2,7 @@
 id: 7557
 title: "Prepared path: built-ins callable through values, `Function` as a realm value, `Function.prototype.call`"
 status: done
-sprint: current
+sprint: 79
 created: 2026-11-27
 updated: 2026-11-29
 completed: 2026-11-28

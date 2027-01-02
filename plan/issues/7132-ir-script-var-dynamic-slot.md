@@ -4,7 +4,7 @@ title: "IR: a heterogeneously assigned script var binds to legacy's externref sl
 status: done
 completed: 2026-11-04
 pr: 6866
-sprint: current
+sprint: 79
 created: 2026-10-22
 updated: 2026-10-22
 priority: high

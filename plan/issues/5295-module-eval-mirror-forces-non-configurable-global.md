@@ -2,7 +2,7 @@
 id: 5295
 title: "The runtime-eval global mirror stamps `configurable: false` on MODULE bindings, so the program cannot redefine its own globals"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-03
 updated: 2026-09-03
 completed: 2026-09-03

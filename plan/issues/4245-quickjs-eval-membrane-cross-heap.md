@@ -3,7 +3,7 @@ id: 4245
 title: "QuickJS eval membrane — live cross-heap object access both directions + cycle-safe lifetimes (gc_mark), replacing slice-2's copy/box tier"
 status: ready
 assignee: ttraenkler/opus-membrane
-sprint: current
+sprint: Backlog
 created: 2026-08-08
 updated: 2026-12-25
 priority: high

@@ -3,7 +3,7 @@ id: 5272
 title: "test262 runner: the in-process original-harness path (runTest262File) never applies the standalone host-import leak check — local probes disagree with the sharded lane"
 status: done
 completed: 2026-12-25
-sprint: current
+sprint: 79
 created: 2026-09-01
 updated: 2026-12-25
 priority: high

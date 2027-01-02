@@ -101,6 +101,7 @@ import {
   PREPARED_COMPILER_PATH,
   typedEntryProgram,
 } from "./compiler-bundle.mjs";
+import { medianRun } from "../benchmarks/cold/measure.mjs";
 import { LANDING_BENCHMARK_PROGRAMS } from "./lib/landing-benchmark-corpus.mjs";
 import { buildLandingModuleSizeRows, minifiedJavaScriptByteLength } from "./lib/landing-module-size.mjs";
 import {
@@ -372,11 +373,8 @@ function makeVmScriptSource(sourcePath) {
  * A vm Context is lighter than a true isolate, so this is a lower bound.
  */
 function timeNodeVmContextFreshCompile(sourcePath, arg, runs) {
-  const samplesMs = [];
-  for (let i = 0; i < runs; i++) {
-    samplesMs.push(landingNodeVmFreshCompileSample(sourcePath, arg).wallMs);
-  }
-  return samplesMs;
+  const samples = Array.from({ length: runs }, () => landingNodeVmFreshCompileSample(sourcePath, arg));
+  return { samplesMs: samples.map(({ wallMs }) => wallMs), steps: samples.map(({ steps }) => steps) };
 }
 
 /**
@@ -398,21 +396,26 @@ function timeNodeVmContextCompiledOnce(sourcePath, arg, runs) {
   return samplesMs;
 }
 
+const withoutWarmup = ({ samplesMs, steps }) => ({
+  samplesMs: samplesMs.slice(WARMUP_RUNS),
+  steps: steps.slice(WARMUP_RUNS),
+});
+
 /** The timed runs of an artifact in the Wasmtime host, without the first `WARMUP_RUNS`. */
 function timeWasmtime(hostPath, wasmPath, arg, options) {
-  const { samplesMs, outputs } = landingWasmtimeSamples(hostPath, wasmPath, arg, WARMUP_RUNS + MEASURED_RUNS, options);
-  return { samplesMs: samplesMs.slice(WARMUP_RUNS), outputs };
+  const runs = landingWasmtimeSamples(hostPath, wasmPath, arg, WARMUP_RUNS + MEASURED_RUNS, options);
+  return { ...withoutWarmup(runs), outputs: runs.outputs };
 }
 
-/** The times of every compiled lane, after a check that each run returned what JavaScript returns. */
+/** The timed runs of every compiled lane, after a check that each run returned what JavaScript returns. */
 function timeCompiledLanes(hostPath, modules, program, options) {
   const expected = program.expectedFixedOutputs[program.fixedInputs.indexOf(program.runtimeArg)];
   return Object.fromEntries(
     Object.entries(modules).map(([lane, wasmPath]) => {
-      const { samplesMs, outputs } = timeWasmtime(hostPath, wasmPath, program.runtimeArg, options);
+      const { outputs, ...runs } = timeWasmtime(hostPath, wasmPath, program.runtimeArg, options);
       const wrong = outputs.find((output) => output !== expected);
       if (wrong !== undefined) throw new Error(`${program.id} (${lane}) returned ${wrong} instead of ${expected}`);
-      return [lane, samplesMs];
+      return [lane, runs];
     }),
   );
 }
@@ -565,7 +568,7 @@ function writeOutputs(runtimeRows, moduleSizeRows) {
 }
 
 function logLanes(programId, scenario, lanes) {
-  for (const [lane, samplesMs] of Object.entries(lanes))
+  for (const [lane, { samplesMs }] of Object.entries(lanes))
     console.log(`[${programId}] ${lane} ${scenario}... ${median(samplesMs).toFixed(3)} ms`);
 }
 
@@ -629,14 +632,12 @@ async function main() {
 
     // Cold path (#1764): warm engine / fresh context-or-instance per request,
     // no OS-process startup in the measured samples.
-    const compiledColdMs = timeCompiledLanes(coldHostPath, modules, program);
-    logLanes(program.id, "cold (fresh store+instance)", compiledColdMs);
+    const compiledCold = timeCompiledLanes(coldHostPath, modules, program);
+    logLanes(program.id, "cold (fresh store+instance)", compiledCold);
 
     process.stdout.write(`[${program.id}] v8 cold (vm context + fresh compile)... `);
-    const v8ColdMs = timeNodeVmContextFreshCompile(sourcePath, runtimeArg, WARMUP_RUNS + MEASURED_RUNS).slice(
-      WARMUP_RUNS,
-    );
-    process.stdout.write(`${median(v8ColdMs).toFixed(3)} ms\n`);
+    const v8Cold = withoutWarmup(timeNodeVmContextFreshCompile(sourcePath, runtimeArg, WARMUP_RUNS + MEASURED_RUNS));
+    process.stdout.write(`${median(v8Cold.samplesMs).toFixed(3)} ms\n`);
 
     process.stdout.write(`[${program.id}] v8 cold sensitivity (vm context + compiled script)... `);
     const v8CompiledContextMs = timeNodeVmContextCompiledOnce(
@@ -663,8 +664,8 @@ async function main() {
     }
 
     // Warm path (#10171): later calls of one instance, as V8's are later calls of one process.
-    const compiledWarmMs = timeCompiledLanes(coldHostPath, modules, program, { warm: true });
-    logLanes(program.id, "warm (one instance)", compiledWarmMs);
+    const compiledWarm = timeCompiledLanes(coldHostPath, modules, program, { warm: true });
+    logLanes(program.id, "warm (one instance)", compiledWarm);
 
     process.stdout.write(`[${program.id}] v8 warm (in-process iter)... `);
     const v8WarmMs = timeNodeWarmIter(sourcePath, runtimeArg, MEASURED_RUNS);
@@ -730,10 +731,13 @@ async function main() {
       buildRow({
         programId: program.id,
         scenario: "cold",
-        wasmSamplesUs: toUs(compiledColdMs.wasm),
-        linearSamplesUs: toUs(compiledColdMs.linear),
-        jsSamplesUs: toUs(v8ColdMs),
+        wasmSamplesUs: toUs(compiledCold.wasm.samplesMs),
+        linearSamplesUs: toUs(compiledCold.linear.samplesMs),
+        jsSamplesUs: toUs(v8Cold.samplesMs),
         extra: {
+          wasmSteps: medianRun(compiledCold.wasm.steps).steps,
+          linearSteps: medianRun(compiledCold.linear.steps).steps,
+          jsSteps: medianRun(v8Cold.steps).steps,
           wasmColdMode: "rust-wasmtime-compile-once-fresh-store-instance",
           wasmColdEngine: "wasmtime-cranelift",
           wasmColdHost: "benchmarks/wasmtime-cold-host",
@@ -751,8 +755,8 @@ async function main() {
       buildRow({
         programId: program.id,
         scenario: "warm",
-        wasmSamplesUs: toUs(compiledWarmMs.wasm),
-        linearSamplesUs: toUs(compiledWarmMs.linear),
+        wasmSamplesUs: toUs(compiledWarm.wasm.samplesMs),
+        linearSamplesUs: toUs(compiledWarm.linear.samplesMs),
         jsSamplesUs: toUs(v8WarmMs),
         extra: {
           ...warmAuxiliary,

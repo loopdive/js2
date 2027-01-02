@@ -2,7 +2,7 @@
 id: 5351
 title: "standalone/wasi: a lib.dom ambient `declare function` shadows the script's own top-level binding and leaks an env:: import (env::toString, env::blur, …)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-09-05
 updated: 2026-09-06
 completed: 2026-09-06

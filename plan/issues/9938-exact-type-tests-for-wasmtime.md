@@ -2,7 +2,7 @@
 id: 9938
 title: "WASI: ask for the exact type of an object first"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 updated: 2026-12-27
 completed: 2026-12-27

@@ -2,7 +2,7 @@
 id: 9438
 title: "Land WASI commands, the web platform's classes and native programs together (train 2)"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-25
 updated: 2026-12-25
 completed: 2026-12-25

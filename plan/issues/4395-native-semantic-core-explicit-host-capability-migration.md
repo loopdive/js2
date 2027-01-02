@@ -11,7 +11,7 @@ task_type: epic
 area: runtime, host-interop, compiler, linking
 language_feature: compiler-internals
 goal: architecture
-sprint: current
+sprint: Backlog
 horizon: xl
 related: [1524, 2094, 2514, 2520, 2783, 2879, 2961, 3526, 3681, 4035, 4382]
 loc-budget-allow:

@@ -2,7 +2,7 @@
 id: 9766
 title: "Revisit changed parameter versions when kind tests expose another result"
 status: in-review
-sprint: current
+sprint: Backlog
 created: 2026-12-26
 updated: 2026-12-26
 priority: high

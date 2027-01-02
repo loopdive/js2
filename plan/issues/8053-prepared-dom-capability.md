@@ -10,7 +10,7 @@ feasibility: hard
 reasoning_effort: max
 task_type: feature
 area: compiler, ir, capabilities, dom
-sprint: current
+sprint: Backlog
 goal: ir-full-coverage
 parent: 8046
 depends_on: [8050]

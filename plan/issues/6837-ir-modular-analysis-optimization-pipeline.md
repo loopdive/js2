@@ -3,7 +3,7 @@ id: 6837
 title: "Modular IR analysis and optimization pipeline with measured performance parity"
 status: ready
 updated: 2026-12-25
-sprint: current
+sprint: Backlog
 created: 2026-10-04
 priority: high
 feasibility: hard

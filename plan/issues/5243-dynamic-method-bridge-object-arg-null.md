@@ -2,7 +2,7 @@
 id: 5243
 title: "An object argument through the dynamic method bridge arrives as null — ISO calendar dateAdd's destructuring parameter throws 'Cannot destructure null or undefined'; blocks all Temporal arithmetic single-module"
 status: done
-sprint: current
+sprint: 79
 priority: high
 horizon: m
 goal: core-semantics

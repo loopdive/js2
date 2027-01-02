@@ -2,7 +2,7 @@
 id: 3399
 title: "Architecture modularization + bloat-reduction roadmap: 2026-07-18 re-grounding + god-function enforcement axis"
 status: ready
-sprint: current
+sprint: Backlog
 created: 2026-07-18
 updated: 2026-07-18
 priority: high

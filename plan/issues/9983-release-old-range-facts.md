@@ -2,7 +2,7 @@
 id: 9983
 title: "Let range analysis release replaced functions"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-27
 priority: high
 horizon: s

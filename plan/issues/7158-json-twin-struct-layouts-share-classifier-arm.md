@@ -3,7 +3,7 @@ id: 7158
 title: "Native-first and standalone: two classes with identical struct layouts share one JSON/assign classifier arm, so a private-only instance serialises its twin's public field"
 status: done
 completed: 2026-10-31
-sprint: current
+sprint: 79
 created: 2026-10-25
 updated: 2026-10-31
 priority: medium

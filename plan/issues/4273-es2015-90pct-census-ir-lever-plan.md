@@ -2,7 +2,7 @@
 id: 4273
 title: "UMBRELLA: exact ES2015 → 90% — pinned two-lane census, root-cause map, and IR lever plan"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-08-09
 updated: 2026-08-09
 priority: high

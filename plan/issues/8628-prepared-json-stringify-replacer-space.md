@@ -2,7 +2,7 @@
 id: 8628
 title: "IR path: JSON.stringify with a replacer (function or list) and a space"
 status: done
-sprint: current
+sprint: 79
 created: 2026-12-22
 updated: 2026-12-22
 completed: 2026-12-22

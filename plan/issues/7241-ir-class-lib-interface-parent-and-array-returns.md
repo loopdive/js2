@@ -4,7 +4,7 @@ title: "IR class shapes: classes that extend a lib interface (`extends Iterator`
 status: done
 completed: 2026-11-05
 pr: 7075
-sprint: current
+sprint: 79
 created: 2026-11-05
 updated: 2026-11-05
 priority: high

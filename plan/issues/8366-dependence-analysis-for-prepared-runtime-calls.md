@@ -2,7 +2,7 @@
 id: 8366
 title: "umbrella: dependence analysis on the Prepared path: number loops first, then runtime calls"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-12-21
 updated: 2026-12-22
 priority: high

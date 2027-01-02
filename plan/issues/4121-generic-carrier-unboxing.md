@@ -2,7 +2,7 @@
 id: 4121
 title: "perf: generic carrier unboxing — one `any`-typed definition boxes an entire numeric local, and every carrier needs its own bespoke pass"
 status: in-progress
-sprint: current
+sprint: Backlog
 created: 2026-08-03
 updated: 2026-08-21
 priority: high
