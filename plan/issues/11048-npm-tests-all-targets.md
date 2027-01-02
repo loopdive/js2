@@ -45,6 +45,8 @@ Limits:
   there, with the reason in the data.
 - A test that ends a native program costs the tests behind it what earlier tests had prepared, because they run in a new one.
 - Linear memory and native together get 90 minutes for a package once WasmGC is done. What is left then counts as not passed.
+- The tests are compiled without js2's optimizer (`prefer: "quick-build"`), which changes no result by its contract. A fault of
+  the optimizer alone would not show in these scores. With it, programs with much of Node's library reached the time limit.
 
 ## Result
 
@@ -64,7 +66,8 @@ Original tests that pass, 2027-01-02, in a cloud container with three packages a
 After a merge of main the same day, which changed how the programs are written, path-key and escape-string-regexp were
 measured again, with the same results, and supports-color for the first time. The others were not.
 
-Compiling one of these takes js2 two to four minutes for WasmGC and as long again for linear memory. Larger packages are not
+The table was measured with the optimizer. Without it, path-key, glob-parent and mime-types gave the same results. Compiling
+path-key's tests took 82 s instead of 147 s for WasmGC and 84 s instead of 143 s for linear memory, one run each. Larger packages are not
 measured on the two new targets yet; CI does that with its next run of the npm page.
 
 Review by an agent with fresh context: nine findings, all fixed or stated as limits above. The main ones were about native runs: one

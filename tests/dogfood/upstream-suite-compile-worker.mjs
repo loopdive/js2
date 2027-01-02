@@ -104,6 +104,7 @@ async function main() {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform,
+      ...(process.env.DOGFOOD_PREFER && { prefer: process.env.DOGFOOD_PREFER }),
       ...(process.env.DOGFOOD_PRIVATE_FS && { privateFs: privateFiles(process.env.DOGFOOD_PRIVATE_FS) }),
       // The upstream compatibility lane only needs the binary. WAT is a
       // diagnostic artifact and can become quadratic for large generated
