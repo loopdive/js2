@@ -57,3 +57,6 @@ file, or one of Node's own modules (`import("node:path")`), is still refused.
 ## Result
 
 `tests/issue-11038-import-calls-in-projects.test.ts`, four programs compared with Node.
+
+A file with a syntax error, or one that only has types, is no module that can run. Only the `import()` that names it
+fails then, as in Node, and the program is built (found by the work on #11045, which this issue replaces).

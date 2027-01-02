@@ -10,6 +10,7 @@
 
 import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
+import { syntaxErrors } from "../checker/source-program.js";
 import { cjsExportNames } from "../cjs-export-names.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
@@ -377,6 +378,13 @@ class CjsLoaderGraph {
     }
   }
 
+  /** Whether the call that imports the file can have a module. Without one the call fails, and the program does not. */
+  private canStart(filePath: string, importedAs: string): boolean {
+    if (isPythonFile(filePath)) return true;
+    const source = this.load(filePath, importedAs)?.source;
+    return source !== undefined && !source.isDeclarationFile && syntaxErrors(source).length === 0;
+  }
+
   /** The file that the specifier names, whose module the importer then has. */
   private linkImport(filePath: string, { imports, requires }: LoadedFile, specifier: string): string | undefined {
     // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
@@ -390,8 +398,11 @@ class CjsLoaderGraph {
         : this.resolver.resolve(from, filePath, "esm-import"),
     );
     if (target === null) return undefined;
-    const reached = this.isStartupComplete ? this.visited.get(target) : undefined;
-    if (reached?.startsAsCommonJs && !reached.isCommonJs) this.isEntryImported = true;
+    if (this.isStartupComplete) {
+      if (!this.canStart(target, named)) return undefined;
+      const reached = this.visited.get(target);
+      if (reached?.startsAsCommonJs && !reached.isCommonJs) this.isEntryImported = true;
+    }
     const module = this.importTarget(target, named);
     if (module === undefined) return undefined;
     imports.set(specifier, module);

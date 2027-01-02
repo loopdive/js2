@@ -58,6 +58,18 @@ later().then(async (first) => console.log(first.b, first === (await later())));`
       "plain.mjs": `console.log("plain");`,
     }));
 
+  it("lets only the call fail where a package has no module that runs", () =>
+    printsAsNode({
+      "main.mjs": `import { tried } from "tries"; console.log(await tried);`,
+      "node_modules/tries/package.json": `{ "name": "tries", "type": "module", "exports": "./index.js" }`,
+      "node_modules/tries/index.js": `
+const fails = (module) => module.then(() => "runs", () => "fails");
+export const tried = Promise.all([import("./broken.js"), import("./types.js"), import("./fine.js")].map(fails));`,
+      "node_modules/tries/broken.js": `export const = 1;`,
+      "node_modules/tries/types.d.ts": `export declare const t: number;`,
+      "node_modules/tries/fine.js": `export const fine = 1;`,
+    }));
+
   it("finds a package, CommonJS and JSON", () =>
     printsAsNode({
       "main.mjs": `
