@@ -29,8 +29,13 @@ function result(row, count, verify) {
   const cell = element("td", "");
   if (!row || !Object.hasOwn(states, row.status)) throw new Error("Missing result");
   if (row.status !== "verified") {
-    const error = row.phase || row.error || (row.status === "timeout" ? "15 min limit" : "Input " + row.input);
-    cell.append(problemNote({ problem: states[row.status], error }));
+    const detail = { timeout: "15 min limit", divergent: "Input " + row.input }[row.status];
+    cell.append(
+      problemNote({
+        problem: [states[row.status], detail].filter(Boolean).join(" · "),
+        error: [row.phase, row.error].filter(Boolean).join(": "),
+      }),
+    );
     cell.className = "problem";
   } else if (verify) {
     cell.append(

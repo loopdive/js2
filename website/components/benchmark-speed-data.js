@@ -3,8 +3,8 @@
 //
 // `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
 // not measured. `first` and `baselineCold` are the first runs of the program and of V8, both relative to V8's speed after
-// many runs. `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2 compiled for, sometimes with the place
-// it runs in: "Linear memory, Node.js".
+// many runs. `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
+// compiled for, sometimes with the place it runs in: "Linear memory, Node.js".
 import "./t262-view-state.js";
 
 /** (#10056) What js2 compiles to, under the names of the conformance pages. */

@@ -45,7 +45,9 @@ const STYLE = `
   .source { margin-top: 20px; }
   @media (max-width: 640px) {
     th, td { padding-right: 16px; }
+    td:not(.calls) { white-space: normal; overflow-wrap: anywhere; }
     npm-package-links { flex-direction: column; gap: 2px; }
+    .failure pre { min-width: 0; }
   }
 `;
 
