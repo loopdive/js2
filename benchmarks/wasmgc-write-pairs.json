@@ -1,0 +1,116 @@
+{
+  "compiler": "6fe3b0ba91441e464b703c603d29cb5b34577280",
+  "tools": "f6da0b1637856bbffde3361d46bec7a246b92b40",
+  "build": "Node 24.24.0, standalone WASI, IR, O3, preserveDebugNames",
+  "cases": {
+    "pair": {
+      "source": "function put(o,x,y) {o.a=x;o.b=y} var t={a:1,b:2};put(t,\"1\",\"yes\"); console.log(t.a,t.b);Object.defineProperty(t,\"b\",{set(v){console.log(this.a,v);throw 91;}});try{put(t,2,3);}catch(e){console.log(e);}\n",
+      "stdout": "1 yes\n2 3\n91\n",
+      "grouped": {
+        "put": true
+      }
+    },
+    "pairAlias": {
+      "source": "function put(o,x,y) {const u=o;u[\"a\"]=x,o.b=y} var t={a:1,b:2};console.log(put(t,\"1\",\"yes\"),t.a,t.b);Object.defineProperty(t,\"b\",{set(v){console.log(this.a,v);throw 91;}});try{put(t,2,3);}catch(e){console.log(e);}\n",
+      "stdout": "undefined 1 yes\n2 3\n91\n",
+      "grouped": {
+        "put": true
+      }
+    },
+    "pairSlot": {
+      "source": "function put(o,x,y) {o.a=x;o.b=y;x=o.a;return x;} var t={a:1,b:2};console.log(put(t,\"1\",\"yes\"),t.a,t.b);Object.defineProperty(t,\"b\",{set(v){console.log(this.a,v);throw 91;}});try{put(t,2,3);}catch(e){console.log(e);}\n",
+      "stdout": "1 1 yes\n2 3\n91\n",
+      "grouped": {
+        "put": false
+      }
+    },
+    "pairAliasSlot": {
+      "source": "function put(o,x,y) {const u=o;u[\"a\"]=x,o.b=y,x=o.a;return x;} var t={a:1,b:2};console.log(put(t,\"1\",\"yes\"),t.a,t.b);Object.defineProperty(t,\"b\",{set(v){console.log(this.a,v);throw 91;}});try{put(t,2,3);}catch(e){console.log(e);}\n",
+      "stdout": "1 1 yes\n2 3\n91\n",
+      "grouped": {
+        "put": false
+      }
+    },
+    "negative": {
+      "source": "\"use strict\";\nfunction put(t,x,y){t.a=x;t.b=y;}\nfunction change(t){Object.defineProperty(t,'b',{set(v){this.hit=v*10;}});}\nfunction late(t,x,y){t.a=x;change(t);t.b=y;}\nlet obj={a:1,b:2,hit:0};\nlate(obj,7,9);console.log(obj.a,obj.hit);\nlet locked={a:1,b:2};Object.defineProperty(locked,'b',{writable:false}); try {put(locked,7,9);} catch(e){console.log(e instanceof TypeError);} console.log(locked.a,locked.b);\nlet target={a:1,b:2},calls=0;\nlet p=new Proxy(target,{set(t,k,v){calls++;t[k]=v+1;return true;}});\nput(p,7,9);console.log(target.a,target.b,calls);\nlet child=Object.create({set b(v){this.hit=v+10;}});child.a=1;put(child,7,9);console.log(child.a,child.hit);\nlet trap={a:1,b:2};Object.defineProperty(trap,'a',{set(v){Object.defineProperty(this,'b',{writable:false});}}); try {put(trap,7,9);} catch(e){console.log(e instanceof TypeError);} console.log(trap.b);\n",
+      "stdout": "7 90\ntrue\n7 2\n8 10 2\n7 19\ntrue\n2\n",
+      "grouped": {
+        "put": true,
+        "late": false
+      }
+    },
+    "dot": {
+      "source": "function put(t,x,y){t.a=x; t.b=y;}\nconst obj={a:1,b:2}; put(obj,7,9); console.log(obj.a,obj.b);\n",
+      "stdout": "7 9\n",
+      "grouped": {
+        "put": false
+      }
+    },
+    "bracket": {
+      "source": "function put(t,x,y){t[\"a\"]=x; t[\"b\"]=y;}\nconst obj={a:1,b:2}; put(obj,7,9); console.log(obj.a,obj.b);\n",
+      "stdout": "7 9\n",
+      "grouped": {
+        "put": false
+      }
+    },
+    "alias": {
+      "source": "function put(t,x,y){const u=t; u.a=x; t.b=y;}\nconst obj={a:1,b:2}; put(obj,7,9); console.log(obj.a,obj.b);\n",
+      "stdout": "7 9\n",
+      "grouped": {
+        "put": false
+      }
+    },
+    "comma": {
+      "source": "function put(t,x,y){t.a=x, t.b=y;}\nconst obj={a:1,b:2}; put(obj,7,9); console.log(obj.a,obj.b);\n",
+      "stdout": "7 9\n",
+      "grouped": {
+        "put": false
+      }
+    }
+  },
+  "react": {
+    "driver": "js-runtimes/js-runtimes.github.io@c86d02f7b149a59b4618f996a0275da447a83cbc",
+    "bundleSha256": "796d3284fb5fd5987282b87159f6a5b366ad11e24af62d153cd1f166dd7331a7",
+    "wasmSha256": "b6bece3d8aa5591dbe607ebbb72cbc19406589823d44e259c7f41bb8bd23c48c",
+    "counterWasmSha256": "38da8f06c21819c2b6bcf0c2c6e78e8daf142a712f9930e8e3e3585d29cedbe9",
+    "counterNode": "25.9.0",
+    "products": 500,
+    "rendersPerPhase": 150,
+    "site": "renderNodeDestructive before task.node = node",
+    "warmRuns": [
+      {
+        "pairs": 1001850,
+        "ordinaryTable": 1001850,
+        "firstHome": 1001850,
+        "secondHome": 1001850,
+        "bothWritableHome": 1001850,
+        "firstValueNonNullAfterChecks": 851700,
+        "resultBothPhases": [74296, 941156711]
+      },
+      {
+        "pairs": 1001850,
+        "ordinaryTable": 1001850,
+        "firstHome": 1001850,
+        "secondHome": 1001850,
+        "bothWritableHome": 1001850,
+        "firstValueNonNullAfterChecks": 851700,
+        "resultBothPhases": [74296, 941156711]
+      }
+    ],
+    "hintCounterWasmSha256": "3ba53134995349bf599d709959e8f59698ca8a4647fc16e6aab86928bd9e297f",
+    "hintWarmRuns": [
+      {
+        "pairs": 1001850,
+        "firstHintAtHome": 1001850,
+        "secondHintAtHome": 1001850,
+        "resultBothPhases": [74296, 941156711]
+      },
+      {
+        "pairs": 1001850,
+        "firstHintAtHome": 1001850,
+        "secondHintAtHome": 1001850,
+        "resultBothPhases": [74296, 941156711]
+      }
+    ]
+  }
+}
