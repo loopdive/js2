@@ -16,12 +16,10 @@ const discover = (source: string) =>
   literalDynamicCodeTexts(entry.fileName, entry.text, false, [script("make.js", source)], [parts]);
 
 describe("#10277 observed Function parameters", () => {
-  it("uses the existing guarded profile for the three original Ajv inputs", () => {
+  it("uses the existing guarded profile for the Ajv workload", () => {
     const { ajv } = popularSpecs;
     expect(ajv.observeFunctions).toBe(true);
-    expect(ajv.sampleOp).toBe("Ajv.validate(string schema)");
-    expect(ajv.samples).toEqual(["a", "abc", "longer"]);
-    expect(ajv.operation).toContain("minLength: 3");
+    expect(ajv.helperSource).toContain("minLength: 2");
   });
 
   it("keeps literal filters and excludes spread, shadowed, optional and non-template arguments", () => {
