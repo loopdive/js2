@@ -12,9 +12,15 @@
  */
 import { deferredNamespaceName, isDeferredModulesFile } from "../../shared/contracts/deferred-modules.js";
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
-import { type ImportCall, importExpressions, importPhase, isImportExpression } from "../../shared/import-calls.js";
+import {
+  type ImportCall,
+  importExpressions,
+  importPhase,
+  isImportExpression,
+  literalSpecifier,
+} from "../../shared/import-calls.js";
 import { providedSpecifier, SOURCE_BINDING } from "../../shared/contracts/module-source.js";
-import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { answersType, moduleFile } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
@@ -322,16 +328,13 @@ export function namedModules(
   moduleOf: ModuleOf,
 ): NamedModules {
   const named: NamedModules = new Map();
-  for (const {
-    arguments: [specifier],
-  } of held) {
-    if (!specifier || !ts.isStringLiteralLike(specifier)) continue;
+  for (const specifier of held.map(literalSpecifier)) {
+    if (!specifier) continue;
     const type = requestedType(specifier);
     const anyType = type === "other";
     // TypeScript resolves the specifier of no `import.defer()` in a `with` body.
     const spelled = (module: ts.SourceFile): boolean =>
-      spelledFrom(source, module) === specifier.text &&
-      (anyType || (moduleTypeOf(module.fileName) ?? "javascript") === type);
+      spelledFrom(source, module) === specifier.text && (anyType || answersType(module.fileName, type));
     const target = moduleOf(specifier) ?? modules.find(spelled);
     const names = (module: ts.SourceFile): boolean =>
       module === target || (anyType && moduleFile(module.fileName) === moduleFile(target!.fileName));

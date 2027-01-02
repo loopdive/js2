@@ -5,7 +5,7 @@
  */
 import { grouped } from "../analysis/grouped.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { requestableTypesOf } from "../../shared/contracts/typed-module.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -53,7 +53,9 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
   return {
     importsOf: (source, phase) => {
       const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
-      const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
+      const names = ({ module, specifiers }: ImportTarget) => {
+        return { specifiers, types: requestableTypesOf(module.fileName) };
+      };
       const modules = targets.map((target) => {
         const { module } = target;
         if (phase === "defer") {

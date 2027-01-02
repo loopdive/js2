@@ -77,11 +77,11 @@ export { a };`,
 it("names apart what require gives as a whole, and its members", () =>
   expect(
     rewriteCjsRequire(`const a = require("x"), { b } = require("x"), c = require("x").c, f = require("fs");`, {
-      wholeAs: (specifier) => `whole:${specifier}`,
+      specifierOf: (specifier, part) => `${part}:${specifier}`,
     }),
   ).toBe(
     `import a from "whole:x";
-import { b } from "x";
-import { c as c } from "x";
+import { b } from "members:x";
+import { c as c } from "members:x";
 import f from "node:fs";`,
   ));

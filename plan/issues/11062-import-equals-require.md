@@ -31,11 +31,12 @@ TypeScript compiles the statement to `const x = require("y")`. js2 already turns
 (`src/cjs-rewrite.ts`), so the statement takes the same way there. One text for both: `defaultImport`.
 
 That import was wrong for an ES module: `require` gives its namespace, but the import gave its default export, or
-nothing. This held for `const x = require("./es")` in any ES module or TypeScript file before. So the graph now names
-apart what a `require` gives as a whole (`cjs:whole:…`, as it already does for a created `require`). Such a name always
-resolves as a `require`, whatever else the file imports of that module, and its default is the namespace, made by the
-same code that serves the `require` of a CommonJS file (`addModuleOfRequired`). Members (`const { a } = require("x")`,
-`require("x").a`) stay imports by name.
+nothing. This held for `const x = require("./es")` in any ES module or TypeScript file before. So every import that
+comes of a `require` has a specifier of its own in the graph, one for its members (`cjs:required:…`) and one for the
+whole (`cjs:whole:…`). Such a specifier always resolves as a `require`, whatever else the file imports of that module,
+and the default of the whole is the namespace, made by the same code that serves the `require` of a CommonJS file
+(`addModuleOfRequired`). This replaces two rules: the set of names that only a `require` wrote, and the second edit of
+the text for names that an `import()` has too (issue 11038).
 
 The rewrite wrote "import the default" in five places; they share `defaultImport` now.
 

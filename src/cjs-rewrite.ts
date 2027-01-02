@@ -54,8 +54,8 @@ export interface CjsRewriteOptions {
   prefilter?: boolean;
   /** Link requires at their use sites when a CommonJS entry reads properties of the required value. */
   linkMembers?: boolean;
-  /** The specifier to import `specifier` from where the default of that import is all that `require` gives. */
-  wholeAs?: (specifier: string) => string;
+  /** The specifier to import from: members by their names, or as the default the whole that `require` gives. */
+  specifierOf?: (specifier: string, part: keyof RequiredFrom) => string;
 }
 
 /** The specifiers to import what `require` loads from: its members, and the whole. */
@@ -95,9 +95,9 @@ function requireImports(sf: ts.SourceFile, from: RequiredFromSpecifier, linkMemb
 type RequiredFromSpecifier = (specifier: string) => RequiredFrom;
 
 const requiredFrom =
-  (wholeAs = (specifier: string): string => specifier): RequiredFromSpecifier =>
+  (specifierOf: CjsRewriteOptions["specifierOf"] = (specifier) => specifier): RequiredFromSpecifier =>
   (raw) => {
-    if (!isNodeBuiltin(raw)) return { members: raw, whole: wholeAs(raw) };
+    if (!isNodeBuiltin(raw)) return { members: specifierOf(raw, "members"), whole: specifierOf(raw, "whole") };
     // Keep typed builtin exports (e.g. events.EventEmitter) on the shared node: surface.
     const builtin = `node:${normalizeNodeBuiltin(raw)}`;
     return { members: builtin, whole: builtin };
@@ -151,7 +151,7 @@ export function rewriteCjsRequireWithMap(
 
   const sf = ts.createSourceFile("__cjs_rewrite__.ts", source, ts.ScriptTarget.Latest, true);
   const rewrites: RequireRewrite[] = [];
-  const from = requiredFrom(opts?.wholeAs);
+  const from = requiredFrom(opts?.specifierOf);
   const importOf = requireImports(sf, from, opts?.linkMembers);
 
   for (const stmt of sf.statements) {

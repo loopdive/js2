@@ -65,8 +65,8 @@ export function lowerImportCall<C extends { readonly builder: IrFunctionBuilder 
 /** How an `import()` names a module of the program. */
 export interface ModuleNames {
   readonly specifiers: readonly string[];
-  /** Undefined: JavaScript. */
-  readonly type: ModuleType | undefined;
+  /** What the call may ask for, "" for JavaScript. */
+  readonly types: readonly (ModuleType | "")[];
 }
 
 /** A module an `import()` may load, as its function reads it. */
@@ -187,12 +187,12 @@ function loadModule(
   { modules, unloadable }: SourceImports,
   phase: ImportPhase,
 ): IrValueId {
-  const where = ({ specifiers, type }: ModuleNames, answer: () => void): void => {
-    for (const text of specifiers) {
+  const where = ({ specifiers, types }: ModuleNames, answer: () => void): void => {
+    for (const [text, type] of specifiers.flatMap((text) => types.map((type) => [text, type] as const))) {
       const cond = builder.emitBinary(
         "i32.and",
         isText(builder, specifier, text),
-        isText(builder, requestedType, type ?? ""),
+        isText(builder, requestedType, type),
         irBool(),
       );
       builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(answer), else: [] });
