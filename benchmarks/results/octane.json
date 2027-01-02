@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2027-01-01T19:29:15.765Z",
-  "js2Commit": "2041836ac7dbcd8f9e3e76789d8897af84bbc1f5",
+  "generatedAt": "2027-01-02T04:42:22.194Z",
+  "js2Commit": "ac8b95e2cfb8c46a6259cf21069e094caf430218",
   "octaneCommit": "570ad1ccfe86e3eecba0636c8f932ac08edec517",
   "node": "v25.7.0",
   "compilerPath": "prepared-ir",
@@ -9,238 +9,226 @@
       "bench": "richards",
       "name": "Richards",
       "target": "standalone",
-      "wasmUs": 60.014,
-      "jsUs": 64.817,
-      "coldWasmUs": 2599.1849999999986,
-      "coldJsUs": 2193.635
+      "wasmUs": 85.074,
+      "jsUs": 94.551,
+      "coldWasmUs": 3570.711000000003,
+      "coldJsUs": 3257.5690000000036
     },
     {
       "bench": "richards",
       "name": "Richards",
       "target": "linear",
-      "wasmUs": 94.925,
-      "jsUs": 64.817,
-      "coldWasmUs": 2203.3519999999953,
-      "coldJsUs": 2193.635
+      "wasmUs": 121.253,
+      "jsUs": 94.551,
+      "coldWasmUs": 3334.931999999995,
+      "coldJsUs": 3257.5690000000036
     },
     {
       "bench": "richards",
       "name": "Richards",
       "target": "native",
-      "wasmUs": 62.37,
-      "jsUs": 64.817,
-      "coldWasmUs": 127.623,
-      "coldJsUs": 2193.635
+      "wasmUs": 87.853,
+      "jsUs": 94.551,
+      "coldWasmUs": 263.41,
+      "coldJsUs": 3257.5690000000036
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
       "target": "standalone",
-      "wasmUs": 81.716,
-      "jsUs": 45.431,
-      "coldWasmUs": 3562.1110000000017,
-      "coldJsUs": 4083.2049999999995
+      "wasmUs": 126.182,
+      "jsUs": 64.081,
+      "coldWasmUs": 4911.6659999999965,
+      "coldJsUs": 6192.104
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
       "target": "linear",
-      "wasmUs": 134.249,
-      "jsUs": 45.431,
-      "coldWasmUs": 4184.937999999999,
-      "coldJsUs": 4083.2049999999995
+      "wasmUs": 216.472,
+      "jsUs": 64.081,
+      "coldWasmUs": 6418.358999999995,
+      "coldJsUs": 6192.104
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
       "target": "native",
-      "wasmUs": 96.002,
-      "jsUs": 45.431,
-      "coldWasmUs": 198.352,
-      "coldJsUs": 4083.2049999999995
+      "wasmUs": 127.459,
+      "jsUs": 64.081,
+      "coldWasmUs": 394.784,
+      "coldJsUs": 6192.104
     },
     {
       "bench": "crypto",
       "name": "Crypto",
       "target": "standalone",
-      "wasmUs": 1364.758,
-      "jsUs": 1063.421,
-      "coldWasmUs": 25806.958000000002,
-      "coldJsUs": 9401.707000000006
+      "wasmUs": 1963.199,
+      "jsUs": 1398.554,
+      "coldWasmUs": 45673.872,
+      "coldJsUs": 13062.836999999994
     },
     {
       "bench": "crypto",
       "name": "Crypto",
       "target": "linear",
-      "wasmUs": 1557.033,
-      "jsUs": 1063.421,
-      "coldWasmUs": 23301.119,
-      "coldJsUs": 9401.707000000006
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn_BlockHasher_priv_take$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-7PeDE9/module.ll -o /tmp/js2-llvm-7PeDE9/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-7PeDE9/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_BlockHasher_priv_take.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007fb7c3ba63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007fb7c3ba44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007fb7c3aefff3\n3  libLLVM.so.18.1      0x00007fb7c3aeffa2\n4  libLLVM.so.18.1      0x00007fb7c3ba0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x00005603ca3ea91b\n6  libLLVM.so.18.1      0x00007fb7c3afe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007fb7c44ab879\n8  libLLVM.so.18.1      0x00007fb7c44985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007fb7c68181d4\n10 libLLVM.so.18.1      0x00007fb7c3f826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007fb7c3cf7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007fb7c3cfd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007fb7c3cf7e9f llvm::legacy::PassManage\n…\n6 libclang-cpp.so.18.1 0x00007fb7cd00662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007fb7ccf830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007fb7cd08263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x00005603ca3ea42e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x00005603ca3e7894\n21 libclang-cpp.so.18.1 0x00007fb7ccc33972\n22 libLLVM.so.18.1      0x00007fb7c3aeff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007fb7ccc33237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007fb7ccbfb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007fb7ccbfb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007fb7ccc17c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x00005603ca3e71ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x00005603ca3f4383 main + 131\n29 libc.so.6            0x00007fb7c262a1ca\n30 libc.so.6            0x00007fb7c262a28b __libc_start_main + 139\n31 clang                0x00005603ca3e4255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "crypto",
       "name": "Crypto",
       "target": "native",
-      "wasmUs": 1300.84,
-      "jsUs": 1063.421,
-      "coldWasmUs": 3585.006,
-      "coldJsUs": 9401.707000000006
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn_BlockHasher_priv_take$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-7PeDE9/module.ll -o /tmp/js2-llvm-7PeDE9/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-7PeDE9/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_BlockHasher_priv_take.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007fb7c3ba63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007fb7c3ba44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007fb7c3aefff3\n3  libLLVM.so.18.1      0x00007fb7c3aeffa2\n4  libLLVM.so.18.1      0x00007fb7c3ba0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x00005603ca3ea91b\n6  libLLVM.so.18.1      0x00007fb7c3afe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007fb7c44ab879\n8  libLLVM.so.18.1      0x00007fb7c44985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007fb7c68181d4\n10 libLLVM.so.18.1      0x00007fb7c3f826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007fb7c3cf7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007fb7c3cfd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007fb7c3cf7e9f llvm::legacy::PassManage\n…\n6 libclang-cpp.so.18.1 0x00007fb7cd00662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007fb7ccf830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007fb7cd08263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x00005603ca3ea42e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x00005603ca3e7894\n21 libclang-cpp.so.18.1 0x00007fb7ccc33972\n22 libLLVM.so.18.1      0x00007fb7c3aeff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007fb7ccc33237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007fb7ccbfb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007fb7ccbfb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007fb7ccc17c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x00005603ca3e71ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x00005603ca3f4383 main + 131\n29 libc.so.6            0x00007fb7c262a1ca\n30 libc.so.6            0x00007fb7c262a28b __libc_start_main + 139\n31 clang                0x00005603ca3e4255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
       "target": "standalone",
-      "wasmUs": 383.193,
-      "jsUs": 465.334,
-      "coldWasmUs": 6745.850999999998,
-      "coldJsUs": 8124.172999999999
+      "wasmUs": 538.5,
+      "jsUs": 760.136,
+      "coldWasmUs": 10393.251,
+      "coldJsUs": 14197.236000000004
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
       "target": "linear",
-      "wasmUs": 391.553,
-      "jsUs": 465.334,
-      "coldWasmUs": 6741.063,
-      "coldJsUs": 8124.172999999999
+      "wasmUs": 621.599,
+      "jsUs": 760.136,
+      "coldWasmUs": 11063.559000000005,
+      "coldJsUs": 14197.236000000004
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
       "target": "native",
-      "wasmUs": 306.727,
-      "jsUs": 465.334,
-      "coldWasmUs": 449.48,
-      "coldJsUs": 8124.172999999999
+      "wasmUs": 450.664,
+      "jsUs": 760.136,
+      "coldWasmUs": 777.736,
+      "coldJsUs": 14197.236000000004
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
       "target": "standalone",
-      "wasmUs": 2938.667,
-      "jsUs": 2563.239,
-      "coldWasmUs": 60908.485,
-      "coldJsUs": 59579.07
+      "wasmUs": 4089.841,
+      "jsUs": 3783.772,
+      "coldWasmUs": 86691.63599999998,
+      "coldJsUs": 82704.321
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
       "target": "linear",
-      "wasmUs": 3003.623,
-      "jsUs": 2563.239,
-      "coldWasmUs": 69457.907,
-      "coldJsUs": 59579.07
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn_FluidField_body_0_closure_0$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-BgfhUU/module.ll -o /tmp/js2-llvm-BgfhUU/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-BgfhUU/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_FluidField_body_0_closure_0.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007feb4efa63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007feb4efa44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007feb4eeefff3\n3  libLLVM.so.18.1      0x00007feb4eeeffa2\n4  libLLVM.so.18.1      0x00007feb4efa0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x0000557f8087891b\n6  libLLVM.so.18.1      0x00007feb4eefe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007feb4f8ab879\n8  libLLVM.so.18.1      0x00007feb4f8985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007feb51c181d4\n10 libLLVM.so.18.1      0x00007feb4f3826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007feb4f0f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007feb4f0fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007feb4f0f7e9f llvm::legacy\n…\n6 libclang-cpp.so.18.1 0x00007feb5840662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007feb583830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007feb5848263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x0000557f8087842e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x0000557f80875894\n21 libclang-cpp.so.18.1 0x00007feb58033972\n22 libLLVM.so.18.1      0x00007feb4eeeff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007feb58033237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007feb57ffb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007feb57ffb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007feb58017c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x0000557f808751ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x0000557f80882383 main + 131\n29 libc.so.6            0x00007feb4da2a1ca\n30 libc.so.6            0x00007feb4da2a28b __libc_start_main + 139\n31 clang                0x0000557f80872255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
       "target": "native",
-      "wasmUs": 2770.084,
-      "jsUs": 2563.239,
-      "coldWasmUs": 43231.547,
-      "coldJsUs": 59579.07
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn_FluidField_body_0_closure_0$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-BgfhUU/module.ll -o /tmp/js2-llvm-BgfhUU/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-BgfhUU/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_FluidField_body_0_closure_0.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007feb4efa63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007feb4efa44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007feb4eeefff3\n3  libLLVM.so.18.1      0x00007feb4eeeffa2\n4  libLLVM.so.18.1      0x00007feb4efa0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x0000557f8087891b\n6  libLLVM.so.18.1      0x00007feb4eefe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007feb4f8ab879\n8  libLLVM.so.18.1      0x00007feb4f8985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007feb51c181d4\n10 libLLVM.so.18.1      0x00007feb4f3826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007feb4f0f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007feb4f0fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007feb4f0f7e9f llvm::legacy\n…\n6 libclang-cpp.so.18.1 0x00007feb5840662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007feb583830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007feb5848263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x0000557f8087842e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x0000557f80875894\n21 libclang-cpp.so.18.1 0x00007feb58033972\n22 libLLVM.so.18.1      0x00007feb4eeeff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007feb58033237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007feb57ffb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007feb57ffb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007feb58017c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x0000557f808751ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x0000557f80882383 main + 131\n29 libc.so.6            0x00007feb4da2a1ca\n30 libc.so.6            0x00007feb4da2a28b __libc_start_main + 139\n31 clang                0x0000557f80872255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "splay",
       "name": "Splay",
       "target": "standalone",
-      "wasmUs": 161.796,
-      "jsUs": 143.972,
-      "coldWasmUs": 26539.132999999998,
-      "coldJsUs": 57760.24
+      "wasmUs": 221.501,
+      "jsUs": 366.187,
+      "coldWasmUs": 38406.88100000001,
+      "coldJsUs": 82304.335
     },
     {
       "bench": "splay",
       "name": "Splay",
       "target": "linear",
-      "wasmUs": 279.811,
-      "jsUs": 143.972,
-      "coldWasmUs": 123868.53899999999,
-      "coldJsUs": 57760.24
+      "wasmUs": 374.078,
+      "jsUs": 366.187,
+      "coldWasmUs": 193524.93999999997,
+      "coldJsUs": 82304.335
     },
     {
       "bench": "splay",
       "name": "Splay",
       "target": "native",
-      "wasmUs": 240.309,
-      "jsUs": 143.972,
-      "coldWasmUs": 92360.287,
-      "coldJsUs": 57760.24
+      "wasmUs": 313.574,
+      "jsUs": 366.187,
+      "coldWasmUs": 132417.92,
+      "coldJsUs": 82304.335
     },
     {
       "bench": "regexp",
       "name": "RegExp",
       "target": "standalone",
-      "wasmUs": 15955.258,
-      "jsUs": 7231.109,
-      "coldWasmUs": 191053.54,
-      "coldJsUs": 37111.795
+      "wasmUs": 22967.916,
+      "jsUs": 9958.508,
+      "coldWasmUs": 292179.153,
+      "coldJsUs": 53513.26700000001
     },
     {
       "bench": "regexp",
       "name": "RegExp",
       "target": "linear",
-      "error": "timeout after 600s (compile/instantiate)"
+      "wasmUs": 21275.607,
+      "jsUs": 9958.508,
+      "coldWasmUs": 423477.76599999995,
+      "coldJsUs": 53513.26700000001
     },
     {
       "bench": "regexp",
       "name": "RegExp",
       "target": "native",
-      "error": "timeout after 600s (compile/instantiate)"
+      "wasmUs": 16065.79,
+      "jsUs": 9958.508,
+      "coldWasmUs": 44077.13,
+      "coldJsUs": 53513.26700000001
     },
     {
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
       "target": "standalone",
-      "wasmUs": 2052.017,
-      "jsUs": 1356.228,
-      "coldWasmUs": 38365.39,
-      "coldJsUs": 21465.822
+      "wasmUs": 2847.684,
+      "jsUs": 2031.053,
+      "coldWasmUs": 44253.543,
+      "coldJsUs": 31746.339
     },
     {
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
       "target": "linear",
-      "wasmUs": 2359.067,
-      "jsUs": 1356.228,
-      "coldWasmUs": 42704.913,
-      "coldJsUs": 21465.822
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn__module_init_closure_88_caller$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-AQ8Z99/module.ll -o /tmp/js2-llvm-AQ8Z99/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-AQ8Z99/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn__module_init_closure_90.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007efe4f3a63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007efe4f3a44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007efe4f2efff3\n3  libLLVM.so.18.1      0x00007efe4f2effa2\n4  libLLVM.so.18.1      0x00007efe4f3a0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x000055b9fcff791b\n6  libLLVM.so.18.1      0x00007efe4f2fe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007efe4fcab879\n8  libLLVM.so.18.1      0x00007efe4fc985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007efe520181d4\n10 libLLVM.so.18.1      0x00007efe4f7826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007efe4f4f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007efe4f4fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007efe4f4f7e9f llvm::legacy:\n…\n6 libclang-cpp.so.18.1 0x00007efe5880662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007efe587830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007efe5888263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x000055b9fcff742e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x000055b9fcff4894\n21 libclang-cpp.so.18.1 0x00007efe58433972\n22 libLLVM.so.18.1      0x00007efe4f2eff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007efe58433237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007efe583fb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007efe583fb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007efe58417c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x000055b9fcff41ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x000055b9fd001383 main + 131\n29 libc.so.6            0x00007efe4de2a1ca\n30 libc.so.6            0x00007efe4de2a28b __libc_start_main + 139\n31 clang                0x000055b9fcff1255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
       "target": "native",
-      "wasmUs": 1856.555,
-      "jsUs": 1356.228,
-      "coldWasmUs": 8765.727,
-      "coldJsUs": 21465.822
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn__module_init_closure_88_caller$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-AQ8Z99/module.ll -o /tmp/js2-llvm-AQ8Z99/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-AQ8Z99/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn__module_init_closure_90.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007efe4f3a63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007efe4f3a44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007efe4f2efff3\n3  libLLVM.so.18.1      0x00007efe4f2effa2\n4  libLLVM.so.18.1      0x00007efe4f3a0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x000055b9fcff791b\n6  libLLVM.so.18.1      0x00007efe4f2fe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007efe4fcab879\n8  libLLVM.so.18.1      0x00007efe4fc985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007efe520181d4\n10 libLLVM.so.18.1      0x00007efe4f7826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007efe4f4f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007efe4f4fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007efe4f4f7e9f llvm::legacy:\n…\n6 libclang-cpp.so.18.1 0x00007efe5880662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007efe587830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007efe5888263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x000055b9fcff742e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x000055b9fcff4894\n21 libclang-cpp.so.18.1 0x00007efe58433972\n22 libLLVM.so.18.1      0x00007efe4f2eff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007efe58433237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007efe583fb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007efe583fb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007efe58417c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x000055b9fcff41ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x000055b9fd001383 main + 131\n29 libc.so.6            0x00007efe4de2a1ca\n30 libc.so.6            0x00007efe4de2a28b __libc_start_main + 139\n31 clang                0x000055b9fcff1255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "box2d",
       "name": "Box2D",
       "target": "standalone",
-      "wasmUs": 3801.018,
-      "jsUs": 2830.611,
-      "coldWasmUs": 72646.60599999999,
-      "coldJsUs": 50900.762
+      "wasmUs": 6097.706,
+      "jsUs": 4854.381,
+      "coldWasmUs": 79545.292,
+      "coldJsUs": 70360.20300000001
     },
     {
       "bench": "box2d",
       "name": "Box2D",
       "target": "linear",
-      "wasmUs": 4142.465,
-      "jsUs": 2830.611,
-      "coldWasmUs": 65858.23,
-      "coldJsUs": 50900.762
+      "wasmUs": 6921.664,
+      "jsUs": 4854.381,
+      "coldWasmUs": 72375.48000000001,
+      "coldJsUs": 70360.20300000001
     },
     {
       "bench": "box2d",
       "name": "Box2D",
       "target": "native",
-      "wasmUs": 3517.764,
-      "jsUs": 2830.611,
-      "coldWasmUs": 5689.618,
-      "coldJsUs": 50900.762
+      "wasmUs": 5287.114,
+      "jsUs": 4854.381,
+      "coldWasmUs": 8805.556,
+      "coldJsUs": 70360.20300000001
     },
     {
       "bench": "zlib",
@@ -270,40 +258,34 @@
       "bench": "code-load",
       "name": "CodeLoad",
       "target": "linear",
-      "error": "RuntimeError: unreachable"
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global3.fn_jenkinsHash$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-mBeHek/module.ll -o /tmp/js2-llvm-mBeHek/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-mBeHek/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_cacheBust.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007fdb073a63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007fdb073a44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007fdb072efff3\n3  libLLVM.so.18.1      0x00007fdb072effa2\n4  libLLVM.so.18.1      0x00007fdb073a0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x000055f10015d91b\n6  libLLVM.so.18.1      0x00007fdb072fe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007fdb07cab879\n8  libLLVM.so.18.1      0x00007fdb07c985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007fdb0a0181d4\n10 libLLVM.so.18.1      0x00007fdb077826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007fdb074f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007fdb074fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007fdb074f7e9f llvm::legacy::PassManagerImpl::run(llvm::Modul\n…\n6 libclang-cpp.so.18.1 0x00007fdb1080662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007fdb107830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007fdb1088263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x000055f10015d42e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x000055f10015a894\n21 libclang-cpp.so.18.1 0x00007fdb10433972\n22 libLLVM.so.18.1      0x00007fdb072eff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007fdb10433237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007fdb103fb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007fdb103fb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007fdb10417c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x000055f10015a1ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x000055f100167383 main + 131\n29 libc.so.6            0x00007fdb05e2a1ca\n30 libc.so.6            0x00007fdb05e2a28b __libc_start_main + 139\n31 clang                0x000055f100157255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "code-load",
       "name": "CodeLoad",
       "target": "native",
-      "error": "RuntimeError: unreachable"
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global3.fn_jenkinsHash$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-mBeHek/module.ll -o /tmp/js2-llvm-mBeHek/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-mBeHek/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_cacheBust.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007fdb073a63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007fdb073a44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007fdb072efff3\n3  libLLVM.so.18.1      0x00007fdb072effa2\n4  libLLVM.so.18.1      0x00007fdb073a0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x000055f10015d91b\n6  libLLVM.so.18.1      0x00007fdb072fe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007fdb07cab879\n8  libLLVM.so.18.1      0x00007fdb07c985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007fdb0a0181d4\n10 libLLVM.so.18.1      0x00007fdb077826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007fdb074f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007fdb074fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007fdb074f7e9f llvm::legacy::PassManagerImpl::run(llvm::Modul\n…\n6 libclang-cpp.so.18.1 0x00007fdb1080662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007fdb107830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007fdb1088263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x000055f10015d42e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x000055f10015a894\n21 libclang-cpp.so.18.1 0x00007fdb10433972\n22 libLLVM.so.18.1      0x00007fdb072eff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007fdb10433237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007fdb103fb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007fdb103fb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007fdb10417c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x000055f10015a1ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x000055f100167383 main + 131\n29 libc.so.6            0x00007fdb05e2a1ca\n30 libc.so.6            0x00007fdb05e2a28b __libc_start_main + 139\n31 clang                0x000055f100157255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "typescript",
       "name": "Typescript",
       "target": "standalone",
-      "wasmUs": 1133882.862,
-      "jsUs": 110096.551,
-      "coldWasmUs": 1602908.555,
-      "coldJsUs": 375573.237
+      "wasmUs": 1949167.798,
+      "jsUs": 192598.761,
+      "coldWasmUs": 2682381.2909999997,
+      "coldJsUs": 610164.834
     },
     {
       "bench": "typescript",
       "name": "Typescript",
       "target": "linear",
-      "wasmUs": 907471.907,
-      "jsUs": 110096.551,
-      "coldWasmUs": 1540802.496,
-      "coldJsUs": 375573.237
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn__call_2_splice$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-yK6FDu/module.ll -o /tmp/js2-llvm-yK6FDu/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-yK6FDu/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_Timeout_leaveUnawaited_value.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007feb147a63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007feb147a44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007feb146efff3\n3  libLLVM.so.18.1      0x00007feb146effa2\n4  libLLVM.so.18.1      0x00007feb147a0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x000055a86e7ee91b\n6  libLLVM.so.18.1      0x00007feb146fe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007feb150ab879\n8  libLLVM.so.18.1      0x00007feb150985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007feb174181d4\n10 libLLVM.so.18.1      0x00007feb14b826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007feb148f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007feb148fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007feb148f7e9f llvm::legacy::PassManage\n…\n6 libclang-cpp.so.18.1 0x00007feb1dc0662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007feb1db830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007feb1dc8263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x000055a86e7ee42e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x000055a86e7eb894\n21 libclang-cpp.so.18.1 0x00007feb1d833972\n22 libLLVM.so.18.1      0x00007feb146eff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007feb1d833237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007feb1d7fb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007feb1d7fb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007feb1d817c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x000055a86e7eb1ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x000055a86e7f8383 main + 131\n29 libc.so.6            0x00007feb1322a1ca\n30 libc.so.6            0x00007feb1322a28b __libc_start_main + 139\n31 clang                0x000055a86e7e8255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "typescript",
       "name": "Typescript",
       "target": "native",
-      "wasmUs": 774353.486,
-      "jsUs": 110096.551,
-      "coldWasmUs": 909007.629,
-      "coldJsUs": 375573.237
+      "error": "optimizer: NativeBuildError: clang failed:\nfatal error: error in backend: Bad $ operand number in inline asm string: 'global.get global0.fn__call_2_splice$general.0\nlocal.set $0'\nPLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace, preprocessed source, and associated run script.\nStack dump:\n0.\tProgram arguments: clang -w --target=wasm32 -c -fno-builtin -matomics -mbulk-memory -mmultivalue -mnontrapping-fptoint -mreference-types -msign-ext -msimd128 -mtail-call -Xclang -target-abi -Xclang experimental-mv -mllvm -switch-to-lookup=false -O2 /tmp/js2-llvm-yK6FDu/module.ll -o /tmp/js2-llvm-yK6FDu/module.o\n1.\tCode generation\n2.\tRunning pass 'Function Pass Manager' on module '/tmp/js2-llvm-yK6FDu/module.ll'.\n3.\tRunning pass 'WebAssembly Assembly Printer' on function '@fn_Timeout_leaveUnawaited_value.0'\nStack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):\n0  libLLVM.so.18.1      0x00007feb147a63bf llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 63\n1  libLLVM.so.18.1      0x00007feb147a44f9 llvm::sys::RunSignalHandlers() + 89\n2  libLLVM.so.18.1      0x00007feb146efff3\n3  libLLVM.so.18.1      0x00007feb146effa2\n4  libLLVM.so.18.1      0x00007feb147a0c70 llvm::sys::Process::Exit(int, bool) + 48\n5  clang                0x000055a86e7ee91b\n6  libLLVM.so.18.1      0x00007feb146fe01c llvm::report_fatal_error(llvm::Twine const&, bool) + 284\n7  libLLVM.so.18.1      0x00007feb150ab879\n8  libLLVM.so.18.1      0x00007feb150985a6 llvm::AsmPrinter::emitFunctionBody() + 2646\n9  libLLVM.so.18.1      0x00007feb174181d4\n10 libLLVM.so.18.1      0x00007feb14b826b9 llvm::MachineFunctionPass::runOnFunction(llvm::Function&) + 809\n11 libLLVM.so.18.1      0x00007feb148f7772 llvm::FPPassManager::runOnFunction(llvm::Function&) + 738\n12 libLLVM.so.18.1      0x00007feb148fd2f4 llvm::FPPassManager::runOnModule(llvm::Module&) + 68\n13 libLLVM.so.18.1      0x00007feb148f7e9f llvm::legacy::PassManage\n…\n6 libclang-cpp.so.18.1 0x00007feb1dc0662c clang::FrontendAction::Execute() + 92\n17 libclang-cpp.so.18.1 0x00007feb1db830b4 clang::CompilerInstance::ExecuteAction(clang::FrontendAction&) + 708\n18 libclang-cpp.so.18.1 0x00007feb1dc8263d clang::ExecuteCompilerInvocation(clang::CompilerInstance*) + 765\n19 clang                0x000055a86e7ee42e cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 3694\n20 clang                0x000055a86e7eb894\n21 libclang-cpp.so.18.1 0x00007feb1d833972\n22 libLLVM.so.18.1      0x00007feb146eff77 llvm::CrashRecoveryContext::RunSafely(llvm::function_ref<void ()>) + 151\n23 libclang-cpp.so.18.1 0x00007feb1d833237 clang::driver::CC1Command::Execute(llvm::ArrayRef<std::optional<llvm::StringRef>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>*, bool*) const + 407\n24 libclang-cpp.so.18.1 0x00007feb1d7fb518 clang::driver::Compilation::ExecuteCommand(clang::driver::Command const&, clang::driver::Command const*&, bool) const + 888\n25 libclang-cpp.so.18.1 0x00007feb1d7fb77f clang::driver::Compilation::ExecuteJobs(clang::driver::JobList const&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&, bool) const + 159\n26 libclang-cpp.so.18.1 0x00007feb1d817c20 clang::driver::Driver::ExecuteCompilation(clang::driver::Compilation&, llvm::SmallVectorImpl<std::pair<int, clang::driver::Command const*>>&) + 352\n27 clang                0x000055a86e7eb1ec clang_main(int, char**, llvm::ToolContext const&) + 11180\n28 clang                0x000055a86e7f8383 main + 131\n29 libc.so.6            0x00007feb1322a1ca\n30 libc.so.6            0x00007feb1322a28b __libc_start_main + 139\n31 clang                0x000055a86e7e8255 _start + 37\nclang: error: clang frontend command failed with exit code 70 (use -v to see invocation)\nUbuntu clang version 18.1.3 (1ubuntu1)\nTarget: wasm32\nThread model: posix\nInstalledDir: /usr/bin\nclang: note: diagnostic msg: Error generating preprocessed source(s) - no preprocessable inputs.\n"
     },
     {
       "bench": "mandreel",
@@ -1820,6 +1802,180 @@
           "target": "native",
           "wasmUs": 821638.366,
           "jsUs": 158802.585
+        }
+      ]
+    },
+    {
+      "generatedAt": "2027-01-01T19:29:15.765Z",
+      "js2Commit": "2041836ac7dbcd8f9e3e76789d8897af84bbc1f5",
+      "programs": [
+        {
+          "name": "Richards",
+          "target": "standalone",
+          "wasmUs": 60.014,
+          "jsUs": 64.817
+        },
+        {
+          "name": "Richards",
+          "target": "linear",
+          "wasmUs": 94.925,
+          "jsUs": 64.817
+        },
+        {
+          "name": "Richards",
+          "target": "native",
+          "wasmUs": 62.37,
+          "jsUs": 64.817
+        },
+        {
+          "name": "DeltaBlue",
+          "target": "standalone",
+          "wasmUs": 81.716,
+          "jsUs": 45.431
+        },
+        {
+          "name": "DeltaBlue",
+          "target": "linear",
+          "wasmUs": 134.249,
+          "jsUs": 45.431
+        },
+        {
+          "name": "DeltaBlue",
+          "target": "native",
+          "wasmUs": 96.002,
+          "jsUs": 45.431
+        },
+        {
+          "name": "Crypto",
+          "target": "standalone",
+          "wasmUs": 1364.758,
+          "jsUs": 1063.421
+        },
+        {
+          "name": "Crypto",
+          "target": "linear",
+          "wasmUs": 1557.033,
+          "jsUs": 1063.421
+        },
+        {
+          "name": "Crypto",
+          "target": "native",
+          "wasmUs": 1300.84,
+          "jsUs": 1063.421
+        },
+        {
+          "name": "RayTrace",
+          "target": "standalone",
+          "wasmUs": 383.193,
+          "jsUs": 465.334
+        },
+        {
+          "name": "RayTrace",
+          "target": "linear",
+          "wasmUs": 391.553,
+          "jsUs": 465.334
+        },
+        {
+          "name": "RayTrace",
+          "target": "native",
+          "wasmUs": 306.727,
+          "jsUs": 465.334
+        },
+        {
+          "name": "NavierStokes",
+          "target": "standalone",
+          "wasmUs": 2938.667,
+          "jsUs": 2563.239
+        },
+        {
+          "name": "NavierStokes",
+          "target": "linear",
+          "wasmUs": 3003.623,
+          "jsUs": 2563.239
+        },
+        {
+          "name": "NavierStokes",
+          "target": "native",
+          "wasmUs": 2770.084,
+          "jsUs": 2563.239
+        },
+        {
+          "name": "Splay",
+          "target": "standalone",
+          "wasmUs": 161.796,
+          "jsUs": 143.972
+        },
+        {
+          "name": "Splay",
+          "target": "linear",
+          "wasmUs": 279.811,
+          "jsUs": 143.972
+        },
+        {
+          "name": "Splay",
+          "target": "native",
+          "wasmUs": 240.309,
+          "jsUs": 143.972
+        },
+        {
+          "name": "RegExp",
+          "target": "standalone",
+          "wasmUs": 15955.258,
+          "jsUs": 7231.109
+        },
+        {
+          "name": "EarleyBoyer",
+          "target": "standalone",
+          "wasmUs": 2052.017,
+          "jsUs": 1356.228
+        },
+        {
+          "name": "EarleyBoyer",
+          "target": "linear",
+          "wasmUs": 2359.067,
+          "jsUs": 1356.228
+        },
+        {
+          "name": "EarleyBoyer",
+          "target": "native",
+          "wasmUs": 1856.555,
+          "jsUs": 1356.228
+        },
+        {
+          "name": "Box2D",
+          "target": "standalone",
+          "wasmUs": 3801.018,
+          "jsUs": 2830.611
+        },
+        {
+          "name": "Box2D",
+          "target": "linear",
+          "wasmUs": 4142.465,
+          "jsUs": 2830.611
+        },
+        {
+          "name": "Box2D",
+          "target": "native",
+          "wasmUs": 3517.764,
+          "jsUs": 2830.611
+        },
+        {
+          "name": "Typescript",
+          "target": "standalone",
+          "wasmUs": 1133882.862,
+          "jsUs": 110096.551
+        },
+        {
+          "name": "Typescript",
+          "target": "linear",
+          "wasmUs": 907471.907,
+          "jsUs": 110096.551
+        },
+        {
+          "name": "Typescript",
+          "target": "native",
+          "wasmUs": 774353.486,
+          "jsUs": 110096.551
         }
       ]
     }

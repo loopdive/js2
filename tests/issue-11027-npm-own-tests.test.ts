@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { addFrameworks, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
 import { addComputedImports, useNamesOfNode } from "./dogfood/own-tests/computed-imports.mjs";
-import { addMockedModules } from "./dogfood/own-tests/mocks.mjs";
+import { addOwnModules } from "./dogfood/own-tests/replaced-modules.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
 import { popularNames } from "./dogfood/popular/setup.mjs";
@@ -29,7 +29,7 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
-  for (const file of files) await addMockedModules(root, file);
+  for (const file of files) await addOwnModules(root, file, framework);
   const name = `program-${framework.replace(":", "-")}`;
   const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
   const result = await runInNode(entry);
@@ -183,7 +183,8 @@ describe("the npm packages' own tests", () => {
       it("none", () => expect(() => {}).toThrowErrorMatchingInlineSnapshot('"abc"'));`,
     );
     const isHeld = Object.values(result!).map((error) => error === "");
-    expect(isHeld).toEqual([true, true, false, false, false]);
+    // Vitest writes the second one.
+    expect(isHeld).toEqual([true, false, false, false, false]);
   });
 
   it("takes tables with options, skipped ones too, and cleans up when a test is finished (#11039)", async () => {
@@ -258,6 +259,7 @@ describe("the npm packages' own tests", () => {
       join(root, "user.cjs"),
       'const path = require("path"); module.exports = () => path.join("a", "b"); module.exports.state = {};',
     );
+    writeFileSync(join(root, "hands-on.cjs"), 'module.exports = require("path");');
     writeFileSync(join(root, "default.cjs"), 'module.exports = require("./user.cjs")();');
     writeFileSync(join(root, "default.mjs"), 'import path from "path"; export default path.sep + path.join("/");');
     writeFileSync(join(root, "all.mjs"), 'export * from "./user.mjs"; export * from "./place.mjs";');
@@ -288,7 +290,13 @@ describe("the npm packages' own tests", () => {
          const { use } = await t.mockImport("./user.mjs", { path: { sep: "|" } });
          t.equal(use(), "at |");
          t.equal(t.mock("./default.cjs", { "./user.cjs": () => "a function" }), "a function");
-         t.equal((await t.mockImport("./default.mjs", { path: { sep: "|" } })).default, "|/");
+         t.equal((await t.mockImport("./default.mjs", { path: { sep: "|", join: () => "/" } })).default, "|/");
+       });
+       t.test("as a whole, by a constant name", async (t) => {
+         const place = "./hands-on.cjs";
+         const whole = { own: 1 };
+         t.equal(t.mock(place, { path: whole }), whole);
+         t.throws(() => t.mock("./user.cjs", { path: whole })(), TypeError);
        });
        const load = (t, given) => t.mock("./user.cjs", given);
        t.test("unseen", (t) => { load(t, { path: {} }); t.end(); });
@@ -311,12 +319,112 @@ describe("the npm packages' own tests", () => {
       { "a module": "", "a module of Node": "" },
       {
         CommonJS: "",
+        "as a whole, by a constant name": "",
         unseen: expect.stringContaining("not a function"),
         computed: expect.stringContaining("did not see the mock of path"),
-        missing: expect.stringContaining("not a function"),
+        missing: expect.stringContaining("instance"),
       },
       { resets: "" },
     ]);
+  });
+
+  it("replaces modules before a test file's imports (#11051)", async () => {
+    mkdirSync(join(root, "nested"), { recursive: true });
+    const files = {
+      "dependency.mjs":
+        'import { level } from "./config.mjs"; export const name = `real ${level}`; export const spare = 1; export default () => "default";',
+      "config.mjs":
+        "export let level = 1; export const raise = () => level++; export const flag = globalThis.ownTestsFlag; export default undefined;",
+      "dependent.mjs":
+        'import { sep } from "node:path"; import make, { name, spare } from "./dependency.mjs"; export const all = () => `${name} ${make()} ${sep}`; export const unused = () => spare;',
+      "nested/helper.mjs":
+        'export const place = import.meta.dirname; jest.mock("../dependency.mjs", () => ({ __esModule: true, name: "from a helper", default: () => "" }));',
+      "late.mjs": "export const top = 1;",
+      "between.mjs": 'export * from "./nested/helper.mjs";',
+      "whole.mjs": 'import run from "./config.mjs"; export const ran = () => run();',
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+    const check = 'import { all, unused } from "./dependent.mjs"; import * as path from "node:path";';
+    const vitest = await outcomes(
+      "vitest",
+      `import { expect, it, vi } from "vitest"; ${check} import made from "./dependency.mjs"; import { level, raise, flag } from "./config.mjs";
+       const { mark, state } = vi.hoisted(() => { globalThis.ownTestsFlag = "set"; return { mark: vi.fn(() => "mocked"), state: { level: 5 } }; });
+       const later = vi.fn(() => "later");
+       vi.mock("./dependency.mjs", async (importOriginal) => ({ name: (await importOriginal()).name, default: mark }));
+       vi.mock("./config.mjs", () => ({ get level() { return state.level; }, raise: () => later(), flag: globalThis.ownTestsFlag }));
+       vi.mock("./late.mjs", () => vi.importActual("./late.mjs").then((real) => ({ ...real, top })));
+       const top = "declared below";
+       it("waits for its factory", async () => expect((await import("./late.mjs")).top).toBe(top));
+       vi.mock("path", async () => ({ ...(await vi.importActual("path")), sep: "|" }));
+       it("is replaced", () => {
+         expect(all()).toBe("real 5 mocked |"); expect(path.sep).toBe("|");
+         expect(made).toBe(mark); expect(mark).toHaveBeenCalledTimes(1);
+       });
+       it("is live", () => { state.level = 6; expect(level).toBe(6); expect(raise()).toBe("later"); expect(flag).toBe("set"); });
+       it("has no other exports", () => expect(unused).toThrow("has no export spare"));`,
+      `import { expect, it } from "vitest"; ${check} import { level, raise } from "./config.mjs";
+       it("is its own", () => { expect(all()).toBe("real 1 default /"); raise(); expect(level).toBe(2); });`,
+      `import { expect, it, vi } from "vitest"; import { flag } from "./config.mjs"; vi.hoisted(() => { globalThis.ownTestsFlag = "early"; });
+       it("runs first", () => expect(flag).toBe("early"));`,
+    );
+    const jest = await outcomes(
+      "jest",
+      `import { place } from "./between.mjs"; import { ran } from "./whole.mjs"; ${check}
+       jest.mock("path", () => ({ ...jest.requireActual("path"), sep: "|" }));
+       jest.mock("./config.mjs", () => () => "a function");
+       it("is replaced", () => {
+         expect(all()).toBe("from a helper  |"); expect(path.sep).toBe("|"); expect(ran()).toBe("a function");
+         expect(place.endsWith("nested")).toBe(true);
+       });`,
+    );
+    expect([...vitest, ...jest]).toEqual([
+      { "is replaced": "", "is live": "", "has no other exports": "", "waits for its factory": "" },
+      { "is its own": "" },
+      { "runs first": "" },
+      { "is replaced": "" },
+    ]);
+  });
+
+  it("compares inline snapshots as Vitest and Jest write them (#11051)", async () => {
+    const value = `class Point { y = [1, , -0]; x = new Map([["a", new Set()]]); }
+      const value = { point: new Point(), date: new Date(0), "a b": /a.b/, run() {}, none: undefined, "": 'say "hi"' };`;
+    const snapshot = `\`
+      {
+        "": "say "hi"",
+        "a b": /a\\\\.b/,
+        "date": 1970-01-01T00:00:00.000Z,
+        "none": undefined,
+        "point": Point {
+          "x": Map {
+            "a" => Set {},
+          },
+          "y": [
+            1,
+            ,
+            -0,
+          ],
+        },
+        "run": [Function],
+      }
+    \``;
+    const tests = (error: string) => `${value}
+      it("object", () => expect(value).toMatchInlineSnapshot(${snapshot}));
+      it("text", () => expect("a").toMatchInlineSnapshot('"a"'));
+      it("error", () => expect(() => { throw new TypeError("no"); }).toThrowErrorMatchingInlineSnapshot('${error}'));
+      it("other", () => expect([1]).toMatchInlineSnapshot("[]"));
+      it("none", () => expect(1).toMatchInlineSnapshot());
+      it("not", () => expect(1).not.toMatchInlineSnapshot("2"));`;
+    const [vitest] = await outcomes("vitest", `import { expect, it } from "vitest"; ${tests("[TypeError: no]")}`);
+    const [jest] = await outcomes("jest", `import { expect, it } from "@jest/globals"; ${tests('"no"')}`);
+    const expected = {
+      object: "",
+      text: "",
+      error: "",
+      other: expect.stringContaining("inline snapshot"),
+      none: expect.stringContaining("needs one"),
+      not: expect.stringContaining("not allowed"),
+    };
+    expect([vitest, jest]).toEqual([expected, expected]);
   });
 
   it("loads what import() names while the test runs, with the names that Node saw (#11050)", async () => {
@@ -333,7 +441,8 @@ describe("the npm packages' own tests", () => {
          await load("gone", "?1").then(() => { throw new Error("found") }, () => {});
          if (one !== same || one === two || one.add() !== 1 || two.count !== 0) throw new Error("not its own module");
        });`,
-      `"use strict"; const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
+      `"use strict"
+        const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
        it("CommonJS", async () => {
          (await load("node:path")).join("a");
          const { count } = await load(pathToFileURL(__dirname + "/counter.mjs"));
