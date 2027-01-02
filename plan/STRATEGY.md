@@ -1,4 +1,4 @@
-# Strategy: a small, general, modular compiler
+# Strategy for a small, general compiler that builds and runs programs faster
 
 This is the one document that sets the course of js2. Every session reads it first, whoever started it and whatever
 tool it runs in. It holds what lasts: the goal, the target structure, the rules and the way sessions work together.
@@ -15,15 +15,15 @@ tool it runs in. It holds what lasts: the goal, the target structure, the rules 
 ## Goal
 
 Compile existing JavaScript ahead of time to WebAssembly and native programs, correct by test262, as fast as V8, and
-able to run npm packages and Node.js programs. One compiler does this with general rules, small enough that one person
-can review it.
+able to run npm packages and Node.js programs. Make each optimization useful to more programs. Spend less time
+compiling them and less time running the result. Keep the compiler small enough for one person to review.
 
 When two aims conflict, the earlier one wins:
 
 1. **Correct.** No test262 loss, no wrong result.
-2. **Not slower.** No measured program loses speed, also not for fewer lines.
-3. **Smaller and more general.**
-4. **Faster.**
+2. **No regressions.** No measured program takes longer to compile or run.
+3. **Broader coverage with less code.** One rule replaces several narrower decisions.
+4. **Faster compilation and execution.** Measure both independently.
 5. **More features.**
 
 ## Why the course changes
@@ -65,6 +65,34 @@ Inside, each question has one place that answers it:
 
 A change that answers one of these questions somewhere else is in the wrong place.
 
+## How to generalize an optimization
+
+Start with a fact the compiler proves several times or only recognises in one spelling. Name the programs that
+miss out, the repeated analysis to remove and the work the generated program could avoid. Give one session the
+shared rule and its consumers. Record the expected savings separately from results.
+
+1. **One analysis of values first.** Ask object flow for type, layout, property access and call targets before
+   choosing a representation. Compare each answer at the same program point with today's proofs and actual runs.
+   Count missing and conflicting answers. Switch one consumer of class facts only where the shared analysis
+   proves every fact it needs. Keep existing decisions for unresolved cases.
+2. **Use those facts for property access.** Share the layout and lookup decisions across readers and writers.
+   Count all probes, including misses and fallback work. A reduction in helper calls alone proves no speedup.
+3. **Implement each built-in once.** Share its semantics across representations. Keep only the operations that
+   require knowledge of storage in the runtime kernel.
+
+### What counts as progress
+
+Compare the same programs before and after a compiler change. Keep workload, target, machine and profile settings
+fixed. Alternate repeated runs, check identical results and report medians and variation per program. Investigate
+unclear differences. A gain in one column or program cannot excuse a regression elsewhere.
+
+| Question | Evidence |
+| --- | --- |
+| Who benefits? | For each rule, show newly covered and lost sites and unrelated programs on a fixed suite. Verify alternative spellings and cases that must fall back. |
+| Does compilation get faster? | Time the full build from the same inputs. Use phase times and counts of repeated passes to explain the change. |
+| Does the result run faster? | Measure first call and warm execution separately, outside compilation. Check output and exceptions. |
+| Is the compiler smaller? | Run `node scripts/check-loc-budget.mjs --layers` on main. Report net change per layer since the weekly starting commit and distance to each ceiling. Include all merges. Moving code out of the count earns no saving. |
+
 ## Rules
 
 ### Optimizations
@@ -77,8 +105,10 @@ A change that answers one of these questions somewhere else is in the wrong plac
    - works on the same program written in at least two other ways, as a test;
    - helps at least two unrelated programs, or its PR says why only one can be measured;
    - is measured on all guarded programs, not only on the one it was written for.
-3. **Replace, do not add.** The PR that brings the general rule deletes the special cases it covers. If they cannot go
-   yet, the PR names the issue that removes them and what stands in the way.
+3. **Prove the replacement.** Remove a special case in the PR that proves the general rule covers it. An unused
+   fast path stays until the rule emits the same code on an example that exercises it. If it must stay, name the
+   blocker and follow-up issue. For pure refactors also compare emitted bytes on the guarded programs and check
+   refusals and errors.
 4. **Whole program first, profile second.** First decide statically what is possible at a place, also when several
    things are. A profile then decides which specialised versions stay. The general version always stays and is correct.
 
@@ -170,8 +200,8 @@ and its name on the board and then does it. A scheduled run does it each morning
 
 **The daily round** takes minutes and changes no code. The lead
 
-1. puts the new figures on the **scoreboard**: the number of each goal, lines per layer
-   (`node scripts/check-loc-budget.mjs --layers`), speed against V8, test262, open PRs;
+1. updates the **scoreboard** with rule coverage, compile and execution times, speed against V8, net lines and
+   gaps per layer, test262 and open PRs. Record the starting commit each week and mark unmeasured results;
 2. asks whether the merges since the last round served a goal, and reads three of them against rules 1 to 3;
 3. looks for sessions that collide, wait or stand still, and for tasks that wait for a review;
 4. gives stalled tasks to someone else, and hands out the next ones;
@@ -182,7 +212,7 @@ and its name on the board and then does it. A scheduled run does it each morning
 | Sign | What the lead does |
 | --- | --- |
 | A goal's number has not moved in two rounds | cuts the next task smaller, or asks what blocks it |
-| A layer is larger than at the last direction review | the next PRs in it only remove lines |
+| A layer exceeds its weekly ceiling | accept only net reductions in that layer until it is back under the ceiling |
 | More than a third of the merges served no goal | names them, and those sessions change over or pause |
 | A merged PR is a special case | creates a task that generalizes it, before new work in that folder |
 | 40 or more PRs are open, without drafts and held ones | everyone lands first and opens nothing new |
@@ -235,6 +265,9 @@ comment on PR #8775 the same day, and into this file if it lasts.
 
 ## Sources
 
+- [Cut plan](https://github.com/loopdive/js2/pull/8775#issuecomment-8288341499),
+  [keep fast paths until replaced](https://github.com/loopdive/js2/pull/8775#issuecomment-8288685859)
+  and [net change on main](https://github.com/loopdive/js2/pull/8775#issuecomment-8300312133).
 - Lines per program, text loops, layouts: analysis of 2027-01-01 on main `1552484f`, 20 programs (11 Octane, 8 Are We
   Fast Yet, Acorn), WasmGC only, built without a training profile.
 - Copied text: jscpd 4 on main `0009f7fe39`,

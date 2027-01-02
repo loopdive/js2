@@ -15,7 +15,11 @@ import { literalKey } from "./native-builtin-function-requests.js";
 import { fillJsonParser, reserveJsonParser } from "./native-json-parse.js";
 import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import { fillSharedCharacters, reserveSharedCharacters } from "./native-shared-characters.js";
-import type { NativeSourceObjectDependencies, NativeSourceObjectFeature } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectDependencies,
+  NativeSourceObjectFeature,
+  NativeSourceObjectOwnHelper,
+} from "./native-source-objects.js";
 import { fillStatefulNumbers, reserveStatefulNumbers } from "./native-stateful-numbers.js";
 import { fillStringCase, reserveStringCase } from "./native-string-case.js";
 
@@ -35,9 +39,10 @@ export function reserveSourceObjectParts(
   realmKey: string,
   features: readonly OrdinaryObjectRuntimeFeature[],
   dependencies: NativeSourceObjectDependencies,
+  reserveOwn: (helper: NativeSourceObjectOwnHelper) => FunctionReservation,
 ) {
   const where = <T>(feature: NativeSourceObjectFeature, reserve: (...input: PartInput) => T): T | undefined =>
-    features.includes(feature) ? reserve(tx, realmKey, dependencies) : undefined;
+    features.includes(feature) ? reserve(tx, realmKey, dependencies, reserveOwn) : undefined;
   const json = where("js.object.json-parse", reserveJsonParser);
   const plain = where("js.object.json-plain-text", reserveJsonPlainWriter);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
@@ -86,4 +91,4 @@ export function reserveSourceObjectParts(
   ];
   return { json, plain, requested: parts.filter((part) => part !== undefined) };
 }
-type PartInput = [PhysicalModuleReservations, string, NativeSourceObjectDependencies];
+type PartInput = Parameters<typeof reserveJsonParser>;

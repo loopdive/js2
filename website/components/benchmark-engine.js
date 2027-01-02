@@ -8,11 +8,12 @@ import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
 
 const CHANGED = "benchmark-engine-changed";
 
-/** Calls `show` with the chosen target and engine, now and after every change of one of them. */
+/** Calls `show` with the chosen target, engine and kind of bars, now and after every change of one of them. */
 export function whenChosen(show) {
-  const { onTargetChange, read } = globalThis.t262ViewState;
-  const showChosen = () => show({ target: read().target, engine: engineIn(location.href) });
-  onTargetChange(showChosen);
+  const { targets, bars } = globalThis.t262ViewState;
+  const showChosen = () => show({ target: targets.read(), engine: engineIn(location.href), bars: bars.read() });
+  targets.onChange(showChosen);
+  bars.onChange(showChosen);
   addEventListener(CHANGED, showChosen);
   showChosen();
 }

@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join, relative } from "node:path";
 
 import { hasPopularEntry, installOnce, installPopular, setupPopular } from "../popular/setup.mjs";
 import * as ts from "typescript";
@@ -125,19 +125,52 @@ function addPublishedFiles(from, to) {
   }
 }
 
-/** Gives the repository the versions that the published package depends on, where the tests' own may have others. */
-function linkDependencies(from, to) {
-  const { dependencies, optionalDependencies, peerDependencies } = JSON.parse(
-    readFileSync(join(from, "package.json"), "utf8"),
-  );
+/** Links a package into a folder of packages. */
+function linkPackage(source, target) {
+  mkdirSync(dirname(target), { recursive: true });
+  symlinkSync(source, target, "dir");
+}
+
+/** The places of the packages that the one at `root` depends on, by name. */
+function dependenciesOf(root) {
+  const manifest = join(root, "package.json");
+  const { dependencies, optionalDependencies, peerDependencies } = JSON.parse(readFileSync(manifest, "utf8"));
+  const places = new Map();
   for (const name of Object.keys({ ...dependencies, ...optionalDependencies, ...peerDependencies })) {
-    const target = join(to, "node_modules", name);
-    const places = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
-    const source = places.map((place) => join(place, name)).find((path) => existsSync(path));
-    if (!source || existsSync(target)) continue;
-    mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target, "dir");
+    const folders = createRequire(manifest).resolve.paths(name) ?? [];
+    const place = folders.map((folder) => join(folder, name)).find((path) => existsSync(path));
+    if (place) places.set(name, realpathSync(place));
   }
+  return places;
+}
+
+/**
+ * Gives the repository the versions that the published package depends on, where the tests' own may have others. They are
+ * copies: where they are installed they find the published package itself. What they need in turn stays where it is.
+ */
+export function copyDependencies(from, base) {
+  const published = realpathSync(from);
+  const own = dependenciesOf(from);
+  for (const [name, source] of own) {
+    const copy = join(base, "node_modules", name);
+    if (existsSync(copy)) continue;
+    cpSync(source, copy, { recursive: true, filter: (path) => basename(path) !== "node_modules" });
+    for (const [needed, place] of dependenciesOf(source))
+      if (place !== published && place !== own.get(needed)) linkPackage(place, join(copy, "node_modules", needed));
+  }
+}
+
+/**
+ * By the package's name the tests' own dependencies mean the repository, where they extend the package, as `ajv-formats`
+ * does for `ajv`. Installed beside the tests of all packages they would find another copy of it.
+ */
+export function linkRepository(name, dependencies, base) {
+  linkPackage(base, join(base, "node_modules", name));
+  const { packages } = JSON.parse(readFileSync(join(dependencies, "package-lock.json"), "utf8"));
+  const helpers = Object.keys(packages).filter((place) => packages[place].peerDependencies?.[name]);
+  // One inside another package comes with that package.
+  for (const place of new Set(helpers.map((helper) => helper.split("/node_modules/")[0])))
+    cpSync(join(dependencies, place), join(base, place), { recursive: true });
 }
 
 /** Larger ones are data that no test reads as a file. */
@@ -242,7 +275,8 @@ export async function setupOwnTests(name, pin) {
 
   const base = join(root, pin.directory ?? "");
   addPublishedFiles(release.root, base);
-  linkDependencies(release.root, base);
+  linkRepository(name, dependencies, base);
+  copyDependencies(release.root, base);
   // The repository's own script that writes test files.
   if (pin.prepare) execFileSync(process.execPath, [pin.prepare], { cwd: root, stdio: "pipe" });
   const frameworks = addFrameworks(root);

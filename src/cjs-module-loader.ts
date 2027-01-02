@@ -18,13 +18,16 @@ import {
   type UnsupportedUse,
   type WrapperNames,
   wrapperNames,
+  isEqualityTest,
   memberName,
+  MODULE_MEMBERS,
 } from "./cjs-wrapper-names.js";
 import {
   isDeleteOperand,
   isJsPropertyDeclarationTarget,
   isStoredInto,
   isStoreTarget,
+  outermostParenthesized,
 } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contracts/cjs-loader-abi.js";
@@ -55,6 +58,8 @@ export interface CommonJsLinks {
   readonly computed?: ReadonlyMap<string, string | undefined>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
+  /** What `module.parent` is: null in the main file, else the module of one that requires this. Undefined: not known. */
+  readonly parent?: "module" | null;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
   /** Called where the file looks for a name that it computes. Undefined for a program without files when it runs. */
@@ -75,6 +80,9 @@ export function freshName(source: ts.SourceFile, base: string): string {
   return name;
 }
 
+/** What an ES module imports of `node:module` to make its own `require`. */
+export const CREATE_REQUIRE = "createRequire";
+
 /**
  * Functions that end the program, by what they stand for: a caught error would let the program go on with an answer
  * Node does not give. No path lowers an `unsupportedCall`, so its function is one that aborts and that a build names
@@ -91,6 +99,7 @@ export class Aborts {
 
   /** The name of the function for `what`. */
   name(what: string): string {
+    if (what === CREATE_REQUIRE) return this.createRequire();
     const name = freshName(this.source, `__cjs_unsupported_${what.replace(/\W+/g, "_")}`);
     const abort = `return ${unsupportedCall(what)};`;
     const lookup = this.links.findsFiles ? RUN_TIME_LOOKUPS.get(what) : undefined;
@@ -100,6 +109,18 @@ export class Aborts {
       lookup === undefined
         ? `function ${name}() {\n  ${abort}\n}\n`
         : lookupFunction(name, lookup, this.links.paths?.filename, abort),
+    );
+    return name;
+  }
+
+  /** It makes a `require` that ends the program when it is called: many a program makes one that it never needs. */
+  private createRequire(): string {
+    const name = freshName(this.source, "__cjs_create_require");
+    const members = `  require.resolve = ${this.name("require.resolve")};\n`;
+    const abort = `return ${unsupportedCall(CREATE_REQUIRE)};`;
+    this.functions.set(
+      name,
+      `function ${name}() {\n  const require = () => { ${abort} };\n${members}  return require;\n}\n`,
     );
     return name;
   }
@@ -269,6 +290,31 @@ export function wrapperEdits(
   return edits;
 }
 
+const isNullish = (node: ts.Node): boolean =>
+  node.kind === ts.SyntaxKind.NullKeyword ||
+  (ts.isIdentifier(node) && node.text === "undefined") ||
+  ts.isVoidExpression(node);
+
+/** Whether `use` asks which module `module.parent` is. The one that {@link parentModule} makes can't answer. */
+function asksWhichParent({ node }: UnsupportedUse): boolean {
+  // `node` is `module`.
+  const parent = outermostParenthesized(node.parent as ts.Expression).parent;
+  if (!ts.isBinaryExpression(parent)) return false;
+  if (parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return true;
+  return isEqualityTest(parent) && !isNullish(parent.left) && !isNullish(parent.right);
+}
+
+/**
+ * `module.parent` where it is a module: with a list for modules that the program makes itself. The graph's are not in it,
+ * and no other member is known.
+ */
+function parentModule(aborts: Aborts): string {
+  const unknown = aborts.call("other members of module.parent than children");
+  const members = [...MODULE_MEMBERS, "exports", "require"].filter((member) => member !== "children");
+  const getters = members.map((member) => `get ${member}() { return ${unknown}; }`);
+  return `{ children: [], ${getters.join(", ")} }`;
+}
+
 /** `require.main === module` answered, its filename where it has one; an abort for its other members. */
 function mainEdits(
   { mainReads, comparesModule }: WrapperNames,
@@ -289,12 +335,18 @@ function mainEdits(
   });
 }
 
-/** The text of a CommonJS entry that stays an ES module, with its reads of `require.main` answered. */
+/** The text of a CommonJS entry that stays an ES module, with its reads of `require.main` and `module.parent` answered. */
 export function withMainAnswered(source: ts.SourceFile, main: MainModule | undefined): string {
-  const names = source.text.includes("require") ? wrapperNames(source) : undefined;
-  if (!names?.mainReads.length) return source.text;
+  const names = /\brequire\b|\bparent\b/.test(source.text) ? wrapperNames(source) : undefined;
+  if (!names) return source.text;
   const aborts = new Aborts(source);
-  const text = applyEdits(source.text, mainEdits(names, main, aborts));
+  const edits = mainEdits(names, main, aborts);
+  for (const { node, isCallee, what } of main ? names.unsupported : []) {
+    const read = node.parent as ts.Expression;
+    if (what === "module.parent" && !isCallee && !isStoreTarget(read)) edits.push(replacement(read, "null"));
+  }
+  if (edits.length === 0) return source.text;
+  const text = applyEdits(source.text, edits);
   return [text, ...aborts.functions.values()].join("\n");
 }
 
@@ -304,17 +356,20 @@ export const strictnessOf = (source: ts.SourceFile): string =>
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
-  const { linked, computed, main, freshModule, paths } = links;
+  const { linked, computed, main, parent, freshModule, paths } = links;
   const names = wrapperNames(source);
   const aborts = new Aborts(source, links);
   const calls = linkRequireCalls(source, names.requires, linked, "require");
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
+  const isAnswered = (use: UnsupportedUse): boolean =>
+    parent !== undefined && use.what === "module.parent" && (parent === null || !asksWhichParent(use));
+  const unsupported = names.unsupported.filter((use) => !isAnswered(use));
   const edits = [
     ...thisEdits,
     ...calls.edits,
-    ...wrapperEdits(names, paths, aborts),
+    ...wrapperEdits({ holdsRequire: names.holdsRequire, unsupported }, paths, aborts),
     ...mainEdits(names, main, aborts),
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
@@ -327,13 +382,16 @@ function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
   );
   const requireText = leavesRequire ? requireFunction("require", names, byName, aborts, closed) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
+  const members = ["exports: {}"];
+  if (names.readsModuleRequire) members.push("require: require");
+  if (names.unsupported.some(isAnswered)) members.push(`parent: ${parent === null ? "null" : parentModule(aborts)}`);
   return {
     prelude: strictnessOf(source) + imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),
     /** The name of the module's own `this`, where it is used. */
     thisName: thisEdits.length > 0 ? thisName : undefined,
     /** The members of the file's `module` object. */
-    module: names.readsModuleRequire ? "{ exports: {}, require: require }" : "{ exports: {} }",
+    module: `{ ${members.join(", ")} }`,
     /** A `var require` of the file is the wrapper's parameter. */
     bindsRequire: names.replaced.has("require") && names.keepsRequire,
   };

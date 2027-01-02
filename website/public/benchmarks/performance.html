@@ -37,7 +37,7 @@
       #application-results td strong {
         color: #87ddc0;
       }
-      #application-results td.problem strong {
+      #application-results td.problem {
         color: #ffae91;
       }
       #application-results small {
@@ -67,6 +67,13 @@
         (red) is the speed after enough runs for V8 to optimize the program. The figures compare each with V8 in the
         same state. A red line inside the blue means that the later runs took longer than the first. The trend is the
         warm speed over time, with the change since its first run.
+      </p>
+      <p class="lead">
+        <strong>Runtime</strong>
+        in the menu turns every bar on this website into times, one step after another: startup loads the program, init
+        runs its top-level code, cold is its first call, and warm is one call after many. The whole bar is the whole
+        time, and the thin bar below it is V8's. Starting Node.js or Wasmtime itself is not counted, and neither is
+        loading a native program.
       </p>
       <p class="lead">
         js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear

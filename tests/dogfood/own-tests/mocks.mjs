@@ -380,7 +380,7 @@ export function loadLine(source, path, name, target) {
 
 /** `source` with `line` before its code, and after the directive that makes the code strict. */
 export function withFirstLine(source, line) {
-  const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(source)?.[0] ?? "";
+  const directive = /^(?:\s|\/\/.*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*(["'])use strict\1;?/.exec(source)?.[0] ?? "";
   // The line follows at once, where an end of line ended the directive.
   const end = /["']$/.test(directive) ? ";" : "";
   return directive + end + line + source.slice(directive.length);

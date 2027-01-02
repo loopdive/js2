@@ -1,6 +1,6 @@
 // The npm report (benchmarks/results/npm-compat.json) as programs of a speed table (benchmark-rows.js): how fast each
 // package runs in every build, how its tests went, and in which order the packages stand.
-import { relative, TARGETS } from "./benchmark-speed-data.js";
+import { relative, speedsFrom, TARGETS } from "./benchmark-speed-data.js";
 
 /** The editions a package can require, oldest first. */
 export const EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
@@ -66,24 +66,18 @@ function warmSpeed(lane) {
   return Number.isFinite(speed) && speed > 0 ? speed : null;
 }
 
-const pair = (compiledUs, nodeUs) =>
-  Number.isFinite(compiledUs) && Number.isFinite(nodeUs) && compiledUs > 0 && nodeUs > 0
-    ? { compiledUs, nodeUs }
-    : null;
+/** Times of a build and of V8 count only together. */
+const pair = (...times) => (times.every((us) => Number.isFinite(us) && us > 0) ? times : []);
 
 /** The speeds of a lane relative to V8, with the times behind them. */
 function speeds(lane) {
   const warm = warmSpeed(lane);
   if (warm === null) return { warm, cold: null, problem: laneProblem(lane) };
-  const coldTimes = lane.coldDiagnostic ? null : pair(lane.coldWasmUs, lane.coldNodeUs);
-  const times = { warm: pair(lane.wasmUs, lane.nodeUs), cold: coldTimes };
-  return {
-    warm,
-    cold: coldTimes && relative(coldTimes.nodeUs, coldTimes.compiledUs),
-    first: coldTimes && relative(times.warm?.nodeUs, coldTimes.compiledUs),
-    baselineCold: coldTimes && relative(times.warm?.nodeUs, coldTimes.nodeUs),
-    times,
-  };
+  const [wasmCold, nodeCold] = lane.coldDiagnostic ? [] : pair(lane.coldWasmUs, lane.coldNodeUs);
+  const [wasmWarm, nodeWarm] = pair(lane.wasmUs, lane.nodeUs);
+  const own = { cold: wasmCold, warm: wasmWarm, steps: lane.coldWasmSteps };
+  const node = { cold: nodeCold, warm: nodeWarm, steps: lane.coldNodeSteps };
+  return { ...speedsFrom(own, node), warm };
 }
 
 /**
@@ -151,7 +145,7 @@ const SUITES = {
 /** What the tests of a package are. A few sample inputs are not its own test suite, and never called so. */
 export const suiteOf = ({ tests }) => SUITES[tests?.kind] ?? "sample operations";
 
-const sampled = ({ tests }) => suiteOf({ tests }).startsWith("sample");
+export const ownTests = ({ tests }) => !suiteOf({ tests }).startsWith("sample");
 /** Tests that fail in Node too are left out of the score, files without a result are not. */
 const allPass = ({ tests }) => hasScore(tests) && tests.passed === tests.total && !tests.filesWithoutResult;
 
@@ -217,19 +211,50 @@ const ORDERS = { popular: byPopularity, warm: fastest("warm"), cold: fastest("co
 /** The programs in one of the orders, as the groups of the page. */
 export const ordered = (order, programs) => ORDERS[order](programs).filter((group) => group.programs.length > 0);
 
+/** A result that packages can be listed by. Without a score, a package neither passed its tests nor failed them. */
+const result = (label, fits) => ({ label, fits });
+const tested =
+  (own, passed) =>
+  ({ tests }) =>
+    hasScore(tests) && ownTests({ tests }) === own && allPass({ tests }) === passed;
+
+/** The results of the packages that run, by the choice that they belong to. A package is listed by its main tests. */
+export const RESULTS = {
+  compile: {
+    yes: result("Yes", (pkg) => entryProblem(pkg) === null),
+    no: result("No", (pkg) => entryProblem(pkg) !== null),
+  },
+  tests: {
+    "own-pass": result("Own tests pass", tested(true, true)),
+    "own-fail": result("Own tests fail", tested(true, false)),
+    "node-same": result("Samples match Node", tested(false, true)),
+    "node-differs": result("Samples differ", tested(false, false)),
+    none: result("No result", ({ tests }) => !hasScore(tests)),
+  },
+};
+
+/** The programs with the chosen results. `chosen` tells the result of a choice, or "all". */
+export function withResults(programs, chosen) {
+  const wanted = Object.entries(RESULTS)
+    .filter(([choice]) => chosen(choice) !== "all")
+    .map(([choice, results]) => results[chosen(choice)].fits);
+  return wanted.length > 0 ? programs.filter(({ pkg }) => [runs, ...wanted].every((fits) => fits(pkg))) : programs;
+}
+
 const share = (packages, fits) => ({ count: packages.filter(fits).length, of: packages.length });
 
 /** How many packages compile, and how their tests went. */
 export function totals(programs) {
   const packages = programs.map(({ pkg }) => pkg).filter(runs);
-  const own = packages.filter((pkg) => !sampled(pkg));
+  const samples = packages.filter((pkg) => !ownTests(pkg));
+  const { compile, tests } = RESULTS;
   return [
+    { ...share(packages, compile.yes.fits), label: `packages compile to valid WebAssembly (${WASMGC})` },
     {
-      ...share(packages, (pkg) => entryProblem(pkg) === null),
-      label: `packages compile to valid WebAssembly (${WASMGC})`,
+      ...share(packages.filter(ownTests), tests["own-pass"].fits),
+      label: `pass all of their own tests that we run on ${WASMGC}`,
     },
-    { ...share(own, allPass), label: `pass all of their own tests that we run on ${WASMGC}` },
-    { ...share(packages.filter(sampled), allPass), label: `match Node on every sample input on ${WASMGC}` },
+    { ...share(samples, tests["node-same"].fits), label: `match Node on every sample input on ${WASMGC}` },
   ].filter(({ of }) => of > 0);
 }
 

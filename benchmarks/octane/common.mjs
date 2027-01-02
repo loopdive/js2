@@ -10,13 +10,15 @@ import { MANIFEST } from "./fetch.mjs";
 /** Marker the orchestrator scans for; everything else on stdout is ignored. */
 export const ROW_MARKER = "__OCTANE_ROW__ ";
 
-/** Timed samples per row (after one validated warm-up call). */
+/** Timed samples per row at most (after one validated warm-up call). */
 export const SAMPLES = 5;
+/** No sample starts after this time, so a program whose run takes half a minute gets fewer. */
+const SAMPLING_MS = 60_000;
 /** Node calibration target: one `octane_run(reps)` call must take at least this long. */
 export const CALIBRATE_TARGET_MS = 50;
 const MAX_REPS = 1 << 14;
 
-/** @returns {{ bench: string, lane: string, reps: number | null, tamper: boolean, wasm?: string }} */
+/** @returns {{ bench: string, lane: string, reps: number | null, tamper: boolean, wasm?: string, samples?: number }} */
 export function parseWorkerArgs(argv = process.argv.slice(2)) {
   const get = (name) => {
     const i = argv.indexOf(`--${name}`);
@@ -29,6 +31,7 @@ export function parseWorkerArgs(argv = process.argv.slice(2)) {
     reps: reps && reps !== "auto" ? Number(reps) : null,
     tamper: argv.includes("--tamper"),
     wasm: get("wasm"),
+    samples: Number(get("samples") ?? SAMPLES),
   };
 }
 
@@ -104,7 +107,7 @@ export function calibrateReps(run, minReps, now) {
 }
 
 /**
- * One validated warm-up call, then SAMPLES timed calls of `run(reps)`.
+ * One validated warm-up call, then up to SAMPLES timed calls of `run(reps)`.
  * `count` is the number of benchmark iterations one call performs (reps × the
  * suite's benchmark count), returned by `octane_run` itself.
  */
@@ -112,7 +115,8 @@ export function measureRun(run, reps, now) {
   const count = Number(run(reps));
   if (!(count > 0)) throw new Error(`octane_run(${reps}) returned ${count}, expected a positive iteration count`);
   const samples = [];
-  for (let i = 0; i < SAMPLES; i++) {
+  const started = now();
+  while (samples.length < SAMPLES && now() - started < SAMPLING_MS) {
     const t0 = now();
     run(reps);
     samples.push(now() - t0);

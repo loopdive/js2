@@ -5,10 +5,11 @@
  * reads only its bindings. Both take the argument as `externref` in param 0; the bindings' `flatString` turns it
  * into a flat native string (ToString first, for a non-string argument).
  */
-import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { DecimalScale } from "./decimal-scale-bodies.js";
 import { buildDecimalMantissa } from "./string-number-bodies.js";
+import { equals, f64Const, i32Const, ifEmpty, increment, localGet, localSet } from "./emit-idioms.js";
 import { nativeStringBoundsInstrs } from "./string-layouts.js";
 import { skipLeadingWhitespace } from "./string-whitespace.js";
 import {
@@ -17,11 +18,10 @@ import {
   C_DOT,
   C_ZERO,
   C_NINE,
-  C_UC_X,
   C_LC_X,
   emitInfinityCheck,
   emitExponent,
-  emitDigitValue,
+  emitRadixInteger,
 } from "./string-number-grammar.js";
 
 export interface ParseNumberBindings {
@@ -215,14 +215,18 @@ export function buildParseFloatDefinition(
  * `parseInt(string, radix)`: `(externref, f64) -> f64`; the radix is NaN when omitted. Trim whitespace, optional
  * sign, optional `0x` prefix (radix 16 or auto), digit loop in radix 2..36, NaN if no digits.
  */
-export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNumberDefinition {
+export function buildParseIntDefinition(
+  bindings: ParseNumberBindings & {
+    /** `NativeDecimalReservations.functions.fromSpan`. */ readonly decimalFromSpan: FuncHandle;
+  },
+): ParseNumberDefinition {
   const strTypeIdx = bindings.nativeStrTypeIdx;
   const strDataTypeIdx = bindings.nativeStrDataTypeIdx;
   const i32: ValType = { kind: "i32" };
   const f64: ValType = { kind: "f64" };
   // params: 0 s:externref, 1 radixF:f64
   // locals: 2 flat 3 data 4 len 5 i 6 c 7 sign:f64 8 radix:i32
-  //         9 value:f64 10 sawDigit:i32 11 dig:i32 12 arg:anyref (#6969)
+  //         9 value:f64 10 start:i32 11 dig:i32 12 arg:anyref (#6969) 13 mant:i64 14 scale:f64
   const L_FLAT = 2;
   const L_DATA = 3;
   const L_LEN = 4;
@@ -231,9 +235,11 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
   const L_SIGN = 7;
   const L_RADIX = 8;
   const L_VALUE = 9;
-  const L_SAW = 10;
+  const L_START = 10;
   const L_DIG = 11;
   const L_ANY = 12;
+  const L_MANT = 13;
+  const L_SCALE = 14;
 
   const getC: NeutralInstr[] = [
     { op: "local.get", index: L_DATA },
@@ -248,10 +254,6 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
     ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_I, L_LEN),
     { op: "f64.const", value: 1 },
     { op: "local.set", index: L_SIGN },
-    { op: "f64.const", value: 0 },
-    { op: "local.set", index: L_VALUE },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: L_SAW },
     // radix = (radixF != radixF) ? 0 : trunc(radixF)
     { op: "local.get", index: 1 },
     { op: "local.get", index: 1 },
@@ -327,39 +329,22 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        { op: "local.get", index: L_DATA },
-        { op: "local.get", index: L_I },
+        localGet(L_DATA),
+        localGet(L_I),
         { op: "sequence.get_unsigned", type: strDataTypeIdx },
-        { op: "i32.const", value: C_ZERO },
+        i32Const(C_ZERO),
         { op: "i32.eq" },
-        { op: "local.get", index: L_DATA },
-        { op: "local.get", index: L_I },
-        { op: "i32.const", value: 1 },
+        localGet(L_DATA),
+        localGet(L_I),
+        i32Const(1),
         { op: "i32.add" },
         { op: "sequence.get_unsigned", type: strDataTypeIdx },
-        { op: "i32.const", value: C_LC_X },
-        { op: "i32.eq" },
-        { op: "local.get", index: L_DATA },
-        { op: "local.get", index: L_I },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "sequence.get_unsigned", type: strDataTypeIdx },
-        { op: "i32.const", value: C_UC_X },
-        { op: "i32.eq" },
-        { op: "i32.or" }, // [i+1]=='x'||'X'
+        i32Const(0x20),
+        { op: "i32.or" },
+        i32Const(C_LC_X),
+        { op: "i32.eq" }, // [i+1]=='x'||'X'
         { op: "i32.and" }, // [i]=='0' && ...
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "i32.const", value: 16 },
-            { op: "local.set", index: L_RADIX },
-            { op: "local.get", index: L_I },
-            { op: "i32.const", value: 2 },
-            { op: "i32.add" },
-            { op: "local.set", index: L_I },
-          ],
-        },
+        ifEmpty<NeutralInstr>([i32Const(16), localSet(L_RADIX), ...increment(L_I, 2)]),
       ],
     },
 
@@ -388,62 +373,31 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
       then: [{ op: "f64.const", value: NaN }, { op: "return" }],
     },
 
-    // digit loop
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: L_I },
-            { op: "local.get", index: L_LEN },
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...getC,
-            // dig = digitValue(c)
-            ...emitDigitValue(L_C, L_DIG),
-            // if dig < 0 || dig >= radix break
-            { op: "local.get", index: L_DIG },
-            { op: "i32.const", value: 0 },
-            { op: "i32.lt_s" },
-            { op: "local.get", index: L_DIG },
-            { op: "local.get", index: L_RADIX },
-            { op: "i32.ge_s" },
-            { op: "i32.or" },
-            { op: "br_if", depth: 1 },
-            // value = value*radix + dig
-            { op: "local.get", index: L_VALUE },
-            { op: "local.get", index: L_RADIX },
-            { op: "f64.convert_i32_s" },
-            { op: "f64.mul" },
-            { op: "local.get", index: L_DIG },
-            { op: "f64.convert_i32_s" },
-            { op: "f64.add" },
-            { op: "local.set", index: L_VALUE },
-            { op: "i32.const", value: 1 },
-            { op: "local.set", index: L_SAW },
-            { op: "local.get", index: L_I },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: L_I },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-
-    // if !sawDigit return NaN
-    { op: "local.get", index: L_SAW },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "f64.const", value: NaN }, { op: "return" }],
-    },
-    { op: "local.get", index: L_SIGN },
-    { op: "local.get", index: L_VALUE },
+    ...emitRadixInteger(
+      { data: L_DATA, i: L_I, end: L_LEN, c: L_C, dig: L_DIG, start: L_START, mant: L_MANT, scale: L_SCALE },
+      localGet(L_RADIX),
+      strDataTypeIdx,
+    ),
+    localSet(L_VALUE),
+    localGet(L_I),
+    localGet(L_START),
+    { op: "i32.eq" },
+    ifEmpty<NeutralInstr>([f64Const(NaN), { op: "return" }]),
+    // (#11095) A decimal that the mantissa could not hold is rounded from its text, as every other decimal is.
+    ...equals(L_RADIX, 10),
+    localGet(L_SCALE),
+    f64Const(1),
+    { op: "f64.ne" },
+    { op: "i32.and" },
+    ifEmpty<NeutralInstr>([
+      localGet(L_DATA),
+      localGet(L_START),
+      localGet(L_I),
+      { op: "call", funcIdx: bindings.decimalFromSpan },
+      localSet(L_VALUE),
+    ]),
+    localGet(L_SIGN),
+    localGet(L_VALUE),
     { op: "f64.mul" },
     { op: "return" },
   ];
@@ -458,9 +412,11 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
       { name: "sign", type: f64 },
       { name: "radix", type: i32 },
       { name: "value", type: f64 },
-      { name: "sawDigit", type: i32 },
+      { name: "start", type: i32 },
       { name: "dig", type: i32 },
       { name: "arg", type: { kind: "anyref" } },
+      { name: "mant", type: { kind: "i64" } },
+      { name: "scale", type: f64 },
     ],
     body,
   };

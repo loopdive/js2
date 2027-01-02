@@ -3,7 +3,8 @@
 //
 // The tested npm packages in the form of the benchmark page: a package per row, and a line for each build
 // with its first run and its speed after many relative to V8. A package opens to show the results behind the figures. The
-// visitor chooses the order (`?sort=warm|cold`) and the latest ECMAScript edition that a package may need.
+// visitor chooses the order (`?sort=warm|cold`), the results to list (`?compile=no`, `?tests=own-fail`) and the latest
+// ECMAScript edition that a package may need.
 // The view "summary" is for the homepage: the totals, and the most popular packages that are tested with their own tests.
 import { element } from "./benchmark-bar.js";
 import { whenChosen } from "./benchmark-engine.js";
@@ -17,9 +18,11 @@ import {
   loadReport,
   measuredSummary,
   ordered,
-  suiteOf,
+  ownTests,
+  RESULTS,
   totals,
   withinEdition,
+  withResults,
 } from "./npm-compat-data.js";
 import { packageDetails, testResults } from "./npm-compat-details.js";
 
@@ -36,21 +39,45 @@ const STYLE = `
   ${CHOICE_STYLE}
 `;
 
-const SORTS = { popular: "Popularity", warm: "Warm speed", cold: "Cold speed" };
+const resultLabels = (results) => ({
+  all: "All",
+  ...Object.fromEntries(Object.entries(results).map(([value, { label }]) => [value, label])),
+});
+
+/** What the visitor chooses with buttons, by its name in the address. The first value of each is the default. */
+const CHOICES = {
+  sort: { name: "Sort by", labels: { popular: "Popularity", warm: "Warm speed", cold: "Cold speed" } },
+  compile: { name: "Compiles", labels: resultLabels(RESULTS.compile) },
+  tests: { name: "Tests", labels: resultLabels(RESULTS.tests) },
+};
 
 const NOTES = { tests: "own tests passed, unless noted", speed: "first call in a new process, and after many" };
 
-function sortIn(href) {
-  const sort = new URL(href).searchParams.get("sort");
-  return Object.hasOwn(SORTS, sort) ? sort : "popular";
+function choiceIn(choice) {
+  const { labels } = CHOICES[choice];
+  const value = new URL(location.href).searchParams.get(choice);
+  return Object.hasOwn(labels, value ?? "") ? value : Object.keys(labels)[0];
 }
 
-function withSort(href, sort) {
-  const url = new URL(href);
-  if (sort === "popular") url.searchParams.delete("sort");
-  else url.searchParams.set("sort", sort);
-  return url.href;
+/** Keeps a choice in the address, where the default is left out. */
+function keep(choice, value) {
+  const url = new URL(location.href);
+  if (value === Object.keys(CHOICES[choice].labels)[0]) url.searchParams.delete(choice);
+  else url.searchParams.set(choice, value);
+  history.replaceState(history.state, "", url.href);
 }
+
+/** The buttons of every choice. */
+const choices = (changed) =>
+  Object.entries(CHOICES).map(([choice, { name, labels }]) => {
+    const buttons = choiceButtons({ name, labels }, (value) => {
+      keep(choice, value);
+      buttons.show(value);
+      changed();
+    });
+    buttons.show(choiceIn(choice));
+    return buttons.group;
+  });
 
 const rowOf = (program) => ({
   ...program,
@@ -123,8 +150,11 @@ class NpmCompatChart extends HTMLElement {
       if (measured) measured.textContent = measuredSummary(report);
       const view = sources.view === "summary" ? this._summary(programs) : this._page(programs);
       content.replaceChildren(...view.parts);
-      whenChosen(({ target }) =>
-        view.show(programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) }))),
+      whenChosen(({ target, bars }) =>
+        view.show(
+          programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) })),
+          bars,
+        ),
       );
     } catch (error) {
       content.replaceChildren(element("p", "message", `The results failed to load: ${error.message}`));
@@ -135,28 +165,25 @@ class NpmCompatChart extends HTMLElement {
   _page(programs) {
     const filter = { limit: EDITIONS.length, withUnknown: true };
     const results = element("div", "results");
+    let bars;
     const show = () => {
-      const shown = withinEdition(programs, filter.limit, filter.withUnknown);
-      const groups = ordered(sortIn(location.href), shown);
+      const counted = withinEdition(programs, filter.limit, filter.withUnknown);
+      const shown = withResults(counted, choiceIn);
+      const groups = ordered(choiceIn("sort"), shown);
       const tables = groups.map(({ title, programs: group }) =>
         speedTable(
           { title: title && `${title} (${group.length})`, programs: group.map(rowOf) },
-          { columns: ["speed", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
+          { bars, columns: ["speed", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
         ),
       );
-      const nothing = element("p", "message", "No tested package runs with this edition.");
-      results.replaceChildren(totalsList(shown), ...(tables.length > 0 ? [...tables, npmSetup(shown)] : [nothing]));
+      const nothing = element("p", "message", "No tested package fits this choice.");
+      results.replaceChildren(totalsList(counted), ...(tables.length > 0 ? [...tables, npmSetup(shown)] : [nothing]));
     };
-    const sort = choiceButtons({ name: "Sort by", labels: SORTS }, (value) => {
-      history.replaceState(history.state, "", withSort(location.href, value));
-      sort.show(value);
-      show();
-    });
-    sort.show(sortIn(location.href));
     return {
-      parts: [element("div", "controls", sort.group, editionFilter(filter, show)), results],
-      show(chosen) {
+      parts: [element("div", "controls", ...choices(show), editionFilter(filter, show)), results],
+      show(chosen, chosenBars) {
         programs = chosen;
+        bars = chosenBars;
         show();
       },
     };
@@ -164,12 +191,12 @@ class NpmCompatChart extends HTMLElement {
 
   _summary() {
     const results = element("div");
-    return { parts: [results], show: (programs) => results.replaceChildren(...this._popular(programs)) };
+    return { parts: [results], show: (...shown) => results.replaceChildren(...this._popular(...shown)) };
   }
 
-  _popular(programs) {
+  _popular(programs, bars) {
     const popular = ordered("popular", programs)[0]?.programs ?? [];
-    const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && !suiteOf(pkg).startsWith("sample"));
+    const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && ownTests(pkg));
     const shown = own.slice(0, Number(this.getAttribute("limit")));
     const rows = shown.map(({ name, pkg, lanes }) => ({
       name,
@@ -177,7 +204,7 @@ class NpmCompatChart extends HTMLElement {
     }));
     return [
       totalsList(programs),
-      speedTable({ programs: rows }, { columns: ["speed"], notes: NOTES }),
+      speedTable({ programs: rows }, { bars, columns: ["speed"], notes: NOTES }),
       npmSetup(shown),
     ];
   }

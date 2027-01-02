@@ -2,6 +2,7 @@
 
 import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../wasm/model/instructions.js";
+import type { IrElementMemory } from "./call-effects.js";
 import type { IrFnctorShape } from "./fnctor-shapes.js";
 import type { IrFuncRef } from "./value-references.js";
 import { type TagId, tagRefinementEquals } from "./tag-refinement.js";
@@ -489,6 +490,12 @@ export function asVal(t: IrType): ValType | null {
 
 /** Whether a local of `type` holds a number that arithmetic takes as it is. */
 export const isNumberVal = ({ kind }: ValType): boolean => kind === "i32" || kind === "i64" || kind === "f64";
+
+const NUMBER_ELEMENTS: ReadonlySet<string | undefined> = new Set(["i8", "i16", "i32", "i64", "f32", "f64", "v128"]);
+
+/** The memory of an array's elements of this type. */
+export const elementMemory = (type: IrType): IrElementMemory =>
+  NUMBER_ELEMENTS.has(asVal(type)?.kind) ? "vector numbers" : "vector references";
 
 const dynamicTypes = new Map<TagId | undefined, IrType>();
 

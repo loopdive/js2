@@ -50,8 +50,8 @@ describe("#10276 supports-color terminal", () => {
     for (const lane of ["standalone-static", "standalone-dynamic"]) {
       const driver = buildNpmCompatPerfDriver(spec, "./index.js", lane);
       const [setup, loop] = driver.split("for (let index");
+      expect(setup.indexOf("process.env[")).toBeLessThan(setup.indexOf("createSupportsColor({"));
       expect(setup).toContain('process.env["GITHUB_ACTIONS"] = "true"');
-      expect(loop).toContain("createSupportsColor");
       expect(loop).not.toContain("process.env");
       expect(buildNpmCompatPerfDriver(other, "./index.js", lane)).not.toContain("node:process");
     }

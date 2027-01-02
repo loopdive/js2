@@ -7,10 +7,12 @@
 import { readFileSync, statSync } from "node:fs";
 
 import { buildNativeBenchmark, runNativeBenchmark } from "../../src/benchmarks/native-program.ts";
-import { describeThrown, emitReady, emitRow, octaneScore, parseWorkerArgs, runFigures, SAMPLES } from "./common.mjs";
+import { describeThrown, emitReady, emitRow, octaneScore, parseWorkerArgs, runFigures } from "./common.mjs";
 import { MANIFEST } from "./fetch.mjs";
 
-const { bench, lane, reps, wasm } = parseWorkerArgs();
+/** Below the limit of run.mjs, which would end this worker and leave the program running. */
+const RUN_TIMEOUT_MS = 570_000;
+const { bench, lane, reps, samples, wasm } = parseWorkerArgs();
 const row = { bench, lane, engine: "native program" };
 const program = wasm.replace(/\.wasm$/, "");
 
@@ -32,7 +34,7 @@ Object.assign(row, {
 emitReady(row);
 
 try {
-  const { result, samplesUs } = runNativeBenchmark(program, { argument: reps, samples: SAMPLES });
+  const { result, samplesUs } = runNativeBenchmark(program, { argument: reps, samples, timeoutMs: RUN_TIMEOUT_MS });
   const figures = runFigures(
     reps,
     Number(result),

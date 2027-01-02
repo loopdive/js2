@@ -119,26 +119,9 @@
         gap: 1rem;
         align-content: start;
       }
-      .summary-visuals:has(.several) {
-        grid-template-columns: minmax(0, 1fr);
-        justify-items: center;
-      }
-      .summary-visuals:has(.several) .summary-donut-panel {
-        width: 100%;
-        justify-items: center;
-      }
-      .summary-visuals:has(.several) #donut-chart {
-        width: 100%;
-      }
-      .summary-visuals:has(.several) .summary-history-panel {
-        width: min(100%, 720px);
-      }
       .summary-donut-panel t262-donut {
         width: 100%;
         justify-self: stretch;
-        /* Orbit annotations can overhang the donut host near the 440px
-           breakpoint; keep the lowest label clear of the filter buttons. */
-        margin-bottom: 1rem;
       }
       .summary-history-panel {
         display: grid;
@@ -647,7 +630,7 @@
     <!-- Plain script (not a module) so the inline page script can call
          window.t262ViewState synchronously. -->
     <script src="../components/t262-view-state.js"></script>
-    <script src="../components/t262-target-donuts.js"></script>
+    <script src="../components/t262-target-donut.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
     <script>
       const CATEGORY_EDITIONS_JSON = "results/test262-category-editions.json";
@@ -664,7 +647,7 @@
       const overviewLink = document.getElementById("conformance-overview-link");
       const linkOverview = () => (overviewLink.href = t262ViewState.linkTo(`${BASE_PATH || ""}/#goals`));
       linkOverview();
-      t262ViewState.onTargetChange(() => location.reload());
+      t262ViewState.targets.onChange(() => location.reload());
 
       function assetPath(path) {
         if (!BASE_PATH) return `/${path}`;
@@ -978,7 +961,7 @@
         const summaryVisuals = el("div", { className: "summary-visuals" });
         const donutPanel = el("div", { className: "summary-visual-panel summary-donut-panel" });
         const donutHost = el("div", { id: "donut-chart" });
-        const donuts = window.t262TargetDonuts(donutHost, "results/");
+        const donut = window.t262TargetDonut(donutHost, "results/");
         const controlsHost = el("div", { className: "filter-toggles", style: { marginTop: "1rem" } });
         // Strict mode toggle — checked by default, persisted in localStorage
         const strictToggle = el("label", { className: "filter-toggle", "data-report-toggle": "strict" });
@@ -1087,7 +1070,7 @@
         function renderSummaryCard() {
           const scope = scoreState.editionScope;
           const { editions, captionMain } = editionDetail?.scopeMap?.get(scope) ?? {};
-          donuts.show({
+          donut.show({
             all: scope === "overall+proposal",
             editions,
             // At overall scope the slider names the latest published edition, which reads as a filter.
@@ -1254,7 +1237,7 @@
         container.appendChild(editionSection);
         // What stands above it has its height once the measurements are drawn.
         if (location.hash === "#details")
-          donuts.loaded.then(() => setTimeout(() => detailSwitch.scrollIntoView(), 300));
+          donut.loaded.then(() => setTimeout(() => detailSwitch.scrollIntoView(), 300));
 
         // --- Skipped tests (skip reasons) ---
         // The report counts them for the whole official scope, not by edition.

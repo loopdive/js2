@@ -1,10 +1,12 @@
 // The rows of a speed table, on the benchmark page and on the npm page: a program per row, its first run and its
-// speed after many in one bar, the trend beside it. A program with a source, a trend or details opens to show them.
+// speed after many in one bar or as runtimes (benchmark-chart.js), the trend beside it. A program with a source, a trend or details opens to show them.
 //
 // A program is { name, note, href, source, details, tests, lanes }. `lanes` are the ways to run it (benchmark-programs.js);
 // `details()` and `tests` are nodes: what an open program shows first, and what stands in the column with its tests. A lane
 // can have `tests` of its own instead.
-import { BAR_STYLE, element, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
+import { element } from "./benchmark-bar.js";
+import { CHART_STYLE, chartOf } from "./benchmark-chart.js";
+import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 import { SETUP_STYLE } from "./benchmark-setup.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
 
@@ -33,13 +35,13 @@ const costColumn = (title, name) => ({
 });
 
 const COLUMNS = {
-  speed: { title: "Speed", kind: "speed", cell: (lane, range) => element("td", "speed", speedBar(lane, range)) },
+  speed: { kind: "speed", cell: (lane, bar) => element("td", "speed", bar(lane)) },
   compile: costColumn("Compile", "compile"),
   size: costColumn("Size", "size"),
   trend: { title: "Trend", kind: "trend", better: "higher", cell: trendCell },
 };
 
-/** `better` says whether the higher or the lower figure of a column is the better one. The scale of the bars says its own. */
+/** `better` says whether the higher or the lower figure of a column is the better one. The heading of the bars says its own. */
 function heading({ title, kind, better }, note, ...more) {
   const notes = [note, better && `${better} is better`].filter(Boolean).join(" · ");
   const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", notes), ...more);
@@ -100,21 +102,22 @@ function testsCells(program, lane) {
   return [cell];
 }
 
-function laneCells(lane, columns, range) {
-  if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane, range));
-  const problem = element("td", "problem", lane.problem);
+function laneCells(lane, columns, bar) {
+  if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane, bar));
+  const problem = element("td", "problem", problemNote(lane));
   problem.colSpan = columns.length;
   return [problem];
 }
 
-function programBody(program, columns, { showTests, range }) {
+function programBody(program, columns, { showTests, chart }) {
+  const bar = chart.barsOf(program.lanes);
   const rows = program.lanes.map((lane) =>
     element(
       "tr",
       "",
       ...(showTests ? testsCells(program, lane) : []),
       element("td", "build", lane.build),
-      ...laneCells(lane, columns, range),
+      ...laneCells(lane, columns, bar),
     ),
   );
   rows[0].prepend(nameCell(program));
@@ -134,21 +137,24 @@ export function tableStyles() {
   const layout = element("link");
   layout.rel = "stylesheet";
   layout.href = new URL("./benchmark-table.css", import.meta.url).href;
-  return [element("style", "", BAR_STYLE + SETUP_STYLE), layout];
+  return [element("style", "", CHART_STYLE + SETUP_STYLE + PROBLEM_STYLE), layout];
 }
 
 /**
  * The table of `programs`. `notes` says in a few words what a column measures, and with `notes.tests` there is a column for
- * the tests. `states` names what blue and red stand for where that is not cold and warm.
+ * the tests. `bars` says what the bars show, and `states` what blue and red stand for where that is not cold and warm.
  */
-export function speedTable({ title = "", programs }, { columns, notes = {}, states }) {
-  const range = speedRange(
+export function speedTable({ title = "", programs }, { columns, notes = {}, states, bars = "speed" }) {
+  const chart = chartOf(
+    bars,
     programs.flatMap(({ lanes }) => lanes),
     { states },
   );
-  const shown = { showTests: notes.tests !== undefined, range };
+  const shown = { showTests: notes.tests !== undefined, chart };
   const headings = columns.map((name) =>
-    heading(COLUMNS[name], notes[name] ?? "", ...(name === "speed" ? [speedScale(range)] : [])),
+    name === "speed"
+      ? heading({ ...COLUMNS.speed, title: chart.title }, notes.speed, chart.heading())
+      : heading(COLUMNS[name], notes[name]),
   );
   headings.unshift(element("th", "head build"));
   if (shown.showTests) headings.unshift(heading({ title: "Tests", kind: "tests" }, notes.tests));

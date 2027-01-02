@@ -20,8 +20,8 @@ it("keeps an outlined miss out of the caller in every native layout", async () =
       (if (i32.ne (call $hot (i32.const 2)) (i32.const 7)) (then unreachable))
       (if (i32.ne (call $hot (i32.const 0)) (i32.const 7)) (then unreachable))))`);
   const module = translateModule(wasm, { names: ["_start"] });
-  const commands = programFiles(module, "incremental");
-  const split = Object.values(splitProgram(module));
+  const commands = programFiles(module, "incremental").files;
+  const split = Object.values(splitProgram(module).files);
   const caller = split.find((unit) => /^define hidden .*@fn_hot\./m.test(unit));
   expect(commands["entry.ll"]).toMatch(/^define available_externally hidden .*@fn_hot\./m);
   for (const unit of [commands["entry.ll"], caller])

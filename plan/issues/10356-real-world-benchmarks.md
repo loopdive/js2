@@ -24,6 +24,6 @@ Use one driver per application in Node and both standalone JS2 backends. Compare
 
 ## Results
 
-The 28 December 2026 verification snapshot at `website/public/benchmarks/results/applications.json` covers all seven workloads. Acorn, Hono, both JSON cases and 128 React renders agreed with Node on both targets. Both builds of Zod and the combined API threw at module initialization. The website retains those four failures. No speed claims are based on this run.
+The 28 December 2026 verification snapshot at `benchmarks/results/applications.json` covers all seven workloads. Acorn, Hono, both JSON cases and 128 React renders agreed with Node on both targets. Both builds of Zod and the combined API threw at module initialization. The website retains those four failures. No speed claims are based on this run.
 
 Reproduction commands and measurement boundaries are in `benchmarks/applications/README.md`. The manual workflow retains the report even if a program fails.

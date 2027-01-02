@@ -8,7 +8,7 @@ import { PERFORMANCE_CLASSES } from "../shared/contracts/performance-names.js";
 import { WEB_STREAM_CLASSES } from "../shared/contracts/web-stream-names.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
-const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+export const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 /** Modules that need the command process even without an explicit process import. */
 export const COMMAND_PROCESS_USERS = ["child_process", "cluster", "domain", "test"] as const;
 /** Deprecated names of the parts of others, which older packages still load (#10768). */
@@ -108,8 +108,6 @@ export function shippedModule(
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
-
-export const isFileModule = (specifier: string): boolean => FILE_MODULES.has(specifier.replace(/^node:/, ""));
 
 export const importsVm = (specifier: string): boolean => specifier === "vm" || specifier === "node:vm";
 

@@ -72,15 +72,15 @@ describe("the target of the whole website (#11021)", () => {
   it("is remembered for the other pages, and their address names it", () => {
     const view = page("?keep=yes", { hash: "#part" });
     let changes = 0;
-    view.state.onTargetChange(() => changes++);
-    view.state.chooseTarget("linear");
-    view.state.chooseTarget("linear");
+    view.state.targets.onChange(() => changes++);
+    view.state.targets.choose("linear");
+    view.state.targets.choose("linear");
     assert.equal(changes, 1);
     assert.equal(new URL(view.href()).search + new URL(view.href()).hash, "?keep=yes&target=linear#part");
     const next = page("", { stored: view.storage.get("js2-target") });
     assert.deepEqual(shown(next), ["linear"]);
     assert.equal(new URL(next.href()).search, "?target=linear");
-    next.state.chooseTarget("all");
+    next.state.targets.choose("all");
     assert.equal(new URL(next.href()).search, "");
   });
 

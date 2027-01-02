@@ -58,7 +58,9 @@ describe("code from eval on the benchmark page", () => {
         "\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7c\x02\x12\x01\x03env\x0a__date_now\0\0\x07\x07\x01\x03run\0\0";
       const file = join(folder, "clock.wasm");
       writeFileSync(file, Buffer.from(text, "latin1"));
-      expect(await measureColdFiles([{ kind: "wasm", file }], { entry: "run" }, 1)).toEqual([expect.any(Number)]);
+      expect(await measureColdFiles([{ kind: "wasm", file }], { entry: "run" }, 1)).toMatchObject([
+        { us: expect.any(Number) },
+      ]);
     } finally {
       rmSync(folder, { recursive: true });
     }
