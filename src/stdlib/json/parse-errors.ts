@@ -12,9 +12,11 @@ import {
   type LibrarySignature,
   type TextTable,
 } from "../library-function.js";
-import { code, TEXT_COPY, TEXT_DIGITS, TEXT_GET, TEXT_NEW, TEXT_OF, TEXT_SET } from "../text.js";
+import { code, TEXT_COPY, TEXT_GET, TEXT_NEW, TEXT_NUMBER, TEXT_OF, TEXT_SET } from "../text.js";
 
 const IN_JSON = " in JSON";
+/** V8 takes these for values that a program turned into a text by mistake, and names no token of them. */
+const NO_TOKEN_OF = ["NaN", "Infinity", "undefined", "[object Object]"] as const;
 /** What the function below writes. A fault is the number of its text. */
 const PIECES = [
   "Unexpected end of JSON input",
@@ -43,11 +45,7 @@ const PIECES = [
   '"',
   '"...',
   " is not valid JSON",
-  // V8 takes these for values that a program turned into a text by mistake, and names no token of them.
-  "NaN",
-  "Infinity",
-  "undefined",
-  "[object Object]",
+  ...NO_TOKEN_OF,
   "true",
   "false",
   "null",
@@ -66,6 +64,10 @@ const PIECE_UNITS: TextTable = {
   result: INT32,
   units: UNITS,
 };
+
+/** Whether the unit `name` is a digit. */
+const isDigit = (name: string): string => `(${name} >= ${code("0")} && ${name} <= ${code("9")})`;
+const startsNumber = (name: string): string => `(${name} === ${code("-")} || ${isDigit(name)})`;
 
 const helper = (
   signature: Omit<LibrarySignature, "params"> & { readonly params: string },
@@ -115,7 +117,7 @@ export function Json_skipDigits(state: unknown, data: unknown, start: number, en
   let at = start | 0;
   while (true) {
     const unit = Json_unit(data, at, end) | 0;
-    if (unit < ${code("0")} || unit > ${code("9")}) {
+    if (!${isDigit("unit")}) {
       if (at === start) Text_set(state, 0, missing);
       return at;
     }
@@ -149,7 +151,7 @@ export function Json_skipString(state: unknown, data: unknown, start: number, en
           at = (at + 1) | 0;
           const digit = Json_unit(data, at, end) | 0;
           const letter = digit | 32;
-          if ((digit < ${code("0")} || digit > ${code("9")}) && (letter < ${code("a")} || letter > ${code("f")})) {
+          if (!${isDigit("digit")} && (letter < ${code("a")} || letter > ${code("f")})) {
             Text_set(state, 0, ${fault("Bad Unicode escape")});
             return at;
           }
@@ -177,7 +179,7 @@ export function Json_skipNumber(state: unknown, data: unknown, start: number, en
   if (Json_unit(data, at, end) === ${code("0")}) {
     at = (at + 1) | 0;
     const next = Json_unit(data, at, end) | 0;
-    if (next >= ${code("0")} && next <= ${code("9")}) Text_set(state, 0, ${piece("Unexpected token '")});
+    if ${isDigit("next")} Text_set(state, 0, ${piece("Unexpected token '")});
   } else at = Json_skipDigits(state, data, at, end, ${fault("No number after minus sign")}) | 0;
   if (Text_get(state, 0) === 0 && Json_unit(data, at, end) === ${code(".")})
     at = Json_skipDigits(state, data, at + 1, end, ${fault("Unterminated fractional number")}) | 0;
@@ -239,7 +241,7 @@ export function Json_skipName(state: unknown, data: unknown, start: number, end:
 
 /**
  * Where the first fault of a text is. It leaves which one in the first unit of `state`; behind that are the brackets
- * that are open there. A closing bracket is two units above its opening one.
+ * that are open there; outside of all the first unit answers 0. A closing bracket is two units above its opening one.
  */
 const FIND_FAULT = helper(
   { name: "Json_findFault", params: "ttii", result: INT32 },
@@ -250,31 +252,31 @@ export function Json_findFault(state: unknown, data: unknown, start: number, end
   let at = Json_skipSpace(data, start, end) | 0;
   while (true) {
     const first = Json_unit(data, at, end) | 0;
-    let isInside = false;
+    let needsValue = false;
     if (first === ${code("{")} || first === ${code("[")}) {
       at = Json_skipSpace(data, at + 1, end) | 0;
       if (Json_unit(data, at, end) === first + 2) at = (at + 1) | 0;
       else {
-        isInside = true;
+        needsValue = true;
         depth = (depth + 1) | 0;
         Text_set(state, depth, first);
         if (first === ${code("{")})
           at = Json_skipName(state, data, at, end, ${fault("Expected property name or '}'")}) | 0;
       }
     } else if (first === ${code('"')}) at = Json_skipString(state, data, at, end) | 0;
-    else if (first === ${code("-")} || (first >= ${code("0")} && first <= ${code("9")}))
+    else if ${startsNumber("first")}
       at = Json_skipNumber(state, data, at, end) | 0;
     else at = Json_skipWord(state, data, at, end) | 0;
-    while (!isInside && Text_get(state, 0) === 0) {
+    while (!needsValue && Text_get(state, 0) === 0) {
       at = Json_skipSpace(data, at, end) | 0;
       const next = Json_unit(data, at, end) | 0;
-      const open = depth > 0 ? Text_get(state, depth) | 0 : 0;
+      const open = Text_get(state, depth) | 0;
       if (open === 0) Text_set(state, 0, ${piece("Unexpected non-whitespace character after JSON")});
       else if (next === open + 2) {
         depth = (depth - 1) | 0;
         at = (at + 1) | 0;
       } else if (next === ${code(",")}) {
-        isInside = true;
+        needsValue = true;
         at = (at + 1) | 0;
         if (open === ${code("{")})
           at = Json_skipName(state, data, at, end, ${fault("Expected double-quoted property name")}) | 0;
@@ -311,16 +313,37 @@ export function Json_put(text: unknown, start: number, from: number): number {
 /** Stores a piece and the digits of `value` behind it. */
 const PUT_NUMBER = helper(
   { name: "Json_putNumber", params: "tiii", result: INT32 },
-  [PUT, TEXT_DIGITS],
+  [PUT, TEXT_NUMBER],
   `
 export function Json_putNumber(text: unknown, start: number, from: number, value: number): number {
-  let count = 1;
-  let rest = (value / 10) | 0;
-  while (rest > 0) {
-    count = (count + 1) | 0;
-    rest = (rest / 10) | 0;
+  return Text_number(text, Json_put(text, start, from), value);
+}
+`,
+);
+
+/** Stores where `at` is: the units before it, and its line and column. */
+const PUT_POSITION = helper(
+  { name: "Json_putPosition", params: "titii", result: INT32 },
+  [PUT, PUT_NUMBER, TEXT_GET],
+  `
+export function Json_putPosition(text: unknown, offset: number, data: unknown, start: number, at: number): number {
+  let line = 1;
+  let lineStart = start | 0;
+  let i = start | 0;
+  while (i < at) {
+    const passed = Text_get(data, i) | 0;
+    i = (i + 1) | 0;
+    if (passed === 10 || passed === 13) {
+      // A carriage return and the line feed behind it are one end of a line.
+      if (passed === 13 && i < at && Text_get(data, i) === 10) i = (i + 1) | 0;
+      line = (line + 1) | 0;
+      lineStart = i;
+    }
   }
-  return Text_digits(text, Json_put(text, start, from), value, count);
+  let length = Json_putNumber(text, offset, ${piece(" at position ")}, at - start) | 0;
+  length = Json_putNumber(text, length, ${piece(" (line ")}, line) | 0;
+  length = Json_putNumber(text, length, ${piece(" column ")}, at - lineStart + 1) | 0;
+  return Json_put(text, length, ${piece(")")});
 }
 `,
 );
@@ -355,7 +378,7 @@ export function Json_tokenText(data: unknown, start: number, end: number, at: nu
   const to = isLong && end - at > 10 ? (at + 10) | 0 : end | 0;
   let length = 0;
   if (
-${["NaN", "Infinity", "undefined", "[object Object]"].map((text) => `    Json_isPiece(data, start, end, ${piece(text as Piece)}) === 0`).join(" &&\n")}
+${NO_TOKEN_OF.map((text) => `    Json_isPiece(data, start, end, ${piece(text)}) === 0`).join(" &&\n")}
   ) {
     length = Json_put(text, 0, ${piece("Unexpected token '")}) | 0;
     Text_set(text, length, Text_get(data, at));
@@ -372,7 +395,7 @@ ${["NaN", "Infinity", "undefined", "[object Object]"].map((text) => `    Json_is
 /** The message of the SyntaxError about the units of `data` from `start` to `end`. */
 export const JSON_ERROR_TEXT = helper(
   { name: "Json_errorText", params: "tii", result: TEXT },
-  [FIND_FAULT, PUT, PUT_NUMBER, TEXT_GET, TEXT_NEW, TEXT_OF, TOKEN_TEXT, UNIT],
+  [FIND_FAULT, PUT, PUT_POSITION, TEXT_GET, TEXT_NEW, TEXT_OF, TOKEN_TEXT, UNIT],
   `
 export function Json_errorText(data: unknown, start: number, end: number) {
   const state = Text_new(end - start + 2);
@@ -382,29 +405,13 @@ export function Json_errorText(data: unknown, start: number, end: number) {
   if (fault === ${piece("Unexpected token '")}) {
     if (unit < 0) fault = ${piece("Unexpected end of JSON input")};
     else if (unit === ${code('"')}) fault = ${fault("Unexpected string")};
-    else if (unit === ${code("-")} || (unit >= ${code("0")} && unit <= ${code("9")})) fault = ${fault("Unexpected number")};
+    else if ${startsNumber("unit")} fault = ${fault("Unexpected number")};
     else return Json_tokenText(data, start, end, at);
   }
   const text = Text_new(120);
   let length = Json_put(text, 0, fault) | 0;
   if (fault !== ${piece("Unexpected end of JSON input")}) {
-    let line = 1;
-    let lineStart = start | 0;
-    let i = start | 0;
-    while (i < at) {
-      const passed = Text_get(data, i) | 0;
-      i = (i + 1) | 0;
-      if (passed === 10 || passed === 13) {
-        // A carriage return and the line feed behind it are one end of a line.
-        if (passed === 13 && i < at && Text_get(data, i) === 10) i = (i + 1) | 0;
-        line = (line + 1) | 0;
-        lineStart = i;
-      }
-    }
-    length = Json_putNumber(text, length, ${piece(" at position ")}, at - start) | 0;
-    length = Json_putNumber(text, length, ${piece(" (line ")}, line) | 0;
-    length = Json_putNumber(text, length, ${piece(" column ")}, at - lineStart + 1) | 0;
-    length = Json_put(text, length, ${piece(")")}) | 0;
+    length = Json_putPosition(text, length, data, start, at) | 0;
   }
   return Text_of(length, 0, text);
 }

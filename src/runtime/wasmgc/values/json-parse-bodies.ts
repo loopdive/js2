@@ -182,17 +182,13 @@ function valueCursor(b: JsonParseBindings) {
   // was too permissive and silently accepted both. These reusable NeutralInstr[]
   // blocks throw a standalone `SyntaxError` to match.
   //
-  // integerStartGuard: cursor is at the first integer digit (after the optional
-  // '-'). The JSON grammar requires `int = "0" / (digit1-9 *DIGIT)`, so:
-  //   (1) EOF here is invalid (a lone "-") → SyntaxError. This ALSO keeps the
-  //       guard bounds-safe — `loadC` below reads `data[V_POS]`, which would
-  //       trap out-of-bounds for a lone "-" where V_POS has reached V_END.
-  //   (2) a non-digit here is invalid → SyntaxError.
-  //   (3) a leading '0' (48) followed by another digit ("01") is invalid.
-  // Leaves V_C clobbered (the integer loop re-loads it); touches no other state.
-  const integerStartGuard: NeutralInstr[] = [
-    // (1) EOF → SyntaxError. (2) first integer char must be a digit.
-    ...nextUnit,
+  // digitRequiredGuard: at least one DIGIT is required at the cursor, else
+  // SyntaxError. Used after the '.' (`frac = "." 1*DIGIT` — rejects "1.",
+  // "1.e5") and after the exponent 'e'/'E' + optional sign (`exp = e [sign]
+  // 1*DIGIT` — rejects "1e", "1e+"). EOF here is also invalid. Leaves V_C
+  // clobbered (the following digit loop re-loads it).
+  const digitRequiredGuard: NeutralInstr[] = [
+    ...nextUnit, // V_C = data[V_POS]
     { op: "local.get", index: V_C },
     { op: "i32.const", value: 48 },
     { op: "i32.lt_s" },
@@ -201,8 +197,14 @@ function valueCursor(b: JsonParseBindings) {
     { op: "i32.gt_s" },
     { op: "i32.or" }, // not a digit
     ifEmpty(refuse),
-    // (3) leading zero followed by another digit → SyntaxError. V_C still holds
-    //     data[V_POS] from the loadC above.
+  ];
+
+  // integerStartGuard: cursor is at the first integer digit (after the optional
+  // '-'). The JSON grammar requires `int = "0" / (digit1-9 *DIGIT)`, so a leading
+  // '0' (48) followed by another digit ("01") is invalid.
+  // Leaves V_C clobbered (the integer loop re-loads it); touches no other state.
+  const integerStartGuard: NeutralInstr[] = [
+    ...digitRequiredGuard,
     { op: "local.get", index: V_C },
     { op: "i32.const", value: 48 },
     { op: "i32.eq" }, // data[V_POS] == '0'
@@ -232,23 +234,6 @@ function valueCursor(b: JsonParseBindings) {
         ifEmpty(refuse),
       ],
     },
-  ];
-
-  // digitRequiredGuard: at least one DIGIT is required at the cursor, else
-  // SyntaxError. Used after the '.' (`frac = "." 1*DIGIT` — rejects "1.",
-  // "1.e5") and after the exponent 'e'/'E' + optional sign (`exp = e [sign]
-  // 1*DIGIT` — rejects "1e", "1e+"). EOF here is also invalid. Leaves V_C
-  // clobbered (the following digit loop re-loads it).
-  const digitRequiredGuard: NeutralInstr[] = [
-    ...nextUnit, // V_C = data[V_POS]
-    { op: "local.get", index: V_C },
-    { op: "i32.const", value: 48 },
-    { op: "i32.lt_s" },
-    { op: "local.get", index: V_C },
-    { op: "i32.const", value: 57 },
-    { op: "i32.gt_s" },
-    { op: "i32.or" }, // not a digit
-    ifEmpty(refuse),
   ];
 
   // number parser (cursor at '-'/digit) → f64 in V_NUM; advances V_POS.
@@ -312,7 +297,7 @@ function numberExponent(b: JsonParseBindings, cursor: ReturnType<typeof valueCur
                     {
                       op: "if",
                       blockType: { kind: "empty" },
-                      then: [...ADVANCE],
+                      then: ADVANCE,
                     },
                   ],
                 },

@@ -132,7 +132,7 @@ export function jsonStringBody(b: JsonParseBindings): NeutralInstr[] {
             {
               op: "if",
               blockType: { kind: "empty" },
-              then: [...increment(S_SCAN)],
+              then: increment(S_SCAN),
             },
             ...increment(S_SCAN),
             { op: "br", depth: 0 },

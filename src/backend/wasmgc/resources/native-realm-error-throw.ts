@@ -10,9 +10,10 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { nativeBuiltinFunctionOperands, NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 
 /**
- * A thrown error of the constructor `name` whose message is a realm literal, or the text that instructions leave. Where the realm holds the Error family it
- * holds that constructor with the family that throws it (`native-realm-requirements.ts`). Elsewhere no code of the
- * program reads a thrown value, but its host does (#9181): the runtime's record says the name.
+ * A thrown error of the constructor `name` whose message is a realm literal, or the text that instructions leave. Where
+ * the realm holds the Error family it holds that constructor with the family that throws it
+ * (`native-realm-requirements.ts`). Elsewhere no code of the program reads a thrown value, but its host does (#9181):
+ * the runtime's record says the name.
  */
 export const realmErrorThrow =
   (name: NativeErrorConstructor) =>
