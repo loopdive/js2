@@ -15,7 +15,7 @@ export const NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u;
 const PACKAGE = /[\\/]node_modules[\\/]/;
 /** esbuild takes it for a file in the folder of the test. */
 const ENTRY = "own-tests-entry.ts";
-export const SETTINGS = {
+const SETTINGS = {
   bundle: true,
   write: false,
   format: "esm",
@@ -59,19 +59,34 @@ export async function moduleGraph(root, directory, specifiers, settings = {}) {
     const found = entry[1].imports.find((part) => part.kind === kind && (part.original ?? part.path) === specifier);
     return found && !(found.external && !isBuiltin(found.path)) ? keyOf(found) : undefined;
   };
+  graph.delete(join(directory, ENTRY));
   return { graph, commonJs, keyOf: named };
 }
 
-/** The modules that a new instance has: those that reach a mock and, if `isFresh`, all files of the project. */
-export function modulesToCopy(graph, subjects, mocks, isFresh) {
+/**
+ * The modules that a new instance has: the subjects, those that reach a mock or one of these and, if `isFresh`, all
+ * files of the project. Without `inPackages` the packages keep what they import.
+ */
+export function modulesToCopy(graph, subjects, mocks, { isFresh, inPackages = true }) {
   const copied = new Set(isFresh ? [...graph.keys()].filter((file) => !PACKAGE.test(file)) : []);
-  for (let size = -1; size !== copied.size; ) {
-    size = copied.size;
-    for (const [file, imports] of graph) if (imports.some((key) => mocks.has(key) || copied.has(key))) copied.add(file);
-  }
   for (const subject of subjects) copied.add(subject);
   for (const mock of mocks.keys()) if (!PACKAGE.test(mock) && !isBuiltin(mock)) copied.add(mock);
+  for (let size = -1; size !== copied.size; ) {
+    size = copied.size;
+    for (const [file, imports] of graph) {
+      if (!inPackages && PACKAGE.test(file)) continue;
+      if (imports.some((key) => mocks.has(key) || copied.has(key))) copied.add(file);
+    }
+  }
   return copied;
+}
+
+/** The files that stand for each of `mocked`: a package can have one for `import` and another for `require`. */
+export function mocksOf(keyOf, mocked) {
+  const pairs = mocked.flatMap(({ name, key }) =>
+    ["dynamic-import", "require-call"].map((by) => [keyOf(name, by), key]),
+  );
+  return new Map(pairs.filter(([file]) => file !== undefined));
 }
 
 export async function exportNames(root, key) {
@@ -106,7 +121,7 @@ const merged = (real) => (!isMocked ? real : Object(mock) === mock && typeof moc
 }
 
 /** Turns a module into one that exports `instance`: each call runs what the module runs and answers its default export. */
-function asFunction(source, moreImports, mocked) {
+function asFunction(source, mocked) {
   const file = ts.createSourceFile("instance.js", source, ts.ScriptTarget.ESNext, false, ts.ScriptKind.JS);
   const [imports, body] = [[], []];
   let answer;
@@ -116,7 +131,7 @@ function asFunction(source, moreImports, mocked) {
     else if (ts.isExportDeclaration(statement)) answer = statement.exportClause.elements[0].propertyName.text;
     else body.push(text);
   }
-  return `${moreImports.join("")}${imports.join("")}
+  return `${imports.join("")}
 const __known = ${JSON.stringify(mocked.map(({ key }) => String(key)))};
 export function instance(__mocks) {
 for (const key of Object.keys(__mocks)) if (!__known.includes(key)) throw new Error("the test setup did not see the mock of " + key);
@@ -126,16 +141,29 @@ return ${answer};
 `;
 }
 
+/** A module as it is in its own place, also when it is written into another one. */
+export function readModule(path) {
+  const places = { url: pathToFileURL(path).href, dirname: dirname(path), filename: path };
+  return readFileSync(path, "utf8").replace(/\bimport\.meta\.(url|dirname|filename)\b/g, (_, name) =>
+    JSON.stringify(places[name]),
+  );
+}
+
 /**
  * Places each module of an instance: its mock, which has the source `sourceOf(key)`, its own copy, or the module that the
  * whole program shares.
  */
-export function instancePlugin({ mocks, copied, commonJs, required, pathOf, sourceOf }) {
+function instancePlugin({ mocks, copied, commonJs, required, pathOf, sourceOf }) {
   const placeReal = (key, isRequired) => {
     if (copied.has(key)) return { path: key };
     return isRequired ? { path: key, namespace: "required" } : { external: true, path: pathOf(key) };
   };
-  const place = (key, isRequired) => (mocks.has(key) ? { path: key, namespace: "mock" } : placeReal(key, isRequired));
+  // esbuild takes a file of this name for CommonJS, whatever the real one is.
+  const placeMock = (key, isRequired) =>
+    isRequired
+      ? { path: `${key}.cjs`, namespace: "required-mock", pluginData: key }
+      : { path: key, namespace: "mock", pluginData: key };
+  const place = (key, isRequired) => (mocks.has(key) ? placeMock(key, isRequired) : placeReal(key, isRequired));
   return {
     name: "mocks",
     setup(builder) {
@@ -148,10 +176,10 @@ export function instancePlugin({ mocks, copied, commonJs, required, pathOf, sour
         const found = await builder.resolve(path, { importer, resolveDir, kind, pluginData: "resolved" });
         return found.errors.length > 0 ? found : place(found.path, kind === "require-call");
       });
-      builder.onLoad({ filter: /./, namespace: "mock" }, async ({ path }) => ({
-        contents: await sourceOf(path),
-        loader: "js",
-      }));
+      for (const namespace of ["mock", "required-mock"])
+        builder.onLoad({ filter: /./, namespace }, async ({ pluginData: key }) => ({
+          contents: await sourceOf(key, namespace === "required-mock"),
+        }));
       builder.onLoad({ filter: /./, namespace: "required" }, ({ path }) => {
         if (!required.includes(path)) required.push(path);
         const value = `__required${required.indexOf(path)}`;
@@ -161,11 +189,25 @@ export function instancePlugin({ mocks, copied, commonJs, required, pathOf, sour
         };
       });
       builder.onLoad({ filter: /\.[cm]?[jt]s$/ }, ({ path }) => ({
-        contents: readFileSync(path, "utf8").replaceAll("import.meta.url", JSON.stringify(pathToFileURL(path).href)),
+        contents: readModule(path),
         loader: /\.[cm]?ts$/.test(path) ? "ts" : "js",
       }));
     },
   };
+}
+
+/** One module with its own copies: `entry` and `plugins` are esbuild's, the rest is as `instancePlugin` takes it. */
+export async function buildCopies(root, { entry, plugins = [], pathOf, ...places }) {
+  // `require` of a module that is not copied: the module imports it, and hands it on.
+  const required = [];
+  const { outputFiles } = await build({
+    ...SETTINGS,
+    absWorkingDir: root,
+    ...entry,
+    plugins: [...plugins, instancePlugin({ ...places, pathOf, required })],
+  });
+  const imports = required.map((key, index) => `import * as __required${index} from ${JSON.stringify(pathOf(key))};\n`);
+  return imports.join("") + outputFiles[0].text;
 }
 
 /**
@@ -179,39 +221,28 @@ export async function instanceSource(root, { directory, output, subjects, kind, 
     ...subjects,
     ...mocked.map(({ name }) => name),
   ]);
-  // A package can have one file for `import` and another for `require`: the mock stands for both.
-  const mocks = new Map(
-    mocked.flatMap(({ name, key }) => ["dynamic-import", "require-call"].map((by) => [keyOf(name, by), key])),
-  );
-  mocks.delete(undefined);
+  const mocks = mocksOf(keyOf, mocked);
   const subjectKeys = subjects.map((name) => keyOf(name, kind));
-  const copied = modulesToCopy(graph, subjectKeys, mocks, isFresh);
-  const pathOf = pathFrom(output);
-  const sourceOf = (key) => mockSource(root, key, mocks.get(key), commonJs.has(key));
-  // `require` of a module that is not copied: the module imports it, and hands it on.
-  const required = [];
   const load = kind === "require-call" ? "require" : "import";
   const loaders = subjects.map(JSON.stringify).map((name) => `${name}: () => ${load}(${name})`);
-  const { outputFiles } = await build({
-    ...SETTINGS,
-    absWorkingDir: root,
-    stdin: {
-      contents: `export default { ${loaders.join(", ")} };`,
-      loader: "ts",
-      resolveDir: directory,
-      sourcefile: ENTRY,
-    },
-    plugins: [instancePlugin({ mocks, copied, commonJs, required, pathOf, sourceOf })],
+  const contents = `export default { ${loaders.join(", ")} };`;
+  const source = await buildCopies(root, {
+    entry: { stdin: { contents, loader: "ts", resolveDir: directory, sourcefile: ENTRY } },
+    mocks,
+    copied: modulesToCopy(graph, subjectKeys, mocks, { isFresh }),
+    commonJs,
+    pathOf: pathFrom(output),
+    sourceOf: (key) => mockSource(root, key, mocks.get(key), commonJs.has(key)),
   });
-  const imports = required.map((key, index) => `import * as __required${index} from ${JSON.stringify(pathOf(key))};\n`);
-  return asFunction(outputFiles[0].text, imports, mocked);
+  return asFunction(source, mocked);
 }
 
-/** The part of a text from `start` to `end`, with new text in the place of some of its nodes. */
+/** The part of a text from `start` to `end`, with new text in the place of some of its nodes, the outer ones first. */
 export function withEdits(source, edits, start, end) {
   const inside = edits.filter(({ at }) => at.getStart() >= start && at.getEnd() <= end);
   let [text, from] = ["", start];
   for (const { at, text: inserted } of inside.sort((a, b) => a.at.getStart() - b.at.getStart())) {
+    if (at.getStart() < from) continue;
     text += source.slice(from, at.getStart()) + inserted;
     from = at.getEnd();
   }
@@ -294,7 +325,7 @@ function findInstances(source, path) {
 
 /**
  * Writes the instances that a test file needs beside the frameworks, and lets the file use them. A call for a module
- * that can't be made stays as it is, and fails.
+ * that can't be made fails.
  */
 export async function addMockedModules(root, file) {
   const path = join(root, file);
@@ -308,7 +339,10 @@ export async function addMockedModules(root, file) {
   for (const [index, instance] of findInstances(source, path).entries()) {
     const output = join(directory, `${file.replaceAll("/", "__")}-${index}.js`);
     const made = await instanceSource(root, { ...instance, directory: dirname(path), output }).catch(() => undefined);
-    if (made === undefined) continue;
+    if (made === undefined) {
+      edits.push(...instance.edits.map(({ at, textWith }) => ({ at, text: textWith("undefined") })));
+      continue;
+    }
     writeFileSync(output, made);
     const name = JSON.stringify(pathFrom(path)(output));
     imports += isModule ? `import * as __mocked${index} from ${name};` : `const __mocked${index} = require(${name});`;

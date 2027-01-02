@@ -111,7 +111,7 @@ const remember = (mock) => {
   return mock;
 };
 const unavailable = (name) => () => {
-  throw new Error(`${name}: this setup does not replace modules`);
+  throw new Error(`${name}: this setup only replaces modules by mock(name, factory) at the top of a file`);
 };
 
 /** The modules of each test file since its last reset. `mocks.mjs` writes the arguments of the functions that use it. */
@@ -132,7 +132,9 @@ export const vi = {
   doMock: unavailable("doMock"),
   unmock: unavailable("unmock"),
   importActual: unavailable("importActual"),
-  resetModules(modules) {
+  resetModules(...given) {
+    const [modules] = given;
+    if (given.length > 0 && !modules) throw new Error("resetModules: this setup cannot load the modules anew");
     if (modules) registries.set(modules, modules.instance({}));
     return vi;
   },

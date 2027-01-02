@@ -240,6 +240,7 @@ function __upstreamNot(actual, positive, names) {
   for (const name of names)
     negative[name] = function(...expected) {
       if (name.startsWith("toThrow") && typeof actual !== "function") __upstreamFail("not." + name + ": not callable");
+      if (__upstreamInlineMismatch && name.endsWith("InlineSnapshot")) __upstreamFail("not." + name + ": not allowed");
       let isMet = true;
       try { positive[name](...expected); } catch { isMet = false; }
       if (isMet) __upstreamFail("assertion " + __upstreamAssertion + " unexpectedly met: not." + name);
@@ -291,7 +292,7 @@ function __upstreamExpect(actual) {
       if (!matched) __upstreamFail("snapshot mismatch at assertion " + n);
     },
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
-    toThrowErrorMatchingInlineSnapshot(...args) { const n = ++__upstreamAssertion; if (__upstreamInlineMismatch) { const error = typeof actual === "function" ? __upstreamThrown(actual) : actual; if (error === null) __upstreamFail("assertion " + n + " expected an error"); return __upstreamInline(error, args, true); } const [expected] = args; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toThrowErrorMatchingInlineSnapshot(...args) { const n = ++__upstreamAssertion; if (__upstreamInlineMismatch) { const error = typeof actual === "function" ? __upstreamThrown(actual) : null; if (error === null) __upstreamFail("assertion " + n + " expected an error"); return __upstreamInline(error, args, true); } const [expected] = args; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
     toBeTypeOf(expected) { const n = ++__upstreamAssertion; if (typeof actual !== expected) __upstreamFail("assertion " + n + " toBeTypeOf: " + typeof actual + " != " + expected); },
     toSatisfy(expected) { const n = ++__upstreamAssertion; if (!expected(actual)) __upstreamFail("assertion " + n + " expected another value than " + __upstreamValue(actual)); },
     toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },

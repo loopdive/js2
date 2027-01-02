@@ -56,10 +56,10 @@ function withoutIndentation(snapshot) {
   return texts.join("\n").trim();
 }
 
-/** What is wrong with the value, if anything. A test without a snapshot gets one at its first run, and passes. */
+/** What is wrong with the value, if anything. A missing snapshot is an error, as in the frameworks' runs for CI. */
 export function inlineMismatch(value, args) {
-  const snapshot = args.find((argument) => typeof argument === "string");
-  if (snapshot === undefined) return undefined;
+  const [snapshot] = args;
+  if (typeof snapshot !== "string") return "inline snapshot: this setup needs one, and has no property matchers";
   const actual = prettyFormat(value).replaceAll("\r\n", "\n").trim();
   const expected = withoutIndentation(snapshot);
   return actual === expected ? undefined : "inline snapshot: " + mismatch(actual, expected);

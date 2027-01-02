@@ -29,6 +29,7 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
+  for (const file of files) writeFileSync(join(root, ".own-tests", announcementOf(file)), "");
   for (const file of files) await addOwnModules(root, file, framework);
   const name = `program-${framework.replace(":", "-")}`;
   const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
@@ -246,42 +247,63 @@ describe("the npm packages' own tests", () => {
         CommonJS: "",
         unseen: expect.stringContaining("not a function"),
         computed: expect.stringContaining("did not see the mock of path"),
-        missing: expect.stringContaining("not a function"),
+        missing: expect.stringContaining("instance"),
       },
       { resets: "" },
     ]);
   });
 
   it("replaces modules before a test file's imports (#11051)", async () => {
-    writeFileSync(join(root, "dependency.mjs"), 'export const name = "real"; export default () => "real default";');
-    writeFileSync(
-      join(root, "dependent.mjs"),
-      'import { sep } from "node:path"; import make, { name } from "./dependency.mjs"; export const all = () => `${name} ${make()} ${sep}`;',
-    );
-    writeFileSync(
-      join(root, "helper.mjs"),
-      'jest.mock("./dependency.mjs", () => ({ name: "from a helper", default: () => "" }));',
-    );
-    const check = 'import { all } from "./dependent.mjs"; import * as path from "node:path";';
+    mkdirSync(join(root, "nested"), { recursive: true });
+    const files = {
+      "dependency.mjs":
+        'import { level } from "./config.mjs"; export const name = `real ${level}`; export const spare = 1; export default () => "default";',
+      "config.mjs":
+        "export let level = 1; export const raise = () => level++; export const flag = globalThis.ownTestsFlag; export default undefined;",
+      "dependent.mjs":
+        'import { sep } from "node:path"; import make, { name, spare } from "./dependency.mjs"; export const all = () => `${name} ${make()} ${sep}`; export const unused = () => spare;',
+      "nested/helper.mjs":
+        'export const place = import.meta.dirname; jest.mock("../dependency.mjs", () => ({ __esModule: true, name: "from a helper", default: () => "" }));',
+      "between.mjs": 'export * from "./nested/helper.mjs";',
+      "whole.mjs": 'import run from "./config.mjs"; export const ran = () => run();',
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+    const check = 'import { all, unused } from "./dependent.mjs"; import * as path from "node:path";';
     const vitest = await outcomes(
       "vitest",
-      `import { expect, it, vi } from "vitest"; ${check} import made from "./dependency.mjs";
-       const { mark } = vi.hoisted(() => ({ mark: vi.fn(() => "mocked") }));
-       vi.mock("./dependency.mjs", async (importOriginal) => ({ ...(await importOriginal()), default: mark }));
+      `import { expect, it, vi } from "vitest"; ${check} import made from "./dependency.mjs"; import { level, raise, flag } from "./config.mjs";
+       const { mark, state } = vi.hoisted(() => { globalThis.ownTestsFlag = "set"; return { mark: vi.fn(() => "mocked"), state: { level: 5 } }; });
+       const later = vi.fn(() => "later");
+       vi.mock("./dependency.mjs", async (importOriginal) => ({ name: (await importOriginal()).name, default: mark }));
+       vi.mock("./config.mjs", () => ({ get level() { return state.level; }, raise: () => later(), flag: globalThis.ownTestsFlag }));
        vi.mock("path", async () => ({ ...(await vi.importActual("path")), sep: "|" }));
        it("is replaced", () => {
-         expect(all()).toBe("real mocked |"); expect(path.sep).toBe("|");
+         expect(all()).toBe("real 5 mocked |"); expect(path.sep).toBe("|");
          expect(made).toBe(mark); expect(mark).toHaveBeenCalledTimes(1);
-       });`,
-      `import { expect, it } from "vitest"; ${check} it("is its own", () => expect(all()).toBe("real real default /"));`,
+       });
+       it("is live", () => { state.level = 6; expect(level).toBe(6); expect(raise()).toBe("later"); expect(flag).toBe("set"); });
+       it("has no other exports", () => expect(unused).toThrow("has no export spare"));`,
+      `import { expect, it } from "vitest"; ${check} import { level, raise } from "./config.mjs";
+       it("is its own", () => { expect(all()).toBe("real 1 default /"); raise(); expect(level).toBe(2); });`,
+      `import { expect, it, vi } from "vitest"; import { flag } from "./config.mjs"; vi.hoisted(() => { globalThis.ownTestsFlag = "early"; });
+       it("runs first", () => expect(flag).toBe("early"));`,
     );
     const jest = await outcomes(
       "jest",
-      `import "./helper.mjs"; ${check}
+      `import { place } from "./between.mjs"; import { ran } from "./whole.mjs"; ${check}
        jest.mock("path", () => ({ ...jest.requireActual("path"), sep: "|" }));
-       it("is replaced", () => { expect(all()).toBe("from a helper  |"); expect(path.sep).toBe("|"); });`,
+       jest.mock("./config.mjs", () => () => "a function");
+       it("is replaced", () => {
+         expect(all()).toBe("from a helper  |"); expect(path.sep).toBe("|"); expect(ran()).toBe("a function");
+         expect(place.endsWith("nested")).toBe(true);
+       });`,
     );
-    expect([...vitest, ...jest]).toEqual([{ "is replaced": "" }, { "is its own": "" }, { "is replaced": "" }]);
+    expect([...vitest, ...jest]).toEqual([
+      { "is replaced": "", "is live": "", "has no other exports": "" },
+      { "is its own": "" },
+      { "runs first": "" },
+      { "is replaced": "" },
+    ]);
   });
 
   it("compares inline snapshots as Vitest and Jest write them (#11051)", async () => {
@@ -310,10 +332,19 @@ describe("the npm packages' own tests", () => {
       it("object", () => expect(value).toMatchInlineSnapshot(${snapshot}));
       it("text", () => expect("a").toMatchInlineSnapshot('"a"'));
       it("error", () => expect(() => { throw new TypeError("no"); }).toThrowErrorMatchingInlineSnapshot('${error}'));
-      it("other", () => expect([1]).toMatchInlineSnapshot("[]"));`;
+      it("other", () => expect([1]).toMatchInlineSnapshot("[]"));
+      it("none", () => expect(1).toMatchInlineSnapshot());
+      it("not", () => expect(1).not.toMatchInlineSnapshot("2"));`;
     const [vitest] = await outcomes("vitest", `import { expect, it } from "vitest"; ${tests("[TypeError: no]")}`);
     const [jest] = await outcomes("jest", `import { expect, it } from "@jest/globals"; ${tests('"no"')}`);
-    const expected = { object: "", text: "", error: "", other: expect.stringContaining("inline snapshot") };
+    const expected = {
+      object: "",
+      text: "",
+      error: "",
+      other: expect.stringContaining("inline snapshot"),
+      none: expect.stringContaining("needs one"),
+      not: expect.stringContaining("not allowed"),
+    };
     expect([vitest, jest]).toEqual([expected, expected]);
   });
 
