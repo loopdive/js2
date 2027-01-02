@@ -41,7 +41,8 @@ function sharedFields(
     let type: FieldType | undefined = field.type;
     for (const { layout } of others) {
       const own = layout.fields.find(({ name }) => name === field.name);
-      type = own && joined(type, own.type);
+      // (#10886) A store in the slot has one meaning.
+      type = own?.isReadOnly === field.isReadOnly ? joined(type, own.type) : undefined;
       if (!type) break;
     }
     if (type) shared.set(field.name, { ...field, type });
