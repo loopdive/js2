@@ -140,6 +140,19 @@ function linkDependencies(from, to) {
   }
 }
 
+/**
+ * By the package's name the tests' own dependencies mean the repository, where they extend the package, as `ajv-formats`
+ * does for `ajv`. Installed beside the tests of all packages they would find another copy of it.
+ */
+export function linkRepository(name, dependencies, base) {
+  const nodeModules = join(base, "node_modules");
+  mkdirSync(dirname(join(nodeModules, name)), { recursive: true });
+  symlinkSync(base, join(nodeModules, name), "dir");
+  const { packages } = JSON.parse(readFileSync(join(dependencies, "package-lock.json"), "utf8"));
+  for (const [place, { peerDependencies }] of Object.entries(packages))
+    if (peerDependencies?.[name]) cpSync(join(dependencies, place), join(base, place), { recursive: true });
+}
+
 /** Larger ones are data that no test reads as a file. */
 const MOST_BYTES = 1 << 18;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -242,6 +255,7 @@ export async function setupOwnTests(name, pin) {
 
   const base = join(root, pin.directory ?? "");
   addPublishedFiles(release.root, base);
+  linkRepository(name, dependencies, base);
   linkDependencies(release.root, base);
   // The repository's own script that writes test files.
   if (pin.prepare) execFileSync(process.execPath, [pin.prepare], { cwd: root, stdio: "pipe" });
