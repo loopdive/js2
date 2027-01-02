@@ -242,6 +242,13 @@ export function dynamicTargets({ standaloneDynamic, linearDynamic, nativeDynamic
   };
 }
 
+/** The modules of both targets. A graph that fills the memory for one of them gets a compile for each (#11100). */
+export async function compileTargets(build, { shared, alone }) {
+  if (!build?.tightHeap) return shared();
+  const standalone = await alone("standalone");
+  return { standalone, linear: await alone("linear") };
+}
+
 /** One preparation, two optimizations. A failed host or executable must not erase a sibling's result. */
 export async function measureSharedTargets(group, { optimize, measure, fail }) {
   async function finish(module) {
@@ -254,14 +261,17 @@ export async function measureSharedTargets(group, { optimize, measure, fail }) {
   const gc = await finish(group.standalone);
   const linear = await finish(group.linear);
   async function run(placement, built) {
-    const shared = { sharedCompileMs: group.sharedCompileMs };
-    if (placement !== "standalone") shared.omittedLinearSteps = group.omittedSteps;
+    const isShared = group.sharedCompileMs !== undefined;
+    const shared = isShared ? { sharedCompileMs: group.sharedCompileMs } : {};
+    if (isShared && placement !== "standalone") shared.omittedLinearSteps = group.omittedSteps;
     try {
       const row = built.failure ?? (await measure(placement, built));
       // A joint build cannot supply an isolated compilation time.
       const sample = { ...row };
-      delete sample.compileDurationMs;
-      delete sample.preparedCompileDurationMs;
+      if (isShared) {
+        delete sample.compileDurationMs;
+        delete sample.preparedCompileDurationMs;
+      }
       return { ...sample, placement, ...shared };
     } catch (error) {
       return { ...fail("runtime-error", String(error)), placement, ...shared };

@@ -52,6 +52,11 @@ export function emitRow(row) {
   process.exit(0);
 }
 
+const LLVM_MAX_BYTES = 20_000_000;
+
+/** LLVM takes 77 s for one function of Mandreel's 30 MB, and did not finish all of them in half an hour (#11103). */
+export const llvmFinishes = (module) => module.length <= LLVM_MAX_BYTES;
+
 /** Text of a thrown JS value without letting a host TypeError escape. */
 export function describeThrown(e) {
   try {

@@ -27,6 +27,7 @@ import {
   describeThrown,
   emitReady,
   emitRow,
+  llvmFinishes,
   measureRun,
   octaneScore,
   parseWorkerArgs,
@@ -91,7 +92,7 @@ let binary;
 const optimizeStarted = now();
 try {
   // LLVM takes no module with QuickJS, which has a memory of its own.
-  if (!runsTexts) row.optimizer = lane.optimizer;
+  if (!runsTexts && llvmFinishes(result.binary)) row.optimizer = lane.optimizer;
   ({ binary } = await optimizeBenchmark(result.binary, { ...lane, optimizer: row.optimizer, optimizeLevel: 3 }));
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `optimizer: ${describeThrown(e)}`, stack: stackTop(e) });

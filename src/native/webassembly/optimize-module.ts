@@ -58,11 +58,11 @@ export function llvmTool(wanted = process.env.CC?.trim()) {
   return { ...chosen, flags };
 }
 
-function compileObject(text: string, level: LlvmLevel, { compiler, flags }: LlvmObjects["tool"]) {
+function compileObject(text: readonly string[], level: LlvmLevel, { compiler, flags }: LlvmObjects["tool"]) {
   const folder = mkdtempSync(join(tmpdir(), "js2-llvm-"));
   try {
     const [source, object] = [join(folder, "module.ll"), join(folder, "module.o")];
-    writeFileSync(source, text);
+    for (const piece of text) writeFileSync(source, piece, { flag: "a" });
     run(compiler, [...flags, level, source, "-o", object]);
     return readFileSync(object);
   } finally {

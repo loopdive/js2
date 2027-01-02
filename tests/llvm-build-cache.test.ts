@@ -89,12 +89,19 @@ describe("LLVM builds", { timeout: 60000 }, () => {
     }
   });
 
+  it("#11103 finds an object again wherever its text was cut", () => {
+    const store = open().llvm!;
+    store.write(["first\n", "second\n"], "-O2", new Uint8Array([42]));
+    expect(store.read(["first\nsecond\n"], "-O2")).toEqual(Buffer.from([42]));
+    expect(store.read(["first\n", "third\n"], "-O2")).toBeUndefined();
+  });
+
   it("rejects a different clang identity, and skips opaque commands", () => {
     const original = open().llvm!;
     const changed = openLlvmObjects(root, () => ({ ...original.tool, version: "different version" }), command())!;
-    original.write("unit", "-O2", new Uint8Array([42]));
+    original.write(["unit"], "-O2", new Uint8Array([42]));
     expect(changed.identity).not.toEqual(original.identity);
-    expect(changed.read("unit", "-O2")).toBeUndefined();
+    expect(changed.read(["unit"], "-O2")).toBeUndefined();
     expect(openLlvmObjects(root, () => ({ ...original.tool, compiler: "wrapper clang" }), command())).toBeUndefined();
   });
 

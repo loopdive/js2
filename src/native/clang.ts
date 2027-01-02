@@ -21,8 +21,9 @@ export interface ClangTool {
 export interface LlvmObjects {
   readonly tool: ClangTool;
   readonly identity: string;
-  read(text: string, variant: string): Uint8Array | undefined;
-  write(text: string, variant: string, object: Uint8Array): void;
+  /** The text is in pieces. Where it was cut makes no difference. */
+  read(text: readonly string[], variant: string): Uint8Array | undefined;
+  write(text: readonly string[], variant: string, object: Uint8Array): void;
 }
 
 export interface ClangNeeds {
