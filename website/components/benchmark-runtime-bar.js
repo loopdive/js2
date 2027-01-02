@@ -9,7 +9,7 @@ import { barWith, figure, inWords, partKey, partStyle, scaleOf, stackedTrack } f
 const STEPS = {
   startup: { name: "startup", tint: tint("110, 125, 160", "150, 165, 200", "175, 188, 218") },
   init: { name: "init", tint: tint("190, 130, 20", "235, 180, 60", "240, 195, 100") },
-  first: { name: "first run, steps not split", tint: SPEED_TINTS.cold },
+  first: { name: "first run, steps not split", tint: tint("60, 110, 150", "115, 185, 225", "150, 205, 235") },
   cold: { name: "cold", tint: SPEED_TINTS.cold },
   warm: { name: "warm", tint: SPEED_TINTS.warm },
 };

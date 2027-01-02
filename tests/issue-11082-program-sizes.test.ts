@@ -20,6 +20,8 @@ const draw = (lane: object, options: object): HTMLElement => {
 };
 const parts = (bar: HTMLElement) =>
   [...bar.querySelectorAll<HTMLElement>(".fill")].map(({ className }) => className.split(" ").at(-1));
+/** Where V8's line stands, in percent of the track. */
+const lineOf = (bar: HTMLElement) => Math.round(Number.parseFloat(bar.querySelector<HTMLElement>(".mark")!.style.left));
 const figuresOf = (bar: HTMLElement) => [...bar.querySelectorAll(".value")].map(({ textContent }) => textContent);
 
 afterEach(() => document.body.replaceChildren());
@@ -32,11 +34,14 @@ it("extends a program by the engine that runs it, and a native one by none", () 
   expect(parts(draw(native, { engines }))).toEqual(["code"]);
   expect(figuresOf(draw(wasm, { engines }))).toEqual(["20 MB", "120 MB"]);
   expect(figuresOf(draw(native, { engines }))).toEqual(["20 MB"]);
+  expect(lineOf(draw(wasm, { engines }))).toBe(80);
+  expect(sizeChart([native], { engines }).heading().textContent).not.toContain("engine");
   expect(engineNote([wasm], engines)[0].textContent).toContain("Node.js 25, 100 MB; Wasmtime 46, 50 MB");
 });
 
 it("shows the programs alone without the engines", () => {
   expect(parts(draw(wasm, {}))).toEqual(["code"]);
+  expect(lineOf(draw(wasm, {}))).toBe(0);
   expect(draw(wasm, {}).title).toBe("Size 20 MB: program 20 MB; V8 1.0 kB: program 1.0 kB");
   expect(sizeChart([wasm], {}).heading().textContent).not.toContain("engine");
   expect(engineNote([wasm], {})).toEqual([]);

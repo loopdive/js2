@@ -13,6 +13,7 @@ export const SIZE_STYLE = `
   .bar.sizes { grid-template-columns: 7ch 7ch 1fr; gap: 4px 8px; font-size: 12px; }
   /* A program of some kB is not seen beside an engine. */
   .sizes .fill.code { z-index: 1; }
+  .sizes .mark { z-index: 2; }
   ${partStyle(PARTS)}
 `;
 
@@ -36,7 +37,12 @@ export function sizeChart(lanes, { baseline: baselineName = "V8", engines = {} }
   const lines = [{ name: baselineName, kind: "warm", at: sumOf }];
   return {
     title: "Size",
-    heading: () => partKey(PARTS, lanes.flatMap(barsOf), lines),
+    heading: () =>
+      partKey(
+        PARTS,
+        lanes.map((lane) => barsOf(lane)[0]),
+        lines,
+      ),
     barsOf(builds) {
       const end = scaleOf(builds.flatMap(barsOf));
       return (lane) => {
