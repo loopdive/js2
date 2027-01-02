@@ -105,7 +105,10 @@ describe("#8054 npm-compat perf lanes on the Prepared path", () => {
 
   it("skips the Acorn static lane and never builds an embedded self-parse", () => {
     const source = readFileSync(join(__dirname, "..", "scripts", "generate-npm-compat-report.mjs"), "utf-8");
-    const acorn = source.slice(source.indexOf("async function perfAcorn("), source.indexOf("async function perfClsx("));
+    const acorn = source.slice(
+      source.indexOf("async function perfAcorn("),
+      source.indexOf("function packagePerfFailure("),
+    );
     expect(acorn).toContain('skippedPerfLane("standalone", "compile-time-static")');
     expect(acorn).toContain("loadRuntimeInput(exports, source)");
     expect(acorn).toContain("parse(source, parseOptions)");
@@ -182,8 +185,8 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
   it("labels a refusal of the driver's own default or namespace binding as the driver's (#8093)", () => {
     const notInScope = (id: string) =>
       `abort-body: 1 abort body(ies): f: body-shape-rejected: ir/from-ast: identifier "${id}" is not in scope in f`;
-    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("lodash"), notInScope("__pkg"))).toBe(
-      `driver: ${notInScope("__pkg")}`,
+    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("lodash"), notInScope("api"))).toBe(
+      `driver: ${notInScope("api")}`,
     );
     expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("jest"), notInScope("__pkgNs"))).toBe(
       `driver: ${notInScope("__pkgNs")}`,

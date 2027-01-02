@@ -8,13 +8,13 @@
 import { once } from "node:events";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { checksumMismatch } from "../scripts/lib/npm-compat-perf.mjs";
-import { NPM_COMPAT_CATALOG_NAMES, setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalog.mjs";
+import { NPM_COMPAT_CATALOG_NAMES } from "../tests/dogfood/npm-compat-catalog.mjs";
 import {
   buildNpmCompatPerfDriver,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
   NPM_COMPAT_PERF_SPECS,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
-import { setupMarked } from "../tests/dogfood/setup-marked.mjs";
+import { packageNamespace } from "../tests/dogfood/workloads/workload.mjs";
 
 const jobs = 4;
 const iterations = isMainThread ? Number(process.argv[4] ?? 110) : workerData.iterations;
@@ -22,9 +22,9 @@ if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 0x7fffff
   throw Error("Expected a positive i32 iteration count per job");
 const now = () => performance.now();
 
-async function nativeDriver(name, url) {
+async function nativeDriver(name, entry) {
   const spec = NPM_COMPAT_PERF_SPECS[name],
-    pkg = await import(url);
+    pkg = await packageNamespace(entry, spec.parts);
   return (n, seed) => {
     let total = 0;
     for (let i = 0; i < n; i++)
@@ -33,8 +33,8 @@ async function nativeDriver(name, url) {
   };
 }
 
-async function serve({ module, name, url }) {
-  const native = await nativeDriver(name, url);
+async function serve({ module, name, entry }) {
+  const native = await nativeDriver(name, entry);
   const instance = new WebAssembly.Instance(module, {});
   instance.exports.__module_init?.();
   const run = instance.exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
@@ -98,14 +98,15 @@ async function benchmark(name = "marked", target = "linear") {
   if (!["linear", "standalone"].includes(target) || !workloads.includes(name))
     throw Error(`Expected one of ${workloads.join(", ")} and linear or standalone`);
   const { compilePreparedBenchmark } = await import("../src/benchmarks/prepared-compile.ts");
+  const { setupNpmCompatPackage } = await import("../tests/dogfood/npm-compat-setup.mjs");
   const { packagePerfEntry, resolvedDriverProgram } = await import("../scripts/lib/npm-compat-driver-program.mjs");
-  const setup = name === "marked" ? setupMarked() : setupNpmCompatCatalogPackage(name);
+  const setup = setupNpmCompatPackage(name);
   const spec = NPM_COMPAT_PERF_SPECS[name];
-  const { driverRoot, url, specifier } = packagePerfEntry(setup, spec);
-  const oracle = await nativeDriver(name, url);
+  const entry = packagePerfEntry(setup, spec);
+  const oracle = await nativeDriver(name, entry);
   const lane = "standalone-dynamic";
-  const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
-  const program = await resolvedDriverProgram(driverRoot, lane, driver, {
+  const driver = buildNpmCompatPerfDriver(spec, entry.specifier, lane);
+  const program = await resolvedDriverProgram(entry.driverRoot, lane, driver, {
     privateFs: setup.privateFs ?? spec.privateFs,
     platform: spec.platform,
   });
@@ -120,7 +121,7 @@ async function benchmark(name = "marked", target = "linear") {
     await Promise.all(
       Array.from({ length: jobs }, async () => {
         const worker = new Worker(new URL(import.meta.url), {
-          workerData: { module, name, url, iterations },
+          workerData: { module, name, entry, iterations },
           execArgv: [],
         });
         pool.push(worker);
@@ -148,5 +149,8 @@ async function benchmark(name = "marked", target = "linear") {
     await Promise.all(pool.map((worker) => worker.terminate()));
   }
 }
-if (isMainThread) await benchmark(...process.argv.slice(2));
-else await serve(workerData);
+if (isMainThread) {
+  // The workers and the driver take the same build of the package.
+  process.env.NODE_ENV = "production";
+  await benchmark(...process.argv.slice(2));
+} else await serve(workerData);
