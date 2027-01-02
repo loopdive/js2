@@ -121,7 +121,7 @@ function isTypeOnly(statement: ModuleStatement): boolean {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly);
 }
 
-/** `cjs-created-require.ts` has answered the calls of `createRequire` that it can, and the others end the program by name. */
+/** `cjs-created-require.ts` has answered every use of `createRequire`. */
 const onlyCreatesRequire = (members: NodeImport["members"], names: NodeImport["names"]): boolean =>
   members !== "all" && !names.includes(LOADER_EXPORT) && [...members].every((name) => name === "createRequire");
 

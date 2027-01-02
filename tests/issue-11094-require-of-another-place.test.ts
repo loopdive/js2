@@ -20,10 +20,14 @@ const place = (address) => { asked.push(address); return address; };
 let load;
 load = createRequire(place("file:///another/place.js"));
 const other = module.createRequire("/a/third.js");
-const answers = [typeof load, typeof load.resolve, load === other, asked.join()];
+const make = (0, createRequire);
+const third = (createRequire)("/b/fourth.js");
+const answers = [typeof make("/c/fifth.js"), typeof third, typeof load, typeof load.resolve, load === other, asked.join()];
 for (const use of [() => load("x"), () => load.resolve("x"), () => other("x")]) answers.push(failure(use));
 `;
 const ANSWERS = [
+  "function",
+  "function",
   "function",
   "function",
   "false",
@@ -33,11 +37,12 @@ const ANSWERS = [
   "Not supported by js2: createRequire",
 ];
 
-it.concurrent.each([
+it.concurrent.each<[string, string, string[]]>([
   ["no require of its own place", "", []],
+  ["the require of a bundler", `answers.push(require("./data.json"));`, ["linked"]],
   ["one of its own place too", `answers.push(createRequire(import.meta.url)("./data.json"));`, ["linked"]],
 ])("a file with %s", { timeout: 300_000 }, async (_, more, linked) => {
-  const entry = join(root, `main${linked.length}.mjs`);
+  const entry = join(root, `main${more.length}.mjs`);
   writeFileSync(entry, `${ELSEWHERE}${more}\nexport const result = () => answers.join("|");`);
   const compiled = await compileProjectApart(entry, {
     target: "standalone",
