@@ -7,19 +7,12 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { runtimeInputDriver } from "../../tests/dogfood/acorn-runtime-input.mjs";
 import {
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
   NPM_COMPAT_PERF_LANE_ARITY,
 } from "../../tests/dogfood/npm-compat-perf-specs.mjs";
 import { resolvedProgram } from "./resolved-program.mjs";
-
-/** A bespoke driver next to its package file, behind the typed TS entry the Prepared path calls. */
-export function packageDriverProgram(packageFileName, packageSource, driver, exports) {
-  const typed = typedEntryProgram(driver, exports);
-  return { ...typed, files: { [packageFileName]: packageSource, ...typed.files } };
-}
 
 /** Compile Acorn as the parser. Its input is loaded only after instantiation. */
 export function acornDriverProgram(parserSource) {
@@ -45,13 +38,17 @@ export function packagePerfEntry({ root, entryModulePath, pin, driverRoot = root
     const entry = createRequire(entryModulePath).resolve(spec.importPath);
     return { driverRoot, url: pathToFileURL(entry).href, specifier: spec.importPath };
   }
-  const entry = spec.importPath === pin.entryModule ? entryModulePath : join(root, spec.importPath);
+  const isEntry = spec.importPath === "." || spec.importPath === pin.entryModule;
+  const entry = isEntry ? entryModulePath : join(root, spec.importPath);
   return {
     driverRoot,
     url: pathToFileURL(entry).href,
     specifier: "./" + relative(driverRoot, entry).replaceAll("\\", "/"),
   };
 }
+
+/** (#11072) Packages choose their build by this name. A speed is that of the build which users ship. */
+const PRODUCTION = { "process.env.NODE_ENV": '"production"' };
 
 /** Supply candidate texts only. The compiler checks the actual callee and all arguments at run time. */
 export async function profiledDriverProgram(root, driverPath, name, args, options) {
@@ -66,19 +63,17 @@ export async function profiledDriverProgram(root, driverPath, name, args, option
 /** The package graph a generated driver imports. */
 export async function resolvedDriverProgram(root, lane, driver, { observeFunctions, privateFs, platform } = {}) {
   // The process id keeps two concurrent runs on one package install from overwriting each other's driver.
+  const options = { privateFs, platform, define: PRODUCTION };
   const driverPath = join(root, `.js2-npm-compat-perf-${lane}-${process.pid}.mjs`);
   writeFileSync(driverPath, driver);
   try {
     const arity = NPM_COMPAT_PERF_LANE_ARITY[lane];
     if (observeFunctions) {
       const args = arity === 2 ? [1, 0] : [1];
-      return await profiledDriverProgram(root, driverPath, NPM_COMPAT_PERF_BENCHMARK_EXPORT, args, {
-        privateFs,
-        platform,
-      });
+      return await profiledDriverProgram(root, driverPath, NPM_COMPAT_PERF_BENCHMARK_EXPORT, args, options);
     }
     const exports = [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity }];
-    return await resolvedProgram(root, driverPath, exports, { privateFs, platform });
+    return await resolvedProgram(root, driverPath, exports, options);
   } finally {
     rmSync(driverPath, { force: true });
   }

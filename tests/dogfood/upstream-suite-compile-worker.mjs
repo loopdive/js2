@@ -1,7 +1,7 @@
 import { performance } from "node:perf_hooks";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-import { compileProject } from "../../src/index.ts";
 import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-worker-protocol.mjs";
 import {
   STANDALONE_COMPILE_OVERRIDES,
@@ -12,7 +12,7 @@ import {
 } from "./upstream-standalone-lane.mjs";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
-const generatedPath = process.argv[2];
+const [, , generatedPath, binaryPath, compileDuration] = process.argv;
 /** Both run through the same boundary: a module for linear memory has the same exports and imports. */
 const target = process.env.DOGFOOD_TARGET ?? "standalone";
 
@@ -48,18 +48,18 @@ async function suitePage() {
  * through the numeric boundary. A retained host import is a compile-tier
  * finding (`hostImports`), never papered over with stub imports.
  */
-async function runStandaloneLane(result, durationMs) {
+async function runStandaloneLane(binary, durationMs) {
   const compile = {
     success: true,
     validates: true,
     durationMs,
-    binaryBytes: result.binary.length,
+    binaryBytes: binary.length,
     errors: [],
     target,
   };
   let program;
   try {
-    program = await instantiateStandaloneResult(result, await suitePage());
+    program = await instantiateStandaloneResult({ binary }, await suitePage());
   } catch (error) {
     if (error instanceof StandaloneHostImportError) {
       emit({
@@ -95,7 +95,25 @@ async function runStandaloneLane(result, durationMs) {
 /** An empty filesystem of the program's own (`1`), or one with the texts that a JSON file holds by their paths. */
 const privateFiles = (value) => value === "1" || JSON.parse(readFileSync(value, "utf8"));
 
-async function main() {
+/**
+ * Goes on as a new program that runs the binary. The compiler's memory, several gigabytes for a large package, is free
+ * then; the parent keeps the process and its pipes.
+ */
+function runInNewProgram(binary, durationMs) {
+  const file = process.env.DOGFOOD_BINARY ?? `${generatedPath}.wasm`;
+  writeFileSync(file, binary);
+  const worker = [fileURLToPath(import.meta.url), generatedPath, file, String(durationMs)];
+  process.execve(process.execPath, [process.execPath, ...process.execArgv, ...worker], process.env);
+}
+
+function takeBinary() {
+  const binary = readFileSync(binaryPath);
+  if (!process.env.DOGFOOD_BINARY) rmSync(binaryPath);
+  return binary;
+}
+
+async function compileAndValidate() {
+  const { compileProject } = await import("../../src/index.ts");
   const started = performance.now();
   const platform = process.env.DOGFOOD_PLATFORM ?? "web";
   let result;
@@ -173,11 +191,11 @@ async function main() {
     return;
   }
 
-  if (process.env.DOGFOOD_BINARY) writeFileSync(process.env.DOGFOOD_BINARY, result.binary);
-  await runStandaloneLane(result, durationMs);
+  runInNewProgram(result.binary, durationMs);
 }
 
-main().catch((error) => {
+const main = binaryPath ? runStandaloneLane(takeBinary(), Number(compileDuration)) : compileAndValidate();
+main.catch((error) => {
   emit(
     {
       compile: {

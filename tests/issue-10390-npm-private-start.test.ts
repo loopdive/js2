@@ -9,8 +9,8 @@ import { buildNpmCompatPerfDriver, getNpmCompatPerfSpec } from "./dogfood/npm-co
 import { packageEntryCompileOptions } from "./dogfood/package-entry-harness.mjs";
 
 it.each([
-  ["postcss", "p.parse(s).nodes.length"],
-  ["typescript", "transpileModule(input,"],
+  ["postcss", "parse("],
+  ["typescript", "transpileModule(source,"],
 ])("links the private modules used by %s at startup in both performance lanes", async (name, operation) => {
   const spec = getNpmCompatPerfSpec(name);
   expect(Object.isFrozen(spec)).toBe(true);

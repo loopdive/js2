@@ -24,6 +24,12 @@ import { ValueNumbers } from "./value-numbers.js";
 
 export const NO_LABEL = -1;
 
+/**
+ * V8 tells the keys of a WeakMap apart by 21 bits. With more than 2 million keys a store takes 80 µs and not 1 (#11084),
+ * so a full map is dropped: an instruction that it forgot is read again and has the same number.
+ */
+const MOST_REMEMBERED = 1_000_000;
+
 /** What a fixed part says yes to. */
 export const Part = {
   /** It runs even if nothing reads its result. */
@@ -160,7 +166,9 @@ export class FixedParts {
   /** How much is kept to tell the parts apart: characters of texts, and words. */
   size = 0;
 
-  readonly #numbers = new WeakMap<IrInstr, number>();
+  /** The numbers of up to `MOST_REMEMBERED` instructions, and how many there are. */
+  #numbers = new WeakMap<IrInstr, number>();
+  #remembered = 0;
   /** The part with the fields that the key lists: for each its name and its value, as numbers. */
   readonly #byFields = new ValueNumbers();
   /** The number of each name and of each value that is no object. */
@@ -192,12 +200,16 @@ export class FixedParts {
         this.size += this.#byFields.key.length;
       }
     }
-    this.#numbers.set(original, number);
+    this.remember(original, number);
     return number;
   }
 
   /** `instr` is another instruction with this number, so it need not be read again. */
   remember(instr: IrInstr, number: number): void {
+    if (this.#remembered++ === MOST_REMEMBERED) {
+      this.#numbers = new WeakMap();
+      this.#remembered = 1;
+    }
     this.#numbers.set(instr, number);
   }
 

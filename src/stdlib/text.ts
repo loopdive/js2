@@ -70,6 +70,25 @@ export function Text_digits(buffer: unknown, start: number, value: number, count
 `,
 };
 
+/** Stores the digits of the integer `value` (0 to 2^31 - 1) without a leading zero from `start` on; answers where they end. */
+export const TEXT_NUMBER: LibraryFunction = {
+  name: "Text_number",
+  params: [TEXT_BUFFER, INT32, INT32],
+  result: INT32,
+  callees: [TEXT_DIGITS],
+  source: `
+export function Text_number(buffer: unknown, start: number, value: number): number {
+  let count = 1;
+  let rest = (value / 10) | 0;
+  while (rest > 0) {
+    count = (count + 1) | 0;
+    rest = (rest / 10) | 0;
+  }
+  return Text_digits(buffer, start, value, count);
+}
+`,
+};
+
 /** Stores the two digits of `value`, 0 to 99, at `start`. */
 export const TEXT_TWO_DIGITS: LibraryFunction = {
   name: "Text_twoDigits",

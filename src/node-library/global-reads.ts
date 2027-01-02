@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Whether a file reads a variable that it does not declare itself. */
+import { listUnder } from "../shared/contracts/list-under.js";
 import { nodesOf } from "../shared/syntax-nodes.js";
 import { ts } from "../ts-api.js";
 import { globalMember, globalObjectNames } from "./global-object.js";
@@ -51,7 +52,7 @@ function declaredScopes(source: ts.SourceFile): ReadonlyMap<string, readonly ts.
   const scopes = new Map<string, ts.Node[]>();
   for (const declaration of nodesOf(source, isDeclaration)) {
     const name = ts.getNameOfDeclaration(declaration);
-    if (name && ts.isIdentifier(name)) scopes.set(name.text, [...(scopes.get(name.text) ?? []), scopeOf(declaration)]);
+    if (name && ts.isIdentifier(name)) listUnder(scopes, name.text, scopeOf(declaration));
   }
   scopesByName.set(source, scopes);
   return scopes;

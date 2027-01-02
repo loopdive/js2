@@ -3208,6 +3208,12 @@ match (value) {
             cold (dashed) and warm speed.
           </p>
           <p>
+            With
+            <strong>Runtime</strong>
+            chosen in the menu, the bars are times, one step after another: startup loads the program, init runs its
+            top-level code, cold is then only the first call, and warm is a call after many. The thin bar below is V8's.
+          </p>
+          <p>
             js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
             memory, or to a native executable. LLVM optimizes the last two.
           </p>
@@ -3649,7 +3655,7 @@ document.querySelector("#account"); // null
       // Every figure below belongs to the targets the visitor looks at (#11021). Until
       // their measurement arrives a feature row says "not measured", not the static
       // badge an author once gave it.
-      window.t262ViewState.onTargetChange(() => location.reload());
+      window.t262ViewState.targets.onChange(() => location.reload());
       const markRowUnmeasured = (row) => {
         const badge = row.querySelector(".feat-badge");
         if (!badge) return;

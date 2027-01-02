@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { checkTrainingInputs, trainingSeed, trainPackage } from "../scripts/lib/npm-compat-training.mjs";
-import { NPM_COMPAT_PERF_SPECS } from "./dogfood/npm-compat-perf-specs.mjs";
 
 const mode = { native: true, partial: false };
 it("restricts profile training to explicit, unpublished native comparisons", () => {
@@ -18,9 +17,8 @@ it("restricts profile training to explicit, unpublished native comparisons", () 
   }
 });
 
-it("keeps all TypeScript training comments out of the measured batch", () => {
-  const spec = NPM_COMPAT_PERF_SPECS.typescript;
-  const input = (seed: number, i: number) => spec.dynamicInput(spec.staticInput, seed, i);
+it("keeps all training inputs out of the measured batch", () => {
+  const input = (seed: number, i: number) => `${seed % 7}:${i % 11}`;
   expect(() => checkTrainingInputs(input, 41, 4381, 11)).toThrow(/shares an input/);
   expect(() => checkTrainingInputs(input, 42, 4381, 110)).not.toThrow();
   expect(() => checkTrainingInputs((s: number, i: number) => String(i === 70 ? 0 : s + i), 0, 100, 71)).toThrow(

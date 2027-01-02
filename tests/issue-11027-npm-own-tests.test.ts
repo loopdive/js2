@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { addFrameworks, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addFrameworks, linkRepository, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
 import { addComputedImports, useNamesOfNode } from "./dogfood/own-tests/computed-imports.mjs";
 import { addOwnModules } from "./dogfood/own-tests/replaced-modules.mjs";
+import { withFirstLine } from "./dogfood/own-tests/mocks.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
 import { popularNames } from "./dogfood/popular/setup.mjs";
@@ -525,6 +527,41 @@ describe("the npm packages' own tests", () => {
       `import { assert, test } from "ubqtest"; test("class", () => assert.match(${value}, ${pattern}));`,
     );
     expect(ubqtest.class).not.toBe("");
+  });
+
+  it("finds the directive behind many comments (#11086)", () => {
+    const comments = "/** a * b */\n".repeat(40);
+    expect(withFirstLine(`${comments}"use strict";`, "line;")).toBe(`${comments}"use strict";line;`);
+    expect(withFirstLine(`${comments}code;`, "line;")).toBe(`line;${comments}code;`);
+  });
+
+  it("gives the tests' helpers the repository by the package's name (#11086)", () => {
+    const write = (path: string, text: string) => {
+      mkdirSync(join(root, "helpers", path, ".."), { recursive: true });
+      writeFileSync(join(root, "helpers", path), text);
+    };
+    write("node_modules/a/index.js", 'module.exports = "another copy";');
+    write("node_modules/helper/index.js", 'module.exports = require("a");');
+    write("node_modules/other/index.js", 'module.exports = require("a");');
+    write("node_modules/outer/index.js", 'module.exports = require("inner");');
+    write("node_modules/outer/node_modules/inner/index.js", 'module.exports = require("a");');
+    write("repository/index.js", 'module.exports = "the repository";');
+    const helper = { peerDependencies: { a: "*" } };
+    const packages = {
+      "": {},
+      "node_modules/helper": helper,
+      "node_modules/other": {},
+      "node_modules/outer/node_modules/inner": helper,
+    };
+    write("package-lock.json", JSON.stringify({ packages }));
+    linkRepository("a", join(root, "helpers"), join(root, "helpers/repository"));
+    const load = createRequire(join(root, "helpers/repository/index.js"));
+    expect(["helper", "a", "outer", "other"].map((name) => load(name))).toEqual([
+      "the repository",
+      "the repository",
+      "the repository",
+      "another copy",
+    ]);
   });
 
   it("does not count a test that skips itself", async () => {

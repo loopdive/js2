@@ -57,6 +57,7 @@
  * int32-range, hence a genuine bounded leaf in exactly the sense the header
  * above requires. Every OTHER call expression still returns false.
  */
+import { listUnder } from "../../shared/contracts/list-under.js";
 import {
   identifierWritesOf,
   isBindingSiteName,
@@ -117,7 +118,7 @@ export function computeI32PureNames(
       if (scope && (node.initializer || node.type) && !carrier(node)) {
         proven.add(node);
         const { text } = node.name;
-        scopes.set(text, [...(scopes.get(text) ?? []), isHoisted(node) ? fn : scope]);
+        listUnder(scopes, text, isHoisted(node) ? fn : scope);
       }
     }
     forEachChild(node, collect);

@@ -11,12 +11,13 @@ import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
  * `process.env` fold), behind a typed entry with its `exports`. Every CommonJS file loads as in Node, Node's own modules
  * are files of the program, and each file is keyed with its import edges, so that a bare specifier such as
  * `import { twice } from "dep"` reaches the file the resolver found.
+ * `define` names constants, such as `process.env.NODE_ENV`, as the compiler's option does.
  * privateFs opts into a per-instance filesystem with optional guest text files. It exposes no host files.
  */
-export async function resolvedProgram(root, path, exports, { privateFs = false, platform } = {}) {
+export async function resolvedProgram(root, path, exports, { privateFs = false, platform, define } = {}) {
   const error = privateFileError(privateFs);
   if (error) throw new Error(error);
-  const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone" });
+  const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone", define });
   const entry = resolver.canonicalize(path);
   const options = { privateFs, isForNode: platform === "node", hasProcess: platform === "node" };
   const graphRoot = projectGraphRoot(entry);

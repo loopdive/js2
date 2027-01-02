@@ -111,7 +111,8 @@ export function sourceDynamicLocals(
       return false;
     const stores = laterStores(declaration);
     if (!stores?.length || stores.some((write) => storeRetypes("number", write))) return false;
-    const local = localOf(declaration, stores, checker);
+    const symbol = checker.getSymbolAtLocation(declaration.name);
+    const local = symbol && localOf(symbol, declaration.getSourceFile(), stores, checker);
     return local !== undefined && isStoredBeforeRead(declaration, local);
   });
   const mayCarry = solved((declaration: LocalDeclaration): boolean => {

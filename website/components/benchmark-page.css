@@ -50,6 +50,7 @@ site-nav + section:first-of-type {
 }
 /* Below the navigation while the sections scroll by. */
 benchmark-engine {
+  display: block;
   position: sticky;
   top: 76px;
   z-index: 10;
