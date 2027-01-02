@@ -50,7 +50,7 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
-import { nameBeside, packageText, pathMadeOf, pathsRequired } from "./package-data.js";
+import { filesAt, nameBeside, packageText, pathMadeOf, pathsRequired } from "./package-data.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -236,13 +236,14 @@ class CjsLoaderGraph {
     );
   }
 
-  /** Gives the program the text that the file, which it knows as `filename`, names from its folder at `dirname`. */
+  /** Gives the program the texts that the file, which it knows as `filename`, names from its folder at `dirname`. */
   private takeData(filePath: string, filename: string, dirname: ts.Node): void {
-    const made = this.kind.privateFs ? pathMadeOf(dirname, path.dirname(filePath)).path : undefined;
-    const target = made && path.normalize(made);
-    const name = target && nameBeside(filename, filePath, target, this.canonicalize);
-    const text = name && packageText(target);
-    if (name && text !== undefined) this.packageData[name] = text;
+    if (!this.kind.privateFs) return;
+    for (const target of filesAt(pathMadeOf(dirname, path.dirname(filePath)), filePath)) {
+      const name = nameBeside(filename, filePath, target, this.canonicalize);
+      const text = name && packageText(target);
+      if (name && text !== undefined) this.packageData[name] = text;
+    }
   }
 
   /** The paths a file reads once the dependencies have names: only a file of the program has one (#10792). */
