@@ -14,8 +14,8 @@ goal: npm-library-support
 sprint: Backlog
 related: [9137, 9239, 9623, 11039]
 layer-budget-allow-built-ins:
-  count: 110
-  reason: "2027-01-02: finding the fault of a JSON text and quoting it is new behaviour (360 lines of library source); the parser's unused variants and repeated idioms pay for 260 of them, what is left of the parser is in use"
+  count: 107
+  reason: "2027-01-02: finding the fault of a JSON text and quoting it is new behaviour (380 lines of library source); the parser's unused variants and repeated idioms pay for 300 of them, what is left of the parser is in use"
 ---
 
 # #11089 — the SyntaxErrors of JSON.parse say what and where
@@ -48,7 +48,7 @@ zod 4.6.7 compares the whole message.
 
 - The message is V8's for every text that `JSON.parse` refuses, also for a part of a longer string and with a reviver.
 - `JSON.parse` of a valid text is as fast as before.
-- One place decides the message.
+- One place decides the messages of `JSON.parse`.
 
 ## Result
 
@@ -56,4 +56,6 @@ zod 4.6.7 compares the whole message.
 - The library function evaluated in Node against V8: 292,078 random faulty texts, no difference.
 - 400 times `JSON.parse` of 165 kB: 505 to 621 ms after, 533 to 596 ms before (5 runs each, by turns, busy machine). A
   program with `JSON.parse` grows from 696,590 to 700,802 bytes.
-- `JSON.rawJSON` keeps its own message.
+- A refused text costs a second reading and one buffer of its size, which holds the open brackets.
+- Not part of this: `JSON.rawJSON` refuses `{}`, ` 1` and the empty string with other words than V8
+  (`src/ir/program/dynamic-raw-json.ts`).
