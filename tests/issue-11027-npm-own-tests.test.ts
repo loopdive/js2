@@ -259,6 +259,7 @@ describe("the npm packages' own tests", () => {
       join(root, "user.cjs"),
       'const path = require("path"); module.exports = () => path.join("a", "b"); module.exports.state = {};',
     );
+    writeFileSync(join(root, "hands-on.cjs"), 'module.exports = require("path");');
     writeFileSync(join(root, "default.cjs"), 'module.exports = require("./user.cjs")();');
     writeFileSync(join(root, "default.mjs"), 'import path from "path"; export default path.sep + path.join("/");');
     writeFileSync(join(root, "all.mjs"), 'export * from "./user.mjs"; export * from "./place.mjs";');
@@ -289,7 +290,13 @@ describe("the npm packages' own tests", () => {
          const { use } = await t.mockImport("./user.mjs", { path: { sep: "|" } });
          t.equal(use(), "at |");
          t.equal(t.mock("./default.cjs", { "./user.cjs": () => "a function" }), "a function");
-         t.equal((await t.mockImport("./default.mjs", { path: { sep: "|" } })).default, "|/");
+         t.equal((await t.mockImport("./default.mjs", { path: { sep: "|", join: () => "/" } })).default, "|/");
+       });
+       t.test("as a whole, by a constant name", async (t) => {
+         const place = "./hands-on.cjs";
+         const whole = { own: 1 };
+         t.equal(t.mock(place, { path: whole }), whole);
+         t.throws(() => t.mock("./user.cjs", { path: whole })(), TypeError);
        });
        const load = (t, given) => t.mock("./user.cjs", given);
        t.test("unseen", (t) => { load(t, { path: {} }); t.end(); });
@@ -312,6 +319,7 @@ describe("the npm packages' own tests", () => {
       { "a module": "", "a module of Node": "" },
       {
         CommonJS: "",
+        "as a whole, by a constant name": "",
         unseen: expect.stringContaining("not a function"),
         computed: expect.stringContaining("did not see the mock of path"),
         missing: expect.stringContaining("instance"),
@@ -433,7 +441,8 @@ describe("the npm packages' own tests", () => {
          await load("gone", "?1").then(() => { throw new Error("found") }, () => {});
          if (one !== same || one === two || one.add() !== 1 || two.count !== 0) throw new Error("not its own module");
        });`,
-      `"use strict"; const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
+      `"use strict"
+        const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
        it("CommonJS", async () => {
          (await load("node:path")).join("a");
          const { count } = await load(pathToFileURL(__dirname + "/counter.mjs"));

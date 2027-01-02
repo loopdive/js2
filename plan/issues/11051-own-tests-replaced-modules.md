@@ -38,6 +38,9 @@ almost all at an inline snapshot, and 4 of 5 test files of the Codex SDK could n
 - Not supported, each with a clear message: a replacement without a factory, `doMock`, a file that replaces modules and
   also calls `vi.resetModules()`, property matchers in inline snapshots. No test of the pinned packages counts on them.
 - Packages that reach no replaced module run before hoisted code, unlike in the frameworks.
+- Three gaps in tap's mocks, found with readable-stream: a module named by a constant was not seen, a `'use strict'`
+  without a semicolon broke the file, and a mock was merged with the real module. tap hands over the very object that it
+  is given (`buildSrc` in `@tapjs/mock`); only `t.createMock` merges.
 
 ## Acceptance
 

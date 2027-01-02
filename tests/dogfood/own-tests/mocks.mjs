@@ -102,16 +102,20 @@ export async function exportNames(root, key) {
   return Object.values(metafile.outputs)[0].exports;
 }
 
-/** The real module, with the exports that the mock has in the place of its own. A mock that is no object stands as it is. */
-async function mockSource(root, key, mock, isCommonJs) {
+/**
+ * What stands for a module. Where the mock `isWhole`, as in tap, it is all there is. Elsewhere the real module keeps the
+ * exports that the mock does not have, and only a mock that is no object stands as it is.
+ */
+async function mockSource(root, key, mock, { isCommonJs, isWhole }) {
   const real = JSON.stringify(`real:${key}`);
   const given = `const isMocked = Object.hasOwn(__mocks, ${JSON.stringify(mock)}), mock = isMocked ? __mocks[${JSON.stringify(mock)}] : {};
-const merged = (real) => (!isMocked ? real : Object(mock) === mock && typeof mock !== "function" ? { ...real, ...mock } : mock);`;
+const merged = (real) => (!isMocked ? real : ${!isWhole} && Object(mock) === mock && typeof mock !== "function" ? { ...real, ...mock } : mock);`;
   if (isCommonJs) return `const real = require(${real});\n${given}\nmodule.exports = merged(real);`;
   const names = (await exportNames(root, key)).filter((name) => NAME.test(name));
-  const valueOf = (name) => `${JSON.stringify(name)} in mock ? mock.${name} : real.${name}`;
+  const valueOf = (name) =>
+    `${JSON.stringify(name)} in mock${isWhole ? " || isMocked" : ""} ? mock.${name} : real.${name}`;
   // The default export of a module of Node is the object that has all others.
-  const rest = isBuiltin(key) ? "merged(real.default)" : "real.default";
+  const rest = isWhole || isBuiltin(key) ? "merged(real.default)" : "real.default";
   const lines = names.map((name) =>
     name === "default"
       ? `export default "default" in mock ? mock.default : ${rest};`
@@ -226,16 +230,17 @@ export async function buildCopies(root, { entry, plugins = [], pathOf, ...places
  * The source of a module whose `instance(mocks)` answers the loaders of `subjects`, by name. What they load is there
  * once, with `mocks` in the place of the modules `mocked`, and each module runs when it is first loaded. Each of
  * `mocked` has the name of a module and the key of its mock. All names are as a file in `directory` writes them.
- * `kind`: how the subjects are named, `"dynamic-import"` or `"require-call"`.
+ * `isWhole`: whether a mock has nothing of the real module. `kind`: how the subjects are named, `"dynamic-import"` or `"require-call"`.
  */
-export async function instanceSource(root, { directory, output, subjects, kind, mocked, isFresh }) {
+export async function instanceSource(root, { directory, output, subjects, kind, mocked, isFresh, isWhole }) {
   const { graph, commonJs, keyOf } = await moduleGraph(root, directory, [
     ...subjects,
     ...mocked.map(({ name }) => name),
   ]);
   const mocks = mocksOf(keyOf, mocked);
   const subjectKeys = subjects.map((name) => keyOf(name, kind));
-  const load = kind === "require-call" ? "require" : "import";
+  const isRequired = kind === "require-call";
+  const load = isRequired ? "require" : "import";
   const loaders = subjects.map(JSON.stringify).map((name) => `${name}: () => ${load}(${name})`);
   const contents = `export default { ${loaders.join(", ")} };`;
   const source = await buildCopies(root, {
@@ -244,7 +249,11 @@ export async function instanceSource(root, { directory, output, subjects, kind, 
     copied: modulesToCopy(graph, subjectKeys, mocks, { isFresh }),
     commonJs,
     pathOf: pathFrom(output),
-    sourceOf: (key) => mockSource(root, key, mocks.get(key), commonJs.has(key)),
+    sourceOf: (key) =>
+      mockSource(root, key, mocks.get(key), {
+        isCommonJs: commonJs.has(key) || (isRequired && isBuiltin(key)),
+        isWhole,
+      }),
   });
   return asFunction(source, mocked);
 }
@@ -267,6 +276,20 @@ export function importedName(node) {
   const call = ts.isArrowFunction(node) ? node.body : node;
   const isImport = ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword;
   return isImport && ts.isStringLiteralLike(call.arguments[0]) ? call.arguments[0].text : undefined;
+}
+
+/** `node`, or the text that it stands for: a name that the file declares once, as a constant. */
+function constantOf(node, file) {
+  if (!ts.isIdentifier(node)) return node;
+  const declared = [];
+  const visit = (part) => {
+    ts.forEachChild(part, visit);
+    if ((ts.isVariableDeclaration(part) || ts.isParameter(part)) && part.name.text === node.text) declared.push(part);
+  };
+  visit(file);
+  const [{ initializer, parent } = {}] = declared;
+  const isText = declared.length === 1 && parent.flags & ts.NodeFlags.Const && ts.isStringLiteralLike(initializer);
+  return isText ? initializer : node;
 }
 
 /** The names of an object that a test file writes, in its literal or later: one is `undefined` where it does not say. */
@@ -318,15 +341,23 @@ function findInstances(source, path) {
       const textWith = (made) => `vi.importAfterReset(() => ${node.getText()}, ${made}, ${JSON.stringify(specifier)})`;
       reset.edits.push({ at: node, textWith });
     } else if ((name === "mock" || name === "mockImport") && mocks) {
-      const specifier = importedName(subject);
+      const module = constantOf(subject, file);
+      const specifier = importedName(module);
       const mocked = mockedModules(mocks, file);
-      // tap names the module, and loads all files of the project anew. ubqtest has the import, which needs no instance
+      // tap names the module, loads all files of the project anew, and replaces modules as a whole. ubqtest has the import, which needs no instance
       // where nothing is mocked.
-      const isFresh = ts.isStringLiteralLike(subject);
+      const isFresh = ts.isStringLiteralLike(module);
       if (!specifier || !mocked || !(isFresh || mocked.length > 0)) return;
       const textWith = (made) => `(mocks) => ${made}.instance(mocks)[${JSON.stringify(specifier)}]()`;
       const kind = name === "mock" ? "require-call" : "dynamic-import";
-      instances.push({ subjects: [specifier], kind, mocked, isFresh, edits: [{ at: subject, textWith }] });
+      instances.push({
+        subjects: [specifier],
+        kind,
+        mocked,
+        isFresh,
+        isWhole: isFresh,
+        edits: [{ at: subject, textWith }],
+      });
     }
   };
   visit(file);
@@ -350,7 +381,9 @@ export function loadLine(source, path, name, target) {
 /** `source` with `line` before its code, and after the directive that makes the code strict. */
 export function withFirstLine(source, line) {
   const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(source)?.[0] ?? "";
-  return directive + line + source.slice(directive.length);
+  // The line follows at once, where an end of line ended the directive.
+  const end = /["']$/.test(directive) ? ";" : "";
+  return directive + end + line + source.slice(directive.length);
 }
 
 /**
