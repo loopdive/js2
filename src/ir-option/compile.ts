@@ -539,7 +539,6 @@ async function prepareForIr(
     provided: isCommand ? providedModule : undefined,
     compiledLibrary: mayCommandTakeLibrary && !inLinearMemory ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
-  if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
   if ((options.checkTypes && !options.skipSemanticDiagnostics) || (!isCommand && (options.wit || options.component))) {
@@ -605,7 +604,7 @@ async function prepareForIr(
   ];
   const joined = { page: page?.globals, library: provides };
   const unbridged = hasBridge(options) ? lost.filter(isFunction) : [];
-  const lacks = options.ir ? [] : programLacks(ast, unbridged, joined, libraries);
+  const lacks = options.ir ? [] : [...nodeLacks, ...programLacks(ast, unbridged, joined, libraries)];
   const packageOf = ({ at }: Lack): string | undefined => at && packageOfFile(at.getSourceFile().fileName);
   const own = lacks.filter((lack) => packageOf(lack) === undefined);
   // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.

@@ -65,7 +65,7 @@ export function octane_teardown() {
  * Compiler options of every js2 lane. Octane sources are classic Scripts (sloppy mode): `inferModuleStrictArguments:
  * false` keeps the compiler from treating the driver as a strict module (#6937).
  */
-export const COMMON_OPTIONS = {
+const COMMON_OPTIONS = {
   allowJs: true,
   skipSemanticDiagnostics: true,
   validate: false,
@@ -73,10 +73,32 @@ export const COMMON_OPTIONS = {
 };
 
 /** IR-only: the Prepared whole-program path (the test262 `TEST262_COMPILER_PATH=ir` front door). */
-export const PREPARED_OPTIONS = {
+const PREPARED_OPTIONS = {
   target: "standalone",
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 };
+
+/**
+ * How js2 builds the program `bench`. One that gives texts to `eval` at run time names the globals which those read in
+ * `runTimeCodeGlobals` (manifest.json). It is a module with sloppy code, since QuickJS, which runs the texts, sees of
+ * the program only what is on its global object. The others keep an `eval` that no run reaches, and need no engine.
+ * @param {string} bench
+ */
+export function buildOptions(bench) {
+  const runsTexts = MANIFEST.benchmarks[bench].runTimeCodeGlobals !== undefined;
+  const { inferModuleStrictArguments, ...ofModule } = COMMON_OPTIONS;
+  return { runsTexts, options: { ...(runsTexts ? ofModule : COMMON_OPTIONS), ...PREPARED_OPTIONS } };
+}
+
+/** As in `src/shared/contracts/cjs-loader-abi.ts`, which the plain JavaScript lanes cannot load in Node 20. */
+export const SLOPPY_DIRECTIVE = '"__cjs_sloppy";';
+
+/** `source` as sloppy code of a module, whose names in `runTimeCodeGlobals` are also on its global object. */
+export function sharingGlobals(source, { runTimeCodeGlobals: names }) {
+  if (!names) return source;
+  const shares = names.map((name) => `globalThis.${name} = ${name};`);
+  return [SLOPPY_DIRECTIVE, source, ...shares].join("\n");
+}
 
 /** The exports with a number signature: the native lanes read no JSDoc type, and only a typed export is host-callable. */
 const typedExports = (epilogue) =>
@@ -123,7 +145,7 @@ export function buildDriver(bench, opts = {}) {
     parts.push(meta.tamper);
   }
   parts.push(opts.typed ? typedExports(EPILOGUE) : EPILOGUE);
-  return withoutReplacedFunctions(parts.join("\n"));
+  return sharingGlobals(withoutReplacedFunctions(parts.join("\n")), meta);
 }
 
 /** Plain-script form of a driver (no `export`): its functions are in the global `SCRIPT_GLOBAL`, as a cold run needs. */

@@ -12,7 +12,9 @@ import { pageModule, programScript } from "./script.mjs";
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
 const CHILD = join(import.meta.dirname, "child.mjs");
-const TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 180_000;
+/** No round starts after this time, so programs that take half a minute get fewer. */
+const ROUNDS_MS = 60_000;
 export const COLD_ROUNDS = 9;
 
 /**
@@ -24,7 +26,8 @@ export const COLD_ROUNDS = 9;
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[sorted.length >> 1];
+  const half = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
 }
 
 /**
@@ -37,7 +40,8 @@ function median(values) {
 export async function measureColdFiles(lanes, { entry, args = [], input, page }, rounds = COLD_ROUNDS) {
   const samples = lanes.map(() => []);
   let expected;
-  for (let round = 0; round < rounds; round++) {
+  const started = performance.now();
+  for (let round = 0; round < rounds && (round === 0 || performance.now() - started < ROUNDS_MS); round++) {
     for (const [index, lane] of lanes.entries()) {
       const command =
         lane.kind === "native"
