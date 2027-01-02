@@ -14,8 +14,9 @@ export function isErased(node: ts.Node): boolean {
   if (isTypeOnly(node)) return true;
   if (ts.isHeritageClause(node)) return node.token === ts.SyntaxKind.ImplementsKeyword;
   if (ts.isParameter(node)) return ts.isIdentifier(node.name) && node.name.text === "this";
-  // The signature of an overload, an index signature.
-  if (ts.isFunctionLike(node) && (node as ts.FunctionLikeDeclaration).body === undefined) return true;
+  // The signature of an overload, an index signature. A method of an object has to have a body.
+  if (ts.isFunctionLike(node) && (node as ts.FunctionLikeDeclaration).body === undefined)
+    return !ts.isObjectLiteralExpression(node.parent);
   const { modifiers } = node as { modifiers?: ts.NodeArray<ts.ModifierLike> };
   return (
     modifiers?.some(

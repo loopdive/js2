@@ -19,10 +19,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, extname, join, relative } from "node:path";
+import { dirname, extname, join } from "node:path";
 
 import { cacheRoot, installOnce, setupPopular } from "../popular/setup.mjs";
-import { addMockedModules } from "./mocks.mjs";
+import { addComputedImports } from "./computed-imports.mjs";
+import { addMockedModules, specifierFrom, withFirstLine } from "./mocks.mjs";
 import { REGISTRY_SOURCE } from "./registry.mjs";
 
 const HERE = import.meta.dirname;
@@ -112,7 +113,13 @@ function filesIn(root, directory, found = { texts: {}, links: [] }) {
 /** The module that makes the repository's symbolic links in a compiled program, which begins with texts alone. */
 export const LINKS = "links.js";
 const linksSource = (links) =>
-  `import { symlinkSync } from "node:fs";\nfor (const [target, path] of ${JSON.stringify(links)}) symlinkSync(target, path);\n`;
+  `import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname } from "node:path";
+for (const [target, path] of ${JSON.stringify(links)}) {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path);
+}
+`;
 
 /** The module that says which file's tests come next, inside the folder of frameworks. */
 export const announcementOf = (file) => `begin/${file.replaceAll("/", "__")}.js`;
@@ -134,8 +141,7 @@ export function rewriteTest(source, { toFrameworks, usesMocha, announcement }) {
   const line = isModule
     ? `import { ${names.join(", ")} } from "${toFrameworks}/mocha.js";`
     : `var { ${names.join(", ")} } = require("${toFrameworks}/mocha.js");`;
-  const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(rewritten)?.[0] ?? "";
-  return `${directive}${first}${line}${rewritten.slice(directive.length)}`;
+  return withFirstLine(rewritten, first + line);
 }
 
 /** Puts the test frameworks beside the package's files and answers where. */
@@ -152,7 +158,8 @@ export function addFrameworks(root) {
 
 /**
  * @returns {Promise<{ root: string, base: string, version: string, testFiles: string[], deferred: Map<string, string>,
- * privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `privateFiles`: the JSON file of what a compiled program can read
+ * computing: string[], privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `computing`: those with names that Node has to
+ * find (`computed-imports.mjs`); `privateFiles`: the JSON file of what a compiled program can read
  */
 export async function setupOwnTests(name, pin) {
   const release = setupPopular(name);
@@ -170,24 +177,24 @@ export async function setupOwnTests(name, pin) {
   for (const file of testFiles) writeFileSync(join(frameworks, announcementOf(file)), "");
   const isTestCode = (file) => pattern.test(file) || /(?:^|\/)(?:tests?|specs?|__tests__|__utils)\//.test(file);
   const deferred = new Map(Object.entries(pin.deferred ?? {}));
-  for (const file of files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path))) {
+  const testCode = files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path));
+  for (const file of testCode) {
     const path = join(root, file);
-    const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
     const usesMocha = pin.framework === "mocha" && pattern.test(file);
     writeFileSync(
       path,
       rewriteTest(readFileSync(path, "utf8"), {
-        toFrameworks:
-          toFrameworks.startsWith(".") && !toFrameworks.startsWith(".own") ? toFrameworks : `./${toFrameworks}`,
+        toFrameworks: specifierFrom(path, frameworks),
         usesMocha,
         announcement: pattern.test(file) ? announcementOf(file) : undefined,
       }),
     );
   }
   for (const file of testFiles) await addMockedModules(root, file);
+  const computing = testCode.filter((file) => addComputedImports(root, file));
   const privateFiles = join(frameworks, "files.json");
   const { texts, links } = filesIn(root, pin.directory ?? "");
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
-  return { root, base, version: release.version, testFiles, deferred, privateFiles };
+  return { root, base, version: release.version, testFiles, deferred, computing, privateFiles };
 }

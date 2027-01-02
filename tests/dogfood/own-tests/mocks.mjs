@@ -191,12 +191,11 @@ export async function instanceSource(root, { directory, output, subjects, kind, 
 }
 
 /** The module that `() => import("name")` names, or the name itself where a framework takes that. */
-function importedName(node) {
+export function importedName(node) {
   if (ts.isStringLiteralLike(node)) return node.text;
   const call = ts.isArrowFunction(node) ? node.body : node;
-  return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword
-    ? call.arguments[0]?.text
-    : undefined;
+  const isImport = ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword;
+  return isImport && ts.isStringLiteralLike(call.arguments[0]) ? call.arguments[0].text : undefined;
 }
 
 /** The names of an object that a test file writes, in its literal or later: one is `undefined` where it does not say. */
@@ -264,6 +263,35 @@ function findInstances(source, path) {
   return instances;
 }
 
+/** How the file `path` names the file `target`. */
+export function specifierFrom(path, target) {
+  const from = relative(dirname(path), target).replaceAll("\\", "/");
+  return from.startsWith("../") ? from : `./${from}`;
+}
+
+/** The line with which the test file `source` gets the module `target` as `name`. */
+export function loadLine(source, path, name, target) {
+  const isModule = ts.isExternalModule(ts.createSourceFile(path, source, ts.ScriptTarget.ESNext));
+  const specifier = JSON.stringify(specifierFrom(path, target));
+  return isModule ? `import * as ${name} from ${specifier};` : `const ${name} = require(${specifier});`;
+}
+
+/** `source` with `line` before its code, and after the directive that makes the code strict. */
+export function withFirstLine(source, line) {
+  const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(source)?.[0] ?? "";
+  return directive + line + source.slice(directive.length);
+}
+
+/** `source` with the text of each edit in the place of the node that it is `at`. */
+export function withEdits(source, edits) {
+  let [text, end] = ["", 0];
+  for (const { at, text: inserted } of edits.sort((a, b) => a.at.getStart() - b.at.getStart())) {
+    text += source.slice(end, at.getStart()) + inserted;
+    end = at.getEnd();
+  }
+  return text + source.slice(end);
+}
+
 /**
  * Writes the instances that a test file needs beside the frameworks, and lets the file use them. A call for a module
  * that can't be made stays as it is, and fails.
@@ -274,7 +302,6 @@ export async function addMockedModules(root, file) {
   if (!/\bmock(?:Import)?\b|\bresetModules\b/.test(source)) return;
   const directory = join(root, ".own-tests/instances");
   mkdirSync(directory, { recursive: true });
-  const isModule = ts.isExternalModule(ts.createSourceFile(path, source, ts.ScriptTarget.ESNext));
   let imports = "";
   const edits = [];
   for (const [index, instance] of findInstances(source, path).entries()) {
@@ -282,15 +309,8 @@ export async function addMockedModules(root, file) {
     const made = await instanceSource(root, { ...instance, directory: dirname(path), output }).catch(() => undefined);
     if (made === undefined) continue;
     writeFileSync(output, made);
-    const from = relative(dirname(path), output).replaceAll("\\", "/");
-    const name = JSON.stringify(from.startsWith("..") ? from : `./${from}`);
-    imports += isModule ? `import * as __mocked${index} from ${name};` : `const __mocked${index} = require(${name});`;
+    imports += loadLine(source, path, `__mocked${index}`, output);
     edits.push(...instance.edits.map(({ at, textWith }) => ({ at, text: textWith(`__mocked${index}`) })));
   }
-  let [text, end] = ["", 0];
-  for (const { at, text: inserted } of edits.sort((a, b) => a.at.getStart() - b.at.getStart())) {
-    text += source.slice(end, at.getStart()) + inserted;
-    end = at.getEnd();
-  }
-  writeFileSync(path, imports + text + source.slice(end));
+  writeFileSync(path, withFirstLine(withEdits(source, edits), imports));
 }
