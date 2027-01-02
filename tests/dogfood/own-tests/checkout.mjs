@@ -55,7 +55,7 @@ export const GLOBALS = {
   jest: [...HOOKS, "describe", "expect", "it", "jest", "test"],
   vitest: [...HOOKS, "assert", "describe", "expect", "expectTypeOf", "it", "onTestFinished", "test", "vi"],
 };
-const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\2/g;
+export const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\2/g;
 const SPECIFIER_AND_END = new RegExp(`${SPECIFIER.source}(\\s*\\))?`, "g");
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 
@@ -67,7 +67,7 @@ const git = (root, ...args) =>
   }).trim();
 
 /** The tests' own dependencies, installed once for each lockfile beside the packages themselves. */
-function testDependencies() {
+export function testDependencies() {
   const hash = createHash("sha256")
     .update(readFileSync(join(HERE, "package-lock.json")))
     .digest("hex")
@@ -223,7 +223,7 @@ export function addFrameworks(root) {
 }
 
 /**
- * @returns {Promise<{ root: string, version: string, testFiles: string[], deferred: Map<string, string>,
+ * @returns {Promise<{ root: string, base: string, version: string, testFiles: string[], deferred: Map<string, string>,
  * computing: string[], privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `computing`: those with names that Node has to
  * find (`computed-imports.mjs`); `privateFiles`: the JSON file of what a compiled program can read
  */
@@ -278,5 +278,5 @@ export async function setupOwnTests(name, pin) {
   texts["/.git/HEAD"] = readFileSync(join(root, ".git/HEAD"), "utf8");
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
-  return { root, version: release.version, testFiles, deferred, computing, privateFiles };
+  return { root, base, version: release.version, testFiles, deferred, computing, privateFiles };
 }

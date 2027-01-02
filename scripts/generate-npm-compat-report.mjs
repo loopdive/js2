@@ -1625,11 +1625,15 @@ for (const name of popularNames) {
   const report = await createPackageEntryHarness({ name, issue: 10244, setup: setupFactory })({ quiet: true });
   const perf = await perfNpmCompatPackage(name, { setupFactory });
   const samples = sampleEvidence(perf);
-  const own = hasOwnTests(name) ? await runOwnTests(name).catch((error) => ({ error })) : null;
+  const own = hasOwnTests(name) ? await runOwnTests(name, { allTargets: true }).catch((error) => ({ error })) : null;
   const evidence = own?.results?.scored > 0 ? upstreamSuiteEvidence(own, `${name}'s own tests`, OWN_TESTS_ISSUE) : null;
   const reason = String(own?.error?.message ?? own?.summary.headline);
   const withoutOwn = own ? { ...samples, ownTests: { status: "no-result", reason } } : samples;
-  const tests = evidence ? { ...evidence.tests, packageApiWorkload: samples } : withoutOwn;
+  const { kind } = evidence?.tests ?? {};
+  const targets = Object.fromEntries(
+    Object.entries(own?.targets ?? {}).map(([target, { tests: _, ...score }]) => [target, { kind, ...score }]),
+  );
+  const tests = evidence ? { ...evidence.tests, targets, packageApiWorkload: samples } : withoutOwn;
   packages.push(await buildPackageEntry({ ...identity, report, perf, tests, playground: evidence?.playground }));
 }
 

@@ -20,6 +20,7 @@
 
 import { isWrapperName, wrapperNames } from "./cjs-wrapper-names.js";
 import { outermostParenthesized } from "./shared/binding-writes.js";
+import { constantStringValue } from "./shared/literal-string-value.js";
 import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "./import-resolver.js";
@@ -565,13 +566,11 @@ function collectInBranchRequireHoists(sf: ts.SourceFile, rewrites: RequireRewrit
 }
 
 /**
- * If `expr` is `require('literal')`, return the literal string. Otherwise null.
+ * The name in `require("name")`, where the text spells it, or null.
  */
 export function extractRequireSpecifier(expr: ts.Node): string | null {
   if (!ts.isCallExpression(expr)) return null;
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "require") return null;
   if (expr.arguments.length !== 1) return null;
-  const arg = expr.arguments[0];
-  if (!ts.isStringLiteral(arg) && !ts.isNoSubstitutionTemplateLiteral(arg)) return null;
-  return arg.text;
+  return constantStringValue(expr.arguments[0]!) ?? null;
 }

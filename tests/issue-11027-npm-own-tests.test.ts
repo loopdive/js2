@@ -383,6 +383,46 @@ describe("the npm packages' own tests", () => {
     expect(result).toEqual({ first: "", second: "" });
   });
 
+  it("starts each file in one directory, and runs its tests in the one that it leaves", async () => {
+    const file = (directory: string) => `import { assert, test } from "ubqtest";
+      const before = process.cwd();
+      ${directory ? `process.chdir(${JSON.stringify(directory)});` : ""}
+      const after = process.cwd();
+      test("begin", () => assert.equal(before.endsWith(${JSON.stringify(root.split("/").at(-1))}), true));
+      test("run", () => assert.equal(process.cwd(), after));`;
+    const results = await outcomes("ubqtest", file("/"), file(""), file(tmpdir()));
+    expect(results).toEqual(Array(3).fill({ begin: "", run: "" }));
+  });
+
+  it("names the directory of the repository as a compiled program does", async () => {
+    const name = "JSON.stringify([process.cwd(), process.cwd() + '/a'])";
+    const [names] = await outcomes("ubqtest", `import { test } from "ubqtest"; test(${name}, () => {});`);
+    expect(names).toEqual({ '["/","/a"]': "" });
+  });
+
+  it("matches values by their class in tap alone", async () => {
+    const pattern = "{ count: Number, name: String, list: Array, gone: undefined }";
+    const value = '{ count: 1, name: "a", list: [] }';
+    const [tap] = await outcomes(
+      "tap",
+      `import t from "tap";
+       t.test("good", (t) => { t.match(${value}, ${pattern}); t.match(/a/, RegExp); t.end(); });
+       t.test("bad", (t) => { t.match({ count: "1" }, { count: Number }); t.end(); });
+       t.test("null", (t) => { t.match(null, Object); t.end(); });`,
+    );
+    expect(tap).toEqual({ good: "", bad: expect.stringContaining("match"), null: expect.stringContaining("match") });
+    const [ubqtest] = await outcomes(
+      "ubqtest",
+      `import { assert, test } from "ubqtest"; test("class", () => assert.match(${value}, ${pattern}));`,
+    );
+    expect(ubqtest.class).not.toBe("");
+  });
+
+  it("does not count a test that skips itself", async () => {
+    const [result] = await outcomes("ubqtest", 'import { test } from "ubqtest"; test("a", ({ skip }) => skip("why"));');
+    expect(result.a).toContain("skipped: why");
+  });
+
   it("cleans up after a file where no test follows the hook", async () => {
     const [, second] = await outcomes(
       "tap",
