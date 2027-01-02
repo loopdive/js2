@@ -29,8 +29,11 @@ mixed BSD-3 / MIT / zlib / **GPL-2** (deltablue), so they are only downloaded an
 executed locally, never committed. `manifest.json` records the license per file.
 
 Selected: richards, deltablue, crypto, raytrace, navier-stokes, splay, regexp,
-earley-boyer, box2d. Excluded with a reason (printed as `skipped` rows): zlib,
-code-load, typescript, pdfjs, mandreel, gbemu — see `manifest.json` `excluded`.
+earley-boyer, box2d, zlib, code-load, typescript, mandreel. Excluded with a reason
+(printed as `skipped` rows): pdfjs, gbemu — see `manifest.json` `excluded`.
+
+zlib and code-load give texts to `eval` at run time, which QuickJS runs (#11080).
+`runTimeCodeGlobals` in `manifest.json` names the globals that those texts read.
 
 ## How a row is produced
 
@@ -46,7 +49,7 @@ a module, where the second one is a SyntaxError.
 `run.mjs` spawns **one child process per (bench, lane)** with two wall-clock
 budgets: `--timeout` (compile + instantiate, default 900 s — mandreel
 compiles for minutes) and `--run-timeout` (the
-measured run after the worker reports it is ready, default 180 s). A killed
+measured run after the worker reports it is ready, default 600 s). A killed
 worker becomes a `skipped` row whose `reason` names the phase:
 
 | lane | worker | how |
@@ -70,9 +73,11 @@ for reproduction.
 ## Reading the numbers
 
 - **Score** = `reference[0] / meanUsPerRun × 100` — Octane's formula from the
-  mean. **Ratio** = `node.minUsPerRun / lane.minUsPerRun` (min-of-5, as
+  mean. **Ratio** = `node.minUsPerRun / lane.minUsPerRun` (minimum of the
+  samples, as
   `benchmarks/cross-engine`). Deviations from Octane proper are listed in the
-  JSON `methodology` field (fixed reps instead of a 1 s window, N=5, splay
+  JSON `methodology` field (fixed reps instead of a 1 s window, up to 5
+  samples and none started after a minute, splay
   latency not measured, arithmetic mean over the two parts of crypto /
   earley-boyer).
 - **Cold** (`coldUs`, the js2 lanes and their node reference): a fresh process per
