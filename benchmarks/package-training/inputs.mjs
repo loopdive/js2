@@ -7,9 +7,20 @@ import { parse } from "acorn";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+function literal(text, kind, escapeText) {
+  // Library selection can see names and calls in the raw source. Write one
+  // escape per UTF-16 unit, including each half of a surrogate pair.
+  if (escapeText) {
+    const units = text.replace(/[\s\S]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+    return kind === "string" ? '"' + units + '"' : units;
+  }
+  return kind === "string" ? JSON.stringify(text) : text.replace(/\\|\x60|\$\{/g, "\\$&").replaceAll("\r", "\\r");
+}
+
 // Only replace complete text tokens. Never splice a sample into code or
 // into an interpolation. Offsets refer to the unmodified, pinned bundle.
-export function withSamples(source, texts) {
+export function withSamples(source, texts, escapeText = false) {
+  assert.equal(typeof escapeText, "boolean", "Expected a boolean escapeText");
   const pending = new Map(texts.map(({ start, value }) => [start, value]));
   assert(pending.size > 0 && pending.size === texts.length, "Expected distinct input positions");
   const samples = new Set(pending.values());
@@ -24,11 +35,7 @@ export function withSamples(source, texts) {
       assert(typeof value === "string" && (type.label === "string" || type.label === "template"), "Expected text");
       assert(!samples.has(value), "Training shares an input with the measured program");
       assert(typeof sample === "string" && sample.length === value.length, "Expected the same UTF-16 length");
-      const replacement =
-        type.label === "string"
-          ? JSON.stringify(sample)
-          : sample.replace(/\\|\x60|\$\{/g, "\\$&").replaceAll("\r", "\\r");
-      output += source.slice(from, start) + replacement;
+      output += source.slice(from, start) + literal(sample, type.label, escapeText);
       from = end;
       pending.delete(start);
     },
@@ -47,7 +54,7 @@ export function inputs(manifest) {
   assert.notEqual(program.answer, training.answer, "Training must have an observable effect");
   const bytes = load(program);
   const texts = training.texts.map((t) => ({ start: t.start, value: load(t) }));
-  const variant = withSamples(bytes, texts);
+  const variant = withSamples(bytes, texts, training.escapeText);
   const sha256 = hash("sha256", variant);
   if (training.sha256 !== undefined) assert.equal(sha256, training.sha256, "Training digest");
   return {

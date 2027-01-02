@@ -5,7 +5,7 @@
 // `details()` and `tests` are nodes: what an open program shows first, and what stands in the column with its tests. A lane
 // can have `tests` of its own instead.
 import { element } from "./benchmark-bar.js";
-import { CHART_STYLE, chartOf } from "./benchmark-chart.js";
+import { CHART_STYLE, chartsOf } from "./benchmark-chart.js";
 import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 import { SETUP_STYLE } from "./benchmark-setup.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
@@ -26,18 +26,21 @@ function trendCell(lane) {
   );
 }
 
-/** A column with a time or a size. */
+/** A column with a figure. */
 const costColumn = (title, name) => ({
   title,
   better: "lower",
-  kind: "size",
-  cell: (lane) => element("td", "size", lane[name] ?? "–"),
+  kind: "cost",
+  cell: (lane) => element("td", "cost", lane[name] ?? "–"),
 });
 
+/** A column whose chart draws the bars. */
+const chartColumn = (name) => ({ kind: name, cell: (lane, bars) => element("td", name, bars[name](lane)) });
+
 const COLUMNS = {
-  speed: { kind: "speed", cell: (lane, bar) => element("td", "speed", bar(lane)) },
+  speed: chartColumn("speed"),
   compile: costColumn("Compile", "compile"),
-  size: costColumn("Size", "size"),
+  size: chartColumn("size"),
   trend: { title: "Trend", kind: "trend", better: "higher", cell: trendCell },
 };
 
@@ -102,22 +105,22 @@ function testsCells(program, lane) {
   return [cell];
 }
 
-function laneCells(lane, columns, bar) {
-  if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane, bar));
+function laneCells(lane, columns, bars) {
+  if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane, bars));
   const problem = element("td", "problem", problemNote(lane));
   problem.colSpan = columns.length;
   return [problem];
 }
 
-function programBody(program, columns, { showTests, chart }) {
-  const bar = chart.barsOf(program.lanes);
+function programBody(program, columns, { showTests, charts }) {
+  const bars = Object.fromEntries(Object.entries(charts).map(([name, chart]) => [name, chart.barsOf(program.lanes)]));
   const rows = program.lanes.map((lane) =>
     element(
       "tr",
       "",
       ...(showTests ? testsCells(program, lane) : []),
       element("td", "build", lane.build),
-      ...laneCells(lane, columns, bar),
+      ...laneCells(lane, columns, bars),
     ),
   );
   rows[0].prepend(nameCell(program));
@@ -142,20 +145,19 @@ export function tableStyles() {
 
 /**
  * The table of `programs`. `notes` says in a few words what a column measures, and with `notes.tests` there is a column for
- * the tests. `bars` says what the bars show, and `states` what blue and red stand for where that is not cold and warm.
+ * the tests. `options` are those of `chartsOf`. Without any size there is no column for it.
  */
-export function speedTable({ title = "", programs }, { columns, notes = {}, states, bars = "speed" }) {
-  const chart = chartOf(
-    bars,
-    programs.flatMap(({ lanes }) => lanes),
-    { states },
-  );
-  const shown = { showTests: notes.tests !== undefined, chart };
-  const headings = columns.map((name) =>
-    name === "speed"
-      ? heading({ ...COLUMNS.speed, title: chart.title }, notes.speed, chart.heading())
-      : heading(COLUMNS[name], notes[name]),
-  );
+export function speedTable({ title = "", programs }, { columns: wanted, notes = {}, ...options }) {
+  const lanes = programs.flatMap((program) => program.lanes);
+  const charts = chartsOf(lanes, options);
+  const columns = wanted.filter((name) => name !== "size" || charts.size);
+  const shown = { showTests: notes.tests !== undefined, charts };
+  const headings = columns.map((name) => {
+    const chart = charts[name];
+    return chart
+      ? heading({ ...COLUMNS[name], title: chart.title }, notes[name], chart.heading())
+      : heading(COLUMNS[name], notes[name]);
+  });
   headings.unshift(element("th", "head build"));
   if (shown.showTests) headings.unshift(heading({ title: "Tests", kind: "tests" }, notes.tests));
   return element(

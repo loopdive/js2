@@ -1,18 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { transform } from "esbuild";
 import { MODULE_SIZE_LANES } from "./landing-benchmark-corpus.mjs";
-
-export async function minifiedJavaScriptByteLength(source) {
-  const result = await transform(source, {
-    format: "esm",
-    legalComments: "none",
-    loader: "js",
-    minify: true,
-    target: "es2022",
-  });
-  return Buffer.byteLength(result.code);
-}
 
 export function formatModuleByteSize(bytes) {
   assertPositiveInteger(bytes, "bytes");

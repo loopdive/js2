@@ -13,7 +13,7 @@ import vm from "node:vm";
 import { build } from "esbuild";
 
 import { type ColdTime, measureCold, measureColdFiles, medianRun } from "../benchmarks/cold/measure.mjs";
-import { programScript, SCRIPT_GLOBAL } from "../benchmarks/cold/script.mjs";
+import { programScript, SCRIPT_GLOBAL, scriptBytes } from "../benchmarks/cold/script.mjs";
 import { sideModuleSource, startWithSideModules } from "../benchmarks/side-module.js";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compile, type CompileOptions } from "../src/index.js";
@@ -157,6 +157,7 @@ async function measure({ id, source, linear }: (typeof PROGRAMS)[number], direct
     source,
     coldJsUs: js.us,
     coldJsSteps: js.steps,
+    jsBytes: await scriptBytes(program),
     jsUs: warmTime(javascript, answer),
     lanes: [...lanes, native],
   };

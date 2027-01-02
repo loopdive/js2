@@ -35,7 +35,7 @@ while it loads stops the whole program: each half is then compiled again, which 
   [#11038](11038-import-calls-in-projects.md).
 - `runInParts`: a program without a result is split at the files that the error names, or that other tests disturb in
   Node, and in halves only where nothing is named.
-- A package's own dependencies are the versions that its release asks for (`linkDependencies`), not those of the tests.
+- A package's own dependencies are the versions that its release asks for (`copyDependencies`), not those of the tests.
 - The shared `expect` gets every matcher behind `resolves` and `rejects`, and holds an error snapshot to the whole text.
 - js2 compiles the tests with `prefer: "quick-build"`: they measure answers, not speed.
 

@@ -109,7 +109,8 @@ if (linear) {
     const parser = join(output, "parser");
     buildParser(linear, parser, training?.samples);
     assert.equal(sha(linear), manifest.linear.sha256);
-    manifest.native = { ...manifest.linear, executableSha256: sha(readFileSync(parser)) };
+    const executable = readFileSync(parser);
+    manifest.native = { ...manifest.linear, bytes: executable.length, executableSha256: sha(executable) };
   } catch (error) {
     manifest.native = failure(error);
   }

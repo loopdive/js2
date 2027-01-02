@@ -148,8 +148,12 @@ export function buildDriver(bench, opts = {}) {
   return sharingGlobals(withoutReplacedFunctions(parts.join("\n")), meta);
 }
 
+const withoutExports = (driver) => driver.replace(/^export function octane_/gm, "function octane_");
+
+/** CommonJS form of a driver: sloppy code like its script form, with exports that a bundler knows (#11082). */
+export const forCommonJs = (driver) => `${withoutExports(driver)}\nmodule.exports = { octane_run, octane_teardown };\n`;
+
 /** Plain-script form of a driver (no `export`): its functions are in the global `SCRIPT_GLOBAL`, as a cold run needs. */
 export function forScript(driver) {
-  const body = driver.replace(/^export function octane_/gm, "function octane_");
-  return `${body}\nglobalThis.${SCRIPT_GLOBAL} = { octane_run, octane_teardown };\n`;
+  return `${withoutExports(driver)}\nglobalThis.${SCRIPT_GLOBAL} = { octane_run, octane_teardown };\n`;
 }

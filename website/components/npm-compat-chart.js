@@ -7,8 +7,9 @@
 // ECMAScript edition that a package may need.
 // The view "summary" is for the homepage: the totals, and the most popular packages that are tested with their own tests.
 import { element } from "./benchmark-bar.js";
-import { whenChosen } from "./benchmark-engine.js";
+import { sizeButtons, whenChosen } from "./benchmark-engine.js";
 import { npmSetup } from "./benchmark-setup.js";
+import { engineNote } from "./benchmark-size-bar.js";
 import { speedTable, tableStyles, trendStart } from "./benchmark-rows.js";
 import { ALL, lanesFor } from "./benchmark-speed-data.js";
 import { CHOICE_STYLE, choiceButtons } from "./choice-buttons.js";
@@ -51,7 +52,11 @@ const CHOICES = {
   tests: { name: "Tests", labels: resultLabels(RESULTS.tests) },
 };
 
-const NOTES = { tests: "own tests passed, unless noted", speed: "first call in a new process, and after many" };
+const NOTES = {
+  tests: "own tests passed, unless noted",
+  speed: "first call in a new process, and after many",
+  size: "package with the calls",
+};
 
 function choiceIn(choice) {
   const { labels } = CHOICES[choice];
@@ -148,12 +153,12 @@ class NpmCompatChart extends HTMLElement {
       const { report, programs } = await loadReport(sources);
       const measured = document.getElementById("npm-compat-measured");
       if (measured) measured.textContent = measuredSummary(report);
-      const view = sources.view === "summary" ? this._summary(programs) : this._page(programs);
+      const view = sources.view === "summary" ? this._summary() : this._page(programs);
       content.replaceChildren(...view.parts);
-      whenChosen(({ target, bars }) =>
+      whenChosen(({ target, bars, engines }) =>
         view.show(
           programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) })),
-          bars,
+          { bars, engines },
         ),
       );
     } catch (error) {
@@ -165,7 +170,7 @@ class NpmCompatChart extends HTMLElement {
   _page(programs) {
     const filter = { limit: EDITIONS.length, withUnknown: true };
     const results = element("div", "results");
-    let bars;
+    let charts;
     const show = () => {
       const counted = withinEdition(programs, filter.limit, filter.withUnknown);
       const shown = withResults(counted, choiceIn);
@@ -173,17 +178,20 @@ class NpmCompatChart extends HTMLElement {
       const tables = groups.map(({ title, programs: group }) =>
         speedTable(
           { title: title && `${title} (${group.length})`, programs: group.map(rowOf) },
-          { bars, columns: ["speed", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
+          { ...charts, columns: ["speed", "size", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
         ),
       );
       const nothing = element("p", "message", "No tested package fits this choice.");
-      results.replaceChildren(totalsList(counted), ...(tables.length > 0 ? [...tables, npmSetup(shown)] : [nothing]));
+      results.replaceChildren(
+        totalsList(counted),
+        ...(tables.length > 0 ? [...tables, ...npmFooter(shown, charts)] : [nothing]),
+      );
     };
     return {
-      parts: [element("div", "controls", ...choices(show), editionFilter(filter, show)), results],
-      show(chosen, chosenBars) {
+      parts: [element("div", "controls", ...choices(show), sizeButtons(), editionFilter(filter, show)), results],
+      show(chosen, chosenCharts) {
         programs = chosen;
-        bars = chosenBars;
+        charts = chosenCharts;
         show();
       },
     };
@@ -194,7 +202,7 @@ class NpmCompatChart extends HTMLElement {
     return { parts: [results], show: (...shown) => results.replaceChildren(...this._popular(...shown)) };
   }
 
-  _popular(programs, bars) {
+  _popular(programs, charts) {
     const popular = ordered("popular", programs)[0]?.programs ?? [];
     const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && ownTests(pkg));
     const shown = own.slice(0, Number(this.getAttribute("limit")));
@@ -204,11 +212,20 @@ class NpmCompatChart extends HTMLElement {
     }));
     return [
       totalsList(programs),
-      speedTable({ programs: rows }, { bars, columns: ["speed"], notes: NOTES }),
-      npmSetup(shown),
+      speedTable({ programs: rows }, { ...charts, columns: ["speed", "size"], notes: NOTES }),
+      ...npmFooter(shown, charts),
     ];
   }
 }
+
+/** What was measured with what, below the tables. */
+const npmFooter = (programs, { engines }) => [
+  npmSetup(programs),
+  ...engineNote(
+    programs.flatMap(({ lanes }) => lanes),
+    engines,
+  ),
+];
 
 /** Without a trend, a row has nothing to open. */
 const withoutTrend = ({ trend, ...lane }) => lane;
