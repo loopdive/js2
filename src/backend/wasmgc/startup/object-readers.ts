@@ -4,7 +4,7 @@
 // module. These are the functions that a module needs so that its state can be read.
 
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { FuncTypeDef, WasmExport } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import { isPacked } from "../../../wasm/physical/numeric-signatures.js";
 import { type PackedFunction, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -23,24 +23,22 @@ export interface StateReader {
 
 const I32: ValType = { kind: "i32" };
 const globalReader = (index: number): string => `global ${index}`;
-const functionExport = (index: number): string => `function ${index}`;
 
 /**
- * `module` with functions that read its objects and globals, and with only what {@link stateReader} needs exported.
- * Their code joins that of `module`.
+ * `module` with functions that read its objects and globals, and a reader for an instance of it. Their code joins that
+ * of `module`.
+ *
+ * (#11115) Its only export is a table of all functions: an engine takes ten million entries there, but 100,000 exports.
  */
-export function withStateReaders(module: PackedStorage, objects: ObjectTypes): PackedStorage {
+export function withStateReaders(module: PackedStorage, objects: ObjectTypes) {
   const firstType = indexPhysicalTypes(module.types).entries.length;
   const types: FuncTypeDef[] = [];
   const functions: PackedFunction[] = [];
-  const exports: WasmExport[] = module.functions.map((_, index) => ({
-    name: functionExport(index),
-    desc: { kind: "func", index },
-  }));
+  const positions = new Map<string, number>();
   const add = (name: string, params: ValType[], result: ValType, body: Instr[]): void => {
-    exports.push({ name, desc: { kind: "func", index: module.functions.length + functions.length } });
+    positions.set(name, module.functions.length + functions.length);
     functions.push(
-      packFunction(module.code, { name, typeIdx: firstType + types.length, locals: [], body, exported: true }),
+      packFunction(module.code, { name, typeIdx: firstType + types.length, locals: [], body, exported: false }),
     );
     types.push({ kind: "func", params, results: [result] });
   };
@@ -80,26 +78,28 @@ export function withStateReaders(module: PackedStorage, objects: ObjectTypes): P
   module.globals.forEach(({ type }, index) =>
     addForValue(globalReader(index), [], type, [{ op: "global.get", index }]),
   );
-  return {
+  const all = [...module.functions, ...functions];
+  const readable: PackedStorage = {
     ...module,
     types: [...module.types, ...types],
-    functions: [...module.functions, ...functions],
-    exports,
+    functions: all,
+    tables: [{ elementType: "funcref", min: all.length }],
+    elements: [{ tableIdx: 0, offset: [{ op: "i32.const", value: 0 }], funcIndices: all.map((_, index) => index) }],
+    exports: [{ name: "functions", desc: { kind: "table", index: 0 } }],
   };
-}
-
-/** Reads an instance of what {@link withStateReaders} returned. */
-export function stateReader(exports: WebAssembly.Exports, objects: ObjectTypes): StateReader {
-  const call = (name: string, ...args: readonly unknown[]): unknown => (exports[name] as Reader)(...args);
-  return {
-    typeOf: (object) => call("type", object) as number,
-    lengthOf: (type, array) =>
-      objects.get(type)!.kind === "array" ? (call(`${type} length`, array) as number) : objects.get(type)!.slots.length,
-    slot: (type, object, position) =>
-      objects.get(type)!.kind === "array"
-        ? call(`${type} element`, object, position)
-        : call(`${type} field ${position}`, object),
-    global: (index) => call(globalReader(index)),
-    function: (index) => exports[functionExport(index)],
+  const isArray = (type: number): boolean => objects.get(type)!.kind === "array";
+  const readerOf = ({ functions: table }: WebAssembly.Exports): StateReader => {
+    const at = (index: number) => (table as WebAssembly.Table).get(index);
+    const call = (name: string, ...args: readonly unknown[]): unknown => (at(positions.get(name)!) as Reader)(...args);
+    return {
+      typeOf: (object) => call("type", object) as number,
+      lengthOf: (type, array) =>
+        isArray(type) ? (call(`${type} length`, array) as number) : objects.get(type)!.slots.length,
+      slot: (type, object, position) =>
+        isArray(type) ? call(`${type} element`, object, position) : call(`${type} field ${position}`, object),
+      global: (index) => call(globalReader(index)),
+      function: at,
+    };
   };
+  return { readable, readerOf };
 }

@@ -9,7 +9,7 @@
 import { listUnder } from "../../../shared/contracts/list-under.js";
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { isArrayMaker } from "./array-makers.js";
+import { hasOnlyLength, isArrayMaker } from "./array-makers.js";
 import { inheritsIndexes, iteratesByIndex, copiesToArrays } from "./array-prototypes.js";
 import { needsProvenCopy, withHoles } from "./array-copies.js";
 import { type ArrayMethod, isCopying } from "./array-methods.js";
@@ -75,15 +75,11 @@ export function provenArrays(
     return method;
   };
   const copierAt = (node: ts.Node) => (api.isCallExpression(node) ? methodAt(node) : undefined);
-  /** Whether it is a literal, an `Array` or a call that makes an array that one of these can stand for. */
-  const isMaker = (at: ts.Node | string): at is ts.Expression =>
-    isArrayMaker(at, known, isOrdinary) ||
-    (typeof at !== "string" && api.isCallExpression(at) && isCopying(methodAt(at)));
-  const makerOf = ({ isIterable, isBuiltIn, isTypedArray, origin }: AbstractObject): ts.Expression | undefined => {
-    const { at } = origin;
-    if (!isIterable || isBuiltIn) return undefined;
-    if (isTypedArray) return isNew(at) ? at : undefined;
-    return isMaker(at) ? at : undefined;
+  /** The literal, the `Array` or the call that makes the array, where one of these can stand for it. */
+  const makerOf = ({ isIterable, isBuiltIn, isTypedArray, origin: { at } }: AbstractObject) => {
+    if (!isIterable || isBuiltIn || typeof at === "string") return undefined;
+    const isMaker = isTypedArray ? isNew(at) : isArrayMaker(at, known, isOrdinary) || isCopying(copierAt(at));
+    return isMaker ? (at as ts.Expression) : undefined;
   };
   const madeAt = new Map<ts.Expression, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
@@ -117,19 +113,24 @@ export function provenArrays(
   if (uses.areAll || inheritsIndexes(flow)) accepted.clear();
   uses.others.forEach(refuse);
   for (const [array, kind] of accepted) if (kind.form === "typed" && typedArrays.needsProperties(array)) refuse(array);
-  const mayLack = (array: AbstractObject): boolean =>
-    uses.shortened.has(array) || array.indexed().types.has("undefined");
-  const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
-  const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
+  /** Whether the array itself can get a hole. An element that is undefined is none. */
+  const canHaveHoles = (array: AbstractObject): boolean =>
+    uses.shortened.has(array) ||
+    array.iterated.types.has("undefined") ||
+    hasOmission(array) ||
+    hasOnlyLength(array.origin.at, known);
+  const holed = withHoles([...accepted.keys()].filter(canHaveHoles), uses.copies, madeAt);
+  const isHoled = (value: Known): boolean => objectsOf(value).some((array) => holed.has(array));
   // The console shows which of the two an element is, and so does the length of an array that gets shorter in between.
   const tellsHoles = (array: AbstractObject): boolean => printed.has(array) || uses.shortened.has(array);
-  const refuseLacking = (values: readonly Known[], tells = (_: AbstractObject): boolean => true): void => {
-    for (const on of values) if (isLacking(on) && objectsOf(on).some(tells)) objectsOf(on).forEach(refuse);
+  const mayLack = (value: Known): boolean => objectsOf(value).some((array) => array.indexed().types.has("undefined"));
+  const refuseHoled = (values: readonly Known[], tells = (_: AbstractObject): boolean => true): void => {
+    for (const on of values) if (isHoled(on) && objectsOf(on).some(tells)) objectsOf(on).forEach(refuse);
   };
   // Methods that visit the elements pass a hole over, and nothing tells one from undefined here.
-  refuseLacking(uses.skipped);
-  refuseLacking(uses.sorted, tellsHoles);
-  refuseLacking(uses.moved, (array) => printed.has(array));
+  refuseHoled(uses.skipped);
+  refuseHoled(uses.sorted, tellsHoles);
+  refuseHoled(uses.moved, (array) => printed.has(array));
   const setAll = (arrays: readonly AbstractObject[], kind: ArrayKind | undefined): void => {
     for (const array of arrays) {
       if (kind) accepted.set(array, kind);
@@ -170,7 +171,7 @@ export function provenArrays(
     for (const { node, taken } of uses.copies) if (!kindOf(taken)) madeAt.get(node)?.forEach(refuse);
     // The other way round, because one refused copy refuses those before it.
     for (const { node, taken } of [...uses.copies].reverse())
-      if (!kindOf(known.expression(node)) && needsProvenCopy(node, copierAt(node), isLacking(taken)))
+      if (!kindOf(known.expression(node)) && needsProvenCopy(node, copierAt(node), mayLack(taken)))
         objectsOf(taken).forEach(refuse);
     for (const pair of typedArrays.copies)
       if (!pair.every((array) => kindOf(array)?.form === "typed")) pair.flatMap(objectsOf).forEach(refuse);

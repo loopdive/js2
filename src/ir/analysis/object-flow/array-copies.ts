@@ -13,13 +13,13 @@ export interface ArrayCopy {
   readonly taken: Known;
 }
 
-/** The arrays in `lacking`, which can have holes, and those that methods make of them. A literal has no holes of others. */
+/** The arrays in `holed`, which can have holes, and those that methods make of them. A literal has no holes of others. */
 export function withHoles(
-  lacking: Iterable<AbstractObject>,
+  holed: Iterable<AbstractObject>,
   copies: readonly ArrayCopy[],
   madeAt: ReadonlyMap<ts.Node, readonly AbstractObject[]>,
 ): ReadonlySet<AbstractObject> {
-  const found = new Set(lacking);
+  const found = new Set(holed);
   for (let before = -1; before < found.size; ) {
     before = found.size;
     for (const { node, taken } of copies)
@@ -31,7 +31,7 @@ export function withHoles(
 
 /**
  * Whether a proven array can only give its elements to another one at `node`: an ordinary literal or the ordinary `concat`
- * cannot take them, and any other ordinary array would have undefined where the array `mayLack` one.
+ * cannot take them, and any other ordinary array would have a hole where the array `mayLack` an element or holds undefined.
  */
 export const needsProvenCopy = (node: ArrayCopy["node"], method: ArrayMethod | undefined, mayLack: boolean): boolean =>
   mayLack || api.isArrayLiteralExpression(node) || method === "concat";
