@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compileSharedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { packageBuild } from "../scripts/lib/npm-compat-limits.mjs";
 import {
   nativeOnlyTargets,
   dynamicTargets,
+  compileTargets,
   measureSharedTargets,
   resolveStandalonePerfLanes,
 } from "../scripts/lib/npm-compat-perf.mjs";
@@ -59,6 +61,46 @@ describe("npm dynamic measurements", () => {
       },
     });
     expect(result).toMatchObject(group);
+  });
+  it("(#11100) keeps the compile time of a target that was built alone, also beside one that did not fit", async () => {
+    const rows = await measureSharedTargets(
+      { standalone: { ok: false }, linear: { ok: true } },
+      {
+        optimize: ({ ok }: { ok: boolean }) => (ok ? {} : { failure: { status: "compile-error" } }),
+        measure: () => ({ status: "measured", compileDurationMs: 7 }),
+        fail: (status: string) => ({ status }),
+      },
+    );
+    expect(rows).toEqual({
+      standaloneDynamic: { status: "compile-error", placement: "standalone" },
+      linearDynamic: { status: "measured", compileDurationMs: 7, placement: "linear" },
+      nativeDynamic: { status: "measured", compileDurationMs: 7, placement: "native" },
+    });
+  });
+  it("(#11100) compiles once for both targets, or one after the other where memory is tight", async () => {
+    const calls: string[] = [];
+    const ways = {
+      shared: async () => void calls.push("shared"),
+      alone: async (target: string) => {
+        calls.push(`${target} starts`);
+        await Promise.resolve();
+        calls.push(`${target} ends`);
+        return target;
+      },
+    };
+    await compileTargets(packageBuild("lodash"), ways);
+    expect(calls.splice(0)).toEqual(["shared"]);
+    expect(await compileTargets(packageBuild("typescript"), ways)).toEqual({
+      standalone: "standalone",
+      linear: "linear",
+    });
+    expect(calls).toEqual(["standalone starts", "standalone ends", "linear starts", "linear ends"]);
+  });
+  it("(#11100) builds the targets one by one for the packages that fill the memory", () => {
+    for (const name of ["typescript", "webpack", "jest"])
+      expect(packageBuild(name)).toEqual({ tightHeap: true, prefer: undefined });
+    expect(packageBuild("jsdom")).toEqual({ tightHeap: true, prefer: "quick-build" });
+    for (const name of ["lodash", "no-such-package"]) expect(packageBuild(name).tightHeap).toBe(false);
   });
   it("does not copy another target's timing into an absent lane", () => {
     const rows = dynamicTargets({ standaloneDynamic: { status: "measured", ratio: 2 } });

@@ -8,7 +8,7 @@ import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { IDENTITY_SLOT } from "../core/sealed-header.js";
+import { IDENTITY } from "../core/sealed-header.js";
 import { type IrClassFieldDescriptor, irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -121,7 +121,7 @@ export function allocateSealedInstance(
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const own = new Map([...given].map(([key, content]) => [propertySlot(key), content]));
   const copied = ({ name, type }: IrClassFieldDescriptor) => own.get(name) ?? builder.emitClassGet(model, name, type);
-  const [prototype, ...contents] = shape.fields.filter(({ name }) => name !== IDENTITY_SLOT).map(copied);
+  const [prototype, ...contents] = shape.fields.filter(({ name }) => name !== IDENTITY.name).map(copied);
   return builder.emitBox(newStruct(builder, shape, prototype!, contents, site.isTemporary), irDynamic());
 }
 

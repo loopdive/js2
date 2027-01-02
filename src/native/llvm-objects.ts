@@ -45,8 +45,7 @@ function identify(tool: ClangTool): string | undefined {
   const { compiler, flags } = tool;
   if (!isClangDriver(compiler)) return undefined;
   const { status, stderr } = spawnSync(compiler, [...flags, "-###", "-x", "ir", "-", "-o", "-"], { encoding: "utf8" });
-  if (status !== 0) return undefined;
-  const executable = /^\s*"([^"]+)" "-cc1" /m.exec(stderr)?.[1];
+  const executable = status === 0 && /^\s*"([^"]+)" "-cc1" /m.exec(stderr)?.[1];
   if (!executable) return undefined;
   // It names the working directory for the debugger, which these objects tell nothing.
   const invocation = stderr.replace(/"-f(?:debug|coverage)-compilation-dir=[^"]*"/g, "");
@@ -60,8 +59,10 @@ export function llvmObjectStore(directory: NativeObjectStore, tool: ClangTool): 
   try {
     const identity = identify(tool);
     if (!identity) return undefined;
-    const key = (text: string, variant: string) =>
-      createHash("sha256").update(identity).update(variant).update("\0").update(text).digest("hex");
+    const key = (text: readonly string[], variant: string) =>
+      text
+        .reduce((hash, piece) => hash.update(piece), createHash("sha256").update(`${identity}${variant}\0`))
+        .digest("hex");
     return {
       tool,
       identity,

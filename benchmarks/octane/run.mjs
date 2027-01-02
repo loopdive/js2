@@ -268,7 +268,10 @@ const report = {
       options:
         "target: linear, LLVM -O2 where the row names it as `optimizer`, then wasm-opt -O3 (zero imports asserted)",
     },
-    native: { js2: pkg.version, options: "the module of ir-linear as an executable (LLVM, -O3)" },
+    native: {
+      js2: pkg.version,
+      options: "the module of ir-linear as an executable (LLVM, -O3 where the row names it as `optimizer`, else -O0)",
+    },
     porffor: porfforAvailable
       ? { available: true, dir: porfforDir }
       : { available: false, reason: `porffor not installed (no ${join(porfforDir, "porf")})` },

@@ -33,8 +33,8 @@ export function snapshotLibrary(previous?: ReadonlyMap<string, string>): Readonl
   return snapshot;
 }
 
-/** Everything of the library that `text` needs, directly or through another function of it. */
-export function libraryFor(text: string, previous?: ReadonlyMap<string, string>): string[] {
+/** Everything of the library that the pieces of a text need, directly or through another function of it. */
+export function libraryFor(text: readonly string[], previous?: ReadonlyMap<string, string>): string[] {
   const found = new Set<string>();
   const search = (within: string): void => {
     for (const [, name] of within.matchAll(/@([\w.]+)\(/g)) {
@@ -44,7 +44,7 @@ export function libraryFor(text: string, previous?: ReadonlyMap<string, string>)
       search(definition);
     }
   };
-  search(text);
+  text.forEach(search);
   return [...found];
 }
 

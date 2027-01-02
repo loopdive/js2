@@ -75,7 +75,7 @@ import { runHarness as runWebpackUpstreamSuite } from "../tests/dogfood/webpack-
 import { runHarness as runJestUpstreamSuite } from "../tests/dogfood/jest-upstream-suite.mjs";
 import { runHarness as runTailwindcssUpstreamSuite } from "../tests/dogfood/tailwindcss-upstream-suite.mjs";
 import { runHarness as runTypescriptUpstreamSuite } from "../tests/dogfood/typescript-upstream-suite.mjs";
-import { packagePerfLimits } from "./lib/npm-compat-limits.mjs";
+import { packageBuild, packagePerfLimits } from "./lib/npm-compat-limits.mjs";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfood/npm-compat-catalog.mjs";
 import { runNpmCompatCatalogHarness } from "../tests/dogfood/npm-compat-catalog-harness.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "../tests/dogfood/npm-compat-upstream-sources.mjs";
@@ -107,6 +107,7 @@ import {
   resolveStandalonePerfLanes,
   dynamicTargets,
   nativeOnlyTargets,
+  compileTargets,
   measureSharedTargets,
   skippedPerfLane,
   STANDALONE_PERF_LANES,
@@ -232,11 +233,13 @@ const inspectBinaryPath = optionValue("--inspect-binary");
 // minus a reserve for instantiation, the checksum and the timed rounds.
 const laneBudgetMs = Number(optionValue("--lane-budget-ms") ?? NaN);
 const LANE_MEASUREMENT_RESERVE_FRACTION = 0.25;
+/** A quarter of an hour-long budget is far more than measuring takes, and leaves wasm-opt nothing (#11100). */
+const LANE_MEASUREMENT_RESERVE_MAX_MS = 300_000;
 /** A codegen at the end of the budget stops this much earlier, so that the lane itself still reports it. */
 const CODEGEN_REPORT_MS = 5_000;
 function standaloneOptimizationDeadline() {
   if (!Number.isFinite(laneBudgetMs)) return undefined;
-  return laneBudgetMs * (1 - LANE_MEASUREMENT_RESERVE_FRACTION);
+  return laneBudgetMs - Math.min(laneBudgetMs * LANE_MEASUREMENT_RESERVE_FRACTION, LANE_MEASUREMENT_RESERVE_MAX_MS);
 }
 /** (#6742) Record the running phase for the parent of a bounded lane child. */
 function markLanePhase(phase) {
@@ -457,6 +460,9 @@ function compileLane(program, options) {
   return compileInOwnProcess(program, options, { lane: selectedLane, timeoutMs });
 }
 
+const compileTarget = (program, target, build) =>
+  compileLane(program, { target, prefer: build?.prefer, unsupportedCode: "throw" });
+
 /** Prepared compile followed by wasm-opt under the lane's size/time budget (#6742). */
 async function buildPreparedLaneBinary(lane, fail, target = "standalone") {
   if (reuseStandaloneBinaryPath) {
@@ -470,7 +476,7 @@ async function buildPreparedLaneBinary(lane, fail, target = "standalone") {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compileLane(lane.program, { target, unsupportedCode: "throw" });
+  const build = await compileTarget(lane.program, target, lane.build);
   return finishLaneBinary(build, fail, elapsed);
 }
 
@@ -508,7 +514,7 @@ async function finishLaneBinary(build, fail, elapsed) {
  *   sampleCount?: number, isAsync?: boolean, prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
  *   inputForSeed?: (seed: number,index:number) => string,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number | Promise<number>,
- *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
+ *   build?: { tightHeap: boolean, prefer?: string }, target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
  *   `prepareRuntimeInput` leaves in the program
  */
 async function measurePreparedLane(lane) {
@@ -533,16 +539,19 @@ async function measurePreparedLane(lane) {
     }
   }
 
-  markLanePhase("shared codegen");
+  markLanePhase("codegen");
   let group;
   try {
-    group = await compileLane(lane.program, { shared: true });
+    group = await compileTargets(lane.build, {
+      shared: () => compileLane(lane.program, { shared: true }),
+      alone: (target) => compileTarget(lane.program, target, lane.build),
+    });
     if (group.ok === false) return fail("compile-error", group.error);
   } catch (error) {
     return fail("compile-error", errorText(error));
   }
   return measureSharedTargets(group, {
-    optimize: async (build) => finishLaneBinary(build, fail, () => group.sharedCompileMs),
+    optimize: async (build) => finishLaneBinary(build, fail, () => group.sharedCompileMs ?? build.compileMs),
     measure: (placement, built) => measureBuilt(lane, placement, built),
     fail,
   });
@@ -866,6 +875,7 @@ async function perfNpmCompatPackage(name) {
       inputMode,
       sampleOp: spec.sampleOp,
       program,
+      build: packageBuild(name),
       isAsync: spec.isAsync,
       ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED, sampleCount: spec.samples?.length } : {}),
       ...(trainSeed !== undefined && dynamic

@@ -79,6 +79,9 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   ].map(([name, id]) => ({ name: name!, id: id!, member: name, statement: `import { ${name} } from` })),
 ];
 
+/** Stands for the alias of the global object among the modules. It is a line of its own and takes nothing of the library. */
+const ALIAS = "global";
+
 const TIMERS = ["setImmediate", "setInterval", "setTimeout"] as const;
 
 /** Whether the file `name` can wait. One that only names a member so, or has the word in a text, cannot. */
@@ -192,7 +195,7 @@ function nodeImports(
   ) {
     globals.push({
       source,
-      id: "global",
+      id: ALIAS,
       place: "import",
       members: new Set(),
       names: [],
@@ -320,8 +323,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const loaded = loadedFiles(program);
   const texts = Object.values(loaded);
   const words = new Set(texts.flatMap((text) => text.match(/[\w$]+/g) ?? []));
-  const mayUseAlias =
-    options.isForNode === true && Object.values(program.files).some((text) => /\bglobal\b/.test(text));
+  const mayUseAlias = hasNodeGlobals(options) && Object.values(program.files).some((text) => /\bglobal\b/.test(text));
   // The type analysis still reads a file that is not loaded, so its imports and globals keep their types.
   const all = Object.keys(program.files).flatMap((file) =>
     nodeImports(file, program, options, mayUseAlias).map((taking) => ({
@@ -358,7 +360,10 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const mayReplaceDate = imports.some(({ id }) => id === "test") && words.has("mock") && words.has("timers");
   // A script of `vm` has a realm of its own, and a compiled library's cannot be made twice.
   const fitsLibrary = !mayReplaceDate && vm.text === undefined;
-  const compiled = fitsLibrary && beyond.some(({ typeOnly }) => !typeOnly) ? options.compiledLibrary?.() : undefined;
+  const compiled =
+    fitsLibrary && beyond.some(({ id, typeOnly }) => !typeOnly && id !== ALIAS)
+      ? options.compiledLibrary?.()
+      : undefined;
   for (const { file, place, id, ...taking } of compiled ? imports : beyond) {
     take(id, taking);
     if (typeof place === "string") {
@@ -379,8 +384,8 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     taken.delete(id);
   };
   // One side effect per realm, not a local const. A write through one spelling must be seen through the other.
-  const alias = taken.has("global");
-  if (alias) standalone("global", "globalThis.global = globalThis; export {};");
+  const alias = taken.has(ALIAS);
+  if (alias) standalone(ALIAS, "globalThis.global = globalThis; export {};");
   // The lean server waits for connections through the system.
   const http = isCommand && !compiled ? uses.get(HTTP) : undefined;
   const sources = http ? sourcesOf(loaded) : [];

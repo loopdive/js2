@@ -117,6 +117,15 @@ export interface IrSyntheticUnitProvenance {
 
 export type IrDerivedUnitProvenance = IrSyntheticUnitProvenance | IrLiftedSourceUnitProvenance;
 
+/** What a function that lies in another one is in the inventory. */
+export function nestedUnitKind(fn: ts.Node) {
+  if (ts.isFunctionDeclaration(fn)) return "nested-function";
+  if (ts.isFunctionExpression(fn)) return "function-expression";
+  if (ts.isGetAccessorDeclaration(fn)) return "object-getter";
+  if (ts.isSetAccessorDeclaration(fn)) return "object-setter";
+  return ts.isMethodDeclaration(fn) ? "object-method" : "arrow-function";
+}
+
 /** Record a lifted artifact's provenance beside it; integration joins the two by ID. */
 export function recordLiftedUnitProvenance(
   identity: IrLiftedFunctionArtifactIdentity,
@@ -1113,36 +1122,12 @@ class SourceInventoryBuilder {
         this.processClass(child, lexicalOwnerId, terminalOwnerId, false, this.compilerOrigin(child));
         return;
       }
-      if (ts.isFunctionDeclaration(child) && child.body) {
-        const unit = this.addSupportUnit(
-          "nested-function",
-          lexicalOwnerId,
-          terminalOwnerId,
-          child,
-          functionDisplayName(child),
-        );
-        this.scanCallable(child, unit.id, terminalOwnerId);
-        return;
-      }
-      if (ts.isFunctionExpression(child) && child.body) {
-        const unit = this.addSupportUnit(
-          "function-expression",
-          lexicalOwnerId,
-          terminalOwnerId,
-          child,
-          functionDisplayName(child),
-        );
-        this.scanCallable(child, unit.id, terminalOwnerId);
-        return;
-      }
-      if (ts.isArrowFunction(child)) {
-        const unit = this.addSupportUnit(
-          "arrow-function",
-          lexicalOwnerId,
-          terminalOwnerId,
-          child,
-          functionDisplayName(child),
-        );
+      if (
+        ((ts.isFunctionDeclaration(child) || ts.isFunctionExpression(child)) && child.body) ||
+        ts.isArrowFunction(child)
+      ) {
+        const name = functionDisplayName(child);
+        const unit = this.addSupportUnit(nestedUnitKind(child), lexicalOwnerId, terminalOwnerId, child, name);
         this.scanCallable(child, unit.id, terminalOwnerId);
         return;
       }
@@ -1154,12 +1139,8 @@ class SourceInventoryBuilder {
         if (ts.isComputedPropertyName(child.name)) {
           this.scanNode(child.name.expression, lexicalOwnerId, terminalOwnerId);
         }
-        const kind = ts.isGetAccessorDeclaration(child)
-          ? "object-getter"
-          : ts.isSetAccessorDeclaration(child)
-            ? "object-setter"
-            : "object-method";
-        const unit = this.addSupportUnit(kind, lexicalOwnerId, terminalOwnerId, child, objectMemberDisplayName(child));
+        const name = objectMemberDisplayName(child);
+        const unit = this.addSupportUnit(nestedUnitKind(child), lexicalOwnerId, terminalOwnerId, child, name);
         this.scanCallable(child, unit.id, terminalOwnerId);
         return;
       }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9550) Python programs without types, evaluated while they are compiled. The expected texts are CPython 3.13's, and
- * PyTorch 2's on a CPU for `tensors` and `nanogpt/generate`. `nanogpt/model.py` is Karpathy's file, unchanged.
+ * (#9550) Python programs without types, evaluated while they are compiled. The expected texts are CPython 3.13's (of a
+ * division by zero 3.14's), and PyTorch 2's on a CPU for `tensors` and `nanogpt/generate`. `nanogpt/model.py` is Karpathy's file, unchanged.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

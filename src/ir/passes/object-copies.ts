@@ -5,14 +5,13 @@
  */
 import { functionContents } from "../analysis/function-contents.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
-import { irValueTypes } from "../analysis/value-types.js";
 import { isView } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrTerminatorReturn, IrValueId } from "../core/nodes.js";
 import type { IrClassShape } from "../core/types.js";
 import { Kind } from "../packed/codes.js";
 import { readingOf } from "../packed/reading.js";
 import { failingCode } from "./failing-code.js";
-import { type KnownClass, knownClassOf, type KnownParameters } from "./fold-instance-tests.js";
+import { classesIn, type ClassOf, type KnownParameters } from "./fold-instance-tests.js";
 import { canCopy, type InlineBody, Place, placesIn, type PlannedCopy } from "./inline-small.js";
 import { objectVariables } from "./object-variables.js";
 import { isAnswered, isPlainCreation, usesOfInstance } from "./instance-uses.js";
@@ -21,10 +20,7 @@ import { isAnswered, isPlainCreation, usesOfInstance } from "./instance-uses.js"
 const MAX_GROWTH = 2000;
 
 /** What could take the place of a call, for arguments of the classes that `classOf` knows. */
-export type BodyOf = (
-  call: IrInstrCall,
-  classOf?: (value: IrValueId) => KnownClass | undefined,
-) => InlineBody | undefined;
+export type BodyOf = (call: IrInstrCall, classOf?: ClassOf) => InlineBody | undefined;
 
 /** The objects that `caller` gets from calls of functions that make them, and those that `parameters` hold. */
 export function objectsOf(caller: IrFunction, bodyOf: BodyOf, parameters?: KnownParameters): KnownParameters {
@@ -58,8 +54,8 @@ export function copiesThatSpareObjects(
   for (const [value, { shape, exact }] of objects) if (exact) shapes.set(value, shape);
   for (const made of functionContents(caller).ofKind("class.new"))
     if (isPlainCreation(made, caller)) shapes.set(made.result!, made.shape);
+  if (shapes.size === 0) return new Map();
   const plan = new CopyPlan(caller, objects, bodyOf);
-  if (shapes.size === 0) return plan.copies;
 
   const inVariables = new Set<IrValueId>();
   for (const { shape, holders, others, objects } of objectVariables(caller, (value) => shapes.get(value))) {
@@ -87,16 +83,18 @@ interface SparedObjects {
 
 class CopyPlan {
   readonly copies = new Map<number, PlannedCopy>();
+  readonly #classOf: ClassOf;
   readonly #failing: ReadonlySet<IrInstr>;
   readonly #calls: ReadonlyMap<IrInstr, { readonly row: number; readonly place: number }>;
   readonly #bodies = new Map<IrInstr, InlineBody | undefined>();
   #growth = 0;
 
   constructor(
-    private readonly caller: IrFunction,
-    private readonly objects: KnownParameters,
+    caller: IrFunction,
+    objects: KnownParameters,
     private readonly bodyOf: BodyOf,
   ) {
+    this.#classOf = classesIn(caller, objects);
     this.#failing = failingCode(caller);
     this.#calls = callsIn(caller);
   }
@@ -137,10 +135,7 @@ class CopyPlan {
   #placeableBody(call: IrInstrCall): InlineBody | undefined {
     const { place } = this.#calls.get(call)!;
     if (place & Place.throws) return undefined;
-    const { caller, objects } = this;
-    const body = this.bodyOf(call, (value) =>
-      knownClassOf(value, definitionsOf(caller), irValueTypes(caller), objects),
-    );
+    const body = this.bodyOf(call, this.#classOf);
     return body && canCopy(body.fn, (place & Place.repeated) !== 0) ? body : undefined;
   }
 }

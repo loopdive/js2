@@ -57,7 +57,7 @@ worker becomes a `skipped` row whose `reason` names the phase:
 | `node` | `worker-node.mjs` | driver as a plain script in a fresh node process; calibrates `reps` so one call ≥ 50 ms |
 | `ir` | `worker-js2.mjs` | `target: "standalone"` through the Prepared whole-program front door (`src/test262/test262-prepared-entry.ts`, `wholeProgram: { kind: "prepared-program-required" }`) — the IR-only path test262's `TEST262_COMPILER_PATH=ir` measures. The driver is written as TypeScript with number signatures on its two exports, because only a typed export is host-callable on this path. The row records `irEmitted` (proof the binary is the Prepared emission) and `irAbortBodies` / `irAbortSample` (functions compiled to the run-time abort, with the refusal reason). |
 | `ir-linear` | `worker-js2.mjs` | the same with `target: "linear"` |
-| `native` | `worker-native.mjs` | the module of `ir-linear` as an executable, as `js2 --native` builds it; needs `ir-linear` in the same run and clang. The program times itself |
+| `native` | `worker-native.mjs` | the module of `ir-linear` as an executable, as `js2 --native` builds it, but without LLVM's optimizations above 20 MB; needs `ir-linear` in the same run and clang. The program times itself |
 | `porffor` | `worker-porffor.mjs` | `$PORFFOR_DIR/porf` (default `/home/user/porffor`); `skipped` when absent |
 
 The node row's `reps` is passed to every other lane (identical work). Each row

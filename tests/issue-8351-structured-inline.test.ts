@@ -90,8 +90,8 @@ it.each(Object.keys(PLACES))("copies a larger callee into %s only with enough hi
   const enough = isStructured ? 16 * COST : 64;
   expect(calls(enough - 1)).toBe(1);
   expect(calls(enough)).toBe(0);
-  // Only in structured callers does the backend look for the calls of the shared read base.
-  expect(calls(1e6, target)).toBe(isStructured ? 1 : 0);
+  // The backend looks for the calls of the shared read base.
+  expect(calls(1e6, target)).toBe(1);
 });
 
 it("a callee that reads what a slot starts with stays a call in a loop and leaves the budget to the next callee", () => {
