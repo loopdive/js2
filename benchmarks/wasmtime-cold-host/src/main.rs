@@ -42,6 +42,8 @@ struct Preload {
 
 struct TimedSamples {
     elapsed_ms: Vec<f64>,
+    /// What of each sample went into its store and instance. Empty where that is not measured apart.
+    init_ms: Vec<f64>,
     outputs: Vec<Option<f64>>,
 }
 
@@ -126,7 +128,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         .map(|output| output.map_or_else(|| "null".to_string(), |value| value.to_string()))
         .collect::<Vec<_>>()
         .join(",");
-    println!("{{\"samplesMs\":[{samples_json}],\"outputs\":[{outputs_json}]}}");
+    println!(
+        "{{\"samplesMs\":[{samples_json}],\"initMs\":{:?},\"outputs\":[{outputs_json}]}}",
+        samples.init_ms
+    );
     Ok(())
 }
 
@@ -299,11 +304,13 @@ fn time_core_runs_direct(
     runs: usize,
 ) -> Result<TimedSamples, Box<dyn Error>> {
     let mut elapsed_ms = Vec::with_capacity(runs);
+    let mut init_ms = Vec::with_capacity(runs);
     let mut outputs = Vec::with_capacity(runs);
     for _ in 0..runs {
         let t0 = Instant::now();
         let mut store = Store::new(engine, ());
         let instance = Instance::new(&mut store, module, &[])?;
+        init_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         outputs.push(call_core_run_once(
             signature, &mut store, &instance, arg_i32, arg_f64,
         )?);
@@ -311,6 +318,7 @@ fn time_core_runs_direct(
     }
     Ok(TimedSamples {
         elapsed_ms,
+        init_ms,
         outputs,
     })
 }
@@ -336,6 +344,7 @@ fn time_core_runs_warm(
     }
     Ok(TimedSamples {
         elapsed_ms,
+        init_ms: Vec::new(),
         outputs,
     })
 }
@@ -364,6 +373,7 @@ fn time_core_runs_linked(
     }
     Ok(TimedSamples {
         elapsed_ms,
+        init_ms: Vec::new(),
         outputs,
     })
 }
@@ -389,6 +399,7 @@ fn time_component_runs(
     }
     Ok(TimedSamples {
         elapsed_ms,
+        init_ms: Vec::new(),
         outputs,
     })
 }

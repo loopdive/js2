@@ -176,10 +176,10 @@ function fixtureRoot(): string {
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
 
-  const times = { start: 1, first: 50, warm: 10 };
+  const lane = { times: { start: 1, first: 50, warm: 10 } };
   writeJson(resolve(results, "acorn-benchmark.json"), {
     benchmarks: [JAVASCRIPT_LANE, ...COMPILED_LANES.map(({ name }) => name)].flatMap((name) =>
-      laneRows(name, { times }, times),
+      laneRows(name, lane, lane),
     ),
   });
 

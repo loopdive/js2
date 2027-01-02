@@ -121,7 +121,7 @@ function runWorker(bench, lane, opts, reps, linear) {
   });
 }
 
-/** Add `coldUs` to the node row and to `row`, one js2 build that ran warm. The driver and the build are on disk. */
+/** Add `coldUs` and `coldSteps` to the node row and to `row`, one js2 build that ran warm. The driver and the build are on disk. */
 async function addColdTimes(bench, nodeRow, row) {
   if (!isPass(nodeRow) || !isPass(row) || !(row.wasm || row.program)) return;
   const lanes = [
@@ -130,7 +130,11 @@ async function addColdTimes(bench, nodeRow, row) {
   ];
   try {
     const call = { entry: "octane_run", args: [MANIFEST.benchmarks[bench].minReps] };
-    [nodeRow.coldUs, row.coldUs] = await measureColdFiles(lanes, call);
+    const times = await measureColdFiles(lanes, call);
+    for (const [index, measured] of [nodeRow, row].entries()) {
+      const { us: coldUs, steps: coldSteps } = times[index];
+      Object.assign(measured, { coldUs, coldSteps });
+    }
   } catch (error) {
     row.coldError = String(error.message).split("\n")[0];
   }

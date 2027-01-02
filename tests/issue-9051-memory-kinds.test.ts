@@ -13,6 +13,7 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../src/ir/nodes.js";
+import type { IrElementMemory } from "../src/ir/core/call-effects.js";
 import { effectsConflict, effectsOf, ownEffectsOf, writesMemory } from "../src/ir/analysis/effects.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
@@ -47,10 +48,19 @@ const element = (result: number): IrInstr => ({
   kind: "vec.get",
   vec: id(VEC),
   index: id(INDEX),
+  memory: "vector numbers",
   result: id(result),
   resultType: f64,
 });
-const setElement: IrInstr = { kind: "vec.set", vec: id(VEC), index: id(INDEX), newValue: id(VALUE), ...none };
+const storeInto = (memory: IrElementMemory): IrInstr => ({
+  kind: "vec.set",
+  vec: id(VEC),
+  index: id(INDEX),
+  newValue: id(VALUE),
+  memory,
+  ...none,
+});
+const setElement = storeInto("vector numbers");
 const setLength: IrInstr = { kind: "vec.set_length", vec: id(VEC), length: id(INDEX), ...none };
 const call: IrInstr = {
   kind: "call",
@@ -95,6 +105,8 @@ describe("#9051 — the kinds of memory an instruction touches", () => {
     expect(conflict(getGlobal("a", 10), setGlobal("b"))).toBe(false);
     expect(conflict(setGlobal("a"), setGlobal("b"))).toBe(false);
     expect(conflict(element(10), setElement)).toBe(true);
+    // (#11090) An array holds its numbers and its references apart.
+    expect(conflict(element(10), storeInto("vector references"))).toBe(false);
     expect(conflict(element(10), setLength)).toBe(false);
     expect(conflict(element(10), setGlobal("a"))).toBe(false);
     for (const access of [getGlobal("a", 10), element(10), setElement, setLength])

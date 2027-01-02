@@ -5,6 +5,7 @@
  * the dynamic value at entry, and the provenance counts every `var` of such a name as the dynamic value, so both ask
  * here.
  */
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
@@ -288,19 +289,14 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const hoisted = new Set<string>();
   const vars = new Set<string>();
   const exits = new Map<ts.Block, ts.Statement | undefined>();
-  const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
-    const list = map.get(key);
-    if (list === undefined) map.set(key, [value]);
-    else list.push(value);
-  };
   const visit = (node: ts.Node, inFunction: boolean): void => {
     if (isNonPropertyIdentifier(node)) {
       const symbol = identifierValueSymbol(checker, node);
       if (symbol !== undefined) {
-        add(references, symbol, node);
+        listUnder(references, symbol, node);
         if (inFunction) readByFunction.add(symbol);
       }
-      if (inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
+      if (inFunction && !isOwnName(node)) listUnder(namedInFunction, node.text, node);
     }
     for (const name of bodyVarNames(node, body)) {
       vars.add(name.text);
@@ -313,7 +309,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
       }
       // (#8135) The checker gives a `var` in a `with` body no symbol at its name; the name resolves to it there.
       const own = checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker);
-      if (own !== undefined) add(declarations, own, node as ts.VariableDeclaration);
+      if (own !== undefined) listUnder(declarations, own, node as ts.VariableDeclaration);
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);

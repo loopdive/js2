@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { Script, createContext } from "node:vm";
 import { spawnSync } from "node:child_process";
 
+import { timed } from "../../benchmarks/cold/steps.mjs";
+
 export function landingAuxiliaryRuntimeSource(source, arg, iterations = 1) {
   if (typeof source !== "string" || !source) throw new Error("auxiliary source must be non-empty");
   if (!Number.isFinite(arg)) throw new Error("auxiliary runtime argument must be finite");
@@ -44,22 +46,24 @@ export function normalizeBatchedRuntimeSamples(samplesMs, iterations) {
   return samplesMs.map((sample) => sample / iterations);
 }
 
-export function landingVmScriptSource(sourcePath) {
-  const source = readFileSync(sourcePath, "utf8");
-  const programBody = source
+/** The program of a source file as a script whose `run` is a global. */
+export const landingVmScriptSource = (sourcePath) =>
+  readFileSync(sourcePath, "utf8")
     .replace(/export const benchmark[\s\S]*?};\n/, "")
     .replace(/\bexport\s+function\s+run\b/, "function run");
-  return `${programBody}\nrun(globalThis.__runtimeArg__);\n`;
-}
 
-/** Existing #1764 warm-V8 / fresh-context+compile cold methodology. */
+/**
+ * Existing #1764 warm-V8 / fresh-context+compile cold methodology, in the steps of benchmarks/cold/steps.mjs. The fresh
+ * context belongs to `init`, like the fresh instance of a module.
+ */
 export function landingNodeVmFreshCompileSample(sourcePath, arg) {
   const scriptSource = landingVmScriptSource(sourcePath);
-  const started = performance.now();
-  const context = createContext({ __runtimeArg__: arg });
-  const script = new Script(scriptSource, { filename: sourcePath });
-  const output = script.runInContext(context);
-  return { wallMs: performance.now() - started, output };
+  const [context, contextUs] = timed(() => createContext({}));
+  const [script, startup] = timed(() => new Script(scriptSource, { filename: sourcePath }));
+  const [, codeUs] = timed(() => script.runInContext(context));
+  const [output, cold] = timed(() => context.run(arg));
+  const steps = { startup, init: contextUs + codeUs, cold };
+  return { wallMs: (startup + steps.init + cold) / 1000, steps, output };
 }
 
 /** Existing #1760 warmed-V8 child methodology. */
@@ -108,6 +112,9 @@ export function landingWasmtimeSamples(hostPath, wasmPath, arg, runs, options = 
   return { ...parsed, command };
 }
 
+/** The machine code is there before the request, so a fresh instance has nothing to load. */
+const instanceSteps = (initMs, sampleMs) => ({ startup: 0, init: initMs * 1000, cold: (sampleMs - initMs) * 1000 });
+
 export function parseLandingWasmtimeColdHostOutput(stdout, runs) {
   const parsed = JSON.parse(lastLine(stdout));
   if (
@@ -122,7 +129,8 @@ export function parseLandingWasmtimeColdHostOutput(stdout, runs) {
       `Wasmtime cold host did not return ${runs} positive samples and outputs: ${JSON.stringify(parsed)}`,
     );
   }
-  return { samplesMs: parsed.samplesMs, outputs: parsed.outputs };
+  const { samplesMs, initMs, outputs } = parsed;
+  return { samplesMs, steps: initMs.map((init, index) => instanceSteps(init, samplesMs[index])), outputs };
 }
 
 function lastLine(value) {

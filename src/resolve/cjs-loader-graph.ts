@@ -693,12 +693,12 @@ class CjsLoaderGraph {
     const entry = commonJs && filePath === this.exportingEntry && hasNoWrapperReturn(source);
     const isCommonJs = commonJs && !entry;
     const commonJsEntry = entry && this.linkEntryRequires;
-    const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
+    const created = isCommonJs ? undefined : CreatedRequire.of(source);
     // The rewrite exports no names of a file that uses `module` as a value, as `require.main === module` does.
     const answered = entry ? withMainAnswered(source, this.mainModule(filePath, filePath)) : source.text;
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const rewritten =
-      isCommonJs || createdRequire || source.isDeclarationFile
+      isCommonJs || created?.isOwn || source.isDeclarationFile
         ? source.text
         : rewriteCjsRequire(answered, {
             linkMembers: commonJsEntry,
@@ -710,6 +710,7 @@ class CjsLoaderGraph {
       ? rewritten.replace(/^(?:#!.*\r?\n)?/, (shebang) => shebang + strictnessOf(source))
       : rewritten;
     const written = text === source.text ? source : parseModule(filePath, text);
+    const createdRequire = created && written !== source ? CreatedRequire.of(written) : created;
     const laterSpecifiers = laterSpecifiersOf(written);
     const specifiers = isCommonJs ? new Set<string>() : importedSpecifiers(written);
     const readsProcess = !isCommonJs && !!packageOfFile(filePath) && wrapperNames(written).readsProcess;
