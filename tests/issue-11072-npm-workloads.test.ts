@@ -22,13 +22,14 @@ function runInNode(names: string[]) {
 function expectRealWork(names: string[]) {
   const rows = runInNode(names);
   expect(Object.keys(rows)).toEqual(names);
-  for (const [name, { results, again, us }] of Object.entries<any>(rows)) {
+  for (const [name, { results, again, driver, us }] of Object.entries<any>(rows)) {
     for (const result of results) expect(result, name).toEqual(expect.any(Number));
     expect(
       results.some((result: number) => result !== 0),
       name,
     ).toBe(true);
     expect(again, name).toEqual(results);
+    if (driver) expect(driver, name).toEqual(results);
     expect(us, `${name} times nearly nothing`).toBeGreaterThan(LEAST_US);
   }
 }

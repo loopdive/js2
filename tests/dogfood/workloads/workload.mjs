@@ -35,7 +35,7 @@ function importsOf(names, parts) {
 export function workload(sampleOp, samples, start, { names = "default", parts = {}, ...options } = {}) {
   const imports = importsOf(names, parts);
   const source = start.toString();
-  const started = new WeakMap();
+  let started, timed;
   return Object.freeze({
     importPath: ".",
     ...options,
@@ -51,12 +51,14 @@ export function workload(sampleOp, samples, start, { names = "default", parts = 
     dynamicInput: (_, seed, index) => samples[(seed + index) % samples.length],
     dynamicSource: `__npmCompatInputs[(seed + index) % ${samples.length}]`,
     helperSource: `const __npmCompatInputs = ${JSON.stringify(samples)};
-  const ${START} = (${source})(${imports.api});`,
+const ${START} = (${source})(${imports.api});`,
     operation: `${START}(input)`,
     nativeOperation(namespace, text) {
-      const api = names === "default" ? (namespace.default ?? namespace) : namespace;
-      if (!started.has(namespace)) started.set(namespace, start(api));
-      return started.get(namespace)(text);
+      if (namespace !== started) {
+        timed = start(names === "default" ? (namespace.default ?? namespace) : namespace);
+        started = namespace;
+      }
+      return timed(text);
     },
   });
 }

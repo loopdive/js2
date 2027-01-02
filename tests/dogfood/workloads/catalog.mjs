@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// (#11072) The speed tests of the packages with a tarball of their own in `fixtures/`.
+// (#11072) The speed tests of the packages with a tarball of their own in `fixtures/`, without Acorn: that parses its
+// own bundle, a text of 230 KB which the program gets after it was started (`perfAcorn` in the generator).
 import { PRIVATE_NODE } from "../popular/operations.mjs";
 import { html, javascript, markdown, typescript } from "./texts.mjs";
 import { variants, workload } from "./workload.mjs";
@@ -38,15 +39,6 @@ const LODASH_NAMES = [
 const lodashInputs = ["Hello npm compatibility", "fooBar BAZ-qux 12", "Every wordInThis text_counts"];
 
 export const catalogSpecs = {
-  // Acorn parses its own bundle, which the program gets after it was started (`perfAcorn` in the generator).
-  acorn: workload(
-    "parse(acorn's own source)",
-    variants(javascript),
-    ({ parse }) =>
-      (source) =>
-        parse(source, { ecmaVersion: 2022, sourceType: "module" }).body.length,
-    { names: ["parse"], importPath: "package/dist/acorn.mjs" },
-  ),
   marked: workload(
     "6 chapters of Markdown to HTML",
     variants(markdown),
@@ -328,7 +320,7 @@ export const catalogSpecs = {
     { names: ["applyMiddleware", "combineReducers", "createStore"], importPath: "package/dist/redux.mjs" },
   ),
   "styled-components": workload(
-    "the styles of a button for 10 themes",
+    "evaluate the css of a button for 10 themes, without a page",
     ["red", "#00f", "papayawhip"],
     ({ css: styles }) => {
       const focus = styles`

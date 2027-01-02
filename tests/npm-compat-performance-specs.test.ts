@@ -19,7 +19,8 @@ import {
 import { packageNamespace } from "./dogfood/workloads/workload.mjs";
 import { popularNames, declarationsOnly } from "./dogfood/popular/setup.mjs";
 
-const LEGACY_PACKAGES = ["acorn", "marked", "clsx", "cookie", "eslint", "prettier", "react"];
+// Acorn has a lane of its own.
+const LEGACY_PACKAGES = ["marked", "clsx", "cookie", "eslint", "prettier", "react"];
 
 describe("npm compatibility performance coverage", () => {
   it("has one workload spec for every curated package", () => {
@@ -31,7 +32,7 @@ describe("npm compatibility performance coverage", () => {
     expect(new Set(NPM_COMPAT_PERF_PACKAGE_NAMES)).toEqual(expected);
   });
 
-  it("gives every package a static and a runtime-dynamic standalone driver, state inside the export", () => {
+  it("gives every package a static and a runtime-dynamic standalone driver", () => {
     for (const [name, spec] of Object.entries(NPM_COMPAT_PERF_SPECS)) {
       expect(spec.staticInput, name).toEqual(expect.any(String));
       expect(spec.dynamicInput, name).toEqual(expect.any(Function));
@@ -43,11 +44,11 @@ describe("npm compatibility performance coverage", () => {
       ]) {
         const driver = buildNpmCompatPerfDriver(spec, "./package/index.js", lane);
         expect(driver, `${name} ${lane}`).toContain(`export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params})`);
-        // (#8054) The Prepared path refuses top-level driver state: only imports, the files of the guest and the export
-        // are top level.
-        const setup = driver.slice(0, driver.indexOf("\nexport function ")).split("\n").filter(Boolean);
-        for (const line of setup) expect(line, `${name} ${lane}`).toMatch(/^(import|mkdirSync|writeFileSync)\b/);
-        expect(setup.filter((line) => /^import (?!.*"node:)/.test(line))).toHaveLength(1 + (spec.parts?.length ?? 0));
+        const imports = driver.split("\n").filter((line) => /^import (?!.*"node:)/.test(line));
+        expect(imports, `${name} ${lane}`).toHaveLength(1 + (spec.parts?.length ?? 0));
+        // (#11072) A batch times calls only, never what the workload prepares once.
+        const batch = driver.slice(driver.indexOf("\nexport function "));
+        expect(batch, `${name} ${lane}`).not.toMatch(/__npmCompatStart = |process\.env|writeFileSync/);
       }
     }
   });

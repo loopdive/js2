@@ -47,14 +47,22 @@ function from a text to a finite number.
 
 Left for a second change: Prettier's `format`, stylelint's `lint`, Tailwind's
 `compile` and Jest answer promises. A timed batch does not await yet, so they
-keep their old call.
+keep their old call. For the same reason p-limit only starts its tasks, and
+webpack creates a compiler but bundles nothing. Lit and styled-components have
+no page here: their templates are evaluated, not rendered.
+
+`which`, `isexe` and `find-up` read the disk in Node and files in memory in
+js2, as before. They have no option for another file system, so their
+descriptions on the page say it.
 
 ## Acceptance criteria
 
 - React DOM renders a page of 20 products with components and hooks.
-- Every spec but those four is a workload.
+- Every spec but those four, and Acorn, which parses its own bundle, is a workload.
 - A test runs each workload in Node: finite results, the same twice, and more
   than 0.3 microseconds for one call, which no empty call takes.
+- No batch times what a workload prepares once. The driver does it when it is
+  loaded, as Node does.
 - No second copy of a timed operation.
 
 ## Result

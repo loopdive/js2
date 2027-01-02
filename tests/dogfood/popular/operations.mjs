@@ -86,14 +86,14 @@ export const popularSpecs = {
     { names: ["expand"] },
   ),
   "lru-cache": workload(
-    "300 reads of 80 keys through a cache of 50",
+    "300 reads of 55 keys through a cache of 50",
     ["user", "order", "image"],
     ({ LRUCache }) =>
       (kind) => {
         const cache = new LRUCache({ max: 50 });
         let misses = 0;
         for (let i = 0; i < 300; i++) {
-          const key = kind + ((i * i + 7 * i) % 80);
+          const key = kind + ((i * i * i + 7 * i) % 83);
           if (cache.get(key) === undefined) {
             misses++;
             cache.set(key, i);
@@ -434,7 +434,7 @@ export const popularSpecs = {
     { names: ["SourceNode"], ...PRIVATE_NODE },
   ),
   which: workload(
-    "find a command on a path of 4 folders",
+    "find a command on a path of 4 folders (Node asks the disk, js2 files in memory)",
     ["sh", "js2-nonexistent-xyz", "ls"],
     (which) => (command) =>
       Number(Boolean(which.sync(command, { nothrow: true, path: "/opt/none:/usr/none:/none:/bin" }))),
@@ -658,7 +658,7 @@ export const popularSpecs = {
     },
   ),
   isexe: workload(
-    "isexe.sync(path)",
+    "whether a file can be executed (Node asks the disk, js2 files in memory)",
     ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
     (isexe) => (path) => Number(isexe.sync(path, { ignoreErrors: true })),
     { ...BESIDE_SHELL, names: "*" },
@@ -689,7 +689,7 @@ export const popularSpecs = {
     { names: ["customRandom"] },
   ),
   "find-up": workload(
-    "findUpSync(file)",
+    "find a file in the folders above (Node asks the disk, js2 files in memory)",
     ["package.json", "js2-missing-file", "node_modules"],
     ({ findUpSync }) =>
       (file) =>
@@ -731,9 +731,12 @@ export const popularSpecs = {
     ({ onExit, signals }) =>
       (signal) => {
         const removals = [];
+        const first = process.listenerCount("SIGHUP");
         for (let i = 0; i < 10; i++) removals.push(onExit(() => undefined, { alwaysLast: i % 2 === 0 }));
+        const held = process.listenerCount("SIGHUP") - first;
         for (const remove of removals) remove();
-        return removals.length + Number(signals.includes(signal));
+        const left = process.listenerCount("SIGHUP") - first;
+        return held * 100 + left * 10 + Number(signals.includes(signal));
       },
     { names: ["onExit", "signals"], ...PRIVATE_NODE },
   ),

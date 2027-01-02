@@ -121,7 +121,7 @@ function driverEnvironment(spec) {
   return Object.entries(spec.environment)
     .map(([name, value]) => {
       const key = "process.env[" + JSON.stringify(name) + "]";
-      return "\n  " + (value === null ? "delete " + key + ";" : key + " = " + JSON.stringify(value) + ";");
+      return (value === null ? "delete " + key + ";" : key + " = " + JSON.stringify(value) + ";") + "\n";
     })
     .join("");
 }
@@ -139,12 +139,10 @@ function driverExecutables(paths = []) {
 }
 
 /**
- * The JS driver one standalone lane compiles on the Prepared path. Everything it keeps lives inside the exported
- * function: the Prepared path refuses top-level driver state ("module binding … has no exact typed storage"), and the
- * accumulated value is a `Number(...)` because a dynamic `+=` right-hand side has no numeric carrier. The operation
- * calls the imported bindings directly: inside a function the Prepared path does not yet see a namespace or default
- * import binding, or an object built from named ones ("identifier … is not in scope"), so a spec that needs one
- * records that refusal, labelled by `labelDriverShapeRefusal` (#8054).
+ * The JS driver one standalone lane compiles on the Prepared path. What the workload prepares once is top-level code,
+ * so that no batch times it, as in Node (#11072). The accumulated value is a `Number(...)` because a dynamic `+=`
+ * right-hand side has no numeric carrier. A refusal of the driver's own import binding is labelled by
+ * `labelDriverShapeRefusal` (#8054).
  */
 export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   const arity = NPM_COMPAT_PERF_LANE_ARITY[lane];
@@ -161,9 +159,9 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   ];
   return `${head.join("\n")}
 
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {${driverEnvironment(spec)}
-  const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
-  ${spec.helperSource?.trim() ?? ""}
+${driverEnvironment(spec)}const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
+${spec.helperSource ?? ""}
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
   let checksum = 0;
   for (let index = 0; index < iterations; index += 1) {
     const input = ${input};
