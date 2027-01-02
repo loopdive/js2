@@ -34,6 +34,7 @@ export {
   irBoolean,
   irVec,
   irFnctor,
+  elementMemory,
   asVal,
   irDynamic,
   irTypeEquals,

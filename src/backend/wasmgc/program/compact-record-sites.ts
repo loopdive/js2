@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { listUnder } from "../../../shared/contracts/list-under.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -263,8 +264,6 @@ function constructionSites(
   const withKept: { readonly index: number; readonly site: Site; readonly home: number }[] = [];
   /** The allocations of a function that takes their constructor as its first parameter, by function. */
   const shared = new Map<number, Allocation[]>();
-  const add = (all: Map<number, Allocation[]>, index: number, allocation: Allocation): void =>
-    void all.set(index, [...(all.get(index) ?? []), allocation]);
   const seenRead = new WeakSet<NeutralInstr[]>();
   const sought = seek(["global.set"], mod, {
     calls: [...source.initFunctions, source.create, source.replace, fused],
@@ -333,13 +332,13 @@ function constructionSites(
         callee = resolve(named);
       if (callee?.op !== "global.get" && !slots.recordsOnly) continue;
       const allocation: Allocation = { site, bindings: [callee?.op === "global.get" ? callee.index : undefined] };
-      add(candidates, index, allocation);
-      if (named === undefined && base.index === 0) add(shared, index, allocation);
+      listUnder(candidates, index, allocation);
+      if (named === undefined && base.index === 0) listUnder(shared, index, allocation);
     }
   }
   for (const { index, site, home } of withKept) {
     const binding = keptPrototypes.get(home);
-    if (binding !== undefined) add(candidates, index, { site, bindings: [binding] });
+    if (binding !== undefined) listUnder(candidates, index, { site, bindings: [binding] });
   }
   for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()), calls)) {
     for (const allocation of shared.get(index)!) allocation.bindings = bindings;

@@ -7,6 +7,7 @@
  * (`backend/wasmgc/program/realm-copies.ts`), the entry's k-th call answering the k-th copy's global object. Where it
  * calls it nowhere, `typeof` folds to "undefined": the stand-in is the program's, and the entry's call is not.
  */
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
@@ -102,8 +103,7 @@ export function countRealmSites(file: ts.SourceFile, vmSites?: ReadonlySet<ts.No
     if (vmSites ? vmSites.has(node) : callsCreateRealm(node)) sites.push(node);
     else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       given ??= givenCount(node);
-      const { text } = node.expression;
-      calls.set(text, [...(calls.get(text) ?? []), node]);
+      listUnder(calls, node.expression.text, node);
     } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       const length = listLength(node.initializer);
       if (length !== undefined) lists.set(node.name.text, length);

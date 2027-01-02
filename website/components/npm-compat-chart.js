@@ -150,8 +150,11 @@ class NpmCompatChart extends HTMLElement {
       if (measured) measured.textContent = measuredSummary(report);
       const view = sources.view === "summary" ? this._summary(programs) : this._page(programs);
       content.replaceChildren(...view.parts);
-      whenChosen(({ target }) =>
-        view.show(programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) }))),
+      whenChosen(({ target, bars }) =>
+        view.show(
+          programs.map((program) => ({ ...program, lanes: lanesFor({ target, engine: ALL }, program.lanes) })),
+          bars,
+        ),
       );
     } catch (error) {
       content.replaceChildren(element("p", "message", `The results failed to load: ${error.message}`));
@@ -162,6 +165,7 @@ class NpmCompatChart extends HTMLElement {
   _page(programs) {
     const filter = { limit: EDITIONS.length, withUnknown: true };
     const results = element("div", "results");
+    let bars;
     const show = () => {
       const counted = withinEdition(programs, filter.limit, filter.withUnknown);
       const shown = withResults(counted, choiceIn);
@@ -169,7 +173,7 @@ class NpmCompatChart extends HTMLElement {
       const tables = groups.map(({ title, programs: group }) =>
         speedTable(
           { title: title && `${title} (${group.length})`, programs: group.map(rowOf) },
-          { columns: ["speed", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
+          { bars, columns: ["speed", "trend"], notes: { ...NOTES, trend: trendStart(group) } },
         ),
       );
       const nothing = element("p", "message", "No tested package fits this choice.");
@@ -177,8 +181,9 @@ class NpmCompatChart extends HTMLElement {
     };
     return {
       parts: [element("div", "controls", ...choices(show), editionFilter(filter, show)), results],
-      show(chosen) {
+      show(chosen, chosenBars) {
         programs = chosen;
+        bars = chosenBars;
         show();
       },
     };
@@ -186,10 +191,10 @@ class NpmCompatChart extends HTMLElement {
 
   _summary() {
     const results = element("div");
-    return { parts: [results], show: (programs) => results.replaceChildren(...this._popular(programs)) };
+    return { parts: [results], show: (...shown) => results.replaceChildren(...this._popular(...shown)) };
   }
 
-  _popular(programs) {
+  _popular(programs, bars) {
     const popular = ordered("popular", programs)[0]?.programs ?? [];
     const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && ownTests(pkg));
     const shown = own.slice(0, Number(this.getAttribute("limit")));
@@ -199,7 +204,7 @@ class NpmCompatChart extends HTMLElement {
     }));
     return [
       totalsList(programs),
-      speedTable({ programs: rows }, { columns: ["speed"], notes: NOTES }),
+      speedTable({ programs: rows }, { bars, columns: ["speed"], notes: NOTES }),
       npmSetup(shown),
     ];
   }

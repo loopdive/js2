@@ -15,7 +15,7 @@ async function menu() {
   await import("../website/components/site-nav.js" as string);
   const nav = document.createElement("site-nav");
   document.body.replaceChildren(nav);
-  const select = nav.shadowRoot!.querySelector<HTMLSelectElement>(".target select")!;
+  const select = nav.shadowRoot!.querySelector<HTMLSelectElement>(".targets select")!;
   await vi.waitFor(() => expect(select.options.length).toBeGreaterThan(0));
   return select;
 }

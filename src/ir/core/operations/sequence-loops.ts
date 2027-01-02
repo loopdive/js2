@@ -7,7 +7,7 @@ export const SEQUENCE_LOOPS: Operations<"forof.vec" | "forof.string"> = {
     operands: { vec: READ },
     result: "none",
     buffers: { body: true },
-    reads: ["vector length", "vector elements"],
+    reads: ["vector length", "vector numbers", "vector references"],
     slots: { counterSlot: true, lengthSlot: true, vecSlot: true, dataSlot: true, elementSlot: true },
     backends: [],
   },

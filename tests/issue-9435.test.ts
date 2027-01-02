@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { measureCold } from "../benchmarks/cold/measure.mjs";
+import { measureCold, medianRun } from "../benchmarks/cold/measure.mjs";
 import { publishedOctane } from "../benchmarks/octane/publish.mjs";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { medians, nearV8, SERIES } from "../website/components/benchmark-speed-data.js";
@@ -18,12 +18,32 @@ describe("cold runs", () => {
   it("times the script and the module, and rejects a wrong result", async () => {
     const build = await compilePreparedBenchmark(program, { target: "standalone" });
     if (!build.ok) throw new Error(build.error);
-    const { jsUs, wasmUs } = await measureCold(program, [build.binary], { entry: "run", args: [21] }, 1);
-    expect(jsUs).toBeGreaterThan(0);
-    expect(wasmUs).toEqual([expect.any(Number)]);
+    const { js, builds } = await measureCold(program, [build.binary], { entry: "run", args: [21] }, 1);
+    for (const { us, steps } of [js, ...builds]) {
+      expect(Math.min(steps.startup, steps.init, steps.cold)).toBeGreaterThan(0);
+      expect(steps.startup + steps.init + steps.cold).toBe(us);
+    }
     await expect(measureCold(wrongProgram, [build.binary], { entry: "run", args: [21] }, 1)).rejects.toThrow(
       "cold runs disagree: wasm returned 42, not 63",
     );
+  });
+
+  it("(#11078) keeps the steps of the run with the median time, so that they add up to it", () => {
+    const runs = [
+      { startup: 1, init: 1, cold: 9 },
+      { startup: 5, init: 0, cold: 5 },
+      { startup: 2, init: 9, cold: 1 },
+    ];
+    expect(medianRun(runs)).toEqual({ us: 11, steps: runs[0] });
+    const slow = { startup: 3, init: 2, cold: 16 };
+    expect(medianRun([slow, runs[0]])).toEqual({
+      us: 16,
+      steps: {
+        startup: (runs[0].startup + 3) / 2,
+        init: (runs[0].init + 2) / 2,
+        cold: (runs[0].cold + 16) / 2,
+      },
+    });
   });
 });
 

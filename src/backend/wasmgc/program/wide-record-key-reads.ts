@@ -51,7 +51,7 @@ function recordAbsence(d: WideLayout, first: number, { owner, shape }: { owner: 
 
 /** (object, key, place): Get of a literal key. */
 function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, kind: TableRead): WasmFunction<NeutralInstr> {
-  const table = firstTableRead(d, KEY_PLACE, kind);
+  const table = firstTableRead(d, kind);
   const first = KEY_PLACE + 1 + table.locals.length;
   const { at, locals } = localSlotTable(first, {
     owner: { name: "wide", type: nullableRef(d.record) },

@@ -187,8 +187,8 @@ function times({ times: measured, problem, build }) {
   const before = build ? `${build}: ` : "";
   if (!measured) return before + problem;
   const texts = ["warm", "cold"]
-    .filter((kind) => measured[kind])
-    .map((kind) => `${kind} ${microseconds(measured[kind].compiledUs)}, V8 ${microseconds(measured[kind].nodeUs)}`);
+    .filter((kind) => measured.own[kind])
+    .map((kind) => `${kind} ${microseconds(measured.own[kind])}, V8 ${microseconds(measured.baseline[kind])}`);
   return before + texts.join(" · ");
 }
 

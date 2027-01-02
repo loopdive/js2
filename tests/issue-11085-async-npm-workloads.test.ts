@@ -91,9 +91,9 @@ describe("#11085 npm workloads that answer promises", () => {
       args: [3, 0],
       settled: NPM_COMPAT_PERF_RESULT_EXPORT,
     };
-    const { jsUs, wasmUs } = await measureCold(driverProgram(twice), [binary], call, 1);
-    expect(jsUs).toBeGreaterThan(0);
-    expect(wasmUs[0]).toBeGreaterThan(0);
+    const { js, builds } = await measureCold(driverProgram(twice), [binary], call, 1);
+    expect(js.steps.cold).toBeGreaterThan(0);
+    expect(builds[0].steps.cold).toBeGreaterThan(0);
   });
 
   it("times a batch in Node until its last call has settled", async () => {
