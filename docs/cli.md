@@ -1157,7 +1157,7 @@ A WASI command that needs more of Node than js2's own small `node:fs` and
 `node:process` is linked to a fifth library, with the modules that reach the
 system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
 imports 33 functions of `wasi_snapshot_preview1`, also those that the program
-never calls. Other commands get no library, nor do those that import `node:vm`.
+never calls. Other commands get no library, nor do those that run scripts with `node:vm`.
 
 `--emit-wat` compiles without a library. A program that needs more than a
 library holds is compiled as without the cache, and so is, with a warning, one
