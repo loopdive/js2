@@ -39,8 +39,11 @@ function calls${f}() {
       function test() { return [${LOOPS.map((_, f) => `calls${f}()`).join()}].join("\\n"); }`);
   });
 
-  it("reads the rows in front of a loop that stores numbers", () => {
-    const source = `${TABLE} function add(a, i, n) { for (let k = 0; k < n; k++) a[i][k] = a[0][k] + 1; }
+  const counted = "for (let k = 0; k < n; k++) a[i][k] = a[0][k] + 1;";
+  const down = "let k = n; while (--k >= 0) { const from = a[0]; a[i][k] = from[k] + 1; }";
+  const named = "const to = i; let k = 0; do { const row = a[to]; row[k] = 1 + a[0][k]; k += 1; } while (k < n);";
+  it.each([counted, down, named])("reads the rows in front of a loop that stores numbers: %s", (loop) => {
+    const source = `${TABLE} function add(a, i, n) { ${loop} }
       export function start() { const a = new Table().rows; add(a, 1, 3); return shown(a); }`;
     const ir = annotateIr("main.js", source);
     // The first loop is the copy for the usual turns.

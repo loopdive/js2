@@ -22,6 +22,7 @@ import {
   type IrInstr,
   type IrType,
   type IrValueId,
+  elementMemory,
 } from "../nodes.js";
 
 const EXTERNREF = irVal({ kind: "externref" });
@@ -195,7 +196,7 @@ export function prepareSequentialCountedLoopIrFunction(fn: IrFunction): Prepared
     params: [makeParam("ids", idsType, 0), makeParam("i", I32, 1)],
     resultType: EXTERNREF,
     instrs: [
-      { kind: "vec.get", vec: s2Ids, index: s2I, memory: "vector numbers", result: s2Id, resultType: F64 },
+      { kind: "vec.get", vec: s2Ids, index: s2I, memory: elementMemory(F64), result: s2Id, resultType: F64 },
       { kind: "call", target: exact.fetchUser, args: [s2Id], result: s2Promise, resultType: EXTERNREF },
     ],
     result: s2Promise,

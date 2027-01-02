@@ -491,11 +491,11 @@ export function asVal(t: IrType): ValType | null {
 /** Whether a local of `type` holds a number that arithmetic takes as it is. */
 export const isNumberVal = ({ kind }: ValType): boolean => kind === "i32" || kind === "i64" || kind === "f64";
 
+const NUMBER_ELEMENTS: ReadonlySet<string | undefined> = new Set(["i8", "i16", "i32", "i64", "f32", "f64", "v128"]);
+
 /** The memory of an array's elements of this type. */
-export function elementMemory(type: IrType): IrElementMemory {
-  const val = asVal(type);
-  return val && isNumberVal(val) ? "vector numbers" : "vector references";
-}
+export const elementMemory = (type: IrType): IrElementMemory =>
+  NUMBER_ELEMENTS.has(asVal(type)?.kind) ? "vector numbers" : "vector references";
 
 const dynamicTypes = new Map<TagId | undefined, IrType>();
 

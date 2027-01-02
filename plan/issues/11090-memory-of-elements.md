@@ -37,3 +37,23 @@ Requirements:
 - the middle layer does not grow.
 
 ## Result
+
+ms per run, best of up to 60, two runs of each in turn, Node 22, one machine, 2027-01-02, main d2e2cfad18 and with this change:
+
+| Program | V8 | WasmGC | linear memory |
+| --- | --- | --- | --- |
+| elimination, 100 x 100 | 0.65 | 1.01 to 1.34 → 0.43 | 0.84 → 0.46 |
+| longest common subsequence | 12.0 | 9.0 to 11.0 → 7.2 to 9.0 | 9.2 → 8.4 |
+| life, matrix product | 3.6, 3.5 | no clear change | no clear change |
+| all shortest paths | 2.3 | same bytes | same bytes |
+
+The reviewer's programs agree: elimination in four spellings (`for`, `while`, counting down, a table in a field of a class)
+takes about half the time. Spelled with helper functions `at` and `put` it gains nothing.
+
+Cost: an inner loop that nearly always makes no turn gets the copy of #10111 too, with its tests in front. One such program
+takes 16 % longer on WasmGC (13.9 → 16.0 ms, 0.3 ns per loop). With one turn per loop it is twice as fast as before.
+
+`src/ir/propagate.ts` pays for the new lines: `makeUnion` already did what `join` and `extendUnion` did in front of it. The
+results are the same for all 35,913 joins of its 184 reachable states.
+
+What is left: a store in an `if` inside the loop (shortest paths), and a store that the same turn reads again (knapsack).
