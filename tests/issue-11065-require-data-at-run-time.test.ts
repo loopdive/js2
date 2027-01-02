@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #11065: `require` and `require.resolve` of names that only run time knows, in a program that has files. */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, expect, it } from "vitest";
-
-const COMPILE_PROJECT_RUN_PROBE_MARKER = "__JS2_COMPILE_PROJECT_RUN_PROBE__";
+import { exportsOf } from "./helpers/answers-as-node.js";
+import { compileProjectApart } from "./helpers/child-compile.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-11065-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -19,6 +20,9 @@ const DATA: Record<string, string> = {
   "/data/bad.json": "{",
   "/data/pack/package.json": '{ "main": "lib" }',
   "/data/pack/lib.json": '"main of a folder"',
+  "/data/marked/package.json": '\uFEFF{ "main": "./main.json" }',
+  "/data/marked/main.json": "4",
+  "/data/broken/package.json": "null",
   "/data/folder/index.json": '"index of a folder"',
   "/data/known.json.json": '"longer name"',
 };
@@ -26,12 +30,18 @@ const CODE: Record<string, string> = {
   "/package.json": "{}",
   "/known.json": '{ "isKnown": true }',
   "/code.js": "module.exports = 'code';",
+  "/lib/package.json": '{ "main": "start.js" }',
+  "/lib/start.js": "module.exports = 'start';",
+  "/lib/index.js": "module.exports = 'index';",
   "/names.js": `
+    require("./lib"), require("./lib/index");
+    try { require("./nowhere"); } catch {}
     const known = require("./known.json"), code = require("./code");
     exports.answers = (answer) => [
       answer((name) => require(name) === known, "./known"),
       answer((name) => require.resolve(name), "./code"),
       answer((name) => require.resolve(name), "./none"),
+      answer((name) => require.resolve(name), "./lib"),
       code,
     ];`,
   "/main.mjs": `
@@ -41,7 +51,7 @@ const CODE: Record<string, string> = {
     const answer = (run, name) => {
       try { return JSON.stringify(run(name)); } catch (error) { return [error.code, error.message.split("\\n")[0]].join(); }
     };
-    const NAMES = ["one", "one.json", "mark", "pack", "pack/", "folder", "folder/.", "known.json", "none", "./none/"];
+    const NAMES = ["one", "one.json", "mark", "pack", "pack/", "marked", "broken", "folder", "folder/.", "known.json", "none", "./none/"];
     export const result = () => [
       ...NAMES.flatMap((name) => [answer((id) => require(id), "./data/" + name), answer((id) => require.resolve(id), "./data/" + name)]),
       answer((id) => require(id) === require(id + ".json"), "./data/one"),
@@ -54,22 +64,18 @@ for (const [name, text] of Object.entries({ ...DATA, ...CODE })) {
   writeFileSync(join(root, name), text);
 }
 
-it("finds and loads what Node does", { timeout: 300_000 }, () => {
-  const run = (...args: string[]) => execFileSync(process.execPath, args, { encoding: "utf8" });
-  const main = JSON.stringify(pathToFileURL(join(root, "main.mjs")).href);
-  const inNode = run("--no-warnings", "-e", `import(${main}).then((m) => process.stdout.write(m.result()))`);
-  // The program's folder is its root. It says itself what differs, since only numbers leave it without an adapter.
-  const entry = join(root, "check.mjs");
-  const expected = JSON.stringify(inNode.replaceAll(root, "").split("\n"));
-  writeFileSync(
-    entry,
-    `import { result } from "./main.mjs";
-      export const runCase = () => result().split("\\n").findIndex((line, place) => line !== ${expected}[place]);`,
-  );
-  const options = { allowJs: true, ir: true, target: "standalone", platform: "node", skipSemanticDiagnostics: true };
-  // In a process of its own: a test worker has not the memory for Node's library.
-  const flags = ["--max-old-space-size=4500", "--import", "tsx", "tests/helpers/compile-project-run-probe.mjs"];
-  const printed = run(...flags, entry, JSON.stringify({ ...options, prefer: "quick-build", privateFs: DATA }));
-  const { errors, runtime } = JSON.parse(printed.split(COMPILE_PROJECT_RUN_PROBE_MARKER).at(-1)!);
-  expect({ runtime, errors }).toMatchObject({ runtime: { ran: true, value: -1 } });
+it("finds and loads what Node does", { timeout: 300_000 }, async () => {
+  const entry = join(root, "main.mjs");
+  const script = `import(${JSON.stringify(pathToFileURL(entry).href)}).then((m) => process.stdout.write(m.result()))`;
+  const { stdout } = await promisify(execFile)(process.execPath, ["--no-warnings", "-e", script]);
+  const options = {
+    ir: true,
+    platform: "node",
+    prefer: "quick-build",
+    allowJs: true,
+    skipSemanticDiagnostics: true,
+  } as const;
+  const compiled = await exportsOf(await compileProjectApart(entry, { ...options, privateFs: DATA }));
+  // The program's folder is its root.
+  expect((compiled.result!() as string).split("\n")).toEqual(stdout.replaceAll(root, "").split("\n"));
 });

@@ -7,7 +7,7 @@ import { irCallableBindingKey, irSupportFuncRef } from "../core/callable-binding
 import { irSupportTypeRef } from "../core/type-references.js";
 import { irTypeBindingKey } from "../core/type-binding-keys.js";
 import { createIrBindingId } from "../../shared/contracts/identity-values.js";
-import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
+import { abiEntryIndex, abiOrderKey } from "../../shared/contracts/abi-entry-index.js";
 import { preparedIrCallableSignature, preparedIrDataKey } from "./abi-signatures.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { planPreparedHostImport } from "./host-import-plan.js";
@@ -58,21 +58,16 @@ export class FrameDeclarations {
     };
   }
   add(entry: ProgramAbiPlanEntry): ProgramAbiPlanEntry {
-    const existing = abiEntryIndex(this.input.abiEntries).byId.get(entry.id)?.plan;
+    const { byId, orders } = abiEntryIndex(this.input.abiEntries);
+    const existing = byId.get(entry.id)?.plan;
     if (existing) {
       const { order: _oldOrder, displayName: _oldName, ...old } = existing;
       const { order: _newOrder, displayName: _newName, ...next } = entry;
       if (preparedIrDataMismatch(old, next)) gap(`supplementary ABI collision for ${entry.displayName}`);
       return existing;
     }
-    if (
-      this.entries.some((row) => row.id === entry.id) ||
-      [...this.input.abiEntries.map((row) => row.plan), ...this.entries].some(
-        (row) =>
-          row.order.sourceOrder === entry.order.sourceOrder &&
-          row.order.declarationOrder === entry.order.declarationOrder,
-      )
-    )
+    const place = abiOrderKey(entry.order);
+    if (orders.has(place) || this.entries.some((row) => row.id === entry.id || abiOrderKey(row.order) === place))
       gap(`supplementary ABI identity/order collision for ${entry.displayName}`);
     this.entries.push(entry);
     return entry;

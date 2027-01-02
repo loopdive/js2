@@ -18,7 +18,7 @@ import { withDeclaredTypes } from "./declared-types.js";
 import { DOM_FREE_LIB_NAME, DOM_LIB_NAME, getLibSource, HOSTLESS_LIB_NAME, isKnownLibName } from "./library-text.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { lazily } from "../shared/lazily.js";
+import { lazily } from "../shared/contracts/lazily.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { type FindTypes, ownChecker } from "./own-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";

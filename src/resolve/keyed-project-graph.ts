@@ -21,7 +21,7 @@ export function projectGuestPaths(
   let canonical: string | undefined;
   return (file: string, text?: string) => {
     // Avoid a realpath and a wrapper walk for entries without path reads. Escapes need the scoped check.
-    if (text !== undefined && !/__filename|__dirname|resolve|\\u/.test(text)) return;
+    if (text !== undefined && !/__filename|__dirname|resolve|createRequire|\\u/.test(text)) return;
     const root = (canonical ??= resolver.canonicalize(rootDir));
     const filename = projectGuestFilename(root, file);
     if (!filename) return;

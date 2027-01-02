@@ -41,8 +41,11 @@ export interface ProgramModule {
   readonly isData: boolean;
 }
 
-/** The module with the lookups. The program's own `modules` are no files when it runs. */
-export const runTimeFiles = (modules: readonly ProgramModule[]): string => {
+/**
+ * The module with the lookups. The program's own `modules` are no files when it runs. `mains`: the folders with a
+ * package.json that names a main file, and that name.
+ */
+export const runTimeFiles = (modules: readonly ProgramModule[], mains: ReadonlyMap<string, string>): string => {
   const data = modules.filter(({ isData }) => isData);
   const imports = data.map(
     ({ specifier }, index) => `import { ${LOADER_EXPORT} as load${index} } from ${JSON.stringify(specifier)};\n`,
@@ -50,44 +53,62 @@ export const runTimeFiles = (modules: readonly ProgramModule[]): string => {
   const loaders = data.map(({ filename }, index) => `[${JSON.stringify(filename)}, load${index}]`);
   return `// @ts-nocheck
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 ${imports.join("")}const modules = new Set(${JSON.stringify(modules.map(({ filename }) => filename))});
 const loaders = new Map([${loaders.join(", ")}]);
+const mains = new Map(${JSON.stringify([...mains])});
 
-const isOnDisk = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+function isOnDisk(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
 const isFile = (path) => modules.has(path) || isOnDisk(path);
 
 function withExtension(path) {
   return [".js", ".json", ".node"].map((extension) => path + extension).find(isFile);
 }
 
+function mainOnDisk(path) {
+  const file = resolve(path, "package.json");
+  if (!isOnDisk(file)) return undefined;
+  try {
+    return parsed(file).main;
+  } catch {
+    throw failure("Invalid package config " + file + ".", "ERR_INVALID_PACKAGE_CONFIG");
+  }
+}
+
 function inFolder(path) {
-  const manifest = path + "/package.json";
-  const main = isOnDisk(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).main : undefined;
+  const main = mains.get(path) ?? mainOnDisk(path);
   const index = path + "/index";
   if (typeof main !== "string" || main === "") return withExtension(index);
   const named = resolve(path, main);
   return isFile(named) ? named : (withExtension(named) ?? withExtension(named + "/index") ?? withExtension(index));
 }
 
-/** The file that \`id\` names in the file \`from\`. Undefined for a package, and for a relative name in no known file. */
+/** The file that \`id\` names in the file \`from\`. Undefined for a package, and for a relative name that leads out of the program's root. */
 export function findFile(id, from) {
   if (typeof id !== "string") return undefined;
   const isRelative = /^\\.\\.?(\\/|$)/.test(id);
   if (!id.startsWith("/") && (!isRelative || from === undefined)) return undefined;
-  const path = isRelative ? resolve(dirname(from), id) : resolve(id);
+  const name = isRelative ? join(dirname(from).slice(1), id) : id;
+  if (/^\\.\\.(\\/|$)/.test(name)) return undefined;
+  const path = resolve("/", name);
   const isFolder = /(^|\\/)\\.{0,2}$/.test(id);
   const found = (isFolder ? undefined : isFile(path) ? path : withExtension(path)) ?? inFolder(path);
   if (found !== undefined) return isOnDisk(found) ? realpathSync(found) : found;
-  const error = new Error("Cannot find module '" + id + "'");
-  error.code = "MODULE_NOT_FOUND";
-  throw error;
+  throw failure("Cannot find module '" + id + "'", "MODULE_NOT_FOUND");
 }
+
+const failure = (message, code) => Object.assign(new Error(message), { code });
 
 /** The value of the JSON file that \`id\` names, the same one each time. Undefined for any other file. */
 export function loadData(id, from) {
   const path = findFile(id, from);
-  if (path === undefined || !path.endsWith(".json")) return undefined;
+  if (path === undefined || extname(path) !== ".json") return undefined;
   if (!loaders.has(path)) {
     const value = parsed(path);
     loaders.set(path, () => value);

@@ -39,3 +39,7 @@ export const compileFilesApart = async (
   options: CompileOptions,
 ): Promise<CompileResult> =>
   deserialize(await outputOf("./compile-apart.mjs", JSON.stringify(files), JSON.stringify(options), entry));
+
+/** (#11065) {@link compileApart} of the program on disk that starts with the file `entry` (`compileProject`). */
+export const compileProjectApart = async (entry: string, options: CompileOptions): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", "", JSON.stringify(options), entry));

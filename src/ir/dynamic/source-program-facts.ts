@@ -9,7 +9,7 @@ import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { hasDynamicScope, isNonReferenceName } from "../../shared/binding-writes.js";
-import { lazily } from "../../shared/lazily.js";
+import { lazily } from "../../shared/contracts/lazily.js";
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isDirectMathCallee } from "../realm/math-method-table.js";
 import {

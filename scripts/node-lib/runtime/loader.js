@@ -14,6 +14,18 @@ function missing(library, what) {
   throw new Error(`js2 does not provide ${what}`);
 }
 
+/**
+ * Stands for the module `id`, whose members the program does not name, and for each of its members. A copy of all members
+ * of a module of Node (`{ ...fs }`) reads them too: only their use fails.
+ */
+function unnamed(library, id) {
+  const absent = function () {
+    missing(library, `the module '${id}'`);
+  };
+  for (const member of library.unnamed[id]) absent[member] = absent;
+  return absent;
+}
+
 /** Runs `source`, js2's own part of Node named `owner`, which declares what that part of Node has and js2 lacks. */
 function runPart(library, owner, source, module, ...given) {
   const absent = (object, members) => {
@@ -50,7 +62,8 @@ function loadBuiltin(library, id) {
   if (known !== undefined && (known.loaded || known.loading)) return known.exports;
   const compiled = library.builtins[id];
   const standIn = library.standIns[id];
-  if (compiled === undefined && standIn === undefined) missing(library, `the module '${id}'`);
+  if (compiled === undefined && standIn === undefined)
+    return library.unnamed[id] ? unnamed(library, id) : missing(library, `the module '${id}'`);
   const module = known ?? { filename: `${id}.js`, id, exports: {}, loaded: false, loading: false };
   library.modules[id] = module;
   module.loading = true;
@@ -89,15 +102,38 @@ module.exports = function createLoader(library, builtinIds) {
     loaded: true,
   };
   library.modules.process = { exports: library.process, loaded: true };
-  // `entry.js` does more here for a program that Node's modules run as a whole.
-  library.runThrough = (part) => part();
+  // What is around each entry into the program. `entry.js` adds how a program that Node's modules run as a whole ends.
+  /** Whether `part` ends without an error; `takeError` gets one. */
+  library.run = (part) => {
+    try {
+      part();
+      return true;
+    } catch (error) {
+      if (!library.takeError) throw error;
+      library.takeError(error, "uncaughtException");
+      return false;
+    } finally {
+      library.loadedBindings.async_wrap?.exports.clearAsyncIdStack();
+    }
+  };
+  /** Runs `part` again after each error that was taken, as one leaves the rest of the work undone. */
+  library.runThrough = (part) => {
+    let isWhole = true;
+    while (!library.hasEnded && !library.run(part)) isWhole = false;
+    return isWhole;
+  };
+  const endEntry = () => library.loadedBindings.task_queue?.exports.endEntry();
+  library.runQueues = endEntry;
+  /** Runs `part`, which calls the program once, and what that leaves in its queues; answers whether no error came. */
+  library.call = (part) => {
+    if (library.hasEnded) return false;
+    // The callbacks of `nextTick` come before the reactions of promises.
+    const isWhole = library.run(part) && library.run(endEntry);
+    return library.runThrough(library.runQueues) && isWhole;
+  };
+  library.enter = library.call;
   // The hook binding distinguishes the scheduler's own promises from application resources.
   library.internalJob = (schedule) => schedule();
-  library.call = library.enter = (part) => {
-    part();
-    library.loadedBindings.task_queue?.exports.endEntry();
-    return true;
-  };
   library.missing = (what) => missing(library, what);
   return library.require;
 };
