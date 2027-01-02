@@ -16,12 +16,6 @@ class dtype:
         self._name = name
         self.is_floating_point = is_floating_point
 
-    def __eq__(self, other):
-        return self is other
-
-    def __ne__(self, other):
-        return self is not other
-
     def __repr__(self):
         return "torch." + self._name
 
@@ -62,6 +56,9 @@ class device:
 
     def __ne__(self, other):
         return not self == other
+
+    def __hash__(self):
+        return hash((self.type, self.index))
 
     def __str__(self):
         return self.type if self.index is None else f"{self.type}:{self.index}"

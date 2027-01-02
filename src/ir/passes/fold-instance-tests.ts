@@ -22,18 +22,20 @@ export interface KnownClass {
 /** What is known of parameters whose type does not say it. */
 export type KnownParameters = ReadonlyMap<IrValueId, KnownClass>;
 
-/** The class of `value`, or of the reference that it carries. */
-export function knownClassOf(
-  value: IrValueId,
-  definitions: IrDefinitions,
-  types: ReadonlyMap<IrValueId, IrType>,
-  parameters?: KnownParameters,
-): KnownClass | undefined {
-  const made = definitions.get(value);
-  if (made?.kind === "class.new") return { shape: made.shape, exact: true, isPresent: hasPrototype(made, definitions) };
-  const carried = isView(made) ? knownClassOf(made.value, definitions, types, parameters) : parameters?.get(value);
-  const type = types.get(value);
-  return carried ?? (type?.kind === "class" ? { shape: type.shape, exact: false, isPresent: false } : undefined);
+export type ClassOf = (value: IrValueId) => KnownClass | undefined;
+
+/** Answers the class of a value of `fn`, or of the reference that it carries. */
+export function classesIn(fn: IrFunction, parameters?: KnownParameters): ClassOf {
+  const definitions = definitionsOf(fn);
+  const types = irValueTypes(fn);
+  return function classOf(value): KnownClass | undefined {
+    const made = definitions.get(value);
+    if (made?.kind === "class.new")
+      return { shape: made.shape, exact: true, isPresent: hasPrototype(made, definitions) };
+    const carried = isView(made) ? classOf(made.value) : parameters?.get(value);
+    const type = types.get(value);
+    return carried ?? (type?.kind === "class" ? { shape: type.shape, exact: false, isPresent: false } : undefined);
+  };
 }
 
 /** Whether the new object has a prototype, which is its first field. */
@@ -45,7 +47,7 @@ export function hasPrototype({ args }: IrInstrClassNew, definitions: IrDefinitio
 /** `fn` without the tests whose answer the classes tell; the same reference if there is none. */
 export function foldInstanceTests(fn: IrFunction, parameters?: KnownParameters): IrFunction {
   const definitions = definitionsOf(fn);
-  const classOf = (value: IrValueId) => knownClassOf(value, definitions, irValueTypes(fn), parameters);
+  const classOf = classesIn(fn, parameters);
   const answerTo = (test: IrInstr): boolean | undefined => {
     if (test.kind === "class.instanceof") {
       const known = classOf(test.value);
