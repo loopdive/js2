@@ -37,17 +37,33 @@ it.each([
   expect(body).not.toContain("require.resolve");
 });
 
+const abort = "__cjs_unsupported_require_resolve";
+
 it.each([
-  ["without private files", `${made}export const main = load.resolve("./dist");`, false],
-  ["of a computed name", `${made}export const main = (name) => load.resolve(name);`, true],
+  ["without private files", `${made}export const main = load.resolve("./dist");`, `${abort}("./dist")`, false],
+  ["of a computed name", `${made}export const main = (name) => load.resolve(name);`, `(name) => ${abort}(name)`, true],
   [
-    "where the program replaces the method",
-    `${made}load.resolve = String;\nexport const main = load.resolve("./dist");`,
+    "of a name in brackets",
+    'export const main = createRequire(import.meta.url)["resolve"]("./dist");',
+    `${abort}("./dist")`,
     true,
   ],
-  ["of a file that is missing", 'export const main = createRequire(import.meta.url).resolve("./none.js");', true],
-])("resolve %s stays unsupported", (_, text, privateFs) => {
-  const body = linked(text, privateFs);
-  expect(body).toContain("__cjs_unsupported_require_resolve");
-  expect(body).not.toContain('"/dist/index.js"');
+  [
+    "of a file that is missing",
+    'export const main = createRequire(import.meta.url).resolve("./none.js");',
+    `${abort}("./none.js")`,
+    true,
+  ],
+])("resolve %s stays unsupported", (_, text, call, privateFs) => {
+  expect(linked(text, privateFs)).toContain(`= ${call};`);
+});
+
+it("a method that the program replaces stays unsupported", () => {
+  const body = linked(`${made}load.resolve = String;\nexport const main = load.resolve("./dist");`);
+  expect(body).toContain(`export const main = ${abort}("./dist");`);
+});
+
+it.each(["resolve", "cache"])("reading %s of the call itself ends no program", (member) => {
+  const body = linked(`export const held = createRequire(import.meta.url).${member};`);
+  expect(body).toContain(`export const held = __cjs_require.${member};`);
 });

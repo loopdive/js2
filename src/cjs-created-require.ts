@@ -132,29 +132,25 @@ export class CreatedRequire implements RequireUses {
   private readUse(use: ts.Expression): void {
     const call = requireCall(use);
     const member = memberName(use.parent);
+    const ofMember = member === undefined ? undefined : memberUse(use, `require.${member}`);
     if (call) this.requires.push(call);
     // `require.main` is undefined, as in a program whose entry is an ES module.
     else if (member === "main") return;
-    else if (member !== undefined) this.unsupported.push(memberUse(use, `require.${member}`));
+    // `const { resolve } = createRequire(…)` and `createRequire(…).resolve` end no program that only holds the function.
+    else if (ofMember && (ofMember.isCallee || ts.isIdentifier(use))) this.unsupported.push(ofMember);
     else this.passesRequire = true;
   }
 
   /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
   link(linked: ReadonlyMap<string, string>, paths: CommonJsLinks["paths"]): string {
-    const { source, requires, unsupported } = this;
+    const { source, requires } = this;
     const aborts = new Aborts(source);
     const require = freshName(source, "__cjs_require");
     const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
-    // The other edits replace these as a whole.
-    const replaced = new Set<ts.Node>([
-      ...requires.map(({ call }) => call.expression),
-      ...unsupported.flatMap(({ node }) => [node, ...(ts.isPropertyAccessExpression(node) ? [node.expression] : [])]),
-    ]);
-    const text = applyEdits(source.text, [
-      ...edits,
-      ...[...this.creations].filter((made) => !replaced.has(made)).map((made) => replacement(made, require)),
-      ...wrapperEdits(this, paths, aborts),
-    ]);
+    const uses = [...edits, ...wrapperEdits(this, paths, aborts)];
+    const made = [...this.creations].map((creation) => replacement(creation, require));
+    const isLeft = ({ start, end }: (typeof made)[number]) => !uses.some((use) => use.start <= start && end <= use.end);
+    const text = applyEdits(source.text, [...uses, ...made.filter(isLeft)]);
     const requireText = requireFunction(require, this, loaders, aborts);
     const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
     // The loaders last: ES modules are evaluated in the order of their imports, and the file's own come first.
