@@ -25,7 +25,8 @@ export const hasOwnTests = (name) => Object.hasOwn(PINS, name);
 export const ownTestNames = Object.keys(PINS);
 
 const NATIVE_LIMIT_MS = 300_000;
-const COMPILE_LIMIT_MS = 1_200_000;
+/** The tests of glob take 13 minutes, next to another compile. */
+const COMPILE_LIMIT_MS = 1_500_000;
 /** More than the worker gives the tests, for clang. */
 const EXECUTABLE_LIMIT_MS = 1_200_000;
 /** Since this process began: a package has its own in CI, which gives it 350 minutes for everything. */
@@ -104,10 +105,13 @@ function resultOfWorker(worker, [input, output, ...rest], { timeout, cwd }) {
   });
 }
 
-export function runInNode(entry) {
+export async function runInNode(entry) {
   const root = dirname(entry);
   const files = [entry, `${entry}.json`, join(root, ".own-tests/registry-of-node.ts")];
-  return resultOfWorker("native-worker.mjs", files, { timeout: NATIVE_LIMIT_MS, cwd: root });
+  const result = await resultOfWorker("native-worker.mjs", files, { timeout: NATIVE_LIMIT_MS, cwd: root });
+  // A name can hold a path, and the repository's directory is the root of a compiled program.
+  const nameOfPath = (name) => name.replaceAll(`${root}/`, "/").replaceAll(root, "/");
+  return { ...result, names: result.names.map(nameOfPath) };
 }
 
 /** Runs the tests of a module for linear memory as a program for this machine. */
