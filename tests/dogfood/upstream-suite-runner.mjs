@@ -1186,14 +1186,14 @@ function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
         const result = JSON.parse(stdout.trim());
         finish(result);
       } catch {
-        const detail = stderr.trim() || stdout.trim() || `worker exited with ${signal ?? `code ${code}`}`;
+        const detail = stripWorkerProtocol(stderr) || stdout.trim();
         finish({
           compile: {
             success: false,
             validates: false,
             durationMs: Math.round(performance.now() - started),
             binaryBytes: 0,
-            errors: [{ message: detail }],
+            errors: [{ message: `worker exited with ${signal ?? `code ${code}`}${detail && `: ${detail}`}` }],
           },
           wasm: null,
         });
