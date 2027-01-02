@@ -49,8 +49,13 @@ Acceptance: of CommonJS files, ES modules and packages with a file for each, the
 beside it `import … from`, `import type` and `import()` of the same module keep their own answers; a name that only
 types use loads nothing, as in TypeScript; of a file with `export = value` it gives the value; `export import x = require("y")` exports it.
 
+`export = T` and `export default T` of a name that is only a type export nothing at run time. The rule for it was there
+(`erasedModuleSyntax`), but js2's own name lookup found no type at that place, so the program read a variable `T` and
+ended. `symbolAt` in `src/checker/binder-names.ts` now finds it.
+
 ## Limits
 
+- A file with both `exports.a = 1` and `export = value`, which TypeScript has no meaning for, still fails.
 - `import x = Namespace.member` is no import, and stays as it was.
 - A file that also calls `createRequire` gets no rewrite, so the statement still links nothing there.
 - `src/reach/link-package.ts` has a rewrite of its own for the reports on packages. It asks only which module is

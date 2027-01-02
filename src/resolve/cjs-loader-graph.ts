@@ -314,7 +314,7 @@ class CjsLoaderGraph {
   /** The module whose default is what `require` of the file gives. */
   private wholeTarget(filePath: string, requiredAs: string): string | undefined {
     const file = this.visit(filePath, requiredAs);
-    return file && !file.isCommonJs
+    return file && !file.isCommonJs && !file.source.isDeclarationFile
       ? this.addModuleOfRequired(filePath, file, "__required", requiredEsModule)
       : this.importTarget(filePath, requiredAs);
   }

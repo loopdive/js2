@@ -29,19 +29,25 @@ const FILES = {
     import assigned = require("./assigned");
     import sameAssigned from "./assigned";
     import shapes = require("./shapes");
+    import { loaded } from "./types";
+    import type Alias from "./alias";
+    import type Space from "./space";
     const constant = require("./es");
     const { default: inner, value } = require("./es");
     console.log(make(), make.member, make === same, make === again);
     console.log(es.value, es.default, constant === es, inner, value, require("./es").default);
     console.log(named, dual.half, half, chain);
     console.log(assigned(), assigned.member, assigned === sameAssigned, require("./module/late.js").n);
-    const shape: shapes = { n: 1 };
-    console.log(shape.n);
+    const shape: shapes & Alias & Space.Part = { n: 1 };
+    console.log(shape.n, loaded);
     const erased: Erased | types.Kind | Shape | undefined = undefined;
     console.log(erased);
     import("./es").then((loaded) => console.log(loaded.default));`,
   "assigned.ts": `function make() { return "assigned"; } make.member = "member"; export = make;`,
   "shapes.ts": `interface Shape { n: number } export = Shape;`,
+  "alias.ts": `type Alias = { n: number }; export default Alias;`,
+  "space.ts": `namespace Space { export interface Part { n: number } } export = Space;`,
+  "types.ts": `import "./shapes"; import "./alias"; import "./space"; export const loaded = "types";`,
   "module/package.json": `{ "type": "module" }`,
   "module/late.js": `module.exports = { n: 7 };`,
   "hands-on.ts": `export import again = require("./common");`,
@@ -83,7 +89,7 @@ it("gives a program what require gives", { timeout: 120_000 }, async () => {
     "value default true default value default",
     "whole required imported defaultdefault",
     "assigned member true 7",
-    "1",
+    "1 types",
     "undefined",
     "default",
     "",

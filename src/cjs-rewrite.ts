@@ -255,8 +255,8 @@ const isExportReference = (node: ts.Node, sf: ts.SourceFile): boolean =>
   isWrapperName(node, "module", sf) || isWrapperName(node, "exports", sf);
 
 /**
- * The value of `module.exports = value`, or (#11062) of `export = value`, which TypeScript compiles to it. It is the
- * whole CommonJS surface of the file, where that is one such statement at the top.
+ * The value of `module.exports = value`, or (#11062) of `export = value`, which TypeScript compiles to it and
+ * allows beside no other export. A file with the former has no other use of `module` or `exports`.
  */
 function onlyExportedValue(sf: ts.SourceFile): { statement: ts.Statement; value: ts.Expression } | undefined {
   for (const statement of sf.statements) {
