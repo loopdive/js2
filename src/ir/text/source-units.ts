@@ -6,6 +6,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { COMMONJS_BODY } from "../../shared/contracts/cjs-loader-abi.js";
 import { isLiftedBodyRole, isVersionRole } from "../../shared/contracts/identity-values.js";
 import type { IrClassRecord, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import { someInstr } from "../core/node-questions.js";
 import { forEachInstrDeep, type IrFunction, type IrSiteId } from "../core/nodes.js";
 import { lineStarts } from "../program/source-map-position.js";
 import type { PreparedIrProgram } from "../program/prepared-contracts.js";
@@ -143,13 +144,7 @@ export function programFunctions({ ir, inventory, derivedUnits }: AnnotatedProgr
 }
 
 const hasPlace = ({ blocks }: IrFunction): boolean =>
-  blocks.some(({ instrs }) =>
-    instrs.some((root) => {
-      let found = false;
-      forEachInstrDeep(root, ({ site }) => (found ||= site?.line !== undefined));
-      return found;
-    }),
-  );
+  blocks.some(({ instrs }) => instrs.some((root) => someInstr(root, ({ site }) => site?.line !== undefined)));
 
 /** What a function without a name of its own is assigned to, at the end of the text before it. */
 const ASSIGNED_TO = /([\p{ID_Continue}$.#]+)\s*[:=]\s*\(?\s*$/u;
