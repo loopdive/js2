@@ -6,8 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import { OP, SECTION } from "../src/emit/opcodes.js";
 import { readSections } from "../src/emit/wasm-sections.js";
 import { compile } from "../src/index.js";
-import { NativeUnsupportedError } from "../src/native/decode-module.js";
+import { decodeModule, NativeUnsupportedError } from "../src/native/decode-module.js";
+import { moduleNames } from "../src/native/module-to-llvm.js";
+import { moduleText } from "../src/native/webassembly/module-text.js";
 import { optimizeModule } from "../src/native/webassembly/optimize-module.js";
+import { TailCalls } from "../src/native/webassembly/tail-calls.js";
+import { wasmMachine } from "../src/native/webassembly/wasm-machine.js";
 import { codeImmediates } from "../src/wasm/code-immediates.js";
 import { assemble, writtenInV8 } from "./native-helpers.js";
 
@@ -264,6 +268,19 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
     );
     expect(results.map((result) => result === "a trap").lastIndexOf(true)).toBe(15);
     expect(results[1]).toBe("a trap");
+  });
+
+  it("#11103 gives the text of each function as a piece of its own", async () => {
+    const functions = ["a", "b"].map((name) => `(func (export "${name}") (result i32) (i32.const 1))`);
+    const module = decodeModule(await assemble(`(module ${functions.join(" ")})`));
+    const tailCalls = new TailCalls();
+    const { text } = moduleText(
+      module,
+      moduleNames(module, () => wasmMachine(tailCalls)),
+      tailCalls,
+    );
+    const bodies = text.filter((piece) => piece.includes("ret i32 1"));
+    expect(bodies).toHaveLength(2);
   });
 
   it("keeps imports, exports, data, other sections and the names of functions", async () => {

@@ -13,26 +13,28 @@ import { exceptionCells } from "./border.js";
 import type { TailCalls } from "./tail-calls.js";
 import { ATTRIBUTES, type NamedCell, namedCell, numeric } from "./wasm-machine.js";
 
-/** The text, and the globals that it needs besides the module's own. */
+/**
+ * The text, and the globals that it needs besides the module's own. The text is in pieces of whole lines,
+ * because that of a program of 30 MB is longer than a string can be (#11103).
+ */
 export function moduleText(
   module: NativeModule,
   names: ModuleNames,
   tailCalls: TailCalls,
-): { readonly text: string; readonly cells: readonly NamedCell[] } {
+): { readonly text: readonly string[]; readonly cells: readonly NamedCell[] } {
   refuseUnknown(module);
   const first = module.imports.length;
   // Before the globals, which get their names here.
   const functions = module.functions
     .map((fn, i) => functionToLlvm(names, first + i, fn))
-    .map((fn) => defineFunction(fn, keepsSignature(fn) ? "linkonce_odr hidden" : "internal", ATTRIBUTES))
-    .join("\n");
+    .map((fn) => defineFunction(fn, keepsSignature(fn) ? "linkonce_odr hidden" : "internal", ATTRIBUTES));
   const cells = [...exceptionCells(module), ...tailCalls.cells()];
   const globals = [
     ...module.globals.map(({ type }, global) => namedCell({ global: names.globals.of(global) }, type)),
     ...cells,
   ];
   const kept = new Set([...keptFunctions(module).map(names.functionName), ...tailCalls.callees()]);
-  const text = `${[
+  const text = [
     'target triple = "wasm32-unknown-unknown"',
     ...globals.map(({ symbol, type }) => `module asm ".globaltype ${symbol}, ${type}"`),
     // Nothing calls these inside the module, or something does through the table or under another name.
@@ -49,12 +51,12 @@ export function moduleText(
     "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
     "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
     ...libraryFor(functions),
-    functions,
+    ...functions,
     ...tailCalls.text(),
     WIDE_PRODUCT,
     ...branchWeights(2000),
-  ].join("\n")}\n`;
-  return { text, cells };
+  ];
+  return { text: text.map((piece) => `${piece}\n`), cells };
 }
 
 /**

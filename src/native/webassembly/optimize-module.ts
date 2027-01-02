@@ -3,7 +3,7 @@
 // LLVM as an optimizer of a finished module: its functions go to LLVM as text, and what LLVM makes of them takes their
 // place in the same module.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ClangNeeds, type LlvmObjects, run, selectClang } from "../clang.js";
@@ -58,11 +58,11 @@ export function llvmTool(wanted = process.env.CC?.trim()) {
   return { ...chosen, flags };
 }
 
-function compileObject(text: string, level: LlvmLevel, { compiler, flags }: LlvmObjects["tool"]) {
+function compileObject(text: readonly string[], level: LlvmLevel, { compiler, flags }: LlvmObjects["tool"]) {
   const folder = mkdtempSync(join(tmpdir(), "js2-llvm-"));
   try {
     const [source, object] = [join(folder, "module.ll"), join(folder, "module.o")];
-    writeFileSync(source, text);
+    for (const piece of text) appendFileSync(source, piece);
     run(compiler, [...flags, level, source, "-o", object]);
     return readFileSync(object);
   } finally {

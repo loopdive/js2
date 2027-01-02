@@ -21,7 +21,7 @@ it("keys LLVM objects by the contents of exactly one effective profile", () => {
   const use = (path: string) => `-fprofile-use=${path}`;
   const open = (...args: string[]) =>
     llvmObjectStore(directory, { ...clang, flags: [...stableProfileNames, ...args, "-c"] });
-  const unit = ["same IR", "profile-use:program.ll"] as const;
+  const unit = [["same IR"], "profile-use:program.ll"] as const;
   const object = Buffer.from("object A");
 
   const reader = profileReader(clang);
