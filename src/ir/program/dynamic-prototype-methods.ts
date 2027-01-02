@@ -27,7 +27,7 @@ import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-ob
 import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
-import { functionToString } from "./dynamic-function-methods.js";
+import { forwardApply, functionToString } from "./dynamic-function-methods.js";
 import { sharedNamedCall, type NamedAccess } from "./dynamic-shared-named-access.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
@@ -161,9 +161,8 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { ARGUMENT_ARRAY_HELPER, isRuntimeCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
@@ -180,7 +179,7 @@ import {
 import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
-import { arrayLikeElements } from "./dynamic-array-like.js";
+import { argumentArray, arrayLikeElements } from "./dynamic-array-like.js";
 import { arrayReduce } from "./dynamic-array-reduce.js";
 import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
@@ -827,28 +826,6 @@ export function heldBuiltinRungs(program: LegalizationProgram): readonly Builtin
   ];
 }
 
-/** (#9364) `f.apply(x, …)` of `instr` with the arguments an entry took as `vector`, which is null where it has none. */
-const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId): Arm => {
-  const [fn, , thisArg] = instr.args as [IrValueId, IrValueId, IrValueId];
-  const without: Arm = (r) => [
-    {
-      ...instr,
-      target: irClosureMethodReference(0),
-      args: [thisArg, fn],
-      prototypeMethod: undefined,
-      result: r,
-      resultType: CARRIER,
-    },
-  ];
-  return (r) => {
-    const none = b.fresh();
-    return [
-      { kind: "unary", op: "ref.is_null", rand: vector, result: none, resultType: BOOLEAN },
-      b.branch(none, without, callWithList(fn, thisArg)(vector), r, CARRIER),
-    ];
-  };
-};
-
 /**
  * Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site, however often the
  * program calls them. Those that look an entry up are longer, and share from more calls on (`objects/shared-names.ts`).
@@ -991,9 +968,14 @@ function methodCallByName(
       ]),
     );
   }
-  // (#9364) Function.prototype.apply of the function's own arguments, which it takes as the vector they came in.
-  if (creation)
-    tests.push(() => functionMethodTest(b, instr, "apply", callee, callForwarding(b, instr, creation.args[0]!)));
+  // Forward the whole vector for arguments and only the tail for a rest parameter.
+  const from = isRuntimeCall(creation, ARGUMENT_ARRAY_HELPER) ? creation.args[1] : undefined;
+  if (creation) {
+    const start = from === undefined ? undefined : definitions.get(from);
+    const offset = start?.kind === "const" && start.value.kind === "f64" && start.value.value === 0 ? undefined : from;
+    const apply = forwardApply(b, call, creation.args[0]!, offset);
+    tests.push(() => functionMethodTest(b, instr, "apply", callee, apply));
+  }
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
   // The same fallback distinguishes that function from a non-callable value.
   if (
@@ -1007,7 +989,9 @@ function methodCallByName(
     if (creation) {
       const list = b.fresh();
       return [
-        { ...creation, result: list, resultType: CARRIER },
+        ...(from === undefined
+          ? [{ ...creation, result: list, resultType: CARRIER }]
+          : argumentArray(b, creation.args[0]!, from, list)),
         { ...instr, args: [receiver, callee, args[0]!, list], result: r, resultType: CARRIER },
       ];
     }
