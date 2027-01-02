@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { exportsOf } from "./helpers/answers-as-node.js";
 import { compileProjectApart } from "./helpers/child-compile.js";
+import { ModuleResolver } from "../src/index.js";
+import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-11069-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -15,6 +17,12 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const PLACE = join(root, "made.js");
 const FILES: Record<string, string> = {
   "node_modules/equal/index.js": "module.exports = { name: 'equal' };",
+  "node_modules/twice/index.js": "module.exports = 1;",
+  "node_modules/broken/index.js": "module.exports = ;",
+  "node_modules/esm/package.json": '{ "type": "module", "main": "index.js" }',
+  "node_modules/esm/index.js": "globalThis.ranEarly = true; export default 1;",
+  "node_modules/other/node_modules/twice/index.js": "module.exports = 2;",
+  "node_modules/other/index.js": "exports.code = 'require(\"twice\")';",
   "load.js": `
     const Module = require("module");
     const parent = module.parent;
@@ -27,12 +35,16 @@ const FILES: Record<string, string> = {
       parent.children.splice(parent.children.indexOf(made), 1);
       return { made, held: held && !parent.children.includes(made), isModule: made instanceof Module };
     };`,
-  "main.mjs": 'import program from "./program.js"; export const result = () => program.result();',
+  "main.mjs":
+    'import program from "./program.js"; export const result = () => program.result(); export const refused = () => program.refused();',
   "program.js": `
     const load = require("./load");
     const equal = require("equal");
     equal.code = 'require("equal")';
     const sep = 'require("path").sep';
+    const lines = \`
+      const os = require("os");
+      exports.eol = os.EOL;\`;
     const answer = (run) => { try { return run(); } catch (error) { return error.name; } };
     exports.result = () => {
       const { made, held, isModule } = load(
@@ -43,12 +55,22 @@ const FILES: Record<string, string> = {
       return JSON.stringify([
         made.exports, made.exports.equal === equal, made.id, held, isModule,
         answer(() => load("#!/bin/node\\nmodule.exports = 7", ${JSON.stringify(PLACE)}).made.exports),
+        load(lines, ${JSON.stringify(PLACE)}).made.exports,
+        load("exports.isLoaded = Boolean(module.parent)", ${JSON.stringify(PLACE)}).made.exports,
         answer(() => load("throw new TypeError('x')", ${JSON.stringify(PLACE)})),
         answer(() => load("(", ${JSON.stringify(PLACE)})),
         answer(() => load("require(1)", ${JSON.stringify(PLACE)})),
         answer(() => load("require('not-' + 'there')", ${JSON.stringify(PLACE)})),
       ]);
-    };`,
+    };
+    const codes = ['require("twice")', require("other").code, 'require("broken")', 'require("esm")'];
+    exports.refused = () => JSON.stringify([
+      ...codes.map((code) => { try { load(code, "/made.js"); return "ran"; } catch (error) { return error.message; } }),
+      String(globalThis.ranEarly),
+    ]);`,
+  "parent.js": "if (!module.parent) console.log('main'); exports.isSame = module.parent === require.main;",
+  "entry.js": "require('./parent');",
+  "entry.mjs": "import './parent.js';",
 };
 for (const [name, text] of Object.entries(FILES)) {
   mkdirSync(dirname(join(root, name)), { recursive: true });
@@ -62,4 +84,22 @@ it("runs the text with its module, and the packages that the program's texts nam
   );
   const expected = (createRequire(import.meta.url)(join(root, "program.js")) as { result(): string }).result();
   expect(JSON.parse(compiled.result!() as string)).toEqual(JSON.parse(expected));
+  // Names with two meanings, and modules that can't be there without a trace, are left out.
+  const refusal = (name: string) => `js2 does not have one module '${name}' for a text that is known only at run time`;
+  expect(JSON.parse(compiled.refused!() as string)).toEqual([
+    ...["twice", "twice", "broken", "esm"].map(refusal),
+    "undefined",
+  ]);
+});
+
+it.each([
+  ["entry.js", true],
+  ["entry.mjs", false],
+])("knows that a file has a parent where only CommonJS files load it: %s", (name, isKnown) => {
+  const entry = join(root, name);
+  const resolver = new ModuleResolver(root, { target: "standalone", platform: "node", allowJs: true });
+  const { files } = resolveCjsLoaderGraph(entry, root, resolver, { exportsEntry: true });
+  const text = files["./parent.js"]!;
+  expect(text.includes("parent: { children: []")).toBe(isKnown);
+  expect(text.includes("module.parent ===")).toBe(false);
 });

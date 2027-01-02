@@ -40,8 +40,9 @@ spec/json-schema`).
 - What such a text may require must be in the program. A text that names a package or a module of Node in a string literal,
   as `require("x")`, brings it in. This holds for every package that writes code: the literal is where its generator gets
   the name.
-- `module.parent` in a required file: a module with a list `children`. Its other members stop the program by name, as the
-  whole did before.
+- `module.parent` in a file that only CommonJS files load: a module with a list `children`. Its other members, and the
+  question which module it is (`===`, `instanceof`), stop the program by name, as the whole did before. `null` in the main
+  file. A file that an ES module imports has none in Node or has one, by who comes first: as before, not supported.
 
 ### Acceptance criteria
 
@@ -54,10 +55,18 @@ spec/json-schema`).
 
 Test: `tests/issue-11069-module-from-text.test.ts`.
 
-Limits, each an error that the program can catch or a stop that names it:
+`spec/json-schema` of ajv, with #11070 too: 4,764 of 4,764 tests pass (2027-01-02, same command), 0 before.
 
-- A text that requires a name which no string literal of the program requires gets an error.
-- A relative name in a text is not linked. It would mean another file in the place that the text gets.
-- A name has one meaning in all texts: that of the first file whose literal has it.
-- `module.parent` of a file that both an `import` and a `require` load is still not known.
+A `require` in a text gives an error that the program can catch for:
+
+- a name that no string literal of the program requires, and a relative name, which would mean another file in the place that
+  the text gets;
+- a name by which files of the program mean different modules;
+- an ES module: it would run when the program starts.
+
+So do `require.cache`, `extensions`, `main` and `resolve` in a text.
+
+Other limits:
+
 - `children` holds the modules that the program makes, not the files that the compiler linked: those have no `Module`.
+- A comparison of `module.parent` by way of a variable is not seen: it answers that it is no other module.

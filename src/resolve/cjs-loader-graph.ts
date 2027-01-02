@@ -94,6 +94,12 @@ const exportedNames = (source: ts.SourceFile): Set<string> =>
 /** (#10231) Whether a sloppy file binds the function of a block outside of it too, which the top of a module cannot. */
 const bindsBlockFunction = (source: ts.SourceFile): boolean => annexBBlockFunctions(source).some(addsVar);
 
+/**
+ * What a name in the program's texts requires: a module of the graph, null for one of Node's. Undefined where the program
+ * can't say: files mean different modules by it, or its module can't be loaded.
+ */
+type TextModule = string | null | undefined;
+
 interface ModuleImports {
   readonly text: string;
   /** What the file's `import` and `export` statements name. */
@@ -160,6 +166,8 @@ class CjsLoaderGraph {
   private filesModuleName?: string;
   /** The modules of Node that the program itself imports or requires. */
   private readonly usedOfNode = new Set<string>();
+  /** The files that an ES module imports, or an `import()`: for Node, no module has loaded them. */
+  private readonly imported = new Set<string>();
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
@@ -211,7 +219,7 @@ class CjsLoaderGraph {
     // The map grows by what these modules import and call for in turn.
     for (const [filePath, file] of this.visited) this.linkLater(filePath, file);
     const loaders = this.usedOfNode.has("module") ? this.filesThatLoadTexts() : [];
-    const inTexts = new Map<string, string | undefined>();
+    const inTexts = new Map<string, TextModule>();
     if (loaders.length > 0)
       for (const [filePath, file] of this.visited) {
         this.linkTexts(filePath, file, inTexts);
@@ -232,26 +240,30 @@ class CjsLoaderGraph {
   }
 
   private filesThatLoadTexts(): readonly string[] {
-    return [...this.visited].filter(([, { text }]) => loadsTexts(text)).map(([filePath]) => filePath);
+    return [...this.visited].filter(([, { source }]) => loadsTexts(source)).map(([filePath]) => filePath);
   }
 
-  /**
-   * Adds to `linked` what code in the texts of the file requires: the module, or undefined for one of Node's. A name has
-   * one meaning in all texts.
-   */
-  private linkTexts(filePath: string, { source }: LoadedFile, linked: Map<string, string | undefined>): void {
+  /** Adds to `linked` what code in the texts of the file requires. */
+  private linkTexts(filePath: string, { source }: LoadedFile, linked: Map<string, TextModule>): void {
     for (const specifier of requiredInTexts(source)) {
-      if (linked.has(specifier)) continue;
       const target = this.resolveRequire(specifier, filePath);
-      const module = target === null ? undefined : this.requireTarget(target);
-      if (module !== undefined || this.getsOfNode(specifier)) linked.set(specifier, module);
+      if (target === null && !this.getsOfNode(specifier)) continue;
+      const module = target === null ? null : this.textTarget(target, specifier);
+      const isSame = !linked.has(specifier) || linked.get(specifier) === module;
+      linked.set(specifier, isSame ? module : undefined);
     }
   }
 
-  private writeTextModules(loaders: readonly string[], linked: ReadonlyMap<string, string | undefined>): void {
+  /** An ES module would run when the program starts, not when a text requires it. */
+  private textTarget(filePath: string, requiredAs: string): string | undefined {
+    const isCommonJs = this.canStart(filePath, requiredAs) && this.load(filePath)?.isCommonJs;
+    return isCommonJs ? this.requireTarget(filePath) : undefined;
+  }
+
+  private writeTextModules(loaders: readonly string[], linked: ReadonlyMap<string, TextModule>): void {
     const module = this.nameInFolder("__cjs_texts.js");
-    const files = new Map([...linked].filter((entry): entry is [string, string] => entry[1] !== undefined));
-    const ofNode = [...linked.keys()].filter((specifier) => !files.has(specifier));
+    const files = new Map([...linked].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    const ofNode = [...linked.keys()].filter((specifier) => linked.get(specifier) === null);
     this.files.set(module, textModules([...files.keys()], ofNode));
     this.imports.set(module, files);
     for (const filePath of loaders) {
@@ -318,7 +330,7 @@ class CjsLoaderGraph {
       const links = {
         linked,
         main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
-        parent: source.text.includes("parent") ? this.parentOf(filePath, entry) : undefined,
+        parent: this.parentOf(filePath, entry),
         freshModule,
         findsFiles: this.fileFinder(file),
         computed: this.computedNames(filePath, source, paths?.filename),
@@ -402,14 +414,9 @@ class CjsLoaderGraph {
     return { isThisFile: filePath === entry, filename: this.guestPaths?.(entry)?.filename };
   }
 
-  /** What `module.parent` is in the file; undefined where that depends on which file loads it first, or on the host. */
   private parentOf(filePath: string, entry: string): CommonJsLinks["parent"] {
-    if (filePath === entry) return this.mainModule(entry, filePath) && "null";
-    if (!this.files.has(importedCommonJsName(filePath))) return "module";
-    const isRequired = [...this.visited.values()].some(({ isCommonJs, loads }) =>
-      loads.some(({ target, leading }) => target === filePath && (isCommonJs || !leading)),
-    );
-    return isRequired ? undefined : "undefined";
+    if (filePath === entry) return this.mainModule(entry, filePath) && null;
+    return this.imported.has(filePath) ? undefined : "module";
   }
 
   /** The module that `import … from` the file reaches. */
@@ -574,6 +581,7 @@ class CjsLoaderGraph {
     }
     const module = part === "whole" ? this.wholeTarget(target, name) : this.importTarget(target, name);
     if (module === undefined) return undefined;
+    if (this.isStartupComplete || !file.startsAsCommonJs) this.imported.add(target);
     this.readMembers(filePath, file, specifier, target);
     file.imports.set(specifier, module);
     return target;

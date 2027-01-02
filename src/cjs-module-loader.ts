@@ -18,7 +18,9 @@ import {
   type UnsupportedUse,
   type WrapperNames,
   wrapperNames,
+  isEqualityTest,
   memberName,
+  MODULE_MEMBERS,
 } from "./cjs-wrapper-names.js";
 import {
   isDeleteOperand,
@@ -55,11 +57,8 @@ export interface CommonJsLinks {
   readonly computed?: ReadonlyMap<string, string | undefined>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
-  /**
-   * What `module.parent` is: the module of the file that requires this one first; null in the main one; undefined where only
-   * ES modules import this one. Without it the program does not know.
-   */
-  readonly parent?: "module" | "null" | "undefined";
+  /** What `module.parent` is: null in the main file, else the module of one that requires this. Undefined: not known. */
+  readonly parent?: "module" | null;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
   /** Called where the file looks for a name that it computes. Undefined for a program without files when it runs. */
@@ -274,13 +273,28 @@ export function wrapperEdits(
   return edits;
 }
 
+const isNullish = (node: ts.Node): boolean =>
+  node.kind === ts.SyntaxKind.NullKeyword ||
+  (ts.isIdentifier(node) && node.text === "undefined") ||
+  ts.isVoidExpression(node);
+
+/** Whether `use` asks which module `module.parent` is. The one that {@link parentModule} makes can't answer. */
+function asksWhichParent({ node }: UnsupportedUse): boolean {
+  // `node` is `module`.
+  const { parent } = node.parent;
+  if (!ts.isBinaryExpression(parent)) return false;
+  if (parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return true;
+  return isEqualityTest(parent) && !isNullish(parent.left) && !isNullish(parent.right);
+}
+
 /**
  * `module.parent` where it is a module: with a list for modules that the program makes itself. The graph's are not in it,
  * and no other member is known.
  */
 function parentModule(aborts: Aborts): string {
-  const unknown = ["exports", "filename", "id", "loaded", "parent", "path", "paths", "require"];
-  const getters = unknown.map((member) => `get ${member}() { return ${aborts.call(`module.parent.${member}`)}; }`);
+  const unknown = aborts.call("other members of module.parent than children");
+  const members = [...MODULE_MEMBERS, "exports", "require"].filter((member) => member !== "children");
+  const getters = members.map((member) => `get ${member}() { return ${unknown}; }`);
   return `{ children: [], ${getters.join(", ")} }`;
 }
 
@@ -326,7 +340,8 @@ function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
-  const isAnswered = ({ what }: UnsupportedUse): boolean => parent !== undefined && what === "module.parent";
+  const isAnswered = (use: UnsupportedUse): boolean =>
+    parent !== undefined && use.what === "module.parent" && (parent === null || !asksWhichParent(use));
   const unsupported = names.unsupported.filter((use) => !isAnswered(use));
   const edits = [
     ...thisEdits,
@@ -346,8 +361,7 @@ function linkSource(source: ts.SourceFile, links: CommonJsLinks) {
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
   const members = ["exports: {}"];
   if (names.readsModuleRequire) members.push("require: require");
-  if (names.unsupported.some(isAnswered))
-    members.push(`parent: ${parent === "module" ? parentModule(aborts) : parent}`);
+  if (names.unsupported.some(isAnswered)) members.push(`parent: ${parent === null ? "null" : parentModule(aborts)}`);
   return {
     prelude: strictnessOf(source) + imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),
