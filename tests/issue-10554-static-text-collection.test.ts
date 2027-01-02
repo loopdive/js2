@@ -100,7 +100,8 @@ it("updates both split memos across collections after writing the higher literal
     const before = entry();
     expect(before).toBeGreaterThan(0);
 
-    for (let i = 0; i < 8; i++) waste!(120_000);
+    // Four-byte elements must also cross the collection limit before the last call begins.
+    for (let i = 0; i < 16; i++) waste!(120_000);
     expect(entry()).toBeGreaterThan(0);
     expect(entry()).not.toBe(before);
     expect([read!(high.index), read!(index)]).toEqual([1, 1]);
