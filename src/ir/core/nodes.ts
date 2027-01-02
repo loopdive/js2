@@ -1160,7 +1160,7 @@ export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly index: IrValueId;
 }
 
-/** Store into an element that the vector has. The index is an i32, and the value has the type of the elements. */
+/** Mutate one already-allocated dense-vector element. The index is i32, and the value has the type of the elements. */
 export interface IrInstrVecSet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.set";
   readonly memory: IrElementMemory;
