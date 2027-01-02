@@ -185,15 +185,18 @@ function __upstreamSnapshotMatches(actual) {
   if (candidates.length > 0) __upstreamFail("snapshot mismatch: " + serialized + " != " + candidates.join(" || "));
   return false;
 }
-/** Every matcher for what a promise, or the one that a function returns, resolves to or is rejected with. */
-function __upstreamSettled(actual, names, isRejected, isNot) {
-  const matchers = {};
-  const label = (isRejected ? "rejects." : "resolves.") + (isNot ? "not." : "");
+/** How a promise, or the one that a function returns, ends. */
+function __upstreamSettled(actual) {
   // Attach the handlers now: a promise that the test awaits later must not count as an unhandled rejection.
-  const settled = Promise.resolve(typeof actual === "function" ? __upstreamCall(actual) : actual).then(
+  return Promise.resolve(typeof actual === "function" ? __upstreamCall(actual) : actual).then(
     function(value) { return { value, isRejected: false }; },
     function(value) { return { value, isRejected: true }; },
   );
+}
+/** Every matcher for what a settled promise resolved to or was rejected with. */
+function __upstreamSettledMatchers(settled, names, isRejected, isNot) {
+  const matchers = {};
+  const label = (isRejected ? "rejects." : "resolves.") + (isNot ? "not." : "");
   for (const name of names)
     matchers[name] = async function(...expected) {
       const outcome = await settled;
@@ -233,6 +236,12 @@ let __upstreamInlineMismatch;
 function __upstreamInline(value, args, isError) {
   const problem = __upstreamInlineMismatch(value, args, isError);
   if (problem !== undefined) __upstreamFail("assertion " + __upstreamAssertion + " " + problem);
+}
+/** What Jest and Vitest write for an error: its message in quotes, and the error in brackets. */
+function __upstreamErrorSnapshots(error) {
+  if (error === null) return [];
+  const message = error && error.message !== undefined ? String(error.message) : String(error);
+  return ['"' + message + '"', "[" + ((error && error.name) || "Error") + (message && ": " + message) + "]"].map(__upstreamNormalizeInlineSnapshot);
 }
 /** Each matcher the other way round. */
 function __upstreamNot(actual, positive, names) {
@@ -292,19 +301,20 @@ function __upstreamExpect(actual) {
       if (!matched) __upstreamFail("snapshot mismatch at assertion " + n);
     },
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
-    toThrowErrorMatchingInlineSnapshot(...args) { const n = ++__upstreamAssertion; if (__upstreamInlineMismatch) { const error = typeof actual === "function" ? __upstreamThrown(actual) : null; if (error === null) __upstreamFail("assertion " + n + " expected an error"); return __upstreamInline(error, args, true); } const [expected] = args; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toThrowErrorMatchingInlineSnapshot(...args) { const n = ++__upstreamAssertion; const error = typeof actual === "function" ? __upstreamThrown(actual) : null; if (__upstreamInlineMismatch) { if (error === null) __upstreamFail("assertion " + n + " expected an error"); return __upstreamInline(error, args, true); } const [expected] = args; const texts = __upstreamErrorSnapshots(error); if (!texts.includes(__upstreamNormalizeInlineSnapshot(expected))) __upstreamFail("assertion " + n + " error snapshot mismatch: " + texts.join(" or ") + " != " + expected); },
     toBeTypeOf(expected) { const n = ++__upstreamAssertion; if (typeof actual !== expected) __upstreamFail("assertion " + n + " toBeTypeOf: " + typeof actual + " != " + expected); },
     toSatisfy(expected) { const n = ++__upstreamAssertion; if (!expected(actual)) __upstreamFail("assertion " + n + " expected another value than " + __upstreamValue(actual)); },
-    toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toThrowError(expected) { positive.toThrow(expected); },
   };
   const names = Object.keys(positive);
   Object.defineProperty(positive, "not", { get: () => __upstreamNot(actual, positive, names) });
-  const settled = { resolves: false, rejects: true };
-  for (const key of Object.keys(settled))
+  const endings = { resolves: false, rejects: true };
+  for (const key of Object.keys(endings))
     Object.defineProperty(positive, key, {
       get() {
-        const matchers = __upstreamSettled(actual, names, settled[key], false);
-        matchers.not = __upstreamSettled(actual, names, settled[key], true);
+        const settled = __upstreamSettled(actual);
+        const matchers = __upstreamSettledMatchers(settled, names, endings[key], false);
+        matchers.not = __upstreamSettledMatchers(settled, names, endings[key], true);
         return matchers;
       },
     });

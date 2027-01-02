@@ -15,6 +15,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isStrictModule } from "../../shared/is-strict-function.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
   isInWithBody,
@@ -142,10 +143,10 @@ export function scriptVarProperties({
     };
     const isGlobalObject = (node: ts.Expression) =>
       isScriptThis(node) || readsGlobalThisObject(node, globals.isPristineGlobal);
-    // Module code is strict: a call without a receiver binds no global object there. A Script may have an `export`.
+    // In strict code a call without a receiver binds no global object. A Script may have an `export`.
     const sloppyThisBinder = (node: ts.Node) => {
-      const isModule = !scriptGoal && ts.isExternalModule(node.getSourceFile());
-      const fn = isModule ? undefined : globalFunctionThisBinder(node);
+      const isStrict = !scriptGoal && isStrictModule(node.getSourceFile());
+      const fn = isStrict ? undefined : globalFunctionThisBinder(node);
       return fn && !receivesObject(fn) ? fn : undefined;
     };
     const mayBeGlobalObject = (node: ts.Expression) => {

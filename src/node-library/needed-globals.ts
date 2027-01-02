@@ -6,16 +6,22 @@ import { allGlobalReads } from "./global-reads.js";
 import type { NodeImport } from "./module-files.js";
 import { isAssignment } from "./module-names.js";
 
+/** The global that `taking` stands for, by its bare name or as a property of the global object. */
+const globalOf = ({ names, ofGlobalObject = names[0]! }: NodeImport): string => ofGlobalObject;
+
 /**
  * `imports`, where those that stand for globals of the module `id` are left out unless the program needs Node's. `decide`
- * gets these, and whether a file imports the module by its name.
+ * gets these, and whether a file imports the module by its name. Where the module has further globals, `names` are those
+ * meant.
  */
 export function globalsAsNeeded<Import extends NodeImport>(
   imports: readonly Import[],
   id: string,
   decide: (globals: readonly Import[], isImported: boolean) => boolean,
+  names?: ReadonlySet<string>,
 ): readonly Import[] {
-  const isGlobal = (taking: Import): boolean => taking.id === id && typeof taking.place === "string";
+  const isGlobal = (taking: Import): boolean =>
+    taking.id === id && typeof taking.place === "string" && names?.has(globalOf(taking)) !== false;
   const globals = imports.filter(isGlobal);
   if (globals.length === 0) return imports;
   const isImported = imports.some((taking) => taking.id === id && !isGlobal(taking) && !taking.typeOnly);
@@ -55,7 +61,5 @@ export function needsObject(
 }
 
 /** Whether `taking` stands for one of the `classes` that js2 lacks, and its file uses it. */
-export const needsClass = (
-  { source, names, ofGlobalObject = names[0]! }: NodeImport,
-  classes: ReadonlySet<string>,
-): boolean => classes.has(ofGlobalObject) && allGlobalReads(source, ofGlobalObject).some((read) => !isNoUse(read));
+export const needsClass = (taking: NodeImport, classes: ReadonlySet<string>): boolean =>
+  classes.has(globalOf(taking)) && allGlobalReads(taking.source, globalOf(taking)).some((read) => !isNoUse(read));

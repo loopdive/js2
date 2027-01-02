@@ -132,9 +132,13 @@ function asFunction(source, mocked) {
     else body.push(text);
   }
   return `${imports.join("")}
-const __known = ${JSON.stringify(mocked.map(({ key }) => String(key)))};
+function __checkMocks(mocks) {
+  const known = ${JSON.stringify(mocked.map(({ key }) => String(key)))};
+  const unknown = Object.keys(mocks).find((key) => !known.includes(key));
+  if (unknown !== undefined) throw new Error("the test setup did not see the mock of " + unknown);
+}
 export function instance(__mocks) {
-for (const key of Object.keys(__mocks)) if (!__known.includes(key)) throw new Error("the test setup did not see the mock of " + key);
+__checkMocks(__mocks);
 ${body.join("")}
 return ${answer};
 }
@@ -246,7 +250,7 @@ export async function instanceSource(root, { directory, output, subjects, kind, 
 }
 
 /** The part of a text from `start` to `end`, with new text in the place of some of its nodes, the outer ones first. */
-export function withEdits(source, edits, start, end) {
+export function withEdits(source, edits, start = 0, end = source.length) {
   const inside = edits.filter(({ at }) => at.getStart() >= start && at.getEnd() <= end);
   let [text, from] = ["", start];
   for (const { at, text: inserted } of inside.sort((a, b) => a.at.getStart() - b.at.getStart())) {
@@ -261,9 +265,8 @@ export function withEdits(source, edits, start, end) {
 export function importedName(node) {
   if (ts.isStringLiteralLike(node)) return node.text;
   const call = ts.isArrowFunction(node) ? node.body : node;
-  return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword
-    ? call.arguments[0]?.text
-    : undefined;
+  const isImport = ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword;
+  return isImport && ts.isStringLiteralLike(call.arguments[0]) ? call.arguments[0].text : undefined;
 }
 
 /** The names of an object that a test file writes, in its literal or later: one is `undefined` where it does not say. */
@@ -331,6 +334,25 @@ function findInstances(source, path) {
   return instances;
 }
 
+/** How the file `path` names the file `target`. */
+export function specifierFrom(path, target) {
+  const from = relative(dirname(path), target).replaceAll("\\", "/");
+  return from.startsWith("../") ? from : `./${from}`;
+}
+
+/** The line with which the test file `source` gets the module `target` as `name`. */
+export function loadLine(source, path, name, target) {
+  const isModule = ts.isExternalModule(ts.createSourceFile(path, source, ts.ScriptTarget.ESNext));
+  const specifier = JSON.stringify(specifierFrom(path, target));
+  return isModule ? `import * as ${name} from ${specifier};` : `const ${name} = require(${specifier});`;
+}
+
+/** `source` with `line` before its code, and after the directive that makes the code strict. */
+export function withFirstLine(source, line) {
+  const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(source)?.[0] ?? "";
+  return directive + line + source.slice(directive.length);
+}
+
 /**
  * Writes the instances that a test file needs beside the frameworks, and lets the file use them. A call for a module
  * that can't be made fails.
@@ -341,7 +363,6 @@ export async function addMockedModules(root, file) {
   if (!/\bmock(?:Import)?\b|\bresetModules\b/.test(source)) return;
   const directory = join(root, ".own-tests/instances");
   mkdirSync(directory, { recursive: true });
-  const isModule = ts.isExternalModule(ts.createSourceFile(path, source, ts.ScriptTarget.ESNext));
   let imports = "";
   const edits = [];
   for (const [index, instance] of findInstances(source, path).entries()) {
@@ -352,9 +373,8 @@ export async function addMockedModules(root, file) {
       continue;
     }
     writeFileSync(output, made);
-    const name = JSON.stringify(pathFrom(path)(output));
-    imports += isModule ? `import * as __mocked${index} from ${name};` : `const __mocked${index} = require(${name});`;
+    imports += loadLine(source, path, `__mocked${index}`, output);
     edits.push(...instance.edits.map(({ at, textWith }) => ({ at, text: textWith(`__mocked${index}`) })));
   }
-  writeFileSync(path, imports + withEdits(source, edits, 0, source.length));
+  writeFileSync(path, withFirstLine(withEdits(source, edits), imports));
 }

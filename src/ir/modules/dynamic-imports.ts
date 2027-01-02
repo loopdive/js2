@@ -328,8 +328,7 @@ export function namedModules(
   moduleOf: ModuleOf,
 ): NamedModules {
   const named: NamedModules = new Map();
-  for (const call of held) {
-    const specifier = literalSpecifier(call);
+  for (const specifier of held.map(literalSpecifier)) {
     if (!specifier) continue;
     const type = requestedType(specifier);
     const anyType = type === "other";

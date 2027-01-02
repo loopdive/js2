@@ -125,7 +125,7 @@ async function splitFile(source, path, keyOf) {
 ${[...codeLines, ...lines].join("\n")}
 export { ${list(own, (name) => name)} };`,
     rest: `import ${from}; import { ${list(own, (name) => name)} } from ${from};
-${withEdits(source, [...edits, ...statements.map((at) => ({ at, text: "" }))], 0, source.length)}
+${withEdits(source, [...edits, ...statements.map((at) => ({ at, text: "" }))])}
 export { ${list(given, (name) => `${name} as ${aliasOf(name)}`)} };`,
   };
 }

@@ -6,6 +6,7 @@ import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { readSlot, writeSlot, statementIf } from "../core/statements.js";
 import { constantKey, constantKeyOf, dynamicMemberRead, type MemberAccessBuilders } from "./dynamic-member-access.js";
 import { denseLiteralValues } from "./dynamic-array-constructors.js";
+import { nullableProbe, readProbe } from "./dynamic-read-probes.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, nullConst, booleanOf, numberConst } from "./dynamic-value-types.js";
@@ -36,13 +37,8 @@ function selection(b: MemberAccessBuilders, id: IrValueId): KeyChoice | undefine
   let node = b.definitions.get(id);
   while (node?.kind === "if") {
     const cond = b.definitions.get(node.cond);
-    if (
-      cond?.kind !== "binary" ||
-      cond.op !== "f64.eq" ||
-      length === 4 ||
-      constantKeyOf(b.definitions, node.thenValue) === undefined
-    )
-      return;
+    if (cond?.kind !== "binary" || cond.op !== "f64.eq") return;
+    if (length === 4 || constantKeyOf(b.definitions, node.thenValue) === undefined) return;
     const rhs = b.definitions.get(cond.rhs);
     if (rhs?.kind !== "const" || rhs.value.kind !== "f64" || rhs.value.value !== length) return;
     index ??= cond.lhs;
@@ -53,45 +49,7 @@ function selection(b: MemberAccessBuilders, id: IrValueId): KeyChoice | undefine
   if (index !== undefined && length > 1) return { index, length };
 }
 
-const missing = (rand: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "unary",
-  op: "ref.is_null",
-  rand,
-  result,
-  resultType: BOOLEAN,
-});
-
-/** Probes cannot call user code. A null result at either step leaves
- * the complete ordinary pair in charge, including its exception order. */
-function probePair(
-  b: MemberAccessBuilders,
-  first: Read,
-  fixed: FixedKey,
-  disabled: number,
-  remember: (value: IrValueId) => IrInstr[],
-): Arm {
-  return (r) => {
-    const row = b.fresh(),
-      miss = b.fresh(),
-      value = b.fresh(),
-      failed = b.fresh();
-    return [
-      realmCall("js.object.try-read-fixed-data", [first.recv, first.key], row),
-      missing(row, miss),
-      b.branch(
-        miss,
-        (out) => [carried(row, out)],
-        (out) => [...fixed.prelude, realmCall("js.object.try-read-fixed-data", [row, fixed.key], out)],
-        value,
-        CARRIER,
-      ),
-      missing(value, failed),
-      writeSlot(disabled, failed),
-      statementIf(failed, [], remember(value)),
-      carried(value, r),
-    ];
-  };
-}
+const fixedRead = "js.object.try-read-fixed-data";
 
 function fixedPair(
   b: MemberAccessBuilders,
@@ -107,9 +65,7 @@ function fixedPair(
       value: slot("field", { kind: "externref" }),
       matches: b.fresh(),
     }));
-  const saved = b.fresh(),
-    same = b.fresh(),
-    none = b.fresh();
+  const [saved, same, none] = [b.fresh(), b.fresh(), b.fresh()];
   // The slots start null. No value can be carried across an owner change.
   const remember = (answer: IrValueId) => {
     const reset = entries.map((e) => writeSlot(e.value, none));
@@ -119,17 +75,32 @@ function fixedPair(
       ...entries.map((e) => statementIf(e.matches, [writeSlot(e.value, answer)])),
     ];
   };
+  // Neither probe can call user code. A miss at either step restores both Gets.
+  const probePair: Arm = (r) => {
+    const row = readProbe(b, fixedRead, first.recv, first.key);
+    const field: Arm = (out) => [...fixed.prelude, realmCall(fixedRead, [row.value, fixed.key], out)];
+    const { check, value, miss } = nullableProbe(b, (v) => [
+      b.branch(row.miss, (t) => [carried(row.value, t)], field, v, CARRIER),
+    ]);
+    return [
+      ...row.check,
+      ...check,
+      writeSlot(disabled, miss),
+      statementIf(miss, [], remember(value)),
+      carried(value, r),
+    ];
+  };
+  const absent: Arm = (r) => [carried(none, r)];
   const match =
     (i: number): Arm =>
     (r) => {
       const entry = entries[i];
       return entry
         ? [b.branch(entry.matches, (out) => [readSlot(entry.value, out, CARRIER)], match(i + 1), r, CARRIER)]
-        : [carried(none, r)];
+        : absent(r);
     };
   const lookup: Arm = (out) => {
-    const answer = b.fresh(),
-      miss = b.fresh();
+    const cached = nullableProbe(b, (r) => [b.branch(same, match(0), absent, r, CARRIER)]);
     return [
       ...entries.flatMap((e, position) => {
         const n = b.fresh();
@@ -137,28 +108,46 @@ function fixedPair(
       }),
       readSlot(owner, saved, CARRIER),
       realmCall("js.object.same-value", [first.recv, saved], same),
-      b.branch(same, match(0), (r) => [carried(none, r)], answer, CARRIER),
-      missing(answer, miss),
-      b.branch(miss, probePair(b, first, fixed, disabled, remember), (r) => [carried(answer, r)], out, CARRIER),
+      ...cached.check,
+      cached.answer(probePair, out),
     ];
   };
   // An uncacheable path pays for at most one failed attempt per activation.
-  const skip = b.fresh(),
-    value = b.fresh(),
-    miss = b.fresh();
-  return [
-    nullConst(none),
-    readSlot(disabled, skip, BOOLEAN),
-    b.branch(skip, (r) => [carried(none, r)], lookup, value, CARRIER),
-    missing(value, miss),
-    b.branch(
-      miss,
-      (r) => [...atPlaceOf(first, dynamicMemberRead(b, first, first.result!)), ...dynamicMemberRead(b, last, r)],
-      (r) => [carried(value, r)],
-      last.result!,
-      CARRIER,
-    ),
+  const skip = b.fresh();
+  const path = nullableProbe(b, (r) => [b.branch(skip, absent, lookup, r, CARRIER)]);
+  const fallback: Arm = (r) => [
+    ...atPlaceOf(first, dynamicMemberRead(b, first, first.result!)),
+    ...dynamicMemberRead(b, last, r),
   ];
+  return [nullConst(none), readSlot(disabled, skip, BOOLEAN), ...path.check, path.answer(fallback, last.result!)];
+}
+
+/** The first Get checks the descriptor. Only the reference to the field
+ * value is permanent. Reading through that reference can still have effects. */
+function repeatedReads(b: MemberAccessBuilders, run: readonly IrInstr[], groups: Map<string, Read[]>, lower: Lower) {
+  const shared = new Map<IrInstr, () => readonly IrInstr[]>();
+  for (const reads of groups.values()) {
+    // Amortize the descriptor test over at least two further reads.
+    if (reads.length < 3 || forcesMiss()) continue;
+    const first = reads[0]!;
+    const { check, answer } = readProbe(b, fixedRead, first.recv, first.key);
+    for (const read of reads)
+      shared.set(read, () => {
+        const result = answer((r) => dynamicMemberRead(b, read, r), read.result!);
+        return atPlaceOf(read, read === first ? [...check, result] : [result]);
+      });
+  }
+  if (!shared.size) return lower(run);
+  const parts: (readonly IrInstr[])[] = [];
+  let start = 0;
+  for (let i = 0; i < run.length; i++) {
+    const expand = shared.get(run[i]!);
+    if (!expand) continue;
+    parts.push(lower(run.slice(start, i)), expand());
+    start = i + 1;
+  }
+  parts.push(lower(run.slice(start)));
+  return parts.flat();
 }
 
 /** Only a literal and its box can move before the first read. */
@@ -172,26 +161,37 @@ export function fixedMemberPairs(
   lower: Lower,
 ): Lower {
   return (run) => {
-    for (let i = 0; i + 3 < run.length; i++) {
+    if (run.length < 3) return lower(run);
+    const groups = new Map<string, Read[]>();
+    for (let i = 0; i < run.length; i++) {
       const first = run[i]!;
       if (
         first.kind !== "dyn.member_get" ||
         first.result == null ||
         !loopReads.has(first.result) ||
-        uses.get(first.result) !== 1 ||
+        isCallee(first.result) ||
         !b.kindsOf(first.recv).includes("object")
       )
         continue;
+      const name = constantKeyOf(b.definitions, first.key);
+      if (name !== undefined) {
+        const id = first.recv + ":" + name;
+        const group = groups.get(id);
+        if (group) group.push(first);
+        else groups.set(id, [first]);
+        continue;
+      }
+      if (uses.get(first.result) !== 1) continue;
       const choice = choices.get(first.key) ?? selection(b, first.key);
       if (!choice) continue;
-      const literal = run[i + 1]!,
-        box = run[i + 2]!,
-        last = run[i + 3]!;
+      const literal = run[i + 1],
+        box = run[i + 2],
+        last = run[i + 3];
       if (
-        (literal.kind !== "string.const" && literal.kind !== "const") ||
-        box.kind !== "box" ||
+        (literal?.kind !== "string.const" && literal?.kind !== "const") ||
+        box?.kind !== "box" ||
         box.value !== literal.result ||
-        last.kind !== "dyn.member_get" ||
+        last?.kind !== "dyn.member_get" ||
         last.recv !== first.result ||
         last.key !== box.result ||
         last.result == null ||
@@ -207,6 +207,6 @@ export function fixedMemberPairs(
         ...lower(run.slice(i + 4)),
       ];
     }
-    return lower(run);
+    return repeatedReads(b, run, groups, lower);
   };
 }

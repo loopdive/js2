@@ -13,6 +13,10 @@ export { expect, expectTypeOf, vi, vi as vitest };
 export const bench = () => undefined;
 compareInlineSnapshotsWith(inlineMismatch);
 
+/** The test that runs now: one runs after another. */
+let current;
+export const onTestFinished = (hook) => current.cleanup(hook);
+
 /** What a test gets as its argument. */
 const contextOf = (run) => ({
   expect,
@@ -25,8 +29,12 @@ const contextOf = (run) => ({
     if (condition !== false) throw new Error("skipped");
   },
 });
-const { it, describe } = collected(
-  testFunctions((body) => () => runTest(new TestRun(body.name), (run) => body(contextOf(run)))),
+const { it, describe } = testFunctions(
+  (body) => () => {
+    current = new TestRun(body.name);
+    return runTest(current, (run) => body(contextOf(run)));
+  },
+  collected,
 );
 export { describe, it, it as test };
 

@@ -5,6 +5,19 @@ import { vi as shared } from "./registry.ts";
 const real = { setTimeout: globalThis.setTimeout, Date: globalThis.Date };
 const pause = (milliseconds) => new Promise((resolve) => real.setTimeout.call(globalThis, resolve, milliseconds));
 
+const LIMIT = 10_000;
+const atOnce = (steps) => {
+  while (!steps.next().done);
+  return vi;
+};
+/** Gives the program a turn before, between and after the steps. */
+const withTurns = async (steps) => {
+  do await pause(0);
+  while (!steps.next().done);
+  await pause(0);
+  return vi;
+};
+
 /** Timers and dates that move only when a test says so. */
 class FakeClock {
   constructor({ now = real.Date.now(), toFake, shouldAdvanceTime = false } = {}) {
@@ -63,7 +76,7 @@ class FakeClock {
     const step = 20;
     while (this.replaced.length > 0) {
       await pause(step);
-      this.advance(step);
+      atOnce(this.advancing(step));
     }
   }
   next(until = Infinity) {
@@ -78,21 +91,17 @@ class FakeClock {
     else this.timers.delete(id);
     timer.callback(...timer.args);
   }
-  /** Runs what is due until then, in order, also what is added on the way. */
-  advance(milliseconds) {
+  /** Runs what is due until then, in order, also what is added on the way. Stops after each timer. */
+  *advancing(milliseconds) {
     const target = this.now + milliseconds;
-    for (let due = this.next(target); due; due = this.next(target)) this.run(due);
+    for (let due = this.next(target); due; due = this.next(target)) yield this.run(due);
     this.now = Math.max(this.now, target);
   }
-  async advanceAsync(milliseconds) {
-    const target = this.now + milliseconds;
-    await pause(0);
-    for (let due = this.next(target); due; due = this.next(target)) {
-      this.run(due);
-      await pause(0);
+  *runningAll() {
+    for (let count = 0; this.timers.size > 0; count++) {
+      if (count === LIMIT) throw new Error(`${LIMIT} timers ran, and there are still more`);
+      yield this.run(this.next());
     }
-    this.now = Math.max(this.now, target);
-    await pause(0);
   }
 }
 
@@ -101,13 +110,13 @@ const running = () => {
   if (clock === undefined) throw new Error("the timers are not faked: call useFakeTimers first");
   return clock;
 };
-const LIMIT = 10_000;
 /** The times of all timers there are, for the functions that run each of them once. */
 const lastPending = () => Math.max(0, ...[...running().timers.values()].map((timer) => timer.at - clock.now));
 
 const created = [];
-const remember = (mock) => {
-  created.push(mock);
+const spies = [];
+const remember = (mock, ...lists) => {
+  for (const list of lists) list.push(mock);
   return mock;
 };
 const unavailable = (name) => () => {
@@ -119,14 +128,14 @@ const registries = new Map();
 
 export const vi = {
   ...shared,
-  fn: (implementation) => remember(shared.fn(implementation)),
-  spyOn: (object, key) => remember(shared.spyOn(object, key)),
+  fn: (implementation) => remember(shared.fn(implementation), created),
+  spyOn: (object, key) => remember(shared.spyOn(object, key), created, spies),
   isMockFunction: (value) => typeof value === "function" && value.mock !== undefined,
   mocked: (value) => value,
   hoisted: (make) => make(),
   clearAllMocks: () => created.forEach((mock) => mock.mockClear()),
   resetAllMocks: () => created.forEach((mock) => mock.mockReset()),
-  restoreAllMocks: () => created.splice(0).forEach((mock) => mock.mockRestore()),
+  restoreAllMocks: () => spies.splice(0).forEach((mock) => mock.mockRestore()),
 
   mock: unavailable("mock"),
   doMock: unavailable("doMock"),
@@ -151,37 +160,20 @@ export const vi = {
     return vi;
   },
   isFakeTimers: () => clock !== undefined,
-  setSystemTime: (time) => void (running().now = Number(time)),
+  setSystemTime: (time) => void (running().now = new real.Date(time).getTime()),
   getMockedSystemTime: () => (clock ? new Date(clock.now) : null),
   getRealSystemTime: () => real.Date.now(),
   getTimerCount: () => running().timers.size,
   clearAllTimers: () => running().timers.clear(),
-  advanceTimersByTime: (milliseconds) => (running().advance(milliseconds), vi),
-  advanceTimersByTimeAsync: (milliseconds) =>
-    running()
-      .advanceAsync(milliseconds)
-      .then(() => vi),
+  advanceTimersByTime: (milliseconds) => atOnce(running().advancing(milliseconds)),
+  advanceTimersByTimeAsync: (milliseconds) => withTurns(running().advancing(milliseconds)),
   advanceTimersToNextTimer() {
     const due = running().next();
     if (due) clock.run(due);
     return vi;
   },
-  runAllTimers() {
-    for (let count = 0; running().timers.size > 0; count++) {
-      if (count === LIMIT) throw new Error(`${LIMIT} timers ran, and there are still more`);
-      clock.run(clock.next());
-    }
-    return vi;
-  },
-  async runAllTimersAsync() {
-    await pause(0);
-    for (let count = 0; running().timers.size > 0; count++) {
-      if (count === LIMIT) throw new Error(`${LIMIT} timers ran, and there are still more`);
-      clock.run(clock.next());
-      await pause(0);
-    }
-    return vi;
-  },
+  runAllTimers: () => atOnce(running().runningAll()),
+  runAllTimersAsync: () => withTurns(running().runningAll()),
   runOnlyPendingTimers: () => vi.advanceTimersByTime(lastPending()),
   runOnlyPendingTimersAsync: () => vi.advanceTimersByTimeAsync(lastPending()),
 
@@ -195,7 +187,7 @@ export const vi = {
       } catch (error) {
         if (real.Date.now() > end) throw error;
       }
-      if (clock) await clock.advanceAsync(interval);
+      if (clock) await withTurns(clock.advancing(interval));
       await pause(interval);
     }
   },

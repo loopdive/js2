@@ -18,10 +18,10 @@
  * the settled result of the test that was running.
  */
 
-/** A rejection reason as a single line of report text. */
 /** As it is before any test replaces it. */
 const realSetImmediate = globalThis.setImmediate;
 
+/** A rejection reason as a single line of report text. */
 export function rejectionText(reason) {
   if (reason instanceof Error) {
     return `${reason.name}: ${reason.message}`;

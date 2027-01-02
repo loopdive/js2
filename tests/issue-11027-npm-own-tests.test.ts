@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addFrameworks, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addComputedImports, useNamesOfNode } from "./dogfood/own-tests/computed-imports.mjs";
 import { addOwnModules } from "./dogfood/own-tests/replaced-modules.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
@@ -24,12 +25,10 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     const options = {
       toFrameworks: "./.own-tests",
       givesPlaces: framework === "jest",
-      announcement: announcementOf(file),
     };
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
-  for (const file of files) writeFileSync(join(root, ".own-tests", announcementOf(file)), "");
   for (const file of files) await addOwnModules(root, file, framework);
   const name = `program-${framework.replace(":", "-")}`;
   const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
@@ -151,6 +150,74 @@ describe("the npm packages' own tests", () => {
     expect(Object.keys(first)).toEqual(["a"]);
     expect(first.a).toContain("the hook of the first file");
     expect(second).toEqual({ b: expect.stringContaining("no"), c: "" });
+  });
+
+  it("lets a file that cannot be loaded cost only its own tests (#11039)", async () => {
+    const [first, second] = await outcomes(
+      "mocha",
+      `it("a", () => {}); throw new Error("the first file");`,
+      `it("b", () => {});`,
+    );
+    expect(first).toEqual({});
+    expect(second).toEqual({ b: "" });
+  });
+
+  it.each(["mocha", "jest", "vitest"])(
+    "lets a suite of %s that throws cost only its own file (#11039)",
+    async (name) => {
+      const files = [
+        `describe("suite", () => { it("a", () => {}); throw new Error("the suite"); });`,
+        `describe("waits", async () => { it("early", () => {}); });`,
+        `it("b", () => {});`,
+      ];
+      expect(await outcomes(name, ...files)).toEqual([{}, {}, { b: "" }]);
+    },
+  );
+
+  it("holds errors to the whole text that Jest and Vitest store (#11039)", async () => {
+    const [result] = await outcomes(
+      "jest",
+      `const fails = () => { throw new TypeError("abc def"); };
+      for (const text of ['"abc def"', "[TypeError: abc def]", "abc", "[Error: abc def]"])
+        it(text, () => expect(fails).toThrowErrorMatchingInlineSnapshot(text));
+      it("none", () => expect(() => {}).toThrowErrorMatchingInlineSnapshot('"abc"'));`,
+    );
+    const isHeld = Object.values(result!).map((error) => error === "");
+    // Vitest writes the second one.
+    expect(isHeld).toEqual([true, false, false, false, false]);
+  });
+
+  it("takes tables with options, skipped ones too, and cleans up when a test is finished (#11039)", async () => {
+    const [result] = await outcomes(
+      "vitest",
+      `let open = 0;
+      test.each([1, 2])("number %i", { timeout: 50 }, (value) => { open++; onTestFinished(() => void open--); expect(open).toBe(1); });
+      test.skipIf(true).each([1])("left out %i", () => { throw new Error(); });
+      test("closed", () => expect(open).toBe(0));`,
+    );
+    expect(result).toEqual({ "number 1": "", "number 2": "", closed: "" });
+  });
+
+  it("calls a function once for its promise, and knows its mocks after a restore (#11039)", async () => {
+    const [result] = await outcomes(
+      "jest",
+      `const f = jest.fn(async () => { throw new Error("x"); });
+      beforeEach((done) => { jest.clearAllMocks(); setTimeout(done, 1); });
+      it("once", async () => { await expect(f).rejects.toThrow("x"); expect(f).toHaveBeenCalledTimes(1); jest.restoreAllMocks(); });
+      it("cleared", () => expect(f).not.toHaveBeenCalled());
+      it("clock", async () => {
+        jest.useFakeTimers();
+        jest.setSystemTime("2020-01-01T00:00:00Z");
+        const at = [];
+        setTimeout(() => setTimeout(() => at.push(Date.now()), 5), 5);
+        await jest.advanceTimersByTimeAsync(10);
+        setInterval(() => at.push("tick"), 2);
+        jest.advanceTimersByTime(4);
+        jest.useRealTimers();
+        expect(at).toEqual([Date.UTC(2020, 0, 1) + 10, "tick", "tick"]);
+      });`,
+    );
+    expect(result).toEqual({ once: "", cleared: "", clock: "" });
   });
 
   it("compares with the snapshots that the repository has (#11029)", async () => {
@@ -350,6 +417,43 @@ describe("the npm packages' own tests", () => {
       not: expect.stringContaining("not allowed"),
     };
     expect([vitest, jest]).toEqual([expected, expected]);
+  });
+
+  it("loads what import() names while the test runs, with the names that Node saw (#11050)", async () => {
+    writeFileSync(join(root, "counter.mjs"), "export let count = 0; export const add = () => ++count;");
+    const sources = [
+      `import { it } from "mocha"; import { add } from "./counter.mjs";
+       const load = (name, query = "") => import("./" + name + ".mjs" + query);
+       it("once", async () => {
+         const before = (await load("counter")).count;
+         if (add() !== before + 1 || (await load("counter")).count !== before + 1) throw new Error("another module");
+       });
+       it("anew for each query", async () => {
+         const [one, same, two] = [await load("counter", "?1"), await load("counter", "?1"), await load("counter", "?2")];
+         await load("gone", "?1").then(() => { throw new Error("found") }, () => {});
+         if (one !== same || one === two || one.add() !== 1 || two.count !== 0) throw new Error("not its own module");
+       });`,
+      `"use strict"; const { pathToFileURL } = require("node:url"); const load = (name) => import(name);
+       it("CommonJS", async () => {
+         (await load("node:path")).join("a");
+         const { count } = await load(pathToFileURL(__dirname + "/counter.mjs"));
+         if (count !== 1 || (function () { return this; })()) throw new Error("another module, or not strict");
+       });`,
+    ];
+    const files = ["computed.test.mjs", "computed.test.cjs"];
+    for (const [index, file] of files.entries()) {
+      writeFileSync(join(root, file), rewriteTest(sources[index]!, { toFrameworks: "./.own-tests" }));
+      expect(addComputedImports(root, file)).toBe(true);
+    }
+    const entry = writeProgram(root, files, {
+      name: "computed",
+      framework: "mocha",
+      registry: REGISTRY_IN_NODE_SOURCE,
+    });
+    const inNode = await runInNode(entry);
+    for (const file of files) await useNamesOfNode(root, file);
+    for (const result of [inNode, await runInNode(entry)])
+      expect(files.map((file) => resultOfFile(result, file).statuses)).toEqual([[true, true], [true]]);
   });
 
   it.each([
