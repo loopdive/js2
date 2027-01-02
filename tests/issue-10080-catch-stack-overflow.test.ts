@@ -16,6 +16,8 @@ const agree = (rows: Record<string, string>) => {
     it(title, () => printsAsNode(`${source}\nprint("end");`, ["wasmgc", "linear"]));
 };
 
+const names = (length: number): string[] => Array.from({ length }, (_, at) => `o${at}`);
+
 /** `call` recurses without end. The program goes on, also with a recursion that ends. */
 const caught = (before: string, call: string): string =>
   `${before} for (var i = 0; i < 3; i++) { try { ${call}; print("went on"); } catch (e) { print(e instanceof RangeError); } }
@@ -29,6 +31,18 @@ describe("#10080 a recursion without end is caught", () => {
     "three functions": caught(
       `function a(x) { return b(x + 1) + 1; } function b(y) { return y % 2 ? a(y) : c(y) * 2; } function c(z) { return a(z) - 1; }`,
       `a(1)`,
+    ),
+    "with more arguments than registers (#11041)": caught(
+      `function f(${names(45)}) { return 1 + f(${[...names(45).slice(1), "o0"]}); }`,
+      `f(${names(45).map(() => "{}")})`,
+    ),
+    "with many numbers as arguments (#11041)": caught(
+      `function f(${names(45)}) { return o0 + f(${names(45).map((name) => `${name} * 1.5`)}); }`,
+      `f(${names(45).map(() => "0.5")})`,
+    ),
+    "in many handlers (#11041)": caught(
+      `function f(n) { ${"try { ".repeat(15)} return 1 + f(n + 1); ${"} catch (e) { if (n < 0) print(e); throw e; }".repeat(15)} }`,
+      `f(0)`,
     ),
     "a constructor": caught(`class A { constructor() { this.k = new A(); } }`, `new A()`),
     "a getter": caught(`var o = { get a() { return this.a + 1; } };`, `o.a`),
@@ -105,6 +119,13 @@ describe("#10080 a recursion that ends is not cut", () => {
     ),
     "by way of generators": ends(`function* g(n) { if (n) yield* g(n - 1); else yield 7; }`, `[...g(300)][0]`),
     "by way of async functions, without a try": `async function f(n) { return n ? 1 + (await f(n - 1)) : 0; } f(1000).then(print, (e) => print(e.name));`,
+    "with many objects in each level (#11041)": ends(
+      `function level(n) { ${names(28)
+        .map((name) => `var ${name} = { n };`)
+        .join(" ")}
+         return n ? level(n - 1) + [${names(28)}].length : 0; }`,
+      `level(1100)`,
+    ),
     "nested groups of a RegExp": ends(`var s = "(".repeat(300) + "a" + ")".repeat(300);`, `new RegExp(s).test("a")`),
   });
 });

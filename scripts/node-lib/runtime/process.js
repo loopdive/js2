@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
+// The `process` that Node's own modules see. The build names `cwd`, where a program starts. What js2
 // lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
 let nextTick;
 // Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`), and so are its outputs.
@@ -95,6 +95,18 @@ module.exports = {
   // `entry.js` sets it.
   _exiting: false,
   cwd: () => cwd,
+  chdir(directory) {
+    requireBuiltin("internal/validators").validateString(directory, "directory");
+    const { internalBinding } = requireBuiltin.library;
+    internalBinding("fs/answers").answer([], "chdir", [process.cwd(), directory], () => {
+      cwd = internalBinding("fs/files").directoryPath(directory);
+    });
+  },
+  umask(mask = requireBuiltin.library.fileMask) {
+    const before = requireBuiltin.library.fileMask;
+    requireBuiltin.library.fileMask = requireBuiltin("internal/validators").parseFileMode(mask, "mask") & 0o777;
+    return before;
+  },
   // Its only user is root (`bindings/fs/files.js`).
   getuid: () => 0,
   geteuid: () => 0,
@@ -173,15 +185,15 @@ absentValues(process.versions, [
   "nghttp3", "ngtcp2", "simdjson", "simdutf", "undici", "uv", "uvwasi", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
-// `entry.js` gives a CommonJS program its `exit` and its `umask`, `printed.js` its outputs a `write`.
+// `entry.js` gives a CommonJS program its `exit`, `printed.js` its outputs a `write`.
 // prettier-ignore
 absent(process, [
   "_debugEnd", "_debugProcess", "_fatalException", "_getActiveHandles", "_getActiveRequests", "_kill",
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
-  "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
+  "availableMemory", "binding", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
   "getActiveResourcesInfo", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
   "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setegid",
-  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref",
+  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "unref",
 ]);
 // No `getColorDepth` or `hasColors`, as in Node where an output is no terminal: a program asks whether they are there.
 for (const stream of [process.stderr, process.stdout]) absent(stream, ["write"]);
