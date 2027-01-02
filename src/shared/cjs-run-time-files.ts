@@ -3,7 +3,7 @@
 // (#11065) A `require` of a name that the program computes. A program that has files when it runs looks for the name as
 // Node does, and loads a JSON file, which needs no compiler. Any other answer would need one: the program ends by name.
 
-import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "./contracts/cjs-loader-abi.js";
 
 /** What `require` does with a name that no linked module has. */
 export const COMPUTED_NAME = "require of a computed name";

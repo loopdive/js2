@@ -29,7 +29,7 @@ A data file needs no compiler, and a program with files can read it. `@babel/hel
 
 ## Implementation Plan
 
-- New `src/resolve/cjs-run-time-files.ts`: the text of a module that looks for a name in the files of the program as Node does
+- New `src/shared/cjs-run-time-files.ts`: the text of a module that looks for a name in the files of the program as Node does
   (extensions, folders, `main` of a package.json, links) and loads a JSON file, once for each path. It also knows the modules
   that the program contains, which are no files when it runs.
 - A file that asks for a computed name imports it. The uses that it answers are a table, `RUN_TIME_LOOKUPS`; `Aborts` gives

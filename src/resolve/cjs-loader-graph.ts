@@ -12,7 +12,7 @@ import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { syntaxErrors } from "../checker/source-program.js";
 import { cjsExportNames } from "../cjs-export-names.js";
-import { FILES_SPECIFIER, type ProgramModule, runTimeFiles } from "./cjs-run-time-files.js";
+import { FILES_SPECIFIER, type ProgramModule, runTimeFiles } from "../shared/cjs-run-time-files.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
   Aborts,

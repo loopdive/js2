@@ -31,7 +31,7 @@ import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contrac
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { hasUseStrictPrologue } from "./shared/is-strict-function.js";
 import { jsonInitializer } from "./shared/json-initializer.js";
-import { COMPUTED_NAME, COMPUTED_RESOLVE, lookupFunction, RUN_TIME_LOOKUPS } from "./resolve/cjs-run-time-files.js";
+import { COMPUTED_NAME, COMPUTED_RESOLVE, lookupFunction, RUN_TIME_LOOKUPS } from "./shared/cjs-run-time-files.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
