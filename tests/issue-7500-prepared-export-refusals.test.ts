@@ -40,13 +40,9 @@ describe("#7500 — Prepared path refuses unresolved exports by name", () => {
   });
 
   it.each([
-    // Precedence: a name bound by a top-level destructuring pattern has no target either, and is refused here first.
-    ["var [a] = [1]; export { a };"],
-    ["let { b } = { b: 1 }; export { b };"],
-    // #7508: no unit at all in these files; the refusal is located at the specifier.
-    ["import { a } from './m'; export { a };"],
-    ["import * as m from './m'; export { m };"],
+    // #7508: no unit at all in this file; the refusal is located at the specifier.
     ["export { zz };"],
+    ["var a = 1; export { a, zz };"],
   ])("refuses an unresolved local export: %s", async (source) => {
     await refusedAs("export-target-unsupported", source);
   });
@@ -64,7 +60,7 @@ describe("#7500 — Prepared path refuses unresolved exports by name", () => {
   });
 
   it("locates a unit-less refusal at the export specifier", async () => {
-    const result = await compile("import { a } from './m';\nexport { a };", options("test.js"), undefined, "refuse");
+    const result = await compile("const own = 1;\nexport { zz };", options("test.js"), undefined, "refuse");
     expect(result.errors).toEqual([
       expect.objectContaining({ code: "export-target-unsupported", file: "test.js", line: 2, column: 10 }),
     ]);
@@ -80,6 +76,11 @@ describe("#7500 — Prepared path refuses unresolved exports by name", () => {
     ["function f() {} export { f as g };", "test.js"],
     ["var v = 1; export { v };", "test.js"],
     ["export declare class C {}", "test.ts"],
+    ["var [a] = [1]; export { a };", "test.js"],
+    ["let { b } = { b: 1 }; export { b };", "test.js"],
+    // (#11063) The module is missing, which is no fault of the clause.
+    ["import { a } from './m'; export { a };", "test.js"],
+    ["import * as m from './m'; export { m };", "test.js"],
   ])("still compiles %s", async (source, fileName) => {
     expect(await codes(source, fileName, "refuse")).toEqual({ success: true, codes: [] });
   });

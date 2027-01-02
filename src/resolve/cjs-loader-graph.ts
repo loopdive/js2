@@ -54,7 +54,7 @@ import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestPaths } from "./keyed-project-graph.js";
 import { filesAt, nameBeside, packageText, pathMadeOf, pathsRequired } from "./package-data.js";
-import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
+import { directExportNames, importedNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
 export const MADE_FOR = "cjs:self";
@@ -76,6 +76,10 @@ function readText(filePath: string): string | undefined {
 
 const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
   new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
+
+/** What a file's statements import by name of `specifier`. */
+const namesImportedFrom = (source: ts.SourceFile, specifier: string): string[] =>
+  source.statements.flatMap((statement) => (importSpecifier(statement) === specifier ? importedNames(statement) : []));
 
 /** A computed specifier names no file here. */
 const laterSpecifiersOf = (source: ts.SourceFile): Set<string> =>
@@ -105,7 +109,7 @@ interface LoadedFile extends LoadedModule, ModuleImports {
   readonly commonJsEntry: boolean;
   /** The default of this ES module is the `module.exports` that the file writes. */
   readonly writesWhole: boolean;
-  /** A CommonJS entry may read its guest filename even without any static require calls. */
+  /** See {@link CjsLoaderGraph.pathsRead}. */
   readonly entryPaths: CommonJsLinks["paths"];
   readonly loads: { target: string; leading: boolean }[];
   isTimeless: boolean;
@@ -128,6 +132,8 @@ class CjsLoaderGraph {
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
   private readonly loaded = new Map<string, LoadedFile | undefined>();
   private readonly visited = new Map<string, LoadedFile>();
+  /** The members that files compiled to CommonJS import by name of a CommonJS file. */
+  private readonly membersRead = new Map<string, Set<string>>();
   /** The files whose imports are being visited: a `require` of one closes a cycle. */
   private readonly open = new Set<string>();
   private needsStaticEntry = false;
@@ -282,9 +288,22 @@ class CjsLoaderGraph {
     if (isPythonFile(filePath)) return this.addPython(filePath);
     const file = this.visit(filePath, importedAs);
     if (!file?.isCommonJs) return file && filePath;
-    return this.addModule(importedCommonJsName(filePath), filePath, () =>
-      commonJsFacade(MADE_FOR, this.exportNames(filePath), this.kind.hasSystem || this.kind.hasProcess),
-    );
+    return this.addModule(importedCommonJsName(filePath), filePath, () => this.facadeOf(filePath));
+  }
+
+  private facadeOf(filePath: string, members: ReadonlySet<string> = new Set()): string {
+    return commonJsFacade(MADE_FOR, this.exportNames(filePath), members, this.kind.hasSystem || this.kind.hasProcess);
+  }
+
+  /** What a file that compiles to CommonJS imports by name is a member of `module.exports`, also if the lexer misses it. */
+  private readMembers(filePath: string, file: LoadedFile, specifier: string, target: string): void {
+    const facade = importedCommonJsName(target);
+    if (!this.files.has(facade) || !this.compilesToCommonJs(filePath)) return;
+    const names = namesImportedFrom(file.source, specifier);
+    if (names.length === 0) return;
+    const members = new Set([...(this.membersRead.get(target) ?? []), ...names]);
+    this.membersRead.set(target, members);
+    this.files.set(facade, this.facadeOf(target, members));
   }
 
   /** (#9504) A Python file, with the TypeScript files it imports. */
@@ -408,7 +427,7 @@ class CjsLoaderGraph {
   }
 
   /** The file that the specifier names, whose module the importer then has. */
-  private linkImport(filePath: string, { imports }: LoadedFile, specifier: string): string | undefined {
+  private linkImport(filePath: string, file: LoadedFile, specifier: string): string | undefined {
     // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
     // A web project resolves its packages and browser replacements first.
     if (!this.resolver.browserFiles && supplies(specifier, this.kind)) return undefined;
@@ -424,7 +443,8 @@ class CjsLoaderGraph {
     }
     const module = part === "whole" ? this.wholeTarget(target, name) : this.importTarget(target, name);
     if (module === undefined) return undefined;
-    imports.set(specifier, module);
+    this.readMembers(filePath, file, specifier, target);
+    file.imports.set(specifier, module);
     return target;
   }
 
@@ -515,7 +535,7 @@ class CjsLoaderGraph {
         isCommonJs: false,
         startsAsCommonJs: false,
         writesWhole: false,
-        entryPaths: undefined,
+        entryPaths: this.pathsRead(filePath, input),
         commonJsEntry: false,
         createdRequire: undefined,
         loads: [],
@@ -572,7 +592,7 @@ class CjsLoaderGraph {
       isCommonJs,
       startsAsCommonJs: commonJs,
       writesWhole: written !== source && exportedNames(written).has("default") && !exportedNames(source).has("default"),
-      entryPaths: entry || createdRequire ? this.guestPaths?.(filePath, text) : undefined,
+      entryPaths: this.pathsRead(filePath, text, entry || createdRequire !== undefined),
       commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,
       loads: [],
@@ -580,6 +600,11 @@ class CjsLoaderGraph {
       imports: new Map(),
       linked: new Map(),
     };
+  }
+
+  /** What `__filename` and the like are in an ES module of the graph that Node or TypeScript runs as CommonJS, or that creates a `require`. */
+  private pathsRead(filePath: string, text: string, isCommonJs = false): CommonJsLinks["paths"] {
+    return isCommonJs || this.compilesToCommonJs(filePath) ? this.guestPaths?.(filePath, text) : undefined;
   }
 
   private read(filePath: string): string | undefined {
@@ -598,6 +623,11 @@ class CjsLoaderGraph {
     if (/\.(cjs|json)$/.test(filePath)) return true;
     if (ts.isExternalModule(source) || this.resolver.packageType(filePath) === "module") return false;
     return !/\.[cm]?tsx?$/.test(filePath) || needsWrapper(source);
+  }
+
+  /** TypeScript compiles a file of a package that is not `"type": "module"` to CommonJS. */
+  private compilesToCommonJs(filePath: string): boolean {
+    return /\.tsx?$/.test(filePath) && this.resolver.packageType(filePath) !== "module";
   }
 
   private exportNames(filePath: string, seen = new Set<string>()): ReadonlySet<string> {
