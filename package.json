@@ -354,6 +354,7 @@
     "@biomejs/biome": "^1",
     "@bytecodealliance/componentize-js": "^0.20.0",
     "@bytecodealliance/jco": "1.17.6",
+    "@bytecodealliance/preview2-shim": "0.17.8",
     "@types/lodash": "^4.17.24",
     "@types/lodash-es": "^4.17.12",
     "@types/node": "^22",
