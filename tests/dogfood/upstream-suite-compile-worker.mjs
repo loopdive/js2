@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 import { compileProject } from "../../src/index.ts";
 import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-worker-protocol.mjs";
@@ -13,6 +13,8 @@ import {
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
 const generatedPath = process.argv[2];
+/** Both run through the same boundary: a module for linear memory has the same exports and imports. */
+const target = process.env.DOGFOOD_TARGET ?? "standalone";
 
 const emit = emitWorkerResult;
 
@@ -53,7 +55,7 @@ async function runStandaloneLane(result, durationMs) {
     durationMs,
     binaryBytes: result.binary.length,
     errors: [],
-    target: "standalone",
+    target,
   };
   let program;
   try {
@@ -102,6 +104,7 @@ async function main() {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform,
+      ...(process.env.DOGFOOD_PREFER && { prefer: process.env.DOGFOOD_PREFER }),
       ...(process.env.DOGFOOD_PRIVATE_FS && { privateFs: privateFiles(process.env.DOGFOOD_PRIVATE_FS) }),
       // The upstream compatibility lane only needs the binary. WAT is a
       // diagnostic artifact and can become quadratic for large generated
@@ -114,9 +117,10 @@ async function main() {
       // instead of inside WebAssembly.start, so a throw there is reported as a
       // module-init failure rather than an instantiation failure.
       deferTopLevelInit: true,
-      // (#7013, #8057) The standalone lane is the only lane: same module, an
-      // empty import object, and the numeric test boundary.
+      // (#7013, #8057) No JavaScript host: an empty import object and the
+      // numeric test boundary, on either memory.
       ...STANDALONE_COMPILE_OVERRIDES,
+      target,
     };
     result = await compileProject(generatedPath, projectOptions);
   } catch (error) {
@@ -169,6 +173,7 @@ async function main() {
     return;
   }
 
+  if (process.env.DOGFOOD_BINARY) writeFileSync(process.env.DOGFOOD_BINARY, result.binary);
   await runStandaloneLane(result, durationMs);
 }
 

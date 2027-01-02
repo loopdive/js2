@@ -4,7 +4,8 @@
 // which tests count: one that fails there fails for a reason of this setup. `--types` also checks what the package's
 // functions return against its type definitions (`types.mjs`), in a report of its own: it changes the test files' imports.
 //
-//   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--types] [--json]
+//   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--types]
+//     [--all-targets] [--json]
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -26,8 +27,12 @@ export const ownTestNames = Object.keys(PINS);
 const NATIVE_LIMIT_MS = 300_000;
 /** The tests of glob take 13 minutes, next to another compile. */
 const COMPILE_LIMIT_MS = 1_500_000;
+/** More than the worker gives the tests, for clang. */
+const EXECUTABLE_LIMIT_MS = 1_200_000;
 /** Since this process began: a package has its own in CI, which gives it 350 minutes for everything. */
 const TOTAL_LIMIT_MS = 9_000_000;
+/** What linear memory and the executables get together, after WasmGC is done. */
+const LINEAR_LIMIT_MS = 5_400_000;
 const NO_RESULT = { count: 0, names: [], statuses: [], errors: [] };
 
 /** As `returns.js` says it. */
@@ -84,37 +89,34 @@ export function writeProgram(root, files, { name, framework, registry, first = "
   return entry;
 }
 
-export function runInNode(entry) {
-  const root = dirname(entry);
-  const output = `${entry}.json`;
+/** What a worker of this folder writes to `output`, or why it wrote nothing. */
+function resultOfWorker(worker, [input, output, ...rest], { timeout, cwd }) {
   rmSync(output, { force: true });
-  const worker = join(import.meta.dirname, "native-worker.mjs");
-  const args = [
-    "--import",
-    pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
-    worker,
-    entry,
-    output,
-    join(root, ".own-tests/registry-of-node.ts"),
-  ];
+  const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+  const args = ["--import", loader, join(import.meta.dirname, worker), input, output, ...rest];
   return new Promise((resolve) => {
-    execFile(
-      process.execPath,
-      args,
-      { timeout: NATIVE_LIMIT_MS, maxBuffer: 1 << 28, cwd: root },
-      (error, _out, stderr) => {
-        try {
-          const result = JSON.parse(readFileSync(output, "utf8"));
-          // A name can hold a path, and the repository's directory is the root of a compiled program.
-          const nameOfPath = (name) => name.replaceAll(`${root}/`, "/").replaceAll(root, "/");
-          resolve({ ...result, names: result.names.map(nameOfPath) });
-        } catch {
-          resolve({ ...NO_RESULT, fatal: error?.killed ? "Node did not finish" : stderr.slice(-2000) });
-        }
-      },
-    );
+    execFile(process.execPath, args, { timeout, maxBuffer: 1 << 28, cwd }, (error, _out, stderr) => {
+      try {
+        resolve(JSON.parse(readFileSync(output, "utf8")));
+      } catch {
+        resolve({ ...NO_RESULT, fatal: error?.killed ? `${worker} did not finish` : stderr.slice(-2000) });
+      }
+    });
   });
 }
+
+export async function runInNode(entry) {
+  const root = dirname(entry);
+  const files = [entry, `${entry}.json`, join(root, ".own-tests/registry-of-node.ts")];
+  const result = await resultOfWorker("native-worker.mjs", files, { timeout: NATIVE_LIMIT_MS, cwd: root });
+  // A name can hold a path, and the repository's directory is the root of a compiled program.
+  const nameOfPath = (name) => name.replaceAll(`${root}/`, "/").replaceAll(root, "/");
+  return { ...result, names: result.names.map(nameOfPath) };
+}
+
+/** Runs the tests of a module for linear memory as a program for this machine. */
+export const runAsExecutable = (binary) =>
+  resultOfWorker("executable-worker.mjs", [binary, `${binary}.json`], { timeout: EXECUTABLE_LIMIT_MS });
 
 /** The part of a program's result that belongs to one file, in the order that Node found its tests. */
 export function resultOfFile(result, file) {
@@ -157,15 +159,21 @@ function failureOf({ compile, wasm }) {
  * Runs the files as one program in the lane `run`. Where that gives no result, each half runs on its own, so a file
  * that stops a whole program costs only itself.
  */
-async function runInHalves(files, run) {
-  const isLate = performance.now() > TOTAL_LIMIT_MS;
+async function runInHalves(files, run, limitMs = TOTAL_LIMIT_MS) {
+  const isLate = performance.now() > limitMs;
   const outcome = isLate ? OUT_OF_TIME : await run(files);
   if (!outcome.failure || isLate || files.length === 1) return files.map((file) => ({ file, outcome }));
   const middle = Math.ceil(files.length / 2);
-  return [...(await runInHalves(files.slice(0, middle), run)), ...(await runInHalves(files.slice(middle), run))];
+  return [
+    ...(await runInHalves(files.slice(0, middle), run, limitMs)),
+    ...(await runInHalves(files.slice(middle), run, limitMs)),
+  ];
 }
 
-export async function runOwnTests(name, { quiet = false, only = "", nativeOnly = false, typed = false } = {}) {
+export async function runOwnTests(
+  name,
+  { quiet = false, only = "", nativeOnly = false, typed = false, allTargets = false } = {},
+) {
   const log = quiet ? () => {} : (line) => process.stderr.write(`[own tests] ${line}\n`);
   const pin = PINS[name];
   const { root, base, version, testFiles, deferred, computing, privateFiles } = await setupOwnTests(name, pin);
@@ -186,75 +194,109 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
     if (result.fatal) log(`Node, ${files.length} files: ${result.fatal.slice(0, 400)}`);
     return { result, failure: result.fatal };
   });
-  const runs = new Map(
-    native.map(({ file, outcome }) => {
-      const { result } = outcome;
-      return [
-        file,
-        { file, result: { native: result.fatal ? result : resultOfFile(result, file), compile: null, wasm: null } },
-      ];
-    }),
+  const inNode = new Map(
+    native.map(({ file, outcome: { result } }) => [file, result.fatal ? result : resultOfFile(result, file)]),
   );
   // Files that Node cannot run in one program do not run in one compiled program either.
-  const measured = nativeOnly ? [] : native.filter(({ file }) => runs.get(file).result.native.count > 0);
-  const groups = [...Map.groupBy(measured, ({ outcome }) => outcome).values()];
+  const measured = nativeOnly ? [] : native.filter(({ file }) => inNode.get(file).count > 0);
+  const groups = [...Map.groupBy(measured, ({ outcome }) => outcome).values()].map((group) =>
+    group.map(({ file }) => file),
+  );
 
   if (measured.length > 0) await Promise.all(computing.map((file) => useNamesOfNode(root, file)));
 
-  const programs = new Set();
-  const compiled = [];
-  for (const group of groups) {
-    const files = group.map(({ file }) => file);
-    const outcomes = await runInHalves(files, async (files) => {
-      const entry = writeProgram(root, files, {
-        name: `js2-${programCount++}`,
-        framework: pin.framework,
-        registry: REGISTRY_SOURCE,
-        typed,
-        first: existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "",
-      });
-      const result = await compileProjectInWorker({
-        generatedRoot: root,
-        entryFile: basename(entry),
-        files: {},
-        timeoutMs: COMPILE_LIMIT_MS,
-        workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles },
-      });
-      const failure = failureOf(result);
-      log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
-      return { result, failure };
+  const compileNow = async (target, files) => {
+    const entry = writeProgram(root, files, {
+      name: `js2-${programCount++}`,
+      framework: pin.framework,
+      registry: REGISTRY_SOURCE,
+      typed,
+      first: existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "",
     });
-    compiled.push(...outcomes);
-  }
-  for (const { file, outcome } of compiled) {
-    const { compile, wasm } = outcome.result;
-    const run = runs.get(file);
-    programs.add(outcome.result);
-    run.result.compile = compile;
-    run.result.wasm = outcome.failure
-      ? { ...NO_RESULT, fatal: outcome.failure, names: undefined }
-      : resultOfFile(wasm, file);
-  }
+    const binary = target === "linear" ? `${entry}.wasm` : undefined;
+    const result = await compileProjectInWorker({
+      generatedRoot: root,
+      entryFile: basename(entry),
+      files: {},
+      timeoutMs: COMPILE_LIMIT_MS,
+      workerEnv: {
+        DOGFOOD_PLATFORM: "node",
+        DOGFOOD_PRIVATE_FS: privateFiles,
+        // The optimizer doubles the time, and programs with much of Node's library then reach the limit.
+        DOGFOOD_PREFER: "quick-build",
+        DOGFOOD_TARGET: target,
+        ...(binary && { DOGFOOD_BINARY: binary }),
+      },
+    });
+    const failure = failureOf(result);
+    log(`${target}, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
+    return { result, failure, binary };
+  };
+  const programs = new Map();
+  /** Runs the files as one module. The executable of the same files is made from that module, too. */
+  const runAsModule = (target) => (files) => {
+    const key = JSON.stringify([target, files]);
+    if (!programs.has(key)) programs.set(key, compileNow(target, files));
+    return programs.get(key);
+  };
+  const runNatively = async (files) => {
+    const linear = await runAsModule("linear")(files);
+    if (linear.failure) return linear;
+    const result = { compile: linear.result.compile, wasm: await runAsExecutable(linear.binary) };
+    const failure = failureOf(result);
+    log(`native, ${files.length} files: ${failure?.slice(0, 600) ?? "ran"}`);
+    return { result, failure };
+  };
+  const runGroups = async (run, limitMs) => {
+    const outcomes = [];
+    for (const files of groups) outcomes.push(...(await runInHalves(files, run, limitMs)));
+    return outcomes;
+  };
+  const standalone = await runGroups(runAsModule("standalone"));
 
-  const report = summarizeUpstreamRuns({
-    name: `${name}@${version}`,
-    pin,
-    testFiles,
-    selectedFiles: selected,
-    runs: [...runs.values()],
-    programs: [...programs].map((result) => ({ result: { native: {}, ...result } })),
-  });
+  /** The report of one target. A file that it did not run has no result there. */
+  const reportOf = (lane) => {
+    const outcomes = new Map(lane.map(({ file, outcome }) => [file, outcome]));
+    const runs = selected.map((file) => {
+      const { result, failure } = outcomes.get(file) ?? {};
+      const fatal = { ...NO_RESULT, fatal: failure, names: undefined };
+      const wasm = result ? (failure ? fatal : resultOfFile(result.wasm, file)) : null;
+      return { file, result: { native: inNode.get(file), compile: result?.compile ?? null, wasm } };
+    });
+    const results = [...new Set(lane.map(({ outcome }) => outcome.result))];
+    return summarizeUpstreamRuns({
+      name: `${name}@${version}`,
+      pin,
+      testFiles,
+      selectedFiles: selected,
+      runs,
+      programs: results.map((result) => ({ result: { native: {}, ...result } })),
+    });
+  };
+  const report = reportOf(standalone);
   report.extraction.deferredFiles = Object.fromEntries(deferred);
   if (types) {
-    const inNode = functionsThatFit(native.map(({ outcome }) => outcome.result));
-    const inWasm = functionsThatFit(compiled.flatMap(({ outcome }) => outcome.result.wasm ?? []));
-    const functions = [...inNode].map(([of, node]) => ({ of, node, wasm: inWasm.get(of) ?? null }));
+    const fitInNode = functionsThatFit(native.map(({ outcome }) => outcome.result));
+    const fitInWasm = functionsThatFit(standalone.flatMap(({ outcome }) => outcome.result.wasm ?? []));
+    const functions = [...fitInNode].map(([of, node]) => ({ of, node, wasm: fitInWasm.get(of) ?? null }));
     const counting = functions.filter(({ node }) => node === "fits");
     const passed = counting.filter(({ wasm }) => wasm === "fits").length;
     report.types = { ...types, passed, total: counting.length, functions };
     log(
       `return values as ${types.from} declares them: ${nativeOnly ? "" : `${passed} of `}${counting.length} functions`,
     );
+  }
+  if (allTargets && !nativeOnly) {
+    const limitMs = performance.now() + LINEAR_LIMIT_MS;
+    const lanes = { linear: runAsModule("linear"), native: runNatively };
+    report.targets = {};
+    for (const [target, run] of Object.entries(lanes)) {
+      const lane = await runGroups(run, limitMs);
+      const { passed, scored, executed, tests } = reportOf(lane).results;
+      const reason = lane.find(({ outcome }) => outcome.failure)?.outcome.failure;
+      report.targets[target] = { passed, total: scored, executed, ...(reason && { reason }), tests };
+      log(`${target}: ${passed} of ${scored} original tests pass`);
+    }
   }
   const path = join(
     dirname(import.meta.dirname),
@@ -274,11 +316,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       only: { type: "string" },
       native: { type: "boolean" },
       types: { type: "boolean" },
+      "all-targets": { type: "boolean" },
       json: { type: "boolean" },
     },
   });
   for (const name of values.package ?? ownTestNames) {
-    const report = await runOwnTests(name, { only: values.only, nativeOnly: values.native, typed: values.types });
+    const report = await runOwnTests(name, {
+      only: values.only,
+      nativeOnly: values.native,
+      typed: values.types,
+      allTargets: values["all-targets"],
+    });
     if (values.json) console.log(JSON.stringify(report));
   }
 }
