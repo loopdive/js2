@@ -20,6 +20,7 @@ import {
   cycleLoader,
   esModuleInterop,
   esModuleLoader,
+  requiredEsModule,
   evaluatedCommonJs,
   freshName,
   jsonLoader,
@@ -73,6 +74,9 @@ function readText(filePath: string): string | undefined {
 
 const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
   new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
+
+const exportedNames = (source: ts.SourceFile): ReadonlySet<string> =>
+  new Set(source.statements.flatMap((statement) => [...directExportNames(statement)]));
 
 /** (#11046) What the `import()` calls of an ES module name by a literal: modules that may run later, or never. */
 const laterSpecifiers = (source: ts.SourceFile): Set<string> =>
@@ -270,11 +274,16 @@ class CjsLoaderGraph {
     return { isThisFile: filePath === entry, filename: this.guestPaths?.(entry)?.filename };
   }
 
-  /** The module that `import … from` the file reaches. */
-  private importTarget(filePath: string, importedAs?: string): string | undefined {
+  /** The module that `import … from` the file reaches, `isRequired` where a `require` became that import. */
+  private importTarget(filePath: string, importedAs?: string, isRequired = false): string | undefined {
     if (isPythonFile(filePath)) return this.addPython(filePath);
     const file = this.visit(filePath, importedAs);
-    if (!file?.isCommonJs) return file && filePath;
+    if (!file) return undefined;
+    if (!file.isCommonJs && !isRequired) return filePath;
+    if (!file.isCommonJs)
+      return this.addModule(`${filePath}.__required.js`, filePath, () =>
+        requiredEsModule(MADE_FOR, exportedNames(file.source).has("module.exports")),
+      );
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
       commonJsFacade(MADE_FOR, this.exportNames(filePath), this.kind.hasSystem || this.kind.hasProcess),
     );
@@ -301,7 +310,7 @@ class CjsLoaderGraph {
     const file = this.visit(filePath);
     if (!file) return undefined;
     if (file.isCommonJs) return this.open.has(filePath) ? this.cycleTarget(file) : filePath;
-    const names = new Set(file.source.statements.flatMap((statement) => [...directExportNames(statement)]));
+    const names = exportedNames(file.source);
     const module =
       names.has("default") && !names.has("__esModule")
         ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(MADE_FOR))
@@ -375,7 +384,7 @@ class CjsLoaderGraph {
       );
       // An `import()` of JSON asks for its type, which a module made of the file does not have.
       if (target === null || (isJson(target) && !specifiers.has(specifier))) continue;
-      const module = this.importTarget(target, specifier);
+      const module = this.importTarget(target, specifier, requires.has(specifier));
       if (module === undefined) continue;
       imports.set(specifier, module);
       if (this.visited.has(target)) loads.push({ target, leading: specifiers.has(specifier) });

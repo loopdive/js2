@@ -79,11 +79,12 @@ function requireImports(sf: ts.SourceFile, linkMembers = false): RequireImport {
   return (expression) => {
     const raw = extractRequireSpecifier(expression);
     if (raw === null) return null;
-    // Keep typed builtin exports (e.g. events.EventEmitter) on the shared node: surface.
-    if (isNodeBuiltin(raw)) return `node:${normalizeNodeBuiltin(raw)}`;
-    return useLoader ? null : raw;
+    return useLoader && !isNodeBuiltin(raw) ? null : importedAs(raw);
   };
 }
+
+/** Keeps typed builtin exports (e.g. events.EventEmitter) on the shared node: surface. */
+const importedAs = (raw: string): string => (isNodeBuiltin(raw) ? `node:${normalizeNodeBuiltin(raw)}` : raw);
 
 /**
  * #6479 — cheap textual gate in front of the `ts.createSourceFile` parse.
@@ -391,6 +392,7 @@ function moduleIsAliased(sf: ts.SourceFile): boolean {
  * return a rewrite plan that replaces it with an ESM import declaration.
  */
 function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile, importOf: RequireImport): RequireRewrite | null {
+  if (ts.isImportEqualsDeclaration(stmt)) return tryRewriteImportEquals(stmt, sf);
   if (!ts.isVariableStatement(stmt)) return null;
   const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
 
@@ -406,6 +408,22 @@ function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile, importOf: Re
   }
   if (imports.length === 0) return null;
   return { start: stmt.getStart(sf), end: stmt.end, text: imports.join("\n") };
+}
+
+/** (#11062) `import X = require("Y")`, which TypeScript compiles to `const X = require("Y")`. */
+function tryRewriteImportEquals(stmt: ts.ImportEqualsDeclaration, sf: ts.SourceFile): RequireRewrite | null {
+  const { moduleReference, isTypeOnly, name, modifiers } = stmt;
+  if (isTypeOnly || !ts.isExternalModuleReference(moduleReference)) return null;
+  const { expression } = moduleReference;
+  if (!ts.isStringLiteral(expression)) return null;
+  const exported = modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
+    ? `\nexport { ${name.text} };`
+    : "";
+  return {
+    start: stmt.getStart(sf),
+    end: stmt.end,
+    text: defaultImport(name.text, importedAs(expression.text)) + exported,
+  };
 }
 
 /**
@@ -454,6 +472,9 @@ function bindingIsReassigned(sf: ts.SourceFile, declaration: ts.VariableDeclarat
   return reassigned;
 }
 
+/** const X = require('Y') → import X from 'Y' */
+const defaultImport = (name: string, specifier: string): string => `import ${name} from ${JSON.stringify(specifier)};`;
+
 /** Render one static require declarator as an ESM import, or reject it. */
 function tryRenderRequireImport(decl: ts.VariableDeclaration, importOf: RequireImport): string | null {
   const init = decl.initializer;
@@ -482,8 +503,7 @@ function tryRenderRequireImport(decl: ts.VariableDeclaration, importOf: RequireI
       );
     }
     if (member) return `import { ${member.name.text} as ${decl.name.text} } from ${JSON.stringify(moduleSpec)};`;
-    // const X = require('Y') → import X from 'Y'
-    return `import ${decl.name.text} from ${JSON.stringify(moduleSpec)};`;
+    return defaultImport(decl.name.text, moduleSpec);
   }
 
   if (member || factory) return null;
