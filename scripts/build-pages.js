@@ -562,6 +562,7 @@ for (const fileName of [
   "benchmark-manifest.json",
   "acorn-benchmark.json",
   "octane.json",
+  "applications.json",
   "playground-benchmark-sidebar.json",
   "playground-benchmark-sidebar-no-jit.json",
   "loadtime-benchmarks.json",
