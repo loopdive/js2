@@ -42,4 +42,8 @@ so there is no entry for a single package.
 
 ## Result
 
+Counted in Node on 2027-01-02 (`--native`): ajv 7,339 to 7,709, zod 2,572 to 2,812, `eslint-visitor-keys` from no result to
+10. The other packages keep their counts; the ten whose count differs from the published page were counted with and
+without the change on one machine. `@babel/parser` and `@anthropic-ai/sdk` were not counted again.
+
 Test: `tests/issue-11027-npm-own-tests.test.ts`.

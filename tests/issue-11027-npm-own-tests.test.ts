@@ -543,15 +543,25 @@ describe("the npm packages' own tests", () => {
     write("node_modules/a/index.js", 'module.exports = "another copy";');
     write("node_modules/helper/index.js", 'module.exports = require("a");');
     write("node_modules/other/index.js", 'module.exports = require("a");');
+    write("node_modules/outer/index.js", 'module.exports = require("inner");');
+    write("node_modules/outer/node_modules/inner/index.js", 'module.exports = require("a");');
     write("repository/index.js", 'module.exports = "the repository";');
     const helper = { peerDependencies: { a: "*" } };
-    write(
-      "package-lock.json",
-      JSON.stringify({ packages: { "": {}, "node_modules/helper": helper, "node_modules/other": {} } }),
-    );
+    const packages = {
+      "": {},
+      "node_modules/helper": helper,
+      "node_modules/other": {},
+      "node_modules/outer/node_modules/inner": helper,
+    };
+    write("package-lock.json", JSON.stringify({ packages }));
     linkRepository("a", join(root, "helpers"), join(root, "helpers/repository"));
     const load = createRequire(join(root, "helpers/repository/index.js"));
-    expect([load("helper"), load("a"), load("other")]).toEqual(["the repository", "the repository", "another copy"]);
+    expect(["helper", "a", "outer", "other"].map((name) => load(name))).toEqual([
+      "the repository",
+      "the repository",
+      "the repository",
+      "another copy",
+    ]);
   });
 
   it("does not count a test that skips itself", async () => {
