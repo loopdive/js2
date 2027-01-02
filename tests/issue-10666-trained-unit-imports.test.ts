@@ -74,8 +74,8 @@ it("trains and runs a split executable and preserves writes to globals and memor
 
 it("does not change quick or data units, stale pairs, untrained builds or small modules", async () => {
   const { wasm, module, limit } = await fixture();
-  const parts = (hints: (typeof edge)[], budget = limit) => programFiles(module, "whole", budget, hints);
-  const base = programFiles(module, "whole", limit);
+  const parts = (hints: (typeof edge)[], budget = limit) => programFiles(module, "whole", budget, hints).files;
+  const base = programFiles(module, "whole", limit).files;
   const current = parts([edge]);
   // (#10713) A body this short is offered without weights too, at every site.
   expect(base["program-2.ll"]).toContain(offer);

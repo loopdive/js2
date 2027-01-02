@@ -47,7 +47,7 @@ it.each(["i32", "i64"])(
     const text = nativeSources(bytes, "")["program.ll"];
     expect(text).toContain("@walk.0.list = internal constant [18 x ptr]");
     expect(text).toContain("call fastcc void @walk.0()");
-    const parts = Object.values(splitProgram(translateModule(bytes, start)));
+    const parts = Object.values(splitProgram(translateModule(bytes, start)).files);
     expect(parts.filter((s) => s.includes("@walk.0.list = hidden constant [18 x ptr]"))).toHaveLength(1);
     expect(parts.join("\n")).toContain("@walk.0.list = external hidden constant [18 x ptr]");
     run(bytes);
