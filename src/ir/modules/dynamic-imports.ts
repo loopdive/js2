@@ -12,7 +12,7 @@
  */
 import { deferredNamespaceName, isDeferredModulesFile } from "../../shared/contracts/deferred-modules.js";
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
-import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { type ImportCall, importExpressions, importPhase, isImportExpression } from "../../shared/import-calls.js";
 import { providedSpecifier, SOURCE_BINDING } from "../../shared/contracts/module-source.js";
 import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
@@ -226,15 +226,8 @@ export function importingParts(
   return startup.every(ts.isExternalModule) ? [[...startup, ...deferred]] : [startup, [...deferred]];
 }
 
-export function importCalls(source: ts.SourceFile): readonly ImportCall[] {
-  const calls: ImportCall[] = [];
-  const visit = (node: ts.Node): void => {
-    if (isImportCall(node)) calls.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return calls;
-}
+export const importCalls = (source: ts.SourceFile): readonly ImportCall[] =>
+  importExpressions(source).filter(isImportCall);
 
 /** Each module and the specifiers that name it in one source. */
 type NamedModules = Map<ts.SourceFile, Set<string>>;
