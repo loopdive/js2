@@ -84,16 +84,9 @@ export function checkDuplicateImportedBindings(ctx: EarlyErrorContext): void {
 export function checkDuplicateExportNames(ctx: EarlyErrorContext): void {
   const { sourceFile } = ctx;
   const exportedNames = new Map<string, ts.Node>();
-  // TypeScript overload signatures are erased and therefore do not each add
-  // an ECMAScript runtime export. Only the same-name body-bearing
-  // implementation contributes the exported name (#4267).
-  const overloadImplementations = new Set<string>();
-  for (const statement of sourceFile.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name && statement.body) {
-      overloadImplementations.add(statement.name.text);
-    }
-  }
   for (const stmt of sourceFile.statements) {
+    // The signature of an overload exports nothing beside its implementation (#4267).
+    if (isErased(stmt)) continue;
     if (ts.isExportDeclaration(stmt)) {
       if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
         for (const spec of stmt.exportClause.elements) {
@@ -129,7 +122,6 @@ export function checkDuplicateExportNames(ctx: EarlyErrorContext): void {
       ts.canHaveModifiers(stmt) &&
       ts.getModifiers(stmt as ts.HasModifiers)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
     ) {
-      if (!stmt.body && overloadImplementations.has(stmt.name.text)) continue;
       const isDefault = ts.getModifiers(stmt as ts.HasModifiers)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
       const name = isDefault ? "default" : stmt.name.text;
       if (exportedNames.has(name)) {
@@ -455,8 +447,6 @@ export function checkModuleItemPosition(ctx: EarlyErrorContext): void {
   const { sourceFile } = ctx;
   if (isWrapTestSource(sourceFile)) return;
   const walk = (node: ts.Node): void => {
-    // A declared namespace lists its exports as a module does.
-    if (isErased(node)) return;
     if (
       ts.isImportDeclaration(node) ||
       ts.isImportEqualsDeclaration(node) ||
@@ -469,7 +459,8 @@ export function checkModuleItemPosition(ctx: EarlyErrorContext): void {
         return;
       }
     }
-    forEachChild(node, walk);
+    // A declared namespace lists its exports as a module does.
+    if (!isErased(node)) forEachChild(node, walk);
   };
   walk(sourceFile);
 }
@@ -500,6 +491,7 @@ export function checkReservedIdentifiers(ctx: EarlyErrorContext): void {
   if (isWrapTestSource(sourceFile)) return;
   const sourceFileIsModule = ts.isExternalModule(sourceFile);
   const walk = (node: ts.Node): void => {
+    if (isErased(node)) return;
     if (ts.isIdentifier(node) && (node.text === "yield" || node.text === "await")) {
       // An IdentifierName: a property's, a qualified name's, an import's or an export's.
       const { parent } = node;

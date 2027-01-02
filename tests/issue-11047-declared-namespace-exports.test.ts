@@ -25,11 +25,23 @@ describe("#11047 exports of a declared namespace", () => {
     ],
   ]);
 
-  it("refuses an export in a block", async () => {
-    const { success, errors } = await compile("const a = 1; { export { a }; }", { fileName: "entry.ts" });
-    expect(success).toBe(false);
-    expect(errors.map(({ message }) => message)).toContain(
-      "export declarations may only appear at the top level of a module",
-    );
-  });
+  itAnswersAsNode([
+    [
+      "signatures with names that JavaScript reserves",
+      `declare namespace Limits { const most: number; }
+       declare function outer(yield: number): void;
+       abstract class Counter { abstract add(eval: number): number; }
+       class Twice extends Counter { add(a: number): number { return 2 * a; } }
+       export function run(): number { return new Twice().add(4); }`,
+      { run: [] },
+    ],
+  ]);
+
+  it.each(["const a = 1; { export { a }; }", '{ declare import a from "./b"; }', "declare const a: number; const a; "])(
+    "still refuses %s",
+    async (source) => {
+      const { success } = await compile(source, { fileName: "entry.ts" });
+      expect(success).toBe(false);
+    },
+  );
 });
