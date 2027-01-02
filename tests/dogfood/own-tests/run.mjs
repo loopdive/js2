@@ -6,15 +6,16 @@
 //
 //   node --import tsx tests/dogfood/own-tests/run.mjs --package semver [--only test/functions] [--native] [--types] [--json]
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 
 import { compileProjectInWorker, summarizeUpstreamRuns, writeUpstreamReport } from "../upstream-suite-runner.mjs";
-import { announcementOf, setupOwnTests } from "./checkout.mjs";
+import { LINKS, announcementOf, setupOwnTests } from "./checkout.mjs";
 import { FILE_END, REGISTRY_EXPORTS, REGISTRY_IN_NODE_SOURCE, REGISTRY_SOURCE } from "./registry.mjs";
+import { readSnapshots } from "./snapshots.mjs";
 import { TYPES_FILE, checkReturns, definitionsOf } from "./types.mjs";
 
 const PINS = JSON.parse(readFileSync(join(import.meta.dirname, "packages.json"), "utf8"));
@@ -34,7 +35,7 @@ const LATE = "the time for this package was over";
 const OUT_OF_TIME = { failure: LATE, result: { ...NO_RESULT, fatal: LATE, compile: null, wasm: null } };
 
 /** Announces a test file, so that its tests carry its name, and registers what has no framework. */
-function announcement(file, previous, framework) {
+function announcement(root, file, previous, framework) {
   const path = JSON.stringify(`../../${file}`);
   const begin = `import { beginFile, register } from "../registry.ts";\n`;
   const name = `beginFile(${JSON.stringify(file)});\n`;
@@ -46,7 +47,12 @@ function announcement(file, previous, framework) {
 import * as tests from ${path};
 ${name}const all = tests.default ?? tests;
 for (const name of Object.keys(all)) if (name.startsWith("test")) register(name, () => all[name](assert));\n`;
-  return `${previous ? `import ${JSON.stringify(`../../${previous}`)};\n` : ""}${begin}${name}`;
+  const snapshots = readSnapshots(root, file);
+  const store =
+    Object.keys(snapshots).length === 0
+      ? ""
+      : `import { storeSnapshots } from "../snapshots.js";\nstoreSnapshots(${JSON.stringify(file)}, ${JSON.stringify(snapshots)});\n`;
+  return `${previous ? `import ${JSON.stringify(`../../${previous}`)};\n` : ""}${begin}${name}${store}`;
 }
 
 /** The last test of each program has to fail. Where it passes, the results of the program say nothing. */
@@ -59,41 +65,41 @@ beginFile(${JSON.stringify(CANARY)});
 register("", () => check(same({ a: [1] }, { a: [2] }), undefined, "as it has to"));
 `;
 
-/** One program of all these test files. */
-export function writeProgram(root, files, { name, framework, registry, typed = false }) {
+/** One program of all these test files. It starts in the package's directory, which a compiled program has as its root. */
+export function writeProgram(root, files, { name, framework, registry, first = "", typed = false }) {
   const frameworks = join(root, ".own-tests");
-  const directory = join(frameworks, name);
-  mkdirSync(directory, { recursive: true });
   writeFileSync(join(frameworks, "registry.ts"), registry);
   const registersItself = framework !== "script" && framework !== "exports";
   for (const other of readdirSync(join(frameworks, "begin"))) writeFileSync(join(frameworks, "begin", other), "");
   const lines = files.map((file, index) => {
-    writeFileSync(join(frameworks, announcementOf(file)), announcement(file, files[index - 1], framework));
-    return `import "../${announcementOf(file)}";${registersItself ? `\nimport ${JSON.stringify(`../../${file}`)};` : ""}`;
+    writeFileSync(join(frameworks, announcementOf(file)), announcement(root, file, files[index - 1], framework));
+    return `import "./.own-tests/${announcementOf(file)}";${registersItself ? `\nimport ${JSON.stringify(`./${file}`)};` : ""}`;
   });
   writeFileSync(join(frameworks, "canary.js"), canary(registersItself ? files.at(-1) : undefined, typed));
-  const source = `${lines.join("\n")}\nimport "../canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "../registry.ts";\n`;
-  writeFileSync(join(directory, "entry.ts"), source);
-  return { directory, source };
+  const source = `${first}${lines.join("\n")}\nimport "./.own-tests/canary.js";\nexport { ${REGISTRY_EXPORTS.join(", ")} } from "./.own-tests/registry.ts";\n`;
+  const entry = join(root, `own-tests-${name}.mts`);
+  writeFileSync(entry, source);
+  return entry;
 }
 
-export function runInNode(directory) {
-  const output = join(directory, "native.json");
+export function runInNode(entry) {
+  const root = dirname(entry);
+  const output = `${entry}.json`;
   rmSync(output, { force: true });
   const worker = join(import.meta.dirname, "native-worker.mjs");
   const args = [
     "--import",
     pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
     worker,
-    join(directory, "entry.ts"),
+    entry,
     output,
-    join(directory, "../registry-of-node.ts"),
+    join(root, ".own-tests/registry-of-node.ts"),
   ];
   return new Promise((resolve) => {
     execFile(
       process.execPath,
       args,
-      { timeout: NATIVE_LIMIT_MS, maxBuffer: 1 << 28, cwd: join(directory, "../..") },
+      { timeout: NATIVE_LIMIT_MS, maxBuffer: 1 << 28, cwd: root },
       (error, _out, stderr) => {
         try {
           resolve(JSON.parse(readFileSync(output, "utf8")));
@@ -135,7 +141,8 @@ function functionsThatFit(results) {
 }
 
 function failureOf({ compile, wasm }) {
-  const failure = compile?.errors?.[0]?.message ?? compile?.validationError ?? wasm?.fatal;
+  const failure =
+    compile?.errors?.find(({ severity }) => severity !== "warning")?.message ?? compile?.validationError ?? wasm?.fatal;
   if (failure !== undefined && failure !== null) return failure;
   if (!wasm) return "no result";
   return resultOfFile(wasm, CANARY).statuses[0] === false ? undefined : "a test that has to fail did not fail";
@@ -156,7 +163,7 @@ async function runInHalves(files, run) {
 export async function runOwnTests(name, { quiet = false, only = "", nativeOnly = false, typed = false } = {}) {
   const log = quiet ? () => {} : (line) => process.stderr.write(`[own tests] ${line}\n`);
   const pin = PINS[name];
-  const { root, base, version, testFiles, deferred } = setupOwnTests(name, pin);
+  const { root, base, version, testFiles, deferred, privateFiles } = await setupOwnTests(name, pin);
   const types = typed ? checkReturns({ root, base, name, testFiles }, definitionsOf(name)) : undefined;
   const selected = testFiles.filter((file) => !deferred.has(file) && file.includes(only));
   log(`${name}@${version}: ${selected.length} of ${testFiles.length} test files`);
@@ -169,7 +176,7 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
         framework: pin.framework,
         registry: REGISTRY_IN_NODE_SOURCE,
         typed,
-      }).directory,
+      }),
     );
     if (result.fatal) log(`Node, ${files.length} files: ${result.fatal.slice(0, 400)}`);
     return { result, failure: result.fatal };
@@ -183,29 +190,35 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
       ];
     }),
   );
-  const measured = selected.filter((file) => runs.get(file).result.native.count > 0);
+  // Files that Node cannot run in one program do not run in one compiled program either.
+  const measured = nativeOnly ? [] : native.filter(({ file }) => runs.get(file).result.native.count > 0);
+  const groups = [...Map.groupBy(measured, ({ outcome }) => outcome).values()];
 
   const programs = new Set();
-  const compiled =
-    nativeOnly || measured.length === 0
-      ? []
-      : await runInHalves(measured, async (files) => {
-          const { directory } = writeProgram(root, files, {
-            name: `js2-${programCount++}`,
-            framework: pin.framework,
-            registry: REGISTRY_SOURCE,
-            typed,
-          });
-          const result = await compileProjectInWorker({
-            generatedRoot: directory,
-            files: {},
-            timeoutMs: COMPILE_LIMIT_MS,
-            workerEnv: { DOGFOOD_PLATFORM: "node" },
-          });
-          const failure = failureOf(result);
-          log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
-          return { result, failure };
-        });
+  const compiled = [];
+  for (const group of groups) {
+    const files = group.map(({ file }) => file);
+    const outcomes = await runInHalves(files, async (files) => {
+      const entry = writeProgram(root, files, {
+        name: `js2-${programCount++}`,
+        framework: pin.framework,
+        registry: REGISTRY_SOURCE,
+        typed,
+        first: existsSync(join(root, ".own-tests", LINKS)) ? `import "./.own-tests/${LINKS}";\n` : "",
+      });
+      const result = await compileProjectInWorker({
+        generatedRoot: root,
+        entryFile: basename(entry),
+        files: {},
+        timeoutMs: COMPILE_LIMIT_MS,
+        workerEnv: { DOGFOOD_PLATFORM: "node", DOGFOOD_PRIVATE_FS: privateFiles },
+      });
+      const failure = failureOf(result);
+      log(`js2, ${files.length} files, ${result.compile.durationMs} ms: ${failure?.slice(0, 600) ?? "ran"}`);
+      return { result, failure };
+    });
+    compiled.push(...outcomes);
+  }
   for (const { file, outcome } of compiled) {
     const { compile, wasm } = outcome.result;
     const run = runs.get(file);
