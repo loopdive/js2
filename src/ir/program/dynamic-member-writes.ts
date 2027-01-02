@@ -26,7 +26,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { sharedCall } from "./shared-function-family.js";
-import { isStringOwnKey, stringIndexWrite } from "./string-own-properties.js";
+import { isStringOwnKey, whereStringOwnsIndex } from "./string-own-properties.js";
 
 type MemberSet = Extract<IrInstr, { kind: "dyn.member_set" }>;
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -143,7 +143,7 @@ function writeAccess(
         ];
       };
       const write = isStringOwnKey(kind, spelled)
-        ? stringIndexWrite(b, instr, recv, key, readOnlyOfString, inherited, r)
+        ? whereStringOwnsIndex(b, instr, recv, key, readOnlyOfString, inherited, r, b.carrier)
         : inherited(r);
       return [...instrs, ...write];
     },
