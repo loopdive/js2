@@ -4,111 +4,111 @@
     "path": "fib",
     "value": 91,
     "label": "0.1 kB",
-    "jsUs": 98
+    "jsUs": 102
   },
   {
     "name": "Linear memory",
     "path": "fib",
     "value": 250,
     "label": "0.3 kB",
-    "jsUs": 98
+    "jsUs": 102
   },
   {
     "name": "Interpreter",
     "path": "fib",
     "value": 889,
     "label": "0.9 kB",
-    "jsUs": 98
+    "jsUs": 102
   },
   {
     "name": "Engine",
     "path": "fib",
     "value": 14792157,
     "label": "14.8 MB",
-    "jsUs": 98
+    "jsUs": 102
   },
   {
     "name": "AOT compiled",
     "path": "fib-recursive",
     "value": 724,
     "label": "0.7 kB",
-    "jsUs": 86
+    "jsUs": 96
   },
   {
     "name": "Linear memory",
     "path": "fib-recursive",
     "value": 801,
     "label": "0.8 kB",
-    "jsUs": 86
+    "jsUs": 96
   },
   {
     "name": "Interpreter",
     "path": "fib-recursive",
     "value": 815,
     "label": "0.8 kB",
-    "jsUs": 86
+    "jsUs": 96
   },
   {
     "name": "Engine",
     "path": "fib-recursive",
     "value": 14794840,
     "label": "14.8 MB",
-    "jsUs": 86
+    "jsUs": 96
   },
   {
     "name": "AOT compiled",
     "path": "array-sum",
     "value": 403,
     "label": "0.4 kB",
-    "jsUs": 143
+    "jsUs": 145
   },
   {
     "name": "Linear memory",
     "path": "array-sum",
     "value": 491,
     "label": "0.5 kB",
-    "jsUs": 143
+    "jsUs": 145
   },
   {
     "name": "Interpreter",
     "path": "array-sum",
     "value": 1036,
     "label": "1.0 kB",
-    "jsUs": 143
+    "jsUs": 145
   },
   {
     "name": "Engine",
     "path": "array-sum",
     "value": 14793955,
     "label": "14.8 MB",
-    "jsUs": 143
+    "jsUs": 145
   },
   {
     "name": "AOT compiled",
     "path": "string-hash",
     "value": 2743,
     "label": "2.7 kB",
-    "jsUs": 238
+    "jsUs": 245
   },
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 13384,
-    "label": "13.4 kB",
-    "jsUs": 238
+    "value": 13337,
+    "label": "13.3 kB",
+    "jsUs": 245
   },
   {
     "name": "Interpreter",
     "path": "string-hash",
     "value": 1368,
     "label": "1.4 kB",
-    "jsUs": 238
+    "jsUs": 245
   },
   {
     "name": "Engine",
     "path": "string-hash",
     "value": 14797543,
     "label": "14.8 MB",
-    "jsUs": 238
+    "jsUs": 245
   }
 ]
