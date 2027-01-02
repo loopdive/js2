@@ -12,6 +12,7 @@ import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { syntaxErrors } from "../checker/source-program.js";
 import { cjsExportNames } from "../cjs-export-names.js";
+import { FILES_SPECIFIER, runTimeFiles } from "../cjs-run-time-files.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
   Aborts,
@@ -59,6 +60,9 @@ import { directExportNames, importSpecifier, packageOfFile, parseModule } from "
 export const MADE_FOR = "cjs:self";
 /** The specifier under which a file of a `require` cycle imports the module that stands for it there. */
 const CYCLE = "cjs:cycle";
+
+/** The name, in the program's folder, of the module that looks for files when the program runs. */
+const FILES_MODULE = "__cjs_files.js";
 
 /** The specifier under which a file imports the loader for a `specifier` that it may also import. */
 const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
@@ -198,14 +202,41 @@ class CjsLoaderGraph {
     if (this.isEntryImported)
       return new CjsLoaderGraph(this.resolver, undefined, this.kind, this.rootDir, this.otherNames).build(entry);
     if (this.visited.has(entry)) this.emitCommonJs(entry);
+    if (this.files.has(this.filesModule)) this.writeFilesModule();
     return { modules: this, entryModule };
+  }
+
+  private get filesModule(): string {
+    return path.join(this.canonicalize(this.rootDir), FILES_MODULE);
+  }
+
+  private get hasFiles(): boolean {
+    return this.guestPaths !== undefined;
+  }
+
+  /** The module that looks for files when the program runs, for a file whose `text` asks it. */
+  private linkFiles(text: string, { imports }: LoadedFile): void {
+    if (!text.includes(FILES_SPECIFIER)) return;
+    imports.set(FILES_SPECIFIER, this.filesModule);
+    this.files.set(this.filesModule, "");
+  }
+
+  private writeFilesModule(): void {
+    const names = this.dependencies?.names;
+    const modules = [...this.visited.keys()].flatMap((specifier) => {
+      const filename = this.guestPaths?.(specifier)?.filename ?? names?.get(specifier);
+      return filename === undefined ? [] : [{ filename, specifier, isData: isJson(specifier) }];
+    });
+    this.files.set(this.filesModule, runTimeFiles(modules));
+    this.imports.set(this.filesModule, new Map(modules.map(({ specifier }) => [specifier, specifier])));
   }
 
   private emitCommonJs(entry: string): void {
     const inOrder = modulesLoadedInOrder(entry, this.visited);
     const first = this.visited.get(entry)!;
     const emit = (filePath: string, paths: CommonJsLinks["paths"]) => {
-      const { source, imports, linked, loads } = this.visited.get(filePath)!;
+      const file = this.visited.get(filePath)!;
+      const { source, imports, linked, loads } = file;
       // Only a sole eager CommonJS file (possibly imported by an ES entry)
       // can inspect an inherited property before another user file runs.
       const freshModule =
@@ -217,6 +248,7 @@ class CjsLoaderGraph {
         linked,
         main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
         freshModule,
+        hasFiles: this.hasFiles,
         computed: this.computedNames(filePath, source, paths?.filename),
         paths: paths && { ...paths, readsFolder: (use: ts.Node) => this.takeData(filePath, paths.filename, use) },
       };
@@ -225,6 +257,7 @@ class CjsLoaderGraph {
           ? evaluatedCommonJs(source, links)
           : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
+      this.linkFiles(text, file);
     };
     // Local wrappers reserve their require.resolve answers before dependencies get names.
     // Replacing an existing entry in files keeps the original module order.
@@ -378,8 +411,11 @@ class CjsLoaderGraph {
     this.imports.set(filePath, file.imports);
     const { createdRequire, readsProcess } = file;
     let text = file.text;
-    if (createdRequire) text = createdRequire.link(this.linkLoaders(createdRequire, filePath, file), file.entryPaths);
-    else if (file.commonJsEntry || file.entryPaths) text = this.linkEntry(filePath, file);
+    if (createdRequire) {
+      const linked = this.linkLoaders(createdRequire, filePath, file);
+      text = createdRequire.link({ linked, paths: file.entryPaths, hasFiles: this.hasFiles });
+      this.linkFiles(text, file);
+    } else if (file.commonJsEntry || file.entryPaths) text = this.linkEntry(filePath, file);
     // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
 
     this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
