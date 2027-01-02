@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
+import { addFrameworks, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
 import { addMockedModules } from "./dogfood/own-tests/mocks.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
@@ -24,7 +24,6 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     const options = {
       toFrameworks: "./.own-tests",
       givesPlaces: framework === "jest",
-      announcement: announcementOf(file),
     };
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
@@ -150,6 +149,16 @@ describe("the npm packages' own tests", () => {
     expect(Object.keys(first)).toEqual(["a"]);
     expect(first.a).toContain("the hook of the first file");
     expect(second).toEqual({ b: expect.stringContaining("no"), c: "" });
+  });
+
+  it("lets a file that cannot be loaded cost only its own tests (#11039)", async () => {
+    const [first, second] = await outcomes(
+      "mocha",
+      `it("a", () => {}); throw new Error("the first file");`,
+      `it("b", () => {});`,
+    );
+    expect(first).toEqual({});
+    expect(second).toEqual({ b: "" });
   });
 
   it("compares with the snapshots that the repository has (#11029)", async () => {

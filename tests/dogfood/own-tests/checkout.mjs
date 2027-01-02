@@ -19,6 +19,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, extname, join, relative } from "node:path";
 
 import { hasPopularEntry, installOnce, installPopular, setupPopular } from "../popular/setup.mjs";
@@ -102,12 +103,25 @@ function clone(root, { repo, commit, folders, submodules }) {
 /** Adds the files of the published package that its repository does not have: what its build writes. */
 function addPublishedFiles(from, to) {
   for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
     const [source, target] = [join(from, entry.name), join(to, entry.name)];
-    if (entry.name === "node_modules") {
-      // The versions that this package, and no other of the installation, depends on.
-      if (!existsSync(target)) symlinkSync(source, target, "dir");
-    } else if (!existsSync(target)) cpSync(source, target, { recursive: true });
+    if (!existsSync(target)) cpSync(source, target, { recursive: true });
     else if (entry.isDirectory()) addPublishedFiles(source, target);
+  }
+}
+
+/** Gives the repository the versions that the published package depends on, where the tests' own may have others. */
+function linkDependencies(from, to) {
+  const { dependencies, optionalDependencies, peerDependencies } = JSON.parse(
+    readFileSync(join(from, "package.json"), "utf8"),
+  );
+  for (const name of Object.keys({ ...dependencies, ...optionalDependencies, ...peerDependencies })) {
+    const target = join(to, "node_modules", name);
+    const places = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
+    const source = places.map((place) => join(place, name)).find((path) => existsSync(path));
+    if (!source || existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(source, target, "dir");
   }
 }
 
@@ -141,9 +155,6 @@ export const LINKS = "links.js";
 const linksSource = (links) =>
   `import { symlinkSync } from "node:fs";\nfor (const [target, path] of ${JSON.stringify(links)}) symlinkSync(target, path);\n`;
 
-/** The module that says which file's tests come next, inside the folder of frameworks. */
-export const announcementOf = (file) => `begin/${file.replaceAll("/", "__")}.js`;
-
 const IS_MODULE = /^\s*(?:import\s*["'{*\w]|export\s)/m;
 
 /** The test as the package's own test run compiles it, where that means something else than what js2 and Node do. */
@@ -169,7 +180,7 @@ const REPLACES_MODULES = /^(?:vi|jest)\.mock\(/m;
 const usesGlobal = (source, name) =>
   new RegExp(`(?<![.\\w$])${name}\\b`).test(source) && !new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(source);
 
-export function rewriteTest(source, { toFrameworks, givesPlaces, announcement, environment = "" }) {
+export function rewriteTest(source, { toFrameworks, givesPlaces, environment = "" }) {
   const rewritten = source.replace(SPECIFIER_AND_END, (match, head, quote, name, end = "") => {
     if (!Object.hasOwn(FRAMEWORKS, name)) return match;
     const framework = FRAMEWORKS[name];
@@ -177,13 +188,11 @@ export function rewriteTest(source, { toFrameworks, givesPlaces, announcement, e
     return `${head}${quote}${toFrameworks}/${framework}.js${quote}${end}${isCall ? ".default" : ""}`;
   });
   const isModule = IS_MODULE.test(source);
-  // A module waits for what it imports: so for the test file before it, even one that awaits.
-  const first = isModule && announcement ? `import "${toFrameworks}/${announcement}";` : "";
   const places = isModule && givesPlaces ? Object.keys(PLACES).filter((name) => usesGlobal(source, name)) : [];
   const line = places.map((name) => PLACES[name]).join("") + environment;
-  if (line === "") return first + rewritten;
+  if (line === "") return rewritten;
   const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(rewritten)?.[0] ?? "";
-  return `${directive}${first}${line}${rewritten.slice(directive.length)}`;
+  return `${directive}${line}${rewritten.slice(directive.length)}`;
 }
 
 /** Puts the test frameworks beside the package's files and answers where. */
@@ -194,7 +203,6 @@ export function addFrameworks(root) {
   copyFileSync(join(HERE, "../standalone-node-assert.js"), join(frameworks, "assert.js"));
   writeFileSync(join(frameworks, "registry-of-node.ts"), REGISTRY_SOURCE);
   writeFileSync(join(frameworks, "package.json"), '{ "type": "module" }\n');
-  mkdirSync(join(frameworks, "begin"));
   return frameworks;
 }
 
@@ -216,14 +224,14 @@ export async function setupOwnTests(name, pin) {
 
   const base = join(root, pin.directory ?? "");
   addPublishedFiles(release.root, base);
+  linkDependencies(release.root, base);
   // The repository's own script that writes test files.
   if (pin.prepare) execFileSync(process.execPath, [pin.prepare], { cwd: root, stdio: "pipe" });
   const frameworks = addFrameworks(root);
 
-  for (const file of testFiles) writeFileSync(join(frameworks, announcementOf(file)), "");
-  // Fixtures are what the tests read, not their code.
-  const isTestCode = (file) =>
-    pattern.test(file) || (/(?:^|\/)(?:tests?|specs?|__tests__|__utils)\//.test(file) && !/\/fixtures\//.test(file));
+  const isTestCode = (file) => pattern.test(file) || /(?:^|\/)(?:tests?|specs?|__tests__|__utils)\//.test(file);
+  // Fixtures are what the tests read. Some are code of theirs, which may name a framework.
+  const isFixture = (file) => !pattern.test(file) && /\/fixtures\//.test(file);
   const reasons = Object.entries(pin.deferred ?? {}).map(([files, reason]) => [new RegExp(files), reason]);
   const deferred = new Map(
     testFiles.flatMap((file) => {
@@ -236,16 +244,17 @@ export async function setupOwnTests(name, pin) {
     const path = join(root, file);
     const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
     const text = readFileSync(path, "utf8");
-    writeFileSync(
-      path,
-      rewriteTest(pin.compilerOptions ? transpiled(text, file, pin.compilerOptions) : text, {
-        toFrameworks:
-          toFrameworks.startsWith(".") && !toFrameworks.startsWith(".own") ? toFrameworks : `./${toFrameworks}`,
-        givesPlaces: ["jest", "vitest"].includes(pin.framework),
-        announcement: pattern.test(file) ? announcementOf(file) : undefined,
-        environment: pin.environment,
-      }),
-    );
+    const isOutside = toFrameworks.startsWith(".") && !toFrameworks.startsWith(".own");
+    const options = { toFrameworks: isOutside ? toFrameworks : `./${toFrameworks}` };
+    const isJestLike = ["jest", "vitest"].includes(pin.framework);
+    const rewritten = isFixture(file)
+      ? rewriteTest(text, options)
+      : rewriteTest(pin.compilerOptions ? transpiled(text, file, pin.compilerOptions) : text, {
+          ...options,
+          givesPlaces: isJestLike,
+          environment: pin.environment,
+        });
+    if (rewritten !== text) writeFileSync(path, rewritten);
   }
   for (const file of testFiles) await addMockedModules(root, file);
   const privateFiles = join(frameworks, "files.json");

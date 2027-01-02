@@ -8,6 +8,9 @@ import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM_NODE } from "../upstream-suit
 /** Stands between the file and the name of a test in the name that the program reports. */
 export const FILE_END = "\t";
 
+/** The test that a file has in place of its own where it cannot be loaded. */
+export const NOT_LOADED = "the file could not be loaded";
+
 const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
@@ -31,6 +34,18 @@ export function beginFile(name: string): void {
   allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
 }
 export const fileName = (): string => currentFile;
+/** Runs a file, which registers its tests. What it throws costs only its own, as in a runner with a process for each. */
+export async function loadFile(name: string, load: any): Promise<any> {
+  beginFile(name);
+  try {
+    return await load();
+  } catch (error) {
+    atEnd = [];
+    register(${JSON.stringify(NOT_LOADED)}, () => {
+      throw error;
+    });
+  }
+}
 /** Answers the name that the test has within its file. */
 export function register(name: string, body: any): string {
   const fullName = currentGroups.concat(String(name)).join(" > ");
