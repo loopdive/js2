@@ -4,13 +4,8 @@
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { jsonStringBody } from "./json-parse-string.js";
-import type { StructTypeDef } from "../../../wasm/model/module-records.js";
-
-import { ifEmpty } from "./emit-idioms.js";
-import { JSON_PARSE_ERRORS } from "./json-parse-errors.js";
-
-/** The first fields of the cursor; a pack may add its own behind them. */
-export const JSON_CURSOR_FIELD = Object.freeze({ data: 0, position: 1, end: 2 } as const);
+import { ifEmpty, increment } from "./emit-idioms.js";
+import { JSON_CURSOR_FIELD } from "./json-parse-cursor.js";
 
 /** The correctly rounded conversions of `decimal-fast-binary64.ts`. */
 interface DecimalConversions {
@@ -20,44 +15,31 @@ interface DecimalConversions {
   readonly fromSpan: number;
 }
 
-/** Only instruction operands mention this private cursor. The recursive functions share it through anyref. */
-export function createJsonParseCursorType(strDataTypeIdx: number): StructTypeDef {
-  return {
-    kind: "struct",
-    name: "$JsonP",
-    fields: [
-      { name: "$data", type: { kind: "ref", typeIdx: strDataTypeIdx }, mutable: false },
-      { name: "$pos", type: { kind: "i32" }, mutable: true },
-      { name: "$end", type: { kind: "i32" }, mutable: false },
-    ],
-  };
-}
 export interface JsonParseBindings {
   readonly jsonPTypeIdx: number;
   readonly strDataTypeIdx: number;
   readonly strTypeIdx: number;
   readonly anyStrTypeIdx: number;
   readonly boxBoolTypeIdx: number;
-  readonly boxNumTypeIdx: number;
+  /** Takes whether to keep records. */
   readonly createObject: number;
   readonly defineOwnProperty: number;
+  /** Takes whether to keep records. */
   readonly createArray: number;
+  /** Takes the array, the value and its index. */
   readonly appendElement: number;
-  /** A callback taking the new own index after (array, value). */
-  readonly indexedAppend?: boolean;
-  readonly checkSimpleEscapes?: boolean;
-  /** A capturing cursor wraps containers at allocation and primitives after their complete source span is known. */
-  readonly finishRecord?: number;
-  /** Without it a number is scaled by repeated multiplication, which may round more than once. */
-  readonly decimal?: DecimalConversions;
+  /** Wraps a value with its source span, where the cursor keeps records. */
+  readonly finishRecord: number;
+  readonly decimal: DecimalConversions;
   /** The canonical box of a number, which may not be a record. */
-  readonly boxNumber?: number;
+  readonly boxNumber: number;
   readonly flattenIdx: number;
   readonly valueFuncIdx: number;
   readonly strParseFuncIdx: number;
-  /** Reads a property name where the pack has a function for it. */
-  readonly nameFuncIdx?: number;
-  readonly throwSyntaxError: (message: string) => NeutralInstr[];
+  /** Reads a property name. */
+  readonly nameFuncIdx: number;
+  /** Throws the SyntaxError about the text of the cursor on the stack. */
+  readonly refuse: readonly NeutralInstr[];
 }
 interface Definition {
   locals: LocalDef[];
@@ -77,7 +59,7 @@ const V_OBJ = 6; // externref (object/array under construction)
 const V_KEY = 7; // ref $NativeString (object key)
 const V_VAL = 8; // anyref (recursive child)
 const V_NUM = 9; // f64
-const V_MANT = 10; // f64, i64 with the exact conversions
+const V_MANT = 10; // i64
 const V_SIGN = 11; // f64
 const V_EXP = 12; // i32
 const V_EXPSIGN = 13; // i32
@@ -85,8 +67,11 @@ const V_EXPMAG = 14; // i32
 const V_INDEX = 15,
   V_START = 16;
 
+const ADVANCE = increment(V_POS);
+
 function valueCursor(b: JsonParseBindings) {
-  const { jsonPTypeIdx, strDataTypeIdx, boxBoolTypeIdx, boxNumTypeIdx, throwSyntaxError } = b;
+  const { jsonPTypeIdx, strDataTypeIdx, boxBoolTypeIdx } = b;
+  const refuse: NeutralInstr[] = [{ op: "local.get", index: V_P }, ...b.refuse];
   // p (anyref) → ref $JsonP in V_PS, done once at entry.
   const castP: NeutralInstr[] = [
     { op: "local.get", index: V_P },
@@ -108,6 +93,18 @@ function valueCursor(b: JsonParseBindings) {
     { op: "local.get", index: V_POS },
     { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: V_C },
+  ];
+  /** Reads the code unit at the position; refuses the end of the text. */
+  const nextUnit: NeutralInstr[] = [
+    { op: "local.get", index: V_POS },
+    { op: "local.get", index: V_END },
+    { op: "i32.ge_s" },
+    ifEmpty(refuse),
+    ...loadC,
+  ];
+  const capture: NeutralInstr[] = [
+    { op: "local.get", index: V_PS },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.capture },
   ];
   const cEqV = (code: number): NeutralInstr[] => [
     { op: "local.get", index: V_C },
@@ -138,10 +135,7 @@ function valueCursor(b: JsonParseBindings) {
             { op: "i32.or" },
             { op: "i32.eqz" },
             { op: "br_if", depth: 1 },
-            { op: "local.get", index: V_POS },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: V_POS },
+            ...ADVANCE,
             { op: "br", depth: 0 },
           ],
         },
@@ -149,42 +143,20 @@ function valueCursor(b: JsonParseBindings) {
     },
   ];
 
-  // Expect data[pos]==code then advance; mismatch/EOF → SyntaxError(msg).
-  const expectChar = (code: number, msg: string): NeutralInstr[] => [
-    { op: "local.get", index: V_POS },
-    { op: "local.get", index: V_END },
-    { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(msg) },
-    ...loadC,
+  // Expect data[pos]==code then advance; mismatch/EOF → SyntaxError.
+  const expectChar = (code: number): NeutralInstr[] => [
+    ...nextUnit,
     ...cEqV(code),
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(msg) },
-    { op: "local.get", index: V_POS },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: V_POS },
+    ifEmpty(refuse),
+    ...ADVANCE,
   ];
 
   // Match a literal keyword (true/false/null) at pos; advance, else SyntaxError.
   const matchKeyword = (word: string): NeutralInstr[] => {
     const out: NeutralInstr[] = [];
     for (let k = 0; k < word.length; k++) {
-      out.push(
-        { op: "local.get", index: V_POS },
-        { op: "local.get", index: V_END },
-        { op: "i32.ge_s" },
-        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
-        { op: "local.get", index: V_DATA },
-        { op: "local.get", index: V_POS },
-        { op: "sequence.get_unsigned", type: strDataTypeIdx },
-        { op: "i32.const", value: word.charCodeAt(k) },
-        { op: "i32.ne" },
-        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
-        { op: "local.get", index: V_POS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: V_POS },
-      );
+      out.push(...nextUnit, ...cEqV(word.charCodeAt(k)), { op: "i32.eqz" }, ifEmpty(refuse), ...ADVANCE);
     }
     return out;
   };
@@ -194,54 +166,29 @@ function valueCursor(b: JsonParseBindings) {
   // `null` becomes a null eqref (reads back as `null`, distinct from a missing
   // property which reads `undefined`).
   const boxNullAny: NeutralInstr[] = [{ op: "object.null", type: COMPARABLE_OBJECT }];
-  // JSON booleans box as a `$__box_number_struct` holding 1.0/0.0 — the SAME
-  // representation `o.t = true` produces in a standalone object (TS `true` is an
-  // i32 and the i32→externref store path boxes it as a number, #2166 PR-A note).
-  // Matching it keeps member reads/round-trips consistent (`o.t ? …` works); a
-  // distinct boolean identity (`o.t === true`) is the broader standalone
-  // boolean-boxing gap (overlaps #1917), out of PR-C scope.
-  // (#6775 S4) …unless the module HAS the `$__box_boolean_struct`: then a JSON
-  // boolean is a real boolean (`JSON.parse('false') === false`, `typeof` is
-  // "boolean") — the number box answered `typeof` "number".
-  const boxBoolAny = (v: number): NeutralInstr[] =>
-    boxBoolTypeIdx >= 0
-      ? [
-          { op: "i32.const", value: v },
-          { op: "record.new", type: boxBoolTypeIdx },
-        ]
-      : [
-          { op: "f64.const", value: v },
-          { op: "record.new", type: boxNumTypeIdx },
-        ];
+  const boxBoolAny = (v: number): NeutralInstr[] => [
+    { op: "i32.const", value: v },
+    { op: "record.new", type: boxBoolTypeIdx },
+  ];
   const boxF64AnyFromLocal = (local: number): NeutralInstr[] => [
     { op: "local.get", index: local },
-    ...(b.boxNumber === undefined
-      ? [{ op: "record.new" as const, type: boxNumTypeIdx }]
-      : [{ op: "call" as const, funcIdx: b.boxNumber }, { op: "value.to_object" as const }]),
+    { op: "call", funcIdx: b.boxNumber },
+    { op: "value.to_object" },
   ];
 
   // (#2721) JSON number-grammar guards (§25.5.1 / JSON.org `number`). Host
   // `JSON.parse` rejects a leading zero followed by another digit ("01") and a
   // decimal point with no following digit ("1."); the hand-written parser below
   // was too permissive and silently accepted both. These reusable NeutralInstr[]
-  // blocks throw a standalone `SyntaxError` (via `throwSyntaxError`) to match.
+  // blocks throw a standalone `SyntaxError` to match.
   //
-  // integerStartGuard: cursor is at the first integer digit (after the optional
-  // '-'). The JSON grammar requires `int = "0" / (digit1-9 *DIGIT)`, so:
-  //   (1) EOF here is invalid (a lone "-") → SyntaxError. This ALSO keeps the
-  //       guard bounds-safe — `loadC` below reads `data[V_POS]`, which would
-  //       trap out-of-bounds for a lone "-" where V_POS has reached V_END.
-  //   (2) a non-digit here is invalid → SyntaxError.
-  //   (3) a leading '0' (48) followed by another digit ("01") is invalid.
-  // Leaves V_C clobbered (the integer loop re-loads it); touches no other state.
-  const integerStartGuard: NeutralInstr[] = [
-    // (1) EOF → SyntaxError (also makes the loadC below in-bounds).
-    { op: "local.get", index: V_POS },
-    { op: "local.get", index: V_END },
-    { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
-    // (2) first integer char must be a digit.
-    ...loadC, // V_C = data[V_POS]
+  // digitRequiredGuard: at least one DIGIT is required at the cursor, else
+  // SyntaxError. Used after the '.' (`frac = "." 1*DIGIT` — rejects "1.",
+  // "1.e5") and after the exponent 'e'/'E' + optional sign (`exp = e [sign]
+  // 1*DIGIT` — rejects "1e", "1e+"). EOF here is also invalid. Leaves V_C
+  // clobbered (the following digit loop re-loads it).
+  const digitRequiredGuard: NeutralInstr[] = [
+    ...nextUnit, // V_C = data[V_POS]
     { op: "local.get", index: V_C },
     { op: "i32.const", value: 48 },
     { op: "i32.lt_s" },
@@ -249,9 +196,15 @@ function valueCursor(b: JsonParseBindings) {
     { op: "i32.const", value: 57 },
     { op: "i32.gt_s" },
     { op: "i32.or" }, // not a digit
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
-    // (3) leading zero followed by another digit → SyntaxError. V_C still holds
-    //     data[V_POS] from the loadC above.
+    ifEmpty(refuse),
+  ];
+
+  // integerStartGuard: cursor is at the first integer digit (after the optional
+  // '-'). The JSON grammar requires `int = "0" / (digit1-9 *DIGIT)`, so a leading
+  // '0' (48) followed by another digit ("01") is invalid.
+  // Leaves V_C clobbered (the integer loop re-loads it); touches no other state.
+  const integerStartGuard: NeutralInstr[] = [
+    ...digitRequiredGuard,
     { op: "local.get", index: V_C },
     { op: "i32.const", value: 48 },
     { op: "i32.eq" }, // data[V_POS] == '0'
@@ -278,34 +231,16 @@ function valueCursor(b: JsonParseBindings) {
         { op: "i32.const", value: 57 },
         { op: "i32.le_s" },
         { op: "i32.and" }, // next char is a digit
-        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.number) },
+        ifEmpty(refuse),
       ],
     },
   ];
 
-  // digitRequiredGuard: at least one DIGIT is required at the cursor, else
-  // SyntaxError. Used after the '.' (`frac = "." 1*DIGIT` — rejects "1.",
-  // "1.e5") and after the exponent 'e'/'E' + optional sign (`exp = e [sign]
-  // 1*DIGIT` — rejects "1e", "1e+"). EOF here is also invalid. Leaves V_C
-  // clobbered (the following digit loop re-loads it).
-  const digitRequiredGuard: NeutralInstr[] = [
-    { op: "local.get", index: V_POS },
-    { op: "local.get", index: V_END },
-    { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
-    ...loadC, // V_C = data[V_POS]
-    { op: "local.get", index: V_C },
-    { op: "i32.const", value: 48 },
-    { op: "i32.lt_s" },
-    { op: "local.get", index: V_C },
-    { op: "i32.const", value: 57 },
-    { op: "i32.gt_s" },
-    { op: "i32.or" }, // not a digit
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
-  ];
-
   // number parser (cursor at '-'/digit) → f64 in V_NUM; advances V_POS.
   return {
+    refuse,
+    nextUnit,
+    capture,
     castP,
     loadPos,
     storePos,
@@ -341,10 +276,7 @@ function numberExponent(b: JsonParseBindings, cursor: ReturnType<typeof valueCur
           op: "if",
           blockType: { kind: "empty" },
           then: [
-            { op: "local.get", index: V_POS },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: V_POS },
+            ...ADVANCE,
             { op: "i32.const", value: 1 },
             { op: "local.set", index: V_EXPSIGN },
             { op: "local.get", index: V_POS },
@@ -359,25 +291,13 @@ function numberExponent(b: JsonParseBindings, cursor: ReturnType<typeof valueCur
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: [
-                    { op: "i32.const", value: -1 },
-                    { op: "local.set", index: V_EXPSIGN },
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
-                  ],
+                  then: [{ op: "i32.const", value: -1 }, { op: "local.set", index: V_EXPSIGN }, ...ADVANCE],
                   else: [
                     ...cEqV(43),
                     {
                       op: "if",
                       blockType: { kind: "empty" },
-                      then: [
-                        { op: "local.get", index: V_POS },
-                        { op: "i32.const", value: 1 },
-                        { op: "i32.add" },
-                        { op: "local.set", index: V_POS },
-                      ],
+                      then: ADVANCE,
                     },
                   ],
                 },
@@ -416,10 +336,7 @@ function numberExponent(b: JsonParseBindings, cursor: ReturnType<typeof valueCur
                     { op: "i32.sub" },
                     { op: "i32.add" },
                     { op: "local.set", index: V_EXPMAG },
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
+                    ...ADVANCE,
                     { op: "br", depth: 0 },
                   ],
                 },
@@ -435,79 +352,6 @@ function numberExponent(b: JsonParseBindings, cursor: ReturnType<typeof valueCur
         },
       ],
     },
-  ];
-}
-
-function scaleLegacyNumber(): NeutralInstr[] {
-  return [
-    // result = sign*mant*10^exp → V_NUM (reuse V_NUM as running pow)
-    { op: "f64.const", value: 1 },
-    { op: "local.set", index: V_NUM },
-    { op: "local.get", index: V_EXP },
-    { op: "i32.const", value: 0 },
-    { op: "i32.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        {
-          op: "block",
-          blockType: { kind: "empty" },
-          body: [
-            {
-              op: "loop",
-              blockType: { kind: "empty" },
-              body: [
-                { op: "local.get", index: V_EXP },
-                { op: "i32.eqz" },
-                { op: "br_if", depth: 1 },
-                { op: "local.get", index: V_NUM },
-                { op: "f64.const", value: 10 },
-                { op: "f64.mul" },
-                { op: "local.set", index: V_NUM },
-                { op: "local.get", index: V_EXP },
-                { op: "i32.const", value: 1 },
-                { op: "i32.sub" },
-                { op: "local.set", index: V_EXP },
-                { op: "br", depth: 0 },
-              ],
-            },
-          ],
-        },
-      ],
-      else: [
-        {
-          op: "block",
-          blockType: { kind: "empty" },
-          body: [
-            {
-              op: "loop",
-              blockType: { kind: "empty" },
-              body: [
-                { op: "local.get", index: V_EXP },
-                { op: "i32.eqz" },
-                { op: "br_if", depth: 1 },
-                { op: "local.get", index: V_NUM },
-                { op: "f64.const", value: 10 },
-                { op: "f64.div" },
-                { op: "local.set", index: V_NUM },
-                { op: "local.get", index: V_EXP },
-                { op: "i32.const", value: 1 },
-                { op: "i32.add" },
-                { op: "local.set", index: V_EXP },
-                { op: "br", depth: 0 },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-    { op: "local.get", index: V_SIGN },
-    { op: "local.get", index: V_MANT },
-    { op: "f64.mul" },
-    { op: "local.get", index: V_NUM },
-    { op: "f64.mul" },
-    { op: "local.set", index: V_NUM },
   ];
 }
 
@@ -553,46 +397,27 @@ function scaleRoundedNumber({ fast, fromSpan }: DecimalConversions): NeutralInst
   ];
 }
 
-/** The digits' value: an integer for the exact conversions, a double for {@link scaleLegacyNumber}. */
-function mantissa(b: JsonParseBindings): { zero: NeutralInstr; appendDigit: NeutralInstr[] } {
-  const digit: NeutralInstr[] = [{ op: "local.get", index: V_C }, { op: "i32.const", value: 48 }, { op: "i32.sub" }];
-  const append = (times: NeutralInstr[], plus: NeutralInstr[]): NeutralInstr[] => [
-    { op: "local.get", index: V_MANT },
-    ...times,
-    ...digit,
-    ...plus,
-    { op: "local.set", index: V_MANT },
-  ];
-  return b.decimal
-    ? {
-        zero: { op: "i64.const", value: 0n },
-        appendDigit: append(
-          [{ op: "i64.const", value: 10n }, { op: "i64.mul" }],
-          [{ op: "i64.extend_i32_u" }, { op: "i64.add" }],
-        ),
-      }
-    : {
-        zero: { op: "f64.const", value: 0 },
-        appendDigit: append(
-          [{ op: "f64.const", value: 10 }, { op: "f64.mul" }],
-          [{ op: "f64.convert_i32_s" }, { op: "f64.add" }],
-        ),
-      };
-}
+/** Appends the digit to the 64-bit integer of the digits. */
+const APPEND_DIGIT: NeutralInstr[] = [
+  { op: "local.get", index: V_MANT },
+  { op: "i64.const", value: 10n },
+  { op: "i64.mul" },
+  { op: "local.get", index: V_C },
+  { op: "i32.const", value: 48 },
+  { op: "i32.sub" },
+  { op: "i64.extend_i32_u" },
+  { op: "i64.add" },
+  { op: "local.set", index: V_MANT },
+];
 
 function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): NeutralInstr[] {
   const { loadC, cEqV, integerStartGuard, digitRequiredGuard } = cursor;
-  const { zero, appendDigit } = mantissa(b);
   return [
-    ...(b.decimal === undefined
-      ? []
-      : [
-          { op: "local.get" as const, index: V_POS },
-          { op: "local.set" as const, index: V_START },
-        ]),
+    { op: "local.get", index: V_POS },
+    { op: "local.set", index: V_START },
     { op: "f64.const", value: 1 },
     { op: "local.set", index: V_SIGN },
-    zero,
+    { op: "i64.const", value: 0n },
     { op: "local.set", index: V_MANT },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: V_EXP },
@@ -601,14 +426,7 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [
-        { op: "f64.const", value: -1 },
-        { op: "local.set", index: V_SIGN },
-        { op: "local.get", index: V_POS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: V_POS },
-      ],
+      then: [{ op: "f64.const", value: -1 }, { op: "local.set", index: V_SIGN }, ...ADVANCE],
     },
     // (#2721) Require an integer digit (reject lone "-"); reject a leading zero
     // followed by another digit ("01").
@@ -634,11 +452,8 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
             { op: "i32.const", value: 57 },
             { op: "i32.gt_s" },
             { op: "br_if", depth: 1 },
-            ...appendDigit,
-            { op: "local.get", index: V_POS },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: V_POS },
+            ...APPEND_DIGIT,
+            ...ADVANCE,
             { op: "br", depth: 0 },
           ],
         },
@@ -658,10 +473,7 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
           op: "if",
           blockType: { kind: "empty" },
           then: [
-            { op: "local.get", index: V_POS },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: V_POS },
+            ...ADVANCE,
             // (#2721) Require ≥1 digit after the decimal point ("1." is invalid).
             ...digitRequiredGuard,
             {
@@ -685,15 +497,12 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                     { op: "i32.const", value: 57 },
                     { op: "i32.gt_s" },
                     { op: "br_if", depth: 1 },
-                    ...appendDigit,
+                    ...APPEND_DIGIT,
                     { op: "local.get", index: V_EXP },
                     { op: "i32.const", value: 1 },
                     { op: "i32.sub" },
                     { op: "local.set", index: V_EXP },
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
+                    ...ADVANCE,
                     { op: "br", depth: 0 },
                   ],
                 },
@@ -704,45 +513,27 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
       ],
     },
     ...numberExponent(b, cursor),
-    ...(b.decimal ? scaleRoundedNumber(b.decimal) : scaleLegacyNumber()),
+    ...scaleRoundedNumber(b.decimal),
   ];
 }
 
 function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): NeutralInstr[] {
-  const { createObject, defineOwnProperty, valueFuncIdx, strParseFuncIdx, nameFuncIdx, throwSyntaxError } = b;
-  const { loadPos, storePos, loadC, cEqV, skipWsV, expectChar } = cursor;
+  const { createObject, defineOwnProperty, valueFuncIdx, nameFuncIdx } = b;
+  const { refuse, nextUnit, capture, loadPos, storePos, cEqV, skipWsV, expectChar } = cursor;
   return [
-    { op: "local.get", index: V_POS },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: V_POS },
+    ...ADVANCE,
     ...storePos,
-    ...(b.finishRecord === undefined
-      ? []
-      : [
-          { op: "local.get" as const, index: V_PS },
-          { op: "record.get" as const, type: b.jsonPTypeIdx, field: 3 },
-        ]),
+    ...capture,
     { op: "call", funcIdx: createObject },
     { op: "local.set", index: V_OBJ },
     ...skipWsV,
     ...storePos,
-    { op: "local.get", index: V_POS },
-    { op: "local.get", index: V_END },
-    { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
-    ...loadC,
+    ...nextUnit,
     ...cEqV(125), // '}'
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: V_POS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: V_POS },
-        ...storePos,
-      ],
+      then: [...ADVANCE, ...storePos],
       else: [
         {
           op: "block",
@@ -756,12 +547,12 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                 ...storePos,
                 // key = __json_parse_str(p)
                 { op: "local.get", index: V_P },
-                { op: "call", funcIdx: nameFuncIdx ?? strParseFuncIdx },
+                { op: "call", funcIdx: nameFuncIdx },
                 { op: "local.set", index: V_KEY },
                 ...loadPos,
                 ...skipWsV,
                 ...storePos,
-                ...expectChar(58, JSON_PARSE_ERRORS.colon),
+                ...expectChar(58),
                 ...storePos,
                 // val = __json_parse_value(p)
                 { op: "local.get", index: V_P },
@@ -777,24 +568,13 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                 { op: "call", funcIdx: defineOwnProperty },
                 ...skipWsV,
                 ...storePos,
-                { op: "local.get", index: V_POS },
-                { op: "local.get", index: V_END },
-                { op: "i32.ge_s" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: throwSyntaxError(JSON_PARSE_ERRORS.end),
-                },
-                ...loadC,
+                ...nextUnit,
                 ...cEqV(44), // ','
                 {
                   op: "if",
                   blockType: { kind: "empty" },
                   then: [
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
+                    ...ADVANCE,
                     ...storePos,
                     { op: "br", depth: 1 }, // continue member loop
                   ],
@@ -804,15 +584,12 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                   op: "if",
                   blockType: { kind: "empty" },
                   then: [
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
+                    ...ADVANCE,
                     ...storePos,
                     { op: "br", depth: 2 }, // break member loop
                   ],
                 },
-                ...throwSyntaxError(JSON_PARSE_ERRORS.objectSeparator),
+                ...refuse,
               ],
             },
           ],
@@ -825,44 +602,22 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
 }
 
 function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): NeutralInstr[] {
-  const { createArray, appendElement, valueFuncIdx, throwSyntaxError } = b;
-  const { loadPos, storePos, loadC, cEqV, skipWsV } = cursor;
+  const { createArray, appendElement, valueFuncIdx } = b;
+  const { refuse, nextUnit, capture, loadPos, storePos, cEqV, skipWsV } = cursor;
   return [
-    { op: "local.get", index: V_POS },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: V_POS },
+    ...ADVANCE,
     ...storePos,
-    ...(b.finishRecord === undefined
-      ? []
-      : [
-          { op: "local.get" as const, index: V_PS },
-          { op: "record.get" as const, type: b.jsonPTypeIdx, field: 3 },
-        ]),
+    ...capture,
     { op: "call", funcIdx: createArray },
     { op: "local.set", index: V_OBJ },
     ...skipWsV,
     ...storePos,
-    { op: "local.get", index: V_POS },
-    { op: "local.get", index: V_END },
-    { op: "i32.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: throwSyntaxError(JSON_PARSE_ERRORS.end),
-    },
-    ...loadC,
+    ...nextUnit,
     ...cEqV(93), // ']'
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: V_POS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: V_POS },
-        ...storePos,
-      ],
+      then: [...ADVANCE, ...storePos],
       else: [
         {
           op: "block",
@@ -880,36 +635,18 @@ function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
                 { op: "local.get", index: V_OBJ },
                 { op: "local.get", index: V_VAL },
                 { op: "value.from_object" },
-                ...(b.indexedAppend ? [{ op: "local.get" as const, index: V_INDEX }] : []),
+                { op: "local.get", index: V_INDEX },
                 { op: "call", funcIdx: appendElement },
-                ...(b.indexedAppend
-                  ? [
-                      { op: "local.get" as const, index: V_INDEX },
-                      { op: "i32.const" as const, value: 1 },
-                      { op: "i32.add" as const },
-                      { op: "local.set" as const, index: V_INDEX },
-                    ]
-                  : []),
+                ...increment(V_INDEX),
                 ...skipWsV,
                 ...storePos,
-                { op: "local.get", index: V_POS },
-                { op: "local.get", index: V_END },
-                { op: "i32.ge_s" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: throwSyntaxError(JSON_PARSE_ERRORS.end),
-                },
-                ...loadC,
+                ...nextUnit,
                 ...cEqV(44), // ','
                 {
                   op: "if",
                   blockType: { kind: "empty" },
                   then: [
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
+                    ...ADVANCE,
                     ...storePos,
                     { op: "br", depth: 1 }, // continue element loop
                   ],
@@ -919,15 +656,12 @@ function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
                   op: "if",
                   blockType: { kind: "empty" },
                   then: [
-                    { op: "local.get", index: V_POS },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: V_POS },
+                    ...ADVANCE,
                     ...storePos,
                     { op: "br", depth: 2 }, // break element loop
                   ],
                 },
-                ...throwSyntaxError(JSON_PARSE_ERRORS.arraySeparator),
+                ...refuse,
               ],
             },
           ],
@@ -940,9 +674,20 @@ function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
 }
 
 function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): NeutralInstr[] {
-  const { jsonPTypeIdx, strParseFuncIdx, throwSyntaxError } = b;
-  const { castP, loadPos, storePos, loadC, cEqV, skipWsV, matchKeyword, boxNullAny, boxBoolAny, boxF64AnyFromLocal } =
-    cursor;
+  const { jsonPTypeIdx, strParseFuncIdx } = b;
+  const {
+    refuse,
+    nextUnit,
+    castP,
+    loadPos,
+    storePos,
+    cEqV,
+    skipWsV,
+    matchKeyword,
+    boxNullAny,
+    boxBoolAny,
+    boxF64AnyFromLocal,
+  } = cursor;
   const parseNumberV = parseNumber(b, cursor);
   const valueBody: NeutralInstr[] = [
     ...castP,
@@ -954,18 +699,10 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
     { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.end },
     { op: "local.set", index: V_END },
     ...skipWsV,
-    { op: "local.get", index: V_POS },
-    { op: "local.get", index: V_END },
-    { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
-    ...loadC,
+    ...nextUnit,
     ...storePos,
-    ...(b.finishRecord === undefined
-      ? []
-      : [
-          { op: "local.get" as const, index: V_POS },
-          { op: "local.set" as const, index: V_START },
-        ]),
+    { op: "local.get", index: V_POS },
+    { op: "local.set", index: V_START },
     // '{' → object
     ...cEqV(123),
     {
@@ -1025,7 +762,7 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
                               op: "if",
                               blockType: { kind: "val", type: anyref },
                               then: [...parseNumberV, ...storePos, ...boxF64AnyFromLocal(V_NUM)],
-                              else: throwSyntaxError(JSON_PARSE_ERRORS.token),
+                              else: refuse,
                             },
                           ],
                         },
@@ -1041,32 +778,30 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
     },
   ];
 
-  if (b.finishRecord !== undefined)
-    valueBody.push(
-      { op: "local.set", index: V_VAL },
-      { op: "local.get", index: V_PS },
-      { op: "record.get", type: b.jsonPTypeIdx, field: 3 },
-      {
-        op: "if",
-        blockType: { kind: "val", type: anyref },
-        then: [
-          { op: "local.get", index: V_VAL },
-          { op: "local.get", index: V_DATA },
-          { op: "local.get", index: V_START },
-          { op: "local.get", index: V_PS },
-          { op: "record.get", type: b.jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
-          { op: "call", funcIdx: b.finishRecord },
-        ],
-        else: [{ op: "local.get", index: V_VAL }],
-      },
-    );
-  return valueBody;
+  return [
+    ...valueBody,
+    { op: "local.set", index: V_VAL },
+    ...cursor.capture,
+    {
+      op: "if",
+      blockType: { kind: "val", type: anyref },
+      then: [
+        { op: "local.get", index: V_VAL },
+        { op: "local.get", index: V_DATA },
+        { op: "local.get", index: V_START },
+        { op: "local.get", index: V_PS },
+        { op: "record.get", type: b.jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
+        { op: "call", funcIdx: b.finishRecord },
+      ],
+      else: [{ op: "local.get", index: V_VAL }],
+    },
+  ];
 }
 
 function parseText(b: JsonParseBindings): NeutralInstr[] {
-  const { jsonPTypeIdx, strDataTypeIdx, strTypeIdx, anyStrTypeIdx, flattenIdx, valueFuncIdx, throwSyntaxError } = b;
+  const { jsonPTypeIdx, strDataTypeIdx, strTypeIdx, anyStrTypeIdx, flattenIdx, valueFuncIdx } = b;
   const T_S = 0,
-    T_FLAT = b.finishRecord === undefined ? 1 : 2,
+    T_FLAT = 2,
     T_P = T_FLAT + 1,
     T_RESULT = T_FLAT + 2,
     T_POS = T_FLAT + 3,
@@ -1090,7 +825,9 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
     { op: "local.get", index: T_FLAT },
     { op: "record.get", type: strTypeIdx, field: 0 }, // len
     { op: "i32.add" },
-    ...(b.finishRecord === undefined ? [] : [{ op: "local.get" as const, index: 1 }]),
+    { op: "local.get", index: T_FLAT },
+    { op: "record.get", type: strTypeIdx, field: 1 }, // off
+    { op: "local.get", index: 1 },
     { op: "record.new", type: jsonPTypeIdx },
     { op: "local.set", index: T_P },
     // result = __json_parse_value(p)  — pass as anyref
@@ -1140,10 +877,7 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
             { op: "i32.or" },
             { op: "i32.eqz" },
             { op: "br_if", depth: 1 },
-            { op: "local.get", index: T_POS },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: T_POS },
+            ...increment(T_POS),
             { op: "br", depth: 0 },
           ],
         },
@@ -1152,11 +886,7 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
     { op: "local.get", index: T_POS },
     { op: "local.get", index: T_END },
     { op: "i32.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: throwSyntaxError(JSON_PARSE_ERRORS.trailing),
-    },
+    ifEmpty([{ op: "local.get", index: T_P }, ...b.refuse]),
     { op: "local.get", index: T_RESULT },
   ];
   return textBody;
@@ -1185,12 +915,13 @@ export function buildJsonParseBodies(b: JsonParseBindings): {
         strRefNative, // V_KEY
         anyref, // V_VAL
         f64, // V_NUM
-        b.decimal ? { kind: "i64" } : f64, // V_MANT
+        { kind: "i64" }, // V_MANT
         f64, // V_SIGN
         i32, // V_EXP
         i32, // V_EXPSIGN
         i32, // V_EXPMAG
-        ...(b.indexedAppend || b.decimal !== undefined ? [i32, i32] : []),
+        i32, // V_INDEX
+        i32, // V_START
       ]),
     },
     string: {
