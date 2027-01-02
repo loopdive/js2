@@ -5,6 +5,7 @@
 // `details()` and `tests` are nodes: what an open program shows first, and what stands in the column with its tests. A lane
 // can have `tests` of its own instead.
 import { BAR_STYLE, element, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
+import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 import { SETUP_STYLE } from "./benchmark-setup.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
 
@@ -102,7 +103,7 @@ function testsCells(program, lane) {
 
 function laneCells(lane, columns, range) {
   if (lane.warm !== null || !lane.problem) return columns.map((name) => COLUMNS[name].cell(lane, range));
-  const problem = element("td", "problem", lane.problem);
+  const problem = element("td", "problem", problemNote(lane));
   problem.colSpan = columns.length;
   return [problem];
 }
@@ -134,7 +135,7 @@ export function tableStyles() {
   const layout = element("link");
   layout.rel = "stylesheet";
   layout.href = new URL("./benchmark-table.css", import.meta.url).href;
-  return [element("style", "", BAR_STYLE + SETUP_STYLE), layout];
+  return [element("style", "", BAR_STYLE + SETUP_STYLE + PROBLEM_STYLE), layout];
 }
 
 /**

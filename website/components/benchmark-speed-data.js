@@ -1,9 +1,9 @@
 // The published benchmark series as one shape: rows of
-// { program, build, warm, cold, first, baselineCold, problem }.
+// { program, build, warm, cold, first, baselineCold, problem, error }.
 //
 // `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
 // not measured. `first` and `baselineCold` are the first runs of the program and of V8, both relative to V8's speed after
-// many runs. `problem` says why a row has no warm speed. `build` names the target js2 compiled for, sometimes with the place
+// many runs. `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2 compiled for, sometimes with the place
 // it runs in: "Linear memory, Node.js".
 import "./t262-view-state.js";
 
@@ -104,14 +104,15 @@ export const groupBy = (items, key) => {
   return groups;
 };
 
-const stops = (error) => error && `Does not run yet: ${error}`;
+/** Why a program has no speed. The pages keep the message closed (benchmark-problem.js). */
+const stops = (error) => error && { problem: "Does not run yet", error };
 
 const octaneRows = ({ programs }) =>
   programs.map(({ name, target = "standalone", wasmUs, jsUs, coldWasmUs, coldJsUs, error }) => ({
     program: name,
     build: labelOf(target),
     ...speedsFrom({ cold: coldWasmUs, warm: wasmUs }, { cold: coldJsUs, warm: jsUs }),
-    problem: stops(error),
+    ...stops(error),
   }));
 
 /** The rows whose input arrives after the compile. With a fixed input wasm-opt can compute part of the answer. */
@@ -136,7 +137,7 @@ function smallProgramRows(rows) {
       program: row.name.replace("/", " / "),
       build: SMALL_PROGRAM_BUILDS[row.strategy],
       ...speedsFrom(times(row), javascript.get(row.name) ?? {}),
-      problem: stops(row.error),
+      ...stops(row.error),
     }));
 }
 
@@ -148,7 +149,7 @@ function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
     return {
       ...describe(name),
       ...speedsFrom({ cold: cold?.[time], warm: warm?.[time] }, { cold: cold?.jsUs, warm: warm?.jsUs }),
-      problem: stops(warm?.error),
+      ...stops(warm?.error),
     };
   });
 }

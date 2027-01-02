@@ -18,6 +18,7 @@ import {
   SERIES,
 } from "./benchmark-speed-data.js";
 import { whenChosen } from "./benchmark-engine.js";
+import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 
 const VIEWS = {
   all: (rows) => rows,
@@ -43,6 +44,7 @@ const STYLE = `
   .message { margin: 0; color: var(--fg-faint); font-size: 14px; line-height: 1.6; }
   ${BAR_STYLE}
   ${SETUP_STYLE}
+  ${PROBLEM_STYLE}
   .track { height: 28px; }
   @media (max-width: 640px) {
     table, thead, tbody { display: block; }
@@ -58,7 +60,7 @@ const STYLE = `
 `;
 
 const speedCell = (row, range) =>
-  row.warm === null ? element("td", "problem", row.problem) : element("td", "", speedBar(row, range));
+  row.warm === null ? element("td", "problem", problemNote(row)) : element("td", "", speedBar(row, range));
 
 /** One program with a row for each of its builds. */
 function programBody([program, builds], range) {

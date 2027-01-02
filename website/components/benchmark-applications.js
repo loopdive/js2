@@ -1,3 +1,4 @@
+import { PROBLEM_STYLE, problemNote } from "./benchmark-problem.js";
 import { median } from "./benchmark-speed-data.js";
 
 const programs = {
@@ -28,10 +29,8 @@ function result(row, count, verify) {
   const cell = element("td", "");
   if (!row || !Object.hasOwn(states, row.status)) throw new Error("Missing result");
   if (row.status !== "verified") {
-    cell.append(
-      element("strong", states[row.status]),
-      element("small", row.phase || row.error || (row.status === "timeout" ? "15 min limit" : "Input " + row.input)),
-    );
+    const error = row.phase || row.error || (row.status === "timeout" ? "15 min limit" : "Input " + row.input);
+    cell.append(problemNote({ problem: states[row.status], error }));
     cell.className = "problem";
   } else if (verify) {
     cell.append(
@@ -102,7 +101,7 @@ export function renderApplications(data) {
   revision.href = "https://github.com/loopdive/js2/tree/" + data.sourceSha + "/benchmarks/applications";
   note.append(" · ", revision);
   const wrap = element("div", "");
-  wrap.append(table);
+  wrap.append(element("style", PROBLEM_STYLE), table);
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "region");
   wrap.setAttribute("aria-label", "Application results");
