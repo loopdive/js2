@@ -14,6 +14,18 @@ function missing(library, what) {
   throw new Error(`js2 does not provide ${what}`);
 }
 
+/**
+ * Stands for the module `id`, whose members the program does not name, and for each of its members. A copy of all members
+ * of a module of Node (`{ ...fs }`) reads them too: only their use fails.
+ */
+function unnamed(library, id) {
+  const absent = function () {
+    missing(library, `the module '${id}'`);
+  };
+  for (const member of library.unnamed[id]) absent[member] = absent;
+  return absent;
+}
+
 /** Runs `source`, js2's own part of Node named `owner`, which declares what that part of Node has and js2 lacks. */
 function runPart(library, owner, source, module, ...given) {
   const absent = (object, members) => {
@@ -50,7 +62,8 @@ function loadBuiltin(library, id) {
   if (known !== undefined && (known.loaded || known.loading)) return known.exports;
   const compiled = library.builtins[id];
   const standIn = library.standIns[id];
-  if (compiled === undefined && standIn === undefined) missing(library, `the module '${id}'`);
+  if (compiled === undefined && standIn === undefined)
+    return library.unnamed[id] ? unnamed(library, id) : missing(library, `the module '${id}'`);
   const module = known ?? { filename: `${id}.js`, id, exports: {}, loaded: false, loading: false };
   library.modules[id] = module;
   module.loading = true;

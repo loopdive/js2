@@ -152,6 +152,12 @@ export function memberUse(object: ts.Expression, what: string): UnsupportedUse {
 export const isEqualityTest = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText());
 
+/** The name of a function or an import that the file itself declares. */
+function ownValueName(node: ts.Node, source: ts.SourceFile): string | undefined {
+  const isImport = ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isNamespaceImport(node);
+  return isImport || (ts.isFunctionDeclaration(node) && node.parent === source) ? node.name?.text : undefined;
+}
+
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
   readonly passedSpecifiers = new Set<string>();
@@ -164,14 +170,14 @@ class WrapperNamesReader implements WrapperNames {
   readonly moduleAlias: ModuleAliasAccess = "open";
   keepsRequire = false;
   readsModuleRequire = false;
-  /** The file's own functions with these names: no use of them is one of the wrapper's. */
-  private readonly functions = new Set<string>();
+  /** The file's own functions and imports with these names: no use of them is one of the wrapper's. */
+  private readonly ownValues = new Set<string>();
   private passesModule = false;
   private readsRequireMember = false;
 
   constructor(private readonly source: ts.SourceFile) {
     this.readBindings(source);
-    for (const name of this.functions) this.replaced.add(name);
+    for (const name of this.ownValues) this.replaced.add(name);
     this.readUses(source);
     if (this.passesModule && this.readsRequireMember) {
       if (
@@ -187,8 +193,8 @@ class WrapperNamesReader implements WrapperNames {
 
   /** The file's bindings first: what a name means does not depend on the order of the text. */
   private readBindings(node: ts.Node): void {
-    if (ts.isFunctionDeclaration(node) && node.parent === this.source && node.name)
-      if (WRAPPER_NAMES.has(node.name.text)) this.functions.add(node.name.text);
+    const own = ownValueName(node, this.source);
+    if (own !== undefined && WRAPPER_NAMES.has(own)) this.ownValues.add(own);
     for (const { target } of identifierWritesOf(node))
       if (WRAPPER_NAMES.has(target.text) && !bindsBelow(target, this.source)) this.replaced.add(target.text);
     if (ts.isIdentifier(node) && WRAPPER_NAMES.has(node.text) && !bindsBelow(node, this.source))
@@ -217,7 +223,7 @@ class WrapperNamesReader implements WrapperNames {
   private readName(name: ts.Identifier): void {
     if (name.text === "process")
       this.readsProcess ||= !isNonReferenceName(name) && !isTypePosition(name) && !resolvesToSourceBinding(name);
-    if (this.functions.has(name.text)) return;
+    if (this.ownValues.has(name.text)) return;
     const { text } = name;
     const member = memberName(name.parent);
     if (isWrapperName(name, "require", this.source)) this.readRequire(name, member);

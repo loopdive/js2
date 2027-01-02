@@ -15,6 +15,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type {
+  CallableReservation,
   PhysicalModuleReservations,
   FunctionReservation,
   TagReservation,
@@ -47,7 +48,8 @@ export function fail(detail: string): never {
 export interface NativeFrameCommonDependencies {
   readonly tag: TagReservation;
   readonly bridges: ReadonlyMap<NativeFrameBridge["role"], FunctionReservation>;
-  readonly calls: ReadonlyMap<string, FunctionReservation>;
+  /** All functions of the program by their keys; a frame reads only those of its plan. */
+  readonly calls: ReadonlyMap<string, CallableReservation>;
   /** Parent checks complete program/provider/inventory acceptance, not merely layout. */
   assertAccepted(): void;
 }
@@ -85,32 +87,32 @@ export interface BoundNativeFrame<K extends IrAsyncPlan["kind"]> {
   publish(output: Record<FrameRole<K>, NeutralFunction>): void;
 }
 
-/** Captures the tag, bridge and call tokens; the returned check fails once any of them changes. */
-function retainAssociations(d: NativeFrameCommonDependencies): () => void {
-  const tag = d.tag,
-    bridges = [...d.bridges],
-    calls = [...d.calls];
+type PlannedOperations = Pick<PreparedNativeAsyncFramePlan, "bridges" | "calls" | "conversions" | "undefinedSource">;
+
+/** Captures the tag and the plan's bridges and calls; the returned check fails once any of them changes. */
+function retainAssociations({ bridges, calls }: PlannedOperations, d: NativeFrameCommonDependencies): () => void {
+  const associations = () => [
+    d.tag,
+    ...bridges.map(({ role }) => d.bridges.get(role)),
+    ...calls.map(({ referenceKey }) => d.calls.get(referenceKey)),
+  ];
+  const retained = associations();
   return () => {
-    if (
-      tag !== d.tag ||
-      bridges.length !== d.bridges.size ||
-      bridges.some(([key, token]) => d.bridges.get(key) !== token) ||
-      calls.length !== d.calls.size ||
-      calls.some(([key, token]) => d.calls.get(key) !== token)
-    )
-      fail("changed dependency association");
+    if (associations().some((token, index) => token !== retained[index])) fail("changed dependency association");
   };
+}
+
+/** The program's function that the plan calls by this key. */
+function plannedCall({ calls }: NativeFrameCommonDependencies, key: string): FunctionReservation {
+  const token = calls.get(key);
+  return token?.kind === "function" ? token : fail(`missing call ${key}`);
 }
 
 /**
  * Binds each planned bridge and call to its reserved function and maps the plan's operation rows onto them: the
  * calls, the conversions and the undefined source.
  */
-function bindOperations(
-  bindings: NativeFrameBindings,
-  plan: Pick<PreparedNativeAsyncFramePlan, "bridges" | "calls" | "conversions" | "undefinedSource">,
-  d: NativeFrameCommonDependencies,
-) {
+function bindOperations(bindings: NativeFrameBindings, plan: PlannedOperations, d: NativeFrameCommonDependencies) {
   const bridges = new Map<NativeFrameBridge["role"], PreparedFrameFunction>();
   for (const { role } of plan.bridges) {
     const { params, results } = BRIDGE_SIGNATURES[role];
@@ -118,12 +120,7 @@ function bindOperations(
   }
   const mapping = mapFrameOperations(
     plan,
-    (row) =>
-      bindings.function(
-        d.calls.get(row.referenceKey) ?? fail(`missing call ${row.referenceKey}`),
-        row.params,
-        row.results,
-      ),
+    (row) => bindings.function(plannedCall(d, row.referenceKey), row.params, row.results),
     ({ role }) => bridges.get(role) ?? fail(`unplanned bridge ${role}`),
   );
   return { operations: [...bridges.values(), ...mapping.callTargets.values()], ...mapping };
@@ -147,7 +144,7 @@ export function bindNativeFrame<K extends IrAsyncPlan["kind"], P extends NativeF
   const runtime = assertPreparedIrAsyncRuntimeCurrent(fn.unitId, fn.name, fn.asyncPlan, fn.asyncRuntime);
   if (runtime.kind !== "standalone-native-wasmgc") fail("missing native runtime attachment");
   d.assertAccepted();
-  const assertAssociations = retainAssociations(d);
+  const assertAssociations = retainAssociations(plan, d);
   const bindings = new NativeFrameBindings(tx);
   const frame = bindings.struct(reserved.frame);
   const expectedFields = frameKind.fields(plan);

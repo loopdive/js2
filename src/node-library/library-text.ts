@@ -7,7 +7,7 @@
 import { type CutLibrary, cutFiles, type OwnPart } from "./cut-files.js";
 import type { LazyExports, LibraryFile, LibraryFiles, Mentions } from "./library-file.js";
 import { GET_BUILTIN, PROCESS } from "./module-names.js";
-import type { ModuleUses } from "./outline.js";
+import { type ModuleUses, outlineOf } from "./outline.js";
 import { primordialsText } from "./primordials.js";
 
 /** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */
@@ -409,6 +409,23 @@ export const shippedFiles = (
 };
 
 /**
+ * By the file: the names that it exports, for those that are not `held` and that a module which the program takes whole
+ * loads later. A copy of all its members reads what the program does not mention.
+ */
+function unnamedFiles(library: LibraryFiles, taken: ModuleUses, held: ReadonlySet<string>): [string, string[]][] {
+  const whole = [...taken].flatMap(([id, members]) => (members === "all" ? [library.file(id)] : []));
+  const later = whole.flatMap((file) => [
+    ...(file?.requires.filter(({ lazy }) => lazy) ?? []),
+    ...(file?.lazyExports ?? []),
+  ]);
+  const names = new Set(later.map(({ name }) => name).filter((name) => !held.has(name)));
+  return [...names].map((name) => {
+    const file = library.file(name);
+    return [name, file ? [...outlineOf(name, file.text).exports.keys()] : []];
+  });
+}
+
+/**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program
  * asks for beyond the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`. An export such as
  * `util.parseArgs`, which loads a module of its own, is there where the program `mentions` it. `parts` names what else of
@@ -425,6 +442,7 @@ export function libraryText(
   const primordials = primordialsText(library.primordialsSource(), names);
   if (primordials.unknown.length > 0)
     throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
+  const unnamed = unnamedFiles(library, taken, new Set(files.map(({ id }) => id)));
   const [standIns, modules] = [true, false].map((standIn) => files.filter((file) => file.standIn === standIn));
   return `function (gaps, cwd) {
 const primordials = { __proto__: null };
@@ -435,6 +453,7 @@ primordials,
 cwd,
 process: ${wrap(PART_PARAMETERS, library.runtime("process")!)},
 bindings: ${table(bindings.map(({ name, text }) => [name, wrap(PART_PARAMETERS, text)]))},
+unnamed: ${table(unnamed.map(([id, names]) => [id, JSON.stringify(names)]))},
 standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
 builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text, id)]))},
 }, ${JSON.stringify(library.ids())});
