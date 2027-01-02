@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { sourceFailsCompileGates } from "../compiler.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
-import type { MultiTypedAST } from "../checker/index.js";
+import { type MultiTypedAST, withDiagnostics } from "../checker/index.js";
 import { checkerOracleOf } from "../checker/oracle.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { isStoredInto } from "../shared/binding-writes.js";
@@ -128,7 +128,7 @@ export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<str
   const diagnostics = ast.diagnostics.filter(
     ({ code, file, start, length }) => !(FORM_DIAGNOSTICS.has(code) && file && isBroughtIn(file, start! + length!)),
   );
-  return { ...ast, diagnostics };
+  return withDiagnostics(ast, { diagnostics });
 }
 
 /** The graph with the edits of each source, analyzed again; undefined where there are none. */

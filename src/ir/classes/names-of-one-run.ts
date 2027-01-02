@@ -6,6 +6,7 @@
  *
  * (#10754) So it is with the name that a class expression has for its own code, as in `var A = class B { … };`.
  */
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { classDefinitionParts, hasDecorators, isTopLevelClass } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
@@ -122,12 +123,12 @@ function plainBindings(node: Declared, body: ts.Block): readonly SharedDeclarati
 /** The names that a function inside `fn` uses, and nothing but plain declarations binds in it. */
 function sharedNames(fn: FunctionOfOneRun, known: KnownTypes): ReadonlyMap<string, readonly SharedDeclaration[]> {
   const { body } = fn;
-  const byName = new Map<string, readonly SharedDeclaration[]>();
+  const byName = new Map<string, SharedDeclaration[]>();
   const others = new Set<string>();
   const inBody = nodesOf(body, declares, api.isFunctionLike);
   for (const node of [...fn.parameters, ...inBody]) {
     const plain = api.isParameter(node) ? [] : plainBindings(node, body);
-    for (const each of plain) byName.set(each.name.text, [...(byName.get(each.name.text) ?? []), each]);
+    for (const each of plain) listUnder(byName, each.name.text, each);
     if (plain.length === 0 && node.name) nodesOf(node.name, api.isIdentifier).forEach(({ text }) => others.add(text));
   }
   const used = new Set(

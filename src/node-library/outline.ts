@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The pieces of a file that can be left out by themselves, and what each of them uses: of Node's `lib/`, or a program's. */
+import { listUnder } from "../shared/contracts/list-under.js";
 import { ts } from "../ts-api.js";
 import {
   hasFallback,
@@ -139,12 +140,8 @@ class Outliner {
     for (const node of nodes) this.scan(node, uses);
     const unit = { range, uses, within };
     this.units.push(unit);
-    for (const name of nodes.flatMap((node) => setByClasses(node))) Outliner.file(this.byName, name, unit);
+    for (const name of nodes.flatMap((node) => setByClasses(node))) listUnder(this.byName, name, unit);
     return unit;
-  }
-
-  private static file(index: Map<string, Unit[]>, key: string, unit: Unit): void {
-    index.set(key, [...(index.get(key) ?? []), unit]);
   }
 
   private declaration(statement: ts.Statement): void {
@@ -152,7 +149,7 @@ class Outliner {
       // A program's own file can have `export default function () {}`.
       const name = statement.name?.text ?? "default";
       this.ownObjects.add(name);
-      Outliner.file(this.byName, name, this.unit(statement, [statement]));
+      listUnder(this.byName, name, this.unit(statement, [statement]));
     } else if (ts.isVariableStatement(statement)) {
       const { declarations } = statement.declarationList;
       const [first] = declarations;
@@ -166,7 +163,7 @@ class Outliner {
       else {
         const unit = this.unit(statement, [statement]);
         for (const { name, initializer } of declarations) {
-          for (const bound of boundNames(name)) Outliner.file(this.byName, bound, unit);
+          for (const bound of boundNames(name)) listUnder(this.byName, bound, unit);
           const isConstant = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
           if (isConstant && initializer && isNewObject(initializer) && ts.isIdentifier(name))
             this.ownObjects.add(name.text);
@@ -192,7 +189,7 @@ class Outliner {
     for (const element of pattern.elements) {
       const unit = this.unit(this.listed(element), [element], whole);
       if (module !== undefined) unit.uses.modules.set(module, new Set([takenMember(element)!]));
-      for (const name of boundNames(element.name)) Outliner.file(this.byName, name, unit);
+      for (const name of boundNames(element.name)) listUnder(this.byName, name, unit);
     }
   }
 
@@ -213,8 +210,8 @@ class Outliner {
     const unit = this.unit(statement, [statement]);
     const code = expression && this.errorCode(expression);
     const changed = expression && this.changed(expression);
-    if (code !== undefined) Outliner.file(this.byWord, code, unit);
-    else if (changed) for (const [index, name] of changed) Outliner.file(index, name, unit);
+    if (code !== undefined) listUnder(this.byWord, code, unit);
+    else if (changed) for (const [index, name] of changed) listUnder(index, name, unit);
     else this.effects.push(unit);
   }
 
@@ -236,7 +233,7 @@ class Outliner {
     const names = callee === "defineLazyProperties" ? literalTexts(given[1]) : undefined;
     if (names === undefined) return false;
     const unit = this.unit(statement, [statement]);
-    for (const name of names) Outliner.file(this.exports, name, unit);
+    for (const name of names) listUnder(this.exports, name, unit);
     return true;
   }
 
@@ -259,7 +256,7 @@ class Outliner {
       const name = property.name as ts.Identifier | ts.StringLiteral;
       const unit = this.unit(this.listed(property), [property], whole);
       if (name.text === "__proto__") this.effects.push(unit);
-      Outliner.file(this.exports, name.text, unit);
+      listUnder(this.exports, name.text, unit);
     }
     return true;
   }
