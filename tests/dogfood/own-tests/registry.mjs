@@ -24,6 +24,8 @@ export function beginFile(name: string): void {
 }
 /** Runs the hook after the last test of the file, also where no test follows it. */
 export const afterFile = (hook: any): void => void endsOfFile.push(hook);
+/** What returns.js saw, by the name of the function. */
+export const returned = new Map<string, any>();
 export const fileName = (): string => currentFile;
 /** Answers the name that the test has within its file. */
 export function register(name: string, body: any): string {
