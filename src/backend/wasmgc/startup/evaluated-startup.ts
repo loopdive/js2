@@ -15,7 +15,7 @@ import { startedOwnDataRows } from "./own-data-rows.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
-import { stateReader, withStateReaders } from "./object-readers.js";
+import { withStateReaders } from "./object-readers.js";
 import { objectTypes, type ObjectTypes } from "./object-types.js";
 import { readStartedHeap, type StartedHeap, VALUE_BYTES } from "./started-heap.js";
 
@@ -36,19 +36,17 @@ export function evaluateStartup<M extends PackedStorage>(
   if ([...types.values()].some(({ kind, slots }) => kind === "struct" && slots.some(({ type }) => isPacked(type))))
     return module;
   // The limit is for the program, not for reading what it made.
-  const started = start.run(withStateReaders(withStepLimit(module, start), types));
+  const { readable, readerOf } = withStateReaders(withStepLimit(module, start), types);
+  const started = start.run(readable);
   if (!started) return module;
   const alreadyThere = module.globals.reduce((total, { init }) => total + init.length, 0);
   const room = alreadyThere * VALUE_BYTES + start.room(started.size);
-  const reader = stateReader(started.exports, types);
+  const reader = readerOf(started.exports);
   const goesOn = withoutFinishedSetups(module, reader.global);
   const heap = readStartedHeap(reader, types, goesOn, room);
   const rows = heap && startedOwnDataRows(goesOn, heap, room, types);
-  if (rows) {
-    const built = withObjects(goesOn, rows, types, store);
-    if (built) return built;
-  }
-  return (heap && withObjects(goesOn, heap, types, store)) ?? module;
+  const build = (from: StartedHeap | undefined) => from && withObjects(goesOn, from, types, store);
+  return build(rows) ?? build(heap) ?? module;
 }
 
 /** `module` that begins with the objects of `heap`, or nothing when no code can make them. */
