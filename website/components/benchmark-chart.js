@@ -3,8 +3,10 @@
 // the bar of one of the builds of a program.
 import { BAR_STYLE, speedBar, speedRange, speedScale } from "./benchmark-bar.js";
 import { RUNTIME_STYLE, runtimeChart } from "./benchmark-runtime-bar.js";
+import { hasSize, SIZE_STYLE, sizeChart } from "./benchmark-size-bar.js";
+import { STACKED_STYLE } from "./benchmark-stacked-bar.js";
 
-export const CHART_STYLE = BAR_STYLE + RUNTIME_STYLE;
+export const CHART_STYLE = BAR_STYLE + STACKED_STYLE + RUNTIME_STYLE + SIZE_STYLE;
 
 function speedChart(lanes, options) {
   const range = speedRange(lanes, options);
@@ -14,7 +16,11 @@ function speedChart(lanes, options) {
 const CHARTS = { speed: speedChart, runtime: runtimeChart };
 
 /**
- * The chart of `lanes` that shows `bars`. Where blue and red are other `states` than cold and warm, their times are no steps
- * of one run and do not add up: there the bars stay speeds.
+ * The charts of `lanes` by the name of their column: `speed` shows `bars`, and where a size is known there is `size`.
+ * Where blue and red are other `states` than cold and warm, their times are no steps of one run and do not add up: there
+ * the bars stay speeds. `engines` are those that the sizes count (`loadEngines`).
  */
-export const chartOf = (bars, lanes, options = {}) => (options.states ? speedChart : CHARTS[bars])(lanes, options);
+export function chartsOf(lanes, { bars = "speed", engines, ...options }) {
+  const speed = (options.states ? speedChart : CHARTS[bars])(lanes, options);
+  return lanes.some(hasSize) ? { speed, size: sizeChart(lanes, { engines, ...options }) } : { speed };
+}
