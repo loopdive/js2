@@ -77,7 +77,7 @@ const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
   new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
 
 /** A computed specifier names no file here. */
-const calledSpecifiers = (source: ts.SourceFile): Set<string> =>
+const laterSpecifiersOf = (source: ts.SourceFile): Set<string> =>
   new Set(importExpressions(source).flatMap((call) => literalSpecifier(call)?.text ?? []));
 
 /** Only imports added by the require rewrite need CommonJS resolution. */
@@ -110,9 +110,10 @@ const bindsBlockFunction = (source: ts.SourceFile): boolean => annexBBlockFuncti
 
 interface ModuleImports {
   readonly text: string;
+  /** What the file's `import` and `export` statements name. */
   readonly specifiers: ReadonlySet<string>;
   /** What the literal `import()` calls of the file name: modules that run when such a call does. */
-  readonly calledFor: ReadonlySet<string>;
+  readonly laterSpecifiers: ReadonlySet<string>;
   readonly readsProcess: boolean;
 }
 export type PreviousImports = Map<string, ModuleImports>;
@@ -191,7 +192,7 @@ class CjsLoaderGraph {
     this.isStartupComplete = true;
     // The map grows by what these modules import and call for in turn.
     for (const [filePath, file] of this.visited)
-      for (const specifier of file.calledFor)
+      for (const specifier of file.laterSpecifiers)
         if (!file.imports.has(specifier)) this.linkImport(filePath, file, specifier);
     // The entry is then CommonJS as any other file.
     if (this.isEntryImported)
@@ -489,7 +490,7 @@ class CjsLoaderGraph {
       const target = modules.get(specifier);
       if (!target) continue;
       // An `import()` of the same file answers another module, its namespace.
-      const loader = file.calledFor.has(specifier) ? createdRequireOf(specifier) : specifier;
+      const loader = file.laterSpecifiers.has(specifier) ? createdRequireOf(specifier) : specifier;
       imports.set(loader, this.requireTarget(target)!);
       linked.set(specifier, loader);
       loads.push({ target, leading: leading.specifiers.has(specifier) });
@@ -544,9 +545,9 @@ class CjsLoaderGraph {
     const isModule = entry && (rewritten !== source.text || filePath.endsWith(".cjs"));
     let text = isModule ? rewritten.replace(/^(?:#!.*\r?\n)?/, (shebang) => shebang + strictnessOf(source)) : rewritten;
     let written = text === source.text ? source : parseModule(filePath, text);
-    const calledFor = calledSpecifiers(written);
+    const laterSpecifiers = laterSpecifiersOf(written);
     const requires = rewrittenRequires(source, written);
-    const apart = new Set([...requires].filter((name) => calledFor.has(name) && !supplies(name, this.kind)));
+    const apart = new Set([...requires].filter((name) => laterSpecifiers.has(name) && !supplies(name, this.kind)));
     if (apart.size > 0) written = parseModule(filePath, (text = withRequiresApart(written, apart)));
     for (const name of apart) requires.delete(name);
     const specifiers = isCommonJs ? new Set<string>() : importedSpecifiers(written);
@@ -560,11 +561,11 @@ class CjsLoaderGraph {
       ts.isExternalModule(source) &&
       !/\.(cjs|json)$/.test(filePath)
     )
-      this.kind.current.set(filePath, { text, specifiers, calledFor, readsProcess });
+      this.kind.current.set(filePath, { text, specifiers, laterSpecifiers, readsProcess });
     return {
       text,
       specifiers,
-      calledFor,
+      laterSpecifiers,
       readsProcess,
       source: written,
       isCommonJs,

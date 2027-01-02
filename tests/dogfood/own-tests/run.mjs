@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 
 import { compileProjectInWorker, summarizeUpstreamRuns, writeUpstreamReport } from "../upstream-suite-runner.mjs";
 import { GLOBALS, LINKS, setupOwnTests } from "./checkout.mjs";
+import { useNamesOfNode } from "./computed-imports.mjs";
 import { FILE_END, NOT_LOADED, REGISTRY_EXPORTS, REGISTRY_IN_NODE_SOURCE, REGISTRY_SOURCE } from "./registry.mjs";
 import { readSnapshots } from "./snapshots.mjs";
 
@@ -176,7 +177,7 @@ function nodeLane(run) {
 export async function runOwnTests(name, { quiet = false, only = "", nativeOnly = false } = {}) {
   const log = quiet ? () => {} : (line) => process.stderr.write(`[own tests] ${line}\n`);
   const pin = PINS[name];
-  const { root, version, testFiles, deferred, privateFiles } = await setupOwnTests(name, pin);
+  const { root, version, testFiles, deferred, computing, privateFiles } = await setupOwnTests(name, pin);
   const selected = testFiles.filter((file) => !deferred.has(file) && file.includes(only));
   log(`${name}@${version}: ${selected.length} of ${testFiles.length} test files`);
 
@@ -207,6 +208,8 @@ export async function runOwnTests(name, { quiet = false, only = "", nativeOnly =
   // Where no test holds in Node, none counts.
   const isMeasured = ({ file }) => runs.get(file).result.native.statuses.includes(true);
   const measured = nativeOnly ? [] : native.filter(isMeasured);
+
+  if (measured.length > 0) await Promise.all(computing.map((file) => useNamesOfNode(root, file)));
 
   const programs = new Set();
   const compiled = [];

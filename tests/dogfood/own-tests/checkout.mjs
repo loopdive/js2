@@ -24,7 +24,8 @@ import { dirname, extname, join, relative } from "node:path";
 
 import { hasPopularEntry, installOnce, installPopular, setupPopular } from "../popular/setup.mjs";
 import * as ts from "typescript";
-import { addMockedModules } from "./mocks.mjs";
+import { addComputedImports } from "./computed-imports.mjs";
+import { addMockedModules, specifierFrom, withFirstLine } from "./mocks.mjs";
 import { REGISTRY_SOURCE } from "./registry.mjs";
 
 const HERE = import.meta.dirname;
@@ -162,7 +163,13 @@ function filesIn(root, isBuilt, directory = "", found = { texts: {}, links: [] }
 /** The module that makes the repository's symbolic links in a compiled program, which begins with texts alone. */
 export const LINKS = "links.js";
 const linksSource = (links) =>
-  `import { symlinkSync } from "node:fs";\nfor (const [target, path] of ${JSON.stringify(links)}) symlinkSync(target, path);\n`;
+  `import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname } from "node:path";
+for (const [target, path] of ${JSON.stringify(links)}) {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path);
+}
+`;
 
 const IS_MODULE = /^\s*(?:import\s*["'{*\w]|export\s)/m;
 
@@ -198,10 +205,7 @@ export function rewriteTest(source, { toFrameworks, givesPlaces }) {
   });
   const isModule = IS_MODULE.test(source);
   const places = isModule && givesPlaces ? Object.keys(PLACES).filter((name) => usesGlobal(source, name)) : [];
-  const line = places.map((name) => PLACES[name]).join("");
-  if (line === "") return rewritten;
-  const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(rewritten)?.[0] ?? "";
-  return `${directive}${line}${rewritten.slice(directive.length)}`;
+  return withFirstLine(rewritten, places.map((name) => PLACES[name]).join(""));
 }
 
 /** Puts the test frameworks beside the package's files and answers where. */
@@ -217,7 +221,8 @@ export function addFrameworks(root) {
 
 /**
  * @returns {Promise<{ root: string, version: string, testFiles: string[], deferred: Map<string, string>,
- * privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `privateFiles`: the JSON file of what a compiled program can read
+ * computing: string[], privateFiles: string }>} `deferred`: the test files that do not run here, each with the reason; `computing`: those with names that Node has to
+ * find (`computed-imports.mjs`); `privateFiles`: the JSON file of what a compiled program can read
  */
 export async function setupOwnTests(name, pin) {
   const dependencies = testDependencies();
@@ -249,27 +254,24 @@ export async function setupOwnTests(name, pin) {
       return reason || replaces ? [[file, reason ?? "replaces modules"]] : [];
     }),
   );
-  for (const file of files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path))) {
+  const testCode = files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path));
+  for (const file of testCode) {
     const path = join(root, file);
-    const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
     const text = readFileSync(path, "utf8");
-    const isOutside = toFrameworks.startsWith(".") && !toFrameworks.startsWith(".own");
-    const options = { toFrameworks: isOutside ? toFrameworks : `./${toFrameworks}` };
-    const isJestLike = ["jest", "vitest"].includes(pin.framework);
-    const rewritten = isFixture(file)
-      ? rewriteTest(text, options)
-      : rewriteTest(pin.compilerOptions ? transpiled(text, file, pin.compilerOptions) : text, {
-          ...options,
-          givesPlaces: isJestLike,
-        });
+    const isCompiled = pin.compilerOptions && !isFixture(file);
+    const rewritten = rewriteTest(isCompiled ? transpiled(text, file, pin.compilerOptions) : text, {
+      toFrameworks: specifierFrom(path, frameworks),
+      givesPlaces: ["jest", "vitest"].includes(pin.framework) && !isFixture(file),
+    });
     if (rewritten !== text) writeFileSync(path, rewritten);
   }
   for (const file of testFiles) await addMockedModules(root, file);
+  const computing = testCode.filter((file) => !isFixture(file) && addComputedImports(root, file));
   const privateFiles = join(frameworks, "files.json");
   const inRepository = new Set(files);
   const isBuilt = (path) => !inRepository.has(path) && existsSync(join(release.root, relative(base, join(root, path))));
   const { texts, links } = filesIn(root, isBuilt);
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
-  return { root, version: release.version, testFiles, deferred, privateFiles };
+  return { root, version: release.version, testFiles, deferred, computing, privateFiles };
 }
