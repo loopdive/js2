@@ -1,9 +1,9 @@
 // The published benchmark series as one shape: rows of
-// { program, build, warm, cold, first, baselineCold, times, problem, error }.
+// { program, build, warm, cold, first, baselineCold, times, bytes, problem, error }.
 //
 // `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
 // not measured. `first` and `baselineCold` are the first runs of the program and of V8, both relative to V8's speed after
-// many runs. `times` are the times behind them (`speedsFrom`). `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
+// many runs. `times` are the times behind them (`speedsFrom`), and `bytes` the sizes of both programs. `problem` says why a row has no warm speed, and `error` is the message behind it. `build` names the target js2
 // compiled for, sometimes with the place it runs in: "Linear memory, Node.js".
 import "./t262-view-state.js";
 
@@ -39,6 +39,12 @@ const [WASMGC, LINEAR, NATIVE] = ["standalone", "linear", "native"].map(labelOf)
 const targetOf = ({ build = "" }) =>
   Object.keys(TARGETS).find((target) => TARGETS[target].label === build.split(", ")[0]);
 
+/** The engine that runs a lane, as a key of `ENGINES`. A native program has none. */
+export function engineOf(lane) {
+  if (targetOf(lane) === "native") return null;
+  return lane.anyEngine || (lane.build ?? "").split(", ")[1] === ENGINES.wasmtime.place ? "wasmtime" : "v8";
+}
+
 /**
  * Whether a build is one of a choice, `{ target, engine }`: of every target or one of them, and for WebAssembly in every
  * engine or one of them. A lane with `anyEngine` runs in the engine its section is about.
@@ -71,19 +77,32 @@ export function missingFrom(choice, lanes) {
   return `Not measured for ${missing.join(" and ")}${elsewhere}.`;
 }
 
+const BYTE_UNITS = [
+  [1e6, "MB"],
+  [1e3, "kB"],
+];
+
+/** At most seven characters. */
+export function inBytes(bytes) {
+  const [size, unit] = BYTE_UNITS.find(([size]) => bytes >= size * 0.9995) ?? [1, "B"];
+  const value = bytes / size;
+  return `${value.toFixed(size > 1 && value < 9.95 ? 1 : 0)} ${unit}`;
+}
+
 /** How often `time` fits into `baselineTime`, or null when one of them was not measured. */
 export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? baselineTime / time : null);
 
 /**
- * The speeds of a program from its times and those of the baseline, each `{ cold, warm, steps }` in microseconds: the whole
- * first run, a call after many, and what the first run consists of, if that was measured.
+ * The speeds of a program from what was measured of it and of the baseline, each `{ cold, warm, steps, bytes }`: the whole
+ * first run, a call after many and what the first run consists of, in microseconds, and the size, where they are known.
  */
-export const speedsFrom = (times, baseline) => ({
+export const speedsFrom = ({ bytes: own, ...times }, { bytes, ...baseline }) => ({
   warm: relative(baseline.warm, times.warm),
   cold: relative(baseline.cold, times.cold),
   first: relative(baseline.warm, times.cold),
   baselineCold: relative(baseline.warm, baseline.cold),
   times: { own: times, baseline },
+  bytes: { own, baseline: bytes },
 });
 
 /**
@@ -100,13 +119,19 @@ export function stepsOf({ cold, warm, steps = { first: cold } } = {}) {
   return STEPS.flatMap((step) => (times[step] > 0 ? [[step, times[step]]] : []));
 }
 
-export const sumOf = (steps) => steps.reduce((total, [, time]) => total + time, 0);
+/** The whole of `parts`, each `[name, amount]`. */
+export const sumOf = (parts) => parts.reduce((total, [, amount]) => total + amount, 0);
 
 /** The whole time of a program, or null. */
 export function totalOf(times) {
   const steps = stepsOf(times);
   return steps && sumOf(steps);
 }
+
+/** The names of tools with their versions, from what a results file says (scripts/lib/measurement-environment.mjs). */
+export const nodeTool = ({ node, v8 }) =>
+  node && `Node.js ${node.replace(/^v/, "")}${v8 ? ` (V8 ${v8.split("-")[0]})` : ""}`;
+export const wasmtimeTool = ({ wasmtime }) => `Wasmtime ${/\d[\d.]*/.exec(wasmtime)[0]}`;
 
 const loaded = new Map();
 
@@ -123,6 +148,19 @@ async function fetchResults(url) {
   return response.json();
 }
 
+/**
+ * (#11082) The engines that run the programs, by their name in `ENGINES`: `{ v8: { tool, bytes } }`, or none while the
+ * manifest of the published results has no sizes. An engine counts with its whole executable.
+ */
+export async function loadEngines() {
+  const manifest = new URL("../benchmarks/results/benchmark-manifest.json", import.meta.url).href;
+  const { engineBytes = {}, toolVersions } = (await loadResults(manifest).catch(() => null)) ?? {};
+  const tools = { v8: () => nodeTool(toolVersions), wasmtime: () => wasmtimeTool(toolVersions) };
+  return Object.fromEntries(
+    Object.entries(engineBytes).map(([engine, bytes]) => [engine, { tool: tools[engine](), bytes }]),
+  );
+}
+
 /** The items of every key, in the order in which the keys first appear. */
 export const groupBy = (items, key) => {
   const groups = new Map();
@@ -137,9 +175,12 @@ const stops = (error) => error && { problem: "Does not run yet", error };
  * The speeds of a row with the times of both programs. The published times are those of one run, and the first call can do
  * `firstRuns` of them; the steps are of the whole call, so the other times become those of as many runs.
  */
-const pairedSpeeds = ({ wasmUs, jsUs, coldWasmUs, coldJsUs, coldWasmSteps, coldJsSteps, firstRuns = 1 }) => {
-  const times = (cold, warm, steps) => ({ cold: cold * firstRuns, warm: warm * firstRuns, steps });
-  return speedsFrom(times(coldWasmUs, wasmUs, coldWasmSteps), times(coldJsUs, jsUs, coldJsSteps));
+const pairedSpeeds = ({ firstRuns = 1, ...row }) => {
+  const measured = (cold, warm, steps, bytes) => ({ cold: cold * firstRuns, warm: warm * firstRuns, steps, bytes });
+  return speedsFrom(
+    measured(row.coldWasmUs, row.wasmUs, row.coldWasmSteps, row.wasmBytes),
+    measured(row.coldJsUs, row.jsUs, row.coldJsSteps, row.jsBytes),
+  );
 };
 
 const octaneRows = ({ programs }) =>
@@ -164,7 +205,12 @@ const npmRows = (rows) =>
 export const SMALL_PROGRAM_BUILDS = { "gc-native": WASMGC, "linear-memory": LINEAR, native: NATIVE };
 
 function smallProgramRows(rows) {
-  const times = ({ coldMs, medianMs, coldSteps }) => ({ cold: coldMs * 1e3, warm: medianMs * 1e3, steps: coldSteps });
+  const times = ({ coldMs, medianMs, coldSteps, binarySize }) => ({
+    cold: coldMs * 1e3,
+    warm: medianMs * 1e3,
+    steps: coldSteps,
+    bytes: binarySize,
+  });
   const javascript = new Map(rows.filter(({ strategy }) => strategy === "js").map((row) => [row.name, times(row)]));
   return rows
     .filter(({ strategy }) => SMALL_PROGRAM_BUILDS[strategy])
@@ -176,11 +222,12 @@ function smallProgramRows(rows) {
     }));
 }
 
-/** The times of one lane, such as "wasm" or "js", in the rows of both scenarios. */
+/** The times and the size of one lane, such as "wasm" or "js", in the rows of both scenarios. */
 export const scenarioTimes = (cold, warm, lane) => ({
   cold: cold?.[`${lane}Us`],
   warm: warm?.[`${lane}Us`],
   steps: cold?.[`${lane}Steps`],
+  bytes: cold?.[`${lane}Bytes`],
 });
 
 /** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
@@ -211,19 +258,16 @@ const acornRows = ({ benchmarks }) =>
     (build) => ({ program: "Acorn", build }),
   );
 
-const inBytes = (bytes) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
-
 const evalRows = ({ programs }) =>
-  programs.flatMap(({ id, coldJsUs, coldJsSteps, jsUs, lanes }) =>
+  programs.flatMap(({ id, coldJsUs, coldJsSteps, jsUs, jsBytes, lanes }) =>
     lanes.map(({ target, compileMs, coldUs, coldSteps, warmUs, bytes }) => ({
       program: id,
       build: labelOf(target),
       ...speedsFrom(
-        { cold: coldUs, warm: warmUs, steps: coldSteps },
-        { cold: coldJsUs, warm: jsUs, steps: coldJsSteps },
+        { cold: coldUs, warm: warmUs, steps: coldSteps, bytes },
+        { cold: coldJsUs, warm: jsUs, steps: coldJsSteps, bytes: jsBytes },
       ),
       compile: compileMs && `${(compileMs / 1e3).toFixed(1)} s`,
-      size: inBytes(bytes),
     })),
   );
 
@@ -310,6 +354,10 @@ function medianTimes(rows) {
   return { own: scaled(times.own, baseline), baseline: scaled(times.baseline, baseline), relative: true };
 }
 
+/** The median sizes. Unlike times they can be compared as they are, and the engine beside them is the same for all. */
+const medianBytes = (rows) =>
+  Object.fromEntries(["own", "baseline"].map((which) => [which, median(rows.map(({ bytes }) => bytes?.[which]))]));
+
 /** One row per build: the median of the programs that ran. */
 export function medians(rows) {
   const measured = rows.filter(({ warm }) => warm !== null);
@@ -320,5 +368,7 @@ export function medians(rows) {
       ["warm", "cold", "first", "baselineCold"].map((speed) => [speed, median(programs.map((row) => row[speed]))]),
     ),
     times: medianTimes(programs),
+    bytes: medianBytes(programs),
+    anyEngine: programs[0].anyEngine,
   }));
 }

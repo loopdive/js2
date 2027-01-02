@@ -15,18 +15,24 @@ const published = JSON.parse(read("results/runtime-eval.json"));
 
 describe("code from eval on the benchmark page", () => {
   it("has a known text and both ways for one of run time, and the compile time of side modules alone", () => {
-    const rows: { program: string; build: string; warm: number; cold: number; size: string; compile?: string }[] =
-      SERIES.eval.rows(published);
+    const rows: {
+      program: string;
+      build: string;
+      warm: number;
+      cold: number;
+      bytes: { own: number; baseline: number };
+      compile?: string;
+    }[] = SERIES.eval.rows(published);
     const builds = Object.values(TARGETS).map(({ label }) => label);
     const expected = { known: builds, "run-time": builds, "side-module": builds.filter((build) => build !== "Native") };
     expect(rows.map(({ program, build }) => [program, build])).toEqual(
       Object.entries(expected).flatMap(([program, each]) => each.map((build) => [program, build])),
     );
-    for (const { program, warm, cold, size, compile } of rows) {
+    for (const { program, warm, cold, bytes, compile } of rows) {
       expect(Boolean(compile)).toBe(program === "side-module");
       expect(warm).toBeGreaterThan(0);
       expect(cold).toBeGreaterThan(0);
-      expect(size).toMatch(/^\d+(\.\d)? (kB|MB)$/);
+      expect(bytes.own).toBeGreaterThan(bytes.baseline);
     }
   });
 

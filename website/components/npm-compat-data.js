@@ -75,8 +75,13 @@ function speeds(lane) {
   if (warm === null) return { warm, cold: null, problem: laneProblem(lane) };
   const [wasmCold, nodeCold] = lane.coldDiagnostic ? [] : pair(lane.coldWasmUs, lane.coldNodeUs);
   const [wasmWarm, nodeWarm] = pair(lane.wasmUs, lane.nodeUs);
-  const own = { cold: wasmCold, warm: wasmWarm, steps: lane.coldWasmSteps };
-  const node = { cold: nodeCold, warm: nodeWarm, steps: lane.coldNodeSteps };
+  const own = {
+    cold: wasmCold,
+    warm: wasmWarm,
+    steps: lane.coldWasmSteps,
+    bytes: lane.executableBytes ?? lane.binaryBytes,
+  };
+  const node = { cold: nodeCold, warm: nodeWarm, steps: lane.coldNodeSteps, bytes: lane.nodeBytes };
   return { ...speedsFrom(own, node), warm };
 }
 

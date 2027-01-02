@@ -6,7 +6,8 @@
 // `hidden`, so that the page can leave out its group. The visitor chooses which lanes it shows (benchmark-engine.js).
 // `results` is the folder of the published files, seen from the page.
 import { element } from "./benchmark-bar.js";
-import { CHART_STYLE, chartOf } from "./benchmark-chart.js";
+import { CHART_STYLE, chartsOf } from "./benchmark-chart.js";
+import { engineNote } from "./benchmark-size-bar.js";
 import { benchmarkSetup, SETUP_STYLE } from "./benchmark-setup.js";
 import {
   comparable,
@@ -40,6 +41,7 @@ const STYLE = `
   tbody tr:first-child > th { padding-top: 18px; }
   col.program { width: 17%; }
   col.build { width: 15%; }
+  col.size { width: 22%; }
   td.build { padding-left: 24px; font-size: 12px; color: var(--fg-faint); }
   .problem { color: var(--fg-faint); font-size: 12px; overflow-wrap: anywhere; }
   .message { margin: 0; color: var(--fg-faint); font-size: 14px; line-height: 1.6; }
@@ -60,26 +62,37 @@ const STYLE = `
   }
 `;
 
-const barCell = (row, bar) =>
-  row.warm === null ? element("td", "problem", problemNote(row)) : element("td", "", bar(row));
+/** The bars of every chart, or in their place why there are none. */
+function barCells(row, bars) {
+  if (row.warm !== null) return bars.map((bar) => element("td", "", bar(row)));
+  const problem = element("td", "problem", problemNote(row));
+  problem.colSpan = bars.length;
+  return [problem];
+}
 
 /** One program with a row for each of its builds. */
-function programBody([program, builds], chart) {
-  const bar = chart.barsOf(builds);
+function programBody([program, builds], charts) {
+  const bars = charts.map((chart) => chart.barsOf(builds));
   const name = element("th", "", program);
   name.scope = "rowgroup";
   name.rowSpan = builds.length;
-  const rows = builds.map((row) => element("tr", "", element("td", "build", row.build), barCell(row, bar)));
+  const rows = builds.map((row) => element("tr", "", element("td", "build", row.build), ...barCells(row, bars)));
   rows[0].prepend(name);
   return element("tbody", "", ...rows);
 }
 
-function table(rows, { baseline }, bars) {
-  const chart = chartOf(bars, rows, { baseline });
-  const columns = element("colgroup", "", element("col", "program"), element("col", "build"), element("col"));
+function table(rows, { baseline }, { bars, engines }) {
+  const chartByName = chartsOf(rows, { baseline, bars, engines });
+  const charts = Object.values(chartByName);
+  const columns = element(
+    "colgroup",
+    "",
+    ...["program", "build", ...Object.keys(chartByName)].map((name) => element("col", name)),
+  );
   const names = element("th", "names", element("span", "title", "Program"));
   names.colSpan = 2;
-  const titles = [names, element("th", "", element("span", "title", chart.title), chart.heading())];
+  const headings = charts.map((chart) => element("th", "", element("span", "title", chart.title), chart.heading()));
+  const titles = [names, ...headings];
   for (const title of titles) title.scope = "col";
   const programs = [...groupBy(rows, ({ program }) => program)];
   return element(
@@ -87,7 +100,7 @@ function table(rows, { baseline }, bars) {
     "",
     columns,
     element("thead", "", element("tr", "", ...titles)),
-    ...programs.map((program) => programBody(program, chart)),
+    ...programs.map((program) => programBody(program, charts)),
   );
 }
 
@@ -126,9 +139,10 @@ class BenchmarkSpeeds extends HTMLElement {
     this.hidden = shown.length === 0 && view === "near-v8" && measured.length > 0;
     const missing = missingFrom(choice, rows) ?? (shown.length === 0 ? "Not measured yet." : null);
     content.replaceChildren(
-      ...(shown.length > 0 ? [table(shown, this._series, choice.bars)] : []),
+      ...(shown.length > 0 ? [table(shown, this._series, choice)] : []),
       ...(missing ? [element("p", "message", missing)] : []),
       ...setup,
+      ...engineNote(shown, choice.engines),
     );
   }
 }

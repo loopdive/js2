@@ -1,7 +1,7 @@
 // The rows of the benchmark page: every section as programs of the same shape, whatever file CI publishes for it.
 //
 // A program is { name, note, source, lanes }. A lane is one way to run it: a row of benchmark-speed-data.js, sometimes
-// with `size` or `trend`, its runs [{ time, speed }] from the oldest to the newest. Speeds are relative to the section's
+// with `trend`, its runs [{ time, speed }] from the oldest to the newest. Speeds are relative to the section's
 // baseline (V8).
 import {
   comparable,
@@ -157,23 +157,22 @@ const WASMTIME = {
   "string-hash": ["String build and hash", "Append, then read each character"],
 };
 const RUNTIMES = [
-  ["WasmGC", "wasm", "AOT compiled"],
-  ["Linear memory", "linear", "Linear memory"],
-  ["Interpreter", "javy", "Interpreter"],
-  ["Engine", "starlingMonkey", "Engine"],
+  ["WasmGC", "wasm"],
+  ["Linear memory", "linear"],
+  ["Interpreter", "javy"],
+  ["Engine", "starlingMonkey"],
 ];
 
-function wasmtime([rows, sizes]) {
+function wasmtime([rows]) {
   const rowOf = (id, scenario) => rows.find((row) => row.name === id && row.scenario === scenario);
   const times = (id, lane) => scenarioTimes(rowOf(id, "cold"), rowOf(id, "warm"), lane);
   const programs = Object.entries(WASMTIME).map(([id, [name, note]]) => ({
     name,
     note,
-    lanes: RUNTIMES.map(([build, lane, sizeName]) => ({
+    lanes: RUNTIMES.map(([build, lane]) => ({
       build,
       anyEngine: true,
       ...speedsFrom(times(id, lane), times(id, "js")),
-      size: sizes.find(({ path, name: runtime }) => path === id && runtime === sizeName)?.label,
     })),
     source: () => measuredCode(`./competitive/programs/${id}.js`),
   }));
@@ -214,10 +213,7 @@ const SECTIONS = {
     files: ["playground-benchmark-sidebar-no-jit.json", "playground-benchmark-sidebar.json"],
     groups: kernels,
   },
-  wasmtime: {
-    files: ["wasm-host-wasmtime-hot-runtime.json", "wasm-host-wasmtime-module-size-per-test.json"],
-    groups: wasmtime,
-  },
+  wasmtime: { files: [SERIES.wasmtime.file], groups: wasmtime },
   eval: { files: [SERIES.eval.file], groups: evalTexts },
 };
 

@@ -18,7 +18,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { medianRun } from "../benchmarks/cold/measure.mjs";
-import { SCRIPT_GLOBAL } from "../benchmarks/cold/script.mjs";
+import { SCRIPT_GLOBAL, sourceBytes } from "../benchmarks/cold/script.mjs";
 import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
 import { PREPARED_COMPILER_PATH, runNativeBenchmark } from "./compiler-bundle.mjs";
 import {
@@ -152,13 +152,16 @@ try {
   const programs = COMPILED_LANES.map(prepare);
   const script = join(work, "acorn.js");
   await build({ entryPoints: [acornFile], outfile: script, bundle: true, format: "iife", globalName: SCRIPT_GLOBAL });
-  const javascript = measureLane({ host: "node", parser: script });
+  const javascript = {
+    ...measureLane({ host: "node", parser: script }),
+    bytes: await sourceBytes(acornSource),
+  };
   if (javascript.statements !== 422) throw new Error("unexpected Acorn reference statement count");
-  const measureCompiled = (program) => {
+  const measureCompiled = (program, { target }) => {
     if (program.error) return program;
     try {
       const lane = measureLane(program);
-      if (lane.statements === javascript.statements) return lane;
+      if (lane.statements === javascript.statements) return { ...lane, bytes: builds[target].bytes };
       return { error: `found ${lane.statements} statements instead of ${javascript.statements}` };
     } catch (error) {
       return { error: firstLine(error) };
@@ -188,7 +191,7 @@ try {
     wasmBytes: Object.fromEntries(Object.entries(builds).map(([target, build]) => [target, build.bytes])),
     benchmarks: [
       ...rows({ name: JAVASCRIPT_LANE }, javascript),
-      ...COMPILED_LANES.flatMap((lane, i) => rows(lane, measureCompiled(programs[i]))),
+      ...COMPILED_LANES.flatMap((lane, i) => rows(lane, measureCompiled(programs[i], lane))),
     ],
   };
   validateAcornBenchmark(document);

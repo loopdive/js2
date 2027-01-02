@@ -1,9 +1,10 @@
 /**
  * What the visitor looks at, on every page of the website, and the access to the test262 data.
  *
- * Two choices for the whole website, each with its control in <site-nav>, remembered for every page and named by the
- * address, so that a link shows the same: the target (#11021), all beside each other (the default) or one of them
- * (`?target=linear`), and whether the bars of the benchmarks are speeds or runtimes (#11078, `?bars=runtime`).
+ * Three choices for the whole website, remembered for every page and named by the address, so that a link shows the same:
+ * the target (#11021), all beside each other (the default) or one of them (`?target=linear`), whether the bars of the
+ * benchmarks are speeds or runtimes (#11078, `?bars=runtime`), both with their control in <site-nav>, and whether a size
+ * counts the engine (#11082, `?size=program`), with its control beside the charts.
  *
  * Conformance pages (website/index.html, website/public/benchmarks/report.html) also have `?edition=ES2015`. Its value is
  * a scope of <t262-edition-timeline>. Callers MUST validate an incoming one against the timeline's own scope map: an
@@ -110,6 +111,8 @@
   });
   /** (#11078) What the bars of the benchmarks show. */
   const bars = siteChoice("bars", { speed: "Speed", runtime: "Runtime" });
+  /** (#11082) What the size of a program counts. */
+  const sizes = siteChoice("size", { engine: "With engine", program: "Program only" });
 
   /** What the page shows: `shown` are the backends of the chosen target, `backend` the one whose details it shows. */
   const read = () => {
@@ -312,6 +315,7 @@
     ALL,
     targets,
     bars,
+    sizes,
     read,
     write,
     linkTo,

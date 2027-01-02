@@ -37,6 +37,8 @@ function program(bench, lane, { rows }) {
     target,
     wasmUs: js2.minUsPerRun,
     jsUs: node.minUsPerRun,
+    wasmBytes: js2.binaryBytes,
+    jsBytes: node.scriptBytes,
     ...(js2.coldUs
       ? {
           coldWasmUs: js2.coldUs / minReps,
