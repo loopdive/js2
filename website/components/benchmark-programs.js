@@ -101,6 +101,11 @@ function npm([rows, { runs }]) {
   return [{ programs: fastestFirst(programs) }];
 }
 
+const llvmNote = (lanes) => {
+  const builds = lanes.filter(({ withoutLlvm }) => withoutLlvm).map(({ build }) => build);
+  return builds.length > 0 ? `Not optimized by LLVM: ${builds.join(", ")}` : undefined;
+};
+
 /** The published file is the last run, and holds the runs before it. */
 export function octane([data]) {
   const runs = [...(data.history ?? []), data];
@@ -108,6 +113,7 @@ export function octane([data]) {
     SERIES.octane.rows(run).find((row) => row.program === name && row.build === build)?.warm;
   const programs = programsOf(SERIES.octane.rows(data)).map(({ name, lanes }) => ({
     name,
+    note: llvmNote(lanes),
     lanes: lanes.map((lane) => ({
       ...lane,
       trend: trendOf(runs, ({ generatedAt }) => generatedAt, speedOf(name, lane.build)),

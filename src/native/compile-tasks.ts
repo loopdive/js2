@@ -45,14 +45,14 @@ export async function compileTasks(compiler: string, tasks: readonly Task[], lim
 /** Restore a unit in its link slot or save it after a successful compilation. */
 export function llvmTask(cache: LlvmObjects, source: string, variant: string, key: string): ObjectTask | undefined {
   const object = source + ".o";
-  const kept = cache.read(key, variant);
+  const kept = cache.read([key], variant);
   if (kept) {
     writeFileSync(object, kept);
     return;
   }
   return {
     args: [...cache.tool.flags, source, "-o", object],
-    save: () => cache.write(key, variant, readFileSync(object)),
+    save: () => cache.write([key], variant, readFileSync(object)),
   };
 }
 
