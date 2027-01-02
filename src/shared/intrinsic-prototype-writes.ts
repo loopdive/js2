@@ -44,7 +44,7 @@
  *     member installed under a name the source does not spell) and
  *     {@link sourceCreatePrototypes} (what every `Object.create` makes from).
  */
-import { listUnder } from "./list-under.js";
+import { listUnder } from "./contracts/list-under.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
 import { EQUALITY_OPERATORS, isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";

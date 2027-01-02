@@ -5,7 +5,7 @@
  * the dynamic value at entry, and the provenance counts every `var` of such a name as the dynamic value, so both ask
  * here.
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {

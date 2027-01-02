@@ -6,7 +6,7 @@
  *
  * (#10754) So it is with the name that a class expression has for its own code, as in `var A = class B { … };`.
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { classDefinitionParts, hasDecorators, isTopLevelClass } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";

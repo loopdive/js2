@@ -12,7 +12,7 @@
  * from-ast lowers the write through `immutableReference`
  * (`lowering/immutable-binding.ts`).
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";

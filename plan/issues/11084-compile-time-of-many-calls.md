@@ -32,7 +32,7 @@ are used tens of thousands of times. On main 7346343a1 its compile did not end w
 
 ## Implementation Plan
 
-- `src/shared/list-under.ts`: the one function that adds to a list in a map, in place. It replaces seven copies of itself
+- `src/shared/contracts/list-under.ts`: the one function that adds to a list in a map, in place. It replaces seven copies of itself
   and the lists that were copied for each item of a program.
 - `withDiagnostics` (`src/checker/index.ts`) changes the diagnostics of an analysis and keeps the rest lazy.
 - `usesByName` in `locals.ts` finds the uses of a name once per file and checker. It takes the place of the class

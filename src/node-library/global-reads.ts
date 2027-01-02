@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Whether a file reads a variable that it does not declare itself. */
-import { listUnder } from "../shared/list-under.js";
+import { listUnder } from "../shared/contracts/list-under.js";
 import { nodesOf } from "../shared/syntax-nodes.js";
 import { ts } from "../ts-api.js";
 import { globalMember, globalObjectNames } from "./global-object.js";

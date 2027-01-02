@@ -6,7 +6,7 @@
 // length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
 // elements are numbers, or any values whose types are known. (#10028) A typed array is one of these if it is only memory of
 // numbers (`number-memory-uses.ts`).
-import { listUnder } from "../../../shared/list-under.js";
+import { listUnder } from "../../../shared/contracts/list-under.js";
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";

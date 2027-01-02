@@ -5,7 +5,7 @@
  * a function that the program keeps at one place for good (`Vector.prototype.add(a, b)`, or (#9609) `check(node)`), from
  * the start or (#10736) once the program stores it, and both through `call`, or `apply` with the caller's own arguments.
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";

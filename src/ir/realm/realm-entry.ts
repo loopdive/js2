@@ -7,7 +7,7 @@
  * (`backend/wasmgc/program/realm-copies.ts`), the entry's k-th call answering the k-th copy's global object. Where it
  * calls it nowhere, `typeof` folds to "undefined": the stand-in is the program's, and the entry's call is not.
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";

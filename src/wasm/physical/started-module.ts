@@ -3,7 +3,7 @@
 // (#9024, #9059) What both backends need to run a module's start function while compiling: a limit on what it may cost,
 // and a module that no longer has the code only the start needed.
 
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import type { FuncHandle, Instr } from "../model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../model/module-records.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The pieces of a file that can be left out by themselves, and what each of them uses: of Node's `lib/`, or a program's. */
-import { listUnder } from "../shared/list-under.js";
+import { listUnder } from "../shared/contracts/list-under.js";
 import { ts } from "../ts-api.js";
 import {
   hasFallback,

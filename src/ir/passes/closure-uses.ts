@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10433) Which bindings of local declarations live only to carry the environment of a direct call? */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { instructionsUsing } from "../analysis/function-uses.js";
 import { namedBy } from "../analysis/known-callers.js";
 import { calledUnit } from "../analysis/parameter-guesses.js";

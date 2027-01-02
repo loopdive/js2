@@ -2,7 +2,7 @@
 //
 // (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The files
 // that are indexed together count as the whole program.
-import { listUnder } from "../../../shared/list-under.js";
+import { listUnder } from "../../../shared/contracts/list-under.js";
 import type ts from "typescript";
 import { realmCodeDeclaration } from "../../realm/realm-code.js";
 import { isHoistedVar } from "../../functions/function-hoisting.js";

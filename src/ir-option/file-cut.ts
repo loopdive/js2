@@ -4,7 +4,7 @@
 // order. A function declaration can be called before its place in the text, so it goes to the first piece whose code
 // that runs at once names it, directly or through other functions: no piece names a function of a later one.
 
-import { listUnder } from "../shared/list-under.js";
+import { listUnder } from "../shared/contracts/list-under.js";
 import { bindingScope } from "../ir/analysis/ast-scope.js";
 import { writtenLater } from "../ir/analysis/later-writes.js";
 import {

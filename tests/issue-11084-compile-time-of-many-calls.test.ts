@@ -7,7 +7,7 @@ import { localOf } from "../src/ir/analysis/object-flow/locals.js";
 import type { IrInstr } from "../src/ir/core/nodes.js";
 import { FixedParts } from "../src/ir/packed/fixed-parts.js";
 import { countRealmSites } from "../src/ir/realm/realm-entry.js";
-import { listUnder } from "../src/shared/list-under.js";
+import { listUnder } from "../src/shared/contracts/list-under.js";
 import { ts } from "../src/ts-api.js";
 
 it("adds to a list in place", () => {

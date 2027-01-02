@@ -7,7 +7,7 @@
  * (`shared-bindings.ts`). The head of a `for` statement is such a list for its own initializers (§14.7.4.2 step 5):
  * `for (let f = () => f; ; )`.
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import { knownClosureOf } from "../../shared/known-closures.js";
 import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";

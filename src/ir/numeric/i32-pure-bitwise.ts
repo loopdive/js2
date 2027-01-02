@@ -57,7 +57,7 @@
  * int32-range, hence a genuine bounded leaf in exactly the sense the header
  * above requires. Every OTHER call expression still returns false.
  */
-import { listUnder } from "../../shared/list-under.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 import {
   identifierWritesOf,
   isBindingSiteName,

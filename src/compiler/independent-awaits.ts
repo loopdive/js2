@@ -2,7 +2,7 @@
 //
 // (#9864) `const a = await f(); const b = await g();`, where `g()` could start before `f()` is done as far as the names
 // tell. Whether a call relies on something another one changed is not asked, so this is a hint for the author.
-import { listUnder } from "../shared/list-under.js";
+import { listUnder } from "../shared/contracts/list-under.js";
 import { isStoreTarget, skipOuterExpressions } from "../shared/binding-writes.js";
 import { anyNode } from "../shared/identifier-positions.js";
 import { isResourceDeclarationList } from "../shared/var-declaration-lists.js";
