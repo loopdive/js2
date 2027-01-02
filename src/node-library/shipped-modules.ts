@@ -111,7 +111,7 @@ export function shippedModule(
 
 export const importsVm = (specifier: string): boolean => specifier === "vm" || specifier === "node:vm";
 
-const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
+const MODULE_NAME = /["'`](?:node:)?([\w/]+)["'`]/g;
 
 /** The environment of the program that imports. */
 export interface NodeImportOptions {

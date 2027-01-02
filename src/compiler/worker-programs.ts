@@ -7,6 +7,7 @@
 import { withCustomSection } from "../emit/wasm-sections.js";
 import { tryOut } from "../ir/eval/trial/trial-run.js";
 import { Obj, truth } from "../ir/eval/trial/values.js";
+import { importPhase, isImportExpression } from "../shared/import-calls.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import {
@@ -127,23 +128,26 @@ function libraryFor(texts: readonly string[], failures: readonly (readonly [stri
   });
 }
 
-/** The text of `source` with the global of `module` in place of each import and `require` of it. Its lines stay. */
+/** The text of `source` with the global of `module` in place of each import, `import()` and `require` of it. Its lines stay. */
 function withGlobal(source: ts.SourceFile, module: WorkerThreadsModule): string {
   const edits: { readonly node: ts.Node; readonly text: string }[] = [];
   let hadImport = false;
-  const visit = (node: ts.Node): void => {
+  const visit = (node: ts.Node, hasRequire: boolean): void => {
     if (ts.isImportDeclaration(node) && isModuleName(node.moduleSpecifier)) {
       const text = bindingsOf(node.importClause, module);
       if (text === undefined) return;
       hadImport = true;
       edits.push({ node, text });
-    } else if (declaresRequire(node)) {
-      // A local require shadows calls, never static imports of the worker library.
-      if (ts.isSourceFile(node)) node.statements.filter(ts.isImportDeclaration).forEach(visit);
-    } else if (isRequire(node)) edits.push({ node, text: module.global });
-    else ts.forEachChild(node, visit);
+    } else if (hasRequire && isRequire(node)) edits.push({ node, text: module.global });
+    else if (isImportExpression(node) && importPhase(node) === "evaluation" && isModuleName(node.arguments[0]))
+      edits.push({ node, text: promiseOf(module.global) });
+    else {
+      // A local require shadows calls, never imports of the worker library.
+      const isShadowed = declaresRequire(node);
+      ts.forEachChild(node, (child) => visit(child, hasRequire && !isShadowed));
+    }
   };
-  visit(source);
+  visit(source, true);
   let text = source.text;
   for (const { node, text: replacement } of edits.reverse()) {
     const lines = "\n".repeat(node.getText().split("\n").length - 1);
@@ -151,6 +155,9 @@ function withGlobal(source: ts.SourceFile, module: WorkerThreadsModule): string 
   }
   return hadImport ? `${text}\nexport {};` : text;
 }
+
+/** What an `import()` of the module becomes. It starts with a name: a parenthesis would call what a line before ends with. */
+const promiseOf = (global: string): string => `globalThis.Promise.resolve({ ...${global}, default: ${global} })`;
 
 /** Whether `require` is something else in `node`. */
 function declaresRequire(node: ts.Node): boolean {
@@ -221,12 +228,13 @@ function workerTexts(source: ts.SourceFile): Pick<ThreadedSource, "texts" | "unk
 /** Whether an expression is the class `Worker` of the library, as far as its name tells. */
 function workerNames(source: ts.SourceFile): (callee: ts.Expression) => boolean {
   const names = new Set<string>();
+  const modules = [WORKER_THREADS_GLOBAL, `await ${promiseOf(WORKER_THREADS_GLOBAL)}`];
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isBindingElement(node) || !ts.isIdentifier(node.name)) return;
     const { initializer } = node.parent.parent as ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
     const member = node.propertyName ?? node.name;
-    if (initializer?.getText() === WORKER_THREADS_GLOBAL && ts.isIdentifier(member) && member.text === "Worker")
+    if (initializer && modules.includes(initializer.getText()) && ts.isIdentifier(member) && member.text === "Worker")
       names.add(node.name.text);
   };
   visit(source);
