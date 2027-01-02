@@ -1,15 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// js2 resolves the modules of a program when it compiles it, so none can load another one while it runs.
-class Module {
-  constructor() {
-    requireBuiltin.library.missing("new Module() of node:module");
-  }
-}
+const { library } = requireBuiltin;
+// js2 resolves the modules of a program when it compiles it. While it runs, it loads only those and texts of its own.
+const Module = library.hasBinding("modules/texts")
+  ? library.internalBinding("modules/texts").Module
+  : class Module {
+      constructor() {
+        library.missing("new Module() of node:module");
+      }
+    };
+const lacks = (object, members) =>
+  absent(
+    object,
+    members.filter((name) => !(name in object)),
+  );
 module.exports.Module = Module;
 Module.Module = Module;
 absent(module.exports, ["wrapModuleLoad"]);
-absent(Module, [
+lacks(Module, [
   "_debug",
   "_findPath",
   "_initPaths",
@@ -26,10 +34,10 @@ absent(Module, [
   "syncBuiltinESMExports",
 ]);
 absentValues(Module, ["_cache", "_extensions", "_pathCache", "globalPaths"]);
-absent(Module.prototype, ["_compile", "load", "require"]);
+lacks(Module.prototype, ["_compile", "load", "require"]);
 Module.wrapper = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"];
 Module.wrap = (script) => `${Module.wrapper[0]}${script}${Module.wrapper[1]}`;
 
-const { builtinModules, publicId } = requireBuiltin.library.internalBinding("modules/builtin-names");
+const { builtinModules, publicId } = library.internalBinding("modules/builtin-names");
 Module.builtinModules = Object.freeze(builtinModules);
 Module.isBuiltin = (id) => publicId(id) !== undefined;

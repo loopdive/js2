@@ -27,8 +27,8 @@ export interface LlvmVariable {
  */
 type Linkage = "internal" | "hidden" | "weak hidden" | "linkonce_odr hidden";
 
-/** Each function and variable that a text names. The `$` is from `stable-names.ts`. */
-export const SYMBOLS = /@[\w.$-]+/g;
+/** Each function and variable that a text names. */
+export const SYMBOLS = /@[\w.-]+/g;
 
 export const symbolOf = ({ head }: LlvmFunction): string => head.match(SYMBOLS)![0];
 
@@ -37,7 +37,7 @@ export const symbolOf = ({ head }: LlvmFunction): string => head.match(SYMBOLS)!
  * that its guess does not fit (`function-versions.ts`) has one caller, its entry, and in there it would keep the entry from
  * being inlined itself.
  */
-const OUTLINED = /@fn__module_cold_chunk_|@fn_\w*\$general\.\d/;
+const OUTLINED = /@fn__module_cold_chunk_|@fn_\w*\.general\.\d/;
 
 export const outlined = (head: string) => OUTLINED.test(head);
 

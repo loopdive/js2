@@ -184,7 +184,8 @@
       "hasValidation": false,
       "validationMessages": [],
       "minReps": 1,
-      "preludeVars": ["read"]
+      "preludeVars": ["read"],
+      "runTimeCodeGlobals": ["print", "read"]
     },
     "code-load": {
       "files": ["code-load.js"],
@@ -193,7 +194,8 @@
       "hasValidation": true,
       "validationMessages": ["Incorrect result"],
       "minReps": 1,
-      "preludeVars": []
+      "preludeVars": [],
+      "runTimeCodeGlobals": ["MockElement"]
     },
     "typescript": {
       "files": ["typescript.js", "typescript-input.js", "typescript-compiler.js"],

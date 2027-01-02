@@ -14,6 +14,8 @@ export const NAVIGATOR = "internal/navigator";
 
 /** The method of `process` that answers a module. */
 export const GET_BUILTIN = "getBuiltinModule";
+/** The method of a `Module` that loads it from a text. */
+export const RUNS_TEXT = "_compile";
 
 /** `process.getBuiltinModule("node:fs")`, whatever holds the method. */
 export function isNamedBuiltin(node: ts.Node): node is NamedBuiltin {

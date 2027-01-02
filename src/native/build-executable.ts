@@ -36,7 +36,6 @@ import {
   trainingStages,
   stableProfileNames,
 } from "./execution-profile.js";
-import { commandSources } from "./command-sources.js";
 import { programFiles } from "./program-units.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
@@ -150,10 +149,7 @@ function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
-  options: Pick<
-    NativeOptions,
-    "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"
-  > = {},
+  options: NativeOptions = {},
   translate?: BodyTranslation,
   linked?: LinkedLibrary,
 ) {
@@ -163,13 +159,10 @@ function programParts(
   // Training bypasses the object cache. Let the optimizer see callers and callees
   // together in both passes, unless that takes clang too long.
   const isSmall = module.functions.reduce((length, { body }) => length + body.length, 0) <= MOST_COUNTED_AS_WHOLE;
-  const layout =
-    (counts && isSmall) || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
-      ? "whole"
-      : "incremental";
-  const modules = linked
-    ? commandSources(module, linked.division(module))
-    : programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
+  const whole =
+    (counts && isSmall) || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers;
+  const layout = linked?.division(module) ?? (whole ? "whole" : "incremental");
+  const { files: modules, split } = programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
@@ -206,9 +199,7 @@ function programParts(
       main.text,
     ].join("\n"),
   };
-  // Only commandSources emits code-N.ll. A separate data image, entry wrapper
-  // or oversized program on its own does not make this a partitioned command.
-  const splitProfile = profile?.kind === "use" && !forks && Object.hasOwn(modules, "code-1.ll");
+  const splitProfile = profile?.kind === "use" && !forks && split;
   return { sources, threaded, splitProfile };
 }
 

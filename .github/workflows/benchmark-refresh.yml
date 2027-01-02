@@ -120,8 +120,37 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # As optional as Octane: without a new run, the last one stays with its date (#11079).
+  applications:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *checkout
+      - *node
+      - *pnpm
+      - *dependencies
+
+      # A program that fails is a row of the report and ends this step with an error.
+      - name: Measure applications
+        run: pnpm --dir candidate run benchmark:apps
+
+      - name: Save the report
+        id: upload
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: applications-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate/.tmp/app-benchmarks/applications.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
   measure-and-gate:
-    needs: [source, octane]
+    needs: [source, octane, applications]
     if: ${{ !cancelled() && needs.source.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -278,26 +307,42 @@ jobs:
           echo "Preserved history.json; every current-run output must now be recreated before packaging."
 
       - name: Download Octane results
-        id: download
+        id: octane
         continue-on-error: true
         if: needs.octane.outputs.artifact != ''
         uses: actions/download-artifact@v6
         with:
           artifact-ids: ${{ needs.octane.outputs.artifact }}
-          path: octane
+          path: optional
           merge-multiple: true
 
-      - name: Select Octane results
+      - name: Download application results
+        id: applications
+        continue-on-error: true
+        if: needs.applications.outputs.artifact != ''
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ needs.applications.outputs.artifact }}
+          path: optional
+          merge-multiple: true
+
+      - name: Select optional results
         env:
-          DOWNLOAD: ${{ steps.download.outcome }}
+          OCTANE: ${{ steps.octane.outcome }}
+          APPLICATIONS: ${{ steps.applications.outcome }}
         run: |
           set -euo pipefail
-          if [ "$DOWNLOAD" != success ]; then
-            echo "::warning::Keeping the previous Octane results with their original date and revision."
-          else
-            jq -e --arg sha "$BENCHMARK_SOURCE_SHA" '.js2Commit == $sha' octane/octane.json >/dev/null
-            cp octane/octane.json candidate/benchmarks/results/octane.json
-          fi
+          select_results() {
+            local file="$1" download="$2" revision="$3"
+            if [ "$download" != success ]; then
+              echo "::warning::Keeping the previous ${file} with its original date and revision."
+            else
+              jq -e --arg sha "$BENCHMARK_SOURCE_SHA" "${revision} == \$sha" "optional/${file}" >/dev/null
+              cp "optional/${file}" "candidate/benchmarks/results/${file}"
+            fi
+          }
+          select_results octane.json "$OCTANE" .js2Commit
+          select_results applications.json "$APPLICATIONS" .sourceSha
 
       - name: Measure candidate
         run: |

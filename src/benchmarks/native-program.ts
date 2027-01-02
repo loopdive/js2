@@ -53,6 +53,8 @@ export interface NativeRun {
   readonly sampleUs?: number;
   /** Only the training executable writes this file. */
   readonly profileFile?: string;
+  /** The program is ended after this time. */
+  readonly timeoutMs?: number;
 }
 
 const TIMEOUT_MS = 150_000;
@@ -172,13 +174,22 @@ export function buildNativeBenchmark(binary: Uint8Array, output: string, benchma
 /** Runs the program in a fresh process. Throws with the program's last words when it stops early. */
 export function runNativeBenchmark(
   program: string,
-  { argument = 0, seed, textFile = "", warmup = 0, samples = 0, sampleUs = 0, profileFile }: NativeRun,
+  {
+    argument = 0,
+    seed,
+    textFile = "",
+    warmup = 0,
+    samples = 0,
+    sampleUs = 0,
+    profileFile,
+    timeoutMs = TIMEOUT_MS,
+  }: NativeRun,
 ): NativeMeasurement {
   const args = [argument, seed ?? textFile, warmup, samples, sampleUs].map(String);
   const { stdout, stderr, status, error } = spawnSync(program, args, {
     env: profileFile ? { ...process.env, LLVM_PROFILE_FILE: profileFile } : process.env,
     encoding: "utf8",
-    timeout: TIMEOUT_MS,
+    timeout: timeoutMs,
   });
   if (error) throw error;
   if (status !== 0) throw new Error(stderr.trim().split("\n").at(-1) || `the program ended with status ${status}`);

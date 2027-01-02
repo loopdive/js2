@@ -157,17 +157,12 @@
         color: var(--fg);
       }
 
-      /* ── Conformance charts (landing donut + timeline components) ──
-         No surrounding box. The chart block breaks out wider than the text
-         column so both donuts get their full ~380px orbit without clipping. */
+      /* ── Conformance charts ── without a surrounding box. */
       .figure {
         margin: 34px 0;
         padding: 0;
         background: none;
         border: none;
-        width: min(1120px, calc(100vw - 32px));
-        margin-left: 50%;
-        transform: translateX(-50%);
       }
 
       .trend-wrap {
@@ -395,12 +390,12 @@
         <h2>Where it actually stands</h2>
         <p>
           Progress is measured against the full Test262 suite, the same conformance corpus the browser engines certify
-          against, with nothing cherry-picked. There is one number for each target: WebAssembly with garbage collection
-          (WasmGC), WebAssembly with linear memory, and native programs.
+          against, with nothing cherry-picked. js² has three targets, each with its own number: WebAssembly with linear
+          memory, WebAssembly with garbage collection (WasmGC), and native programs.
         </p>
 
         <div class="figure">
-          <div id="conformance-donuts"></div>
+          <div id="conformance-donut"></div>
           <div class="trend-wrap">
             <div class="trend-title">ECMAScript conformance over time</div>
             <t262-conformance-trend runs-base="../benchmarks/results/runs" height="240"></t262-conformance-trend>
@@ -600,13 +595,13 @@
     <script type="module" src="../components/t262-charts.js"></script>
     <script src="../components/trend-chart.js"></script>
     <script src="../components/t262-view-state.js"></script>
-    <script src="../components/t262-target-donuts.js"></script>
+    <script src="../components/t262-target-donut.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
     <script>
       window.t262ViewState.onTargetChange(() => location.reload());
       (async () => {
-        const donuts = window.t262TargetDonuts(document.getElementById("conformance-donuts"), "../benchmarks/results/");
-        const measuredOn = (await donuts.loaded).map(({ report }) => new Date(report.timestamp));
+        const donut = window.t262TargetDonut(document.getElementById("conformance-donut"), "../benchmarks/results/");
+        const measuredOn = (await donut.loaded).map(({ report }) => new Date(report.timestamp));
         // The targets are measured by separate runs: name the older date, so that no figure looks newer than it is.
         const oldest = measuredOn.sort((a, b) => a - b)[0];
         if (!oldest) return;

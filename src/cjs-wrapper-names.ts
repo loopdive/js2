@@ -27,7 +27,16 @@ const WRAPPER_NAMES: ReadonlySet<string> = new Set<WrapperName>([
 const isNameOfWrapper = (name: string): name is WrapperName => WRAPPER_NAMES.has(name);
 
 /** Members of Node's `module` that the loaders do not provide. */
-const MODULE_MEMBERS = new Set(["children", "filename", "id", "isPreloading", "loaded", "parent", "path", "paths"]);
+export const MODULE_MEMBERS: ReadonlySet<string> = new Set([
+  "children",
+  "filename",
+  "id",
+  "isPreloading",
+  "loaded",
+  "parent",
+  "path",
+  "paths",
+]);
 
 export interface RequireCall {
   readonly specifier: string;
