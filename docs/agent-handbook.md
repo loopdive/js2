@@ -40,13 +40,10 @@ almost every blocked file carried several reasons.
 
 ## ⚠ The compiler's layers do not grow (project-lead decision, 2026-12-31)
 
-The file ceiling (1,500 lines) and the function ceiling (300 lines) bound one
-unit each. Nothing bounded their sum: a new file was free, and a change-set
-could add 75,000 lines. Between 2026-12-23 and 2026-12-31 the compiler's core
-grew by 187,000 lines (+51 %) with every file under its ceiling. In the 33
-hours before the rule (200 merges up to main `383d9596e5`), 104 of the 136
-merges that changed a source grew a layer, by 20,451 code lines in all, and
-layers shrank by 232 (#10761 has the table).
+New compiler units have limits of 500 lines per file, 80 per function and
+40 direct sources per folder. Existing excess cannot grow. An identical
+file moved once keeps its size, while its destination folder and layer
+still count it. No grant lifts these limits.
 
 - **Why code lines and not raw lines.** A budget in raw lines rewards deleting
   comments and charges for splitting a file into modules, since each new module
@@ -68,11 +65,11 @@ layers shrank by 232 (#10761 has the table).
   as the growth of a collective PR does. A declaration without a positive
   count and a reason is reported and grants nothing. Like every allowance it
   counts only in an issue file the PR adds or edits.
-- **The rule is part of `check:loc-budget`**, so it runs at commit, at push,
-  on every PR and in the merge queue, judges a change-set against its own
-  base, and needs no committed baseline. The gate's message prints the block
-  that grants exactly the growth; treat that as the last resort, after trying
-  to take the lines out of the same layer.
+- **Weekly ceilings** in `scripts/weekly-layer-limits.json` bound each layer
+  even with a grant. At the weekly review, run `node scripts/check-loc-budget.mjs --layers`
+  and lower each ceiling to the measured size if smaller. A layer already
+  above its ceiling can pay down the difference in stages. The gate runs
+  at commit, push, PR and merge.
 
 ## Hooks and ratchet gates — never skipped, always before the commit
 

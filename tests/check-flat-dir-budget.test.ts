@@ -117,6 +117,7 @@ describe("#6797 — flat-dir budget", () => {
       };
       write("src/ir/a.ts", "export {};\n");
       write("budget.json", '{\n  "src/ir": 1\n}\n');
+      for (let i = 0; i < 42; i++) write(`src/ir/old/${i}.ts`, "");
       git(repo, "init", "-q");
       git(repo, "add", ".");
       git(repo, "commit", "-q", "-m", "base");
@@ -136,6 +137,24 @@ describe("#6797 — flat-dir budget", () => {
       const allowed = gate();
       expect(allowed.status).toBe(0);
       expect(allowed.stdout).toContain("granted src/ir/new-flat.ts by plan/issues/9999-grow.md");
+
+      for (let i = 0; i < 40; i++) write(`packages/example/src/nested/${i}.ts`, "");
+      write("packages/example/src/nested/types.d.ts", "");
+      write("packages/example/src/nested/child/file.ts", "");
+      expect(gate().status).toBe(0);
+      rmSync(join(repo, "src/ir/old/0.ts"));
+      write("src/ir/old/replaced.ts", "");
+      expect(gate().status).toBe(0);
+      write("src/ir/old/extra.ts", "");
+      write("packages/example/src/nested/extra.ts", "");
+      write(
+        "plan/issues/2-grow.md",
+        "---\nflat-dir-budget-allow:\n  - src/ir/old/extra.ts\n  - packages/example/src/nested/extra.ts\n---\n",
+      );
+      const over = gate();
+      expect(over.status).toBe(1);
+      expect(over.stderr).toContain("src/ir/old/*.ts: 42 → 43 (limit 40");
+      expect(over.stderr).toContain("packages/example/src/nested/*.ts: 0 → 41 (limit 40");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

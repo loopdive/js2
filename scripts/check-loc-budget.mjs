@@ -1,43 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// scripts/check-loc-budget.mjs — the line budgets of `src/` (#3102, reworked #3131, layers #10761).
+// Enforce file and layer sizes against the change base. Only the overall
+// backstop and growth within a weekly layer ceiling can use issue grants.
+// Post-merge snapshots serve --all and the no-git fallback. They never
+// change the weekly limits set at the direction review.
 //
-// WHY THIS EXISTS
-// ---------------
-// Splitting the codegen god-files never sticks: every past split regrew because
-// nothing structurally stops new code from landing in the biggest file.
-// The old compiler's `src/codegen/index.ts` went 14,344 (#1013 split, Apr 10) →
-// 6,368 (#1172 audit, Apr 25) → 16,565 (Jul 9). In the 12 days to 2026-07-09 four files absorbed
-// +7.1k LOC. See plan/log/compiler-consolidation-plan.md §1.2.
-// One level up the same happened: every file stayed under its ceiling, and the compiler's core still grew by
-// 187,000 lines (+51 %) between 2026-12-23 and 2026-12-31. Hence the budget per layer (#10761).
-//
-// THE RULES. A change-set fails when it
-//   1. grows a file that was over 1,500 lines at the base, or pushes a file over 1,500 lines;
-//   2. adds code lines to a layer of the compiler (scripts/lib/layer-budget.mjs: middle, built-ins, output);
-//   3. adds more than 75,000 lines to `src/` in all, the backstop against sprawl below the other two.
-// Nothing demands shrinkage: every file and layer is grandfathered at its size on the base, and a shrink is banked
-// by merging it, because the next change-set's base already contains it.
-//
-// INTENTIONAL GROWTH is granted per change-set, in the YAML frontmatter of its own plan/issues/*.md file (visible in
-// the diff, and no shared file to conflict on):
-//   loc-budget-allow:              # rules 1 and 3: the paths that may grow; `total` lifts the backstop
-//     - src/ir/from-ast.ts
-//   layer-budget-allow-middle:     # rule 2, one key per layer: a number and why it cannot be offset
-//     count: 412
-//     reason: "2026-12-31: ..."
-//
-// CHANGE-SCOPED AND SELF-CONTAINED (merge-queue AND merge-conflict safe).
-// When a diff base is resolvable (see scripts/lib/change-scope.mjs), the gate derives everything from git: it reads
-// the changed sources at the base and in the working tree, and nothing else. The committed baseline
-// (scripts/loc-budget-baseline.json) is NOT consulted on this path, and PRs must NOT commit changes to it. #3131
-// removed the per-PR `--update` bump: because that bump was a whole-tree snapshot, every merge to main re-conflicted
-// every open PR on the one shared file (the churn that held the #2835 stack — 4 re-merges for a +12 LOC PR). The
-// baseline is refreshed post-merge on main only (baseline-summary-sync is the sole writer) and serves the `--all`
-// audit plus the no-git fallback, which know rule 1 and a ceiling on the total.
-//
-// Raw lines match `wc -l`, so the baseline is reproducible with
-// `find src -name '*.ts' ! -name '*.d.ts' | xargs wc -l`. Code lines: scripts/lib/line-counts.mjs.
+// A final unterminated line also counts toward the file limit.
 //
 // USAGE
 //   pnpm run check:loc-budget               # gate the change-set
@@ -49,17 +17,27 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowancesIn, resolveChangeBase } from "./lib/change-scope.mjs";
-import { judgeLayers, layerGrants, layerGrowth, LAYERS, layerSizes, overBudgetReport } from "./lib/layer-budget.mjs";
+import { baseBlob, allowancesIn, resolveChangeBase } from "./lib/change-scope.mjs";
+import { weeklyLimits, weeklyExcess } from "./lib/weekly-limits.mjs";
+import {
+  layerOf,
+  judgeLayers,
+  layerGrants,
+  layerGrowth,
+  LAYERS,
+  layerSizes,
+  overBudgetReport,
+} from "./lib/layer-budget.mjs";
 import { rawLines } from "./lib/line-counts.mjs";
-import { listSources, readChangeSet } from "./lib/sources.mjs";
+import { changedUnits, listSources, readChangeSet } from "./lib/sources.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = "scripts/loc-budget-baseline.json";
 
-// A file crossing this many lines becomes a tracked god-file. 1,500 LOC is the
-// point past which a single-file module stops being reviewable in one sitting.
-const THRESHOLD = 1500;
+const THRESHOLD = 500;
+const WEEKLY = "scripts/weekly-layer-limits.json";
+const fileLines = (text = "") => rawLines(text) + Number(text.length > 0 && !text.endsWith("\n"));
+
 // Runaway backstop: the most net LOC a single change-set may add across src
 // without an explicit `total` allowance.
 const TOTAL_HEADROOM = 75000;
@@ -71,7 +49,7 @@ function measure() {
   const files = {};
   let total = 0;
   for (const path of listSources(REPO_ROOT)) {
-    files[path] = rawLines(sourceText(path));
+    files[path] = fileLines(sourceText(path));
     total += files[path];
   }
   return { files, total };
@@ -101,53 +79,54 @@ function loadBaseline() {
   }
 }
 
-const FILE_ADVICE =
-  `Add code to the subsystem module, not the barrel/driver. See\n` +
-  `plan/log/compiler-consolidation-plan.md. If the growth is genuinely intended,\n` +
-  `grant THIS change-set an allowance: list the path(s) under a\n` +
-  `\`loc-budget-allow:\` key in the YAML frontmatter of this PR's own issue\n` +
-  `file (any plan/issues/*.md the PR adds or modifies), e.g.\n\n` +
-  `  loc-budget-allow:\n` +
-  `    - src/ir/from-ast.ts\n\n` +
-  `Do NOT commit changes to ${BASELINE} in a PR — the\n` +
-  `baseline is refreshed post-merge on main only (#3131; the per-PR bump\n` +
-  `made every open PR merge-conflict on that file).\n`;
+function currentSizes(growth) {
+  const paths = listSources(REPO_ROOT).filter((path) => !growth || growth.get(layerOf(path))?.lines > 0);
+  return layerSizes(paths.map((path) => ({ path, text: sourceText(path) })));
+}
+
+function checkWeek(base, growth) {
+  const limits = weeklyLimits(sourceText(WEEKLY), base ? baseBlob(REPO_ROOT, base, WEEKLY) : undefined);
+  if (growth && ![...growth.values()].some(({ lines }) => lines > 0)) return;
+  const excess = weeklyExcess(limits, currentSizes(growth), growth);
+  if (excess.length) {
+    process.stderr.write(["Weekly layer limits exceeded. Reduce the affected layers.", ...excess, ""].join("\n"));
+    process.exit(1);
+  }
+}
 
 function failWith({ regrown, newGiants, totalNote, layersOver = [] }) {
   const out = ["\nLOC budget gate FAILED (#3102):\n"];
   if (regrown.length > 0) {
-    out.push(`\n  God-files grown past their allowed size:\n`);
+    out.push(`\n  Files grown past their allowed size:\n`);
     for (const r of regrown.sort((a, b) => b.delta - a.delta)) {
       out.push(`    ${r.path}: ${r.lines} > ${r.ceiling} (+${r.delta})\n`);
     }
   }
   if (newGiants.length > 0) {
-    out.push(`\n  New god-files (crossed the LOC threshold):\n`);
+    out.push(`\n  New oversized files (crossed the LOC threshold):\n`);
     for (const g of newGiants.sort((a, b) => b.lines - a.lines)) {
       out.push(`    ${g.path}: ${g.lines} (> ${g.threshold}, +${g.delta})\n`);
     }
   }
   if (totalNote) out.push(`\n  ${totalNote}\n`);
-  if (regrown.length > 0 || newGiants.length > 0 || totalNote) out.push(`\n${FILE_ADVICE}`);
+  if (regrown.length || newGiants.length)
+    out.push("\nSplit oversized files by responsibility. File grants do not apply.\n");
   if (layersOver.length > 0) out.push(`\n${overBudgetReport(layersOver)}\n`);
   process.stderr.write(out.join(""));
   process.exit(1);
 }
 
-/** Rules 1 and 3 over a change-set: the files that regrew or crossed the threshold, the grants in use, the net. */
+/** Check individual files and the overall backstop. */
 function judgeFiles(sources, allow) {
   const regrown = [];
   const newGiants = [];
-  const granted = [];
   let netDelta = 0;
   for (const { path, before, after } of sources) {
-    const prior = rawLines(before ?? "");
-    const lines = rawLines(after ?? "");
+    const prior = fileLines(before);
+    const lines = fileLines(after);
     netDelta += lines - prior;
     if (lines <= prior) continue; // shrink/unchanged never faults
-    if (allow.has(path)) {
-      granted.push(`    ${path}: ${prior} → ${lines} (+${lines - prior}) granted by ${allow.get(path).join(", ")}`);
-    } else if (prior > THRESHOLD) {
+    if (prior > THRESHOLD) {
       regrown.push({ path, ceiling: prior, lines, delta: lines - prior });
     } else if (lines > THRESHOLD) {
       newGiants.push({ path, lines, threshold: THRESHOLD, delta: lines - THRESHOLD });
@@ -157,7 +136,7 @@ function judgeFiles(sources, allow) {
     netDelta > TOTAL_HEADROOM && !allow.has("total")
       ? `Change-set adds ${netDelta} net src LOC (> ${TOTAL_HEADROOM} headroom; add \`total\` to loc-budget-allow if intended).`
       : undefined;
-  return { regrown, newGiants, granted, netDelta, totalNote };
+  return { regrown, newGiants, netDelta, totalNote };
 }
 
 /**
@@ -169,14 +148,16 @@ function gateScoped(base, how) {
   const changeSet = readChangeSet(REPO_ROOT, base);
   if (changeSet === undefined) return false;
   const { sources, issueFiles } = changeSet;
-  const files = judgeFiles(sources, allowancesIn(issueFiles, "loc-budget-allow"));
+  const files = judgeFiles(changedUnits(sources), allowancesIn(issueFiles, "loc-budget-allow"));
   const { grants, invalid } = layerGrants(issueFiles);
-  const layers = judgeLayers(layerGrowth(sources), grants);
+  const growth = layerGrowth(sources);
+  const layers = judgeLayers(growth, grants);
+  checkWeek(base, growth);
 
   for (const declaration of invalid) {
     process.stderr.write(`\nLOC budget gate: ${declaration} lacks a positive count or a reason: it grants nothing.\n`);
   }
-  const granted = [...files.granted, ...layers.used];
+  const granted = layers.used;
   if (granted.length > 0) {
     process.stdout.write(
       `\nLOC budget gate: intentional growth allowed by this change-set's issue file:\n${granted.join("\n")}\n`,
@@ -199,13 +180,14 @@ function gateScoped(base, how) {
  * the post-merge writer (baseline-summary-sync).
  */
 function gateLegacy(auditAll) {
+  checkWeek();
   const baseline = loadBaseline();
   if (!baseline) {
     process.stderr.write(`No baseline at ${BASELINE}. Run with --update to create it.\n`);
     process.exit(1);
   }
   const measured = measure();
-  const threshold = baseline.threshold ?? THRESHOLD;
+  const threshold = Math.min(THRESHOLD, baseline.threshold ?? THRESHOLD);
   const baseFiles = baseline.files ?? {};
 
   const regrown = [];
@@ -263,12 +245,15 @@ function reseedBaseline() {
 
 /** `--layers`: the size of each layer today. */
 function reportLayers() {
-  const sizes = layerSizes(listSources(REPO_ROOT).map((path) => ({ path, text: sourceText(path) })));
+  const sizes = currentSizes();
+  const limits = weeklyLimits(sourceText(WEEKLY));
   const what = new Map([...LAYERS.map((layer) => [layer.id, layer.what]), ["unbudgeted", "everything else"]]);
   const cell = (value, width) => String(value).padStart(width);
-  process.stdout.write(`layer        files    lines  code lines\n`);
+  process.stdout.write(`layer        files    lines  code lines   weekly cap\n`);
   for (const [id, { files, raw, code }] of sizes) {
-    process.stdout.write(`${id.padEnd(10)} ${cell(files, 7)} ${cell(raw, 8)} ${cell(code, 11)}  ${what.get(id)}\n`);
+    process.stdout.write(
+      `${id.padEnd(10)} ${cell(files, 7)} ${cell(raw, 8)} ${cell(code, 11)} ${cell(limits[id] ?? "-", 12)}  ${what.get(id)}\n`,
+    );
   }
 }
 
