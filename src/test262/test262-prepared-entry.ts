@@ -389,7 +389,7 @@ interface ResultRecord extends Partial<ProgramSpeed> {
 const results = new WeakMap<CompileResult, ResultRecord>();
 const linearResults = new WeakMap<
   CompileResult,
-  { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep> }
+  { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep>; readonly sameStart: boolean }
 >();
 /** The shared emission for comparisons of the same IR. Keep track of any independent-build optimizations it lacks. */
 export function sharedLinearEmission(result: CompileResult) {
@@ -401,9 +401,10 @@ export function sharedLinearEmission(result: CompileResult) {
  * `target: "linear"` and `laneWidth` answers. Undefined where such a compile goes another way, so it has to be made.
  */
 export function linearResult(result: CompileResult, laneWidth: LaneWidth = 128): CompileResult | undefined {
-  const { linear, lacks } = linearResults.get(result) ?? {};
-  const isLacking = lacks && [...lacks].some((step) => !(step === "wide loops" && laneWidth === "open"));
-  return isLacking || !linear?.success ? undefined : linear;
+  const pair = linearResults.get(result);
+  if (!pair?.sameStart || !pair.linear.success) return undefined;
+  for (const step of pair.lacks) if (step !== "wide loops" || laneWidth !== "open") return undefined;
+  return pair.linear;
 }
 function current(result: CompileResult): ResultRecord | undefined {
   const record = results.get(result);
@@ -1184,8 +1185,9 @@ function presentAnalyzed(
       result.targetProfile.target !== requestedTarget
     )
       throw new Error("prepared final target association differs");
+    const rows = observeResult(result);
     results.set(result, {
-      rows: observeResult(result),
+      rows,
       emission: outcome.emission,
       base: freezePreparedIrValue({
         schema: "test262-required-prepared-emission-v1",
@@ -1194,7 +1196,7 @@ function presentAnalyzed(
         requestedTarget,
         units,
       }) as RequiredPreparedEmissionObservation,
-      binary: new Uint8Array(result.binary),
+      binary: rows.find((row) => row.object === result.binary)?.bytes,
       adapterManifest: freezePreparedIrValue(result.adapterManifest) as JavaScriptAdapterManifestV1,
       hostImportInventory: freezePreparedIrValue(result.hostImportInventory) as NonNullable<
         CompileResult["hostImportInventory"]
@@ -1215,12 +1217,15 @@ function presentAnalyzed(
   };
   if (plan.backend !== profile.backend) throw new Error("prepared final target association differs");
   const result = withEvidence(outcome.artifacts, requestedCompileTarget(options), profile.backend);
-  // What a compile does next, such as joining the console library, depends on these two.
+  // Measurements use each module's own startup. Reuse by another compile also
+  // needs the same startup decision, for example when joining the console library.
   const linear = outcome.linearArtifacts;
-  if (linear && !linear.success && linearPropertyReadProfiling)
-    linearResults.set(result, { linear: { ...linear, errors: [...linear.errors], sourceMap: undefined }, lacks: outcome.linearLacks });
-  else if (linear?.success && linear.startedWhileCompiling === result.startedWhileCompiling)
-    linearResults.set(result, { linear: withEvidence(linear, "linear", "linear"), lacks: outcome.linearLacks });
+  if (linear && (linear.success || linearPropertyReadProfiling))
+    linearResults.set(result, {
+      linear: linear.success ? withEvidence(linear, "linear", "linear") : { ...linear, errors: [...linear.errors], sourceMap: undefined },
+      lacks: outcome.linearLacks,
+      sameStart: linear.startedWhileCompiling === result.startedWhileCompiling,
+    });
   return result;
 }
 
