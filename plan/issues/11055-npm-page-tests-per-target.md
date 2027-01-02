@@ -39,3 +39,5 @@ As planned. Checked in Chromium at 1300 and 390 px with the live report and made
 no published report has them yet. The real ones come with the first refresh of the npm page after #11048.
 
 The totals above the table stay about WasmGC: the other targets are only measured for the popular packages.
+
+Test: `tests/issue-10067-npm-coverage-view.test.ts` ("shows the tests of each build beside its speed").
