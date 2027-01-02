@@ -400,16 +400,9 @@ export class ModuleResolver {
    * back to the unchanged Node10 resolution.
    */
   private resolvePackageExports(pkgName: string, specifier: string, containingFile: string): string | null {
-    const pkgRoot = this.findPackageRoot(pkgName, containingFile);
-    if (pkgRoot === null) return null;
-    let exportsField: unknown;
-    try {
-      const manifest = JSON.parse(getFs()!.readFileSync(path.join(pkgRoot, "package.json"), "utf-8"));
-      exportsField = (manifest as { exports?: unknown } | null)?.exports;
-    } catch {
-      return null;
-    }
-    if (exportsField === undefined || exportsField === null) return null;
+    const found = this.packageNamed(pkgName, containingFile);
+    const exportsField = found?.manifest?.exports;
+    if (!found || exportsField === undefined || exportsField === null) return null;
     const subpath = `.${specifier.slice(pkgName.length)}`;
     const isSubpathMap =
       typeof exportsField === "object" &&
@@ -421,17 +414,22 @@ export class ModuleResolver {
         ? resolveImportConditions(exportsField, "", this.conditions.exports)
         : null;
     if (target === null || !target.startsWith("./")) return null;
-    const targetPath = path.resolve(pkgRoot, target);
+    const targetPath = path.resolve(found.directory, target);
     if (!this.projectFiles.isFile(targetPath)) return null;
     return this.host.realpath?.(targetPath) ?? targetPath;
   }
 
-  /** Node's package lookup: the nearest `node_modules/<pkgName>` above the importer. */
-  private findPackageRoot(pkgName: string, containingFile: string): string | null {
+  /**
+   * Node's package lookup: the importer's own package where it has the name and `exports` (PACKAGE_SELF_RESOLVE), else the
+   * nearest `node_modules/<pkgName>` above the importer.
+   */
+  private packageNamed(pkgName: string, containingFile: string): PackageScope | null {
+    const own = this.packageScope(containingFile);
+    if (own?.manifest?.name === pkgName && (own.manifest.exports ?? null) !== null) return own;
     let dir = path.dirname(containingFile);
     for (;;) {
-      const pkgRoot = path.join(dir, "node_modules", pkgName);
-      if (this.projectFiles.isFile(path.join(pkgRoot, "package.json"))) return this.host.realpath?.(pkgRoot) ?? pkgRoot;
+      const manifest = path.join(dir, "node_modules", pkgName, "package.json");
+      if (this.projectFiles.isFile(manifest)) return this.packageScope(manifest);
       const parent = path.dirname(dir);
       if (parent === dir) return null;
       dir = parent;
@@ -525,11 +523,15 @@ export class ModuleResolver {
     ]);
   }
 
-  /** The nearest `package.json` at or above `containingFile`, if there is one that can be parsed. */
+  /**
+   * The nearest `package.json` at or above `containingFile`, if there is one that can be parsed. A folder of packages ends
+   * the way up, as in Node: one without a manifest does not belong to the program.
+   */
   private packageScope(containingFile: string): PackageScope | null {
     let dir = path.dirname(containingFile);
     const root = path.parse(dir).root;
     for (;;) {
+      if (path.basename(dir) === "node_modules") return null;
       const file = path.join(dir, "package.json");
       if (this.projectFiles.isFile(file)) {
         try {
