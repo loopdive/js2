@@ -22,6 +22,7 @@ let atEnd: any[] = [];
 export function atEndOfFile(work: any): void {
   atEnd.push(work);
 }
+let endsOfFile: any[] = [];
 /** What follows belongs to this file, and the hooks of the one before do not. */
 export function beginFile(name: string): void {
   const due = atEnd;
@@ -29,7 +30,13 @@ export function beginFile(name: string): void {
   for (const work of due) work();
   currentFile = name;
   allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
+  const ends: any[] = (endsOfFile = []);
+  afterAll(async () => {
+    while (ends.length > 0) await ends.pop()();
+  });
 }
+/** Runs the hook after the last test of the file, also where no test follows it. */
+export const afterFile = (hook: any): void => void endsOfFile.push(hook);
 export const fileName = (): string => currentFile;
 /** Answers the name that the test has within its file. */
 export function register(name: string, body: any): string {

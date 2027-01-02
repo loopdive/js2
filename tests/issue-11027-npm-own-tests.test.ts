@@ -330,6 +330,7 @@ describe("the npm packages' own tests", () => {
        ${imports}
        const shared = testdir({ "file": "of all", "deep": { "er": "" }, link });
        let own;
+       process.chdir(shared + "/deep");
        const check = (holds) => { if (!holds) throw new Error("no"); };
        test("first", async () => {
          own = testdir({ a: "1" });
@@ -341,5 +342,14 @@ describe("the npm packages' own tests", () => {
        });`,
     );
     expect(result).toEqual({ first: "", second: "" });
+  });
+
+  it("cleans up after a file where no test follows the hook", async () => {
+    const [, second] = await outcomes(
+      "tap",
+      'import t from "tap"; t.test("a", (t) => t.end()); t.teardown(() => void (globalThis.isOver = true));',
+      'import t from "tap"; t.test("b", (t) => { t.equal(globalThis.isOver, true); t.end(); });',
+    );
+    expect(second).toEqual({ b: "" });
   });
 });

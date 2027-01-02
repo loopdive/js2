@@ -81,9 +81,12 @@ function releaseOf(name, dependencies) {
   return { root, version: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version };
 }
 
-/** The repository at the commit of the pin, as it was there: an earlier run changed its tests. */
+/** The repository at the commit of the pin, as it was there: an earlier run changed its tests and left files. */
 function clone(root, { repo, commit, folders, submodules }) {
-  if (existsSync(root)) return git(root, "checkout", "-q", "-f", commit);
+  if (existsSync(root)) {
+    git(root, "checkout", "-q", "-f", commit);
+    return git(root, "clean", "-q", "-ffdx");
+  }
   mkdirSync(dirname(root), { recursive: true });
   const fresh = mkdtempSync(join(dirname(root), "clone-"));
   try {
@@ -137,7 +140,13 @@ function filesIn(root, directory, found = { texts: {}, links: [] }) {
 /** The module that makes the repository's symbolic links in a compiled program, which begins with texts alone. */
 export const LINKS = "links.js";
 const linksSource = (links) =>
-  `import { symlinkSync } from "node:fs";\nfor (const [target, path] of ${JSON.stringify(links)}) symlinkSync(target, path);\n`;
+  `import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname } from "node:path";
+for (const [target, path] of ${JSON.stringify(links)}) {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path);
+}
+`;
 
 /** The module that says which file's tests come next, inside the folder of frameworks. */
 export const announcementOf = (file) => `begin/${file.replaceAll("/", "__")}.js`;
@@ -252,6 +261,8 @@ export async function setupOwnTests(name, pin) {
   }
   const privateFiles = join(frameworks, "files.json");
   const { texts, links } = filesIn(root, pin.directory ?? "");
+  // A test can look for the repository itself.
+  texts["/.git/HEAD"] = readFileSync(join(root, ".git/HEAD"), "utf8");
   writeFileSync(privateFiles, JSON.stringify(texts));
   if (links.length > 0) writeFileSync(join(frameworks, LINKS), linksSource(links));
   return { root, version: release.version, testFiles, deferred, privateFiles };
