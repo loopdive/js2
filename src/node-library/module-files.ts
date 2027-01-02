@@ -10,6 +10,9 @@ import {
   type ProjectModuleResolutions,
   stripMultiFileExtension,
 } from "../checker/multi-file-paths.js";
+import { typeFiles } from "../checker/type-files.js";
+import { importExpressions, literalSpecifier } from "../shared/import-calls.js";
+import { moduleRequestsBySyntax } from "../shared/module-requests.js";
 import { ts } from "../ts-api.js";
 import { commandProcess, usesProcess } from "./command-process.js";
 import { readsOfGlobalObject } from "./global-object.js";
@@ -84,7 +87,7 @@ const TIMERS = ["setImmediate", "setInterval", "setTimeout"] as const;
 /** Whether the file `name` can wait. One that only names a member so, or has the word in a text, cannot. */
 function readsTimers(name: string, text: string): boolean {
   if (!TIMERS.some((timer) => text.includes(timer))) return false;
-  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  const source = parsed(name, text);
   return TIMERS.some((timer) => readsGlobal(source, timer)) || readsOfGlobalObject(source, TIMERS).size > 0;
 }
 
@@ -101,6 +104,7 @@ interface TakenModule {
 /** The files of a program and which of them each import with a specifier of its own means. */
 export interface ProgramFiles {
   readonly files: Readonly<Record<string, string>>;
+  readonly entry?: string;
   /** Of a program whose imports were resolved on disk. In any other, a file `path.ts` answers `import "path"`. */
   readonly resolutions?: ProjectModuleResolutions;
   /** (#9899) The globals of Node that the program finds on the global object. */
@@ -141,7 +145,7 @@ function nodeImports(
     resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
-  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, true);
+  const source = parsed(name, files[name]!);
   let uses: ModuleUses | undefined;
   const imports = source.statements.flatMap((statement): NodeImport[] => {
     if (!isModuleStatement(statement)) return [];
@@ -280,11 +284,29 @@ const readEmitterMethods = (files: ProgramFiles["files"]): ReadonlySet<string> =
  */
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
+const parsed = (name: string, text: string): ts.SourceFile =>
+  ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+
 /** The files with code. Data names no module, and the parser takes the loader of a `.json` file for broken JSON. */
 const sourcesOf = (files: ProgramFiles["files"]): readonly ts.SourceFile[] =>
   Object.entries(files)
     .filter(([name]) => !name.endsWith(".json"))
-    .map(([name, text]) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
+    .map(([name, text]) => parsed(name, text));
+
+/** (#11108) The files without those of which nothing but types is used. What these take of Node's modules is not, either. */
+function loadedFiles({ files, entry, resolutions }: ProgramFiles): ProgramFiles["files"] {
+  const mayImportTypes = Object.entries(files).some(
+    ([name, text]) => /\.[mc]?tsx?$/.test(name) && text.includes("import"),
+  );
+  if (!entry || !mayImportTypes) return files;
+  const sourceFiles = sourcesOf(files);
+  const requests = moduleRequestsBySyntax();
+  const mayNameAny = (source: ts.SourceFile): boolean =>
+    importExpressions(source).some((call) => !literalSpecifier(call));
+  const computedModules = (source: ts.SourceFile) => (mayNameAny(source) ? sourceFiles : []);
+  const found = typeFiles({ sourceFiles, requests, computedModules }, { files, entry, resolutions });
+  return Object.fromEntries(Object.entries(files).filter(([name]) => !found.has(normalizeMultiFileName(name))));
+}
 
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
 export function joinNodeModules(program: ProgramFiles, options: NodeImportOptions = {}): ProgramFiles {
@@ -298,11 +320,17 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     resolutions[file] = { ...resolutions[file], [target]: target };
   };
   const isCommand = options.provided !== undefined;
-  const texts = Object.values(program.files);
+  const loaded = loadedFiles(program);
+  const texts = Object.values(loaded);
   const words = new Set(texts.flatMap((text) => text.match(/[\w$]+/g) ?? []));
-  const mayUseAlias = hasNodeGlobals(options) && words.has("global");
+  const mayUseAlias = hasNodeGlobals(options) && Object.values(program.files).some((text) => /\bglobal\b/.test(text));
+  // The type analysis still reads a file that is not loaded, so its imports and globals keep their types.
   const all = Object.keys(program.files).flatMap((file) =>
-    nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+    nodeImports(file, program, options, mayUseAlias).map((taking) => ({
+      file,
+      ...taking,
+      typeOnly: taking.typeOnly || !(file in loaded),
+    })),
   );
   const asNeeded = [
     withConsoleAsNeeded,
@@ -347,7 +375,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
   }
   if (taken.size === 0) return program;
-  if (uses.has(PROCESS)) for (const [id, members] of namedBuiltins(program.files, options)) addUse(uses, id, members);
+  if (uses.has(PROCESS)) for (const [id, members] of namedBuiltins(loaded, options)) addUse(uses, id, members);
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
   // A self-contained module supplies its own exports and needs no Node loader.
   const standalone = (id: string, text: string) => {
@@ -360,7 +388,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   if (alias) standalone(ALIAS, "globalThis.global = globalThis; export {};");
   // The lean server waits for connections through the system.
   const http = isCommand && !compiled ? uses.get(HTTP) : undefined;
-  const sources = http ? sourcesOf(program.files) : [];
+  const sources = http ? sourcesOf(loaded) : [];
   if (http && isLeanEnough(http, uses.keys(), sources)) {
     const hasNodesBuffer = taken.get(BUFFER)?.ofGlobalObject.has("Buffer") || !isLeanBufferEnough(uses, sources);
     if (hasNodesBuffer)
@@ -378,15 +406,15 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   if (uses.size > 0) {
     const ofProcess = uses.get(PROCESS);
     if (ofProcess !== undefined && ofProcess !== "all" && (ofProcess.has("stdout") || ofProcess.has("stderr")))
-      addUse(uses, PROCESS, readEmitterMethods(program.files));
+      addUse(uses, PROCESS, readEmitterMethods(loaded));
     const ownProcess = isCommand ? commandProcess(uses) : undefined;
     const taking = new Map(uses);
     for (const [id, members] of ownProcess?.modules ?? []) addUse(taking, id, members);
     const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);
     // Each of these calls Node's timers, also in a file that runs before the first import of a module of Node.
     if (ownProcess)
-      for (const file of Object.keys(program.files))
-        if (readsTimers(file, program.files[file]!)) append(file, "import", LIBRARY_FILE);
+      for (const file of Object.keys(loaded))
+        if (readsTimers(file, loaded[file]!)) append(file, "import", LIBRARY_FILE);
     const setUp = ownProcess?.setUp(library, "load") ?? privateFileSetup(options.privateFs);
     if (compiled) onCompiledLibrary = { library: compiled, setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;

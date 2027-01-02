@@ -6991,7 +6991,7 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
-      "path": "src/ir-option/type-files.ts",
+      "path": "src/checker/type-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",

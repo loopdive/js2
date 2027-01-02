@@ -213,6 +213,19 @@ function resolveModuleName(
   };
 }
 
+/** The files of a program and, where its imports were resolved on disk, which of them each import means. */
+export interface LinkedFiles {
+  readonly files: Readonly<Record<string, string>>;
+  readonly resolutions?: ProjectModuleResolutions;
+}
+
+/** How the files of a program, by their normalized names, find each other. */
+export function programResolver({ files, resolutions }: LinkedFiles) {
+  const names = new Map(Object.keys(files).map((file) => [normalizeMultiFileName(file), file]));
+  const resolved = buildProjectModuleResolutionLookup(resolutions);
+  return { names, resolved, resolveImport: multiFileResolver(names, buildBareSpecifierLookup(names), resolved) };
+}
+
 /**
  * The files of `files` that another one imports or re-exports from: each is a Module, also one that only has effects and
  * no `import` or `export` of its own to show it.

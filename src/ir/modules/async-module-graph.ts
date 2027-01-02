@@ -5,7 +5,7 @@
  * cycle is entered, the run time decides.
  */
 import { strongComponents } from "../../shared/contracts/strong-components.js";
-import { evaluationOrder } from "./module-evaluation-order.js";
+import { evaluationOrder } from "../../shared/evaluation-order.js";
 
 /** One of a module's requests, in source order. (#9542) That of `import defer` is `deferred`. */
 export interface GraphRequest<T> {
