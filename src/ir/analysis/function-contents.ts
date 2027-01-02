@@ -7,6 +7,7 @@ import { preparedValidationEnabled } from "../../shared/contracts/prepared-valid
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { ByFunction } from "./function-answers.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 type IrInstrOf<K extends IrInstr["kind"]> = Extract<IrInstr, { readonly kind: K }>;
 
@@ -70,9 +71,7 @@ class Contents implements FunctionContents {
     for (let index = 0; index < body.length; index++) {
       const root = body[index]!;
       forEachInstrDeep(root, (instr) => {
-        const sameKind = this.#kinds.get(instr.kind);
-        if (sameKind) sameKind.push(instr);
-        else this.#kinds.set(instr.kind, [instr]);
+        listUnder(this.#kinds, instr.kind, instr);
         if (instr.kind === "call" || instr.kind === "closure.new") {
           const ref = instr.kind === "call" ? instr.target : instr.liftedFunc;
           const instrIdx = blockIdx !== undefined && instr === root ? index : undefined;

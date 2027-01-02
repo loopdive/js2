@@ -2,6 +2,7 @@
 
 import { joinMethodCandidates, methodIds } from "../../shared/contracts/method-candidates.js";
 import { ts } from "../../ts-api.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /** A call tests its candidates one after the other. With more of them the dispatcher is as good. */
 const MOST_CANDIDATES = 5;
@@ -47,9 +48,7 @@ function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
       const { owner, key, fn } = set;
       const method = { owner, id: idOf(`${owner}.${key}`) };
       expressions.set(fn, method);
-      const methods = byKey.get(key) ?? [];
-      methods.push(method);
-      byKey.set(key, methods);
+      listUnder(byKey, key, method);
     }
   }
   if (!expressions.size) return result;

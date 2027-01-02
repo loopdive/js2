@@ -286,6 +286,7 @@ import {
   type PureMathRuntimeFeature,
   type RuntimeFeature as IntrinsicRuntimeFeature,
 } from "./contracts/intrinsics.js";
+import { listUnder } from "../../shared/contracts/list-under.js";
 
 /**
  * Project concrete backend reservations from already selected providers.
@@ -1953,9 +1954,7 @@ export class RuntimeManifestBuilder {
           `provider ${provider.id} has an unknown backend`,
         );
       }
-      const candidates = byFeature.get(provider.feature) ?? [];
-      candidates.push(provider);
-      byFeature.set(provider.feature, candidates);
+      listUnder(byFeature, provider.feature, provider);
     }
     return byFeature;
   }
