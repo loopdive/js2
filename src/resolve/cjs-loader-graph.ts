@@ -21,6 +21,7 @@ import {
   cycleLoader,
   esModuleInterop,
   esModuleLoader,
+  requiredEsModule,
   evaluatedCommonJs,
   freshName,
   jsonLoader,
@@ -28,7 +29,6 @@ import {
   loadedCommonJs,
   strictnessOf,
   type MainModule,
-  replacement,
   PROCESS_IMPORT,
   type RequireUses,
   requireFunction,
@@ -44,6 +44,7 @@ import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
 import { addsVar, annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { importExpressions, literalSpecifier } from "../shared/import-calls.js";
+import { type RequiredPart, requiredSpecifier, writtenSpecifier } from "../shared/contracts/required-specifier.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { type ProgramKind as CommandKind, supplies } from "./cjs-command.js";
@@ -84,30 +85,8 @@ const namesImportedFrom = (source: ts.SourceFile, specifier: string): string[] =
 const laterSpecifiersOf = (source: ts.SourceFile): Set<string> =>
   new Set(importExpressions(source).flatMap((call) => literalSpecifier(call)?.text ?? []));
 
-/** Only imports added by the require rewrite need CommonJS resolution. */
-function rewrittenRequires(source: ts.SourceFile, written: ts.SourceFile): Set<string> {
-  if (source === written) return new Set<string>();
-  const added = importedSpecifiers(written);
-  for (const specifier of importedSpecifiers(source)) added.delete(specifier);
-  return added;
-}
-
-/**
- * The specifier under which a file imports what it requires as `specifier`, where an `import()` names it too: a package may
- * have another file for that.
- */
-const REQUIRED = "cjs:required:";
-
-/** `written` with a name of its own for each import of `apart`, which the require rewrite added. */
-function withRequiresApart(written: ts.SourceFile, apart: ReadonlySet<string>): string {
-  const edits = written.statements.flatMap((statement) => {
-    const specifier = importSpecifier(statement);
-    return specifier !== undefined && apart.has(specifier) && ts.isImportDeclaration(statement)
-      ? replacement(statement.moduleSpecifier, JSON.stringify(REQUIRED + specifier))
-      : [];
-  });
-  return applyEdits(written.text, edits);
-}
+const exportedNames = (source: ts.SourceFile): Set<string> =>
+  new Set(source.statements.flatMap((statement) => [...directExportNames(statement)]));
 
 /** (#10231) Whether a sloppy file binds the function of a block outside of it too, which the top of a module cannot. */
 const bindsBlockFunction = (source: ts.SourceFile): boolean => annexBBlockFunctions(source).some(addsVar);
@@ -128,10 +107,10 @@ interface LoadedFile extends LoadedModule, ModuleImports {
   readonly startsAsCommonJs: boolean;
   /** This file exports as an ES module but still has its own CommonJS require. */
   readonly commonJsEntry: boolean;
+  /** The default of this ES module is the `module.exports` that the file writes. */
+  readonly writesWhole: boolean;
   /** See {@link CjsLoaderGraph.pathsRead}. */
   readonly entryPaths: CommonJsLinks["paths"];
-  /** What an ES module requires, for which it has imports that resolve as a `require` does. */
-  readonly requires: ReadonlySet<string>;
   readonly loads: { target: string; leading: boolean }[];
   isTimeless: boolean;
   /** Specifier to module, as `projectResolutions` holds it. */
@@ -348,14 +327,26 @@ class CjsLoaderGraph {
     const file = this.visit(filePath);
     if (!file) return undefined;
     if (file.isCommonJs) return this.open.has(filePath) ? this.cycleTarget(file) : filePath;
-    const names = new Set(file.source.statements.flatMap((statement) => [...directExportNames(statement)]));
+    return this.addModuleOfRequired(filePath, file, "__require", esModuleLoader);
+  }
+
+  /** The module whose default is what `require` of the file gives. */
+  private wholeTarget(filePath: string, requiredAs: string): string | undefined {
+    const file = this.visit(filePath, requiredAs);
+    return file && !file.isCommonJs && !file.source.isDeclarationFile
+      ? this.addModuleOfRequired(filePath, file, "__required", requiredEsModule)
+      : this.importTarget(filePath, requiredAs);
+  }
+
+  /** A module that `make` writes for a `require` of an ES module. */
+  private addModuleOfRequired(filePath: string, file: LoadedFile, kind: string, make: typeof esModuleLoader): string {
+    const names = exportedNames(file.source);
+    const whole = file.writesWhole ? "default" : names.has("module.exports") ? "module.exports" : undefined;
     const module =
-      names.has("default") && !names.has("__esModule")
+      whole === undefined && names.has("default") && !names.has("__esModule")
         ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(MADE_FOR))
         : filePath;
-    return this.addModule(`${filePath}.__require.js`, module, () =>
-      esModuleLoader(MADE_FOR, names.has("module.exports")),
-    );
+    return this.addModule(`${filePath}.${kind}.js`, module, () => make(MADE_FOR, whole));
   }
 
   private cycleTarget({ source, imports }: LoadedFile): string {
@@ -415,6 +406,12 @@ class CjsLoaderGraph {
     return this.resolve(specifier, filePath, (from) => this.resolver.resolveRequire(from, filePath));
   }
 
+  /** What an ES module imports of a `require`: what {@link joinNodeModules} adds keeps its name. */
+  private specifierOfRequired(specifier: string, part: RequiredPart): string {
+    const isAdded = !this.resolver.browserFiles && supplies(specifier, this.kind);
+    return isAdded ? specifier : requiredSpecifier(specifier, part);
+  }
+
   private linkImports(filePath: string, file: LoadedFile): void {
     for (const specifier of file.specifiers) {
       const target = this.linkImport(filePath, file, specifier);
@@ -434,20 +431,17 @@ class CjsLoaderGraph {
     // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
     // A web project resolves its packages and browser replacements first.
     if (!this.resolver.browserFiles && supplies(specifier, this.kind)) return undefined;
-    const isApart = specifier.startsWith(REQUIRED);
-    const named = isApart ? specifier.slice(REQUIRED.length) : specifier;
-    const target = this.resolve(named, filePath, (from) =>
-      isApart || file.requires.has(specifier)
-        ? this.resolver.resolveRequireInModule(from, filePath)
-        : this.resolver.resolve(from, filePath, "esm-import"),
+    const { name, part } = writtenSpecifier(specifier);
+    const target = this.resolve(name, filePath, (from) =>
+      part ? this.resolver.resolveRequireInModule(from, filePath) : this.resolver.resolve(from, filePath, "esm-import"),
     );
     if (target === null) return undefined;
     if (this.isStartupComplete) {
-      if (!this.canStart(target, named)) return undefined;
+      if (!this.canStart(target, name)) return undefined;
       const reached = this.visited.get(target);
       if (reached?.startsAsCommonJs && !reached.isCommonJs) this.isEntryImported = true;
     }
-    const module = this.importTarget(target, named);
+    const module = part === "whole" ? this.wholeTarget(target, name) : this.importTarget(target, name);
     if (module === undefined) return undefined;
     this.readMembers(filePath, file, specifier, target);
     file.imports.set(specifier, module);
@@ -540,10 +534,10 @@ class CjsLoaderGraph {
         },
         isCommonJs: false,
         startsAsCommonJs: false,
+        writesWhole: false,
         entryPaths: this.pathsRead(filePath, input),
         commonJsEntry: false,
         createdRequire: undefined,
-        requires: new Set(),
         loads: [],
         isTimeless: false,
         imports: new Map(),
@@ -564,16 +558,19 @@ class CjsLoaderGraph {
     const answered = entry ? withMainAnswered(source, this.mainModule(filePath, filePath)) : source.text;
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const rewritten =
-      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(answered, { linkMembers: commonJsEntry });
+      isCommonJs || createdRequire || source.isDeclarationFile
+        ? source.text
+        : rewriteCjsRequire(answered, {
+            linkMembers: commonJsEntry,
+            specifierOf: (specifier, part) => this.specifierOfRequired(specifier, part),
+          });
     // TypeScript takes every `.cjs` file for a module, and the rewrite makes one.
     const isModule = entry && (rewritten !== source.text || filePath.endsWith(".cjs"));
-    let text = isModule ? rewritten.replace(/^(?:#!.*\r?\n)?/, (shebang) => shebang + strictnessOf(source)) : rewritten;
-    let written = text === source.text ? source : parseModule(filePath, text);
+    const text = isModule
+      ? rewritten.replace(/^(?:#!.*\r?\n)?/, (shebang) => shebang + strictnessOf(source))
+      : rewritten;
+    const written = text === source.text ? source : parseModule(filePath, text);
     const laterSpecifiers = laterSpecifiersOf(written);
-    const requires = rewrittenRequires(source, written);
-    const apart = new Set([...requires].filter((name) => laterSpecifiers.has(name) && !supplies(name, this.kind)));
-    if (apart.size > 0) written = parseModule(filePath, (text = withRequiresApart(written, apart)));
-    for (const name of apart) requires.delete(name);
     const specifiers = isCommonJs ? new Set<string>() : importedSpecifiers(written);
     const readsProcess = !isCommonJs && !!packageOfFile(filePath) && wrapperNames(written).readsProcess;
     // The syntax itself must establish an ES module even after the package type changes.
@@ -594,10 +591,10 @@ class CjsLoaderGraph {
       source: written,
       isCommonJs,
       startsAsCommonJs: commonJs,
+      writesWhole: written !== source && exportedNames(written).has("default") && !exportedNames(source).has("default"),
       entryPaths: this.pathsRead(filePath, text, entry || createdRequire !== undefined),
       commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,
-      requires,
       loads: [],
       isTimeless: false,
       imports: new Map(),
