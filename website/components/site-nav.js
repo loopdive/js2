@@ -186,12 +186,13 @@ class SiteNav extends HTMLElement {
 
         .choice {
           position: relative;
-          flex: 0 1 136px;
+          /* A real width, not a flex basis: Safari makes the row only as wide as the empty controls at the start. */
+          width: 136px;
           min-width: 0;
         }
 
         .choice.bars {
-          flex-basis: 96px;
+          width: 96px;
         }
 
         .choice span {

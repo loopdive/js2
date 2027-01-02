@@ -39,6 +39,7 @@ import { Part } from "../packed/fixed-parts.js";
 import { readingOf } from "../packed/reading.js";
 import { rememberedByFunction } from "./function-answers.js";
 import type { DefinitionOf } from "../packed/definitions.js";
+import { SlotState } from "./slot-state.js";
 import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
@@ -87,7 +88,7 @@ const ENTRY: SlotDef = { kind: "entry" };
 const UNKNOWN: SlotDef = { kind: "unknown" };
 
 /** One definition per slot; `null` is unreachable code. */
-type State = SlotDef[] | null;
+type State = SlotState<SlotDef> | null;
 
 interface Exits {
   readonly break: State[];
@@ -111,8 +112,7 @@ export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | u
   const effects: EffectsCache = new Map();
   if (fn.asyncPlan || hidesSlotUses(fn)) return undefined;
 
-  const slotCount = fn.slots?.length ?? 0;
-  const unknownState = (): SlotDef[] => new Array<SlotDef>(slotCount).fill(UNKNOWN);
+  const stateOf = (def: SlotDef) => SlotState.filled(fn.slots?.length ?? 0, def);
   const reaching = new Map<IrValueId, SlotDef>();
   const exits = new Map<IrLabelId, Exits>();
   const exitsOf = (label: IrLabelId): Exits => {
@@ -131,14 +131,14 @@ export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | u
 
   /** A copy of `state` for the way that is taken where `condition` holds, or where it does not. */
   const guard = (state: State, condition: IrValueId, holds: boolean): State => {
-    const guarded = fork(state);
+    const guarded = state?.fork() ?? null;
     if (!guarded || !defs) return guarded;
     for (const test of slotTestsOf(condition, holds, defs)) {
-      const def = guarded[test.slot]!;
+      const def = guarded.at(test.slot);
       const tested = unguarded(def);
       // The slot may have been written since the comparison read it.
       const isTested = test.reads.every((read) => unguarded(reaching.get(read)!) === tested);
-      if (isTested) guarded[test.slot] = { kind: "guarded", def, test, tested, tests: testsOf(def) + 1 };
+      if (isTested) guarded.set(test.slot, { kind: "guarded", def, test, tested, tests: testsOf(def) + 1 });
     }
     return guarded;
   };
@@ -148,10 +148,10 @@ export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | u
     for (const instr of buffer) {
       switch (instr.kind) {
         case "slot.read":
-          reaching.set(instr.result!, state ? state[instr.slotIndex]! : UNKNOWN);
+          reaching.set(instr.result!, state?.at(instr.slotIndex) ?? UNKNOWN);
           break;
         case "slot.write":
-          if (state) state[instr.slotIndex] = { kind: "write", write: instr };
+          state?.set(instr.slotIndex, { kind: "write", write: instr });
           break;
         case "br.label":
           jump(instr, state);
@@ -190,12 +190,12 @@ export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | u
   };
 
   const walkLoop = (loop: IrLoop, before: State): State => {
-    const header = before ? [...before] : unknownState();
+    const header = before?.fork() ?? stateOf(UNKNOWN);
     const merges = new Map<number, SlotDef[]>();
     for (const slot of effectsOf(loop, effects).writeSlots) {
-      const inputs = [header[slot]!];
+      const inputs = [header.at(slot)];
       merges.set(slot, inputs);
-      header[slot] = { kind: "merge", loop, inputs };
+      header.set(slot, { kind: "merge", loop, inputs });
     }
     let afterCond: State;
     let back: State;
@@ -211,27 +211,27 @@ export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | u
       ]);
       back = loop.kind === "for.loop" ? walk(loop.update, afterBody) : afterBody;
     }
-    if (back) for (const [slot, inputs] of merges) inputs.push(back[slot]!);
+    if (back) for (const [slot, inputs] of merges) inputs.push(back.at(slot));
     const after = join([guard(afterCond, loop.condValue, false), ...exitsTo(loop.loopLabel, "break")]);
     return before ? after : null;
   };
 
   const walkSwitch = ({ discSlot, tests, bodies, breakLabel }: IrInstrSwitch, before: State): State => {
-    if (before) before[discSlot] = UNKNOWN;
+    before?.set(discSlot, UNKNOWN);
     let state: State = null;
-    for (const body of bodies) state = walk(body, join([fork(before), state]));
+    for (const body of bodies) state = walk(body, join([before?.fork() ?? null, state]));
     const hasDefault = tests.includes(null);
     return join([state, hasDefault ? null : before, ...exitsTo(breakLabel, "break")]);
   };
 
   const walkTry = ({ body, catchClause, finallyBody }: IrInstrTry, before: State): State => {
     const firstJump = jumps.length;
-    let after = walk(body, fork(before));
+    let after = walk(body, before?.fork() ?? null);
     let left = stateWithin(body, before);
     if (catchClause) {
       const { payloadSlot, body: handler } = catchClause;
-      if (left && payloadSlot >= 0) left[payloadSlot] = UNKNOWN;
-      after = join([after, walk(handler, fork(left))]);
+      if (payloadSlot >= 0) left?.set(payloadSlot, UNKNOWN);
+      after = join([after, walk(handler, left?.fork() ?? null)]);
       left = stateWithin(handler, left);
     }
     if (!finallyBody) return after;
@@ -240,31 +240,31 @@ export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | u
     const written = new Set(finallyBody.flatMap((instr) => [...effectsOf(instr, effects).writeSlots]));
     const end = walk(finallyBody, left);
     if (!end) return null;
-    for (const state of leaving) if (state) for (const slot of written) state[slot] = end[slot]!;
+    for (const state of leaving) for (const slot of written) state?.set(slot, end.at(slot));
     return after;
   };
 
   /** Everything `instr` writes becomes unknown; its reads and its jumps out see that frozen state. */
   const walkUnmodelled = (instr: IrInstr, before: State): State => {
-    const frozen = before ? before : unknownState();
-    for (const slot of effectsOf(instr, effects).writeSlots) frozen[slot] = UNKNOWN;
+    const frozen = before ?? stateOf(UNKNOWN);
+    for (const slot of effectsOf(instr, effects).writeSlots) frozen.set(slot, UNKNOWN);
     forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "slot.read") reaching.set(nested.result!, frozen[nested.slotIndex]!);
-      else if (nested.kind === "br.label") jump(nested, [...frozen]);
+      if (nested.kind === "slot.read") reaching.set(nested.result!, frozen.at(nested.slotIndex));
+      else if (nested.kind === "br.label") jump(nested, frozen.fork());
     });
     return before ? frozen : null;
   };
 
   /** The states at the end of the blocks that branch to a block which is still to be walked. */
   const entries = new Map<IrBlockId, State[]>(fn.blocks.map(({ id }) => [id, []]));
-  entries.get(fn.blocks[0]!.id)!.push(new Array<SlotDef>(slotCount).fill(ENTRY));
+  entries.get(fn.blocks[0]!.id)!.push(stateOf(ENTRY));
   for (const { id, instrs, terminator } of fn.blocks) {
     const after = walk(instrs, join(entries.get(id)!));
     entries.delete(id);
     for (const { target } of successorsOf(terminator)) {
       const states = entries.get(target);
       if (!states) return undefined;
-      states.push(fork(after));
+      states.push(after?.fork() ?? null);
     }
   }
   return { reaching };
@@ -277,34 +277,22 @@ function stateWithin(buffer: readonly IrInstr[], before: State): State {
   const add = (slot: number, def: SlotDef): void => {
     const known = inputs.get(slot);
     if (known) known.push(def);
-    else inputs.set(slot, [before[slot]!, def]);
+    else inputs.set(slot, [before.at(slot), def]);
   };
   for (const instr of buffer)
     forEachInstrDeep(instr, (nested) => {
       if (nested.kind === "slot.write") add(nested.slotIndex, { kind: "write", write: nested });
       for (const slot of stateSlotsOf(nested)) add(slot, UNKNOWN);
     });
-  return before.map((def, slot) => (inputs.has(slot) ? { kind: "merge", inputs: inputs.get(slot)! } : def));
-}
-
-function fork(state: State): State {
-  return state ? [...state] : null;
+  const within = before.fork();
+  for (const [slot, defs] of inputs) within.set(slot, { kind: "merge", inputs: defs });
+  return within;
 }
 
 /** The state where every reachable input may have been taken: the arms of `branch`, if it is given. */
 function join(states: readonly State[], branch?: IrBranch): State {
-  const live = states.filter((state): state is SlotDef[] => state !== null);
-  if (live.length < 2) return live[0] ?? null;
-  // Most slots have one definition on all ways, so only the others cost more than a look (a function can have
-  // thousands of slots and of branches).
-  return live[0]!.map((def, slot) =>
-    live.every((state) => state[slot] === def)
-      ? def
-      : joinDefs(
-          live.map((state) => state[slot]!),
-          branch,
-        ),
-  );
+  const [first, ...others] = states.filter((state) => state !== null);
+  return first?.joined(others, (inputs) => joinDefs(inputs, branch)) ?? null;
 }
 
 function joinDefs(inputs: readonly SlotDef[], branch?: IrBranch): SlotDef {
