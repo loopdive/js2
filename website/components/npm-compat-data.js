@@ -48,6 +48,7 @@ const LANE_PROBLEMS = {
   "result-mismatch": "Result mismatch",
   "oracle-unavailable": "Node comparison unavailable",
   "runtime-error": "Runtime error",
+  unsupported: "Can't be compiled",
 };
 
 function laneProblem(lane) {

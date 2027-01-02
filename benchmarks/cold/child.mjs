@@ -31,7 +31,7 @@ const START = {
   },
 };
 
-const { kind, file, entry, args, input, page: pageFile } = JSON.parse(process.argv[2]);
+const { kind, file, entry, args, input, page: pageFile, settled } = JSON.parse(process.argv[2]);
 const program = readFileSync(file, kind === "js" ? "utf8" : undefined);
 // The page is there before the program, like the browser's.
 const page = pageFile && (await import(pathToFileURL(pageFile)));
@@ -43,6 +43,14 @@ let ms = performance.now() - loadStarted;
 // Handing over the input is the work of the host, not of the program.
 if (inputText) loadRuntimeInput(exports, inputText);
 const callStarted = performance.now();
-const result = Number(exports[entry](...args));
+let result = Number(exports[entry](...args));
+if (settled) {
+  result = exports[settled]();
+  // The module ran its promise jobs itself. Those of JavaScript run when this code waits.
+  while (kind === "js" && Number.isNaN(result)) {
+    await new Promise(setImmediate);
+    result = exports[settled]();
+  }
+}
 ms += performance.now() - callStarted;
 console.log(JSON.stringify({ us: ms * 1000, result: String(result) }));

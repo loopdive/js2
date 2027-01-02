@@ -14,9 +14,9 @@ const ORDER_TIMING = {
 const BALANCED_ORDER = ["wasm", "node", "node", "wasm", "wasm", "node", "node", "wasm"];
 
 describe("#4666 npm performance pairing", () => {
-  it("alternates Wasm-first and Node-first measurement rounds", () => {
+  it("alternates Wasm-first and Node-first measurement rounds", async () => {
     const standaloneOrder: string[] = [];
-    measureStandalonePerf(
+    await measureStandalonePerf(
       "order",
       () => {
         standaloneOrder.push("wasm");

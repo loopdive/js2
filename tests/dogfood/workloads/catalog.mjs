@@ -2,7 +2,7 @@
 // (#11072) The speed tests of the packages with a tarball of their own in `fixtures/`, without Acorn: that parses its
 // own bundle, a text of 230 KB which the program gets after it was started (`perfAcorn` in the generator).
 import { PRIVATE_NODE } from "../popular/operations.mjs";
-import { html, javascript, markdown, typescript } from "./texts.mjs";
+import { css, html, javascript, markdown, typescript } from "./texts.mjs";
 import { variants, workload } from "./workload.mjs";
 
 /** lodash and lodash-es do the same work, each through the import that its users write. */
@@ -87,7 +87,7 @@ export const catalogSpecs = {
     },
   ),
   eslint: workload(
-    "check 70 lines with 6 rules",
+    "check 60 lines with 6 rules",
     variants(javascript),
     ({ Linter }) => {
       const linter = new Linter();
@@ -247,21 +247,66 @@ export const catalogSpecs = {
     { names: ["JSDOM"], importPath: "package/lib/api.js", ...PRIVATE_NODE },
   ),
   webpack: workload(
-    "check the settings and create a compiler with its plugins",
+    "bundle three modules from memory",
     ["app", "admin", "worker"],
-    (webpack) => (name) => {
-      const compiler = webpack({
-        mode: "production",
-        context: "/project",
-        entry: { [name]: "./src/" + name + ".js" },
-        output: { path: "/project/dist", filename: "[name].[contenthash].js" },
-        module: { rules: [{ test: /\.css$/, type: "asset/source" }] },
-        plugins: [new webpack.DefinePlugin({ VERSION: '"1"' })],
-      });
-      const { compilation, make, thisCompilation } = compiler.hooks;
-      return compilation.taps.length * 100 + thisCompilation.taps.length * 10 + make.taps.length + name.length;
+    (webpack) => {
+      const files = new Map([
+        ["/project/src/tax.js", "export const tax = 0.19; export const unused = 1;"],
+        [
+          "/project/src/cart.js",
+          `import { tax } from "./tax.js";
+export class Cart {
+  items = [];
+  add(item) { this.items.push(item); return this; }
+  total() { return this.items.reduce((sum, item) => sum + item.price, 0) * (1 + tax); }
+}`,
+        ],
+      ]);
+      const missing = (path) => Object.assign(new Error("no such file: " + path), { code: "ENOENT" });
+      const stat = (path, done) => {
+        const isFile = files.has(path);
+        const isDirectory = !isFile && "/project/src/".startsWith(path === "/" ? path : path + "/");
+        if (!isFile && !isDirectory) return done(missing(path));
+        done(null, { isFile: () => isFile, isDirectory: () => isDirectory, mtimeMs: 0, size: 0 });
+      };
+      const inputFileSystem = {
+        stat,
+        lstat: stat,
+        readFile: (path, done) => (files.has(path) ? done(null, Buffer.from(files.get(path))) : done(missing(path))),
+        readlink: (path, done) => done(Object.assign(new Error("not a link: " + path), { code: "EINVAL" })),
+      };
+      return (name) => {
+        files.set(
+          "/project/src/" + name + ".js",
+          `import { Cart } from "./cart.js"; console.log("${name}", new Cart().add({ price: 2 }).total());`,
+        );
+        const compiler = webpack({
+          mode: "production",
+          context: "/project",
+          entry: "./src/" + name + ".js",
+          output: { path: "/dist" },
+          // The minifier, another package, runs in threads.
+          optimization: { minimize: false },
+        });
+        let written = 0;
+        compiler.inputFileSystem = inputFileSystem;
+        compiler.outputFileSystem = {
+          mkdir: (_path, done) => done(null),
+          stat: (path, done) => done(missing(path)),
+          writeFile: (_path, content, done) => {
+            written += content.length;
+            done(null);
+          },
+        };
+        return new Promise((resolve, reject) => {
+          compiler.run((error, stats) => {
+            if (error || stats.hasErrors()) reject(error ?? new Error(stats.toString()));
+            else resolve(written * 10 + stats.compilation.modules.size);
+          });
+        });
+      };
     },
-    { importPath: "package/lib/index.js" },
+    { isAsync: true, importPath: "package/lib/index.js" },
   ),
   uuid: workload(
     "10 name-based ids, read and written",
@@ -279,7 +324,7 @@ export const catalogSpecs = {
     { names: ["parse", "stringify", "v5", "validate", "version"], importPath: "package/dist/index.js" },
   ),
   typescript: workload(
-    "70 lines of TypeScript to JavaScript",
+    "40 lines of TypeScript to JavaScript",
     variants(typescript),
     ({ ModuleKind, ScriptTarget, transpileModule }) => {
       const compilerOptions = { module: ModuleKind.ESNext, target: ScriptTarget.ES2020 };
@@ -437,5 +482,68 @@ export const catalogSpecs = {
         return document.toString().length + document.querySelectorAll("a[href]").length;
       },
     { names: ["parseHTML"], importPath: "package/worker.js" },
+  ),
+  prettier: workload(
+    "format 60 lines of JavaScript",
+    variants(javascript),
+    ({ estree, format, parser }) => {
+      const plugins = [parser, estree];
+      return async (source) => {
+        const formatted = await format(source, { parser: "acorn", plugins, singleQuote: true });
+        let sum = 0;
+        for (let i = 0; i < formatted.length; i++) sum += formatted.charCodeAt(i);
+        return sum;
+      };
+    },
+    {
+      isAsync: true,
+      names: ["format"],
+      parts: { estree: "./package/plugins/estree.mjs#default", parser: "./package/plugins/acorn.mjs#default" },
+      importPath: "package/standalone.mjs",
+    },
+  ),
+  stylelint: workload(
+    "check 80 lines of CSS with 5 rules",
+    variants((n) => css(n) + "\na { top: 0; top: 1px }\nb:hoover { }".repeat(n + 1)),
+    (stylelint) => {
+      const rules = {
+        "block-no-empty": true,
+        "color-hex-length": "long",
+        "declaration-block-no-duplicate-properties": true,
+        "length-zero-no-unit": true,
+        "selector-pseudo-class-no-unknown": true,
+      };
+      return async (code) => {
+        const { results } = await stylelint.lint({ code, config: { rules } });
+        let sum = 0;
+        for (const { line, column, text } of results[0].warnings) sum += line * 100 + column + text.length;
+        return sum;
+      };
+    },
+    { isAsync: true, importPath: "package/lib/index.mjs", ...PRIVATE_NODE },
+  ),
+  tailwindcss: workload(
+    "compile a theme and build the CSS for 20 classes",
+    ["red", "blue", "green"],
+    ({ compile }) =>
+      async (color) => {
+        const theme = `@theme { --spacing: 0.25rem; --color-${color}-500: #f00; --breakpoint-md: 48rem; }\n@tailwind utilities;`;
+        const { build } = await compile(theme + "\n.card { @apply flex p-4; }");
+        const classes = ["flex", "grid", "hidden", "underline", "md:flex", "hover:underline", "unknown"];
+        for (let i = 1; i < 5; i++) classes.push("p-" + i, "mt-" + i, "md:w-" + i);
+        return build([...classes, "text-" + color + "-500", "bg-" + color + "-500/50"]).length;
+      },
+    { isAsync: true, names: ["compile"], importPath: "package/dist/lib.mjs" },
+  ),
+  jest: workload(
+    "read the arguments of its command",
+    ["--ci --maxWorkers=2 src", "--coverage -t name a b", "--watchAll=false --bail 3"],
+    ({ buildArgv }) =>
+      async (line) => {
+        // `$0` is the name of the program that calls, not an answer to the line.
+        const { $0: _caller, ...options } = await buildArgv(line.split(" "));
+        return JSON.stringify(options).length;
+      },
+    { isAsync: true, names: ["buildArgv"], importPath: "package/build/index.mjs" },
   ),
 };
