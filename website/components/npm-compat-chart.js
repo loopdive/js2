@@ -20,7 +20,7 @@ import {
   totals,
   withinEdition,
 } from "./npm-compat-data.js";
-import { packageDetails, testResult } from "./npm-compat-details.js";
+import { packageDetails, testResults } from "./npm-compat-details.js";
 
 const STYLE = `
   .totals { display: flex; flex-wrap: wrap; gap: 28px 64px; margin: 0 0 44px; }
@@ -37,7 +37,7 @@ const STYLE = `
 
 const SORTS = { popular: "Popularity", warm: "Warm speed", cold: "Cold speed" };
 
-const NOTES = { tests: "passed, built for WasmGC", cold: "first run in a new process", warm: "after many calls" };
+const NOTES = { tests: "own tests passed, unless noted", cold: "first run in a new process", warm: "after many calls" };
 
 function sortIn(href) {
   const sort = new URL(href).searchParams.get("sort");
@@ -53,7 +53,7 @@ function withSort(href, sort) {
 
 const rowOf = (program) => ({
   ...program,
-  tests: testResult(program.pkg),
+  ...testResults(program),
   details: () => packageDetails(program),
 });
 
@@ -172,8 +172,7 @@ class NpmCompatChart extends HTMLElement {
     const shown = own.slice(0, Number(this.getAttribute("limit")));
     const rows = shown.map(({ name, pkg, lanes }) => ({
       name,
-      tests: testResult(pkg),
-      lanes: lanes.map(withoutTrend),
+      ...testResults({ pkg, lanes: lanes.map(withoutTrend) }),
     }));
     return [
       totalsList(programs),
