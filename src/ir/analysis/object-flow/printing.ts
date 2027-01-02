@@ -6,12 +6,12 @@ import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
 import { CONSOLE_METHOD_NAMES } from "../../../shared/contracts/console-output.js";
 import type { BuiltIns } from "./built-ins.js";
-import type { StartOrder } from "./constructor-fields.js";
-import { isPrimitive, type Known, objectsOf, UNDEFINED } from "./known.js";
+import { type Known, objectsOf } from "./known.js";
 import type { Machine } from "./machine.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, isPrivate } from "./objects.js";
 import { onlyBuiltIn } from "./only-built-in.js";
-import { fieldNames, isPlainLiteral } from "./sealed-layouts.js";
+import { fieldNames, hasHolder } from "./sealed-layouts.js";
+import { lateField, startOrderOf } from "./start-order.js";
 
 type PrintCall = ts.CallExpression & { readonly expression: ts.PropertyAccessExpression };
 
@@ -51,42 +51,16 @@ export interface PrintedFields {
   readonly always: readonly string[];
   /** The one that a store adds later, if it comes to that. It never has the value then that the prototype gives. */
   readonly late: string | undefined;
+  /** (#10886) Whether another object can have more of them (`indexed-instances.ts`). */
+  readonly hasHolder: boolean;
 }
 
 /** What the console prints of the object, where every struct of its kind tells that. */
 export function printedFields(object: AbstractObject): PrintedFields | undefined {
   const start = startOrderOf(object);
-  // Elements stand before the fields.
-  const names = object.names() && fieldNames(object)?.filter((name) => !name.startsWith("#"));
-  if (!start || !names) return undefined;
-  const [late, ...others] = names.filter((name) => !start.order.includes(name));
-  if (others.length > 0 || (late !== undefined && !isSeenOnceStored(object, late))) return undefined;
-  return { always: start.order.filter((name) => names.includes(name) && !start.hidden.has(name)), late };
+  const names = fieldNames(object);
+  const told = names && lateField(object, names);
+  if (!start || !told) return undefined;
+  const always = start.order.filter((name) => !isPrivate(name) && names.includes(name) && !start.hidden.has(name));
+  return { always, late: told.late, hasHolder: hasHolder(object) };
 }
-
-/** Whether a slot that holds what the prototypes give says that the object does not have the field. */
-function isSeenOnceStored(object: AbstractObject, name: string): boolean {
-  const own = object.stored(name);
-  const above = [...object.chain()].filter((each) => each !== object && each.offers(name));
-  const inherited = above.length > 0 ? above.map((each) => each.stored(name)) : [UNDEFINED];
-  const isApart = ({ types, open }: Known): boolean =>
-    !open &&
-    types.size > 0 &&
-    [...types].every((type) => !own.types.has(type) && (!isPrimitive(type) || !above.length));
-  return !own.open && inherited.every(isApart);
-}
-
-function startOrderOf(object: AbstractObject): StartOrder | undefined {
-  const { at } = object.origin;
-  if (typeof at !== "string" && isPlainLiteral(at))
-    return {
-      order: at.properties.map(({ name }) => (name as ts.Identifier | ts.StringLiteral).text),
-      hidden: new Set(),
-    };
-  const [first, ...others] = [...object.starts.values()].map((start) => start());
-  const isSame = others.every((other) => first && other && isSameOrder(first, other));
-  return isSame ? first : undefined;
-}
-
-const isSameOrder = (one: StartOrder, other: StartOrder): boolean =>
-  one.order.join() === other.order.join() && [...one.hidden].join() === [...other.hidden].join();

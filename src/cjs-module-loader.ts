@@ -10,7 +10,7 @@
 //
 // So a module runs when Node runs it, a cycle sees the exports so far, and importers get the final `module.exports`.
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
-// `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
+// `resolve/cjs-loader-graph.ts`. The module's first directive says where the file's code is sloppy.
 
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import {
@@ -27,8 +27,9 @@ import {
   isStoreTarget,
 } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
-import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY, LOADER_EXPORT, SLOPPY_DIRECTIVE } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
+import { hasUseStrictPrologue } from "./shared/is-strict-function.js";
 import { jsonInitializer } from "./shared/json-initializer.js";
 import { ts } from "./ts-api.js";
 
@@ -49,6 +50,8 @@ export interface MainModule {
 export interface CommonJsLinks {
   /** The specifiers the graph has a module for. */
   readonly linked: ReadonlySet<string>;
+  /** For a specifier that the program computes: the text that it has then, undefined where it can't have it. */
+  readonly computed?: ReadonlyMap<string, string | undefined>;
   /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
   readonly main?: MainModule;
   /** This file starts in an unmodified realm before any other user module can run. */
@@ -266,8 +269,12 @@ export function withMainAnswered(source: ts.SourceFile, main: MainModule | undef
   return [text, ...aborts.functions.values()].join("\n");
 }
 
+/** What a module that is made of this CommonJS file begins with: a module's code is strict, and the file's may not be. */
+export const strictnessOf = (source: ts.SourceFile): string =>
+  hasUseStrictPrologue(source.statements) ? "" : SLOPPY_DIRECTIVE;
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, { linked, computed, main, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
   const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
@@ -282,10 +289,16 @@ function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }:
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
   const closed = names.moduleAlias === "closed" || (freshModule === true && names.moduleAlias === "fresh");
-  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts, closed) : "";
+  const byName = new Map(
+    [...loaders].flatMap(([specifier, loader]) => {
+      const name = computed?.has(specifier) ? computed.get(specifier) : specifier;
+      return name === undefined ? [] : [[name, loader] as const];
+    }),
+  );
+  const requireText = leavesRequire ? requireFunction("require", names, byName, aborts, closed) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
   return {
-    prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
+    prelude: strictnessOf(source) + imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),
     /** The name of the module's own `this`, where it is used. */
     thisName: thisEdits.length > 0 ? thisName : undefined,

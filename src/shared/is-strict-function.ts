@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
+import { SLOPPY_MODULE } from "./contracts/cjs-loader-abi.js";
 import { isUseStrictDirectiveExpression } from "./use-strict-directive.js";
 
 /** True when the prologue of `body` opens with a `"use strict"` directive. */
@@ -78,7 +79,7 @@ export function isStrictContext(node: ts.Node, inferModuleStrict = true): boolea
     // NOT scriptKind — so test262 sloppy `.js` cases compiled as `test.ts`
     // (no import/export) stay sloppy/mapped.
     if (ts.isSourceFile(current))
-      return hasUseStrictPrologue(current.statements) || (inferModuleStrict && isModuleSourceFile(current));
+      return hasUseStrictPrologue(current.statements) || (inferModuleStrict && isStrictModule(current));
   }
   return false;
 }
@@ -123,3 +124,13 @@ export function isModuleSourceFile(sf: ts.SourceFile): boolean {
   if (sf.impliedNodeFormat === ts.ModuleKind.ESNext) return true;
   return false;
 }
+
+/** Whether the code of `file` is strict because it is a module: not what js2 made of sloppy CommonJS. */
+export const isStrictModule = (file: ts.SourceFile): boolean => isModuleSourceFile(file) && !isSloppyModule(file);
+
+/** Whether js2 made the module of a CommonJS file whose code is sloppy. */
+export const isSloppyModule = ({ statements: [first] }: ts.SourceFile): boolean =>
+  first !== undefined &&
+  ts.isExpressionStatement(first) &&
+  ts.isStringLiteral(first.expression) &&
+  first.expression.text === SLOPPY_MODULE;
