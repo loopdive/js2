@@ -24,7 +24,8 @@ export const hasOwnTests = (name) => Object.hasOwn(PINS, name);
 export const ownTestNames = Object.keys(PINS);
 
 const NATIVE_LIMIT_MS = 300_000;
-const COMPILE_LIMIT_MS = 600_000;
+/** The tests of glob take 13 minutes, next to another compile. */
+const COMPILE_LIMIT_MS = 1_500_000;
 /** Since this process began: a package has its own in CI, which gives it 350 minutes for everything. */
 const TOTAL_LIMIT_MS = 9_000_000;
 const NO_RESULT = { count: 0, names: [], statuses: [], errors: [] };
@@ -103,7 +104,10 @@ export function runInNode(entry) {
       { timeout: NATIVE_LIMIT_MS, maxBuffer: 1 << 28, cwd: root },
       (error, _out, stderr) => {
         try {
-          resolve(JSON.parse(readFileSync(output, "utf8")));
+          const result = JSON.parse(readFileSync(output, "utf8"));
+          // A name can hold a path, and the repository's directory is the root of a compiled program.
+          const nameOfPath = (name) => name.replaceAll(`${root}/`, "/").replaceAll(root, "/");
+          resolve({ ...result, names: result.names.map(nameOfPath) });
         } catch {
           resolve({ ...NO_RESULT, fatal: error?.killed ? "Node did not finish" : stderr.slice(-2000) });
         }
