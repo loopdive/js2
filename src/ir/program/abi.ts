@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { abiOrderKey } from "../../shared/contracts/abi-entry-index.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type {
   IrBindingId,
@@ -234,7 +235,6 @@ export class ProgramAbiInvariantError extends Error {
 }
 
 const indexKey = (finalIndex: ProgramAbiFinalIndex): string => `${finalIndex.space}:${finalIndex.index}`;
-const orderKey = (order: ProgramAbiOrderKey): string => `${order.sourceOrder}:${order.declarationOrder}`;
 
 function compareOrder(a: ProgramAbiOrderKey, b: ProgramAbiOrderKey): number {
   return a.sourceOrder - b.sourceOrder || a.declarationOrder - b.declarationOrder;
@@ -376,7 +376,7 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
         `binding ${entry.id} has an invalid structural reference key`,
       );
     }
-    const structuralOrder = orderKey(entry.order);
+    const structuralOrder = abiOrderKey(entry.order);
     const previousOrderOwner = this.orderOwner(structuralOrder);
     if (previousOrderOwner) {
       throw new ProgramAbiInvariantError(

@@ -129,15 +129,12 @@ export function preparedFrameFiller(frames: PreparedFrames, context: FrameFillCo
     } else if (generatorFrame) {
       if (!lane || !errors || !generators || exceptionTag?.kind !== "tag")
         emissionFailed("generator frame lost its lane, its errors, its realm or its exception tag");
-      const calls = new Map(
-        [...functionsByKey].filter((row): row is [string, FunctionReservation] => row[1].kind === "function"),
-      );
       fillPreparedNativeGeneratorFrame(
         reservations,
         generatorFrame,
         nativeGeneratorFrameDependencies(reservations, lane, errors, generators, {
           tag: exceptionTag,
-          calls,
+          calls: functionsByKey,
           assertAccepted,
         }),
       );

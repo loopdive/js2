@@ -37,8 +37,9 @@ import {
   YOURS,
 } from "./wire.js";
 
-const { apply, construct, defineProperty, deleteProperty, get, getOwnPropertyDescriptor, getPrototypeOf } = Reflect;
-const { has, isExtensible, ownKeys, preventExtensions, set, setPrototypeOf } = Reflect;
+export const { apply, getOwnPropertyDescriptor, ownKeys } = Reflect;
+const { construct, defineProperty, deleteProperty, get, getPrototypeOf } = Reflect;
+const { has, isExtensible, preventExtensions, set, setPrototypeOf } = Reflect;
 const isArray = Array.isArray;
 const ProxyClass = Proxy;
 const BigIntOf = BigInt;
@@ -50,13 +51,13 @@ const bind = Function.prototype.bind;
 const mapGet = Map.prototype.get;
 const mapSet = Map.prototype.set;
 const mapDelete = Map.prototype.delete;
-const mapForEach = Map.prototype.forEach;
-const MapClass = Map;
+export const mapForEach = Map.prototype.forEach;
+export const MapClass = Map;
 const weakGet = WeakMap.prototype.get;
 const weakSet = WeakMap.prototype.set;
 
-const lookUp = <Value>(map: Map<unknown, Value>, key: unknown): Value | undefined => apply(mapGet, map, [key]);
-const store = (map: Map<unknown, unknown>, key: unknown, value: unknown): void => {
+export const lookUp = <Value>(map: Map<unknown, Value>, key: unknown): Value | undefined => apply(mapGet, map, [key]);
+export const store = (map: Map<unknown, unknown>, key: unknown, value: unknown): void => {
   apply(mapSet, map, [key, value]);
 };
 
@@ -77,7 +78,7 @@ const SYMBOLS: readonly symbol[] = [
 ];
 
 /** The objects that both sides have, in one order: each side takes its own for the other's. */
-const SHARED_OBJECTS: readonly object[] = [
+export const SHARED_OBJECTS: readonly object[] = [
   Object,
   Object.prototype,
   Function,
@@ -133,9 +134,11 @@ function fieldsOf(descriptor: PropertyDescriptor): unknown[] {
   const fields: unknown[] = [];
   for (let i = 0; i < DESCRIPTOR_FIELDS.length; i++) {
     const name = DESCRIPTOR_FIELDS[i]!;
-    if (!has(descriptor, name)) continue;
+    // The program may have added one of these names to `Object.prototype`.
+    const field = getOwnPropertyDescriptor(descriptor, name);
+    if (!field) continue;
     fields[fields.length] = name;
-    fields[fields.length] = descriptor[name];
+    fields[fields.length] = field.value;
   }
   return fields;
 }
@@ -174,6 +177,15 @@ const SWEEP_FROM = 1000;
 /** Where a request names no object. */
 export const NO_OBJECT = -1;
 
+/** What one side adds to shared objects, by name, for the other side's counterparts. */
+export interface Additions {
+  /** Brings a name that is known to be one up to date. */
+  refresh(key: PropertyKey): void;
+  /** Whether it is one that the other side has not got yet. */
+  isNew(key: PropertyKey): boolean;
+  add(key: PropertyKey): void;
+}
+
 export class Membrane {
   readonly #line: Line;
   readonly #keep: Keep;
@@ -189,7 +201,13 @@ export class Membrane {
   #sweepAt = SWEEP_FROM;
   #sharedId = NO_OBJECT;
 
-  constructor(line: Line, keep: Keep, answer: (operation: number, values: readonly unknown[]) => unknown) {
+  constructor(
+    line: Line,
+    keep: Keep,
+    answer: (operation: number, values: readonly unknown[]) => unknown,
+    /** What a stand-in asks for. Undefined where the program itself looks up what its objects inherit. */
+    readonly additions?: Additions,
+  ) {
     this.#line = line;
     this.#keep = keep;
     this.#answer = answer;
@@ -205,10 +223,15 @@ export class Membrane {
     apply(weakSet, this.#otherIds, [own, id]);
   }
 
+  /** Works on what `object` is on the other side: what it stands for, or the counterpart of a shared one. */
+  handlerOf(object: object): StandIn {
+    return new StandIn(this, apply(weakGet, this.#otherIds, [object])!);
+  }
+
   /** Lets what `make` gives stand for what `proxy` stands for. */
   replaceStandIn(proxy: object, make: (handler: StandIn) => object): object {
     const id = apply(weakGet, this.#otherIds, [proxy])!;
-    const standIn = make(new StandIn(this, id));
+    const standIn = make(this.handlerOf(proxy));
     store(this.#received, id, { id, times: Infinity, standIn: () => standIn });
     apply(weakSet, this.#otherIds, [standIn, id]);
     return standIn;
@@ -474,14 +497,26 @@ export class StandIn implements ProxyHandler<any> {
   #request(operation: number, values: readonly unknown[]): any {
     return this.#membrane.request(operation, this.#id, values);
   }
+  /** Whether the lookup of `key` found nothing because the other side has not got it yet. It has it then. */
+  #getsAddition(key: PropertyKey): boolean {
+    const additions = this.#membrane.additions;
+    if (!additions?.isNew(key) || this.#request(HAS, [key])) return false;
+    additions.add(key);
+    return true;
+  }
   get(_: object, key: PropertyKey, receiver: unknown): unknown {
-    return this.#request(GET, [key, receiver]);
+    this.#membrane.additions?.refresh(key);
+    const value = this.#request(GET, [key, receiver]);
+    return value === undefined && this.#getsAddition(key) ? this.#request(GET, [key, receiver]) : value;
   }
   set(_: object, key: PropertyKey, value: unknown, receiver: unknown): boolean {
+    this.#membrane.additions?.refresh(key);
+    this.#getsAddition(key);
     return this.#request(SET, [key, value, receiver]);
   }
   has(_: object, key: PropertyKey): boolean {
-    return this.#request(HAS, [key]);
+    this.#membrane.additions?.refresh(key);
+    return this.#request(HAS, [key]) || (this.#getsAddition(key) && this.#request(HAS, [key]));
   }
   deleteProperty(_: object, key: PropertyKey): boolean {
     return this.#request(DELETE, [key]);

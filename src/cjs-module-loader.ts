@@ -390,20 +390,26 @@ export function __cjs_load() {
 /**
  * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. As in
  * Node, each is read once, when the file has run, and is undefined if it is no own property or its getter throws.
+ * `members`: names that code compiled to CommonJS reads of `module.exports`, inherited ones too.
  */
-export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>, nodeMarker = false): string {
+export function commonJsFacade(
+  loaderSpecifier: string,
+  names: ReadonlySet<string>,
+  members: ReadonlySet<string>,
+  nodeMarker = false,
+): string {
   const reads: string[] = [];
   const exported = ["__cjs_exports as default"];
   // Node 23+ also names the snapshot itself, even if the object has an own property by this name.
   if (nodeMarker) exported.push('__cjs_exports as "module.exports"');
-  for (const name of names) {
+  for (const name of new Set([...names, ...members])) {
     if (name === "default" || (nodeMarker && name === "module.exports")) continue;
     const isIdentifier = /^[A-Za-z_$][\w$]*$/.test(name);
     const quoted = JSON.stringify(name);
     const variable = `__cjs_export${reads.length}`;
     exported.push(`${variable} as ${isIdentifier ? name : quoted}`);
     reads.push(`let ${variable};
-if (Object.hasOwn(__cjs_exports, ${quoted})) {
+if (${names.has(name) ? `Object.hasOwn(__cjs_exports, ${quoted})` : "__cjs_exports != null"}) {
   try {
     ${variable} = __cjs_exports${isIdentifier ? `.${name}` : `[${quoted}]`};
   } catch {}
@@ -422,11 +428,19 @@ export function esModuleInterop(moduleSpecifier: string): string {
   return `export * from ${from};\nexport { default } from ${from};\nexport const __esModule = true;\n`;
 }
 
-/** The loader of an ES module: `require` gives its namespace, or the export it names `module.exports`. */
-export function esModuleLoader(moduleSpecifier: string, namesModuleExports: boolean): string {
-  const binding = namesModuleExports ? `{ "module.exports" as __cjs_exports }` : "* as __cjs_exports";
-  return `import ${binding} from ${JSON.stringify(moduleSpecifier)};
-export function __cjs_load() {
+/** What `require` gives of an ES module, as `__cjs_exports`: its namespace, or the export `whole` that stands for it. */
+function importOfRequired(moduleSpecifier: string, whole: string | undefined): string {
+  const binding = whole === undefined ? "* as __cjs_exports" : `{ ${JSON.stringify(whole)} as __cjs_exports }`;
+  return `import ${binding} from ${JSON.stringify(moduleSpecifier)};\n`;
+}
+
+/** A module whose default is what `require` gives of an ES module. */
+export const requiredEsModule = (moduleSpecifier: string, whole: string | undefined): string =>
+  `${importOfRequired(moduleSpecifier, whole)}export { __cjs_exports as default };\n`;
+
+/** The loader of an ES module. */
+export function esModuleLoader(moduleSpecifier: string, whole: string | undefined): string {
+  return `${importOfRequired(moduleSpecifier, whole)}export function __cjs_load() {
   return __cjs_exports;
 }
 `;

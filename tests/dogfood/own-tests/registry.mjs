@@ -14,6 +14,7 @@ export const NOT_LOADED = "the file could not be loaded";
 const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
+let endsOfFile: any[] = [];
 const allHooks: any[] = [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll];
 let hooksOfSetup: any[] = [[], [], [], []];
 /** The hooks that the package's setup module registered belong to every file. */
@@ -25,11 +26,23 @@ let atEnd: any[] = [];
 export function atEndOfFile(work: any): void {
   atEnd.push(work);
 }
-let endsOfFile: any[] = [];
-/** What follows belongs to this file, and the hooks of the one before do not. */
+const start = process.cwd();
+let folder = { path: start };
+function enter(path: string): void {
+  if (process.cwd() !== path) process.chdir(path);
+}
+/**
+ * What follows belongs to this file, and the hooks of the one before do not. Each file begins in the same working
+ * directory, and its tests run in the one that it leaves.
+ */
 export function beginFile(name: string): void {
   currentFile = name;
+  folder.path = process.cwd();
+  enter(start);
+  const own = { path: start };
+  folder = own;
   allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
+  beforeAll(() => enter(own.path));
   const ends: any[] = (endsOfFile = []);
   afterAll(async () => {
     while (ends.length > 0) await ends.pop()();
@@ -37,6 +50,8 @@ export function beginFile(name: string): void {
 }
 /** Runs the hook after the last test of the file, also where no test follows it. */
 export const afterFile = (hook: any): void => void endsOfFile.push(hook);
+/** What returns.js saw, by the name of the function. */
+export const returned = new Map<string, any>();
 export const fileName = (): string => currentFile;
 /** Runs a file, which registers its tests. What it throws costs only its own, as in a runner with a process for each. */
 export async function loadFile(name: string, load: any): Promise<any> {

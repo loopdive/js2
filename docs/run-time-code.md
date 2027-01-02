@@ -46,8 +46,13 @@ Objects:
   date's text and loses the milliseconds, `new Uint8Array(buffer)` is empty and `new DataView(buffer)` throws. Their
   methods work: write `new Date(date.getTime())`, or make the view on the side of the buffer.
   `Object.prototype.toString.call(date)` answers `[object Object]`.
-- What a program changes in the built-ins (`Array.prototype.last = …`, `Date = FakeDate`) does not reach the arrays and
-  dates that a text makes. `--freeze-built-ins` does not freeze those of QuickJS.
+- What the program adds to a built-in prototype (`Array.prototype.last = …`) is there for the objects of a text too, when
+  the program reads it and when the next text runs. Only the next text brings it to a function from an earlier text, and
+  where it hides another built-in (`Map.prototype.toString = …` hides the one of `Object.prototype`).
+  Each side keeps its own of everything else: a built-in method or value that the program replaces
+  (`Array.prototype.sort = …`, `Date = FakeDate`), additions to `Object`, `Array` and the other functions themselves, to
+  `%TypedArray%.prototype`, another prototype of a prototype, and what a text changes in its built-ins.
+  `--freeze-built-ins` does not freeze the built-ins of QuickJS.
 - The program holds the objects that it got from a text until it ends. In the other direction they are freed.
 
 Everything else:

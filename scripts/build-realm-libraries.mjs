@@ -67,7 +67,7 @@ const LIBRARIES = {
     JOINT_ITERATION: [...SHARED_MODULES.map((module) => `../${module}`), ...["records", "joint-iteration"]],
   },
   "run-time-code": {
-    RUN_TIME_CODE: ["wire", "membrane", "host", "globals"],
+    RUN_TIME_CODE: ["wire", "membrane", "prototypes", "host", "globals"],
     RUN_TIME_CODE_REFUSED: ["refused", "globals"],
     // The engine runs it, not the program.
     GUEST: ["wire", "membrane", "guest"],

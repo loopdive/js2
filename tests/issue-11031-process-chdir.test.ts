@@ -9,6 +9,13 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cwd } from "node:process";
 const nameOf = (run: () => unknown): unknown => { try { return run(); } catch (error: any) { return error.code; } };
+// As in Node, a file is looked for from the directory itself, whatever a package puts in place of the function.
+function ofReplaced(): string {
+  const before = process.cwd();
+  process.cwd = () => before;
+  process.chdir("..");
+  return readFileSync("test/note", "utf8");
+}
 function answers(): unknown[] {
   mkdirSync("/project/test", { recursive: true });
   process.chdir("/project");
@@ -19,7 +26,7 @@ function answers(): unknown[] {
     process.cwd(), resolve("x"), readFileSync("/project/test/note", "utf8"),
     before, statSync("note").mode & 0o777, process.umask(),
     nameOf(() => process.chdir("nowhere")), nameOf(() => process.chdir("note")), nameOf(() => process.chdir(1 as any)),
-    process.cwd() === cwd() ? cwd() : "another",
+    process.cwd() === cwd() ? cwd() : "another", ofReplaced(),
   ];
 }
 console.log(JSON.stringify(answers()));
@@ -29,7 +36,7 @@ it("moves the working directory within the program's own files", { timeout: 300_
   const { printed, errors } = await runOnIrPath(PROGRAM, { target: "standalone", platform: "node", privateFs: true });
   expect(errors).toEqual([]);
   const refused = ["ENOENT", "ENOTDIR", "ERR_INVALID_ARG_TYPE"];
-  const expected = ["/project/test", "/project/test/x", "a", 0o22, 0o600, 0o77, ...refused, "/project/test"];
+  const expected = ["/project/test", "/project/test/x", "a", 0o22, 0o600, 0o77, ...refused, "/project/test", "a"];
   expect(JSON.parse(printed)).toEqual(expected);
 });
 

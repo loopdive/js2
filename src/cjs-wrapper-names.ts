@@ -4,9 +4,13 @@
 // `__filename`, `__dirname` and the wrapper's own `arguments`. A name means the wrapper's parameter where no scope
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
+import { withBlanks } from "./deadcode-elide.js";
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
 import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/modules/cjs-closed-module-alias.js";
+import { isAmbientDeclaration } from "./shared/ambient-declarations.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
+import { constantStringValue } from "./shared/literal-string-value.js";
+import { nodesOf } from "./shared/syntax-nodes.js";
 import { ts } from "./ts-api.js";
 
 type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
@@ -19,6 +23,8 @@ const WRAPPER_NAMES: ReadonlySet<string> = new Set<WrapperName>([
   "__dirname",
   "arguments",
 ]);
+
+const isNameOfWrapper = (name: string): name is WrapperName => WRAPPER_NAMES.has(name);
 
 /** Members of Node's `module` that the loaders do not provide. */
 const MODULE_MEMBERS = new Set(["children", "filename", "id", "isPreloading", "loaded", "parent", "path", "paths"]);
@@ -72,15 +78,45 @@ export function memberName(node: ts.Node): string | undefined {
   return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
 
-/** Whether `node` is the wrapper's `name`, or the file's own `var` for it. */
+/** The key in `const { exports: own } = object`. */
+const isBindingKey = (name: ts.Identifier): boolean =>
+  ts.isBindingElement(name.parent) && name.parent.propertyName === name;
+
+/** Whether `node` is the wrapper's `name`, or the file's own `var` for it, where the program has its value. */
 export function isWrapperName(node: ts.Node, name: WrapperName, source: ts.SourceFile): node is ts.Identifier {
   if (!ts.isIdentifier(node) || node.text !== name || isNonReferenceName(node)) return false;
+  if (isBindingKey(node) || isTypePosition(node)) return false;
   return name === "arguments" ? argumentsObjectOwner(node) === undefined : !bindsBelow(node, source);
 }
 
+/** Whether the file uses a name of the wrapper without declaring it, which only CommonJS has. */
+export const needsWrapper = (source: ts.SourceFile): boolean =>
+  nodesOf(source, ts.isIdentifier).some(
+    (name) => isNameOfWrapper(name.text) && isWrapperName(name, name.text, source) && !resolvesToSourceBinding(name),
+  );
+
+/** Whether `statement` only tells TypeScript of names of the wrapper: `declare const module: { exports: any }`. */
+function declaresWrapper(statement: ts.Statement): boolean {
+  if (!isAmbientDeclaration(statement)) return false;
+  if (ts.isFunctionDeclaration(statement)) return !!statement.name && isNameOfWrapper(statement.name.text);
+  return (
+    ts.isVariableStatement(statement) &&
+    statement.declarationList.declarations.every(({ name }) => ts.isIdentifier(name) && isNameOfWrapper(name.text))
+  );
+}
+
+/** The file's text without the {@link declaresWrapper} statements, which bind nothing when it runs. */
+export const withoutWrapperDeclarations = (source: ts.SourceFile): string =>
+  withBlanks(
+    source.text,
+    source.statements
+      .filter(declaresWrapper)
+      .map((node) => ({ start: node.getStart(source), end: node.end, text: "" })),
+  );
+
 const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
   const first = call.arguments?.[0];
-  return first && ts.isStringLiteralLike(first) ? first.text : undefined;
+  return first && constantStringValue(first);
 };
 
 /**
@@ -116,6 +152,12 @@ export function memberUse(object: ts.Expression, what: string): UnsupportedUse {
 export const isEqualityTest = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText());
 
+/** The name of a function or an import that the file itself declares. */
+function ownValueName(node: ts.Node, source: ts.SourceFile): string | undefined {
+  const isImport = ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isNamespaceImport(node);
+  return isImport || (ts.isFunctionDeclaration(node) && node.parent === source) ? node.name?.text : undefined;
+}
+
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
   readonly passedSpecifiers = new Set<string>();
@@ -128,14 +170,14 @@ class WrapperNamesReader implements WrapperNames {
   readonly moduleAlias: ModuleAliasAccess = "open";
   keepsRequire = false;
   readsModuleRequire = false;
-  /** The file's own functions with these names: no use of them is one of the wrapper's. */
-  private readonly functions = new Set<string>();
+  /** The file's own functions and imports with these names: no use of them is one of the wrapper's. */
+  private readonly ownValues = new Set<string>();
   private passesModule = false;
   private readsRequireMember = false;
 
   constructor(private readonly source: ts.SourceFile) {
     this.readBindings(source);
-    for (const name of this.functions) this.replaced.add(name);
+    for (const name of this.ownValues) this.replaced.add(name);
     this.readUses(source);
     if (this.passesModule && this.readsRequireMember) {
       if (
@@ -151,8 +193,8 @@ class WrapperNamesReader implements WrapperNames {
 
   /** The file's bindings first: what a name means does not depend on the order of the text. */
   private readBindings(node: ts.Node): void {
-    if (ts.isFunctionDeclaration(node) && node.parent === this.source && node.name)
-      if (WRAPPER_NAMES.has(node.name.text)) this.functions.add(node.name.text);
+    const own = ownValueName(node, this.source);
+    if (own !== undefined && WRAPPER_NAMES.has(own)) this.ownValues.add(own);
     for (const { target } of identifierWritesOf(node))
       if (WRAPPER_NAMES.has(target.text) && !bindsBelow(target, this.source)) this.replaced.add(target.text);
     if (ts.isIdentifier(node) && WRAPPER_NAMES.has(node.text) && !bindsBelow(node, this.source))
@@ -181,7 +223,7 @@ class WrapperNamesReader implements WrapperNames {
   private readName(name: ts.Identifier): void {
     if (name.text === "process")
       this.readsProcess ||= !isNonReferenceName(name) && !isTypePosition(name) && !resolvesToSourceBinding(name);
-    if (this.functions.has(name.text)) return;
+    if (this.ownValues.has(name.text)) return;
     const { text } = name;
     const member = memberName(name.parent);
     if (isWrapperName(name, "require", this.source)) this.readRequire(name, member);
