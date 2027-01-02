@@ -43,6 +43,10 @@ export function group(name: any, body: any): void {
   describe("", body);
   currentGroups.pop();
 }
+/** A framework's own comparison of a value with an inline snapshot: answers what is wrong, if anything. */
+export function compareInlineSnapshotsWith(compare: any): void {
+  __upstreamInlineMismatch = compare;
+}
 /** One test or suite for each row, as Jest and Vitest make them. */
 export function tableTests(add: any, cases: any, ...values: any[]): any {
   const rows = cases.raw ? __upstreamTableRows(cases, values) : cases;

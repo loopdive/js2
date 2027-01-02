@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { addFrameworks, announcementOf, rewriteTest } from "./dogfood/own-tests/checkout.mjs";
-import { addMockedModules } from "./dogfood/own-tests/mocks.mjs";
+import { addOwnModules } from "./dogfood/own-tests/replaced-modules.mjs";
 import { REGISTRY_IN_NODE_SOURCE } from "./dogfood/own-tests/registry.mjs";
 import { resultOfFile, runInNode, writeProgram } from "./dogfood/own-tests/run.mjs";
 import { popularNames } from "./dogfood/popular/setup.mjs";
@@ -29,7 +29,7 @@ async function outcomes(framework: string, ...sources: string[]): Promise<Record
     writeFileSync(join(root, file), rewriteTest(source, options));
     return file;
   });
-  for (const file of files) await addMockedModules(root, file);
+  for (const file of files) await addOwnModules(root, file, framework);
   const name = `program-${framework.replace(":", "-")}`;
   const entry = writeProgram(root, files, { name, framework, registry: REGISTRY_IN_NODE_SOURCE });
   const result = await runInNode(entry);
@@ -250,6 +250,71 @@ describe("the npm packages' own tests", () => {
       },
       { resets: "" },
     ]);
+  });
+
+  it("replaces modules before a test file's imports (#NEW)", async () => {
+    writeFileSync(join(root, "dependency.mjs"), 'export const name = "real"; export default () => "real default";');
+    writeFileSync(
+      join(root, "dependent.mjs"),
+      'import { sep } from "node:path"; import make, { name } from "./dependency.mjs"; export const all = () => `${name} ${make()} ${sep}`;',
+    );
+    writeFileSync(
+      join(root, "helper.mjs"),
+      'jest.mock("./dependency.mjs", () => ({ name: "from a helper", default: () => "" }));',
+    );
+    const check = 'import { all } from "./dependent.mjs"; import * as path from "node:path";';
+    const vitest = await outcomes(
+      "vitest",
+      `import { expect, it, vi } from "vitest"; ${check} import made from "./dependency.mjs";
+       const { mark } = vi.hoisted(() => ({ mark: vi.fn(() => "mocked") }));
+       vi.mock("./dependency.mjs", async (importOriginal) => ({ ...(await importOriginal()), default: mark }));
+       vi.mock("path", async () => ({ ...(await vi.importActual("path")), sep: "|" }));
+       it("is replaced", () => {
+         expect(all()).toBe("real mocked |"); expect(path.sep).toBe("|");
+         expect(made).toBe(mark); expect(mark).toHaveBeenCalledTimes(1);
+       });`,
+      `import { expect, it } from "vitest"; ${check} it("is its own", () => expect(all()).toBe("real real default /"));`,
+    );
+    const jest = await outcomes(
+      "jest",
+      `import "./helper.mjs"; ${check}
+       jest.mock("path", () => ({ ...jest.requireActual("path"), sep: "|" }));
+       it("is replaced", () => { expect(all()).toBe("from a helper  |"); expect(path.sep).toBe("|"); });`,
+    );
+    expect([...vitest, ...jest]).toEqual([{ "is replaced": "" }, { "is its own": "" }, { "is replaced": "" }]);
+  });
+
+  it("compares inline snapshots as Vitest and Jest write them (#NEW)", async () => {
+    const value = `class Point { y = [1, , -0]; x = new Map([["a", new Set()]]); }
+      const value = { point: new Point(), date: new Date(0), "a b": /a.b/, run() {}, none: undefined, "": 'say "hi"' };`;
+    const snapshot = `\`
+      {
+        "": "say "hi"",
+        "a b": /a\\\\.b/,
+        "date": 1970-01-01T00:00:00.000Z,
+        "none": undefined,
+        "point": Point {
+          "x": Map {
+            "a" => Set {},
+          },
+          "y": [
+            1,
+            ,
+            -0,
+          ],
+        },
+        "run": [Function],
+      }
+    \``;
+    const tests = (error: string) => `${value}
+      it("object", () => expect(value).toMatchInlineSnapshot(${snapshot}));
+      it("text", () => expect("a").toMatchInlineSnapshot('"a"'));
+      it("error", () => expect(() => { throw new TypeError("no"); }).toThrowErrorMatchingInlineSnapshot('${error}'));
+      it("other", () => expect([1]).toMatchInlineSnapshot("[]"));`;
+    const [vitest] = await outcomes("vitest", `import { expect, it } from "vitest"; ${tests("[TypeError: no]")}`);
+    const [jest] = await outcomes("jest", `import { expect, it } from "@jest/globals"; ${tests('"no"')}`);
+    const expected = { object: "", text: "", error: "", other: expect.stringContaining("inline snapshot") };
+    expect([vitest, jest]).toEqual([expected, expected]);
   });
 
   it.each([

@@ -2,14 +2,16 @@
 // Vitest: the suites' shared `expect`, and Chai's `assert`.
 import { runTest, TestRun } from "./checks.js";
 import { collected } from "./collector.js";
+import { inlineMismatch } from "./inline-snapshots.js";
 import { testFunctions } from "./mocha.js";
-import { expect, expectTypeOf } from "./registry.ts";
+import { compareInlineSnapshotsWith, expect, expectTypeOf } from "./registry.ts";
 import { vi } from "./vi.js";
 
 export { assert } from "./chai-assert.js";
 export { afterAll, afterEach, beforeAll, beforeEach } from "./registry.ts";
 export { expect, expectTypeOf, vi, vi as vitest };
 export const bench = () => undefined;
+compareInlineSnapshotsWith(inlineMismatch);
 
 /** What a test gets as its argument. */
 const contextOf = (run) => ({

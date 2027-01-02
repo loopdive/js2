@@ -228,6 +228,12 @@ function __upstreamInlineSnapshotValue(value) {
     return String(value);
   }
 }
+/** What a framework has to say about a value and its inline snapshot, where it compares them itself. */
+let __upstreamInlineMismatch;
+function __upstreamInline(value, args, isError) {
+  const problem = __upstreamInlineMismatch(value, args, isError);
+  if (problem !== undefined) __upstreamFail("assertion " + __upstreamAssertion + " " + problem);
+}
 /** Each matcher the other way round. */
 function __upstreamNot(actual, positive, names) {
   const negative = {};
@@ -255,7 +261,7 @@ function __upstreamExpect(actual) {
     toHaveProperty(expected, ...value) { const n = ++__upstreamAssertion; if (actual == null || !(expected in Object(actual))) __upstreamFail("assertion " + n + " missing property " + String(expected)); if (value.length > 0 && !__upstreamSame(actual[expected], value[0])) __upstreamFail("assertion " + n + " another value of property " + String(expected)); },
     toMatchObject(expected) { const n = ++__upstreamAssertion; if (!__upstreamSubset(actual, expected)) __upstreamFail("assertion " + n + " object subset mismatch"); },
     toMatch(expected) { const n = ++__upstreamAssertion; const value = String(actual); if (expected instanceof RegExp ? !expected.test(value) : !value.includes(String(expected))) __upstreamFail("assertion " + n + " pattern mismatch"); },
-    toMatchInlineSnapshot(expected) { const n = ++__upstreamAssertion; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value !== snapshot) __upstreamFail("assertion " + n + " inline snapshot mismatch: " + value + " != " + snapshot); },
+    toMatchInlineSnapshot(...args) { const n = ++__upstreamAssertion; if (__upstreamInlineMismatch) return __upstreamInline(actual, args, false); const [expected] = args; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value !== snapshot) __upstreamFail("assertion " + n + " inline snapshot mismatch: " + value + " != " + snapshot); },
     toBeGreaterThan(expected) { const n = ++__upstreamAssertion; if (!(actual > expected)) __upstreamFail("assertion " + n + " expected greater value"); },
     toHaveBeenCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length === 0) __upstreamFail("assertion " + n + " expected spy to be called"); },
     toHaveBeenCalledWith(...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !Array.from(calls).some((call) => __upstreamSame(call, expected))) __upstreamFail("assertion " + n + " expected matching spy call"); },
@@ -285,7 +291,7 @@ function __upstreamExpect(actual) {
       if (!matched) __upstreamFail("snapshot mismatch at assertion " + n);
     },
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
-    toThrowErrorMatchingInlineSnapshot(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
+    toThrowErrorMatchingInlineSnapshot(...args) { const n = ++__upstreamAssertion; if (__upstreamInlineMismatch) { const error = typeof actual === "function" ? __upstreamThrown(actual) : actual; if (error === null) __upstreamFail("assertion " + n + " expected an error"); return __upstreamInline(error, args, true); } const [expected] = args; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
     toBeTypeOf(expected) { const n = ++__upstreamAssertion; if (typeof actual !== expected) __upstreamFail("assertion " + n + " toBeTypeOf: " + typeof actual + " != " + expected); },
     toSatisfy(expected) { const n = ++__upstreamAssertion; if (!expected(actual)) __upstreamFail("assertion " + n + " expected another value than " + __upstreamValue(actual)); },
     toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
@@ -361,6 +367,7 @@ const vi = {
       mock,
       mockClear() { mock.calls = []; mock.results = []; return spy; },
       mockReset() { once = []; implementation = undefined; return spy.mockClear(); },
+      getMockImplementation() { return implementation; },
       mockImplementation(next) { implementation = next; return spy; },
       mockImplementationOnce(next) { once.push(next); return spy; },
       mockReturnValue(value) { return spy.mockImplementation(() => value); },
