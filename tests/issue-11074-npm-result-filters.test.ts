@@ -11,18 +11,20 @@ const packages = [
   { name: "own-bad", tests: own(1) },
   { name: "same", tests: samples(2) },
   { name: "differs", tests: samples(1), compile: { success: false } },
+  { name: "blocked", tests: { ...samples(0), status: "blocked" } },
   { name: "types", shape: "declarations" },
 ];
 
 beforeEach(() => history.replaceState(null, "", "?"));
 
 it.each([
-  ["Yes", ["own-bad", "own-good", "same"], "?compile=yes"],
+  ["Yes", ["blocked", "own-bad", "own-good", "same"], "?compile=yes"],
   ["No", ["differs"], "?compile=no"],
   ["Own tests pass", ["own-good"], "?tests=own-pass"],
   ["Own tests fail", ["own-bad"], "?tests=own-fail"],
-  ["Same as Node", ["same"], "?tests=node-same"],
-  ["Differs from Node", ["differs"], "?tests=node-differs"],
+  ["Samples match Node", ["same"], "?tests=node-same"],
+  ["Samples differ", ["differs"], "?tests=node-differs"],
+  ["No result", ["blocked"], "?tests=none"],
 ])("lists the packages for %s, and keeps the choice in the address", async (label, names, address) => {
   const page = await npmPage({ packages });
   const totals = page.totals();
@@ -36,7 +38,7 @@ it.each([
 it("combines the choices, and says when nothing fits", async () => {
   const page = await npmPage({ packages });
   page.press("No");
-  page.press("Differs from Node");
+  page.press("Samples differ");
   expect(page.names()).toEqual(["differs"]);
   page.press("Own tests pass");
   expect(page.names()).toEqual([]);

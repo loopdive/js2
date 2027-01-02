@@ -18,10 +18,11 @@ import {
   loadReport,
   measuredSummary,
   ordered,
-  suiteOf,
+  ownTests,
+  RESULTS,
   totals,
   withinEdition,
-  withResult,
+  withResults,
 } from "./npm-compat-data.js";
 import { packageDetails, testResults } from "./npm-compat-details.js";
 
@@ -38,25 +39,21 @@ const STYLE = `
   ${CHOICE_STYLE}
 `;
 
+const resultLabels = (results) => ({
+  all: "All",
+  ...Object.fromEntries(Object.entries(results).map(([value, { label }]) => [value, label])),
+});
+
 /** What the visitor chooses with buttons, by its name in the address. The first value of each is the default. */
 const CHOICES = {
   sort: { name: "Sort by", labels: { popular: "Popularity", warm: "Warm speed", cold: "Cold speed" } },
-  compile: { name: "Compiles", labels: { all: "All", yes: "Yes", no: "No" } },
-  tests: {
-    name: "Tests",
-    labels: {
-      all: "All",
-      "own-pass": "Own tests pass",
-      "own-fail": "Own tests fail",
-      "node-same": "Same as Node",
-      "node-differs": "Differs from Node",
-    },
-  },
+  compile: { name: "Compiles", labels: resultLabels(RESULTS.compile) },
+  tests: { name: "Tests", labels: resultLabels(RESULTS.tests) },
 };
 
 const NOTES = { tests: "own tests passed, unless noted", speed: "first call in a new process, and after many" };
 
-function chosen(choice) {
+function choiceIn(choice) {
   const { labels } = CHOICES[choice];
   const value = new URL(location.href).searchParams.get(choice);
   return Object.hasOwn(labels, value ?? "") ? value : Object.keys(labels)[0];
@@ -78,7 +75,7 @@ const choices = (changed) =>
       buttons.show(value);
       changed();
     });
-    buttons.show(chosen(choice));
+    buttons.show(choiceIn(choice));
     return buttons.group;
   });
 
@@ -167,8 +164,8 @@ class NpmCompatChart extends HTMLElement {
     const results = element("div", "results");
     const show = () => {
       const counted = withinEdition(programs, filter.limit, filter.withUnknown);
-      const shown = withResult(withResult(counted, "compile", chosen("compile")), "tests", chosen("tests"));
-      const groups = ordered(chosen("sort"), shown);
+      const shown = withResults(counted, choiceIn);
+      const groups = ordered(choiceIn("sort"), shown);
       const tables = groups.map(({ title, programs: group }) =>
         speedTable(
           { title: title && `${title} (${group.length})`, programs: group.map(rowOf) },
@@ -194,7 +191,7 @@ class NpmCompatChart extends HTMLElement {
 
   _popular(programs) {
     const popular = ordered("popular", programs)[0]?.programs ?? [];
-    const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && !suiteOf(pkg).startsWith("sample"));
+    const own = popular.filter(({ pkg }) => hasScore(pkg.tests) && ownTests(pkg));
     const shown = own.slice(0, Number(this.getAttribute("limit")));
     const rows = shown.map(({ name, pkg, lanes }) => ({
       name,

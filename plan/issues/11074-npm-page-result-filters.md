@@ -26,8 +26,9 @@ could not be listed.
 
 ## Implementation Plan
 
-- `npm-compat-data.js`: `RESULTS`, each result as one predicate. The totals use the same ones, so a count and its list
-  agree. A package is tested with its own tests or with sample inputs, never both, so these four results are one choice.
+- `npm-compat-data.js`: `RESULTS`, each result with its label and its predicate. The buttons, the filter and the totals use
+  the same ones, so a count and its list agree. A package is listed by its main tests, its own or sample inputs, so these
+  results are one choice. Without a score it is under "No result", not among the failures.
 - `npm-compat-chart.js`: `CHOICES`, every row of buttons of the page with its name, labels and default. It replaces the code
   that read, wrote and drew the order alone. Each choice is in the address, so a link keeps it.
 - The totals count all packages of the chosen edition, whatever results are listed.

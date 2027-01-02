@@ -151,7 +151,7 @@ const SUITES = {
 /** What the tests of a package are. A few sample inputs are not its own test suite, and never called so. */
 export const suiteOf = ({ tests }) => SUITES[tests?.kind] ?? "sample operations";
 
-const sampled = ({ tests }) => suiteOf({ tests }).startsWith("sample");
+export const ownTests = ({ tests }) => !suiteOf({ tests }).startsWith("sample");
 /** Tests that fail in Node too are left out of the score, files without a result are not. */
 const allPass = ({ tests }) => hasScore(tests) && tests.passed === tests.total && !tests.filesWithoutResult;
 
@@ -217,28 +217,34 @@ const ORDERS = { popular: byPopularity, warm: fastest("warm"), cold: fastest("co
 /** The programs in one of the orders, as the groups of the page. */
 export const ordered = (order, programs) => ORDERS[order](programs).filter((group) => group.programs.length > 0);
 
-const not =
-  (fits) =>
-  (...args) =>
-    !fits(...args);
-const compiles = (pkg) => entryProblem(pkg) === null;
-const ownTests = not(sampled);
+/** A result that packages can be listed by. Without a score, a package neither passed its tests nor failed them. */
+const result = (label, fits) => ({ label, fits });
+const tested =
+  (own, passed) =>
+  ({ tests }) =>
+    hasScore(tests) && ownTests({ tests }) === own && allPass({ tests }) === passed;
 
-/** The results that a visitor can pick, by the choice that they belong to. */
-const RESULTS = {
-  compile: { yes: compiles, no: not(compiles) },
+/** The results of the packages that run, by the choice that they belong to. A package is listed by its main tests. */
+export const RESULTS = {
+  compile: {
+    yes: result("Yes", (pkg) => entryProblem(pkg) === null),
+    no: result("No", (pkg) => entryProblem(pkg) !== null),
+  },
   tests: {
-    "own-pass": (pkg) => ownTests(pkg) && allPass(pkg),
-    "own-fail": (pkg) => ownTests(pkg) && !allPass(pkg),
-    "node-same": (pkg) => sampled(pkg) && allPass(pkg),
-    "node-differs": (pkg) => sampled(pkg) && !allPass(pkg),
+    "own-pass": result("Own tests pass", tested(true, true)),
+    "own-fail": result("Own tests fail", tested(true, false)),
+    "node-same": result("Samples match Node", tested(false, true)),
+    "node-differs": result("Samples differ", tested(false, false)),
+    none: result("No result", ({ tests }) => !hasScore(tests)),
   },
 };
 
-/** The packages that ran with the result `value` of a choice; all of them where the value is none of its results. */
-export function withResult(programs, choice, value) {
-  const fits = RESULTS[choice][value];
-  return fits ? programs.filter(({ pkg }) => runs(pkg) && fits(pkg)) : programs;
+/** The programs with the chosen results. `chosen` tells the result of a choice, or "all". */
+export function withResults(programs, chosen) {
+  const wanted = Object.entries(RESULTS)
+    .filter(([choice]) => chosen(choice) !== "all")
+    .map(([choice, results]) => results[chosen(choice)].fits);
+  return wanted.length > 0 ? programs.filter(({ pkg }) => [runs, ...wanted].every((fits) => fits(pkg))) : programs;
 }
 
 const share = (packages, fits) => ({ count: packages.filter(fits).length, of: packages.length });
@@ -246,11 +252,15 @@ const share = (packages, fits) => ({ count: packages.filter(fits).length, of: pa
 /** How many packages compile, and how their tests went. */
 export function totals(programs) {
   const packages = programs.map(({ pkg }) => pkg).filter(runs);
-  const own = packages.filter(ownTests);
+  const samples = packages.filter((pkg) => !ownTests(pkg));
+  const { compile, tests } = RESULTS;
   return [
-    { ...share(packages, compiles), label: `packages compile to valid WebAssembly (${WASMGC})` },
-    { ...share(own, allPass), label: `pass all of their own tests that we run on ${WASMGC}` },
-    { ...share(packages.filter(sampled), allPass), label: `match Node on every sample input on ${WASMGC}` },
+    { ...share(packages, compile.yes.fits), label: `packages compile to valid WebAssembly (${WASMGC})` },
+    {
+      ...share(packages.filter(ownTests), tests["own-pass"].fits),
+      label: `pass all of their own tests that we run on ${WASMGC}`,
+    },
+    { ...share(samples, tests["node-same"].fits), label: `match Node on every sample input on ${WASMGC}` },
   ].filter(({ of }) => of > 0);
 }
 
