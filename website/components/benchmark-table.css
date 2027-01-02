@@ -59,6 +59,24 @@ tbody td.tests {
   padding-top: 15px;
   font-variant-numeric: tabular-nums;
 }
+tbody td.tests.of-build {
+  vertical-align: middle;
+  padding-top: 5px;
+  white-space: nowrap;
+}
+tbody tr:first-child td.tests.of-build {
+  padding-top: 13px;
+}
+.of-build .note {
+  display: inline;
+  margin-left: 8px;
+}
+.of-build .pass ~ .note,
+.of-build .fail ~ .note {
+  display: block;
+  margin-left: 0;
+  white-space: normal;
+}
 .pass {
   color: #87ddc0;
 }
@@ -334,6 +352,23 @@ pre {
   td.tests .note {
     display: inline;
     margin-left: 10px;
+  }
+  /* The score of a build stands on the line of its name. */
+  tbody th.program {
+    order: -3;
+  }
+  .of-build + td.build {
+    order: -2;
+    grid-column: 1;
+  }
+  tbody td.tests.of-build,
+  tbody tr:first-child td.tests.of-build {
+    order: -1;
+    grid-column: 2;
+    padding: 4px 0 0;
+  }
+  .of-build :is(.pass, .fail)::after {
+    content: " tests";
   }
   .parts dl {
     grid-template-columns: minmax(0, 1fr);

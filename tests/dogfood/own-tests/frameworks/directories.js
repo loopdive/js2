@@ -26,10 +26,13 @@ function create(path, content) {
   else write.dir(path, content);
 }
 
+// As tap does, below the directory that the program starts in. A test file can go to another.
+const base = resolve(".tap", "fixtures");
 let count = 0;
-/** Makes one of its own, below the working directory as tap does, until `run` is over. */
+/** Makes one of its own until `run` is over. */
 export function makeDirectory(run, entries = {}) {
-  const path = resolve(".tap", "fixtures", String(count++));
+  const path = join(base, String(count++));
+  rmSync(path, { recursive: true, force: true });
   run.cleanup(() => rmSync(path, { recursive: true, force: true }));
   create(path, entries);
   return path;
