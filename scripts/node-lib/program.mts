@@ -44,7 +44,7 @@ function load(library: LibraryFiles, name: string): Record<string, unknown> {
   // A binding may ask for another one when it loads.
   const internalBinding = (other: string): object => membersOf(library, `bindings/${other}`);
   const hasBinding = (other: string): boolean => bindingSource(library, other) !== undefined;
-  const requireBuiltin = { library: { internalBinding, hasBinding, process: { cwd: () => "/" }, fileMask: 0 } };
+  const requireBuiltin = { library: { internalBinding, hasBinding, cwd: "/", fileMask: 0 } };
   new Function(...PART_PARAMETERS.split(", "), library.runtime(name)!)(module, absent, absent, requireBuiltin);
   return module.exports;
 }

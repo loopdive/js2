@@ -154,17 +154,15 @@ function assignedMember({ parent: member }: BoundNode): ts.Symbol | undefined {
   return ts.isBinaryExpression(member.parent) ? (member.symbol ?? (member.parent as BoundNode).symbol) : undefined;
 }
 
-/** What `node` declares or means. */
+/** What `node` declares or means, a variable before a type, which only `export default name` can mean here. */
 function symbolAt(node: ts.Identifier, outside: () => ts.Symbol | undefined): ts.Symbol | undefined {
   if (node.flags & NODE_IN_WITH) return undefined;
   const parent = node.parent as BoundNode & { readonly name?: ts.Node };
   if (parent.name === node) return parent.symbol;
-  const symbol: BoundSymbol | undefined = boundName(
-    node.text,
-    node,
-    SymbolFlags.Value | SymbolFlags.ExportValue,
-    outside,
-  );
+  const type = () =>
+    ts.isExportAssignment(parent) ? boundName(node.text, node, ANY_MEANING, () => undefined) : undefined;
+  const symbol: BoundSymbol | undefined =
+    boundName(node.text, node, SymbolFlags.Value | SymbolFlags.ExportValue, outside) ?? type();
   const isWrapper = symbol && (symbol.flags & SymbolFlags.ModuleExports || symbol === ofWrapper("exports", node));
   return (isWrapper && assignedMember(node as BoundNode)) || (symbol?.exportSymbol ?? symbol);
 }

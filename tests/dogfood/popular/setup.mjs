@@ -43,9 +43,11 @@ export function installOnce(from, root) {
   return root;
 }
 
+export const installPopular = () => installOnce(here, cacheRoot());
+
 export function setupPopular(name) {
   if (!hasPopularEntry(name)) throw new Error("Unpinned package " + name);
-  const root = installOnce(here, cacheRoot());
+  const root = installPopular();
   const dir = join(root, "node_modules", name);
   const manifest = readFileSync(join(dir, "package.json"), "utf8");
   const meta = JSON.parse(manifest);

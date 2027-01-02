@@ -8,10 +8,24 @@ import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM_NODE } from "../upstream-suit
 /** Stands between the file and the name of a test in the name that the program reports. */
 export const FILE_END = "\t";
 
+/** The test that a file has in place of its own where it cannot be loaded. */
+export const NOT_LOADED = "the file could not be loaded";
+
 const NAMED_REGISTRATION = `
 const currentGroups: string[] = [];
 let currentFile = "";
 let endsOfFile: any[] = [];
+const allHooks: any[] = [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll];
+let hooksOfSetup: any[] = [[], [], [], []];
+/** The hooks that the package's setup module registered belong to every file. */
+export function endSetup(): void {
+  hooksOfSetup = allHooks.map((hooks) => hooks.slice());
+}
+let atEnd: any[] = [];
+/** Vitest and Jest collect a file's suites and tests first, and read them when the file has run. */
+export function atEndOfFile(work: any): void {
+  atEnd.push(work);
+}
 const start = process.cwd();
 let folder = { path: start };
 function enter(path: string): void {
@@ -27,8 +41,7 @@ export function beginFile(name: string): void {
   enter(start);
   const own = { path: start };
   folder = own;
-  for (const hooks of [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll] as any[])
-    hooks.length = 0;
+  allHooks.forEach((hooks, index) => hooks.splice(0, hooks.length, ...hooksOfSetup[index]));
   beforeAll(() => enter(own.path));
   const ends: any[] = (endsOfFile = []);
   afterAll(async () => {
@@ -40,6 +53,20 @@ export const afterFile = (hook: any): void => void endsOfFile.push(hook);
 /** What returns.js saw, by the name of the function. */
 export const returned = new Map<string, any>();
 export const fileName = (): string => currentFile;
+/** Runs a file, which registers its tests. What it throws costs only its own, as in a runner with a process for each. */
+export async function loadFile(name: string, load: any): Promise<any> {
+  beginFile(name);
+  atEnd = [];
+  try {
+    const exported = await load();
+    for (const work of atEnd) work();
+    return exported;
+  } catch (error) {
+    register(${JSON.stringify(NOT_LOADED)}, () => {
+      throw error;
+    });
+  }
+}
 /** Answers the name that the test has within its file. */
 export function register(name: string, body: any): string {
   const fullName = currentGroups.concat(String(name)).join(" > ");
@@ -49,13 +76,17 @@ export function register(name: string, body: any): string {
 /** Runs the body of a suite, whose tests and hooks belong to it. */
 export function group(name: any, body: any): void {
   currentGroups.push(typeof name === "function" ? name.name : String(name));
-  describe("", body);
-  currentGroups.pop();
+  try {
+    describe("", body);
+  } finally {
+    currentGroups.pop();
+  }
 }
 /** One test or suite for each row, as Jest and Vitest make them. */
 export function tableTests(add: any, cases: any, ...values: any[]): any {
   const rows = cases.raw ? __upstreamTableRows(cases, values) : cases;
-  return (name: string, body: any) => {
+  return (name: string, ...rest: any[]) => {
+    const body = rest.find((value) => typeof value === "function");
     for (const row of rows) {
       const args = Array.isArray(row) ? row : [row];
       let next = 0;

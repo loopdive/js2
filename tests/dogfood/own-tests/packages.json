@@ -1,4 +1,60 @@
 {
+  "@anthropic-ai/sdk": {
+    "repo": "https://github.com/anthropics/anthropic-sdk-typescript.git",
+    "tag": "sdk-v1.25.0",
+    "commit": "36669d1d1fb1e2fc17c687b97b3cf6291d5ee919",
+    "tests": "^tests/.*\\.test\\.ts$",
+    "framework": "vitest",
+    "directory": "dist",
+    "deferred": {
+      "^tests/api-resources/(?!.*(MessageStream|multipart-filenames))": "calls a mock API server"
+    }
+  },
+  "@babel/parser": {
+    "repo": "https://github.com/babel/babel.git",
+    "tag": "v8.1.9",
+    "commit": "ff23d546add06b8d56035d357db86517722d3329",
+    "tests": "^packages/babel-parser/test/(unit/.*|[^/]+)\\.js$",
+    "framework": "jest",
+    "directory": "packages/babel-parser",
+    "folders": [
+      "packages/babel-parser",
+      "packages/babel-helper-fixtures",
+      "packages/babel-helper-check-duplicate-nodes"
+    ]
+  },
+  "@babel/types": {
+    "repo": "https://github.com/babel/babel.git",
+    "tag": "v8.1.8",
+    "commit": "72a920cdb4d4f07bd9990840ac0b0280830967c1",
+    "tests": "^packages/babel-types/test/.*\\.js$",
+    "framework": "jest",
+    "directory": "packages/babel-types",
+    "folders": ["packages/babel-types", "packages/babel-parser/test/fixtures"]
+  },
+  "@openai/codex-sdk": {
+    "repo": "https://github.com/openai/codex.git",
+    "tag": "rust-v0.180.0",
+    "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3",
+    "tests": "^sdk/typescript/tests/.*\\.test\\.ts$",
+    "framework": "jest",
+    "directory": "sdk/typescript",
+    "folders": ["sdk/typescript", "codex-rs/app-server-protocol/schema/typescript"],
+    "setup": "sdk/typescript/tests/setupCodexHome.ts"
+  },
+  "ajv": {
+    "repo": "https://github.com/ajv-validator/ajv.git",
+    "tag": "v8.21.0",
+    "commit": "fec9ef330ab303899dacb0e0aee87fb19418b1b3",
+    "tests": "^spec/.*\\.spec\\.[jt]s$",
+    "framework": "mocha",
+    "submodules": ["spec/JSON-Schema-Test-Suite", "spec/json-typedef-spec"],
+    "prepare": "scripts/jsontests.js",
+    "compilerOptions": {
+      "module": "CommonJS",
+      "esModuleInterop": false
+    }
+  },
   "ansi-regex": {
     "repo": "https://github.com/chalk/ansi-regex.git",
     "tag": "v6.6.0",
@@ -34,6 +90,13 @@
     "tag": "3.1.3",
     "commit": "5c106a633b5cd2de554d9c287ad31f9eeca7a271",
     "tests": "^test/basic\\.js$",
+    "framework": "script"
+  },
+  "color-name": {
+    "repo": "https://github.com/colorjs/color-name.git",
+    "tag": "2.1.1",
+    "commit": "9ec3195524951f58bc1d33797fccc0f8ecfe070c",
+    "tests": "^test\\.js$",
     "framework": "script"
   },
   "commander": {
@@ -112,7 +175,7 @@
     "commit": "db809fd69670f3d34a9f62b09b24e64acd62c2c8",
     "tests": "^test/[^/]+\\.test\\.js$",
     "deferred": {
-      "test/git-check-ignore.test.js": "runs git"
+      "^test/git-check-ignore\\.test\\.js$": "runs git"
     }
   },
   "isexe": {
@@ -198,6 +261,18 @@
     "commit": "7c6320aa2e0b538be78d7a10e1c0668d167df1b8",
     "tests": "^test/.*\\.test\\.ts$"
   },
+  "react-is": {
+    "repo": "https://github.com/react/react.git",
+    "tag": "v19.3.1",
+    "commit": "61aa00df822d0eb76d0362eb8b6fdd3527693efe",
+    "tests": "^packages/react-is/src/__tests__/.*\\.js$",
+    "framework": "jest",
+    "directory": "packages/react-is",
+    "folders": ["packages/react-is"],
+    "compilerOptions": {
+      "jsx": "react"
+    }
+  },
   "readable-stream": {
     "repo": "https://github.com/nodejs/readable-stream.git",
     "tag": "v4.8.0",
@@ -229,7 +304,7 @@
     "tests": "^test/test-.*\\.js$",
     "framework": "exports",
     "deferred": {
-      "test/test-spec-tests.js": "reads a Git submodule"
+      "^test/test-spec-tests\\.js$": "reads a Git submodule"
     }
   },
   "string-width": {
@@ -275,8 +350,22 @@
     "tests": "^test/[^/]+\\.test\\.js$",
     "framework": "mocha",
     "deferred": {
-      "test/websocket-server.test.js": "opens network connections and does not end",
-      "test/websocket.test.js": "opens network connections and does not end"
+      "^test/websocket-server\\.test\\.js$": "opens network connections and does not end",
+      "^test/websocket\\.test\\.js$": "opens network connections and does not end"
+    }
+  },
+  "zod": {
+    "repo": "https://github.com/colinhacks/zod.git",
+    "tag": "v4.6.7",
+    "commit": "b500a2ee95134f81d74da7911d7378dd2853d042",
+    "tests": "^packages/zod/src/.*\\.test\\.ts$",
+    "framework": "vitest",
+    "directory": "packages/zod",
+    "folders": ["packages/zod"],
+    "deferred": {
+      "redos\\.test\\.ts$": "runs the program recheck",
+      "language-server\\.test\\.ts$": "runs the TypeScript compiler",
+      "(treeshake|polyfill-collision)\\.test\\.ts$": "runs the program esbuild"
     }
   }
 }

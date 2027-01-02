@@ -21,7 +21,7 @@ function ask(question) {
 /** Whether the command can be started so. Throws where it may start nothing. */
 function canStart({ file, cwd, detached, uid, gid }) {
   if (library.spawnDescriptor === undefined) denySpawn(file);
-  return (cwd == null || cwd === library.process.cwd()) && !detached && uid == null && gid == null;
+  return (cwd == null || cwd === library.cwd) && !detached && uid == null && gid == null;
 }
 /** A stream of a child as the host knows it, undefined for one that it cannot have. */
 function kindOf({ type, fd, handle, wrapType }) {
